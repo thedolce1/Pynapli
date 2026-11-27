@@ -102,8 +102,12 @@ internal class SwipeSubmitAction(
         }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
-        if (action != SwipeAction.PASS && destinationReachPolicy?.requiresSelect(viewerUserId, targetUserId) == true) {
-            throw SwipeException("DESTINATION_SELECT_REQUIRED")
+        if (action != SwipeAction.PASS) {
+            when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
+                com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
+                com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
+                else -> Unit
+            }
         }
 
         // "Allow notes with Pineapple Likes" off: refuse the note, not the like. Nothing is spent, so

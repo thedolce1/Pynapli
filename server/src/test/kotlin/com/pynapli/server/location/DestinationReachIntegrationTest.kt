@@ -11,6 +11,9 @@ import com.pynapli.server.grid.insertMatch
 import com.pynapli.server.messaging.JdbcMessagingRepository
 import com.pynapli.server.messaging.MessagingException
 import com.pynapli.server.messaging.MessagingService
+import com.pynapli.server.safety.RateLimitCounter
+import com.pynapli.server.safety.RateLimitRepository
+import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.subscriptions.SubscriptionRecord
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -72,10 +75,11 @@ class DestinationReachIntegrationTest :
             dataSource.insertDiscoverableUser(nycLocal, "Maya", age = 34, longitude = -74.0060, latitude = 40.7128)
         }
 
-        fun policy(): DestinationReachPolicy =
+        fun policy(rateLimitService: RateLimitService? = null): DestinationReachPolicy =
             DestinationReachPolicy(
                 repository = JdbcDestinationReachRepository(dataSource),
                 subscriptionService = SubscriptionService(StaticSubscriptionRepository(own = subscriptions), entitlementCacheTtl = Duration.ZERO),
+                rateLimitService = rateLimitService,
             )
 
         fun messaging(): MessagingService =
@@ -163,7 +167,103 @@ class DestinationReachIntegrationTest :
                 assertEquals(1, dataSource.reachTestEventCount(actor = freeViewer, recipient = sfLocal))
             }
         }
+
+        "an incognito target answers identically at 50 km and at 500 km (no location oracle)" {
+            runBlocking {
+                val near = UUID.fromString("00000000-0000-0000-0000-00000000c411")
+                val far = UUID.fromString("00000000-0000-0000-0000-00000000c412")
+                // About 50 km south of the viewer, and Los Angeles (about 560 km).
+                dataSource.insertDiscoverableUser(near, "Near", age = 30, longitude = -122.4194, latitude = 37.3249)
+                dataSource.insertDiscoverableUser(far, "Far", age = 31, longitude = -118.2437, latitude = 34.0522)
+                dataSource.reachTestSetIncognito(near)
+                dataSource.reachTestSetIncognito(far)
+
+                assertEquals(policy().requiresSelect(freeViewer, near), policy().requiresSelect(freeViewer, far))
+                assertFalse(policy().requiresSelect(freeViewer, far), "never judged for a hidden target")
+                val nearOutcome = runCatching { activity().sendFlirt(freeViewer, near).sent.toString() }.getOrElse { (it as? ActivityException)?.code ?: "error" }
+                val farOutcome = runCatching { activity().sendFlirt(freeViewer, far).sent.toString() }.getOrElse { (it as? ActivityException)?.code ?: "error" }
+                assertEquals(nearOutcome, farOutcome)
+                val nearChat =
+                    runCatching { messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = near.toString())); "ok" }
+                        .getOrElse { (it as? MessagingException)?.code ?: "error" }
+                val farChat =
+                    runCatching { messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = far.toString())); "ok" }
+                        .getOrElse { (it as? MessagingException)?.code ?: "error" }
+                assertEquals(nearChat, farChat)
+            }
+        }
+
+        "refusals are capped per actor: past the cap the answer is RATE_LIMITED" {
+            runBlocking {
+                val limiter = RateLimitService(ReachTestCountingRateLimitRepository())
+                val capped = policy(limiter)
+                repeat(30) { attempt ->
+                    assertEquals(DestinationReachDecision.SELECT_REQUIRED, capped.decide(freeViewer, nycLocal), "attempt ${attempt + 1}")
+                }
+                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, nycLocal))
+                // Reaching someone nearby never spends the cap.
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+            }
+        }
+
+        "an actor with no location of their own is refused; a target with none stays reachable" {
+            runBlocking {
+                dataSource.reachTestDeleteLocation(freeViewer)
+                assertTrue(policy().requiresSelect(freeViewer, sfLocal))
+                assertTrue(policy().requiresSelect(freeViewer, nycLocal))
+                // Unless a tie exists.
+                dataSource.insertMatch(freeViewer, sfLocal)
+                assertFalse(policy().requiresSelect(freeViewer, sfLocal))
+                // A target without a location: nothing to judge.
+                dataSource.reachTestRestoreLocation(freeViewer, longitude = -122.4194, latitude = 37.7749)
+                dataSource.reachTestDeleteLocation(nycLocal)
+                assertFalse(policy().requiresSelect(freeViewer, nycLocal))
+            }
+        }
+
+        "a neighbour away in Travel mode stays reachable from home" {
+            runBlocking {
+                // Sam lives in San Francisco and is in New York in Travel mode.
+                dataSource.insertActiveTravelLocation(userId = sfLocal, city = "New York", latitude = 40.7128, longitude = -74.0060)
+                assertFalse(policy().requiresSelect(freeViewer, sfLocal))
+                assertTrue(activity().sendFlirt(freeViewer, sfLocal).sent)
+            }
+        }
     })
+
+/** Counts every call per key, so the hourly cap is reached exactly at its limit. */
+private class ReachTestCountingRateLimitRepository : RateLimitRepository {
+    private val counts = mutableMapOf<String, Long>()
+
+    override suspend fun increment(
+        key: String,
+        windowSeconds: Long,
+    ): RateLimitCounter {
+        val next = (counts[key] ?: 0L) + 1
+        counts[key] = next
+        return RateLimitCounter(count = next, ttlSeconds = windowSeconds)
+    }
+
+    override suspend fun current(key: String): RateLimitCounter? = counts[key]?.let { RateLimitCounter(count = it, ttlSeconds = 3_600) }
+}
+
+private fun DataSource.reachTestSetIncognito(userId: UUID) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE discovery_settings SET incognito = true WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
+}
+
+private fun DataSource.reachTestDeleteLocation(userId: UUID) {
+    connection.use { connection ->
+        connection.prepareStatement("DELETE FROM user_locations WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
+}
 
 private fun DataSource.reachTestEventCount(
     actor: UUID,
@@ -181,3 +281,22 @@ private fun DataSource.reachTestEventCount(
                 }
             }
     }
+
+private fun DataSource.reachTestRestoreLocation(
+    userId: UUID,
+    longitude: Double,
+    latitude: Double,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "INSERT INTO user_locations (user_id, geom, location_source, accuracy_meters) " +
+                    "VALUES (?, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, 'gps', 12)",
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setDouble(2, longitude)
+                statement.setDouble(3, latitude)
+                statement.executeUpdate()
+            }
+    }
+}

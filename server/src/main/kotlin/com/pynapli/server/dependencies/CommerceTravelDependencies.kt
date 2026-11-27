@@ -102,6 +102,7 @@ internal fun buildCommerceTravelDependencies(
                     com.pynapli.server.location
                         .JdbcDestinationReachRepository(dataSource),
                 subscriptionService = subscriptionService,
+                rateLimitService = rateLimitService,
             ),
         travelLocationService = travelLocationService,
         travelPlaceSearchService = travelPlaceSearchService,

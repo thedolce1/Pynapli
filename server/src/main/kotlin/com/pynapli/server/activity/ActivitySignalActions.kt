@@ -40,6 +40,18 @@ internal class ActivitySignalActions(
         activityBroadcaster.publishActivityDelta(recipientUserId, eventType)
     }
 
+    /** G3-C: someone in another city needs Select (DestinationReachPolicy); refusals are capped. */
+    private suspend fun requireWithinReach(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ) {
+        when (destinationReachPolicy?.decide(actorUserId, targetUserId)) {
+            com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw ActivityException("DESTINATION_SELECT_REQUIRED")
+            com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw ActivityException("RATE_LIMITED")
+            else -> Unit
+        }
+    }
+
     /** True when [targetUserId] hides from [actorUserId]: the actor can't reach them by a stale id. */
     private suspend fun targetHidesFrom(
         actorUserId: UUID,
@@ -90,12 +102,11 @@ internal class ActivitySignalActions(
             throw ActivityException("FLIRT_NOT_ALLOWED")
         }
         if (targetHidesFrom(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
-        if (destinationReachPolicy?.requiresSelect(senderUserId, targetUserId) == true) {
-            throw ActivityException("DESTINATION_SELECT_REQUIRED")
-        }
         if (rateLimitService?.check(senderUserId, RateLimitedAction.FLIRT)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
+        // G3-C: after every other refusal, so the only extra thing it can say is what the Grid says.
+        requireWithinReach(senderUserId, targetUserId)
         // Only the deliberate Playing Tonight origin is recognised; anything else is dropped to
         // null so an arbitrary client-supplied label can never leak into the recipient's feed.
         val normalizedSource = source?.takeIf { it == ACTIVITY_SOURCE_PLAYING_TONIGHT_VALUE }
@@ -133,12 +144,10 @@ internal class ActivitySignalActions(
             throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         }
         if (targetHidesFrom(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
-        if (destinationReachPolicy?.requiresSelect(requesterUserId, targetUserId) == true) {
-            throw ActivityException("DESTINATION_SELECT_REQUIRED")
-        }
         if (rateLimitService?.check(requesterUserId, RateLimitedAction.ALBUM_REQUEST)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
+        requireWithinReach(requesterUserId, targetUserId)
         if (!repository.recordAlbumRequest(requesterUserId, targetUserId)) {
             throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         }

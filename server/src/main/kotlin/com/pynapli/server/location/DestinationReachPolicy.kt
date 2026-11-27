@@ -1,6 +1,8 @@
 package com.pynapli.server.location
 
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.safety.RateLimitService
+import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.SubscriptionTier
 import java.util.UUID
@@ -14,18 +16,27 @@ import javax.sql.DataSource
  * The rule never trusts the client (no browse marker on the action, which a client could drop). It
  * is the distance between where the two people really are, read on the server:
  *
- * - The actor is beyond reach of the target when the target's effective location (their Travel point
- *   while travelling, else home) is more than [REACH_METERS] cell to cell from the actor's effective
- *   location (their own Travel point while in Travel mode, else home). [REACH_METERS] is the largest
- *   Grid and Swipe radius, so everyone the actor can see nearby (sparse-area widening included) stays
- *   reachable, and a Social member in their Travel preview reaches people where they travel, as before.
- * - It never applies to an existing relationship: a direct conversation between the two (so a reply
- *   or a thread a match opened always works), a match, anything the target sent the actor (a view, a
- *   Spark, a like, a Pineapple Like, an album request, a match, an invite: activity_events), a like
- *   from the target, an active profile link, or a "Visiting soon" trip the target announced into the
- *   actor's area.
- * - It fails open when either person has no location row (no distance to judge), which matches
- *   every surface that can show them: none of the browsing surfaces answer without one.
+ * - The target is beyond reach when NEITHER their effective location (their Travel point while
+ *   travelling) NOR their home is within [REACH_METERS] cell to cell of the actor's effective
+ *   location (their own Travel point while in Travel mode, else home). So a local still reaches a
+ *   neighbour who is away in Travel mode, and a Social member in their Travel preview reaches people
+ *   where they travel. [REACH_METERS] is the largest Grid and Swipe radius step.
+ * - It never applies to an existing tie: a direct conversation between the two, a match, anything
+ *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
+ *   "Visiting soon" trip the target announced into the actor's area.
+ * - **Not a location oracle** (privacy review 2026-11-27). The answer may only ever say what the
+ *   Grid already says about someone: whether they are inside the largest radius step. So it is only
+ *   computed for a target discoverable the way the Grid shows people (live account, visible profile,
+ *   not incognito, on the Grid or Swipe, visible while travelling when travelling, not quarantined).
+ *   For anyone else (and for a target with no location) it is constant: within reach, whatever the
+ *   distance, and the action meets its own rules as before. Callers run their block, hide and rate
+ *   checks first, and [decide] caps refusals per actor ([RateLimitedAction.DESTINATION_REFUSAL]), so
+ *   moving one's own location to bisect someone's cell costs a refusal each step and stops at the cap.
+ *   Hiding distance (show_distance = false) does not change it: such people are still in the Grid's
+ *   radius membership, which is the same 100 km step.
+ * - An actor with no location of their own is beyond reach of everyone who has one (they could
+ *   otherwise clear their location and reach anyone), unless a tie exists. A target with no location
+ *   stays reachable (nothing to judge).
  *
  * Select is never refused. Profile views use [isBeyondRealReach] for every plan, so opening a
  * destination profile while browsing never announces the browser to the person there.
@@ -33,8 +44,23 @@ import javax.sql.DataSource
 class DestinationReachPolicy(
     private val repository: DestinationReachRepository,
     private val subscriptionService: SubscriptionService? = null,
+    private val rateLimitService: RateLimitService? = null,
 ) {
-    /** True when [actorUserId] needs Select to start contact with [targetUserId]. */
+    /**
+     * The decision for an outbound action: [DestinationReachDecision.SELECT_REQUIRED] for a target
+     * beyond reach, [DestinationReachDecision.RATE_LIMITED] once the actor's refusals pass the hourly
+     * cap. Call it after the action's own block, hide and rate-limit checks.
+     */
+    suspend fun decide(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ): DestinationReachDecision {
+        if (!requiresSelect(actorUserId, targetUserId)) return DestinationReachDecision.ALLOWED
+        val capped = rateLimitService?.check(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false
+        return if (capped) DestinationReachDecision.RATE_LIMITED else DestinationReachDecision.SELECT_REQUIRED
+    }
+
+    /** True when [actorUserId] needs Select to start contact with [targetUserId] (no side effects). */
     suspend fun requiresSelect(
         actorUserId: UUID,
         targetUserId: UUID,
@@ -43,14 +69,19 @@ class DestinationReachPolicy(
         // Without a subscription service nothing is metered (tests, local wiring), as elsewhere.
         val policy = subscriptionService?.getPolicy(actorUserId) ?: return false
         if (policy.tier == SubscriptionTier.SELECT) return false
-        return repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS)
+        return repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = true)
     }
 
-    /** True when [targetUserId] is beyond [actorUserId]'s real reach with no relationship between them. */
+    /**
+     * True when [targetUserId] is beyond [actorUserId]'s real reach with no tie between them (any
+     * plan). For profile views: an actor with no location is never treated as beyond reach here.
+     */
     suspend fun isBeyondRealReach(
         actorUserId: UUID,
         targetUserId: UUID,
-    ): Boolean = actorUserId != targetUserId && repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS)
+    ): Boolean =
+        actorUserId != targetUserId &&
+            repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = false)
 
     companion object {
         /** The largest Grid / Swipe radius step (GridService and SWIPE_MAX_RADIUS_METERS). */
@@ -60,11 +91,18 @@ class DestinationReachPolicy(
     }
 }
 
+enum class DestinationReachDecision {
+    ALLOWED,
+    SELECT_REQUIRED,
+    RATE_LIMITED,
+}
+
 fun interface DestinationReachRepository {
     suspend fun isBeyondRealReach(
         actorUserId: UUID,
         targetUserId: UUID,
         reachMeters: Int,
+        actorWithoutLocationIsBeyond: Boolean,
     ): Boolean
 }
 
@@ -75,6 +113,7 @@ class JdbcDestinationReachRepository(
         actorUserId: UUID,
         targetUserId: UUID,
         reachMeters: Int,
+        actorWithoutLocationIsBeyond: Boolean,
     ): Boolean =
         dataSource.withConnection { connection ->
             connection
@@ -89,66 +128,98 @@ class JdbcDestinationReachRepository(
                          AND tl.active_until IS NULL
                         WHERE ul.user_id = ?
                     ),
-                    target_center AS (
-                        SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
-                        FROM user_locations ul
+                    -- The target as the Grid would show them: only a discoverable target's distance is
+                    -- ever judged, so the answer never says more than the Grid's radius membership.
+                    target AS (
+                        SELECT ul.geom AS home_geom,
+                               tl.geom AS travel_geom,
+                               (
+                                   u.status = 'active'
+                                   AND u.deleted_at IS NULL
+                                   AND p.visibility_status = 'visible'
+                                   AND ds.incognito = false
+                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
+                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
+                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                               ) AS discoverable
+                        FROM users u
+                        JOIN profiles p ON p.user_id = u.id
+                        JOIN discovery_settings ds ON ds.user_id = u.id
+                        LEFT JOIN user_locations ul ON ul.user_id = u.id
                         LEFT JOIN travel_locations tl
-                          ON tl.user_id = ul.user_id
+                          ON tl.user_id = u.id
                          AND tl.status = 'active'
                          AND tl.active_until IS NULL
-                        WHERE ul.user_id = ?
+                        LEFT JOIN account_risk_states ars ON ars.user_id = u.id
+                        WHERE u.id = ?
+                    ),
+                    tie AS (
+                        SELECT (
+                            EXISTS (
+                                SELECT 1 FROM direct_conversations dc
+                                WHERE (dc.user_a_id = ? AND dc.user_b_id = ?)
+                                   OR (dc.user_a_id = ? AND dc.user_b_id = ?)
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM matches m
+                                WHERE (m.user_a = ? AND m.user_b = ?)
+                                   OR (m.user_a = ? AND m.user_b = ?)
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM activity_events ae
+                                WHERE ae.actor_user_id = ?
+                                  AND ae.recipient_user_id = ?
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM swipe_actions sa
+                                WHERE sa.actor_user_id = ?
+                                  AND sa.target_user_id = ?
+                                  AND sa.action <> 'pass'
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM user_profile_links upl
+                                WHERE upl.status = 'active'
+                                  AND ((upl.user_id = ? AND upl.linked_user_id = ?)
+                                    OR (upl.user_id = ? AND upl.linked_user_id = ?))
+                            )
+                            OR EXISTS (
+                                SELECT 1
+                                FROM travel_trips trip
+                                CROSS JOIN actor_center a
+                                WHERE trip.user_id = ?
+                                  AND trip.status = 'planned'
+                                  AND trip.announce_to_locals = true
+                                  AND trip.ends_on >= current_date
+                                  AND trip.starts_on <= current_date + 14
+                                  AND pynapli_coarse_distance_m(
+                                      a.geom,
+                                      ST_SetSRID(ST_MakePoint(trip.longitude, trip.latitude), 4326)::geography
+                                  ) <= ?
+                            )
+                        ) AS tied
                     )
-                    SELECT EXISTS (
-                        SELECT 1
-                        FROM actor_center a
-                        CROSS JOIN target_center t
-                        WHERE pynapli_coarse_distance_m(a.geom, t.geom) > ?
-                          AND NOT EXISTS (
-                              SELECT 1 FROM direct_conversations dc
-                              WHERE (dc.user_a_id = ? AND dc.user_b_id = ?)
-                                 OR (dc.user_a_id = ? AND dc.user_b_id = ?)
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM matches m
-                              WHERE (m.user_a = ? AND m.user_b = ?)
-                                 OR (m.user_a = ? AND m.user_b = ?)
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM activity_events ae
-                              WHERE ae.actor_user_id = ?
-                                AND ae.recipient_user_id = ?
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM swipe_actions sa
-                              WHERE sa.actor_user_id = ?
-                                AND sa.target_user_id = ?
-                                AND sa.action <> 'pass'
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM user_profile_links upl
-                              WHERE upl.status = 'active'
-                                AND ((upl.user_id = ? AND upl.linked_user_id = ?)
-                                  OR (upl.user_id = ? AND upl.linked_user_id = ?))
-                          )
-                          AND NOT EXISTS (
-                              SELECT 1 FROM travel_trips trip
-                              WHERE trip.user_id = ?
-                                AND trip.status = 'planned'
-                                AND trip.announce_to_locals = true
-                                AND trip.ends_on >= current_date
-                                AND trip.starts_on <= current_date + 14
-                                AND pynapli_coarse_distance_m(
-                                    a.geom,
-                                    ST_SetSRID(ST_MakePoint(trip.longitude, trip.latitude), 4326)::geography
-                                ) <= ?
-                          )
-                    )
+                    SELECT CASE
+                        WHEN (SELECT tied FROM tie) THEN false
+                        -- Not discoverable (or gone): constant, whatever the distance.
+                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.discoverable) THEN false
+                        -- No location to judge.
+                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL) THEN false
+                        -- The actor has no location of their own.
+                        WHEN NOT EXISTS (SELECT 1 FROM actor_center) THEN ?::boolean
+                        -- Beyond reach only when neither the target's Travel point nor their home is in reach.
+                        ELSE EXISTS (
+                            SELECT 1
+                            FROM actor_center a
+                            CROSS JOIN target t
+                            WHERE (t.travel_geom IS NULL OR pynapli_coarse_distance_m(a.geom, t.travel_geom) > ?)
+                              AND (t.home_geom IS NULL OR pynapli_coarse_distance_m(a.geom, t.home_geom) > ?)
+                        )
+                    END
                     """.trimIndent(),
                 ).use { statement ->
                     var index = 1
                     statement.setObject(index++, actorUserId)
                     statement.setObject(index++, targetUserId)
-                    statement.setDouble(index++, reachMeters.toDouble())
                     // Direct conversation, either order.
                     statement.setObject(index++, actorUserId)
                     statement.setObject(index++, targetUserId)
@@ -172,6 +243,11 @@ class JdbcDestinationReachRepository(
                     statement.setObject(index++, actorUserId)
                     // The target's announced trip into the actor's area.
                     statement.setObject(index++, targetUserId)
+                    statement.setDouble(index++, reachMeters.toDouble())
+                    // Actor without a location.
+                    statement.setBoolean(index++, actorWithoutLocationIsBeyond)
+                    // Both distances.
+                    statement.setDouble(index++, reachMeters.toDouble())
                     statement.setDouble(index, reachMeters.toDouble())
                     statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
                 }
