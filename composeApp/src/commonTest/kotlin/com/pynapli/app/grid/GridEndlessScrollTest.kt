@@ -81,6 +81,80 @@ class GridEndlessScrollTest {
         }
 
     @Test
+    fun aPageStartedBeforeAReloadNeverReleasesTheNextPagesFlag() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val repository =
+                EndlessScrollGatedFeeds(
+                    first = GridFeedUi(cards = endlessCards("a", 1..6), nextCursor = "old"),
+                    pages =
+                        mapOf(
+                            "old" to GridFeedUi(cards = endlessCards("x", 1..3), nextCursor = null),
+                            "new" to GridFeedUi(cards = endlessCards("b", 7..9), nextCursor = null),
+                        ),
+                    gate = gate,
+                )
+            val holder = GridStateHolder(repository)
+            holder.load()
+
+            // Page "old" is on the wire when a reload lands with a new order and cursor.
+            val stale = async { holder.loadMore() }
+            runCurrent()
+            repository.first = GridFeedUi(cards = endlessCards("a", 1..6), nextCursor = "new")
+            holder.load()
+            // The trigger asks again: page "new" claims the flag.
+            val fresh = async { holder.loadMore() }
+            runCurrent()
+            assertTrue(holder.state.value.isLoadingMore)
+
+            // Both answer; the stale one is dropped and must not have released the newer claim early.
+            gate.complete(Unit)
+            stale.await()
+            fresh.await()
+            assertEquals(listOf("old", "new"), repository.pageRequests, "each cursor went out once")
+            assertEquals((1..9).map { if (it <= 6) "a$it" else "b$it" }, holder.state.value.cards.map { it.id })
+            assertFalse(holder.state.value.isLoadingMore)
+        }
+
+    @Test
+    fun aStaleReleaseIsSkippedWhileTheNewerPageIsStillOnTheWire() =
+        runTest {
+            val oldGate = CompletableDeferred<Unit>()
+            val newGate = CompletableDeferred<Unit>()
+            val repository =
+                EndlessScrollGatedFeeds(
+                    first = GridFeedUi(cards = endlessCards("a", 1..6), nextCursor = "old"),
+                    pages =
+                        mapOf(
+                            "old" to GridFeedUi(cards = endlessCards("x", 1..3), nextCursor = null),
+                            "new" to GridFeedUi(cards = endlessCards("b", 7..9), nextCursor = null),
+                        ),
+                    gates = mapOf("old" to oldGate, "new" to newGate),
+                )
+            val holder = GridStateHolder(repository)
+            holder.load()
+
+            val stale = async { holder.loadMore() }
+            runCurrent()
+            repository.first = GridFeedUi(cards = endlessCards("a", 1..6), nextCursor = "new")
+            holder.load()
+            val fresh = async { holder.loadMore() }
+            runCurrent()
+
+            // The stale page answers first: the newer page is still in flight, so the flag stays up
+            // and a second trigger cannot send "new" again.
+            oldGate.complete(Unit)
+            stale.await()
+            assertTrue(holder.state.value.isLoadingMore)
+            holder.loadMore()
+            assertEquals(listOf("old", "new"), repository.pageRequests)
+
+            newGate.complete(Unit)
+            fresh.await()
+            assertFalse(holder.state.value.isLoadingMore)
+        }
+
+    @Test
     fun pagingOnlyAppendsAndNeverReordersOrReplacesShownTiles() =
         runTest {
             val shownFirst = endlessCards("a", 1..6)
@@ -136,11 +210,15 @@ class GridEndlessScrollTest {
     ): List<GridProfileCardUi> = range.map { GridProfileCardUi(id = "$prefix$it", displayName = "User $it", online = false, distanceLabel = "1 km") }
 }
 
-/** First page at once; later pages by cursor, each held on [gate] when one is given. */
+/**
+ * First page at once ([first] is swappable); later pages by cursor, each held on its own entry in
+ * [gates], else on [gate] when one is given.
+ */
 private class EndlessScrollGatedFeeds(
-    private val first: GridFeedUi,
+    var first: GridFeedUi,
     private val pages: Map<String, GridFeedUi>,
     private val gate: CompletableDeferred<Unit>? = null,
+    private val gates: Map<String, CompletableDeferred<Unit>> = emptyMap(),
 ) : GridFeedRepository {
     val pageRequests = mutableListOf<String>()
 
@@ -150,7 +228,7 @@ private class EndlessScrollGatedFeeds(
     ): GridFeedUi {
         if (cursor == null) return first
         pageRequests += cursor
-        gate?.await()
+        (gates[cursor] ?: gate)?.await()
         return pages.getValue(cursor)
     }
 }

@@ -188,7 +188,9 @@ A Grindr-style paywall on tap. Server side only so far; the client half is a sep
   filter change starts again; a page of 60 is 20 rows (3–4 phone screens), and a brisk fling is
   about a page every 7 s, so 60 ran out within ~7 minutes of ordinary browsing. 180 covers ~20
   minutes of non-stop fast scrolling (10,800 thumbnail-only, identity-free cards an hour for Free),
-  stays well under `GRID_QUERY`, and still caps scripted re-ranking.
+  stays well under `GRID_QUERY`, and still caps scripted re-ranking. On a wide pane (about 23+ tiles
+  on screen) the client's prefetch asks for page two at first paint, so every Free load, refresh or
+  filter change there spends one locked page; 180 absorbs that.
 - Accepted residual (G3-D): with no window end, a Free viewer can see every ranked person's locked
   tile (approved thumbnail, distance bucket, badges, online dot) in one session, where before only
   the first 600 were reachable. Bounded by `GRID_LOCKED_PAGE`, and the people are ones this viewer is

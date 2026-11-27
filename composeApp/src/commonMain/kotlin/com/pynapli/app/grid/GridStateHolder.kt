@@ -564,16 +564,23 @@ class GridStateHolder(
         }
         val cursor = claimedCursor ?: return
         val filters = claimedFilters ?: return
+        loadMoreClaim += 1
+        val claim = loadMoreClaim
 
         val generation = feedGeneration
         try {
             loadMorePage(filters, cursor, generation)
         } finally {
             // Always release the flag, including on cancellation (e.g. a tab switch mid-request);
-            // otherwise the guard above would block paging for the rest of the session.
-            _state.update { it.copy(isLoadingMore = false) }
+            // otherwise the guard above would block paging for the rest of the session. Only the
+            // latest claim releases it: a reload clears the flag, and a page started before it must
+            // not clear the flag of the page claimed after it (that page's cursor would go out twice).
+            if (claim == loadMoreClaim) _state.update { it.copy(isLoadingMore = false) }
         }
     }
+
+    /** Bumped by every [loadMore] that claims the in-flight flag; see its `finally`. */
+    private var loadMoreClaim = 0
 
     private suspend fun loadMorePage(
         filters: GridFilters,
