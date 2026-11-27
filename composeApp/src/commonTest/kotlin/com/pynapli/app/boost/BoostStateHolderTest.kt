@@ -116,7 +116,11 @@ class BoostStateHolderTest {
 
             holder.load()
             assertTrue(holder.state.value.reportSheetVisible)
-            assertEquals("42 views, 6 Sparks, 3 new chats", holder.state.value.report?.summaryLine())
+            assertEquals(
+                "42 views, 6 Sparks, 3 new chats",
+                holder.state.value.report
+                    ?.summaryLine(),
+            )
 
             holder.dismissReport()
             assertFalse(holder.state.value.reportSheetVisible)
@@ -135,7 +139,11 @@ class BoostStateHolderTest {
             holder.load()
 
             assertFalse(holder.state.value.reportSheetVisible)
-            assertEquals(true, holder.state.value.report?.reportSeen)
+            assertEquals(
+                true,
+                holder.state.value.report
+                    ?.reportSeen,
+            )
         }
 
     @Test
@@ -166,7 +174,11 @@ class BoostStateHolderTest {
             holder.onCountdownEnded()
 
             assertTrue(holder.state.value.reportSheetVisible)
-            assertEquals(false, holder.state.value.report?.active)
+            assertEquals(
+                false,
+                holder.state.value.report
+                    ?.active,
+            )
         }
 
     @Test

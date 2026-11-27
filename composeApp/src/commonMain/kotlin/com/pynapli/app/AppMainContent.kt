@@ -411,7 +411,10 @@ private fun ColumnScope.GridTabContent(
     // G3-B: the header's Boost control (same composable on phone, tablet, desktop and web).
     val boostControl: (@Composable () -> Unit)? =
         if (boostStateHolder != null) {
-            { com.pynapli.app.boost.GridBoostControl(stateHolder = boostStateHolder, onGetBoost = onOpenBoostStore) }
+            {
+                com.pynapli.app.boost
+                    .GridBoostControl(stateHolder = boostStateHolder, onGetBoost = onOpenBoostStore)
+            }
         } else {
             null
         }
