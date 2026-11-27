@@ -48,6 +48,8 @@ internal fun GridHeader(
     travelCityName: String? = null,
     // Opens the Travel mode picker; null leaves the pill as a plain label.
     onOpenTravel: (() -> Unit)? = null,
+    // G3-B: the Boost control (a bolt, or "Boosted · 23:14" while one runs); null hides it.
+    boostControl: (@Composable () -> Unit)? = null,
 ) {
     PynapliScreenHeader(
         leading = {
@@ -65,6 +67,8 @@ internal fun GridHeader(
             )
         },
         actions = {
+            // Before Refresh and Tonight; the chip row below stays as it was.
+            boostControl?.invoke()
             onRefresh?.let { refresh ->
                 PynapliHeaderActionButton(
                     icon = Icons.Filled.Refresh,

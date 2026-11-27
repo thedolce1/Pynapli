@@ -113,6 +113,8 @@ internal fun ColumnScope.PynapliMainContent(
     favoritesStateHolder: com.pynapli.app.grid.FavoritesStateHolder? = null,
     // The app-wide match moment is on screen over the tabs.
     swipeDeckCovered: Boolean = false,
+    // G3-B: the Grid header's Boost control; null hides it.
+    boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
 ) {
     // Pure dispatcher: it reads no state, so a state change only recomposes the child that reads it.
     // (A `when` branch is not its own recomposition scope; a composable function is.)
@@ -177,6 +179,9 @@ internal fun ColumnScope.PynapliMainContent(
                         onOpenTravelStore = { onOpenStore(StorePaywallFocus.Select) },
                         // Locked Grid cards: the plan the server says unlocks them.
                         onOpenUnlockStore = { tier -> onOpenStore(storePaywallFocusForUnlockTier(tier)) },
+                        boostStateHolder = boostStateHolder,
+                        // No Boost to spend: the store's Boost row.
+                        onOpenBoostStore = { onOpenStore(StorePaywallFocus.Boosts) },
                         onOpenAgeVerification = onOpenAgeVerification,
                         onOpenTonight = onOpenTonight,
                         onUseCurrentLocation = onUseCurrentLocation,
@@ -393,6 +398,8 @@ private fun ColumnScope.GridTabContent(
     onOpenPhotoVerification: (() -> Unit)? = null,
     onOpenTravelStore: () -> Unit = onOpenStore,
     onOpenUnlockStore: (unlockTier: String?) -> Unit = { onOpenStore() },
+    boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
+    onOpenBoostStore: () -> Unit = onOpenStore,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val locationState by locationStateHolder.state.collectAsState()
@@ -401,6 +408,13 @@ private fun ColumnScope.GridTabContent(
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val profileImageUrl = mediaAlbumsState.primaryOwnerProfilePhotoUrl()
     val distanceUnit = appSettingsState.settings.distanceUnit
+    // G3-B: the header's Boost control (same composable on phone, tablet, desktop and web).
+    val boostControl: (@Composable () -> Unit)? =
+        if (boostStateHolder != null) {
+            { com.pynapli.app.boost.GridBoostControl(stateHolder = boostStateHolder, onGetBoost = onOpenBoostStore) }
+        } else {
+            null
+        }
 
     // Bounded add-a-photo nudge (ONBOARDING_AUTH_SPEC): only over the
     // grid, only while the profile has no photo, capped/dismissible via
@@ -452,6 +466,7 @@ private fun ColumnScope.GridTabContent(
         onOpenPhotoVerification = onOpenPhotoVerification,
         onOpenTravelStore = onOpenTravelStore,
         onOpenUnlockStore = onOpenUnlockStore,
+        boostControl = boostControl,
     )
 }
 
