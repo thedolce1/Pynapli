@@ -224,7 +224,16 @@ cell) only:
   effective location (a traveller matches only where they travel, never by home). The GiST
   pre-filter pads the radius by 1.6 km of cell slack.
 
-Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`.
+- **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a known
+  place's cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell,
+  nobody else's query reads it, and Visiting soon ignores it (trips into the viewer's own area). A
+  browse centre can only be a directory place and every plan gets 12 a day, so it can't be walked
+  cell by cell. The Select reach rule answers only what the Grid's 100 km step already answers, and
+  only for people the Grid would show; for hidden, incognito or quarantined people it is constant,
+  and refusals are capped at 30 an hour.
+
+Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`,
+`GridBrowseDestinationIntegrationTest`, `DestinationReachIntegrationTest`.
 
 Favorites follow the same rules without a radius: the displayed distance is the public bucket of the
 cell-to-cell distance (as on profile detail), the order key is that public bucket (never finer than the
