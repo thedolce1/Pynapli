@@ -151,9 +151,13 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.FIRST_MESSAGE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.GRID_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
                 // Grid pages reaching into the Section 3 locked window (paywall tiles past the tier depth),
-                // counted on top of GRID_QUERY. A whole Free window is 9 pages of 60 (Social 7 of 90), so 60
-                // an hour is several full scrolls with refreshes, and caps scripted re-ranking of the window.
-                RateLimitPolicy(action = RateLimitedAction.GRID_LOCKED_PAGE, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
+                // counted on top of GRID_QUERY. G3-D made the window endless, so every Free page after the
+                // first spends it, and a refresh or filter change starts the spend again. A page of 60 is 20
+                // rows (3-4 phone screens); a brisk continuous fling is about a page every 7 s, so the old
+                // 60 an hour ran out within ~7 minutes of ordinary browsing. 180 an hour covers ~20 minutes
+                // of non-stop fast scrolling (10,800 thumbnail-only cards, no identity), stays well under
+                // GRID_QUERY's 720, and still caps scripted re-ranking of the locked window.
+                RateLimitPolicy(action = RateLimitedAction.GRID_LOCKED_PAGE, limit = 180, windowSeconds = ONE_HOUR_SECONDS),
                 // The filter sheet's "Show N people" count (plan G2-4): asked debounced while editing, and
                 // answered from a short per-viewer cache, so a few hundred an hour is generous.
                 RateLimitPolicy(action = RateLimitedAction.GRID_COUNT, limit = 360, windowSeconds = ONE_HOUR_SECONDS),
