@@ -160,6 +160,9 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.MEDIA_UPLOAD, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Type-ahead: every debounced keystroke is a query, so the budget is generous.
                 RateLimitPolicy(action = RateLimitedAction.TRAVEL_SEARCH, limit = 600, windowSeconds = ONE_HOUR_SECONDS),
+                // G3-C "Browse a city" (every plan): destinations started per day. Each is a validated known
+                // place; the cap stops the browse centre being walked place by place to triangulate people.
+                RateLimitPolicy(action = RateLimitedAction.TRAVEL_BROWSE, limit = 12, windowSeconds = ONE_DAY_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.AGE_VERIFICATION_START, limit = 5, windowSeconds = ONE_HOUR_SECONDS),
                 // Selfie verification: a new pose each challenge, so cap re-rolling for an easy pose.
                 RateLimitPolicy(action = RateLimitedAction.PHOTO_VERIFICATION_CHALLENGE, limit = 10, windowSeconds = ONE_HOUR_SECONDS),
@@ -254,6 +257,7 @@ object RateLimitedAction {
     const val GRID_COUNT = "grid_count"
     const val MEDIA_UPLOAD = "media_upload"
     const val TRAVEL_SEARCH = "travel_search"
+    const val TRAVEL_BROWSE = "travel_browse"
     const val AGE_VERIFICATION_START = "age_verification_start"
     const val PHOTO_VERIFICATION_CHALLENGE = "photo_verification_challenge"
     const val PHOTO_VERIFICATION_SUBMIT = "photo_verification_submit"

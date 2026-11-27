@@ -123,6 +123,7 @@ private class CountingGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         calls++
         val startIndex = cursor?.orderBucket?.plus(1) ?: 0

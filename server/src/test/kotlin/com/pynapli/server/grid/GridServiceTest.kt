@@ -736,6 +736,7 @@ private class StaticGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult = result
 }
 
@@ -751,6 +752,7 @@ private class CapturingGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         receivedCursors += cursor
         return result
@@ -773,6 +775,7 @@ private class RadiusAwareGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         receivedRadii += radiusMeters
         return if (radiusMeters >= minMatchRadiusMeters) {
@@ -812,6 +815,7 @@ private class LimitAwareGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         receivedLimits += limit
         receivedCursors += cursor

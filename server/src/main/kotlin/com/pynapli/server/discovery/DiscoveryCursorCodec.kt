@@ -180,6 +180,9 @@ class DiscoveryCursorCodec(
             // "Visiting soon": a different list with its own keyset order (arrival day first), so its
             // cursors must never continue Nearby or the reverse. Appended only when set.
             visitingSoonOnly: Boolean = false,
+            // G3-C "Browse a city": the destination cell the page was ranked from. A browse cursor
+            // continues only that destination, never nearby or another place. Appended only when set.
+            browseCellKey: String? = null,
         ): String {
             val normalized =
                 buildString {
@@ -232,6 +235,7 @@ class DiscoveryCursorCodec(
                     widenedFromRadiusMeters?.let { append("|widenedFrom=").append(it) }
                     if (acceptLockedCards) append("|lockedCards=true")
                     if (visitingSoonOnly) append("|visitingSoon=true")
+                    browseCellKey?.let { append("|browse=").append(it) }
                 }
             return sha256Base64Url(normalized)
         }

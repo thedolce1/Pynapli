@@ -8,6 +8,9 @@ import com.pynapli.server.discovery.discoveryFiltersFrom
 import com.pynapli.server.distance.CoarseLocation
 import com.pynapli.server.distance.toPublicDistanceLabel
 import com.pynapli.server.distance.toPublicDistanceMeters
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.BrowseCenterResolver
+import com.pynapli.server.location.centerFor
 import com.pynapli.server.media.MediaAssetUrlResolver
 import com.pynapli.server.media.MediaImageResolver
 import com.pynapli.server.media.MediaImageSet
@@ -51,12 +54,17 @@ class GridService(
     private val lockedCardTokens: LockedGridCardTokens = LockedGridCardTokens("pynapli-local-dev-discovery-cursor-secret"),
     // G2-2: tile photos use the server-made thumbnail when ready, with stable cache keys.
     private val mediaImages: MediaImageResolver? = null,
+    // G3-C "Browse a city": resolves a request's browse token to the destination cell it ranks from.
+    private val browseCenters: BrowseCenterResolver? = null,
 ) {
     suspend fun queryGrid(
         viewerUserId: UUID,
         request: GridQueryRequestDto,
     ): GridQueryResponseDto {
         profile("grid.rateLimit") { requireGridQueryRateLimit(viewerUserId) }
+        // G3-C: a browse token ranks this page from the destination's cell, for this viewer only. It is
+        // part of every cursor scope below, so a browse cursor never continues nearby or the reverse.
+        val browseCenter = browseCenterFor(viewerUserId, request)
         val radiusMeters =
             profile("grid.radius") {
                 // L-09: snap UP to a fixed step so the radius cannot be binary-searched.
@@ -101,6 +109,7 @@ class GridService(
                 // G2-1: Visiting soon has its own keyset order (arrival day first), so its cursors never
                 // continue Nearby. Part of every scope, the page-size fallbacks included.
                 visitingSoonOnly = request.visitingSoonOnly,
+                browseCellKey = browseCenter?.cellKey(),
             )
         val cursorScopeHash = profile("grid.cursorScope") { gridScope(pageLimit, widened = false) }
         // Sparse-area widening (plan G10) pages under its own scope: the widened radius plus the radius
@@ -197,11 +206,11 @@ class GridService(
                     if (request.visitingSoonOnly) {
                         // Every Grid filter, soonest arrival first, paged by its own cursor. Blocks, hides
                         // and contact blocks are applied in SQL (so pages fill) and again below.
-                        repository.queryVisitingSoon(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds)
+                        repository.queryVisitingSoon(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds, browseCenter)
                     } else {
                         // The contact-block set goes in too: "Linked" must treat a partner hiding from
                         // the viewer as not shown, exactly as the card below strips their mini.
-                        repository.queryNearby(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds)
+                        repository.queryNearby(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds, browseCenter)
                     }
                 }
             if (!result.viewerHadLocation) throw GridException("LOCATION_REQUIRED")
@@ -321,6 +330,7 @@ class GridService(
     ): GridCountResponseDto {
         val decision = rateLimitService?.check(viewerUserId, RateLimitedAction.GRID_COUNT)
         if (decision != null && !decision.allowed) throw GridException("RATE_LIMITED")
+        val browseCenter = browseCenterFor(viewerUserId, request)
         val radiusMeters = CoarseLocation.snapRadiusMeters(request.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
         val filters = gridFiltersFrom(request)
         requireLifestyleFilterAccess(viewerUserId, filters)
@@ -345,6 +355,7 @@ class GridService(
                         onlineOnly = request.onlineOnly,
                         acceptLockedCards = request.acceptLockedCards,
                         visitingSoonOnly = request.visitingSoonOnly,
+                        browseCellKey = browseCenter?.cellKey(),
                     ),
                 )
                 append('|').append((blockedRelatedIds.sorted() + hiddenProfileIds.sorted()).hashCode())
@@ -353,9 +364,9 @@ class GridService(
 
         val ranked =
             if (request.visitingSoonOnly) {
-                repository.queryVisitingSoon(viewerUserId, radiusMeters, cap, filters, null, hiddenFromViewerIds)
+                repository.queryVisitingSoon(viewerUserId, radiusMeters, cap, filters, null, hiddenFromViewerIds, browseCenter)
             } else {
-                repository.queryNearbyForCount(viewerUserId, radiusMeters, cap, filters, hiddenFromViewerIds)
+                repository.queryNearbyForCount(viewerUserId, radiusMeters, cap, filters, hiddenFromViewerIds, browseCenter)
             }
         if (!ranked.viewerHadLocation) throw GridException("LOCATION_REQUIRED")
         val visible = ranked.cards.visibleToViewer(blockedRelatedIds, hiddenProfileIds, filters)
@@ -376,6 +387,12 @@ class GridService(
     }
 
     private val countCache = GridCountCache()
+
+    /** The request's browse centre, or null when not browsing; a stale or foreign token is refused. */
+    private fun browseCenterFor(
+        viewerUserId: UUID,
+        request: GridQueryRequestDto,
+    ): BrowseCenter? = browseCenters.centerFor(viewerUserId, request.browseToken) { throw GridException("INVALID_BROWSE_TOKEN") }
 
     private suspend fun requireGridQueryRateLimit(viewerUserId: UUID) {
         val decision = rateLimitService?.check(viewerUserId, RateLimitedAction.GRID_QUERY) ?: return

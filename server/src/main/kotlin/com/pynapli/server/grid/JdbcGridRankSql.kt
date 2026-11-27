@@ -2,6 +2,8 @@ package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.util.UUID
 
@@ -35,6 +37,9 @@ internal fun Connection.queryGridRank(
     cursor: GridCursorAnchor? = null,
     // People hiding from the viewer (contact blocks): never counted as a shown partner (linkedOnly).
     hiddenFromViewerIds: Set<UUID> = emptySet(),
+    // G3-C "Browse a city": replaces the viewer's centre (never anyone else's), so the browser is
+    // ranked from the destination but never appears there.
+    browseCenter: BrowseCenter? = null,
 ): List<GridRankRow> {
     val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
     val sql =
@@ -42,10 +47,10 @@ internal fun Connection.queryGridRank(
         WITH viewer_location AS (
             -- Passport/travel mode (SWIPE_IMPLEMENTATION_SPEC L339-354): when the
             -- viewer has an active travel_locations row, its geom overrides the
-            -- real GPS location for discovery.
+            -- real GPS location for discovery. A G3-C browse centre, when set, overrides both.
             -- Ranked from the CENTRE OF THE VIEWER'S CELL, never their exact GPS (L-10/L-14): every
             -- distance, radius test and order key below is a function of (viewer cell, target cell).
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+            SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

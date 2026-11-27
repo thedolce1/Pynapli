@@ -1,6 +1,7 @@
 package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
+import com.pynapli.server.location.BrowseCenter
 import java.util.UUID
 
 interface GridRepository {
@@ -13,6 +14,8 @@ interface GridRepository {
         // People hiding from the viewer ("Hide from people you know"). The partner rule (linkedOnly)
         // never counts one of them as a partner shown to the viewer, as the card strips their mini.
         hiddenFromViewerIds: Set<UUID> = emptySet(),
+        // G3-C "Browse a city": rank from this destination cell instead of the viewer's own centre.
+        browseCenter: BrowseCenter? = null,
     ): GridQueryResult
 
     /**
@@ -26,7 +29,8 @@ interface GridRepository {
         limit: Int,
         filters: DiscoveryFilters = DiscoveryFilters(),
         hiddenFromViewerIds: Set<UUID> = emptySet(),
-    ): GridQueryResult = queryNearby(viewerUserId, radiusMeters, limit, filters, null, hiddenFromViewerIds)
+        browseCenter: BrowseCenter? = null,
+    ): GridQueryResult = queryNearby(viewerUserId, radiusMeters, limit, filters, null, hiddenFromViewerIds, browseCenter)
 
     /**
      * People whose announced planned trip reaches the viewer's area within two weeks and who pass every
@@ -40,6 +44,7 @@ interface GridRepository {
         filters: DiscoveryFilters = DiscoveryFilters(),
         cursor: GridCursorAnchor? = null,
         hiddenFromViewerIds: Set<UUID> = emptySet(),
+        browseCenter: BrowseCenter? = null,
     ): GridQueryResult = GridQueryResult(viewerHadLocation = true, cards = emptyList())
 }
 

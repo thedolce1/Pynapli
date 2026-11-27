@@ -1,6 +1,8 @@
 package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.time.LocalDate
 import java.util.UUID
@@ -38,12 +40,14 @@ internal fun Connection.queryVisitingSoonRank(
     orderSeed: String,
     hiddenFromViewerIds: Set<UUID>,
     cursor: GridCursorAnchor?,
+    // G3-C: people visiting the browsed destination soon, from that destination's cell.
+    browseCenter: BrowseCenter? = null,
 ): List<VisitingSoonRow> {
     val sql =
         """
         WITH viewer_location AS (
             -- The viewer's cell centre, as on the Grid (L-09/L-10): membership is cell-to-cell.
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+            SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

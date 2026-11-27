@@ -23,6 +23,8 @@ internal class CommerceTravelDependencies(
     val travelPlaceSearchService: TravelPlaceSearchService,
     val playStoreSubscriptionSyncWorker: PlayStoreSubscriptionSyncWorker?,
     val travelTripService: com.pynapli.server.location.TravelTripService,
+    // G3-C "Browse a city" (every plan): viewer-only destination tokens for the Grid and Swipe.
+    val destinationBrowseService: com.pynapli.server.location.DestinationBrowseService,
 )
 
 internal fun buildCommerceTravelDependencies(
@@ -78,8 +80,20 @@ internal fun buildCommerceTravelDependencies(
             null
         }
 
+    val destinationBrowseService =
+        com.pynapli.server.location.DestinationBrowseService(
+            travelLocationService = travelLocationService,
+            tokenCodec =
+                com.pynapli.server.location
+                    .BrowseTokenCodec(config.discoveryCursorSecret),
+            rateLimitService = rateLimitService,
+            riskPolicyService = riskPolicyService,
+            placeRepository = travelPlaceRepository,
+        )
+
     return CommerceTravelDependencies(
         subscriptionService = subscriptionService,
+        destinationBrowseService = destinationBrowseService,
         travelLocationService = travelLocationService,
         travelPlaceSearchService = travelPlaceSearchService,
         playStoreSubscriptionSyncWorker = playStoreSubscriptionSyncWorker,

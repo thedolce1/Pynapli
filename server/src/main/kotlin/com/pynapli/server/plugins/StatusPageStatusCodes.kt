@@ -59,6 +59,7 @@ internal fun gridStatusFor(code: String): HttpStatusCode =
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "INVALID_GRID_FILTER" -> HttpStatusCode.BadRequest
         "INVALID_GRID_CURSOR" -> HttpStatusCode.BadRequest
+        "INVALID_BROWSE_TOKEN" -> HttpStatusCode.BadRequest
         // Favorites share the Grid's exception type.
         "PROFILE_NOT_FOUND" -> HttpStatusCode.NotFound
         "FAVORITES_LIMIT_REACHED" -> HttpStatusCode.Conflict
@@ -89,6 +90,7 @@ internal fun travelLocationStatusFor(code: String): HttpStatusCode =
         -> HttpStatusCode.Forbidden
         "TRAVEL_PREVIEW_RATE_LIMITED",
         "TRAVEL_SWITCH_LIMITED",
+        "TRAVEL_BROWSE_LIMITED",
         "RATE_LIMITED",
         -> HttpStatusCode.TooManyRequests
         "TRIP_OVERLAPS",
@@ -164,6 +166,7 @@ internal fun activityStatusFor(code: String): HttpStatusCode =
         -> HttpStatusCode.NotFound
         "FLIRT_NOT_ALLOWED",
         "ALBUM_REQUEST_NOT_ALLOWED",
+        "DESTINATION_SELECT_REQUIRED",
         -> HttpStatusCode.Forbidden
         "INVALID_FLIRT_TARGET",
         "INVALID_ALBUM_REQUEST_TARGET",
@@ -178,6 +181,7 @@ internal fun messagingStatusFor(code: String): HttpStatusCode =
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "RISK_RESTRICTED",
         "ENTITLEMENT_REQUIRED",
+        "DESTINATION_SELECT_REQUIRED",
         -> HttpStatusCode.Forbidden
         "CONVERSATION_NOT_FOUND",
         "MESSAGE_NOT_FOUND",
@@ -240,6 +244,7 @@ internal fun swipeStatusFor(code: String): HttpStatusCode =
         "AGE_VERIFICATION_REQUIRED",
         "INTRO_NOTE_INVENTORY_REQUIRED",
         "PINEAPPLE_LIKE_INVENTORY_REQUIRED",
+        "DESTINATION_SELECT_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED" -> HttpStatusCode.Conflict
         "PINEAPPLE_LIKE_NOTE_TOO_LONG" -> HttpStatusCode.BadRequest
@@ -253,6 +258,7 @@ internal fun swipeStatusFor(code: String): HttpStatusCode =
         "STALE_SWIPE_DECK_SESSION",
         "INVALID_SWIPE_CARD_TOKEN",
         "INVALID_SWIPE_CURSOR",
+        "INVALID_BROWSE_TOKEN",
         "INTRO_NOTE_EMPTY",
         "INTRO_NOTE_TOO_LONG",
         -> HttpStatusCode.BadRequest

@@ -63,6 +63,10 @@ data class GridQueryRequestDto(
     // resultLimitReached. With it the grid keeps paging past the depth with locked cards up to the next
     // tier's depth. The server alone decides which cards are locked.
     val acceptLockedCards: Boolean = false,
+    // G3-C "Browse a city" (every plan): the sealed token from POST /v1/location/browse. The Grid is
+    // ranked from that destination's cell instead of the viewer's own, for this viewer only; it never
+    // moves the viewer, never shows them there, and is part of the cursor scope. Old clients omit it.
+    val browseToken: String? = null,
 )
 
 @Serializable
