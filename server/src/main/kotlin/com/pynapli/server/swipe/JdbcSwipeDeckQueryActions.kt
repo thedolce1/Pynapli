@@ -2,6 +2,7 @@ package com.pynapli.server.swipe
 
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.profiling.profile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,12 +32,14 @@ internal class JdbcSwipeDeckQueryActions(
         hiddenFromViewerIds: Set<UUID> = emptySet(),
         // A Psync deck's other partner: partner rules and minis must hold for both partners.
         coViewerUserId: UUID? = null,
+        // G3-C "Browse a city": deal from this destination cell (shares the window keyed by that cell).
+        browseCenter: BrowseCenter? = null,
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             dataSource.connection.use { connection ->
                 val viewerLocationKey =
                     profile("swipe.deck.repo.viewerLocation") {
-                        connection.findViewerLocationCacheKey(viewerUserId)
+                        connection.findViewerLocationCacheKey(viewerUserId, browseCenter)
                     }
 
                 if (viewerLocationKey == null) {
@@ -60,6 +63,7 @@ internal class JdbcSwipeDeckQueryActions(
                             excludedTargetUserIds = discoveryExcludedTargetIds,
                             hiddenFromViewerIds = hiddenFromViewerIds,
                             coViewerUserId = coViewerUserId,
+                            browseCenter = browseCenter,
                         )
                     }
 
@@ -124,9 +128,11 @@ internal class JdbcSwipeDeckQueryActions(
         excludedTargetUserIds: Set<UUID>,
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
+        browseCenter: BrowseCenter?,
     ): List<DeckRankRow> {
         if (filters.linkedOnly == true) {
-            val linkedTargetIds = listLinkedCandidateUserIdsNear(viewerUserId, radiusMeters, hiddenFromViewerIds, coViewerUserId)
+            val linkedTargetIds =
+                listLinkedCandidateUserIdsNear(viewerUserId, radiusMeters, hiddenFromViewerIds, coViewerUserId, browseCenter = browseCenter)
             if (linkedTargetIds.isEmpty()) return emptyList()
             val linkedRows =
                 queryDeckRank(
@@ -139,12 +145,16 @@ internal class JdbcSwipeDeckQueryActions(
                     forcedTargetUserIds = linkedTargetIds,
                     hiddenFromViewerIds = hiddenFromViewerIds,
                     coViewerUserId = coViewerUserId,
+                    browseCenter = browseCenter,
                 )
             return SwipeDeckBoostPlacement.arrange(linkedRows, limit)
         }
 
         if (!filters.isRankCacheEligible() || !deckRankCache.isEnabled()) {
-            return SwipeDeckBoostPlacement.arrange(queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId), limit)
+            return SwipeDeckBoostPlacement.arrange(
+                queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId, browseCenter),
+                limit,
+            )
         }
 
         // One ranked window per (viewer cell, radius step, filter class), shared by every viewer in
@@ -166,6 +176,7 @@ internal class JdbcSwipeDeckQueryActions(
                     filters = filters,
                     excludedTargetUserIds = emptySet(),
                     userSpecificViewerId = null,
+                    browseCenter = browseCenter,
                 )
             }
         val swipedTargetIds = listActiveSwipedTargetIds(viewerUserId, cachedRows.mapTo(mutableSetOf()) { it.userId })
@@ -181,7 +192,10 @@ internal class JdbcSwipeDeckQueryActions(
             return SwipeDeckBoostPlacement.arrange(remaining, limit)
         }
 
-        return SwipeDeckBoostPlacement.arrange(queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId), limit)
+        return SwipeDeckBoostPlacement.arrange(
+            queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId, browseCenter),
+            limit,
+        )
     }
 
     // Uncached rank for one viewer: self, already-swiped and session exclusions applied in SQL.
@@ -193,6 +207,7 @@ internal class JdbcSwipeDeckQueryActions(
         excludedTargetUserIds: Set<UUID>,
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
+        browseCenter: BrowseCenter?,
     ): List<DeckRankRow> =
         queryDeckRank(
             viewerUserId = viewerUserId,
@@ -203,6 +218,7 @@ internal class JdbcSwipeDeckQueryActions(
             userSpecificViewerId = viewerUserId,
             hiddenFromViewerIds = hiddenFromViewerIds,
             coViewerUserId = coViewerUserId,
+            browseCenter = browseCenter,
         )
 
     private fun Connection.listHiddenProfileIds(viewerUserId: UUID): Set<UUID> =

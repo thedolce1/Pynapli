@@ -59,6 +59,8 @@ internal fun buildSwipeDependencies(
     matchConversationOpener: com.pynapli.server.messaging.MatchConversationOpener? = null,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     mediaImageResolver: com.pynapli.server.media.MediaImageResolver? = null,
+    browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ): SwipeDependencies {
     val swipeRepository = JdbcSwipeRepository(dataSource)
     val swipeService =
@@ -80,6 +82,8 @@ internal fun buildSwipeDependencies(
             mediaImages = mediaImageResolver,
             viewerTrustRepository = JdbcGridViewerTrustRepository(dataSource),
             hiddenProfileRepository = hiddenProfileRepository,
+            browseCenters = browseCenters,
+            destinationReachPolicy = destinationReachPolicy,
         )
     val psyncSessionService =
         PsyncSessionService(

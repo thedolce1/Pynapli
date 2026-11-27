@@ -6,6 +6,8 @@ import com.pynapli.server.discovery.LifestyleFilterSql
 import com.pynapli.server.discovery.LinkedPartnerFilterSql
 import com.pynapli.server.discovery.PartnerFilterSql
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.util.UUID
 
@@ -44,6 +46,8 @@ internal fun Connection.queryDeckRank(
     hiddenFromViewerIds: Set<UUID> = emptySet(),
     // A Psync deck's other partner: the partner rules (Linked, verified couples) must hold for both.
     coViewerUserId: UUID? = null,
+    // G3-C "Browse a city": rank from the destination cell; only the viewer's centre moves.
+    browseCenter: BrowseCenter? = null,
 ): List<DeckRankRow> {
     val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
     val partnerViewers = listOfNotNull(viewerUserId, coViewerUserId)
@@ -77,7 +81,7 @@ internal fun Connection.queryDeckRank(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
-            CROSS JOIN LATERAL (SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom) cell
+            CROSS JOIN LATERAL (SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom) cell
             WHERE ul.user_id = ?
         ),
         candidate_ids AS (

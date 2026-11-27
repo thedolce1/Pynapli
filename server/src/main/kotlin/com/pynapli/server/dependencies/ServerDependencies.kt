@@ -500,6 +500,8 @@ class ServerDependencies(
                     matchConversationOpener = messaging.messagingService.matchConversationOpener,
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
+                    browseCenters = commerceTravel.destinationBrowseService.asResolver(),
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             return ServerDependencies(
                 config = config,
