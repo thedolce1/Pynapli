@@ -97,7 +97,7 @@ class ProfileComposerStateHolder(
                     _state.update {
                         it.copy(
                             isSending = false,
-                            errorMessage = result.error.message.takeUnless { selectRequired },
+                            errorMessage = result.error.message,
                             destinationSelectRequired = selectRequired,
                         )
                     }

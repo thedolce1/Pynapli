@@ -158,7 +158,9 @@ class ProfileDetailStateHolder(
                     current.copy(
                         isSendingFlirt = false,
                         destinationSelectRequired = selectRequired || current.destinationSelectRequired,
-                        errorMessage = result.error.message.takeUnless { selectRequired },
+                        // Kept even when the Grid pager shows the upgrade banner: the Swipe and overlay
+                        // profile sheets have no banner and must still say why.
+                        errorMessage = result.error.message,
                     )
                 }
             }
@@ -232,7 +234,7 @@ class ProfileDetailStateHolder(
                     current.copy(
                         isRequestingAlbum = false,
                         destinationSelectRequired = selectRequired || current.destinationSelectRequired,
-                        errorMessage = result.error.message.takeUnless { selectRequired },
+                        errorMessage = result.error.message,
                     )
                 }
             }

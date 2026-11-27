@@ -5,7 +5,9 @@ import com.pynapli.server.location.DestinationBrowseService
 import com.pynapli.server.location.JdbcTravelLocationRepository
 import com.pynapli.server.location.TravelLocationService
 import com.pynapli.server.location.asResolver
+import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.StaticSubscriptionRepository
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import io.kotest.core.spec.style.StringSpec
@@ -26,9 +28,8 @@ import kotlin.test.assertTrue
  * G3-C "Browse a city": any plan ranks a destination's Grid from a sealed browse token. Browsing is
  * viewer-only: it writes no Travel mode row, the browser never appears in the destination's Grid, its
  * cursors never continue nearby (or the reverse), and a token is bound to the viewer who started it.
- * The browse endpoint has no plan gate at all (DestinationBrowseService); these run with no
- * subscription service, which the Grid treats as unrestricted, and the Select-only part (reaching
- * people there) is pinned in DestinationReachIntegrationTest.
+ * The browse endpoint has no plan gate at all (DestinationBrowseService); every viewer here is on
+ * Free, and the Select-only part (reaching people there) is pinned in DestinationReachIntegrationTest.
  */
 class GridBrowseDestinationIntegrationTest :
     StringSpec({
@@ -59,6 +60,8 @@ class GridBrowseDestinationIntegrationTest :
         ): GridService =
             GridService(
                 repository = JdbcGridRepository(dataSource, rankCacheTtl = cacheTtl),
+                // Every viewer here is on Free (no subscription row): browsing needs no plan.
+                subscriptionService = SubscriptionService(StaticSubscriptionRepository(), entitlementCacheTtl = Duration.ZERO),
                 browseCenters = browseService(at).asResolver(),
                 clock = at,
             )

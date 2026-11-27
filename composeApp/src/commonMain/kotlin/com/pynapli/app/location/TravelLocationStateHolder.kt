@@ -28,7 +28,8 @@ import kotlinx.coroutines.flow.update
  * G3-C "Browse a city" (every plan): [startBrowse] gets a sealed browse token for a picked place.
  * The Grid and Swipe send it on every request ([browseToken]) and are ranked from that city for this
  * viewer only; nothing about the viewer moves and nobody there sees them. [stopBrowsing] goes back to
- * nearby; Travel mode replaces a browse. The token lives in memory only (never on disk).
+ * nearby; Travel mode replaces a browse. The holder keeps the token in memory; a queued swipe keeps
+ * the token of the deck it came from, so the persisted swipe queue may hold one until it expires (12 h).
  */
 class TravelLocationStateHolder(
     private val repository: TravelLocationRepository,

@@ -233,9 +233,8 @@ class GridStateHolder(
                         errorMessage = null,
                     )
                 }
-                // Persist the fresh cards for an instant first paint on next open (best-effort), but
-                // never a browsed city's (G3-C): the snapshot is the viewer's own nearby Grid.
-                if (!isBrowsing()) saveSnapshot(feed.cards)
+                // Persist the fresh cards for an instant first paint on next open (best-effort).
+                saveSnapshot(feed.cards)
             }.onFailure { error ->
                 // Superseded (filter change, reload, sign-out) while on the wire: its refusal must not
                 // write old filters or prompts over the newer state, or into the next account's.
@@ -244,8 +243,10 @@ class GridStateHolder(
                     _serverHasLocation.value = false
                 }
                 if ((error as? GridFeedException)?.code == INVALID_BROWSE_TOKEN) {
-                    // The browse ended server-side (12 h). Back to nearby; that reload replaces this.
+                    // The browse ended server-side (12 h): end it here and ask again, nearby, with the
+                    // same filters (bounded: the re-ask carries no token, so it can't be refused for one).
                     onBrowseTokenRejected()
+                    reaskWithout = filters
                     return@onFailure
                 }
                 val code = (error as? GridFeedException)?.code
@@ -314,7 +315,15 @@ class GridStateHolder(
         val filters = current.filters
         liveRefreshInFlight = true
         try {
-            val feed = runCatchingCancellable { repository.loadGrid(filters) }.getOrNull() ?: return
+            val feed =
+                runCatchingCancellable { repository.loadGrid(filters) }.getOrElse { error ->
+                    // G3-C: the browse expired while the Grid sat on screen: back to nearby, for real.
+                    if ((error as? GridFeedException)?.code == INVALID_BROWSE_TOKEN) {
+                        onBrowseTokenRejected()
+                        load()
+                    }
+                    return
+                }
             // A reload, filter change or sign-out happened meanwhile: this answer describes old cards.
             if (generation != feedGeneration || _state.value.filters != filters) return
             val answeredAt = timeSource.markNow()
@@ -403,6 +412,8 @@ class GridStateHolder(
      * photo should not sit on the device beyond the live Grid.
      */
     private suspend fun saveSnapshot(cards: List<GridProfileCardUi>) {
+        // G3-C: never a browsed city's cards; the cold-start snapshot is the viewer's own nearby Grid.
+        if (isBrowsing()) return
         runCatchingCancellable { snapshotStore.save(cards.withoutLockedCards()) }
     }
 
@@ -603,6 +614,13 @@ class GridStateHolder(
                 }
             }.onFailure { error ->
                 if (generation != feedGeneration) return@onFailure
+                if ((error as? GridFeedException)?.code == INVALID_BROWSE_TOKEN) {
+                    // G3-C: the browse expired mid-scroll; this list is another city's. Reload nearby.
+                    _state.update { it.copy(isLoadingMore = false) }
+                    onBrowseTokenRejected()
+                    load()
+                    return@onFailure
+                }
                 _state.update { existing ->
                     existing.copy(
                         isLoadingMore = false,
