@@ -69,7 +69,11 @@ class SwipeBrowseCityTest {
 
             assertEquals("DESTINATION_SELECT_REQUIRED", holder.state.value.errorCode)
             assertEquals("Like people in another city with Select.", holder.state.value.paywallMessage)
-            assertTrue(holder.state.value.cards.any { it.userId == "maya" }, "the refused card comes back")
+            assertTrue(
+                holder.state.value.cards
+                    .any { it.userId == "maya" },
+                "the refused card comes back",
+            )
         }
 }
 
