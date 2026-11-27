@@ -153,6 +153,23 @@ class BoostStateHolderTest {
         }
 
     @Test
+    fun aClockAheadOfTheServerStillGetsTheReportOnceTheServerSaysItEnded() =
+        runTest {
+            val repository =
+                FakeBoostRepository(
+                    status = BoostStatus(available = 0, activeEndsAt = "2026-11-27T21:00:00Z"),
+                    report = boostReportForTest(active = true),
+                    reportAfterRead = boostReportForTest(active = false),
+                )
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+
+            holder.onCountdownEnded()
+
+            assertTrue(holder.state.value.reportSheetVisible)
+            assertEquals(false, holder.state.value.report?.active)
+        }
+
+    @Test
     fun aReportFromLongAgoIsNotPushedButCanStillBeOpened() =
         runTest {
             val repository =
@@ -210,6 +227,8 @@ private class FakeBoostRepository(
     var status: BoostStatus,
     var activation: AppResult<BoostActivationDto> = AppResult.Success(boostActivationForTest(alreadyActive = false)),
     var report: BoostReportDto? = null,
+    // Answered from the second report read on (the server catching up with a device clock).
+    private var reportAfterRead: BoostReportDto? = null,
 ) : BoostRepository {
     var activations = 0
         private set
@@ -222,7 +241,14 @@ private class FakeBoostRepository(
         return activation
     }
 
-    override suspend fun latestReport(): AppResult<BoostReportDto?> = AppResult.Success(report)
+    override suspend fun latestReport(): AppResult<BoostReportDto?> {
+        val answer = report
+        reportAfterRead?.let { next ->
+            report = next
+            reportAfterRead = null
+        }
+        return AppResult.Success(answer)
+    }
 
     override suspend fun markReportSeen(activationId: String): AppResult<BoostReportDto?> {
         markedSeen += activationId

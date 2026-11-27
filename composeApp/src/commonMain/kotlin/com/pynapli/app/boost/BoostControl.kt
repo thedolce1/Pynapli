@@ -88,24 +88,31 @@ fun GridBoostControl(
             val left = boostSecondsLeft(endsAt, Clock.System.now())
             value = left
             if (left == null) {
-                stateHolder.onCountdownEnded()
+                // Outside this producer: the refetch changes activeEndsAt, which restarts (cancels) it.
+                scope.launch { stateHolder.onCountdownEnded() }
                 break
             }
             delay(1_000)
         }
     }
 
+    // Opens at once with what is known, then refetches (a failed first load, or a Boost bought or
+    // started on another device).
+    val openBoostSheet: () -> Unit = {
+        stateHolder.openSheet()
+        scope.launch { stateHolder.load() }
+    }
     val running = secondsLeft
     if (running != null) {
         BoostCountdownPill(
             label = boostCountdownLabel(running),
-            onClick = stateHolder::openSheet,
+            onClick = openBoostSheet,
         )
     } else {
         PynapliHeaderActionButton(
             icon = Icons.Filled.Bolt,
             contentDescription = if (state.available > 0) "Boost: ${state.available} available" else "Boost",
-            onClick = stateHolder::openSheet,
+            onClick = openBoostSheet,
             modifier = Modifier.testTag(BoostTestTags.CONTROL),
             tint = PynapliColors.Accent,
         )

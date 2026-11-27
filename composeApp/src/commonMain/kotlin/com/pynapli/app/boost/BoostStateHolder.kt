@@ -3,6 +3,7 @@ package com.pynapli.app.boost
 import androidx.compose.runtime.Immutable
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.BoostReportDto
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -150,9 +151,18 @@ class BoostStateHolder(
         }
     }
 
-    /** The countdown reached zero: ask the server what is true now (the clock may be off). */
+    /**
+     * The countdown reached zero: ask the server what is true now. A device clock running ahead of the
+     * server sees the Boost still running, so ask again a few times before leaving it to the next open.
+     */
     suspend fun onCountdownEnded() {
         load()
+        var attempts = 0
+        while (_state.value.report?.active == true && attempts < COUNTDOWN_END_RETRIES) {
+            delay(COUNTDOWN_END_RETRY_MILLIS)
+            load()
+            attempts += 1
+        }
     }
 
     /** Signed out: never show this account's Boost to the next one. */
@@ -163,6 +173,8 @@ class BoostStateHolder(
 
     internal companion object {
         const val BOOST_INVENTORY_REQUIRED = "BOOST_INVENTORY_REQUIRED"
+        const val COUNTDOWN_END_RETRIES = 5
+        const val COUNTDOWN_END_RETRY_MILLIS = 3_000L
     }
 }
 
