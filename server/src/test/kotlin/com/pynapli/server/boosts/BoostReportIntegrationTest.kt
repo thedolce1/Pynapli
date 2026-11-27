@@ -163,6 +163,24 @@ class BoostReportIntegrationTest {
     }
 
     @Test
+    fun aFirstReadMoreThanAWeekAfterTheBoostStillCountsItsViews() {
+        runBlocking {
+            val booster = person("booster")
+            val oldStart = now.minus(Duration.ofDays(9))
+            val oldEnd = oldStart.plus(Duration.ofMinutes(60))
+            boostRow(booster, oldStart, oldEnd, status = "expired")
+            event(booster, person("viewer"), "profile_view", oldStart.plus(Duration.ofMinutes(10)))
+            event(booster, person("flirter"), "flirt", oldStart.plus(Duration.ofMinutes(15)))
+
+            // Eight days after the end: the freeze happens now and must not drop the window's views.
+            val report = service(at = oldEnd.plus(Duration.ofDays(8))).latestReport(booster)
+
+            assertEquals(1, report.profileViews)
+            assertEquals(1, report.sparks)
+        }
+    }
+
+    @Test
     fun aRunningBoostCountsSoFarAndIsNotFrozen() {
         runBlocking {
             val booster = person("booster")

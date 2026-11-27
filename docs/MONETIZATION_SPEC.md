@@ -388,8 +388,9 @@ Current implementation:
 What the booster RECEIVED during one Boost, as counts of distinct people, never who:
 
 - **People who viewed you**: profile views that Viewed Me would list: the booster shows in Viewed
-  lists, the viewer is not incognito and shows in Viewed lists, the view is in the 7-day Viewed Me
-  window.
+  lists, the viewer is not incognito and shows in Viewed lists. Viewed Me's 7-day cutoff is not
+  applied (it is measured from the moment of reading, and the Boost window already bounds the
+  views), so a first read more than a week after the Boost still freezes the real counts.
 - **Sparks** (flirts), **likes** (swipe likes and Pineapple Likes) and **new chats** (a direct
   conversation whose first message was the other person's, sent during the Boost, not held or
   removed by moderation).
