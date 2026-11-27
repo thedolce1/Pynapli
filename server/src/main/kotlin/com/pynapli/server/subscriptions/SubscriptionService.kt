@@ -181,6 +181,9 @@ class SubscriptionService(
 
     suspend fun activateBoost(userId: UUID): BoostActivationDto = inventoryActions.activateBoost(userId)
 
+    /** A Boost reveals the booster's full Viewed Me from its start until 24 hours after it ends. */
+    suspend fun boostUnlocksViewedMe(userId: UUID): Boolean = inventoryActions.boostUnlocksViewedMe(userId)
+
     /**
      * What [userId]'s current plan includes of [inventoryType] per period (MONETIZATION_SPEC
      * "Included allowances"), for a caller that spends inside its own transaction (the Swipe deck).

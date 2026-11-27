@@ -151,6 +151,16 @@ interface SubscriptionRepository {
         now: Instant,
     ): BoostActivationRecord? = null
 
+    /**
+     * True when one of [userId]'s Boosts started at or before [now] and ended less than [afterEnd]
+     * before it (a running Boost counts): the Boost's Viewed Me unlock. Default: never (stubs).
+     */
+    suspend fun hasBoostUnlockingViewedMe(
+        userId: UUID,
+        now: Instant,
+        afterEnd: Duration,
+    ): Boolean = false
+
     suspend fun upsertDevSubscriptionPurchase(
         userId: UUID,
         productId: String,

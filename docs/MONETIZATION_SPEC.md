@@ -343,7 +343,8 @@ Purpose:
 
 Recommended:
 
-- 30-minute duration.
+- 60-minute duration (founder decision 2026-11-27; was 30, Grindr's is 60).
+- Viewed Me fully revealed for the Boost and the 24 hours after it ends, on every plan.
 - Available to all eligible users.
 - Included monthly in Select.
 - Discounted for Social.
@@ -365,6 +366,18 @@ Current implementation:
   0, 4, 8, ...), unless no one else is left to show. Already-swiped people and cards dealt earlier
   in the deck session are never re-dealt. See SWIPE_IMPLEMENTATION_SPEC "Boost / Super Boost".
 - Grid: boosted people sort first within the queried radius (unchanged).
+- Duration (founder decision 2026-11-27): a Boost runs 60 minutes. One server constant,
+  `BoostPolicy.DURATION`, sets it at activation (`ends_at = starts_at + DURATION`) and the store copy
+  ("Increase visibility for 60 minutes."). The app's countdown and the Boost report read each Boost's
+  own `starts_at`/`ends_at`, so a Boost started under the old 30 minutes kept its 30.
+- Viewed Me unlock (founder decision 2026-11-27): from a Boost's start until 24 hours after it ENDS
+  (`[starts_at, ends_at + 24h)`, `BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END`), the booster's Viewed Me
+  (the Activity Views tab) reveals every viewer whatever their plan. Only the plan's reveal limit
+  lifts: which views exist (reciprocity, incognito, blocks, contact blocks, risk suppression, the
+  7-day list) is unchanged, and the other Activity tabs keep the plan's reveal. Before and after the
+  window the plan's reveal applies again (gated viewers are never sent). Server-side in
+  `ActivityFeedActions`; proof `BoostViewedMeUnlockIntegrationTest`. "After it ends" was chosen over
+  "after it starts" so the unlock always covers the full day after the Boost's traffic.
 
 ### Super Boost
 

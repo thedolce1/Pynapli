@@ -8,7 +8,6 @@ import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionInventoryResponseDto
 import java.time.Clock
-import java.time.Duration
 import java.util.UUID
 
 internal class SubscriptionInventoryActions(
@@ -59,7 +58,7 @@ internal class SubscriptionInventoryActions(
             repository.activateBoost(
                 userId = userId,
                 now = clock.instant(),
-                duration = BOOST_DURATION,
+                duration = BoostPolicy.DURATION,
                 includedAllowance = allowance,
             ) ?: throw SubscriptionException("BOOST_INVENTORY_REQUIRED")
         val activation = result.activation
@@ -79,7 +78,14 @@ internal class SubscriptionInventoryActions(
             nextExpiresAt = nextExpiresAt?.toString(),
         )
 
-    private companion object {
-        private val BOOST_DURATION: Duration = Duration.ofMinutes(30)
-    }
+    /**
+     * True while [userId]'s Viewed Me is unlocked by a Boost: from the Boost's start until
+     * [BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END] after it ends (MONETIZATION_SPEC "Boost").
+     */
+    suspend fun boostUnlocksViewedMe(userId: UUID): Boolean =
+        repository.hasBoostUnlockingViewedMe(
+            userId = userId,
+            now = clock.instant(),
+            afterEnd = BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END,
+        )
 }
