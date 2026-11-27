@@ -90,8 +90,7 @@ class BoostRiskGateIntegrationTest {
         tier,
     )
 
-    private fun gateBoostsLeft(userId: UUID): Int =
-        gateCount("SELECT COALESCE(sum(quantity), 0)::integer FROM premium_inventory WHERE user_id = ? AND inventory_type = 'boost'", userId)
+    private fun gateBoostsLeft(userId: UUID): Int = gateCount("SELECT COALESCE(sum(quantity), 0)::integer FROM premium_inventory WHERE user_id = ? AND inventory_type = 'boost'", userId)
 
     private fun gateBoostRows(userId: UUID): Int = gateCount("SELECT COUNT(*)::integer FROM boost_activations WHERE user_id = ?", userId)
 
