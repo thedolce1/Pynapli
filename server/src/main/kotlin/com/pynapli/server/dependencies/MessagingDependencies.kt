@@ -47,6 +47,7 @@ internal fun buildMessagingDependencies(
     travelLocationRepository: com.pynapli.server.location.TravelLocationRepository? = null,
     contactBlockTokens: com.pynapli.server.contactblocks.ContactBlockTokens,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ): MessagingDependencies {
     val messagingService =
         MessagingService(
@@ -63,6 +64,7 @@ internal fun buildMessagingDependencies(
             messageMediaGateway = messageMediaGateway,
             productMetrics = productMetrics,
             contactBlockVisibility = contactBlockVisibility,
+            destinationReachPolicy = destinationReachPolicy,
         )
     val messageModerationService =
         MessageModerationService(

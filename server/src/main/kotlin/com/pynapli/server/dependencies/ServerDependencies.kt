@@ -276,6 +276,7 @@ class ServerDependencies(
                     cursorCodec = ActivityCursorCodec(config.activityCursorSecret),
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -478,6 +479,7 @@ class ServerDependencies(
                     travelLocationRepository = core.travelLocationRepository,
                     contactBlockTokens = core.contactBlockTokens,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val swipe =
                 buildSwipeDependencies(

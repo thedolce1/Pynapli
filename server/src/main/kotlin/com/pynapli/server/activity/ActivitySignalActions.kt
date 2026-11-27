@@ -22,6 +22,9 @@ internal class ActivitySignalActions(
     private val riskPolicyService: RiskPolicyService?,
     private val activityBroadcaster: ActivityBroadcaster?,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // G3-C: Sparks and album requests toward another city need Select; views from a browser are not
+    // recorded there (DestinationReachPolicy).
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     /**
      * The realtime refresh hint for [recipientUserId], unless [actorUserId] hides from them ("Hide from
@@ -52,6 +55,9 @@ internal class ActivitySignalActions(
         // Backstop (the profile fetch already answers PROFILE_NOT_FOUND): no view of someone hiding from the viewer.
         if (targetHidesFrom(viewerUserId, targetUserId)) return
         if (riskPolicyService?.shouldSuppressPassiveActivity(viewerUserId) == true) return
+        // G3-C: opening a profile while browsing another city never announces the browser there
+        // (Viewed Me, its push). Any plan; a Travel-mode viewer is already in reach where they travel.
+        if (destinationReachPolicy?.isBeyondRealReach(viewerUserId, targetUserId) == true) return
         if (rateLimitService?.check(viewerUserId, RateLimitedAction.PROFILE_VIEW)?.allowed == false) return
         if (!repository.recordProfileView(viewerUserId, targetUserId)) return
         publishDelta(recipientUserId = targetUserId, actorUserId = viewerUserId, eventType = "profile_view")
@@ -84,6 +90,9 @@ internal class ActivitySignalActions(
             throw ActivityException("FLIRT_NOT_ALLOWED")
         }
         if (targetHidesFrom(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
+        if (destinationReachPolicy?.requiresSelect(senderUserId, targetUserId) == true) {
+            throw ActivityException("DESTINATION_SELECT_REQUIRED")
+        }
         if (rateLimitService?.check(senderUserId, RateLimitedAction.FLIRT)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
@@ -124,6 +133,9 @@ internal class ActivitySignalActions(
             throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         }
         if (targetHidesFrom(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
+        if (destinationReachPolicy?.requiresSelect(requesterUserId, targetUserId) == true) {
+            throw ActivityException("DESTINATION_SELECT_REQUIRED")
+        }
         if (rateLimitService?.check(requesterUserId, RateLimitedAction.ALBUM_REQUEST)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
