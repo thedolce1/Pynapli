@@ -504,8 +504,10 @@ Do not refetch/rebuild the grid when closing a profile unless the user explicitl
 
 ### Header, tile and web cache (2026-11-24, Section 2, plans G8, G11, G12)
 
-- Header: avatar, the location pill ("Nearby", or the Travel city while Travel mode is on; never a
-  precise place) which opens the same `TravelModeSheet` and `TravelLocationStateHolder` Swipe uses
+- Header: avatar, the location pill ("Nearby", the browsed city while browsing (G3-C, any plan, with a
+  "Browsing <place> · Back to nearby" row; SWIPE_IMPLEMENTATION_SPEC "Browse a city"), or the Travel
+  city while Travel mode is on; never a precise place) which opens the same `TravelModeSheet` and
+  `TravelLocationStateHolder` Swipe uses
   (Select paywall focus; every travel change reloads the Grid and marks the Swipe deck stale), then
   Refresh (wide windows) and Tonight; no header Filters icon. Below it one chip row for both views: Filters (with its active count),
   Online, Favorites (a view switch, not a filter; it replaced the Nearby/Favorites switch), Fresh,
