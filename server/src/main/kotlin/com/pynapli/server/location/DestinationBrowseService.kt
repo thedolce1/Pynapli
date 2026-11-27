@@ -43,16 +43,28 @@ class DestinationBrowseService(
             throw TravelLocationException("RISK_RESTRICTED")
         }
         // Validate before spending the allowance, so a mistyped place costs nothing.
-        val place = travelLocationService.validatedPlace(viewerUserId, request)
-        val pinned =
+        val asked = travelLocationService.validatedPlace(viewerUserId, request)
+        // Pin to the known place and check THAT again (region policy, age gate on where it really is),
+        // with its own labels, so the client's coordinates and names never decide anything.
+        val place =
             if (placeRepository == null) {
-                place.latitude to place.longitude
+                asked
             } else {
                 val known =
-                    placeRepository.nearestPlace(place.latitude, place.longitude, PLACE_MATCH_DEGREES)
+                    placeRepository.nearestPlace(asked.latitude, asked.longitude, PLACE_MATCH_DEGREES)
                         ?: throw TravelLocationException("INVALID_TRAVEL_COORDINATES")
-                known.latitude to known.longitude
+                travelLocationService.validatedPlace(
+                    viewerUserId,
+                    SetTravelLocationRequestDto(
+                        latitude = known.latitude,
+                        longitude = known.longitude,
+                        city = known.name,
+                        region = known.region,
+                        country = known.countryCode,
+                    ),
+                )
             }
+        val pinned = place.latitude to place.longitude
         if (rateLimitService?.check(viewerUserId, RateLimitedAction.TRAVEL_BROWSE)?.allowed == false) {
             throw TravelLocationException("TRAVEL_BROWSE_LIMITED")
         }
