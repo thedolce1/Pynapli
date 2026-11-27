@@ -281,6 +281,7 @@ internal fun subscriptionStatusFor(code: String): HttpStatusCode =
         "ENTITLEMENT_NOT_FOUND" -> HttpStatusCode.NotFound
         "BOOST_INVENTORY_REQUIRED" -> HttpStatusCode.Forbidden
         "BOOST_NOT_FOUND" -> HttpStatusCode.NotFound
+        "RISK_RESTRICTED" -> HttpStatusCode.Forbidden
         "PURCHASE_ALREADY_LINKED" -> HttpStatusCode.Conflict
         "INVALID_SUBSCRIPTION_PRODUCT",
         "INVALID_STORE_PRODUCT",

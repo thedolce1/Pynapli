@@ -103,6 +103,43 @@ class BoostViewedMeUnlockIntegrationTest {
         }
     }
 
+    @Test
+    fun aQuarantinedOrTerminatedBoosterGetsNoUnlock() {
+        runBlocking {
+            for (tier in listOf("quarantine", "terminate")) {
+                val booster = unlockPerson("booster-$tier")
+                repeat(2) { index -> unlockEvent(booster, unlockPerson("viewer-$tier-$index"), "profile_view", realNow.minus(Duration.ofMinutes(30L + index))) }
+                unlockBoost(booster, boostStart, boostEnd)
+                unlockExec(
+                    "INSERT INTO account_risk_states (user_id, score, tier, last_event_at, updated_at) VALUES (?, 75, ?, now(), now())",
+                    booster,
+                    tier,
+                )
+
+                val response = activityServiceAt(boostStart.plus(Duration.ofMinutes(20))).listActivity(booster, tabText = "views")
+
+                assertEquals(1, response.items.size, "$tier: the plan's reveal, no Boost unlock")
+            }
+        }
+    }
+
+    @Test
+    fun someoneElsesBoostUnlocksNothingForYou() {
+        runBlocking {
+            val viewer = unlockPerson("viewer")
+            repeat(2) { index -> unlockEvent(viewer, unlockPerson("visitor$index"), "profile_view", realNow.minus(Duration.ofMinutes(30L + index))) }
+            // The booster even viewed this person: their Boost still unlocks only their own list.
+            val booster = unlockPerson("booster")
+            unlockEvent(viewer, booster, "profile_view", realNow.minus(Duration.ofMinutes(20)))
+            unlockBoost(booster, boostStart, boostEnd)
+
+            val response = activityServiceAt(boostStart.plus(Duration.ofMinutes(20))).listActivity(viewer, tabText = "views")
+
+            assertEquals(1, response.items.size)
+            assertTrue(response.gatedCount > 0)
+        }
+    }
+
     private fun unlockPerson(
         name: String,
         incognito: Boolean = false,

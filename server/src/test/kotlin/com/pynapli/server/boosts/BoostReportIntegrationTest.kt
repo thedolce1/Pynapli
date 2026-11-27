@@ -163,6 +163,40 @@ class BoostReportIntegrationTest {
     }
 
     @Test
+    fun aHeldOrRemovedFirstMessageIsNotANewChat() {
+        runBlocking {
+            val booster = person("booster")
+            boostRow(booster, boostStart, boostEnd, status = "expired")
+            val held = person("held")
+            directConversation(booster, held, firstSender = held, at = inWindow, firstStatus = "held")
+            val removed = person("removed")
+            directConversation(booster, removed, firstSender = removed, at = inWindow, firstStatus = "removed")
+            val delivered = person("delivered")
+            directConversation(booster, delivered, firstSender = delivered, at = inWindow)
+
+            assertEquals(1, service().latestReport(booster).newConversations)
+        }
+    }
+
+    @Test
+    fun aFirstReadMoreThanAWeekAfterTheBoostStillCountsItsViews() {
+        runBlocking {
+            val booster = person("booster")
+            val oldStart = now.minus(Duration.ofDays(9))
+            val oldEnd = oldStart.plus(Duration.ofMinutes(60))
+            boostRow(booster, oldStart, oldEnd, status = "expired")
+            event(booster, person("viewer"), "profile_view", oldStart.plus(Duration.ofMinutes(10)))
+            event(booster, person("flirter"), "flirt", oldStart.plus(Duration.ofMinutes(15)))
+
+            // Eight days after the end: the freeze happens now and must not drop the window's views.
+            val report = service(at = oldEnd.plus(Duration.ofDays(8))).latestReport(booster)
+
+            assertEquals(1, report.profileViews)
+            assertEquals(1, report.sparks)
+        }
+    }
+
+    @Test
     fun aRunningBoostCountsSoFarAndIsNotFrozen() {
         runBlocking {
             val booster = person("booster")
@@ -303,6 +337,7 @@ class BoostReportIntegrationTest {
         firstSender: UUID,
         at: Instant,
         replyAt: Instant? = null,
+        firstStatus: String = "visible",
     ) {
         val conversationId = UUID.randomUUID()
         exec(
@@ -317,7 +352,7 @@ class BoostReportIntegrationTest {
             booster,
             other,
         )
-        message(conversationId, firstSender, at)
+        message(conversationId, firstSender, at, firstStatus)
         if (replyAt != null) message(conversationId, if (firstSender == booster) other else booster, replyAt)
     }
 
@@ -325,12 +360,14 @@ class BoostReportIntegrationTest {
         conversationId: UUID,
         sender: UUID,
         at: Instant,
+        status: String = "visible",
     ) = exec(
-        "INSERT INTO messages (id, conversation_id, sender_user_id, body, created_at) VALUES (?, ?, ?, 'hi', ?)",
+        "INSERT INTO messages (id, conversation_id, sender_user_id, body, created_at, moderation_status) VALUES (?, ?, ?, 'hi', ?, ?)",
         UUID.randomUUID(),
         conversationId,
         sender,
         Timestamp.from(at),
+        status,
     )
 
     private fun exec(

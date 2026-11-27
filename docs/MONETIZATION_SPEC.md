@@ -379,6 +379,19 @@ Current implementation:
   window the plan's reveal applies again (gated viewers are never sent). Server-side in
   `ActivityFeedActions`; proof `BoostViewedMeUnlockIntegrationTest`. "After it ends" was chosen over
   "after it starts" so the unlock always covers the full day after the Boost's traffic.
+- Risk (G3-B review, 2026-11-27): quarantined and terminated accounts (RiskPolicyService's
+  social-action tiers) can't start a Boost (403 `RISK_RESTRICTED`, nothing spent) and get no Viewed Me
+  unlock, even from a Boost started before the restriction. Friction still Boosts.
+- **Open follow-up: a refunded Boost is not reversed.** A voided-purchase RTDN for a one-time product
+  (`productType` other than subscription) is ignored as `PURCHASE_NOT_LINKED`
+  (`PlayStoreRtdnProcessor.processVoidedPurchaseRtdn` handles subscriptions only), and nothing links a
+  purchase to what it bought: `play_store_product_purchases` (V88) records the token and quantity but
+  the `premium_inventory` units it credits carry no purchase token, and `boost_activations` (V34)
+  carries no inventory id. So neither an unspent refunded Boost nor a Boost already started from it
+  can be found to cancel. Fixing it needs a schema change (a purchase token or grant id on
+  `premium_inventory`, a source inventory id on `boost_activations`) plus one-time-product void
+  handling that removes unspent units and sets a running Boost from them to `canceled` (which stops
+  the rank lift and the Viewed Me unlock, both of which skip canceled rows). Not built in G3-B.
 - Grid entry (G3-B, 2026-11-27): a Boost control in the Grid header (GRID_IMPLEMENTATION_SPEC
   "Header, tile and web cache"): use a Boost, get one from the store sheet's Boost row, and a live
   "Boosted · 23:14" countdown while one runs.
@@ -388,8 +401,9 @@ Current implementation:
 What the booster RECEIVED during one Boost, as counts of distinct people, never who:
 
 - **People who viewed you**: profile views that Viewed Me would list: the booster shows in Viewed
-  lists, the viewer is not incognito and shows in Viewed lists, the view is in the 7-day Viewed Me
-  window.
+  lists, the viewer is not incognito and shows in Viewed lists. Viewed Me's 7-day cutoff is not
+  applied (it is measured from the moment of reading, and the Boost window already bounds the
+  views), so a first read more than a week after the Boost still freezes the real counts.
 - **Sparks** (flirts), **likes** (swipe likes and Pineapple Likes) and **new chats** (a direct
   conversation whose first message was the other person's, sent during the Boost, not held or
   removed by moderation).

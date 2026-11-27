@@ -175,8 +175,10 @@ internal object JdbcBoostReportSql {
     // Who reached the booster during the window, as distinct people. The actor rules are the Activity
     // summary's (JdbcActivitySummarySql): active, visible, not quarantined/terminated, no block either
     // way, not hiding from the booster. Views also need Viewed Me's reciprocity: the booster shows in
-    // Viewed lists, the viewer is not incognito and shows in Viewed lists, and the view is in the
-    // 7-day Viewed Me window. Views and Sparks are one aggregated row per person whose occurred_at
+    // Viewed lists, the viewer is not incognito and shows in Viewed lists. Viewed Me's 7-day cutoff
+    // is not applied: it is anchored to the time of reading, and the Boost window already bounds the
+    // views, so a first read (the freeze) more than a week after the Boost still counts them.
+    // Views and Sparks are one aggregated row per person whose occurred_at
     // moves on each repeat, so a row counts when its first, last-counted or latest time is in the
     // window (a lower bound: someone who viewed in the window and again since may be missed, which
     // is why the report is frozen when the Boost ends). A new conversation is a direct conversation
@@ -226,7 +228,6 @@ internal object JdbcBoostReportSql {
                       recipient_settings.show_in_viewed_lists = true
                       AND actor_settings.incognito = false
                       AND actor_settings.show_in_viewed_lists = true
-                      AND ae.occurred_at >= now() - interval '7 days'
                   )
               )
               AND (
