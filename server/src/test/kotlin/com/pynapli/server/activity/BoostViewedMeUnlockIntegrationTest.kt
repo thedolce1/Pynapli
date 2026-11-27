@@ -123,6 +123,23 @@ class BoostViewedMeUnlockIntegrationTest {
         }
     }
 
+    @Test
+    fun someoneElsesBoostUnlocksNothingForYou() {
+        runBlocking {
+            val viewer = unlockPerson("viewer")
+            repeat(2) { index -> unlockEvent(viewer, unlockPerson("visitor$index"), "profile_view", realNow.minus(Duration.ofMinutes(30L + index))) }
+            // The booster even viewed this person: their Boost still unlocks only their own list.
+            val booster = unlockPerson("booster")
+            unlockEvent(viewer, booster, "profile_view", realNow.minus(Duration.ofMinutes(20)))
+            unlockBoost(booster, boostStart, boostEnd)
+
+            val response = activityServiceAt(boostStart.plus(Duration.ofMinutes(20))).listActivity(viewer, tabText = "views")
+
+            assertEquals(1, response.items.size)
+            assertTrue(response.gatedCount > 0)
+        }
+    }
+
     private fun unlockPerson(
         name: String,
         incognito: Boolean = false,
