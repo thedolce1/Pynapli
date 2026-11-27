@@ -545,14 +545,29 @@ class GridStateHolder(
     }
 
     suspend fun loadMore() {
-        val current = _state.value
-        val cursor = current.nextCursor ?: return
-        if (current.isRefreshing || current.isLoadingMore || current.cards.isEmpty()) return
+        // G3-D endless scroll: the prefetch trigger, the removal backfill and a Retry can all ask at
+        // once. The in-flight flag is claimed inside one atomic update, so exactly one of them sends
+        // this cursor and the others return; a racing state change (a presence delta) just re-checks.
+        var claimedCursor: String? = null
+        var claimedFilters: GridFilters? = null
+        _state.update { current ->
+            claimedCursor = null
+            claimedFilters = null
+            val next = current.nextCursor
+            if (next == null || current.isRefreshing || current.isLoadingMore || current.cards.isEmpty()) {
+                current
+            } else {
+                claimedCursor = next
+                claimedFilters = current.filters
+                current.copy(isLoadingMore = true, errorCode = null, errorMessage = null)
+            }
+        }
+        val cursor = claimedCursor ?: return
+        val filters = claimedFilters ?: return
 
         val generation = feedGeneration
-        _state.update { it.copy(isLoadingMore = true, errorCode = null, errorMessage = null) }
         try {
-            loadMorePage(current.filters, cursor, generation)
+            loadMorePage(filters, cursor, generation)
         } finally {
             // Always release the flag, including on cancellation (e.g. a tab switch mid-request);
             // otherwise the guard above would block paging for the rest of the session.
