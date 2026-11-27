@@ -42,6 +42,7 @@ import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Bolt
+import com.pynapli.shared.network.dto.BoostReportDto
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
@@ -53,6 +54,10 @@ internal object BoostTestTags {
     const val SHEET: String = "boost-sheet"
     const val USE_BOOST: String = "boost-sheet-use"
     const val GET_BOOST: String = "boost-sheet-get"
+    const val OPEN_REPORT: String = "boost-sheet-report"
+    const val REPORT_SHEET: String = "boost-report-sheet"
+    const val REPORT_SUMMARY: String = "boost-report-summary"
+    const val BOOST_AGAIN: String = "boost-report-again"
 }
 
 /**
@@ -116,6 +121,21 @@ fun GridBoostControl(
                 onGetBoost()
             },
             onDismiss = stateHolder::dismissSheet,
+            onOpenReport =
+                if (state.report != null) {
+                    { scope.launch { stateHolder.openReport() } }
+                } else {
+                    null
+                },
+        )
+    }
+
+    val report = state.report
+    if (state.reportSheetVisible && report != null) {
+        BoostReportSheet(
+            report = report,
+            onBoostAgain = { scope.launch { stateHolder.boostAgain() } },
+            onDismiss = { scope.launch { stateHolder.dismissReport() } },
         )
     }
 }
@@ -166,6 +186,8 @@ private fun BoostSheet(
     onUseBoost: () -> Unit,
     onGetBoost: () -> Unit,
     onDismiss: () -> Unit,
+    // The latest Boost's report; null when the viewer never boosted.
+    onOpenReport: (() -> Unit)? = null,
 ) {
     PynapliBottomSheet(onDismiss = onDismiss, modifier = Modifier.testTag(BoostTestTags.SHEET)) {
         Column(
@@ -223,6 +245,14 @@ private fun BoostSheet(
                         modifier = Modifier.fillMaxWidth().testTag(BoostTestTags.GET_BOOST),
                     )
             }
+            onOpenReport?.let { open ->
+                PynapliButton(
+                    text = if (secondsLeft != null) "See how it's going" else "See your last Boost",
+                    onClick = open,
+                    style = PynapliButtonStyle.Secondary,
+                    modifier = Modifier.fillMaxWidth().testTag(BoostTestTags.OPEN_REPORT),
+                )
+            }
             PynapliButton(
                 text = "Close",
                 onClick = onDismiss,
@@ -230,5 +260,87 @@ private fun BoostSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/** "Your Boost: 42 views, 6 Sparks, 3 new chats", with "Boost again" through the ordinary flow. */
+@Composable
+private fun BoostReportSheet(
+    report: BoostReportDto,
+    onBoostAgain: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PynapliBottomSheet(onDismiss = onDismiss, modifier = Modifier.testTag(BoostTestTags.REPORT_SHEET)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .closeOnEscape(onDismiss)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Bolt,
+                    contentDescription = null,
+                    tint = PynapliColors.Accent,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = if (report.active) "Your Boost so far" else "Your Boost",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                text = report.summaryLine(),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag(BoostTestTags.REPORT_SUMMARY),
+            )
+            BoostReportRow(label = "People who viewed you", value = report.profileViews)
+            BoostReportRow(label = "Sparks", value = report.sparks)
+            BoostReportRow(label = "Likes", value = report.likes)
+            BoostReportRow(label = "New chats", value = report.newConversations)
+            Text(
+                text = "Counts only. Views come from people who show in Viewed lists, as in Activity.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!report.active) {
+                PynapliButton(
+                    text = "Boost again",
+                    onClick = onBoostAgain,
+                    modifier = Modifier.fillMaxWidth().testTag(BoostTestTags.BOOST_AGAIN),
+                )
+            }
+            PynapliButton(
+                text = "Close",
+                onClick = onDismiss,
+                style = PynapliButtonStyle.Secondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoostReportRow(
+    label: String,
+    value: Int,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = value.toString(),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

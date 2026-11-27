@@ -171,6 +171,8 @@ class ServerDependencies(
     val contactBlockService: com.pynapli.server.contactblocks.ContactBlockService? = null,
     val contactBlockResolverWorker: com.pynapli.server.contactblocks.ContactBlockResolverWorker? = null,
     val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // G3-B Boost report (owner-only counts of what a Boost brought in).
+    val boostReportService: com.pynapli.server.boosts.BoostReportService? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
 ) : AutoCloseable {
@@ -605,6 +607,14 @@ class ServerDependencies(
                 contactBlockService = core.contactBlockService,
                 contactBlockResolverWorker = core.contactBlockResolverWorker,
                 contactBlockVisibility = core.contactBlockVisibility,
+                boostReportService =
+                    com.pynapli.server.boosts.BoostReportService(
+                        repository =
+                            com.pynapli.server.boosts.JdbcBoostReportRepository(
+                                dataSource = database.dataSource,
+                                contactBlockTokens = core.contactBlockTokens,
+                            ),
+                    ),
                 profileActivityScope = profileActivityScope,
                 probes = listOf(postgres, redis),
             )

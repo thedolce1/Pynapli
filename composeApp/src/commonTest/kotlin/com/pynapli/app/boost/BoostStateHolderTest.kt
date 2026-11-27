@@ -3,6 +3,7 @@ package com.pynapli.app.boost
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.BoostActivationDto
+import com.pynapli.shared.network.dto.BoostReportDto
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,6 +108,90 @@ class BoostStateHolderTest {
             assertNull(holder.state.value.activeEndsAt)
         }
 
+    @Test
+    fun anEndedBoostsUnseenReportOpensOnceAndIsMarkedSeenOnClose() =
+        runTest {
+            val repository = FakeBoostRepository(status = BoostStatus(available = 0, activeEndsAt = null), report = boostReportForTest())
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+
+            holder.load()
+            assertTrue(holder.state.value.reportSheetVisible)
+            assertEquals("42 views, 6 Sparks, 3 new chats", holder.state.value.report?.summaryLine())
+
+            holder.dismissReport()
+            assertFalse(holder.state.value.reportSheetVisible)
+            assertEquals(listOf("boost-1"), repository.markedSeen)
+
+            holder.load()
+            assertFalse(holder.state.value.reportSheetVisible, "a report shown once does not open again")
+        }
+
+    @Test
+    fun aReportTheServerAlreadyMarkedSeenStaysClosed() =
+        runTest {
+            val repository = FakeBoostRepository(status = BoostStatus(available = 0, activeEndsAt = null), report = boostReportForTest(reportSeen = true))
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+
+            holder.load()
+
+            assertFalse(holder.state.value.reportSheetVisible)
+            assertEquals(true, holder.state.value.report?.reportSeen)
+        }
+
+    @Test
+    fun aRunningBoostNeverOpensItsReportByItself() =
+        runTest {
+            // The local clock says it ended; the server says it still runs. The server wins.
+            val repository = FakeBoostRepository(status = BoostStatus(available = 0, activeEndsAt = "2026-11-27T21:00:00Z"), report = boostReportForTest(active = true))
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+
+            holder.onCountdownEnded()
+
+            assertFalse(holder.state.value.reportSheetVisible)
+            holder.dismissReport()
+            assertTrue(repository.markedSeen.isEmpty(), "a running Boost's report is never marked seen")
+        }
+
+    @Test
+    fun aReportFromLongAgoIsNotPushedButCanStillBeOpened() =
+        runTest {
+            val repository =
+                FakeBoostRepository(
+                    status = BoostStatus(available = 1, activeEndsAt = null),
+                    report = boostReportForTest(endsAt = "2026-11-01T21:00:00Z"),
+                )
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+
+            holder.load()
+            assertFalse(holder.state.value.reportSheetVisible)
+
+            holder.openSheet()
+            holder.openReport()
+            assertTrue(holder.state.value.reportSheetVisible)
+            assertFalse(holder.state.value.sheetVisible)
+        }
+
+    @Test
+    fun boostAgainClosesTheReportAndOpensTheBoostFlow() =
+        runTest {
+            val repository = FakeBoostRepository(status = BoostStatus(available = 1, activeEndsAt = null), report = boostReportForTest())
+            val holder = BoostStateHolder(repository, nowMillis = { JUST_AFTER_THE_BOOST_MILLIS })
+            holder.load()
+
+            holder.boostAgain()
+
+            assertFalse(holder.state.value.reportSheetVisible)
+            assertTrue(holder.state.value.sheetVisible)
+            assertEquals(listOf("boost-1"), repository.markedSeen)
+        }
+
+    @Test
+    fun aQuietBoostSaysSoInsteadOfZeroes() {
+        val quiet = boostReportForTest().copy(profileViews = 0, sparks = 0, likes = 0, newConversations = 0)
+        assertEquals("No views, Sparks or chats this time.", quiet.summaryLine())
+        assertEquals("1 view, 1 like", quiet.copy(profileViews = 1, likes = 1).summaryLine())
+    }
+
     @OptIn(ExperimentalTime::class)
     @Test
     fun theCountdownReadsMinutesAndSecondsAndStopsAtTheEnd() {
@@ -124,9 +209,11 @@ class BoostStateHolderTest {
 private class FakeBoostRepository(
     var status: BoostStatus,
     var activation: AppResult<BoostActivationDto> = AppResult.Success(boostActivationForTest(alreadyActive = false)),
+    var report: BoostReportDto? = null,
 ) : BoostRepository {
     var activations = 0
         private set
+    val markedSeen = mutableListOf<String>()
 
     override suspend fun loadStatus(): AppResult<BoostStatus> = AppResult.Success(status)
 
@@ -134,7 +221,35 @@ private class FakeBoostRepository(
         activations += 1
         return activation
     }
+
+    override suspend fun latestReport(): AppResult<BoostReportDto?> = AppResult.Success(report)
+
+    override suspend fun markReportSeen(activationId: String): AppResult<BoostReportDto?> {
+        markedSeen += activationId
+        report = report?.copy(reportSeen = true)
+        return AppResult.Success(report)
+    }
 }
+
+private fun boostReportForTest(
+    active: Boolean = false,
+    reportSeen: Boolean = false,
+    endsAt: String = "2026-11-27T21:00:00Z",
+): BoostReportDto =
+    BoostReportDto(
+        activationId = "boost-1",
+        startsAt = "2026-11-27T20:00:00Z",
+        endsAt = endsAt,
+        active = active,
+        reportSeen = reportSeen,
+        profileViews = 42,
+        sparks = 6,
+        likes = 0,
+        newConversations = 3,
+    )
+
+// 2026-11-27T21:05:00Z: five minutes after the test Boost ended.
+private const val JUST_AFTER_THE_BOOST_MILLIS: Long = 1_795_813_500_000L
 
 private fun boostActivationForTest(alreadyActive: Boolean): BoostActivationDto =
     BoostActivationDto(

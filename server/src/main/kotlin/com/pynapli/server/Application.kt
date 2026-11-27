@@ -216,6 +216,9 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureActivityStreamRoutes(dependencies.authService, dependencies.activityBroadcaster)
     configureNotificationRoutes(dependencies.authService, dependencies.notificationService)
     configureSubscriptionRoutes(dependencies.config, dependencies.authService, dependencies.subscriptionService)
+    dependencies.boostReportService?.let { service ->
+        com.pynapli.server.boosts.configureBoostReportRoutes(dependencies.authService, service)
+    }
     configureMessagingRoutes(dependencies.authService, dependencies.messagingService)
     configureMessageStreamRoutes(dependencies.authService, dependencies.messageBroadcaster)
     configureMetInPersonRoutes(dependencies.authService, dependencies.metInPersonService)
