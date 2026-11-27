@@ -206,7 +206,9 @@ class GridService(
                     if (request.visitingSoonOnly) {
                         // Every Grid filter, soonest arrival first, paged by its own cursor. Blocks, hides
                         // and contact blocks are applied in SQL (so pages fill) and again below.
-                        repository.queryVisitingSoon(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds, browseCenter)
+                        // G3-C: Visiting soon is never browsed: it lists trips into the viewer's own area
+                        // (who is coming to where they are), whatever city they are browsing.
+                        repository.queryVisitingSoon(viewerUserId, queryRadius, fetchLimit, filters, cursor, hiddenFromViewerIds, null)
                     } else {
                         // The contact-block set goes in too: "Linked" must treat a partner hiding from
                         // the viewer as not shown, exactly as the card below strips their mini.
@@ -364,7 +366,7 @@ class GridService(
 
         val ranked =
             if (request.visitingSoonOnly) {
-                repository.queryVisitingSoon(viewerUserId, radiusMeters, cap, filters, null, hiddenFromViewerIds, browseCenter)
+                repository.queryVisitingSoon(viewerUserId, radiusMeters, cap, filters, null, hiddenFromViewerIds, null)
             } else {
                 repository.queryNearbyForCount(viewerUserId, radiusMeters, cap, filters, hiddenFromViewerIds, browseCenter)
             }

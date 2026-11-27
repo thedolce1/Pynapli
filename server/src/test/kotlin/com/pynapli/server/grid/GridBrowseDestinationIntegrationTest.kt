@@ -162,6 +162,28 @@ class GridBrowseDestinationIntegrationTest :
             }
         }
 
+        "Visiting soon is never browsed: it lists trips into the viewer's own area" {
+            runBlocking {
+                seedTwoCities()
+                val comingHome = UUID.fromString("00000000-0000-0000-0000-00000000c306")
+                val comingToBrowsed = UUID.fromString("00000000-0000-0000-0000-00000000c307")
+                dataSource.insertDiscoverableUser(comingHome, "Ana", age = 32, longitude = 2.3522, latitude = 48.8566)
+                dataSource.insertDiscoverableUser(comingToBrowsed, "Lea", age = 33, longitude = 2.3523, latitude = 48.8567)
+                val start = java.time.LocalDate.now(ZoneOffset.UTC).plusDays(2)
+                dataSource.browseTestInsertTrip(comingHome, start, latitude = 37.7749, longitude = -122.4194)
+                dataSource.browseTestInsertTrip(comingToBrowsed, start, latitude = 40.7128, longitude = -74.0060)
+                val token = browseService().start(viewer, nyc).browseToken
+
+                val soon =
+                    gridService(Duration.ZERO).queryGrid(
+                        viewer,
+                        GridQueryRequestDto(radiusMeters = 5_000, limit = 30, visitingSoonOnly = true, browseToken = token),
+                    )
+
+                assertEquals(listOf(comingHome.toString()), soon.items.map { it.userId })
+            }
+        }
+
         "a browsing viewer with no location of their own is still answered LOCATION_REQUIRED" {
             runBlocking {
                 seedTwoCities()
@@ -191,5 +213,30 @@ private fun DataSource.browseTestDeleteLocation(userId: UUID) {
             statement.setObject(1, userId)
             statement.executeUpdate()
         }
+    }
+}
+
+private fun DataSource.browseTestInsertTrip(
+    userId: UUID,
+    startsOn: java.time.LocalDate,
+    latitude: Double,
+    longitude: Double,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO travel_trips (id, user_id, city, latitude, longitude, starts_on, ends_on, timezone, announce_to_locals)
+                VALUES (?, ?, 'Trip', ?, ?, ?, ?, 'UTC', true)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, userId)
+                statement.setDouble(3, latitude)
+                statement.setDouble(4, longitude)
+                statement.setDate(5, java.sql.Date.valueOf(startsOn))
+                statement.setDate(6, java.sql.Date.valueOf(startsOn.plusDays(3)))
+                statement.executeUpdate()
+            }
     }
 }
