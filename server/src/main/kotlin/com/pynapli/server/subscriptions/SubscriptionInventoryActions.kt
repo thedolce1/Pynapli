@@ -1,6 +1,7 @@
 package com.pynapli.server.subscriptions
 
 import com.pynapli.server.safety.RateLimitService
+import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.shared.network.dto.BoostActivationDto
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
@@ -16,6 +17,7 @@ internal class SubscriptionInventoryActions(
     private val rateLimitService: RateLimitService?,
     // The cached entitlement (SubscriptionEntitlementCache, 5 s): decides what the plan includes.
     private val getEntitlement: suspend (UUID) -> SubscriptionEntitlementDto,
+    private val riskPolicyService: RiskPolicyService? = null,
 ) {
     /** What [userId]'s current plan includes of [inventoryType] (0 on Free). */
     suspend fun includedAllowance(
@@ -53,6 +55,9 @@ internal class SubscriptionInventoryActions(
 
     suspend fun activateBoost(userId: UUID): BoostActivationDto {
         rateLimitService.enforceSubscriptionRateLimit(userId, RateLimitedAction.BOOST_ACTIVATE)
+        // Same rule as flirts, likes and messages: quarantine/terminate can't act socially, and a Boost
+        // pushes the person in front of others. Checked before anything is spent.
+        if (riskPolicyService?.isSocialActionRestricted(userId) == true) throw SubscriptionException("RISK_RESTRICTED")
         val allowance = includedAllowance(userId, PremiumInventoryType.BOOST)
         val result =
             repository.activateBoost(
@@ -80,7 +85,8 @@ internal class SubscriptionInventoryActions(
 
     /**
      * True while [userId]'s Viewed Me is unlocked by a Boost: from the Boost's start until
-     * [BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END] after it ends (MONETIZATION_SPEC "Boost").
+     * [BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END] after it ends (MONETIZATION_SPEC "Boost"). Never for a
+     * quarantined or terminated account (the repository query checks the stored risk tier).
      */
     suspend fun boostUnlocksViewedMe(userId: UUID): Boolean =
         repository.hasBoostUnlockingViewedMe(

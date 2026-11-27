@@ -103,6 +103,26 @@ class BoostViewedMeUnlockIntegrationTest {
         }
     }
 
+    @Test
+    fun aQuarantinedOrTerminatedBoosterGetsNoUnlock() {
+        runBlocking {
+            for (tier in listOf("quarantine", "terminate")) {
+                val booster = unlockPerson("booster-$tier")
+                repeat(2) { index -> unlockEvent(booster, unlockPerson("viewer-$tier-$index"), "profile_view", realNow.minus(Duration.ofMinutes(30L + index))) }
+                unlockBoost(booster, boostStart, boostEnd)
+                unlockExec(
+                    "INSERT INTO account_risk_states (user_id, score, tier, last_event_at, updated_at) VALUES (?, 75, ?, now(), now())",
+                    booster,
+                    tier,
+                )
+
+                val response = activityServiceAt(boostStart.plus(Duration.ofMinutes(20))).listActivity(booster, tabText = "views")
+
+                assertEquals(1, response.items.size, "$tier: the plan's reveal, no Boost unlock")
+            }
+        }
+    }
+
     private fun unlockPerson(
         name: String,
         incognito: Boolean = false,
