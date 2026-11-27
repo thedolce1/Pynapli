@@ -153,10 +153,12 @@ class ProfileDetailStateHolder(
             }
 
             is AppResult.Failure -> {
+                val selectRequired = result.error.code == DESTINATION_SELECT_REQUIRED
                 _state.update { current ->
                     current.copy(
                         isSendingFlirt = false,
-                        errorMessage = result.error.message,
+                        destinationSelectRequired = selectRequired || current.destinationSelectRequired,
+                        errorMessage = result.error.message.takeUnless { selectRequired },
                     )
                 }
             }
@@ -225,10 +227,12 @@ class ProfileDetailStateHolder(
             }
 
             is AppResult.Failure -> {
+                val selectRequired = result.error.code == DESTINATION_SELECT_REQUIRED
                 _state.update { current ->
                     current.copy(
                         isRequestingAlbum = false,
-                        errorMessage = result.error.message,
+                        destinationSelectRequired = selectRequired || current.destinationSelectRequired,
+                        errorMessage = result.error.message.takeUnless { selectRequired },
                     )
                 }
             }

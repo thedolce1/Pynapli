@@ -27,6 +27,9 @@ data class ProfileDetailUiState(
     val blockedTargetUserId: String? = null,
     val hiddenTargetUserId: String? = null,
     val errorMessage: String? = null,
+    // G3-C: the server refused a Spark or album request toward someone in another city
+    // (DESTINATION_SELECT_REQUIRED); the profile shows the Select upgrade instead of an error.
+    val destinationSelectRequired: Boolean = false,
     // Origin of the surface that opened this profile, carried onto a subsequent flirt so the
     // recipient's Activity feed can show a "via Playing Tonight" label. Null for normal opens.
     val flirtSource: String? = null,

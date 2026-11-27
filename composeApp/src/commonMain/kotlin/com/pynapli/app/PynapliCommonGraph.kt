@@ -121,9 +121,12 @@ class PynapliCommonGraph(
 ) {
     val gridStateHolder =
         GridStateHolder(
-            repository = ApiGridFeedRepository(apiClient),
+            // G3-C "Browse a city": the browse token rides on every Grid request while browsing.
+            repository = ApiGridFeedRepository(apiClient, browseToken = { travelLocationStateHolder.browseToken }),
             snapshotStore = gridSnapshotStore,
             filterStore = gridFilterStore,
+            isBrowsing = { travelLocationStateHolder.browseToken != null },
+            onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },
         )
 
     val savedGridFilterStateHolder = SavedGridFilterStateHolder(ApiSavedGridFilterRepository(apiClient))
@@ -198,6 +201,8 @@ class PynapliCommonGraph(
             repository = swipeRepository,
             queueStore = swipeQueueStore,
             onMatch = matchCelebrationStateHolder::celebrate,
+            browseToken = { travelLocationStateHolder.browseToken },
+            onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },
         )
 
     val storeStateHolder =

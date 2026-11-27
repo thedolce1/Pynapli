@@ -30,6 +30,7 @@ class ApiSwipeRepository(
                     targetUserId = action.card.userId,
                     action = action.action,
                     noteText = action.noteText,
+                    browseToken = action.browseToken,
                 ),
             ).map { value -> value.match }
 

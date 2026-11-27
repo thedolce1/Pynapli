@@ -117,14 +117,19 @@ fun SwipeScreen(
 
     SwipeScreenContent(
         state = state,
-        travelCityName = travelLocationState.current?.city,
+        travelCityName = travelLocationState.discoveryPlaceLabel,
         requestedAction = requestedAction,
         distanceUnit = distanceUnit,
         onOpenFilters = { filtersSheetVisible = true },
         onOpenTravel = { travelSheetVisible = true },
         onOpenStore = {
             onOpenStore(
-                if (state.errorCode == "PINEAPPLE_LIKE_INVENTORY_REQUIRED") StorePaywallFocus.PineappleLikes else StorePaywallFocus.Plans,
+                when (state.errorCode) {
+                    "PINEAPPLE_LIKE_INVENTORY_REQUIRED" -> StorePaywallFocus.PineappleLikes
+                    // G3-C: liking people in a browsed city is Select.
+                    DESTINATION_SELECT_REQUIRED -> StorePaywallFocus.Select
+                    else -> StorePaywallFocus.Plans
+                },
             )
         },
         onOpenPsync = onOpenPsync,
@@ -385,6 +390,22 @@ fun SwipeScreen(
             onOpenAgeVerification = {
                 travelSheetVisible = false
                 onOpenAgeVerification()
+            },
+            // G3-C: any plan browses a city's deck; nobody there sees the viewer.
+            onBrowse = { place ->
+                scope.launch {
+                    if (travelLocationStateHolder?.startBrowse(place) == true) {
+                        travelSheetVisible = false
+                        stateHolder.load(ownerUserId = viewerUserId)
+                    }
+                }
+            },
+            onStopBrowsing = {
+                travelSheetVisible = false
+                scope.launch {
+                    travelLocationStateHolder?.stopBrowsing()
+                    stateHolder.load(ownerUserId = viewerUserId)
+                }
             },
         )
     }

@@ -36,6 +36,13 @@ class GridStateHolder(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     /** The viewer's filters across cold starts, on this device only (cleared on sign-out). */
     private val filterStore: GridFilterStore = NoOpGridFilterStore,
+    /**
+     * G3-C "Browse a city": true while the viewer browses another city. That Grid is never saved as
+     * the instant-first-paint snapshot, which must stay the viewer's own nearby Grid.
+     */
+    private val isBrowsing: () -> Boolean = { false },
+    /** The server refused the browse token (expired): the graph ends the browse, which reloads nearby. */
+    private val onBrowseTokenRejected: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(GridUiState(isRefreshing = true, cacheChecked = false))
     val state: StateFlow<GridUiState> = _state.asStateFlow()
@@ -226,14 +233,20 @@ class GridStateHolder(
                         errorMessage = null,
                     )
                 }
-                // Persist the fresh cards for an instant first paint on next open (best-effort).
-                saveSnapshot(feed.cards)
+                // Persist the fresh cards for an instant first paint on next open (best-effort), but
+                // never a browsed city's (G3-C): the snapshot is the viewer's own nearby Grid.
+                if (!isBrowsing()) saveSnapshot(feed.cards)
             }.onFailure { error ->
                 // Superseded (filter change, reload, sign-out) while on the wire: its refusal must not
                 // write old filters or prompts over the newer state, or into the next account's.
                 if (generation != feedGeneration) return@onFailure
                 if ((error as? GridFeedException)?.code == "LOCATION_REQUIRED") {
                     _serverHasLocation.value = false
+                }
+                if ((error as? GridFeedException)?.code == INVALID_BROWSE_TOKEN) {
+                    // The browse ended server-side (12 h). Back to nearby; that reload replaces this.
+                    onBrowseTokenRejected()
+                    return@onFailure
                 }
                 val code = (error as? GridFeedException)?.code
                 // Every filter is free (founder decision 2, 2026-11-26): the one filter gate left is
@@ -815,12 +828,14 @@ interface GridFeedRepository {
 
 class ApiGridFeedRepository(
     private val apiClient: PynapliApiClient,
+    // G3-C "Browse a city": the live browse token (TravelLocationStateHolder), sent on every request.
+    private val browseToken: () -> String? = { null },
 ) : GridFeedRepository {
     override suspend fun loadGrid(
         filters: GridFilters,
         cursor: String?,
     ): GridFeedUi =
-        when (val result = apiClient.queryGrid(filters.toGridFeedRequest(cursor))) {
+        when (val result = apiClient.queryGrid(filters.toGridFeedRequest(cursor).copy(browseToken = browseToken()))) {
             is AppResult.Success -> result.value.toGridFeedUi()
 
             is AppResult.Failure -> throw GridFeedException(
@@ -830,7 +845,7 @@ class ApiGridFeedRepository(
         }
 
     override suspend fun countGrid(filters: GridFilters): GridCountResponseDto? =
-        when (val result = apiClient.countGrid(filters.toGridFeedRequest(cursor = null))) {
+        when (val result = apiClient.countGrid(filters.toGridFeedRequest(cursor = null).copy(browseToken = browseToken()))) {
             is AppResult.Success -> result.value
             is AppResult.Failure -> null
         }
@@ -909,3 +924,6 @@ internal class GridFeedException(
     val code: String,
     override val message: String,
 ) : RuntimeException(message)
+
+/** G3-C: the server no longer accepts this browse token (it expired); the Grid falls back to nearby. */
+private const val INVALID_BROWSE_TOKEN = "INVALID_BROWSE_TOKEN"

@@ -3,6 +3,7 @@ package com.pynapli.app.location
 import androidx.compose.runtime.Immutable
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
+import com.pynapli.shared.network.dto.BrowseLocationDto
 import com.pynapli.shared.network.dto.PlanTravelTripRequestDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import com.pynapli.shared.network.dto.TravelLocationDto
@@ -21,8 +22,13 @@ import kotlinx.coroutines.flow.update
  * mode). The destination picker is free-text (founder UX decision 2026-06-09):
  * `updateSearchQuery` + `runSearch` resolve a typed city name or ZIP/postal code
  * against the server's place directory, and `setActive(place)` activates a picked
- * result. Free/Social-tier users see `ENTITLEMENT_REQUIRED` and the sheet shows a
- * paywall hint instead of the picker.
+ * result. Free/Social-tier users see `ENTITLEMENT_REQUIRED` for Travel mode and the sheet shows a
+ * paywall hint above the picker.
+ *
+ * G3-C "Browse a city" (every plan): [startBrowse] gets a sealed browse token for a picked place.
+ * The Grid and Swipe send it on every request ([browseToken]) and are ranked from that city for this
+ * viewer only; nothing about the viewer moves and nobody there sees them. [stopBrowsing] goes back to
+ * nearby; Travel mode replaces a browse. The token lives in memory only (never on disk).
  */
 class TravelLocationStateHolder(
     private val repository: TravelLocationRepository,
@@ -103,6 +109,60 @@ class TravelLocationStateHolder(
         }
     }
 
+    /** The live browse token, sent on Grid and Swipe requests; null when showing nearby. */
+    val browseToken: String? get() = _state.value.browse?.browseToken
+
+    /** G3-C: browse [place] on every plan; true when the Grid and deck now show it. */
+    suspend fun startBrowse(place: TravelPlaceDto): Boolean {
+        _state.update { it.copy(isSaving = true, errorCode = null, errorMessage = null) }
+        val startedEpoch = epoch
+        val request =
+            SetTravelLocationRequestDto(
+                latitude = place.latitude,
+                longitude = place.longitude,
+                city = place.city,
+                region = place.region,
+                country = place.country,
+            )
+        val result = repository.startBrowse(request)
+        if (startedEpoch != epoch) return false
+        return when (result) {
+            is AppResult.Success -> {
+                _state.update {
+                    it.copy(
+                        isSaving = false,
+                        browse = result.value,
+                        selectedPlace = null,
+                        searchQuery = "",
+                        searchResults = emptyList(),
+                    )
+                }
+                onTravelChanged()
+                true
+            }
+            is AppResult.Failure -> {
+                _state.update {
+                    val bannerHandled = result.error.code in BANNER_CODES
+                    it.copy(isSaving = false, errorCode = result.error.code, errorMessage = if (bannerHandled) null else result.error.message)
+                }
+                false
+            }
+        }
+    }
+
+    /** "Back to nearby": ends the browse; the Grid and deck reload where the viewer is. */
+    fun stopBrowsing() {
+        if (_state.value.browse == null) return
+        _state.update { it.copy(browse = null) }
+        onTravelChanged()
+    }
+
+    /**
+     * The server refused the browse token (`INVALID_BROWSE_TOKEN`: it expired, or belongs to another
+     * account): fall back to nearby, quietly, the same way as [stopBrowsing].
+     */
+    fun onBrowseTokenRejected() = stopBrowsing()
+
     /** Returns true when the trip is on; on failure the sheet stays open and says why. */
     suspend fun setActive(place: TravelPlaceDto): Boolean {
         _state.update { it.copy(isSaving = true, errorCode = null, errorMessage = null) }
@@ -120,6 +180,8 @@ class TravelLocationStateHolder(
                     it.copy(
                         isSaving = false,
                         current = result.value,
+                        // Travel mode puts the viewer there for real: it replaces a browse.
+                        browse = null,
                         searchQuery = "",
                         searchResults = emptyList(),
                     )
@@ -254,12 +316,18 @@ data class TravelLocationUiState(
     // Planned trips (upcoming and running) and the place picked but not yet confirmed.
     val trips: List<TravelTripDto> = emptyList(),
     val selectedPlace: TravelPlaceDto? = null,
+    // G3-C "Browse a city": the destination being browsed (viewer-only), or null for nearby.
+    val browse: BrowseLocationDto? = null,
 ) {
     // Free has no Travel; Social's monthly preview is used up. Both lead to the Select paywall.
     val entitlementRequired: Boolean get() = errorCode == "ENTITLEMENT_REQUIRED" || previewUsed
     val previewUsed: Boolean get() = errorCode == "TRAVEL_PREVIEW_RATE_LIMITED"
     val ageVerificationRequired: Boolean get() = errorCode == "AGE_VERIFICATION_REQUIRED"
     val isActive: Boolean get() = current != null
+    val isBrowsing: Boolean get() = browse != null
+
+    /** The header pill's place: the browsed city, else the Travel city, else null (nearby). */
+    val discoveryPlaceLabel: String? get() = browse?.city ?: current?.city
 }
 
 interface TravelLocationRepository {
@@ -280,6 +348,12 @@ interface TravelLocationRepository {
         )
 
     suspend fun cancelTrip(tripId: String): AppResult<Unit> = AppResult.Success(Unit)
+
+    suspend fun startBrowse(request: SetTravelLocationRequestDto): AppResult<BrowseLocationDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError("NOT_SUPPORTED", "Not available."),
+        )
 }
 
 class ApiTravelLocationRepository(
@@ -298,6 +372,8 @@ class ApiTravelLocationRepository(
     override suspend fun planTrip(request: PlanTravelTripRequestDto): AppResult<TravelTripDto> = apiClient.planTravelTrip(request)
 
     override suspend fun cancelTrip(tripId: String): AppResult<Unit> = apiClient.cancelTravelTrip(tripId)
+
+    override suspend fun startBrowse(request: SetTravelLocationRequestDto): AppResult<BrowseLocationDto> = apiClient.startBrowse(request)
 }
 
 private val BANNER_CODES = setOf("AGE_VERIFICATION_REQUIRED", "ENTITLEMENT_REQUIRED", "TRAVEL_PREVIEW_RATE_LIMITED")
