@@ -52,6 +52,28 @@ class RateLimitService(
     }
 
     /**
+     * Where [userId] stands against [action]'s limit without counting anything: allowed while the
+     * counter is below the limit (one more counted attempt would still fit). G3-C uses it so an actor
+     * past the destination-refusal cap gets the same answer for every target.
+     */
+    suspend fun peek(
+        userId: UUID,
+        action: String,
+    ): RateLimitDecision {
+        val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
+        val counter = repository.current(policy.keyFor(userId))
+        val count = counter?.count ?: 0
+        return RateLimitDecision(
+            allowed = count < policy.limit,
+            action = policy.action,
+            count = count,
+            limit = policy.limit,
+            ttlSeconds = counter?.ttlSeconds ?: 0,
+            windowSeconds = policy.windowSeconds,
+        )
+    }
+
+    /**
      * Counts one [action] for [subject]. With [fallbackOnOutage], a Redis failure is answered by the
      * in-process [outageFallback] instead of throwing: for flows that must keep working (sign-in).
      */
