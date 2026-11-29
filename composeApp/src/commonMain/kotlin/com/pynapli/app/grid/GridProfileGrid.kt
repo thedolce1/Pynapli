@@ -75,8 +75,7 @@ internal fun cardIndexForGridItem(
 ): Int = if (bannerAt != null && itemIndex > bannerAt) itemIndex - 1 else itemIndex
 
 /** How many cards from the end the next page is asked for, given how many grid items are on screen. */
-internal fun gridPrefetchLookahead(visibleItemCount: Int): Int =
-    (visibleItemCount * GRID_PREFETCH_SCREENS).toInt().coerceIn(GRID_PREFETCH_MIN_CARDS, GRID_PREFETCH_MAX_CARDS)
+internal fun gridPrefetchLookahead(visibleItemCount: Int): Int = (visibleItemCount * GRID_PREFETCH_SCREENS).toInt().coerceIn(GRID_PREFETCH_MIN_CARDS, GRID_PREFETCH_MAX_CARDS)
 
 /**
  * The endless-scroll trigger (G3-D): true when the last visible card ([lastVisibleCard], a card index,
