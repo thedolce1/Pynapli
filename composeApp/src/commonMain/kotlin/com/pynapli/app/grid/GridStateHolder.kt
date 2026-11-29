@@ -392,7 +392,7 @@ class GridStateHolder(
         val current = _state.value
         if (current.cards.isEmpty()) {
             // Nothing on screen to keep in place (an empty result): a quiet load answers for the new cell.
-            if (!current.isRefreshing) load(quiet = true)
+            load(quiet = true)
             return
         }
         val generation = feedGeneration
