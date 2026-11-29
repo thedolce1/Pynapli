@@ -315,10 +315,13 @@ being there: appearing to people at the destination, and reaching them.
   push), so opening a destination profile never announces the browser.
 - **Reaching people there stays Select** (`DestinationReachPolicy`, server-side). On Free and Social,
   starting a direct conversation, a Spark, an album request or a like of any kind (like, Pineapple
-  Like) toward someone whose Travel point and home are both more than 100 km (the largest discovery
-  radius, cell to cell) from where the actor really is (their own Travel point while in Travel mode,
-  else home) is refused with `DESTINATION_SELECT_REQUIRED` (403). A neighbour away in Travel mode stays
-  reachable from home. Passes are always allowed. The rule reads where both people
+  Like) toward someone whose effective location (their Travel point while travelling, else home) is
+  more than 100 km (the largest discovery radius, cell to cell) from where the actor really is (their
+  own Travel point while in Travel mode, else home) is refused with `DESTINATION_SELECT_REQUIRED`
+  (403). Only the effective point is judged, exactly as the Grid: the Grid never reveals a
+  traveller's home, and judging the home as well would let anyone far from the Travel point bisect
+  the home from these answers (re-review 2026-11-29). So a local whose neighbour is away in Travel
+  mode needs a tie to reach them. Passes are always allowed. The rule reads where both people
   are, never a client marker, so it can't be dropped by a modified client. It never applies to an
   existing tie: a direct conversation between them (replies, match threads), a match, anything the
   target sent the actor (`activity_events`: view, Spark, like, Pineapple Like, album request, invite),
@@ -332,7 +335,10 @@ being there: appearing to people at the destination, and reaching them.
   a target with no location, the answer is constant (reachable) whatever the distance, and the
   action meets its own rules as before. The check runs after each action's block, hide, risk and
   rate-limit checks, so a target refused for another reason is refused the same way near or far.
-  Refusals are capped at 30 an hour per actor (`DESTINATION_REFUSAL`; past it `RATE_LIMITED`).
+  Refusals are capped at 30 an hour per actor (`DESTINATION_REFUSAL`). Once the cap is used up, every
+  reach-gated action by that actor toward an untied target (near, far or hidden alike) answers
+  `RATE_LIMITED` until the window resets, so the cap itself says nothing about distance; ties never
+  consult distance and stay allowed.
   Hiding distance (`show_distance = false`) is not treated specially: those people are still in the
   Grid's radius membership, which is the same 100 km step. An actor with no location of their own is
   beyond reach of everyone who has one, unless a tie exists (otherwise clearing one's location would
@@ -347,7 +353,8 @@ being there: appearing to people at the destination, and reaching them.
   24 h like window) and can also browse; Select is never refused by the reach rule.
 - Tests: `GridBrowseDestinationIntegrationTest` (incl. Visiting soon), `SwipeBrowseDestinationIntegrationTest`,
   `DestinationReachIntegrationTest` (incl. an incognito target answering the same at 50 and 500 km, the
-  refusal cap, an actor without a location, a neighbour away in Travel mode), `DestinationBrowseServiceTest`
+  refusal cap answering the same near and far, an actor without a location, a traveller's home never
+  changing the answer), `DestinationBrowseServiceTest`
   (the route, pinning to a known place, the region policy on the pinned place, the 12-a-day cap, a
   risk-restricted account); client `BrowseCityStateHolderTest`, `SwipeBrowseCityTest`.
 - Known gaps: rewinding a pass made on a destination card re-deals it only if it is still in reach of

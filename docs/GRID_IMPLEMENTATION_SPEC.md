@@ -228,9 +228,11 @@ cell) only:
   place's cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell,
   nobody else's query reads it, and Visiting soon ignores it (trips into the viewer's own area). A
   browse centre can only be a directory place and every plan gets 12 a day, so it can't be walked
-  cell by cell. The Select reach rule answers only what the Grid's 100 km step already answers, and
-  only for people the Grid would show; for hidden, incognito or quarantined people it is constant,
-  and refusals are capped at 30 an hour.
+  cell by cell. The Select reach rule answers only what the Grid's 100 km step already answers: it
+  judges only the target's effective location (Travel point, else home), never a traveller's home,
+  which the Grid never reveals either; only for people the Grid would show (constant for hidden,
+  incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied
+  target answers the same.
 
 Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`,
 `GridBrowseDestinationIntegrationTest`, `DestinationReachIntegrationTest`.
