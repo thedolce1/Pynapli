@@ -58,6 +58,8 @@ internal fun GridBody(
     modifier: Modifier = Modifier,
     // The locked-card boundary banner's button: the plans sheet on the server's unlockTier.
     onOpenUnlockStore: (unlockTier: String?) -> Unit = {},
+    // The city being browsed or travelled to, so an empty Grid names it rather than "nearby".
+    elsewhereCity: String? = null,
 ) {
     // Loading dissolves into the arriving content rather than snapping; the skeleton fades out while
     // the grid fades + staggers in (see ProfileGrid). Phase is stable across profile open/close (cards
@@ -144,7 +146,7 @@ internal fun GridBody(
                 // as far as it goes (plan G10). The client only says so, honestly.
                 PynapliEmptyState(
                     icon = Icons.Filled.SearchOff,
-                    title = GRID_EMPTY_TITLE,
+                    title = elsewhereCity?.let { "No one in $it yet" } ?: GRID_EMPTY_TITLE,
                     subtitle = "New people join every day. Pull down or tap Refresh to look again.",
                     actionLabel = "Refresh",
                     onAction = onRetry,

@@ -243,6 +243,7 @@ private fun ColumnScope.NearbyGridSections(
                 onClearFilters = onClearAllFilters,
                 modifier = Modifier.fillMaxSize(),
                 onOpenUnlockStore = onOpenUnlockStore,
+                elsewhereCity = travelCityName,
             )
             // Floats over the cards; they never move until it is tapped (or the Grid is refreshed).
             GridNewNearbyPill(
