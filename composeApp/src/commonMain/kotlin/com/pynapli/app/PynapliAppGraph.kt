@@ -75,6 +75,8 @@ class PynapliAppGraph(
     val contactBlocksStateHolder: com.pynapli.app.contactblocks.ContactBlocksStateHolder? = null,
     /** Settings > Sign-in methods (Google / Apple linking); absent, the row is hidden. */
     val signInMethodsStateHolder: com.pynapli.app.profilehub.SignInMethodsStateHolder? = null,
+    /** The Grid header's Boost control (G3-B); absent, the control is hidden. */
+    val boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
 )
 
 /**

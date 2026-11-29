@@ -652,6 +652,11 @@ Avoid:
   `ActivityRepositoryIntegrationTest.viewedMeListsAndCountsOnlyTheLastSevenDays`,
   `aRepeatViewAfterAWeekQuietStartsTheCountAgain`. Free still opens the latest viewer (kept on
   purpose; Grindr shows but does not let Free act on it).
+- [x] A Boost unlocks Viewed Me (founder decision 2026-11-27): from the Boost's start until 24 hours
+  after it ends, the Views tab reveals every viewer on any plan (`revealLimit` null, `gatedCount` 0).
+  Only the reveal limit lifts; the rules above decide who is listed. Flirts/likes and the other tabs
+  keep the plan's reveal. Server-side (`ActivityFeedActions`, `SubscriptionService.boostUnlocksViewedMe`,
+  `BoostPolicy`); proof `BoostViewedMeUnlockIntegrationTest`.
 - [x] Flirts appear in Activity, not Messages.
 - [x] Likes You appears in Activity.
 - [x] Likes You (Flirts) and Views render the Grid's own card in the Grid's 3-up layout, with the activity

@@ -243,7 +243,7 @@ Swipe Boost is visibility acceleration.
 Boost:
 
 - Places user higher in local swipe queues for a limited time.
-- Recommended duration: 30 minutes.
+- Duration: 60 minutes (founder decision 2026-11-27; `BoostPolicy.DURATION`, MONETIZATION_SPEC "Boost").
 - Should be available as a la carte.
 - Can be included monthly in higher subscriptions.
 

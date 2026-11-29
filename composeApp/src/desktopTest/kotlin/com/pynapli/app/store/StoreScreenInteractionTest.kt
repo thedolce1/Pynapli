@@ -165,10 +165,10 @@ private fun boostProduct(): PremiumProductDto =
         productId = SubscriptionProductId.BOOST_SINGLE,
         inventoryType = PremiumInventoryType.BOOST,
         displayName = "Boost",
-        description = "Increase visibility for 30 minutes.",
+        description = "Increase visibility for 60 minutes.",
         priceUsdCents = 299,
         quantity = 1,
-        features = listOf("30-minute visibility lift"),
+        features = listOf("60-minute visibility lift"),
     )
 
 private fun pineappleProduct(): PremiumProductDto =

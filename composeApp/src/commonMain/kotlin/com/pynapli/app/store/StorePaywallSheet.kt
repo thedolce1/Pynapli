@@ -29,6 +29,9 @@ enum class StorePaywallFocus {
 
     /** Pineapple Likes: out of Pineapple Likes. */
     PineappleLikes,
+
+    /** Boosts: the Grid's Boost control with no Boost to spend. */
+    Boosts,
 }
 
 /**
@@ -52,6 +55,7 @@ internal fun storeListIndexFor(
         StorePaywallFocus.Social -> tierIndex(state, SubscriptionTier.SOCIAL)?.let { firstTier + it }
         StorePaywallFocus.Select -> tierIndex(state, SubscriptionTier.SELECT)?.let { firstTier + it }
         StorePaywallFocus.PineappleLikes -> productIndex(state, PremiumInventoryType.PINEAPPLE_LIKE)?.let { firstProduct + it }
+        StorePaywallFocus.Boosts -> productIndex(state, PremiumInventoryType.BOOST)?.let { firstProduct + it }
     }
 }
 

@@ -438,10 +438,10 @@ class IncludedAllowanceIntegrationTest {
             assertEquals(first.activationId, again.activationId)
             assertEquals(1, purchasedLeft(member, PremiumInventoryType.BOOST))
 
-            clock.advance(Duration.ofMinutes(31))
+            clock.advance(Duration.ofMinutes(61))
             service.activateBoost(member)
             assertEquals(0, purchasedLeft(member, PremiumInventoryType.BOOST), "the purchased Boost only once the included one is used")
-            clock.advance(Duration.ofMinutes(31))
+            clock.advance(Duration.ofMinutes(61))
             assertFailsWith<SubscriptionException> { service.activateBoost(member) }
 
             clock.advance(Duration.ofDays(30))

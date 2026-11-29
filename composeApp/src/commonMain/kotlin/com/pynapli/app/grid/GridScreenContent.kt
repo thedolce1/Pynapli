@@ -61,6 +61,8 @@ internal fun GridScreenContent(
     onOpenUnlockStore: (unlockTier: String?) -> Unit = { onOpenStore() },
     // Plan G2-4: the filter sheet's "Show N people" for a draft; a null answer leaves the button "Apply".
     countFor: suspend (GridFilters) -> GridCountResponseDto? = { null },
+    // G3-B: the header's Boost control; null hides it.
+    boostControl: (@Composable () -> Unit)? = null,
 ) {
     var sheetVisible by remember { mutableStateOf(false) }
     val showingFavorites = favoritesState?.showing == true && favoritesGridState != null
@@ -85,6 +87,7 @@ internal fun GridScreenContent(
                 },
             travelCityName = travelCityName,
             onOpenTravel = onOpenTravel,
+            boostControl = boostControl,
         )
         // One chip row for both views. Favorites is a view switch; a filter chip tapped while
         // Favorites shows goes back to Nearby, since the filters describe Nearby only.
