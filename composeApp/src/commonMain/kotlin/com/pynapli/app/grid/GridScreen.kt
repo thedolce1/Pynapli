@@ -24,6 +24,7 @@ import com.pynapli.app.swipe.TravelModeSheet
 import com.pynapli.app.tonight.PlayingTonightStateHolder
 import com.pynapli.app.tonight.PlayingTonightUiState
 import com.pynapli.shared.settings.AppSettings
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 
@@ -113,6 +114,24 @@ fun GridScreen(
     // The Favorites view covers Nearby: pause Nearby's liveness refresh meanwhile.
     val nearbyShowing = favoritesState?.showing != true
     LaunchedEffect(stateHolder, nearbyShowing) { stateHolder.setNearbyShowing(nearbyShowing) }
+
+    // G3-E: an order for where the viewer moved swaps in place only while they are settled at the top
+    // (first row showing, no scroll or fling, no profile open, Nearby showing); otherwise it waits
+    // behind the pill and applies once they are back here.
+    val profileOpen = profileState.selectedCard != null
+    LaunchedEffect(stateHolder, gridState, profileOpen, nearbyShowing) {
+        snapshotFlow {
+            !profileOpen && nearbyShowing && gridState.firstVisibleItemIndex == 0 && !gridState.isScrollInProgress
+        }.distinctUntilChanged()
+            .collect { settled -> stateHolder.setViewportSettledAtTop(settled) }
+    }
+
+    // Before that swap: keep the viewport where it is at the top. Without this the lazy grid follows
+    // the old first card (by key) to its new slot, which would scroll the screen under the viewer.
+    DisposableEffect(stateHolder, gridState) {
+        stateHolder.attachTopKeeper { gridState.requestScrollToItem(0, gridState.firstVisibleItemScrollOffset) }
+        onDispose { stateHolder.attachTopKeeper(null) }
+    }
 
     // Leaving the tab disposes this screen; keep both grids' scroll for the way back.
     DisposableEffect(gridState, favoritesGridState) {

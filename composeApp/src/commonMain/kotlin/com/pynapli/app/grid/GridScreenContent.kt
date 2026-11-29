@@ -243,6 +243,7 @@ private fun ColumnScope.NearbyGridSections(
             // Floats over the cards; they never move until it is tapped (or the Grid is refreshed).
             GridNewNearbyPill(
                 count = state.newNearbyCount,
+                movedOrderReady = state.movedOrderReady,
                 onClick = onShowNewNearby,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
