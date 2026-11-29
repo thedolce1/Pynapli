@@ -160,7 +160,9 @@ class JdbcDestinationReachRepository(
                         SELECT ul.geom AS home_geom,
                                tl.geom AS travel_geom,
                                (
-                                   u.status = 'active'
+                                   -- The Grid inner-joins the home location, so no home row means not shown.
+                                   ul.geom IS NOT NULL
+                                   AND u.status = 'active'
                                    AND u.deleted_at IS NULL
                                    AND p.visibility_status = 'visible'
                                    AND ds.incognito = false

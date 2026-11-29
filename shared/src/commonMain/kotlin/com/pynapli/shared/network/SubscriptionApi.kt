@@ -27,6 +27,20 @@ interface SubscriptionApi {
 
     suspend fun activateBoost(): AppResult<BoostActivationDto>
 
+    /** The report for the viewer's most recent Boost (G3-B); BOOST_NOT_FOUND when they never had one. */
+    suspend fun getLatestBoostReport(): AppResult<com.pynapli.shared.network.dto.BoostReportDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "NOT_SUPPORTED", message = "Not available."),
+        )
+
+    /** Marks [activationId]'s report shown, so no device offers it again. */
+    suspend fun markBoostReportSeen(activationId: String): AppResult<com.pynapli.shared.network.dto.BoostReportDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "NOT_SUPPORTED", message = "Not available."),
+        )
+
     /** Verifies and credits a one-time Google Play purchase; answers already_granted on repeats. */
     suspend fun submitPlayStoreProductPurchase(
         request: com.pynapli.shared.network.dto.SubmitPlayStoreProductPurchaseRequestDto,

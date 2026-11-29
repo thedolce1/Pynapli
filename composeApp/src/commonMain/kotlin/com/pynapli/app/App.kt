@@ -112,6 +112,8 @@ fun PynapliApp(
                 graph.locationStateHolder.reset()
                 // And its Travel state: the next account must not see (or be ranked from) A's city.
                 graph.travelLocationStateHolder?.reset()
+                // And its Boost (balance, countdown, report).
+                graph.boostStateHolder?.clear()
             }
         }
         PynapliAppEffects(
@@ -378,6 +380,7 @@ fun PynapliApp(
                 contactBlocksStateHolder = graph.contactBlocksStateHolder,
                 signInMethodsStateHolder = graph.signInMethodsStateHolder,
                 favoritesStateHolder = graph.favoritesStateHolder,
+                boostStateHolder = graph.boostStateHolder,
                 conversationActions = conversationActions,
                 scope = scope,
                 onProfileSurface = { profileSurface = it },
@@ -514,7 +517,11 @@ fun PynapliApp(
             StorePaywallSheet(
                 stateHolder = graph.storeStateHolder,
                 focus = focus,
-                onDismiss = { storePaywallFocus = null },
+                onDismiss = {
+                    storePaywallFocus = null
+                    // A Boost bought or turned on in the store shows on the Grid's Boost control.
+                    graph.boostStateHolder?.let { boost -> scope.launch { boost.load() } }
+                },
                 purchasesAvailable = platform.storePurchasesAvailable,
                 partnerLink = profileLinksState.toStorePartnerLink(),
             )

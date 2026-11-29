@@ -208,7 +208,8 @@ Included:
 - Expiring photos
 - Advanced private album controls
 - Longer Activity history
-- Boost result analytics
+- Boost result analytics (shipped 2026-11-27 for every booster, not only Select; see "Boost result
+  analytics" under Boost. Whether a deeper Select-only view is wanted is a founder call.)
 - Priority Playing Tonight placement
 - Linked partner included
 
@@ -343,7 +344,8 @@ Purpose:
 
 Recommended:
 
-- 30-minute duration.
+- 60-minute duration (founder decision 2026-11-27; was 30, Grindr's is 60).
+- Viewed Me fully revealed for the Boost and the 24 hours after it ends, on every plan.
 - Available to all eligible users.
 - Included monthly in Select.
 - Discounted for Social.
@@ -365,6 +367,68 @@ Current implementation:
   0, 4, 8, ...), unless no one else is left to show. Already-swiped people and cards dealt earlier
   in the deck session are never re-dealt. See SWIPE_IMPLEMENTATION_SPEC "Boost / Super Boost".
 - Grid: boosted people sort first within the queried radius (unchanged).
+- Duration (founder decision 2026-11-27): a Boost runs 60 minutes. One server constant,
+  `BoostPolicy.DURATION`, sets it at activation (`ends_at = starts_at + DURATION`) and the store copy
+  ("Increase visibility for 60 minutes."). The app's countdown and the Boost report read each Boost's
+  own `starts_at`/`ends_at`, so a Boost started under the old 30 minutes kept its 30.
+- Viewed Me unlock (founder decision 2026-11-27): from a Boost's start until 24 hours after it ENDS
+  (`[starts_at, ends_at + 24h)`, `BoostPolicy.VIEWED_ME_UNLOCK_AFTER_END`), the booster's Viewed Me
+  (the Activity Views tab) reveals every viewer whatever their plan. Only the plan's reveal limit
+  lifts: which views exist (reciprocity, incognito, blocks, contact blocks, risk suppression, the
+  7-day list) is unchanged, and the other Activity tabs keep the plan's reveal. Before and after the
+  window the plan's reveal applies again (gated viewers are never sent). Server-side in
+  `ActivityFeedActions`; proof `BoostViewedMeUnlockIntegrationTest`. "After it ends" was chosen over
+  "after it starts" so the unlock always covers the full day after the Boost's traffic.
+- Risk (G3-B review, 2026-11-27): quarantined and terminated accounts (RiskPolicyService's
+  social-action tiers) can't start a Boost (403 `RISK_RESTRICTED`, nothing spent) and get no Viewed Me
+  unlock, even from a Boost started before the restriction. Friction still Boosts.
+- **Open follow-up: a refunded Boost is not reversed.** A voided-purchase RTDN for a one-time product
+  (`productType` other than subscription) is ignored as `PURCHASE_NOT_LINKED`
+  (`PlayStoreRtdnProcessor.processVoidedPurchaseRtdn` handles subscriptions only), and nothing links a
+  purchase to what it bought: `play_store_product_purchases` (V88) records the token and quantity but
+  the `premium_inventory` units it credits carry no purchase token, and `boost_activations` (V34)
+  carries no inventory id. So neither an unspent refunded Boost nor a Boost already started from it
+  can be found to cancel. Fixing it needs a schema change (a purchase token or grant id on
+  `premium_inventory`, a source inventory id on `boost_activations`) plus one-time-product void
+  handling that removes unspent units and sets a running Boost from them to `canceled` (which stops
+  the rank lift and the Viewed Me unlock, both of which skip canceled rows). Not built in G3-B.
+- Grid entry (G3-B, 2026-11-27): a Boost control in the Grid header (GRID_IMPLEMENTATION_SPEC
+  "Header, tile and web cache"): use a Boost, get one from the store sheet's Boost row, and a live
+  "Boosted · 23:14" countdown while one runs.
+
+#### Boost result analytics (shipped 2026-11-27, G3-B)
+
+What the booster RECEIVED during one Boost, as counts of distinct people, never who:
+
+- **People who viewed you**: profile views that Viewed Me would list: the booster shows in Viewed
+  lists, the viewer is not incognito and shows in Viewed lists. Viewed Me's 7-day cutoff is not
+  applied (it is measured from the moment of reading, and the Boost window already bounds the
+  views), so a first read more than a week after the Boost still freezes the real counts.
+- **Sparks** (flirts), **likes** (swipe likes and Pineapple Likes) and **new chats** (a direct
+  conversation whose first message was the other person's, sent during the Boost, not held or
+  removed by moderation).
+- Every count leaves out people blocked either way, people hiding from the booster ("Hide from
+  people you know"), risk-suppressed (quarantine/terminate) and no-longer-active or hidden profiles,
+  as the Activity summary does. Nothing the booster sent is counted.
+- **Grid impressions are not reported**: no reliable impression source exists (a Grid page served is
+  not a person seeing a tile), so the report doesn't invent one.
+- **Window**: the Boost's own `starts_at` to `ends_at` (to now while it runs: "so far"). Views and
+  Sparks are one aggregated row per person whose time moves on each repeat, so a person counts when
+  the row's first, last-counted or latest time is in the window; this is a lower bound (someone who
+  viewed during the Boost and again later may be missed), which is why the counts are **frozen** on
+  the first report read after the Boost ends (V131) and read the same every time after.
+- **Endpoints** (owner-only; another person's Boost id, a malformed id, or no Boost at all answer
+  404 `BOOST_NOT_FOUND`): `GET /v1/boosts/latest/report`, `GET /v1/boosts/{id}/report`,
+  `POST /v1/boosts/{id}/report/seen`. `report_seen_at` (V131) makes "show once" hold across devices.
+- **Client**: the report sheet ("Your Boost: 42 views, 6 Sparks, 3 new chats", the four counts, and
+  "Boost again" through the ordinary Boost flow) opens by itself once when a Boost ends or on the
+  next open after it ended (never while the server says it still runs, and not for a Boost that
+  ended over a week ago), and from the Grid's Boost sheet at any time.
+- Proof: `BoostReportIntegrationTest` (Viewed Me reciprocity, incognito, blocks both ways, contact
+  blocks, risk, the booster's own acts, conversations, owner-only, freeze, live counts) and
+  `BoostStateHolderTest`.
+- Not gated: every booster sees their counts (counts are free on every plan, "Activity counts").
+  "Viewing Boost results details" stays listed as a paywall moment for any future per-person detail.
 
 ### Super Boost
 
@@ -618,6 +682,9 @@ Do not experiment with:
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.
+- [x] A Boost runs 60 minutes (`BoostPolicy.DURATION`, founder decision 2026-11-27) and reveals the booster's full Viewed Me until 24 hours after it ends.
+- [x] Boost from the Grid header, with a live countdown (G3-B).
+- [x] Boost result analytics: owner-only report of views (Viewed Me rules), Sparks, likes and new chats, frozen at the end and shown once across devices (V131, G3-B). Grid impressions not reported (no reliable source).
 - [x] Pineapple Like inventory exists.
 - [x] Included allowances are granted: Social 1 Pineapple Like/week, Select 5 Pineapple Likes/week + 1 Boost/month (lazy, once per period, included before purchased, no stacking; V117).
 - [x] Intro Notes merged into Pineapple Like as an optional note (V92; legacy Play SKU credited as Pineapple Likes).

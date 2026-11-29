@@ -90,6 +90,27 @@ class BoostActivationConcurrencyIntegrationTest :
                 assertEquals(0, wrong, "iterations out of $iterations that did not restart exactly one Boost")
             }
         }
+
+        "a Boost turned on through the service runs for BoostPolicy.DURATION, 60 minutes" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithBoosts(user, quantity = 1)
+                val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+                val service =
+                    SubscriptionService(
+                        repository = JdbcSubscriptionRepository(dataSource),
+                        clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC),
+                    )
+
+                val activation = service.activateBoost(user)
+
+                assertEquals(Duration.ofMinutes(60), BoostPolicy.DURATION)
+                assertEquals(
+                    BoostPolicy.DURATION,
+                    Duration.between(Instant.parse(activation.startsAt), Instant.parse(activation.endsAt)),
+                )
+            }
+        }
     })
 
 private fun DataSource.insertActiveBoostRow(

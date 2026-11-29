@@ -209,6 +209,7 @@ internal fun userSafeMessage(code: String): String =
         "PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED" -> "They aren't accepting notes with Pineapple Likes. Send it without the note."
         "PINEAPPLE_LIKE_NOTE_TOO_LONG" -> "Notes with a Pineapple Like are 140 characters or less."
         "BOOST_INVENTORY_REQUIRED" -> "You do not have a Boost available."
+        "BOOST_NOT_FOUND" -> "That Boost was not found."
         "INVALID_NOTIFICATION_DETAIL_LEVEL" -> "Choose a valid notification detail level."
         "INVALID_PUSH_PLATFORM", "INVALID_PUSH_TOKEN" -> "Push device could not be registered."
         "NOTIFICATION_PREFERENCES_NOT_FOUND" -> "Notification settings were not found."

@@ -47,6 +47,7 @@ internal fun buildCommerceTravelDependencies(
             playStoreSyncRenewalLookahead = Duration.ofHours(config.playStoreSubscriptionSyncRenewalLookaheadHours),
             rateLimitService = rateLimitService,
             productMetrics = productMetrics,
+            riskPolicyService = riskPolicyService,
         )
     // Destination rules come from PYNAPLI_TRAVEL_REGION_POLICY (empty = none); a malformed value
     // fails startup instead of silently allowing a destination ops meant to restrict.

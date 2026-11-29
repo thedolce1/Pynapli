@@ -40,6 +40,7 @@ class StorePaywallFocusTest {
         assertEquals(5, storeListIndexFor(StorePaywallFocus.Select, state, purchasesAvailable = true))
         assertEquals(8, storeListIndexFor(StorePaywallFocus.PineappleLikes, state, purchasesAvailable = true))
         assertEquals(9, storeListIndexFor(StorePaywallFocus.PineappleLikes, state, purchasesAvailable = false))
+        assertEquals(7, storeListIndexFor(StorePaywallFocus.Boosts, state, purchasesAvailable = true))
     }
 
     @Test

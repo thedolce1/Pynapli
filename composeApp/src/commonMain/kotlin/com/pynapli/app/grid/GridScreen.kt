@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.app.location.LocationUiState
@@ -56,6 +57,8 @@ fun GridScreen(
     // Section 3: a locked tile, the boundary banner and a locked pager page open the plans sheet on
     // the server's unlockTier ("social" or "select").
     onOpenUnlockStore: (unlockTier: String?) -> Unit = { onOpenStore() },
+    // G3-B: the header's Boost control; null hides it.
+    boostControl: (@Composable () -> Unit)? = null,
 ) {
     var travelSheetVisible by remember { mutableStateOf(false) }
     val state by stateHolder.state.collectAsState()
@@ -98,6 +101,15 @@ fun GridScreen(
         }
     }
 
+    // G3-A: the presence subscription follows the cards on screen (the holder settles the range, so
+    // a fling never thrashes the socket). Read-only: it never refetches, reorders or scrolls.
+    LaunchedEffect(stateHolder, gridState) {
+        snapshotFlow {
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) null else visible.minOf { it.index } to visible.maxOf { it.index }
+        }.collect { range -> if (range != null) stateHolder.onGridItemsVisible(range.first, range.second) }
+    }
+
     // The Favorites view covers Nearby: pause Nearby's liveness refresh meanwhile.
     val nearbyShowing = favoritesState?.showing != true
     LaunchedEffect(stateHolder, nearbyShowing) { stateHolder.setNearbyShowing(nearbyShowing) }
@@ -138,6 +150,7 @@ fun GridScreen(
     }
 
     GridScreenContent(
+        boostControl = boostControl,
         state = state,
         countFor = { draft -> stateHolder.countFor(draft) },
         savedFiltersState = savedFiltersState,

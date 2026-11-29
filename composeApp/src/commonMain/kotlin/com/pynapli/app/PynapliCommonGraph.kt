@@ -34,6 +34,7 @@ import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.presence.PresenceHeartbeat
 import com.pynapli.app.profile.ApiPublicProfileRepository
 import com.pynapli.app.profile.ProfileDetailStateHolder
+import com.pynapli.app.profile.toProfileTagSet
 import com.pynapli.app.profilehub.ApiProfileHubRepository
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ApiProfileLinksRepository
@@ -150,7 +151,18 @@ class PynapliCommonGraph(
     /** The per-viewer `PsyncStateHolder` is built in `PynapliApp` from this. */
     val psyncRepository = ApiPsyncRepository(apiClient)
 
-    val profileDetailStateHolder = ProfileDetailStateHolder(ApiPublicProfileRepository(apiClient))
+    val profileHubStateHolder = ProfileHubStateHolder(ApiProfileHubRepository(apiClient))
+
+    // The peek's "in common" tags read the viewer's own profile from the Hub's loaded state.
+    val profileDetailStateHolder =
+        ProfileDetailStateHolder(
+            repository = ApiPublicProfileRepository(apiClient),
+            viewerTags = {
+                profileHubStateHolder.state.value.me
+                    ?.profile
+                    ?.toProfileTagSet()
+            },
+        )
 
     val conversationStateHolder =
         ConversationStateHolder(ApiConversationRepository(apiClient, KtorMediaByteUploader()))
@@ -169,8 +181,6 @@ class PynapliCommonGraph(
                     mediaByteUploader = KtorMediaByteUploader(),
                 ),
         )
-
-    val profileHubStateHolder = ProfileHubStateHolder(ApiProfileHubRepository(apiClient))
 
     /** "Hide from people you know" (Profile > Privacy). */
     val contactBlocksStateHolder =
@@ -211,6 +221,13 @@ class PynapliCommonGraph(
             purchaseGateway = storePurchaseGateway,
         )
 
+    /** The Grid header's Boost control (G3-B): balance, countdown and activation, all server-decided. */
+    val boostStateHolder =
+        com.pynapli.app.boost.BoostStateHolder(
+            com.pynapli.app.boost
+                .ApiBoostRepository(apiClient),
+        )
+
     /** Refetches canonical state when the app returns to the foreground; each shell calls [onAppForegrounded]. */
     val appResumeRefresher =
         AppResumeRefresher(
@@ -230,6 +247,8 @@ class PynapliCommonGraph(
                     launch { playingTonightStateHolder.refreshIfOnScreen() }
                     // A match made while away shows its moment now (once, across devices).
                     launch { matchCelebrationStateHolder.refresh() }
+                    // A Boost that ended while away: its balance, countdown and report (G3-B).
+                    launch { boostStateHolder.load() }
                     // The Grid on screen refreshes presence in place after a minute away and
                     // reorders only once its results expired (15 min), so a quick app switch never
                     // reshuffles the cards (composeApp/CLAUDE.md). Off screen, the tab return does it.
@@ -303,6 +322,7 @@ class PynapliCommonGraph(
             matchCelebrationStateHolder = matchCelebrationStateHolder,
             contactBlocksStateHolder = contactBlocksStateHolder,
             signInMethodsStateHolder = signInMethodsStateHolder,
+            boostStateHolder = boostStateHolder,
         )
     }
 

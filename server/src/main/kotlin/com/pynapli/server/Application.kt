@@ -11,6 +11,7 @@ import com.pynapli.server.admin.configureAdminUserLookupRoutes
 import com.pynapli.server.auth.configureAuthRoutes
 import com.pynapli.server.auth.configureEmailSignupRoutes
 import com.pynapli.server.auth.social.configureSocialAuthRoutes
+import com.pynapli.server.boosts.configureBoostReportRoutes
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.contactblocks.configureContactBlockRoutes
 import com.pynapli.server.dependencies.ServerDependencies
@@ -217,6 +218,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureActivityStreamRoutes(dependencies.authService, dependencies.activityBroadcaster)
     configureNotificationRoutes(dependencies.authService, dependencies.notificationService)
     configureSubscriptionRoutes(dependencies.config, dependencies.authService, dependencies.subscriptionService)
+    dependencies.boostReportService?.let { service -> configureBoostReportRoutes(dependencies.authService, service) }
     configureMessagingRoutes(dependencies.authService, dependencies.messagingService)
     configureMessageStreamRoutes(dependencies.authService, dependencies.messageBroadcaster)
     configureMetInPersonRoutes(dependencies.authService, dependencies.metInPersonService)
