@@ -44,7 +44,7 @@ Every surface is designed per window size class. Large screens get desktop-nativ
 | Concern | Android | Web |
 | --- | --- | --- |
 | Session persistence | SQLDelight + KeyStore cipher | `LocalStorageSessionStore` (no SQLDelight driver on wasm) |
-| Location | FusedLocation, while-in-use | Browser Geolocation, one-shot fix on explicit action, denied/unavailable states (`WebLocationAdapter`) |
+| Location | LocationManager, while-in-use: one-shot fix on explicit action and resume, plus a foreground watch (balanced power, 30 s / 200 m) stopped in `onStop` | Browser Geolocation (`WebLocationAdapter`): one-shot fix on explicit action, denied/unavailable states, a silent granted-only fix on tab return, and (G3-E) a `watchPosition` watch (`enableHighAccuracy: false`, `maximumAge` 30 s) that runs only after the Permissions API reports `granted` and while the tab is visible, cleared on hidden, sign-out or revocation. Fixes go through the common `ForegroundLocationFollower` (cell only, changed cells only, 45 s throttle); see GRID_IMPLEMENTATION_SPEC "Location Strategy" |
 | Media pick/crop | photo picker | `<input type=file>` → skia decode/crop (`WebMediaPicker`) |
 | Presence | server-side | server-side; no client sends an HTTP heartbeat (`POST /v1/presence/heartbeat` was removed) |
 | Realtime | WebSocket with auth header | Browsers can't set WebSocket headers, so streams accept one `StreamAuthFrameDto` first frame within 5s. **Never** put the token in a URL query. Tab wake (`visibilitychange`) refetches over HTTP. |
