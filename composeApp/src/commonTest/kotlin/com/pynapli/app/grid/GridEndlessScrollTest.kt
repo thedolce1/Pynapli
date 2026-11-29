@@ -75,7 +75,11 @@ class GridEndlessScrollTest {
             third.await()
 
             assertEquals(listOf("p2"), repository.pageRequests, "one request for the cursor, not three")
-            assertEquals((1..12).map { "a$it" }, holder.state.value.cards.map { it.id })
+            assertEquals(
+                (1..12).map { "a$it" },
+                holder.state.value.cards
+                    .map { it.id },
+            )
             assertEquals("p3", holder.state.value.nextCursor)
             assertFalse(holder.state.value.isLoadingMore)
         }
@@ -112,7 +116,11 @@ class GridEndlessScrollTest {
             stale.await()
             fresh.await()
             assertEquals(listOf("old", "new"), repository.pageRequests, "each cursor went out once")
-            assertEquals((1..9).map { if (it <= 6) "a$it" else "b$it" }, holder.state.value.cards.map { it.id })
+            assertEquals(
+                (1..9).map { if (it <= 6) "a$it" else "b$it" },
+                holder.state.value.cards
+                    .map { it.id },
+            )
             assertFalse(holder.state.value.isLoadingMore)
         }
 
@@ -180,7 +188,11 @@ class GridEndlessScrollTest {
             assertEquals((1..9).map { "a$it" }, afterOne.map { it.id })
 
             holder.loadMore()
-            assertEquals((1..11).map { "a$it" }, holder.state.value.cards.map { it.id })
+            assertEquals(
+                (1..11).map { "a$it" },
+                holder.state.value.cards
+                    .map { it.id },
+            )
             assertNull(holder.state.value.nextCursor)
             // The end of the people: nothing more is asked for.
             holder.loadMore()
