@@ -282,7 +282,7 @@ class GridServiceTest {
             val plain = service.countGrid(viewerId, GridQueryRequestDto())
             assertEquals(60, plain.count)
             assertTrue(plain.atLeast)
-            // With the opt-in the Grid serves locked cards up to the next plan's depth: all 70 are counted.
+            // With the opt-in the Grid serves locked cards with no end (G3-D): all 70 are counted, up to 500.
             val withLocked = service.countGrid(viewerId, GridQueryRequestDto(acceptLockedCards = true))
             assertEquals(70, withLocked.count)
         }

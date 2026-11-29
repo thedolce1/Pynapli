@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * Section 3 S3A-4: pages reaching into the locked window spend a tighter budget (GRID_LOCKED_PAGE,
- * 60 an hour) on top of GRID_QUERY (720 an hour); unlocked pages never touch it.
+ * 180 an hour since G3-D's endless scroll) on top of GRID_QUERY (720 an hour); unlocked pages never touch it.
  */
 class GridLockedPageRateLimitTest {
     private val viewer = UUID.fromString("00000000-0000-0000-0000-00000000f101")
@@ -45,7 +45,7 @@ class GridLockedPageRateLimitTest {
         }
 
     @Test
-    fun theSixtyFirstLockedPageInAnHourIsRateLimitedBeforeAnyRanking() =
+    fun theHundredEightyFirstLockedPageInAnHourIsRateLimitedBeforeAnyRanking() =
         runBlocking {
             val counters = CountingRateLimitRepository()
             val repository = CountingGridRepository(totalCards = 1_000)
@@ -59,7 +59,7 @@ class GridLockedPageRateLimitTest {
             val first = service.queryGrid(viewer, request)
             val lockedCursor = assertNotNull(first.nextCursor)
 
-            repeat(60) {
+            repeat(180) {
                 val page = service.queryGrid(viewer, request.copy(cursor = lockedCursor))
                 assertTrue(page.items.all { it.locked })
             }

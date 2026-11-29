@@ -94,7 +94,7 @@ class GridTierPageSizeTest {
             }
             val cards = pages.flatMap { it.items }
 
-            assertEquals(1_200, cards.size)
+            assertEquals(1_500, cards.size, "the locked scroll runs until the people do (G3-D)")
             assertTrue(cards.take(600).none { it.locked })
             assertTrue(cards.drop(600).all { it.locked })
             assertEquals(60, pages[6].items.count { !it.locked })

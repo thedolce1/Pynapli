@@ -150,10 +150,17 @@ A Grindr-style paywall on tap. Server side only so far; the client half is a sep
   `resultLimitReached`, exactly as before, so an old client can never show a locked card as a
   tappable profile. The opt-in is part of the cursor scope (appended only when set), so an opted-in
   cursor never continues a request without it. Saved filters never store it.
-- **Windows.** Positions are 0-based over the whole served list. Free: unlocked 0–59, locked 60–599.
-  Social: unlocked 0–599, locked 600–1199. Select: never locked. After the locked window the result
-  ends (`resultLimitReached = true`, no `nextCursor`). These come from `EntitlementPolicy`
-  (`gridResultDepthLimit`, `gridLockedPreviewDepth`, `gridUnlockTier`).
+- **Windows (endless since G3-D, 2026-11-27).** Positions are 0-based over the whole served list.
+  Free: unlocked 0–59, then locked with no end. Social: unlocked 0–599, then locked with no end.
+  Select: never locked. The locked window is unbounded (`gridLockedPreviewDepth = Int.MAX_VALUE`), so
+  paging continues for as long as there are ranked people, exactly as far as Select's reach, and ends
+  only when the candidates run out (no `nextCursor`, `resultLimitReached = false`). Founder direction:
+  Grindr's grid is an endless scroll; even a Free viewer can scroll for a long time, and a tap on a
+  card past the limit opens the paywall. The old window ends (Free 600, Social 1,200) are gone. These
+  come from `EntitlementPolicy` (`gridResultDepthLimit`, `gridLockedPreviewDepth`, `gridUnlockTier`).
+  The filter sheet's count (`POST /v1/grid/count`) keeps its 500 cap: for an opted-in client it
+  counts up to 500 people on every plan, locked ones included ("Show 500+ people"); a client that
+  doesn't opt in still counts up to its tier depth (Free 60).
 - **Decided per page on the server.** Locked or not is a function of the sealed cursor's seen count
   and the entitlement read on that request; nothing from the client. An upgrade or downgrade applies
   on the next page under the same cursor (the scope binds the opt-in, not the tier). A cursor issued
@@ -175,9 +182,22 @@ A Grindr-style paywall on tap. Server side only so far; the client half is a sep
   the member shows distance, and the `visiting`, `tonightActive`, `verified`, `coupleVerified` and
   `fresh` badges.
 - **Scraping guard.** Every page still spends `GRID_QUERY` (720 per user per hour). A page whose range
-  reaches into the locked window also spends `GRID_LOCKED_PAGE` (60 per user per hour) before any
-  ranking work; over it the page is `429 RATE_LIMITED`. A whole Free locked window is 9 pages of 60
-  (Social: 7 of 90).
+  reaches into the locked window also spends `GRID_LOCKED_PAGE` (180 per user per hour since G3-D,
+  was 60) before any ranking work; over it the page is `429 RATE_LIMITED` and the client's tail row
+  offers Retry. With the window endless every Free page after the first spends it, and a refresh or
+  filter change starts again; a page of 60 is 20 rows (3–4 phone screens), and a brisk fling is
+  about a page every 7 s, so 60 ran out within ~7 minutes of ordinary browsing. 180 covers ~20
+  minutes of non-stop fast scrolling (10,800 thumbnail-only, identity-free cards an hour for Free),
+  stays well under `GRID_QUERY`, and still caps scripted re-ranking. On a wide pane (about 23+ tiles
+  on screen) the client's prefetch asks for page two at first paint, so every Free load, refresh or
+  filter change there spends one locked page; 180 absorbs that.
+- Accepted residual (G3-D): with no window end, a Free viewer can see every ranked person's locked
+  tile (approved thumbnail, distance bucket, badges, online dot) in one session, where before only
+  the first 600 were reachable. Bounded by `GRID_LOCKED_PAGE`, and the people are ones this viewer is
+  already allowed to see; the asset-id residual below is unchanged in kind, wider in reach.
+- Accepted residual (G3-D): deep locked pages rank past the 128-row shared cache window on every
+  page, so an endless Free scroll costs the same ranking work as a Select one. Unmeasured under
+  load; part of the open deep-page load run.
 - Accepted residual (privacy review, 2026-11-25): the thumbnail URL names the media asset (not the
   member), and the same asset id appears on that member's unlocked surfaces (other Grid queries,
   Swipe, profile detail). Matching it is an exact id match, not a look-alike guess, so a viewer who
@@ -568,8 +588,8 @@ as its state.
 
 ### Locked cards (2026-11-25, Section 3, client)
 
-The server decides which cards are locked (Free: 60 unlocked then locked up to 600; Social: 600
-then locked up to 1200; Select: never). The client never computes entitlement; it renders what it
+The server decides which cards are locked (Free: 60 unlocked then locked; Social: 600 unlocked then
+locked; the locked scroll has no end since G3-D; Select: never). The client never computes entitlement; it renders what it
 is sent and keeps locked cards away from everything that needs a real person.
 
 - Opt-in: the live Grid query (`GridFilters.toGridFeedRequest`) sends `acceptLockedCards = true`.
@@ -580,7 +600,17 @@ is sent and keeps locked cards away from everything that needs a real person.
   index) and `unlockTier` (`social` or `select`) describe the boundary. The client treats the flag
   or the `locked_` prefix as locked (`isLockedCard`) and drops name, activity bucket and partner mini
   from a locked card at mapping, so a server slip never reaches a tile, a cache or a screen reader.
-- Paging continues through locked pages; locked cards stay in the list in server order.
+- Paging continues through locked pages; locked cards stay in the list in server order. Since G3-D
+  the locked pages never end before the people do, on any plan.
+- Endless scroll (G3-D): the next page is asked for when the last visible card is within about 1.75
+  screens of the end (`shouldPrefetchNextGridPage`, `gridPrefetchLookahead`: visible items × 1.75,
+  floor 12 cards, ceiling 48, strictly below the smallest plan page so a wide pane never fetches
+  again right after a page lands). `GridStateHolder.loadMore` claims its in-flight flag inside one
+  atomic state update, so the trigger, the hide backfill and Retry never send the same cursor twice.
+  While more pages exist the list ends in one row of shimmering tiles (`GRID_TAIL_SKELETON_TAG`), in
+  flight or not, never a spinner; a failed page swaps it for Retry. Paging only appends (overlaps
+  de-duplicated by id): shown tiles keep their slots and objects, so nothing reorders or reloads.
+  Proof: `GridEndlessScrollTest`.
 - Never for locked cards: the presence subscription (`visibleUserIds`), the cold-start snapshot
   (saved without them, and filtered on read), the "N new nearby" count, Favorites (dropped at
   mapping; a `locked_` favourite change is ignored), or a profile fetch
@@ -891,7 +921,7 @@ the LIMIT: it joins three sets built once over the nearby candidates (`tier_boos
 
 Grid volume is gated by tier (Free / Social / Select page size and depth, enforced server-side; see
 [MONETIZATION_SPEC.md](MONETIZATION_SPEC.md)). Past the depth an opted-in client gets locked,
-identity-free cards up to the next tier's depth (see "Locked cards past the tier depth"). **Never gate** basic safety filters, basic
+identity-free cards with no end, until the ranked people run out (see "Locked cards past the tier depth"). **Never gate** basic safety filters, basic
 singles/linked/intent clarity, block/report, or basic location privacy.
 Past the limit the server keeps paging with locked cards for clients that opt in (Section 3, see
 "Locked cards" under Grid State Retention); the client never decides what is locked.

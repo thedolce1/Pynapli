@@ -21,7 +21,8 @@ import kotlin.test.assertTrue
  * Section 3 end to end on Postgres: 1,300 people around three co-located viewers (Free, Social,
  * Select) who share one rank-cache cell, so the shared exclusion-free window serves all three and
  * locking is applied per viewer after it. The order of every served card, locked or not, is the
- * repository's own rank order: locking never reorders, it only strips identity.
+ * repository's own rank order: locking never reorders, it only strips identity. G3-D: the locked
+ * scroll has no end, so 1,300 people (past Social's old 1,200 end) are all served, then paging ends.
  */
 class GridLockedCardsIntegrationTest :
     StringSpec({
@@ -111,7 +112,7 @@ class GridLockedCardsIntegrationTest :
 
         val optIn = GridQueryRequestDto(limit = 60, acceptLockedCards = true)
 
-        "a Free viewer gets 60 unlocked cards then locked cards up to 600, in rank order" {
+        "a Free viewer gets 60 unlocked cards then locked cards until everyone ranked is shown, in rank order" {
             runBlocking {
                 seed()
                 val order = rankOrder(freeViewer)
@@ -120,23 +121,27 @@ class GridLockedCardsIntegrationTest :
                 val pages = service().pageThrough(freeViewer, optIn)
                 val cards = pages.flatMap { it.items }
 
-                assertEquals(expectedIds(freeViewer, order, lockedFrom = 60, count = 600), cards.map { it.userId })
+                assertEquals(expectedIds(freeViewer, order, lockedFrom = 60, count = order.size), cards.map { it.userId })
                 assertTrue(cards.take(60).none { it.locked })
                 assertTrue(cards.drop(60).all { it.locked && it.displayName.isEmpty() && it.linkedPartner == null })
                 assertTrue(pages.all { it.lockedFromIndex == 60 && it.unlockTier == SubscriptionTier.SOCIAL })
-                assertTrue(pages.last().resultLimitReached)
+                assertTrue(pages.none { it.resultLimitReached }, "no window end: the Grid ends with the candidates")
                 assertNull(pages.last().nextCursor)
             }
         }
 
-        "a Social viewer gets 600 unlocked cards then locked cards up to 1200; Select sees no lock" {
+        "a Social viewer gets 600 unlocked cards then locked cards past 1200 to the end; Select sees no lock" {
             runBlocking {
                 seed()
                 val grid = service()
 
-                val social = grid.pageThrough(socialViewer, optIn).flatMap { it.items }
-                assertEquals(expectedIds(socialViewer, rankOrder(socialViewer), lockedFrom = 600, count = 1_200), social.map { it.userId })
-                assertEquals(600, social.count { it.locked })
+                val socialPages = grid.pageThrough(socialViewer, optIn)
+                val social = socialPages.flatMap { it.items }
+                val socialOrder = rankOrder(socialViewer)
+                assertEquals(expectedIds(socialViewer, socialOrder, lockedFrom = 600, count = socialOrder.size), social.map { it.userId })
+                assertTrue(social.size > 1_200, "paging continues past the old Social window end")
+                assertEquals(socialOrder.size - 600, social.count { it.locked })
+                assertTrue(socialPages.none { it.resultLimitReached })
 
                 val selectPages = grid.pageThrough(selectViewer, optIn)
                 val select = selectPages.flatMap { it.items }

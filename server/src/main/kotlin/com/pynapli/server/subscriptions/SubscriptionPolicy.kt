@@ -17,8 +17,10 @@ data class EntitlementPolicy(
     // the user may START as initiator in a rolling 24 hours; an invite that never starts is free.
     val psyncDailySessionLimit: Int = Int.MAX_VALUE,
     // Section 3 paywall on tap: for a client that accepts locked cards, the Grid keeps paging past
-    // [gridResultDepthLimit] with locked cards (no identity) up to this depth, the next tier's depth.
-    // Equal to [gridResultDepthLimit] means nothing is ever locked. Never arithmetic on MAX_VALUE.
+    // [gridResultDepthLimit] with locked cards (no identity) up to this depth. G3-D (endless scroll):
+    // Int.MAX_VALUE on Free and Social, so the locked window never ends and paging stops only when the
+    // ranked people run out, as on Select. Equal to [gridResultDepthLimit] means nothing is ever
+    // locked. Never arithmetic on MAX_VALUE.
     val gridLockedPreviewDepth: Int = gridResultDepthLimit,
     // The plan that unlocks those locked cards; null when nothing is locked.
     val gridUnlockTier: String? = null,
@@ -38,10 +40,11 @@ data class EntitlementPolicy(
             )
 
         // Grid result depth per tier (MONETIZATION_SPEC): Free 60, Social 600, Select unlimited. The
-        // locked window past each depth ends at the next tier's depth (Free 61-600, Social 601-1200).
+        // depth is where locking starts; past it an opted-in client keeps scrolling locked cards with
+        // no end (G3-D, founder 2026-11-27: endless scroll on every plan).
         const val GRID_FREE_DEPTH = 60
         const val GRID_SOCIAL_DEPTH = 600
-        const val GRID_SOCIAL_LOCKED_PREVIEW_DEPTH = 1_200
+        const val GRID_LOCKED_PREVIEW_UNBOUNDED = Int.MAX_VALUE
 
         // PSYNC_SPEC deck-size caps per tier (overall hard cap is 50; see psync_sessions CHECK).
         const val PSYNC_MAX_DECK_SIZE = 50
@@ -74,7 +77,7 @@ fun SubscriptionEntitlementDto.toPolicy(): EntitlementPolicy =
                 gridResultDepthLimit = EntitlementPolicy.GRID_SOCIAL_DEPTH,
                 psyncMaxDeckSize = EntitlementPolicy.PSYNC_SOCIAL_DECK_SIZE,
                 psyncDailySessionLimit = EntitlementPolicy.PSYNC_SOCIAL_DAILY_SESSIONS,
-                gridLockedPreviewDepth = EntitlementPolicy.GRID_SOCIAL_LOCKED_PREVIEW_DEPTH,
+                gridLockedPreviewDepth = EntitlementPolicy.GRID_LOCKED_PREVIEW_UNBOUNDED,
                 gridUnlockTier = SubscriptionTier.SELECT,
             )
         else ->
@@ -86,7 +89,7 @@ fun SubscriptionEntitlementDto.toPolicy(): EntitlementPolicy =
                 gridResultDepthLimit = EntitlementPolicy.GRID_FREE_DEPTH,
                 psyncMaxDeckSize = EntitlementPolicy.PSYNC_FREE_DECK_SIZE,
                 psyncDailySessionLimit = EntitlementPolicy.PSYNC_FREE_DAILY_SESSIONS,
-                gridLockedPreviewDepth = EntitlementPolicy.GRID_SOCIAL_DEPTH,
+                gridLockedPreviewDepth = EntitlementPolicy.GRID_LOCKED_PREVIEW_UNBOUNDED,
                 gridUnlockTier = SubscriptionTier.SOCIAL,
             )
     }

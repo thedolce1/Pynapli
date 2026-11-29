@@ -21,23 +21,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Section 3 S3A-1: past the tier depth an opted-in client keeps paging into locked cards up to the
- * next tier's depth (Free 61-600, Social 601-1200, Select never), decided per page from the sealed
- * seen count and the entitlement read on that request. Old clients keep stopping at the depth.
+ * Section 3 S3A-1 + G3-D: past the tier depth an opted-in client keeps paging into locked cards with
+ * no end (Free from 61, Social from 601, Select never), decided per page from the sealed seen count
+ * and the entitlement read on that request, until the ranked people run out. Old clients keep
+ * stopping at the depth.
  */
 class GridLockedPagingTest {
     private val viewer = UUID.fromString("00000000-0000-0000-0000-00000000f001")
 
     @Test
-    fun freeViewerGetsSixtyUnlockedThenLockedCardsUpToSixHundred() =
+    fun freeViewerGetsSixtyUnlockedThenLockedCardsUntilTheCandidatesRunOut() =
         runBlocking {
-            val repository = SequentialGridRepository(totalCards = 1_000)
+            // Past the old window ends (600 and 1200): the locked scroll only stops with the people.
+            val repository = SequentialGridRepository(totalCards = 1_530)
             val service = GridService(repository, subscriptionService = tierService(SubscriptionTier.FREE))
 
             val pages = service.pageThrough(GridQueryRequestDto(limit = 60, acceptLockedCards = true))
             val cards = pages.flatMap { it.items }
 
-            assertEquals(600, cards.size)
+            assertEquals(1_530, cards.size)
+            assertEquals(30, pages.last().items.size, "the last page is short because the people ran out")
             assertEquals(List(60) { repository.idAt(it).toString() }, cards.take(60).map { it.userId })
             assertTrue(cards.take(60).none { it.locked })
             assertTrue(cards.drop(60).all { it.locked })
@@ -50,13 +53,12 @@ class GridLockedPagingTest {
             }
             val last = pages.last()
             assertNull(last.nextCursor)
-            assertTrue(last.resultLimitReached, "the end of the locked window is the end of results")
-            assertEquals(SubscriptionTier.FREE, last.resultLimitTier)
-            assertTrue(pages.dropLast(1).none { it.resultLimitReached })
+            assertTrue(pages.none { it.resultLimitReached }, "the locked window has no end; only the people do")
+            assertNull(last.resultLimitTier)
         }
 
     @Test
-    fun socialViewerGetsSixHundredUnlockedThenLockedUpToTwelveHundredWithAStraddlingPage() =
+    fun socialViewerGetsSixHundredUnlockedThenLockedPastTwelveHundredWithAStraddlingPage() =
         runBlocking {
             val repository = SequentialGridRepository(totalCards = 1_500)
             val service = GridService(repository, subscriptionService = tierService(SubscriptionTier.SOCIAL))
@@ -64,7 +66,7 @@ class GridLockedPagingTest {
             val pages = service.pageThrough(GridQueryRequestDto(limit = 90, acceptLockedCards = true))
             val cards = pages.flatMap { it.items }
 
-            assertEquals(1_200, cards.size)
+            assertEquals(1_500, cards.size, "paging continues past the old 1200 end")
             assertTrue(cards.take(600).none { it.locked })
             assertTrue(cards.drop(600).all { it.locked })
             assertLockedCardsCarryNoIdentity(cards.drop(600), repository)
@@ -78,7 +80,7 @@ class GridLockedPagingTest {
                 assertEquals(600, page.lockedFromIndex)
                 assertEquals(SubscriptionTier.SELECT, page.unlockTier)
             }
-            assertTrue(pages.last().resultLimitReached)
+            assertTrue(pages.none { it.resultLimitReached })
             assertNull(pages.last().nextCursor)
         }
 
@@ -176,7 +178,7 @@ class GridLockedPagingTest {
         }
 
     @Test
-    fun aDowngradePastTheLockedWindowEndsTheResults() =
+    fun aDowngradeDeepInTheScrollKeepsPagingWithLockedCards() =
         runBlocking {
             val repository = SequentialGridRepository(totalCards = 1_500)
             val subscriptions = mutableMapOf(viewer to subscription(SubscriptionTier.SOCIAL))
@@ -186,16 +188,17 @@ class GridLockedPagingTest {
 
             var page = grid.queryGrid(viewer, request)
             repeat(10) { page = grid.queryGrid(viewer, request.copy(cursor = assertNotNull(page.nextCursor))) }
-            // 660 seen as Social. Now Free, whose locked window ends at 600: nothing more is served.
+            // 660 seen as Social. Now Free: the scroll goes on (no window end), every card locked.
             subscriptions.remove(viewer)
-            val limitsBefore = repository.receivedLimits.size
             val after = grid.queryGrid(viewer, request.copy(cursor = page.nextCursor))
 
-            assertEquals(emptyList(), after.items)
-            assertNull(after.nextCursor)
-            assertTrue(after.resultLimitReached)
+            assertEquals(60, after.items.size)
+            assertTrue(after.items.all { it.locked })
+            assertLockedCardsCarryNoIdentity(after.items, repository)
+            assertNotNull(after.nextCursor)
+            assertFalse(after.resultLimitReached)
             assertEquals(60, after.lockedFromIndex)
-            assertEquals(limitsBefore, repository.receivedLimits.size, "no ranking is spent past the window")
+            assertEquals(SubscriptionTier.SOCIAL, after.unlockTier)
         }
 
     @Test
