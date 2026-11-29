@@ -166,6 +166,18 @@ id, key id and key are all set (deletion must be able to revoke).
   the data export lists `signInMethods` (provider, linked_at, masked hint, email_verified,
   last_used_at), never subjects or tokens.
 
+### Browse a city (`POST /v1/location/browse`, G3-C)
+
+- Body `SetTravelLocationRequestDto` (a place from `/v1/location/travel/search`), any plan →
+  `BrowseLocationDto {browseToken, city, region?, country?, expiresAt}`. Errors: `RISK_RESTRICTED`,
+  `AGE_VERIFICATION_REQUIRED`, `TRAVEL_REGION_UNAVAILABLE` (403), `INVALID_TRAVEL_*` (400),
+  `TRAVEL_BROWSE_LIMITED` (429, 12 a day). Writes nothing.
+- `browseToken` (optional) on `GridQueryRequestDto` (query and count), `SwipeDeckRequestDto` and
+  `SwipeActionRequestDto`; a stale or foreign token is `400 INVALID_BROWSE_TOKEN`.
+- `403 DESTINATION_SELECT_REQUIRED` from conversation create, Sparks, album requests and swipe likes
+  on Free and Social when the target is beyond the actor's real reach (SWIPE_IMPLEMENTATION_SPEC
+  "Browse a city").
+
 ### Grid (`POST /v1/grid/query`)
 
 - Cards stay minimal (id, name, thumbnail, online, distance label, linked-partner mini, `verified`,

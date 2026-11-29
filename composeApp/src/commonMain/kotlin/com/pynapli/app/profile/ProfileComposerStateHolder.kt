@@ -16,6 +16,8 @@ data class ProfileComposerUiState(
     val draft: String = "",
     val isSending: Boolean = false,
     val errorMessage: String? = null,
+    // G3-C: the first message was refused because the person is in another city (Select).
+    val destinationSelectRequired: Boolean = false,
 ) {
     val canSend: Boolean
         get() = targetUserId != null && !isSending && draft.isNotBlank() && draft.trim().length <= MESSAGE_BODY_MAX_LENGTH
@@ -49,7 +51,7 @@ class ProfileComposerStateHolder(
     }
 
     fun updateDraft(value: String) {
-        _state.update { it.copy(draft = value, errorMessage = null) }
+        _state.update { it.copy(draft = value, errorMessage = null, destinationSelectRequired = false) }
     }
 
     /**
@@ -91,7 +93,14 @@ class ProfileComposerStateHolder(
 
             is AppResult.Failure -> {
                 if (stillBound) {
-                    _state.update { it.copy(isSending = false, errorMessage = result.error.message) }
+                    val selectRequired = result.error.code == DESTINATION_SELECT_REQUIRED
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            errorMessage = result.error.message,
+                            destinationSelectRequired = selectRequired,
+                        )
+                    }
                 }
                 null
             }

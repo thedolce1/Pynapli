@@ -32,6 +32,7 @@ class JdbcSwipeRepository(
         excludedTargetUserIds: Set<UUID>,
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): SwipeDeckResult =
         deckQueryActions.queryDeck(
             viewerUserId = viewerUserId,
@@ -41,6 +42,7 @@ class JdbcSwipeRepository(
             excludedTargetUserIds = excludedTargetUserIds,
             hiddenFromViewerIds = hiddenFromViewerIds,
             coViewerUserId = coViewerUserId,
+            browseCenter = browseCenter,
         )
 
     override suspend fun upsertDeckSession(
@@ -122,6 +124,7 @@ class JdbcSwipeRepository(
         targetUserId: UUID,
         radiusMeters: Int,
         now: Instant,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): SwipeActionPreconditionCheck =
         actionActions.checkActionPreconditions(
             sessionId = sessionId,
@@ -130,6 +133,7 @@ class JdbcSwipeRepository(
             targetUserId = targetUserId,
             radiusMeters = radiusMeters,
             now = now,
+            browseCenter = browseCenter,
         )
 
     override suspend fun findSwipeActionById(

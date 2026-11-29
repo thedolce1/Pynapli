@@ -36,6 +36,7 @@ internal class JdbcSwipeActionPersistenceActions(
         targetUserId: UUID,
         radiusMeters: Int,
         now: Instant,
+        browseCenter: com.pynapli.server.location.BrowseCenter? = null,
     ): SwipeActionPreconditionCheck =
         withContext(Dispatchers.IO) {
             if (viewerUserId == targetUserId) {
@@ -49,6 +50,7 @@ internal class JdbcSwipeActionPersistenceActions(
                     targetUserId = targetUserId,
                     radiusMeters = radiusMeters,
                     now = now,
+                    browseCenter = browseCenter,
                 )
             }
         }

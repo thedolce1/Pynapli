@@ -44,6 +44,7 @@ internal fun buildGridDependencies(
     rateLimitService: RateLimitService,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     mediaImageResolver: com.pynapli.server.media.MediaImageResolver? = null,
+    browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
 ): GridDependencies {
     val gridService =
         GridService(
@@ -71,6 +72,7 @@ internal fun buildGridDependencies(
             contactBlockVisibility = contactBlockVisibility,
             lockedCardTokens = LockedGridCardTokens(config.discoveryCursorSecret),
             mediaImages = mediaImageResolver,
+            browseCenters = browseCenters,
         )
     val savedGridFilterService =
         SavedGridFilterService(

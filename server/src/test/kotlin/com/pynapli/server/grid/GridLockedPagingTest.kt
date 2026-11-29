@@ -310,6 +310,7 @@ private class SequentialGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         receivedLimits += limit
         receivedRadii += radiusMeters

@@ -820,7 +820,9 @@ Rules that must hold (implemented; numbers live in `RateLimitService.POLICIES`):
   session.
 - **GET routes and enumeration.** Rate-limited reads: `GET /v1/profiles/{id}`, the private-album
   read, admin per-person lookups (`/v1/admin/users/{id}`, `/v1/admin/subscriptions/support/{id}`,
-  `/v1/admin/partner-links/{id}`: 300/h per IP), plus the service-level grid, travel-search and
+  `/v1/admin/partner-links/{id}`: 300/h per IP), plus the service-level grid, travel-search, browse
+  (G3-C: 12 destinations a day, known places only, so the browse centre can't be walked to
+  triangulate anyone) and
   profile-view limits. Every other GET has only the global ceilings, by design: they return the
   caller's own data (`/v1/me*`, settings, blocks, hidden, reports, appeals, sessions, entitlement,
   activity, exports), or are membership-checked by an unguessable id (message threads, Psync

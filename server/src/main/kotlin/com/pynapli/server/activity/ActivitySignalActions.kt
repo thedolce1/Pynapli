@@ -22,6 +22,9 @@ internal class ActivitySignalActions(
     private val riskPolicyService: RiskPolicyService?,
     private val activityBroadcaster: ActivityBroadcaster?,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // G3-C: Sparks and album requests toward another city need Select; views from a browser are not
+    // recorded there (DestinationReachPolicy).
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     /**
      * The realtime refresh hint for [recipientUserId], unless [actorUserId] hides from them ("Hide from
@@ -35,6 +38,18 @@ internal class ActivitySignalActions(
     ) {
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId = recipientUserId, otherUserId = actorUserId) == true) return
         activityBroadcaster.publishActivityDelta(recipientUserId, eventType)
+    }
+
+    /** G3-C: someone in another city needs Select (DestinationReachPolicy); refusals are capped. */
+    private suspend fun requireWithinReach(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ) {
+        when (destinationReachPolicy?.decide(actorUserId, targetUserId)) {
+            com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw ActivityException("DESTINATION_SELECT_REQUIRED")
+            com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw ActivityException("RATE_LIMITED")
+            else -> Unit
+        }
     }
 
     /** True when [targetUserId] hides from [actorUserId]: the actor can't reach them by a stale id. */
@@ -52,6 +67,9 @@ internal class ActivitySignalActions(
         // Backstop (the profile fetch already answers PROFILE_NOT_FOUND): no view of someone hiding from the viewer.
         if (targetHidesFrom(viewerUserId, targetUserId)) return
         if (riskPolicyService?.shouldSuppressPassiveActivity(viewerUserId) == true) return
+        // G3-C: opening a profile while browsing another city never announces the browser there
+        // (Viewed Me, its push). Any plan; a Travel-mode viewer is already in reach where they travel.
+        if (destinationReachPolicy?.isBeyondRealReach(viewerUserId, targetUserId) == true) return
         if (rateLimitService?.check(viewerUserId, RateLimitedAction.PROFILE_VIEW)?.allowed == false) return
         if (!repository.recordProfileView(viewerUserId, targetUserId)) return
         publishDelta(recipientUserId = targetUserId, actorUserId = viewerUserId, eventType = "profile_view")
@@ -87,6 +105,8 @@ internal class ActivitySignalActions(
         if (rateLimitService?.check(senderUserId, RateLimitedAction.FLIRT)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
+        // G3-C: after every other refusal, so the only extra thing it can say is what the Grid says.
+        requireWithinReach(senderUserId, targetUserId)
         // Only the deliberate Playing Tonight origin is recognised; anything else is dropped to
         // null so an arbitrary client-supplied label can never leak into the recipient's feed.
         val normalizedSource = source?.takeIf { it == ACTIVITY_SOURCE_PLAYING_TONIGHT_VALUE }
@@ -127,6 +147,7 @@ internal class ActivitySignalActions(
         if (rateLimitService?.check(requesterUserId, RateLimitedAction.ALBUM_REQUEST)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
+        requireWithinReach(requesterUserId, targetUserId)
         if (!repository.recordAlbumRequest(requesterUserId, targetUserId)) {
             throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         }

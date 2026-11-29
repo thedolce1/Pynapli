@@ -89,6 +89,8 @@ internal class KtorGridApi(
 
     override suspend fun setTravelLocation(request: SetTravelLocationRequestDto): AppResult<TravelLocationDto> = support.authSend(HttpMethod.Post, "/v1/location/travel", request)
 
+    override suspend fun startBrowse(request: SetTravelLocationRequestDto): AppResult<com.pynapli.shared.network.dto.BrowseLocationDto> = support.authSend(HttpMethod.Post, "/v1/location/browse", request)
+
     override suspend fun listTravelTrips(): AppResult<com.pynapli.shared.network.dto.TravelTripsDto> = support.authGet("/v1/location/travel/trips")
 
     override suspend fun planTravelTrip(request: com.pynapli.shared.network.dto.PlanTravelTripRequestDto): AppResult<com.pynapli.shared.network.dto.TravelTripDto> = support.authSend(HttpMethod.Post, "/v1/location/travel/trips", request)

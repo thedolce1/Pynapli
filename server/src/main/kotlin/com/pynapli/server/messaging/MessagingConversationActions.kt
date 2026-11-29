@@ -1,5 +1,7 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.location.DestinationReachDecision
+import com.pynapli.server.location.DestinationReachPolicy
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
@@ -18,6 +20,8 @@ internal class MessagingConversationActions(
     private val realtimePublisher: MessagingRealtimePublisher,
     private val featureAccess: MessagingFeatureAccess,
     private val riskPolicyService: RiskPolicyService?,
+    // G3-C: starting a chat with someone in another city needs Select (DestinationReachPolicy).
+    private val destinationReachPolicy: DestinationReachPolicy? = null,
 ) {
     /**
      * One page of the inbox, newest activity first. [cursorText] continues after the previous
@@ -58,6 +62,14 @@ internal class MessagingConversationActions(
         if (origin !in MessagingServiceDefaults.origins) throw MessagingException("INVALID_CONVERSATION_ORIGIN")
         if (riskPolicyService?.isSocialActionRestricted(viewerUserId) == true) {
             throw MessagingException("RISK_RESTRICTED")
+        }
+        // G3-C: Free and Social can browse another city but not open a chat there. An existing thread
+        // between the two (or any other tie the policy lists) is never refused, so this only ever
+        // stops a first contact. After the block, hide and risk checks; refusals are capped.
+        when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
+            DestinationReachDecision.SELECT_REQUIRED -> throw MessagingException("DESTINATION_SELECT_REQUIRED")
+            DestinationReachDecision.RATE_LIMITED -> throw MessagingException("RATE_LIMITED")
+            else -> Unit
         }
 
         val conversation =

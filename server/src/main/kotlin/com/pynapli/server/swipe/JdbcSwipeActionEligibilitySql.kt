@@ -1,6 +1,8 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
@@ -92,6 +94,8 @@ internal fun Connection.checkSwipeActionPreconditions(
     targetUserId: UUID,
     radiusMeters: Int,
     now: Instant,
+    // G3-C: the browse centre the card was dealt from (inlined, so the positional binds are unchanged).
+    browseCenter: BrowseCenter? = null,
 ): SwipeActionPreconditionCheck =
     prepareStatement(
         """
@@ -99,8 +103,10 @@ internal fun Connection.checkSwipeActionPreconditions(
             -- Travel-mode override for the action-precondition radius
             -- check; if the viewer Liked someone in their travel city
             -- then jumped home, this query still uses the travel point
-            -- so the action remains within-radius for the original deck.
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom,
+            -- so the action remains within-radius for the original deck. A G3-C browse centre, when
+            -- the deck was dealt from one, comes first; the travel id still says whether the viewer
+            -- is in Travel mode (likes keep their travel window only from Travel mode).
+            SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom,
                    tl.id AS travel_location_id
             FROM user_locations ul
             LEFT JOIN travel_locations tl

@@ -24,4 +24,6 @@ data class QueuedSwipeAction(
     val card: SwipeCardDto,
     val action: String,
     val noteText: String? = null,
+    // G3-C: the browse token of the deck the card came from, so a queued action replays against it.
+    val browseToken: String? = null,
 )

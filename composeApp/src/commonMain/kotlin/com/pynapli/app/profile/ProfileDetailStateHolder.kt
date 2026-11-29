@@ -161,9 +161,13 @@ class ProfileDetailStateHolder(
             }
 
             is AppResult.Failure -> {
+                val selectRequired = result.error.code == DESTINATION_SELECT_REQUIRED
                 _state.update { current ->
                     current.copy(
                         isSendingFlirt = false,
+                        destinationSelectRequired = selectRequired || current.destinationSelectRequired,
+                        // Kept even when the Grid pager shows the upgrade banner: the Swipe and overlay
+                        // profile sheets have no banner and must still say why.
                         errorMessage = result.error.message,
                     )
                 }
@@ -233,9 +237,11 @@ class ProfileDetailStateHolder(
             }
 
             is AppResult.Failure -> {
+                val selectRequired = result.error.code == DESTINATION_SELECT_REQUIRED
                 _state.update { current ->
                     current.copy(
                         isRequestingAlbum = false,
+                        destinationSelectRequired = selectRequired || current.destinationSelectRequired,
                         errorMessage = result.error.message,
                     )
                 }

@@ -287,6 +287,81 @@ Behavior:
 - Users should be visibly marked as traveling or "visiting" where appropriate.
 - Some regions may require additional verification before using travel mode.
 
+### Browse a city (G3-C, founder decision 2026-11-27, Grindr Explore parity)
+
+Anyone (Free, Social, Select) can browse a destination's Grid and Swipe deck. What stays Select is
+being there: appearing to people at the destination, and reaching them.
+
+- **Browsing is viewer-only.** `POST /v1/location/browse` (same body as Travel mode: a place from the
+  travel search) runs the Travel switch checks (risk restriction, name lengths, coordinate range,
+  region policy on the real coordinates, age gate), pins the point to the nearest known place in the
+  travel directory (within about 5 km, else `INVALID_TRAVEL_COORDINATES`), runs the region policy and
+  age gate again on that place with the directory's own labels (the client's coordinates and names
+  never decide anything), snaps it to its 0.01-degree cell, and returns a sealed `browseToken` (AES-GCM, bound to the viewer, 12 h) with the place labels.
+  It writes nothing: no `travel_locations` row, no change to the viewer's location, presence or
+  visibility. Every plan may start 12 a day (`TRAVEL_BROWSE`, `TRAVEL_BROWSE_LIMITED`); known places
+  only plus the cap keep the centre from being walked to triangulate anyone.
+- **Grid and Swipe take `browseToken`.** The viewer's centre (and only the viewer's) becomes the
+  destination cell, ahead of a Travel point, in every viewer-centre CTE (`viewerCenterGeomSql`: Grid
+  rank, cache key, Visiting soon, the deck rank, its cache key, linked candidates and the swipe action
+  preconditions). Distances are cell to cell from that centre, as in Travel mode. A viewer with no
+  location of their own still gets `LOCATION_REQUIRED`. The cell is in the Grid cursor scope and the
+  deck scope (`|browse=`), so a browse cursor never continues nearby or another place; the shared rank
+  window is keyed by the cell like anyone's. A stale or foreign token is `INVALID_BROWSE_TOKEN` and the
+  client falls back to nearby. Psync decks never browse. Visiting soon is never browsed (founder
+  decision 2026-11-27): while browsing it still lists trips into the viewer's own area.
+- **Nobody at the destination sees the browser.** Nobody else's query can read a browse centre.
+  Profile views from beyond the viewer's real reach are not recorded on any plan (no Viewed Me row, no
+  push), so opening a destination profile never announces the browser.
+- **Reaching people there stays Select** (`DestinationReachPolicy`, server-side). On Free and Social,
+  starting a direct conversation, a Spark, an album request or a like of any kind (like, Pineapple
+  Like) toward someone whose effective location (their Travel point while travelling, else home) is
+  more than 100 km (the largest discovery radius, cell to cell) from where the actor really is (their
+  own Travel point while in Travel mode, else home) is refused with `DESTINATION_SELECT_REQUIRED`
+  (403). Only the effective point is judged, exactly as the Grid: the Grid never reveals a
+  traveller's home, and judging the home as well would let anyone far from the Travel point bisect
+  the home from these answers (re-review 2026-11-29). So a local whose neighbour is away in Travel
+  mode needs a tie to reach them. Passes are always allowed. The rule reads where both people
+  are, never a client marker, so it can't be dropped by a modified client. It never applies to an
+  existing tie: a direct conversation between them (replies, match threads), a match, anything the
+  target sent the actor (`activity_events`: view, Spark, like, Pineapple Like, album request, invite),
+  a like from them, an active profile link, or a Visiting soon trip they announced into the actor's
+  area. Social's Travel preview still reaches people where it travels, because reach is measured from
+  the Travel point.
+- **Not a location oracle** (privacy review 2026-11-27, BLOCK fixed). Moving one's own location is
+  cheap, so the answer may say no more than the Grid already does. The distance is judged only for a
+  target the Grid would show (live account, visible profile, not incognito, on the Grid or Swipe,
+  visible while travelling when travelling, not quarantined or terminated); for anyone else, and for
+  a target with no location, the answer is constant (reachable) whatever the distance, and the
+  action meets its own rules as before. The check runs after each action's block, hide, risk and
+  rate-limit checks, so a target refused for another reason is refused the same way near or far.
+  Refusals are capped at 30 an hour per actor (`DESTINATION_REFUSAL`). Once the cap is used up, every
+  reach-gated action by that actor toward an untied target (near, far or hidden alike) answers
+  `RATE_LIMITED` until the window resets, so the cap itself says nothing about distance; ties never
+  consult distance and stay allowed.
+  Hiding distance (`show_distance = false`) is not treated specially: those people are still in the
+  Grid's radius membership, which is the same 100 km step. An actor with no location of their own is
+  beyond reach of everyone who has one, unless a tie exists (otherwise clearing one's location would
+  reach anyone).
+- **Why not scope by a browse token on the action:** the action routes take only a target id, so a
+  token would be optional and bypassable. The distance rule was checked against existing flows: every
+  surface a Free member can contact from shows only people within 100 km of where they are, except
+  the tie cases above, which are exempt. Accepted narrowing: a Free member can no longer start a new
+  chat with someone far away they reached outside discovery (an old favourite who moved, a shared
+  profile link) unless one of the ties holds.
+- Select keeps full Travel mode unchanged (being seen there, "Traveling here", planned trips, the
+  24 h like window) and can also browse; Select is never refused by the reach rule.
+- Tests: `GridBrowseDestinationIntegrationTest` (incl. Visiting soon), `SwipeBrowseDestinationIntegrationTest`,
+  `DestinationReachIntegrationTest` (incl. an incognito target answering the same at 50 and 500 km, the
+  refusal cap answering the same near and far, an actor without a location, a traveller's home never
+  changing the answer), `DestinationBrowseServiceTest`
+  (the route, pinning to a known place, the region policy on the pinned place, the 12-a-day cap, a
+  risk-restricted account); client `BrowseCityStateHolderTest`, `SwipeBrowseCityTest`.
+- Known gaps: rewinding a pass made on a destination card re-deals it only if it is still in reach of
+  the viewer's real centre; opening Message on a destination profile lands in the conversation screen
+  with the server's Select message (the profile's Spark, album request and first-message composer
+  show the "Message people in <place> with Select" upgrade instead).
+
 Recommended TTL:
 
 - Likes sent while traveling remain visible for up to 24 hours after switching location. (This was once described as mirroring Tinder's Passport behavior; that could not be confirmed as of 2026-11-18, so treat it as Pynapli's own rule.)
@@ -654,6 +729,8 @@ Load proof: `scripts/swipe-api-load-test.ps1` (run history in git).
   paging cached and uncached).
 - [x] Travel mode for Swipe and Grid (`travel_locations`, `TravelLocationService`; Select unlimited,
   Social one activation per 30 days); planned trips and "Visiting soon" (`travel_trips`).
+- [ ] Browse a city on every plan (G3-C, "Browse a city" above): written 2026-11-27, not yet built or
+  run; emulator and browser walk owed.
 - [x] Dealbreakers (`SwipeDealbreakerKey`: `age`, `distance`, `verified`, `discoveryStyles`,
   `intents`, `linkedOnly`, `swap`, `room`, `experience`, `boundaries`) are hard gates and never
   relaxed; the filters sheet has a per-section lock. The locks are part of the deck scope hash, so a

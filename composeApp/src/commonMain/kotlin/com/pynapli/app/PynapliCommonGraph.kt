@@ -120,11 +120,14 @@ class PynapliCommonGraph(
      */
     socialSignInProvider: SocialSignInProvider,
 ) {
-    val gridStateHolder =
+    val gridStateHolder: GridStateHolder =
         GridStateHolder(
-            repository = ApiGridFeedRepository(apiClient),
+            // G3-C "Browse a city": the browse token rides on every Grid request while browsing.
+            repository = ApiGridFeedRepository(apiClient, browseToken = { travelLocationStateHolder.browseToken }),
             snapshotStore = gridSnapshotStore,
             filterStore = gridFilterStore,
+            isBrowsing = { travelLocationStateHolder.browseToken != null },
+            onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },
         )
 
     val savedGridFilterStateHolder = SavedGridFilterStateHolder(ApiSavedGridFilterRepository(apiClient))
@@ -134,7 +137,7 @@ class PynapliCommonGraph(
     val savedSwipeFilterStateHolder = SavedSwipeFilterStateHolder(ApiSavedSwipeFilterRepository(apiClient))
 
     // Travel mode covers both surfaces: a change from either screen leaves the other's cards stale.
-    val travelLocationStateHolder =
+    val travelLocationStateHolder: TravelLocationStateHolder =
         TravelLocationStateHolder(
             repository = ApiTravelLocationRepository(apiClient),
             onTravelChanged = {
@@ -203,11 +206,13 @@ class PynapliCommonGraph(
     /** The app-wide "It's a match" moment, for both people in a match. */
     val matchCelebrationStateHolder = MatchCelebrationStateHolder(ApiMatchCelebrationRepository(apiClient))
 
-    val swipeStateHolder =
+    val swipeStateHolder: SwipeStateHolder =
         SwipeStateHolder(
             repository = swipeRepository,
             queueStore = swipeQueueStore,
             onMatch = matchCelebrationStateHolder::celebrate,
+            browseToken = { travelLocationStateHolder.browseToken },
+            onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },
         )
 
     val storeStateHolder =
