@@ -210,8 +210,7 @@ private class BrowseTestPlaces(
         latitude: Double,
         longitude: Double,
         maxDegrees: Double,
-    ): TravelPlaceRecord? =
-        place?.takeIf { kotlin.math.abs(it.latitude - latitude) <= maxDegrees && kotlin.math.abs(it.longitude - longitude) <= maxDegrees }
+    ): TravelPlaceRecord? = place?.takeIf { kotlin.math.abs(it.latitude - latitude) <= maxDegrees && kotlin.math.abs(it.longitude - longitude) <= maxDegrees }
 
     override suspend fun loadedDatasetVersion(): String? = "test"
 

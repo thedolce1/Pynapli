@@ -169,7 +169,10 @@ class GridBrowseDestinationIntegrationTest :
                 val comingToBrowsed = UUID.fromString("00000000-0000-0000-0000-00000000c307")
                 dataSource.insertDiscoverableUser(comingHome, "Ana", age = 32, longitude = 2.3522, latitude = 48.8566)
                 dataSource.insertDiscoverableUser(comingToBrowsed, "Lea", age = 33, longitude = 2.3523, latitude = 48.8567)
-                val start = java.time.LocalDate.now(ZoneOffset.UTC).plusDays(2)
+                val start =
+                    java.time.LocalDate
+                        .now(ZoneOffset.UTC)
+                        .plusDays(2)
                 dataSource.browseTestInsertTrip(comingHome, start, latitude = 37.7749, longitude = -122.4194)
                 dataSource.browseTestInsertTrip(comingToBrowsed, start, latitude = 40.7128, longitude = -74.0060)
                 val token = browseService().start(viewer, nyc).browseToken

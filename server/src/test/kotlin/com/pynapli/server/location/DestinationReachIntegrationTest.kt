@@ -184,11 +184,15 @@ class DestinationReachIntegrationTest :
                 val farOutcome = runCatching { activity().sendFlirt(freeViewer, far).sent.toString() }.getOrElse { (it as? ActivityException)?.code ?: "error" }
                 assertEquals(nearOutcome, farOutcome)
                 val nearChat =
-                    runCatching { messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = near.toString())); "ok" }
-                        .getOrElse { (it as? MessagingException)?.code ?: "error" }
+                    runCatching {
+                        messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = near.toString()))
+                        "ok"
+                    }.getOrElse { (it as? MessagingException)?.code ?: "error" }
                 val farChat =
-                    runCatching { messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = far.toString())); "ok" }
-                        .getOrElse { (it as? MessagingException)?.code ?: "error" }
+                    runCatching {
+                        messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = far.toString()))
+                        "ok"
+                    }.getOrElse { (it as? MessagingException)?.code ?: "error" }
                 assertEquals(nearChat, farChat)
             }
         }
