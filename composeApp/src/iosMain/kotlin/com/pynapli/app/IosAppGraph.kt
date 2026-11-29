@@ -8,6 +8,9 @@ import com.pynapli.app.auth.AuthStateHolder
 import com.pynapli.app.auth.UnavailableSocialSignInProvider
 import com.pynapli.app.grid.SqlDelightGridSnapshotStore
 import com.pynapli.app.grid.sqlDelightGridFilterStore
+import com.pynapli.app.location.DeviceLocation
+import com.pynapli.app.location.foregroundLocationFollower
+import com.pynapli.app.location.foregroundLocationWatchEligible
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
@@ -34,6 +37,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import platform.Foundation.NSBundle
@@ -224,6 +230,7 @@ class IosAppGraph(
         realtimeJobs = common.startRealtime(realtimeScope)
         // Coming back from the background: the sockets were down, so refetch what they missed.
         realtimeScope.launch { common.onAppForegrounded(signedIn = authStateHolder.state.value.authenticated) }
+        startLocationWatchFollowing()
     }
 
     /**
@@ -239,6 +246,80 @@ class IosAppGraph(
     fun stopRealtime() {
         realtimeJobs.forEach { it.cancel() }
         realtimeJobs = emptyList()
+        stopLocationWatchFollowing()
+    }
+
+    // ---- G3-E foreground location watch (GRID_IMPLEMENTATION_SPEC "Location Strategy") ----
+    //
+    // CoreLocation stays in Swift (docs/IOS_BRINGUP_PLAN.md step 4): Swift owns one CLLocationManager
+    // with desiredAccuracy = kCLLocationAccuracyHundredMeters, distanceFilter = 200, When-In-Use only
+    // (allowsBackgroundLocationUpdates stays false, no new Info.plist key beyond
+    // NSLocationWhenInUseUsageDescription). Kotlin decides WHEN it runs and what is sent; Swift only
+    // starts or stops updates when told and forwards fixes. The pair rides with startRealtime /
+    // stopRealtime, so it never runs in the background.
+
+    private val locationAuthorized = MutableStateFlow(false)
+    private val locationFollower by lazy {
+        pynapliAppGraph.foregroundLocationFollower(realtimeScope) { locationAuthorized.value }
+    }
+    private var locationWatchJob: Job? = null
+
+    /**
+     * Swift sets this before the first [startRealtime]: called with true when CLLocationManager
+     * should `startUpdatingLocation()`, false when it should `stopUpdatingLocation()`. True only while
+     * the app is active, the account is eligible (signed in, no sign-up stepper, the server already
+     * holding its location) and When-In-Use is granted. In Swift it is `((KotlinBoolean) -> Void)?`.
+     */
+    var onLocationWatchWanted: ((Boolean) -> Unit)? = null
+
+    /**
+     * Swift calls this from `locationManagerDidChangeAuthorization` (and once at launch) with whether
+     * the status is `authorizedWhenInUse` or `authorizedAlways`. It never requests authorization
+     * itself: the Location step's "Share my location" (onUseCurrentLocation) is the only place that asks.
+     */
+    fun locationAuthorizationChanged(authorizedWhenInUse: Boolean) {
+        locationAuthorized.value = authorizedWhenInUse
+    }
+
+    /**
+     * Swift forwards each `didUpdateLocations` fix here (the last element), on the main thread.
+     * [horizontalAccuracyMeters] below zero means CoreLocation marked the fix invalid. Only the cell
+     * ever leaves the device; nothing is logged.
+     */
+    fun foregroundLocationFix(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracyMeters: Double,
+    ) {
+        if (horizontalAccuracyMeters < 0) return
+        locationFollower.onFix(
+            DeviceLocation(
+                latitude = latitude,
+                longitude = longitude,
+                accuracyMeters = horizontalAccuracyMeters.toInt(),
+            ),
+        )
+    }
+
+    private fun startLocationWatchFollowing() {
+        if (locationWatchJob != null) return
+        locationWatchJob =
+            realtimeScope.launch {
+                combine(pynapliAppGraph.foregroundLocationWatchEligible(), locationAuthorized) { eligible, authorized ->
+                    eligible && authorized
+                }.distinctUntilChanged()
+                    .collect { wanted ->
+                        if (!wanted) locationFollower.stop()
+                        onLocationWatchWanted?.invoke(wanted)
+                    }
+            }
+    }
+
+    private fun stopLocationWatchFollowing() {
+        locationWatchJob?.cancel()
+        locationWatchJob = null
+        locationFollower.stop()
+        onLocationWatchWanted?.invoke(false)
     }
 }
 

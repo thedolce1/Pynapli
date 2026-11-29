@@ -112,7 +112,7 @@ class LocationStateHolder(
         val result = repository.updateCurrentLocation(location.toCell())
         if (startedEpoch != epoch) {
             // Signed out while this was in flight: the answer belongs to the previous account.
-            return LocationUpdateResult(submitted = false, gridRefresh = GridLocationRefresh.None)
+            return LocationUpdateResult(submitted = false, gridRefresh = GridLocationRefresh.None, attempted = true)
         }
         return when (result) {
             is AppResult.Success -> {
@@ -139,7 +139,7 @@ class LocationStateHolder(
                         )
                     }
                 }
-                LocationUpdateResult(submitted = false, gridRefresh = GridLocationRefresh.None)
+                LocationUpdateResult(submitted = false, gridRefresh = GridLocationRefresh.None, attempted = true)
             }
         }
     }
@@ -197,6 +197,11 @@ suspend fun LocationStateHolder.refreshInBackground(
 data class LocationUpdateResult(
     val submitted: Boolean,
     val gridRefresh: GridLocationRefresh,
+    /**
+     * The fix went to the server, whatever it answered (a refused or failed send included). The
+     * foreground watch throttles on this, so a failing server is not asked again on every fix.
+     */
+    val attempted: Boolean = submitted,
 )
 
 enum class GridLocationRefresh {

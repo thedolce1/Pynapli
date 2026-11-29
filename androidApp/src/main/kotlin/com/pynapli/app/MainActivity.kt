@@ -25,8 +25,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.edit
 import com.pynapli.app.location.DeviceLocation
+import com.pynapli.app.location.ForegroundLocationFollower
 import com.pynapli.app.location.LocationSettingsAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
+import com.pynapli.app.location.foregroundLocationFollower
+import com.pynapli.app.location.foregroundLocationWatchEligible
 import com.pynapli.app.location.refreshInBackground
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.location.submitAndRefresh
@@ -57,6 +60,12 @@ class MainActivity : ComponentActivity() {
     private var pendingDeepLinkIntent: Intent? = null
     private var pendingLocationSignal: CancellationSignal? = null
     private var realtimeJobs: List<Job> = emptyList()
+
+    // G3-E foreground location watch: built with the graph, running only while started, eligible and
+    // already permitted (updateLocationWatch); onStop always stops it.
+    private var locationWatch: AndroidForegroundLocationWatch? = null
+    private var locationFollower: ForegroundLocationFollower? = null
+    private var locationWatchEligible = false
     private var pendingPickTarget: MediaPickTarget? = null
     private val locationPermissionLauncher =
         registerForActivityResult(
@@ -64,6 +73,7 @@ class MainActivity : ComponentActivity() {
         ) { permissions ->
             if (permissions.values.any { granted -> granted }) {
                 submitCurrentLocation()
+                updateLocationWatch()
             } else {
                 // Read after the dialog: no rationale to show for either permission now means Android
                 // will not ask again ("Don't allow" twice, or the dialog was skipped entirely because
@@ -163,6 +173,17 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinkIntent?.let { handleNotificationDeepLink(it, graph) }
         pendingDeepLinkIntent = null
         if (isStarted) startRealtimeStreams(graph)
+        val follower = graph.pynapliAppGraph.foregroundLocationFollower(activityScope, ::hasLocationPermission)
+        locationFollower = follower
+        locationWatch = AndroidForegroundLocationWatch(applicationContext, follower::onFix)
+        // Sign-in, sign-out, the sign-up stepper and the first live Grid answer flip eligibility while
+        // the app is in front; each flip starts or stops the watch.
+        activityScope.launch {
+            graph.pynapliAppGraph.foregroundLocationWatchEligible().collect { eligible ->
+                locationWatchEligible = eligible
+                updateLocationWatch()
+            }
+        }
         // Cold start counts as a return: onStart ran before the graph existed, so once the stored
         // session has settled, send a fresh fix the same silent way (only if it changed cell). Waits
         // (bounded) for the first live Grid answer: it is the only signal that the server already holds
@@ -205,6 +226,8 @@ class MainActivity : ComponentActivity() {
         // Moved while away? A fresh fix, sent only when its cell changed (also how coming back from
         // the Settings screen the Location step opened picks up a newly granted permission).
         refreshLocationOnResume()
+        // Keep following while in front (G3-E): a member on a streetcar sees the Grid move with them.
+        updateLocationWatch()
     }
 
     // runCatchingCancellable, not runCatching: onStop() cancels all three of these jobs, and plain
@@ -224,6 +247,8 @@ class MainActivity : ComponentActivity() {
         appGraph?.appInForeground?.value = false
         pendingLocationSignal?.cancel()
         pendingLocationSignal = null
+        locationWatch?.stop()
+        locationFollower?.stop()
         realtimeJobs.forEach { it.cancel() }
         realtimeJobs = emptyList()
         super.onStop()
@@ -232,6 +257,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pendingLocationSignal?.cancel()
         pendingLocationSignal = null
+        locationWatch?.stop()
+        locationFollower?.stop()
         appGraph?.detachBillingActivity(this)
         appGraph?.detachSignInActivity(this)
         activityScope.cancel()
@@ -465,6 +492,21 @@ class MainActivity : ComponentActivity() {
                 ),
                 graph.pynapliAppGraph.gridStateHolder,
             )
+        }
+    }
+
+    /**
+     * Foreground location watch (G3-E): runs while started, eligible ([foregroundLocationWatchEligible]:
+     * signed in, not in the sign-up stepper, the server already holding this account's location) and
+     * the permission already granted. Never asks for it. onStop stops it regardless.
+     */
+    private fun updateLocationWatch() {
+        val watch = locationWatch ?: return
+        if (isStarted && locationWatchEligible && hasLocationPermission()) {
+            watch.start()
+        } else {
+            watch.stop()
+            locationFollower?.stop()
         }
     }
 
