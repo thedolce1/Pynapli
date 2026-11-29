@@ -216,6 +216,13 @@ class PynapliCommonGraph(
             purchaseGateway = storePurchaseGateway,
         )
 
+    /** The Grid header's Boost control (G3-B): balance, countdown and activation, all server-decided. */
+    val boostStateHolder =
+        com.pynapli.app.boost.BoostStateHolder(
+            com.pynapli.app.boost
+                .ApiBoostRepository(apiClient),
+        )
+
     /** Refetches canonical state when the app returns to the foreground; each shell calls [onAppForegrounded]. */
     val appResumeRefresher =
         AppResumeRefresher(
@@ -235,6 +242,8 @@ class PynapliCommonGraph(
                     launch { playingTonightStateHolder.refreshIfOnScreen() }
                     // A match made while away shows its moment now (once, across devices).
                     launch { matchCelebrationStateHolder.refresh() }
+                    // A Boost that ended while away: its balance, countdown and report (G3-B).
+                    launch { boostStateHolder.load() }
                     // The Grid on screen refreshes presence in place after a minute away and
                     // reorders only once its results expired (15 min), so a quick app switch never
                     // reshuffles the cards (composeApp/CLAUDE.md). Off screen, the tab return does it.
@@ -308,6 +317,7 @@ class PynapliCommonGraph(
             matchCelebrationStateHolder = matchCelebrationStateHolder,
             contactBlocksStateHolder = contactBlocksStateHolder,
             signInMethodsStateHolder = signInMethodsStateHolder,
+            boostStateHolder = boostStateHolder,
         )
     }
 

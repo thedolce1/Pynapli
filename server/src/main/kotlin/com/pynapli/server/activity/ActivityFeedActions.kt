@@ -39,7 +39,20 @@ internal class ActivityFeedActions(
                         throw ActivityException("INVALID_ACTIVITY_CURSOR")
                     }
                 }
-        val policy = subscriptionService?.getPolicy(recipientUserId) ?: EntitlementPolicy.unrestricted()
+        val planPolicy = subscriptionService?.getPolicy(recipientUserId) ?: EntitlementPolicy.unrestricted()
+        // Founder decision 2026-11-27: a Boost reveals the booster's whole Viewed Me (the Views tab)
+        // from its start until 24 hours after it ends, whatever the plan. Only the reveal limit lifts:
+        // which views exist (reciprocity, incognito, blocks, contact blocks, risk, 7 days) is unchanged.
+        val policy =
+            if (
+                tab == ActivityFeedTab.VIEWS &&
+                !planPolicy.fullActivityReveal &&
+                subscriptionService?.boostUnlocksViewedMe(recipientUserId) == true
+            ) {
+                planPolicy.copy(activityRevealLimit = Int.MAX_VALUE)
+            } else {
+                planPolicy
+            }
         val remainingReveal =
             if (policy.fullActivityReveal) {
                 Int.MAX_VALUE

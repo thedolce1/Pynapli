@@ -122,6 +122,12 @@ class JdbcSubscriptionRepository(
         now: Instant,
     ): BoostActivationRecord? = inventory.findActiveBoost(userId, now)
 
+    override suspend fun hasBoostUnlockingViewedMe(
+        userId: UUID,
+        now: Instant,
+        afterEnd: java.time.Duration,
+    ): Boolean = inventory.hasBoostUnlockingViewedMe(userId, now, afterEnd)
+
     override suspend fun upsertDevSubscriptionPurchase(
         userId: UUID,
         productId: String,

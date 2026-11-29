@@ -57,6 +57,8 @@ fun GridScreen(
     // Section 3: a locked tile, the boundary banner and a locked pager page open the plans sheet on
     // the server's unlockTier ("social" or "select").
     onOpenUnlockStore: (unlockTier: String?) -> Unit = { onOpenStore() },
+    // G3-B: the header's Boost control; null hides it.
+    boostControl: (@Composable () -> Unit)? = null,
 ) {
     var travelSheetVisible by remember { mutableStateOf(false) }
     val state by stateHolder.state.collectAsState()
@@ -149,6 +151,7 @@ fun GridScreen(
     }
 
     GridScreenContent(
+        boostControl = boostControl,
         state = state,
         countFor = { draft -> stateHolder.countFor(draft) },
         savedFiltersState = savedFiltersState,

@@ -173,6 +173,39 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
         now: Instant,
     ): BoostActivationRecord? = dataSource.withConnection { connection -> connection.findActiveBoostActivation(userId, now) }
 
+    // Lapsed Boosts stay 'active' until the next activation expires them, so any non-canceled row
+    // counts; canceled rows are V101's duplicates. Indexed by idx_boost_activations_user_ends (V132).
+    // A quarantined or terminated booster never gets the unlock (RiskPolicyService's
+    // SOCIAL_ACTION_RESTRICTED_TIERS), even for a Boost started before the restriction.
+    suspend fun hasBoostUnlockingViewedMe(
+        userId: UUID,
+        now: Instant,
+        afterEnd: Duration,
+    ): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM boost_activations boost
+                        LEFT JOIN account_risk_states risk
+                          ON risk.user_id = boost.user_id
+                        WHERE boost.user_id = ?
+                          AND boost.status <> 'canceled'
+                          AND boost.starts_at <= ?
+                          AND boost.ends_at > ?
+                          AND COALESCE(risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                    )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setTimestamp(2, java.sql.Timestamp.from(now))
+                    statement.setTimestamp(3, java.sql.Timestamp.from(now.minus(afterEnd)))
+                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+                }
+        }
+
     private suspend fun consumePremiumInventory(
         userId: UUID,
         inventoryType: String,

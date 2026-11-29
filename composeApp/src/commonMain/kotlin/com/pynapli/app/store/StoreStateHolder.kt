@@ -144,21 +144,24 @@ class StoreStateHolder(
         }
     }
 
-    /** Turns on a Boost from the balance: shown first to people nearby for 30 minutes. */
+    /** Turns on a Boost from the balance: shown first to people nearby for the Boost's own length (server). */
     suspend fun useBoost() {
         if (_state.value.isActivatingBoost) return
         _state.update { it.copy(isActivatingBoost = true, purchaseMessage = null, errorMessage = null) }
         when (val result = repository.activateBoost()) {
             is AppResult.Success -> {
+                val minutes =
+                    com.pynapli.app.boost
+                        .boostDurationMinutes(result.value.startsAt, result.value.endsAt)
                 _state.update {
                     it.copy(
                         isActivatingBoost = false,
                         activeBoostEndsAt = result.value.endsAt,
                         purchaseMessage =
-                            if (result.value.alreadyActive) {
-                                "Your Boost is already on."
-                            } else {
-                                "Boost on: you're shown first to people nearby for the next 30 minutes."
+                            when {
+                                result.value.alreadyActive -> "Your Boost is already on."
+                                minutes != null -> "Boost on: you're shown first to people nearby for the next $minutes minutes."
+                                else -> "Boost on: you're shown first to people nearby."
                             },
                     )
                 }

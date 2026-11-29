@@ -520,11 +520,22 @@ as its state.
 - Header: avatar, the location pill ("Nearby", or the Travel city while Travel mode is on; never a
   precise place) which opens the same `TravelModeSheet` and `TravelLocationStateHolder` Swipe uses
   (Select paywall focus; every travel change reloads the Grid and marks the Swipe deck stale), then
-  Refresh (wide windows) and Tonight; no header Filters icon. Below it one chip row for both views: Filters (with its active count),
+  the Boost control, Refresh (wide windows) and Tonight; no header Filters icon. Below it one chip row for both views: Filters (with its active count),
   Online, Favorites (a view switch, not a filter; it replaced the Nearby/Favorites switch), Fresh,
   Tonight, Verified. Active chips carry a check as well as the accent outline. Singles and Linked
   live in the sheet's Who section; distance lives in the sheet. A filter chip tapped while Favorites
   shows returns to Nearby.
+- Header Boost control (G3-B, 2026-11-27, `boost/BoostControl.kt`, `BoostStateHolder`): a gold bolt
+  (Boost is premium, so the accent is right) in the header actions, never in the chip row. While a
+  Boost runs it becomes a countdown pill, "Boosted · 23:14" on wide windows and "23:14" on phones so
+  the location pill keeps its room; the countdown reads the server's `activeBoostEndsAt` and, at zero,
+  refetches instead of trusting the local clock. Tapping opens a Boost sheet (`PynapliBottomSheet`):
+  the balance and "Use a Boost now" (`POST /v1/boosts`, the server's inventory and one-active rules),
+  or with none to spend "Get a Boost", which opens the plans/store sheet on its Boost row
+  (`StorePaywallFocus.Boosts`); server refusals show the server's message (`BOOST_INVENTORY_REQUIRED`
+  becomes the store offer). The sheet also opens the Boost report (MONETIZATION_SPEC "Boost result
+  analytics"), which opens by itself once after a Boost ends. Same composable on phone, tablet,
+  desktop and web; the balance refreshes on resume and when the store sheet closes; sign-out clears it.
 - Tile: online dot, name, verified check, distance bucket, partner mini, Tonight moon, Visiting
   pill, a gold "New" tag when the server marks the card `fresh`, and an "Active 15m ago / 1h / 3h /
   today / this week" caption from `activeAgo` when not online. No photo is a neutral raised surface

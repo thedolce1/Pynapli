@@ -23,6 +23,8 @@ class SubscriptionService(
     entitlementCacheMaxSize: Int = 10_000,
     private val rateLimitService: RateLimitService? = null,
     private val productMetrics: com.pynapli.server.metrics.ProductMetrics? = null,
+    // Quarantined/terminated accounts can't start a Boost (TRUST_AND_SAFETY_SPEC social-action rule).
+    private val riskPolicyService: com.pynapli.server.safety.RiskPolicyService? = null,
 ) {
     private val entitlementCache =
         SubscriptionEntitlementCache(
@@ -54,6 +56,7 @@ class SubscriptionService(
             clock = clock,
             rateLimitService = rateLimitService,
             getEntitlement = entitlementActions::getEntitlement,
+            riskPolicyService = riskPolicyService,
         )
     private val devStorePurchaseActions =
         SubscriptionDevStorePurchaseActions(
@@ -180,6 +183,9 @@ class SubscriptionService(
     suspend fun refundPineappleLikeInventory(inventoryId: UUID): Boolean = inventoryActions.refundPineappleLikeInventory(inventoryId)
 
     suspend fun activateBoost(userId: UUID): BoostActivationDto = inventoryActions.activateBoost(userId)
+
+    /** A Boost reveals the booster's full Viewed Me from its start until 24 hours after it ends. */
+    suspend fun boostUnlocksViewedMe(userId: UUID): Boolean = inventoryActions.boostUnlocksViewedMe(userId)
 
     /**
      * What [userId]'s current plan includes of [inventoryType] per period (MONETIZATION_SPEC

@@ -55,7 +55,7 @@ class StoreStateHolderTest {
             stateHolder.useBoost()
 
             assertEquals(1, repository.boostActivations)
-            assertEquals("Boost on: you're shown first to people nearby for the next 30 minutes.", stateHolder.state.value.purchaseMessage)
+            assertEquals("Boost on: you're shown first to people nearby for the next 60 minutes.", stateHolder.state.value.purchaseMessage)
             assertEquals(2, repository.loadCount)
 
             stateHolder.useBoost()
@@ -155,7 +155,7 @@ private class FakeStoreRepository(
                 activationId = "boost-1",
                 boostType = "boost",
                 startsAt = "2026-11-12T20:00:00Z",
-                endsAt = "2026-11-12T20:30:00Z",
+                endsAt = "2026-11-12T21:00:00Z",
                 alreadyActive = boostActivations > 1,
             ),
         )
@@ -225,7 +225,7 @@ private fun boostProduct(): PremiumProductDto =
         productId = SubscriptionProductId.BOOST_SINGLE,
         inventoryType = PremiumInventoryType.BOOST,
         displayName = "Boost",
-        description = "Increase visibility for 30 minutes.",
+        description = "Increase visibility for 60 minutes.",
         priceUsdCents = 299,
         quantity = 1,
         features = listOf("Visibility lift"),

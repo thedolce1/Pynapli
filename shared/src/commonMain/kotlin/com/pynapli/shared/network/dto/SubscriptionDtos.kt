@@ -137,3 +137,23 @@ data class BoostActivationDto(
     val endsAt: String,
     val alreadyActive: Boolean,
 )
+
+/**
+ * What the booster received during one Boost (G3-B, MONETIZATION_SPEC "Boost result analytics"):
+ * counts of distinct people only, never who. Views follow the Viewed Me rules; nothing the booster
+ * sent is counted. Owner-only (GET /v1/boosts/latest/report, GET /v1/boosts/{id}/report).
+ */
+@Serializable
+data class BoostReportDto(
+    val activationId: String,
+    val startsAt: String,
+    val endsAt: String,
+    // True while the Boost still runs: the counts are "so far". Frozen once it has ended.
+    val active: Boolean,
+    // The report has been shown on one of the booster's devices.
+    val reportSeen: Boolean,
+    val profileViews: Int,
+    val sparks: Int,
+    val likes: Int,
+    val newConversations: Int,
+)

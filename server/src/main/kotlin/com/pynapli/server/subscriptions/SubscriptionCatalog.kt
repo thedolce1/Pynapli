@@ -83,13 +83,13 @@ internal object SubscriptionCatalog {
                 productId = SubscriptionProductId.BOOST_SINGLE,
                 inventoryType = PremiumInventoryType.BOOST,
                 displayName = "Boost",
-                description = "Increase visibility for 30 minutes.",
+                description = "Increase visibility for ${BoostPolicy.durationLabel()}.",
                 priceUsdCents = 299,
                 quantity = 1,
                 playStoreProductId = SubscriptionProductId.BOOST_SINGLE,
                 features =
                     listOf(
-                        "30-minute visibility lift",
+                        "${BoostPolicy.DURATION.toMinutes()}-minute visibility lift",
                         "Respects blocks, privacy, and filters",
                         "No guaranteed matches",
                     ),
