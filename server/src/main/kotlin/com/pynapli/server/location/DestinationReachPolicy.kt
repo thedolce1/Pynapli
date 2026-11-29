@@ -16,11 +16,13 @@ import javax.sql.DataSource
  * The rule never trusts the client (no browse marker on the action, which a client could drop). It
  * is the distance between where the two people really are, read on the server:
  *
- * - The target is beyond reach when NEITHER their effective location (their Travel point while
- *   travelling) NOR their home is within [REACH_METERS] cell to cell of the actor's effective
- *   location (their own Travel point while in Travel mode, else home). So a local still reaches a
- *   neighbour who is away in Travel mode, and a Social member in their Travel preview reaches people
- *   where they travel. [REACH_METERS] is the largest Grid and Swipe radius step.
+ * - The target is beyond reach when their EFFECTIVE location (their Travel point while travelling,
+ *   else home) is more than [REACH_METERS] cell to cell from the actor's effective location (their
+ *   own Travel point while in Travel mode, else home). Only the effective point, exactly as the Grid:
+ *   the Grid never reveals a traveller's home, and judging the home too would let anyone bisect it
+ *   from these answers (re-review 2026-11-29). A local whose neighbour is away in Travel mode needs a
+ *   tie to reach them. A Social member in their Travel preview reaches people where they travel.
+ *   [REACH_METERS] is the largest Grid and Swipe radius step.
  * - It never applies to an existing tie: a direct conversation between the two, a match, anything
  *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
  *   "Visiting soon" trip the target announced into the actor's area.
@@ -47,15 +49,26 @@ class DestinationReachPolicy(
     private val rateLimitService: RateLimitService? = null,
 ) {
     /**
-     * The decision for an outbound action: [DestinationReachDecision.SELECT_REQUIRED] for a target
-     * beyond reach, [DestinationReachDecision.RATE_LIMITED] once the actor's refusals pass the hourly
-     * cap. Call it after the action's own block, hide and rate-limit checks.
+     * The decision for an outbound action. Call it after the action's own block, hide and rate checks.
+     *
+     * - A tie (thread, match, something they sent, a like from them, a profile link, their announced
+     *   trip here) is always [DestinationReachDecision.ALLOWED]: it never consults distance.
+     * - Once the actor has used up the hourly refusal cap, EVERY other target answers
+     *   [DestinationReachDecision.RATE_LIMITED] (near, far, hidden alike) until the window resets, so
+     *   the cap can't be read as a distance answer either.
+     * - Otherwise a target beyond reach is [DestinationReachDecision.SELECT_REQUIRED] (and counts one
+     *   refusal), anyone else [DestinationReachDecision.ALLOWED].
      */
     suspend fun decide(
         actorUserId: UUID,
         targetUserId: UUID,
     ): DestinationReachDecision {
-        if (!requiresSelect(actorUserId, targetUserId)) return DestinationReachDecision.ALLOWED
+        val answer = metered(actorUserId, targetUserId) ?: return DestinationReachDecision.ALLOWED
+        if (answer == DestinationReachAnswer.TIED) return DestinationReachDecision.ALLOWED
+        if (rateLimitService?.peek(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false) {
+            return DestinationReachDecision.RATE_LIMITED
+        }
+        if (answer != DestinationReachAnswer.BEYOND) return DestinationReachDecision.ALLOWED
         val capped = rateLimitService?.check(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false
         return if (capped) DestinationReachDecision.RATE_LIMITED else DestinationReachDecision.SELECT_REQUIRED
     }
@@ -64,13 +77,7 @@ class DestinationReachPolicy(
     suspend fun requiresSelect(
         actorUserId: UUID,
         targetUserId: UUID,
-    ): Boolean {
-        if (actorUserId == targetUserId) return false
-        // Without a subscription service nothing is metered (tests, local wiring), as elsewhere.
-        val policy = subscriptionService?.getPolicy(actorUserId) ?: return false
-        if (policy.tier == SubscriptionTier.SELECT) return false
-        return repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = true)
-    }
+    ): Boolean = metered(actorUserId, targetUserId) == DestinationReachAnswer.BEYOND
 
     /**
      * True when [targetUserId] is beyond [actorUserId]'s real reach with no tie between them (any
@@ -81,7 +88,19 @@ class DestinationReachPolicy(
         targetUserId: UUID,
     ): Boolean =
         actorUserId != targetUserId &&
-            repository.isBeyondRealReach(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = false)
+            repository.reachOf(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = false) == DestinationReachAnswer.BEYOND
+
+    /** The reach answer for a Free or Social actor; null when the rule does not apply (Select, self). */
+    private suspend fun metered(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ): DestinationReachAnswer? {
+        if (actorUserId == targetUserId) return null
+        // Without a subscription service nothing is metered (tests, local wiring), as elsewhere.
+        val policy = subscriptionService?.getPolicy(actorUserId) ?: return null
+        if (policy.tier == SubscriptionTier.SELECT) return null
+        return repository.reachOf(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = true)
+    }
 
     companion object {
         /** The largest Grid / Swipe radius step (GridService and SWIPE_MAX_RADIUS_METERS). */
@@ -97,24 +116,31 @@ enum class DestinationReachDecision {
     RATE_LIMITED,
 }
 
+/** What the server knows about reaching a target: a tie, reachable (or not judged), or beyond reach. */
+enum class DestinationReachAnswer {
+    TIED,
+    REACHABLE,
+    BEYOND,
+}
+
 fun interface DestinationReachRepository {
-    suspend fun isBeyondRealReach(
+    suspend fun reachOf(
         actorUserId: UUID,
         targetUserId: UUID,
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
-    ): Boolean
+    ): DestinationReachAnswer
 }
 
 class JdbcDestinationReachRepository(
     private val dataSource: DataSource,
 ) : DestinationReachRepository {
-    override suspend fun isBeyondRealReach(
+    override suspend fun reachOf(
         actorUserId: UUID,
         targetUserId: UUID,
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
-    ): Boolean =
+    ): DestinationReachAnswer =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
@@ -199,21 +225,22 @@ class JdbcDestinationReachRepository(
                         ) AS tied
                     )
                     SELECT CASE
-                        WHEN (SELECT tied FROM tie) THEN false
+                        WHEN (SELECT tied FROM tie) THEN 'tied'
                         -- Not discoverable (or gone): constant, whatever the distance.
-                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.discoverable) THEN false
+                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.discoverable) THEN 'reachable'
                         -- No location to judge.
-                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL) THEN false
+                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL) THEN 'reachable'
                         -- The actor has no location of their own.
-                        WHEN NOT EXISTS (SELECT 1 FROM actor_center) THEN ?::boolean
-                        -- Beyond reach only when neither the target's Travel point nor their home is in reach.
-                        ELSE EXISTS (
+                        WHEN NOT EXISTS (SELECT 1 FROM actor_center) THEN CASE WHEN ?::boolean THEN 'beyond' ELSE 'reachable' END
+                        -- The target's EFFECTIVE location only (Travel point, else home), as on the Grid: a
+                        -- traveller's home is never judged, so these answers can't locate it.
+                        WHEN EXISTS (
                             SELECT 1
                             FROM actor_center a
                             CROSS JOIN target t
-                            WHERE (t.travel_geom IS NULL OR pynapli_coarse_distance_m(a.geom, t.travel_geom) > ?)
-                              AND (t.home_geom IS NULL OR pynapli_coarse_distance_m(a.geom, t.home_geom) > ?)
-                        )
+                            WHERE pynapli_coarse_distance_m(a.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
+                        ) THEN 'beyond'
+                        ELSE 'reachable'
                     END
                     """.trimIndent(),
                 ).use { statement ->
@@ -246,10 +273,15 @@ class JdbcDestinationReachRepository(
                     statement.setDouble(index++, reachMeters.toDouble())
                     // Actor without a location.
                     statement.setBoolean(index++, actorWithoutLocationIsBeyond)
-                    // Both distances.
-                    statement.setDouble(index++, reachMeters.toDouble())
+                    // The effective-location distance.
                     statement.setDouble(index, reachMeters.toDouble())
-                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+                    statement.executeQuery().use { rs ->
+                        when (if (rs.next()) rs.getString(1) else null) {
+                            "tied" -> DestinationReachAnswer.TIED
+                            "beyond" -> DestinationReachAnswer.BEYOND
+                            else -> DestinationReachAnswer.REACHABLE
+                        }
+                    }
                 }
         }
 }

@@ -193,16 +193,25 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "refusals are capped per actor: past the cap the answer is RATE_LIMITED" {
+        "refusals are capped per actor: past the cap every untied target answers the same, near or far" {
             runBlocking {
                 val limiter = RateLimitService(ReachTestCountingRateLimitRepository())
                 val capped = policy(limiter)
+                // Before the cap: nearby is allowed and never spends it.
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
                 repeat(30) { attempt ->
                     assertEquals(DestinationReachDecision.SELECT_REQUIRED, capped.decide(freeViewer, nycLocal), "attempt ${attempt + 1}")
                 }
+                // Past it: far, near and hidden all answer RATE_LIMITED, so the cap says nothing about distance.
+                val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c413")
+                dataSource.insertDiscoverableUser(hidden, "Hidden", age = 30, longitude = -118.2437, latitude = 34.0522)
+                dataSource.reachTestSetIncognito(hidden)
                 assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, nycLocal))
-                // Reaching someone nearby never spends the cap.
-                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, sfLocal))
+                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, hidden))
+                // A tie never consults distance, so it is still allowed.
+                dataSource.insertMatch(freeViewer, nycLocal)
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, nycLocal))
             }
         }
 
@@ -221,12 +230,23 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "a neighbour away in Travel mode stays reachable from home" {
+        "a traveller's home never changes the answer: only their Travel point is judged" {
             runBlocking {
-                // Sam lives in San Francisco and is in New York in Travel mode.
+                // Sam lives in San Francisco and is in New York in Travel mode. One Free viewer sits next
+                // to Sam's home, another ~560 km away in Los Angeles; both are far from the Travel point.
+                val farFromHome = UUID.fromString("00000000-0000-0000-0000-00000000c414")
+                dataSource.insertDiscoverableUser(farFromHome, "LA", age = 36, longitude = -118.2437, latitude = 34.0522)
                 dataSource.insertActiveTravelLocation(userId = sfLocal, city = "New York", latitude = 40.7128, longitude = -74.0060)
-                assertFalse(policy().requiresSelect(freeViewer, sfLocal))
-                assertTrue(activity().sendFlirt(freeViewer, sfLocal).sent)
+
+                val nearHome = policy().requiresSelect(freeViewer, sfLocal)
+                val awayFromHome = policy().requiresSelect(farFromHome, sfLocal)
+                assertEquals(nearHome, awayFromHome, "the home location must not change the answer")
+                assertTrue(nearHome, "judged at the Travel point, as the Grid does")
+                val nearOutcome = runCatching { activity().sendFlirt(freeViewer, sfLocal).sent.toString() }.getOrElse { (it as? ActivityException)?.code ?: "error" }
+                val awayOutcome = runCatching { activity().sendFlirt(farFromHome, sfLocal).sent.toString() }.getOrElse { (it as? ActivityException)?.code ?: "error" }
+                assertEquals(nearOutcome, awayOutcome)
+                // A Free viewer in New York, at the Travel point, reaches them.
+                assertFalse(policy().requiresSelect(nycLocal, sfLocal))
             }
         }
     })
