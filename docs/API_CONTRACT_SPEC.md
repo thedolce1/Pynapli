@@ -202,7 +202,9 @@ id, key id and key are all set (deletion must be able to revoke).
   (`gridFiltersFrom`), age gate (`AGE_VERIFICATION_REQUIRED`) and visibility (SQL rank for this
   viewer, then `visibleToViewer` and online presence) as the Grid, so `count` never exceeds what the
   Grid returns for the same request at that radius. Counts at most 500 and at most the plan's served
-  depth (locked cards only with `acceptLockedCards`); `atLeast` means more match. Rate limited
+  depth (locked cards only with `acceptLockedCards`; since G3-D that depth is unbounded on every plan,
+  so an opted-in count is up to 500 everywhere, and Free without the opt-in stays at 60); `atLeast`
+  means more match. Rate limited
   (`GRID_COUNT`, 360/h, `RATE_LIMITED`), cached per viewer for 15 s keyed on the sealed filter scope,
   the plan's cap and the viewer's blocks and hides (a hide is reflected at once). It never widens a
   sparse radius as the Grid's first page may.
@@ -269,8 +271,9 @@ depth".
     `distanceMeters` (null when the member hides distance), `visiting`, `tonightActive`, `verified`,
     `coupleVerified`, `fresh`.
   - Tapping a locked card opens the paywall; the client must never fetch a profile for it.
-- Locked pages are rate-limited more tightly: see SECURITY_ROUTE_MATRIX (`GRID_LOCKED_PAGE`, 60 an
-  hour, `429 RATE_LIMITED`).
+- Locked pages are rate-limited more tightly: see SECURITY_ROUTE_MATRIX (`GRID_LOCKED_PAGE`, 180 an
+  hour since G3-D, `429 RATE_LIMITED`). The locked window has no end (G3-D): paging continues until
+  the ranked people run out.
 - The plan text said the targeted routes answer `ENTITLEMENT_REQUIRED` for a locked card. They don't:
   a locked card carries no id to send, so the routes answer as for any malformed id. That way the
   refusal does not tell the caller that the token belongs to a real, locked member.

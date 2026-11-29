@@ -77,7 +77,9 @@ class GridService(
         // the ranking card by card). Only the tier depth cap below can make a final page shorter.
         val pageLimit = request.limit.coerceIn(MIN_PAGE_SIZE, maxOf(MIN_PAGE_SIZE, minOf(MAX_LIMIT, policy.gridPageLimit)))
         // Section 3 paywall on tap. The tier depth is where locking starts; a client that accepts locked
-        // cards keeps paging past it, with locked cards (no identity), up to the next tier's depth.
+        // cards keeps paging past it with locked cards (no identity). G3-D: on Free and Social that locked
+        // window has no end (gridLockedPreviewDepth is Int.MAX_VALUE), so paging stops only when the
+        // ranked people run out, as on Select.
         // Everything here comes from the server-read entitlement and the sealed seen count, never from
         // the client. A client that doesn't opt in stops at the depth exactly as before.
         val lockedFrom = policy.gridResultDepthLimit
@@ -276,8 +278,9 @@ class GridService(
                 moreInFetchedWindow -> pageCards.lastOrNull()?.toCursorAnchor()
                 else -> result.nextCursorAnchor
             }
-        // For a client that doesn't opt in this is the tier depth, as before. For one that does, it is
-        // the end of the locked window (lockedFromIndex/unlockTier mark where the paywall starts).
+        // For a client that doesn't opt in this is the tier depth, as before. For one that does, the
+        // locked window is unbounded (G3-D), so it is never set: the Grid ends only when candidates do
+        // (lockedFromIndex/unlockTier mark where the paywall starts).
         val resultLimitReached =
             effectiveNextAnchor != null &&
                 depthLimited &&
@@ -312,7 +315,9 @@ class GridService(
      * the shared window), and drops the same people after it ([visibleToViewer], online presence), so it
      * never counts anyone the Grid would not show. It counts at most the Grid's served depth for this
      * plan (locked cards included only when the client opts in, as on the Grid) and at most
-     * [GRID_COUNT_CAP]; [GridCountResponseDto.atLeast] says more match. It counts at the radius asked,
+     * [GRID_COUNT_CAP]; [GridCountResponseDto.atLeast] says more match. Since G3-D an opted-in Free or
+     * Social client's served depth is unbounded, so the count is "up to 500" on every plan (locked
+     * people included); a client that doesn't opt in still counts up to its tier depth (Free 60). It counts at the radius asked,
      * so a sparse first page that the Grid widens shows more people than the count, never fewer.
      */
     suspend fun countGrid(

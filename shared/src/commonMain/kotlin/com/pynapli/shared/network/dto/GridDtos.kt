@@ -60,8 +60,8 @@ data class GridQueryRequestDto(
     val lifestyleMatchAll: Boolean = false,
     // Section 3 opt-in: this client renders locked cards (GridCardDto.locked) as paywall tiles, never
     // as profiles. Without it the server keeps the old behaviour: the grid stops at the tier depth with
-    // resultLimitReached. With it the grid keeps paging past the depth with locked cards up to the next
-    // tier's depth. The server alone decides which cards are locked.
+    // resultLimitReached. With it the grid keeps paging past the depth with locked cards for as long as
+    // there are ranked people (G3-D endless scroll). The server alone decides which cards are locked.
     val acceptLockedCards: Boolean = false,
 )
 
@@ -184,7 +184,8 @@ data class CreateSavedGridFilterRequestDto(
  * `POST /v1/grid/count` (plan G2-4): how many people the Grid would show for these filters, for the
  * filter sheet's "Show N people" button. The request is the Grid request itself. [count] never exceeds
  * what the Grid would return under the same filters and visibility rules; [atLeast] means more match
- * than were counted (show "N+"). Capped at 500 and at the plan's Grid depth.
+ * than were counted (show "N+"). Capped at 500 and at the plan's Grid depth (unbounded for a client
+ * that accepts locked cards, so 500 on every plan; Free 60 for a client that doesn't).
  */
 @Serializable
 data class GridCountResponseDto(

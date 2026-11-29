@@ -4,15 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,12 +30,33 @@ import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliSkeletonBlock
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.pynapliEntrance
+import com.pynapli.app.design.rememberPynapliShimmerBrush
 import com.pynapli.app.design.rememberReducedMotion
 import com.pynapli.app.media.ImageLoadStats
 
 internal const val GRID_LOAD_MORE_RETRY_TAG = "grid-load-more-retry"
+
+internal const val GRID_TAIL_SKELETON_TAG = "grid-tail-skeleton"
+
+/**
+ * G3-D endless scroll: the next page is asked for while the viewer is still about this many screens
+ * from the end, so a normal fling never reaches the tail.
+ */
+internal const val GRID_PREFETCH_SCREENS = 1.75f
+
+/** Lookahead floor (cards), for a pane so short it shows only a row or two. */
+internal const val GRID_PREFETCH_MIN_CARDS = 12
+
+/**
+ * Lookahead ceiling (cards), strictly below the smallest plan page (60). A wide web pane can show 50+
+ * tiles, and a lookahead of a page or more would leave the list still "near the end" right after a
+ * page landed, so it would fetch again without any scroll, spending the locked-page budget for nothing.
+ */
+internal const val GRID_PREFETCH_MAX_CARDS = 48
 
 private const val GRID_LOCKED_BANNER_KEY = "grid-locked-banner"
 
@@ -53,6 +73,28 @@ internal fun cardIndexForGridItem(
     itemIndex: Int,
     bannerAt: Int?,
 ): Int = if (bannerAt != null && itemIndex > bannerAt) itemIndex - 1 else itemIndex
+
+/** How many cards from the end the next page is asked for, given how many grid items are on screen. */
+internal fun gridPrefetchLookahead(visibleItemCount: Int): Int = (visibleItemCount * GRID_PREFETCH_SCREENS).toInt().coerceIn(GRID_PREFETCH_MIN_CARDS, GRID_PREFETCH_MAX_CARDS)
+
+/**
+ * The endless-scroll trigger (G3-D): true when the last visible card ([lastVisibleCard], a card index,
+ * -1 before the first layout) is within [gridPrefetchLookahead] of the end of [cardCount] cards and a
+ * page may be asked for. Never while one is in flight (the holder dedupes too) or after a failure
+ * (the tail offers Retry instead of a tight retry loop).
+ */
+internal fun shouldPrefetchNextGridPage(
+    lastVisibleCard: Int,
+    visibleItemCount: Int,
+    cardCount: Int,
+    canLoadMore: Boolean,
+    isLoadingMore: Boolean,
+    loadMoreFailed: Boolean,
+): Boolean {
+    if (!canLoadMore || isLoadingMore || loadMoreFailed || cardCount == 0 || lastVisibleCard < 0) return false
+    val cardsBelow = cardCount - 1 - lastVisibleCard
+    return cardsBelow <= gridPrefetchLookahead(visibleItemCount)
+}
 
 /**
  * Minimum tile side once the grid's own pane grows past phone width. Keeps wide-window
@@ -121,12 +163,17 @@ internal fun ProfileGrid(
     val bannerAt = lockedBannerIndex?.takeIf { it in cards.indices }
     val shouldLoadMore by remember(cards.size, gridState, isLoadingMore, canLoadMore, loadMoreFailed, bannerAt) {
         derivedStateOf {
-            val lastVisibleIndex =
-                gridState.layoutInfo.visibleItemsInfo
-                    .lastOrNull()
-                    ?.index ?: return@derivedStateOf false
-            val lastVisibleCard = cardIndexForGridItem(lastVisibleIndex, bannerAt)
-            canLoadMore && !loadMoreFailed && !isLoadingMore && cards.isNotEmpty() && lastVisibleCard >= cards.lastIndex - 9
+            val visibleItems = gridState.layoutInfo.visibleItemsInfo
+            val lastVisibleIndex = visibleItems.lastOrNull()?.index ?: return@derivedStateOf false
+            shouldPrefetchNextGridPage(
+                // The tail skeleton row counts as the last card, never past it.
+                lastVisibleCard = cardIndexForGridItem(lastVisibleIndex, bannerAt).coerceAtMost(cards.lastIndex),
+                visibleItemCount = visibleItems.size,
+                cardCount = cards.size,
+                canLoadMore = canLoadMore,
+                isLoadingMore = isLoadingMore,
+                loadMoreFailed = loadMoreFailed,
+            )
         }
     }
 
@@ -182,6 +229,7 @@ internal fun ProfileGrid(
     // side panel the pane is what determines honest density, and phone-width panes
     // keep the locked 3-up layout byte-for-byte.
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val tailColumns = gridColumnCountFor(maxWidth, LocalDensity.current.fontScale)
         val columns =
             if (maxWidth < GridWidePaneMinWidth) {
                 GridCells.Fixed(3)
@@ -235,24 +283,16 @@ internal fun ProfileGrid(
                 }
             }
 
-            if (isLoadingMore) {
+            // G3-D: while more pages exist the list always ends in one row of shimmering tiles, in
+            // flight or not, so a fast fling meets placeholder tiles that turn into people, never a
+            // spinner popping in and out. The prefetch above usually lands before it is on screen.
+            if (canLoadMore && !loadMoreFailed) {
                 item(
-                    key = "grid-loading-more",
+                    key = "grid-tail-skeleton",
                     span = { GridItemSpan(maxLineSpan) },
                     contentType = "grid-loading",
                 ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 18.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
+                    GridTailSkeletonRow(columns = tailColumns)
                 }
             } else if (loadMoreFailed && canLoadMore) {
                 item(
@@ -276,6 +316,24 @@ internal fun ProfileGrid(
                     }
                 }
             }
+        }
+    }
+}
+
+/** One row of [columns] shimmering square tiles, laid out like a row of [GridProfileTile]s. */
+@Composable
+private fun GridTailSkeletonRow(columns: Int) {
+    val brush = rememberPynapliShimmerBrush()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(GRID_TAIL_SKELETON_TAG),
+        horizontalArrangement = Arrangement.spacedBy(GridTileGap),
+    ) {
+        repeat(columns.coerceAtLeast(1)) {
+            PynapliSkeletonBlock(
+                brush = brush,
+                shape = PynapliShape.SmallShape,
+                modifier = Modifier.weight(1f).aspectRatio(1f),
+            )
         }
     }
 }
