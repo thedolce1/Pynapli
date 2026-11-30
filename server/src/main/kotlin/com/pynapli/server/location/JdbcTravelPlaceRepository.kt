@@ -19,12 +19,12 @@ class JdbcTravelPlaceRepository(
                     SELECT kind, country_code, postal_code, name, region, latitude, longitude
                     FROM travel_places
                     WHERE kind = 'city'
-                      AND lower(ascii_name) LIKE lower(?) || '%'
+                      AND lower(ascii_name) LIKE lower(?) || '%' ESCAPE '\'
                     ORDER BY population DESC, name ASC
                     LIMIT ?
                     """.trimIndent(),
                 ).use { statement ->
-                    statement.setString(1, namePrefix)
+                    statement.setString(1, likePrefixLiteral(namePrefix))
                     statement.setInt(2, limit)
                     statement.executeQuery().use { rs -> rs.readPlaces() }
                 }
@@ -122,12 +122,12 @@ class JdbcTravelPlaceRepository(
                     SELECT kind, country_code, postal_code, name, region, latitude, longitude
                     FROM travel_places
                     WHERE kind = 'postal'
-                      AND postal_code LIKE upper(?) || '%'
+                      AND postal_code LIKE upper(?) || '%' ESCAPE '\'
                     ORDER BY postal_code ASC
                     LIMIT ?
                     """.trimIndent(),
                 ).use { statement ->
-                    statement.setString(1, postalPrefix)
+                    statement.setString(1, likePrefixLiteral(postalPrefix))
                     statement.setInt(2, limit)
                     statement.executeQuery().use { rs -> rs.readPlaces() }
                 }
@@ -219,3 +219,13 @@ class JdbcTravelPlaceRepository(
 
 // About 200 km of latitude either side of the point.
 private const val NEAREST_COUNTRY_BOX_DEGREES = 1.8
+
+/**
+ * [value] as a literal LIKE prefix (the queries say ESCAPE '\'): a typed "%" or "_" must match only
+ * itself, never every place, so search can't be turned into a dump of the directory.
+ */
+internal fun likePrefixLiteral(value: String): String =
+    value
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
