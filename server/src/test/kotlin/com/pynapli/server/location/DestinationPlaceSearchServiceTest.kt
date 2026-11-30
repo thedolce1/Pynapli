@@ -190,11 +190,11 @@ class DestinationPlaceSearchServiceTest {
             val provider = PlaceSearchTestIdOnlyProvider(venue)
             val listed = service(provider = provider).search(viewer, "Xclub", session).items.single()
             assertNull(listed.place, "an id-only provider's suggestion is resolved separately")
-            assertEquals(listOf(session), provider.sessions, "only the client's random token is passed on")
+            assertEquals<List<String?>>(listOf(session), provider.sessions, "only the client's random token is passed on")
 
             val place = service(provider = provider).resolve(viewer, "ext:xclub", session)
             assertEquals("Toronto", place.city)
-            assertEquals(BrowseCenter.cellOf(43.6387642, -79.5370018).longitude, place.longitude)
+            assertEquals<Double?>(BrowseCenter.cellOf(43.6387642, -79.5370018).longitude, place.longitude)
         }
 
     @Test
