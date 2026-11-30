@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -215,6 +217,16 @@ private fun TravelPickerBody(
         }
         if (state.trips.isNotEmpty()) TravelTripsList(trips = state.trips, onCancel = onCancelTrip)
         val selected = state.selectedPlace
+        // Picking a place moves on to the map: the search keyboard goes away so the map and the
+        // actions are not hidden behind it (found on the emulator walk).
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(selected) {
+            if (selected != null) {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            }
+        }
         if (selected != null && onSelectPlace != null) {
             TravelGoOrPlan(
                 place = selected,
