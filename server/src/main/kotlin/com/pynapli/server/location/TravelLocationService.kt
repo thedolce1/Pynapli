@@ -135,13 +135,30 @@ class TravelLocationService(
                 if (!verified) throw TravelLocationException("AGE_VERIFICATION_REQUIRED")
             }
         }
+        // What OTHER people match and measure the traveller against (privacy review 2026-11-29): a trip
+        // pin is likely the hotel, so others get the labelled city's point, or a coarse 0.05-degree
+        // cell (~5 km) when no city is within ~50 km. The traveller's own centre stays the pin's cell.
+        // Without a directory (dev and unit tests only) both are the pin's cell, as before G3-F.
+        val publicPoint =
+            when {
+                directoryPlace != null -> BrowseCenter.cellOf(directoryPlace.latitude, directoryPlace.longitude)
+                placeRepository != null -> coarsePublicCell(cell)
+                else -> cell
+            }
         return TravelLocationUpsert(
             latitude = cell.latitude,
             longitude = cell.longitude,
             city = labelCity,
             region = labelRegion,
             country = labelCountry,
+            publicLatitude = publicPoint.latitude,
+            publicLongitude = publicPoint.longitude,
         )
+    }
+
+    private fun coarsePublicCell(cell: BrowseCenter): BrowseCenter {
+        fun snap(value: Double): Double = kotlin.math.round(value / PUBLIC_FALLBACK_CELL_DEGREES) * PUBLIC_FALLBACK_CELL_DEGREES + 0.0
+        return BrowseCenter(snap(cell.latitude).coerceIn(-90.0, 90.0), snap(cell.longitude).coerceIn(-180.0, 180.0))
     }
 
     /**
@@ -268,6 +285,9 @@ class TravelLocationService(
 
         /** Failing that, a place within this many degrees (~50 km) labels it "Near <place>". */
         const val LABEL_NEAR_DEGREES: Double = 0.5
+
+        /** The cell others see a traveller at when no directory city is within [LABEL_NEAR_DEGREES]. */
+        const val PUBLIC_FALLBACK_CELL_DEGREES: Double = 0.05
     }
 }
 

@@ -232,9 +232,14 @@ cell) only:
   SQL, stores `accuracy_meters = NULL` and sets `geohash` to the cell label. Nothing observable
   changed: every reader already went through the cell helpers, and snapping is idempotent. The 1.6 km
   pre-filter padding was sized for raw points and is now more than enough; it is left as is.
-  `travel_locations.geom` and `travel_trips` (a picked place, not a device fix) are snapped to the
-  cell centre before they are stored since G3-F, when a pin may be dropped anywhere; their labels
-  come from the travel directory, never from what the client searched for.
+  Travel points and planned trips (G3-F: a pin may be dropped anywhere, likely the hotel) keep two
+  points (V133). `travel_locations.geom` and `travel_trips.latitude/longitude` are what OTHER people
+  are matched, measured and ordered against (Grid membership, distance bucket, order, Visiting soon,
+  the reach rule): the labelled directory city's cell, or a coarse 0.05-degree cell when no city is
+  within ~50 km. `own_geom` / `own_latitude,own_longitude` hold the pin's ~1 km cell and are read only
+  for the traveller's own centre (`COALESCE(tl.own_geom, tl.geom)` in `viewerCenterGeomSql` and the
+  other viewer-centre CTEs) and the echo back to them. Labels come from the directory, never from what
+  the client searched for. Without a directory (dev and unit tests) both points are the pin's cell.
 - **Displayed distance:** cell to cell, then bucketed: under 2 km reads "1 km", whole km to 10 km,
   5 km steps to 50 km, 10 km steps beyond. Deterministic (no per-request noise to average out).
 - **Order:** rank tier first (boosted, everyone else, demoted; see "Ranking"), then a whole-km bucket
