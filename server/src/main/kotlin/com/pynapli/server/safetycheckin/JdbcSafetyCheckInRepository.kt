@@ -327,6 +327,9 @@ internal class JdbcSafetyCheckInRepository(
                         SELECT gen_random_uuid(), c.id, 'overdue', 'overdue:' || c.id::text || ':' || ?, ?, ?, ?
                         FROM safety_share_contacts c
                         WHERE c.share_id = ? AND c.revoked_at IS NULL AND c.unsubscribed_at IS NULL AND c.reported_at IS NULL
+                          -- At most MAX_ALERTS_PER_CONTACT overdue emails per contact per night.
+                          AND (SELECT count(*) FROM safety_email_outbox prior
+                               WHERE prior.contact_id = c.id AND prior.kind = 'overdue') < ?
                         ON CONFLICT (idempotency_key) DO NOTHING
                         """.trimIndent(),
                     ).use { statement ->
@@ -335,6 +338,7 @@ internal class JdbcSafetyCheckInRepository(
                         statement.setTimestamp(3, Timestamp.from(now))
                         statement.setTimestamp(4, Timestamp.from(now))
                         statement.setObject(5, claim.shareId)
+                        statement.setInt(6, SafetyCheckInRules.MAX_ALERTS_PER_CONTACT)
                         statement.executeUpdate()
                     }
                 }
@@ -619,6 +623,9 @@ internal class JdbcSafetyCheckInRepository(
                 FROM safety_email_outbox o
                 WHERE o.kind = 'overdue' AND o.status IN ('sent', 'sending') AND o.due_for = ?
                   AND o.contact_id IN (SELECT id FROM safety_share_contacts WHERE share_id = ?)
+                  -- One follow-up per alert, so never more than MAX_ALERTS_PER_CONTACT a night.
+                  AND (SELECT count(*) FROM safety_email_outbox prior
+                       WHERE prior.contact_id = o.contact_id AND prior.kind = 'resolved') < ?
                 ON CONFLICT (idempotency_key) DO NOTHING
                 """.trimIndent(),
             ).use { statement ->
@@ -627,6 +634,7 @@ internal class JdbcSafetyCheckInRepository(
                 statement.setTimestamp(3, Timestamp.from(now))
                 statement.setTimestamp(4, Timestamp.from(dueFor))
                 statement.setObject(5, shareId)
+                statement.setInt(6, SafetyCheckInRules.MAX_ALERTS_PER_CONTACT)
                 statement.executeUpdate()
             }
     }

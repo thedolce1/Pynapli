@@ -103,9 +103,19 @@ class SafetyCheckInRulesTest {
             listOf(
                 SafetyEmailWording.inviteBody("Sam", "22:40 GMT", "https://x/safety/t", areaShared = false),
                 SafetyEmailWording.overdueBody("Sam", "22:40 GMT", "Please try calling me.", "https://x/safety/t"),
-                SafetyEmailWording.resolvedBody("Sam", "22:50 GMT"),
+                SafetyEmailWording.resolvedBody("Sam", "22:50 GMT", "https://x/safety/t"),
             ).map { it.lowercase() }
         val forbidden = listOf("swing", "lifestyle", "dating", "hook", "tonight session", "playing tonight", "couple", "sex")
         bodies.forEach { body -> forbidden.forEach { word -> assertFalse(word in body, "'$word' in email") } }
+        // Every email, the "checked in" one included, carries the link with the stop options.
+        bodies.forEach { body -> assertTrue("https://x/safety/t" in body && "to stop these emails" in body) }
+        // The app is named only in the footer; subjects never name it.
+        bodies.forEach { body -> assertEquals(1, Regex("pynapli").findAll(body).count()) }
+        listOf(
+            SafetyEmailWording.inviteSubject("Sam"),
+            SafetyEmailWording.overdueSubject("Sam"),
+            SafetyEmailWording.resolvedSubject("Sam"),
+        ).forEach { subject -> assertFalse("pynapli" in subject.lowercase()) }
+        assertEquals("Check-in", DEFAULT_SAFETY_SENDER_NAME)
     }
 }

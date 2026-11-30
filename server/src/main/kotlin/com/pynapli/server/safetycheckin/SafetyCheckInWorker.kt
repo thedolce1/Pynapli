@@ -44,6 +44,7 @@ internal class SafetyCheckInAlerts(
     private val notificationPublisher: NotificationPublisher?,
     private val linkBaseUrl: String?,
     private val clock: Clock = Clock.systemUTC(),
+    private val senderName: String = DEFAULT_SAFETY_SENDER_NAME,
 ) {
     suspend fun tick(): SafetyTickSummary {
         val now = clock.instant()
@@ -198,10 +199,10 @@ internal class SafetyCheckInAlerts(
                 SafetyEmail(
                     to = to,
                     subject = SafetyEmailWording.resolvedSubject(share.displayName),
-                    body = SafetyEmailWording.resolvedBody(share.displayName, SafetyCheckInRules.timeLabel(share.lastCheckInAt, zone)),
+                    body = SafetyEmailWording.resolvedBody(share.displayName, SafetyCheckInRules.timeLabel(share.lastCheckInAt, zone), link),
                 )
             else -> null
-        }
+        }?.copy(fromName = senderName)
     }
 
     private fun selfPayload(claim: SafetyDueClaim): Map<String, String> =

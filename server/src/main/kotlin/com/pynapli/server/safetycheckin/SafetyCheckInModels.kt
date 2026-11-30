@@ -15,6 +15,9 @@ internal object SafetyCheckInRules {
     const val MAX_NAME_CHARS = 40
     const val MAX_NICKNAME_CHARS = 40
 
+    /** Overdue emails per contact per night (and so "they've checked in" follow-ups): no flooding. */
+    const val MAX_ALERTS_PER_CONTACT = 2
+
     /** A night lasts at most this long; every link dies with it. */
     val MAX_NIGHT: Duration = Duration.ofHours(12)
 

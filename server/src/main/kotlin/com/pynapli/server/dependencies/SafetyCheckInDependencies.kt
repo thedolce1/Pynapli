@@ -58,6 +58,7 @@ internal fun buildSafetyCheckInDependencies(
             mailer = mailer,
             notificationPublisher = notificationPublisher,
             linkBaseUrl = config.safetyLinkBaseUrl?.takeIf { contactsAvailable },
+            senderName = config.safetySenderName,
         )
     return SafetyCheckInDependencies(
         service = service,
