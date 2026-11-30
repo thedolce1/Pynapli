@@ -60,15 +60,17 @@ object CoarseLocation {
     val MAX_RADIUS_METERS: Int = DiscoveryRadiusSteps.MAX_METERS
 
     /**
-     * G3-G: radius steps above this (250 and 500 km) take their candidates from a BOUNDED pool, the
-     * [WIDE_POOL_CAP] nearest homes and the [WIDE_POOL_CAP] nearest Travel points, instead of every
-     * member inside the circle. Wide steps exist for sparse rural areas, where the pool never fills and
-     * nothing changes; in a dense metro a 500 km circle would otherwise rank millions of rows on each
-     * request. Like Grindr, the far edge of a dense grid is a head count, not a distance.
+     * G3-G: radius steps above this (250 and 500 km) take everyone within this radius (exactly the
+     * 100 km pre-filter) plus a BOUNDED pool beyond it, the [WIDE_POOL_CAP] nearest homes and the
+     * [WIDE_POOL_CAP] nearest Travel points, instead of every member inside the circle. Wide steps exist
+     * for sparse rural areas, where the pool never fills and nothing changes; in a dense metro a 500 km
+     * circle would otherwise rank millions of rows on each request. Like Grindr, the far edge of a dense
+     * grid is a head count, not a distance. Because the 100 km set is always included, a wide step is
+     * always a superset of the 100 km step (and 500 km of 250 km).
      */
     const val WIDE_RADIUS_ABOVE_METERS: Int = 100_000
 
-    /** See [WIDE_RADIUS_ABOVE_METERS]. Bounds a wide-step rank to about what a dense 100 km rank costs. */
+    /** See [WIDE_RADIUS_ABOVE_METERS]. A wide-step rank costs a dense 100 km rank plus at most 10,000 ids. */
     const val WIDE_POOL_CAP: Int = 5_000
 
     /**
@@ -78,7 +80,8 @@ object CoarseLocation {
      * runs after it.
      *
      * Up to 100 km this is every member in the circle, exactly as before G3-G. Above it (250 and 500
-     * km) each lookup is an index-ordered nearest-first scan cut at [WIDE_POOL_CAP]. That cut leaks
+     * km) it is everyone within 100 km (inlined literal radius) plus two index-ordered nearest-first
+     * scans out to the radius, each cut at [WIDE_POOL_CAP]. That cut leaks
      * nothing finer than the Grid already shows: user_locations holds only cells (V116) and a Travel
      * point is the public point the Grid ranks from, so "among the nearest N" is a function of cell
      * distances, the same order the Grid's own nearest-first cards reveal.
@@ -101,7 +104,21 @@ object CoarseLocation {
              AND ST_DWithin($viewer.geom, near_travel.geom, ?)
             """.trimIndent()
         } else {
+            // Everyone within 100 km first (uncapped, exactly the 100 km pre-filter), so a wide step is
+            // always a superset of the 100 km step; then the capped nearest-first pools out to the radius.
+            val innerPadded = WIDE_RADIUS_ABOVE_METERS + CELL_PAD_METERS
             """
+            SELECT inner_home.user_id
+            FROM viewer_location $viewer
+            JOIN user_locations inner_home ON ST_DWithin($viewer.geom, inner_home.geom, $innerPadded)
+            UNION
+            SELECT inner_travel.user_id
+            FROM viewer_location $viewer
+            JOIN travel_locations inner_travel
+              ON inner_travel.status = 'active'
+             AND inner_travel.active_until IS NULL
+             AND ST_DWithin($viewer.geom, inner_travel.geom, $innerPadded)
+            UNION
             SELECT near_home.user_id
             FROM viewer_location $viewer
             CROSS JOIN LATERAL (

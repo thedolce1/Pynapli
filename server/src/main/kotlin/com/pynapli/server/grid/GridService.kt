@@ -122,7 +122,7 @@ class GridService(
         // G3-C browsing widens no farther than 100 km, as before: the wider steps are the HOME grid's.
         val widenSteps =
             if (request.visitingSoonOnly) {
-                emptyList()
+                emptyList<Int>()
             } else {
                 SparseGridLadder.stepsAbove(
                     radiusMeters,
@@ -260,7 +260,10 @@ class GridService(
             for (step in widenSteps) {
                 if (page.filteredCards.size >= minOf(SPARSE_FIRST_PAGE, limit)) break
                 profileCount("grid.rank.widenPass")
-                page = profile("grid.repositoryWiden") { visiblePage(step) }
+                val wider = profile("grid.repositoryWiden") { visiblePage(step) }
+                // Each step is a superset (CoarseLocation.nearbyIdsSql); never trade a page for a smaller one.
+                if (wider.filteredCards.size < page.filteredCards.size) break
+                page = wider
                 searchedRadius = step
             }
         }

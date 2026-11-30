@@ -373,8 +373,13 @@ being there: appearing to people at the destination, and reaching them.
   exclusion and every filter, uses the Grid's discoverability rule so a hidden member never moves
   it, and is cached per cell for 5 minutes); it is always a radius step; the target is still judged
   only by cell-to-cell membership of their effective point at that step, only when discoverable, with
-  constant answers for hidden targets, the refusal cap and tie exemption as before. What a refusal
-  says is therefore exactly what the actor's own Grid at that step already shows. Tests:
+  constant answers for hidden targets, the refusal cap and tie exemption as before. **For the privacy
+  re-review:** the density count includes people the actor's own Grid would not show them (anyone who
+  blocked or hid from them, or whom they hid), since it must not depend on who asks. So the step itself
+  is a coarse presence signal about the cell's surroundings: an actor who controls a dozen accounts can
+  watch their step flip between 100 and 250 km and learn whether at least twelve discoverable people
+  live within 100 km, including unseen ones. It is a count, never an identity or a distance, and
+  `requiresSelect` reads it without spending the refusal cap. Tests:
   `DestinationReachSparseIntegrationTest` (a rural Free member Sparks someone 180 km and 420 km away
   who are in their widened Grid but not someone 700 km away; a city Free member can't Spark someone
   180 km away; the step per cell, cached per cell; twelve incognito neighbours change nothing).
@@ -395,9 +400,12 @@ being there: appearing to people at the destination, and reaching them.
   reach anyone).
 - **Why not scope by a browse token on the action:** the action routes take only a target id, so a
   token would be optional and bypassable. The distance rule was checked against existing flows: every
-  surface a Free member can contact from shows only people within their reach (100 km, or their home
-  sparse radius since G3-G) of where they are, except
-  the tie cases above, which are exempt. Accepted narrowing: a Free member can no longer start a new
+  surface a Free member could contact from showed only people within 100 km of where they are, except
+  the tie cases above, which are exempt. Since G3-G that no longer holds everywhere: a member can see
+  people beyond their reach after picking 250 or 500 km, when narrow filters make a city Grid climb
+  the ladder, and on a thin home Swipe deck (which may now relax its radius to 500 km where it never
+  dealt past 100 km; founder call whether Swipe relaxation should stop at the home sparse radius).
+  Those cards behave like browsed ones: Select (or a tie) to start contact. Accepted narrowing: a Free member can no longer start a new
   chat with someone far away they reached outside discovery (an old favourite who moved, a shared
   profile link) unless one of the ties holds.
 - Select keeps full Travel mode unchanged (being seen there, "Traveling here", planned trips, the

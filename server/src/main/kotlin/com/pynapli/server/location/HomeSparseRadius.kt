@@ -21,6 +21,8 @@ import javax.sql.DataSource
  * rule and ignores every per-viewer exclusion (blocks, hides, filters), and the answer is cached per
  * cell for a few minutes. So it says nothing about the actor, and a hidden member (incognito, off the
  * Grid, quarantined) never moves anyone's radius. It is always a radius step, judged cell to cell.
+ * Because it ignores per-viewer exclusions it can count people the actor's own Grid does not show them
+ * (blocks, hides): the step is a coarse count signal about the cell, never an identity or a distance.
  */
 fun interface HomeSparseRadius {
     /** 100_000, 250_000 or 500_000; 100_000 for an actor with no location. */

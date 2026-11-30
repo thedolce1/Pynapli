@@ -249,9 +249,12 @@ cell) only:
 - **Radius:** snapped up to 2, 5, 10, 25, 50, 100, 250 or 500 km (`DiscoveryRadiusSteps`; 250 and
   500 km since G3-G, for rural members); membership is cell-to-cell on the effective location (a
   traveller matches only where they travel, never by home). The GiST pre-filter pads the radius by
-  1.6 km of cell slack. Above 100 km the pre-filter is the 5,000 nearest homes plus the 5,000 nearest
-  Travel points (`CoarseLocation.nearbyIdsSql`, a GiST nearest-first scan): in a sparse area that is
-  everyone, in a metro it bounds the rank to about a dense 100 km rank's size. The cut leaks nothing
+  1.6 km of cell slack. Above 100 km the pre-filter is everyone within 100 km (exactly the 100 km
+  pre-filter, so a wide step is always a superset of the 100 km step) plus the 5,000 nearest homes and
+  the 5,000 nearest Travel points out to the radius (`CoarseLocation.nearbyIdsSql`, GiST nearest-first
+  scans): in a sparse area that is everyone, in a metro it bounds the rank to a dense 100 km rank plus
+  at most 10,000 ids. So in a metro, a picked 250 or 500 km radius shows the nearest few thousand
+  beyond 100 km, not everyone in the circle (like Grindr: a head count, not a distance). The cut leaks nothing
   finer than the Grid: `user_locations` holds only cells (V116) and a Travel point is the public point
   the Grid ranks from, so "among the nearest 5,000" is a function of the cell order the cards already show.
 - **Displayed distance beyond 100 km (G3-G, V135):** 25 km buckets up to 250 km, then 50 km buckets
@@ -1035,8 +1038,10 @@ Reward:
   `media_albums (owner_user_id, kind)` probe, which stops there for people with no album, else the album
   item and asset probes), after the boost check. On the 5,000-candidate load seed (no photos) that is
   about two extra index probes per candidate. Page hydration adds a `users`, `discovery_settings` and
-  `user_last_active` lookup plus the Fresh photo check per page card. The load test queries at 100 km,
-  so it never widens; a widened first page elsewhere costs at most one extra rank of that same size. The
+  `user_last_active` lookup plus the Fresh photo check per page card. The load test's seeded metro
+  fills its first page, so it never widens; a sparse first page elsewhere costs one extra rank per
+  ladder step climbed (at most three, G3-G), each a sparse rank or, past 100 km, a 100 km rank plus at
+  most 10,000 nearest-first ids. Not yet measured: an EXPLAIN of the 500 km pool on a dense seed. The
   500-concurrent Grid load test (including presence, now one `SET … GET` per user a minute) must be
   rerun before this is called inside budget.
 

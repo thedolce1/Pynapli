@@ -28,8 +28,11 @@ import javax.sql.DataSource
  *   twelve people live within 100 or 250 km. So anyone a rural member's own widened Grid shows them,
  *   they may contact; a city member's threshold stays 100 km. The sparse radius is a function of the
  *   actor's cell alone (cached per cell, never of the target), always a radius step, and the target is
- *   still judged only by the same cell-to-cell membership test at that step: the answer says no more
- *   than the actor's own Grid at that step already shows. The "Visiting soon" trip tie stays 100 km.
+ *   still judged only by the same cell-to-cell membership test at that step, which the Grid at that
+ *   step also answers. The step itself counts people the actor's Grid may not show them (it must not
+ *   depend on who asks), so it is a coarse "twelve people within 100 / 250 km" signal about the cell,
+ *   never an identity or a distance (SWIPE_IMPLEMENTATION_SPEC, for the privacy re-review). The
+ *   "Visiting soon" trip tie stays 100 km.
  * - It never applies to an existing tie: a direct conversation between the two, a match, anything
  *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
  *   "Visiting soon" trip the target announced into the actor's area.
