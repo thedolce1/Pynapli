@@ -27,6 +27,8 @@ internal class CommerceTravelDependencies(
     val destinationBrowseService: com.pynapli.server.location.DestinationBrowseService,
     // G3-C: what stays Select while browsing (messaging, Sparks, album requests, likes there).
     val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy,
+    // G3-F: the map picker's place search (PlaceSearchProvider; today the GeoNames directory).
+    val destinationPlaceSearchService: com.pynapli.server.location.DestinationPlaceSearchService,
 )
 
 internal fun buildCommerceTravelDependencies(
@@ -91,12 +93,20 @@ internal fun buildCommerceTravelDependencies(
                     .BrowseTokenCodec(config.discoveryCursorSecret),
             rateLimitService = rateLimitService,
             riskPolicyService = riskPolicyService,
-            placeRepository = travelPlaceRepository,
         )
 
     return CommerceTravelDependencies(
         subscriptionService = subscriptionService,
         destinationBrowseService = destinationBrowseService,
+        destinationPlaceSearchService =
+            com.pynapli.server.location.DestinationPlaceSearchService(
+                provider =
+                    com.pynapli.server.location
+                        .DirectoryPlaceSearchProvider(travelPlaceRepository),
+                rateLimitService = rateLimitService,
+                regionPolicy = travelRegionPolicy,
+                placeRepository = travelPlaceRepository,
+            ),
         destinationReachPolicy =
             com.pynapli.server.location.DestinationReachPolicy(
                 repository =

@@ -200,6 +200,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         dependencies.travelPlaceSearchService,
         dependencies.travelTripService,
         dependencies.destinationBrowseService,
+        dependencies.destinationPlaceSearchService,
     )
     configurePresenceStreamRoutes(
         authService = dependencies.authService,

@@ -7,7 +7,7 @@ internal object JdbcActivityFeedSql {
         """
         WITH recipient_location AS (
             -- The recipient's effective location (travel point when travelling, else home).
-            SELECT COALESCE(tl.geom, ul.own_geom) AS geom
+            SELECT COALESCE(tl.own_geom, tl.geom, ul.own_geom) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

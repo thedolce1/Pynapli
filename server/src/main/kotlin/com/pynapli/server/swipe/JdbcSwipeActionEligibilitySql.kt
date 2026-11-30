@@ -19,7 +19,7 @@ internal fun Connection.isSwipeActionTargetEligible(
             -- Travel-mode override for viewer side; target-side travel
             -- must mirror queryDeck so dealt visiting cards remain
             -- actionable.
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.own_geom)) AS geom
+            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

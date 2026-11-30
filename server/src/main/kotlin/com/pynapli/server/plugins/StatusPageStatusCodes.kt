@@ -97,6 +97,11 @@ internal fun travelLocationStatusFor(code: String): HttpStatusCode =
         "TRIP_LIMIT_REACHED",
         -> HttpStatusCode.Conflict
         "TRIP_NOT_FOUND" -> HttpStatusCode.NotFound
+        // G3-F map picker search: an id no provider knows, a malformed id or session token.
+        "PLACE_NOT_FOUND" -> HttpStatusCode.NotFound
+        "INVALID_PLACE_ID",
+        "INVALID_PLACES_SESSION",
+        -> HttpStatusCode.BadRequest
         "INVALID_TRAVEL_CITY",
         "INVALID_TRAVEL_REGION",
         "INVALID_TRAVEL_COUNTRY",

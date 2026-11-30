@@ -108,6 +108,11 @@
         window.__PYNAPLI_APPLE_SERVICES_ID__ = null;
         window.__PYNAPLI_APPLE_REDIRECT_URI__ = null;
 
+        // Destination map (G3-F): the Protomaps basemap archive, fully specified, e.g.
+        //   window.__PYNAPLI_MAP_TILES_URL__ = 'pmtiles://https://tiles.pynapli.com/basemap.pmtiles';
+        // null keeps the destination picker search-only. Its host must be in the CSP connect-src.
+        window.__PYNAPLI_MAP_TILES_URL__ = null;
+
         // Captured pre-wasm so the app can offer its own restrained install
         // affordance later (WEB_PWA_GAMEPLAN.md W1.4).
         window.__pynapliInstallPrompt = null;

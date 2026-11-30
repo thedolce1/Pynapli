@@ -69,8 +69,11 @@ class TravelTripService(
                 connection
                     .prepareStatement(
                         """
-                        INSERT INTO travel_trips (id, user_id, city, region, country, latitude, longitude, starts_on, ends_on, timezone, announce_to_locals)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO travel_trips (
+                            id, user_id, city, region, country, latitude, longitude, starts_on, ends_on, timezone,
+                            announce_to_locals, own_latitude, own_longitude
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, id)
@@ -78,12 +81,16 @@ class TravelTripService(
                         statement.setString(3, place.city)
                         statement.setString(4, place.region)
                         statement.setString(5, place.country)
-                        statement.setDouble(6, place.latitude)
-                        statement.setDouble(7, place.longitude)
+                        // latitude/longitude: the point locals see for Visiting soon (V133: the city,
+                        // never the hotel's cell); own_*: the planner's pin, used when the trip starts.
+                        statement.setDouble(6, place.publicLatitude)
+                        statement.setDouble(7, place.publicLongitude)
                         statement.setDate(8, Date.valueOf(startsOn))
                         statement.setDate(9, Date.valueOf(endsOn))
                         statement.setString(10, zone.id)
                         statement.setBoolean(11, request.announce)
+                        statement.setDouble(12, place.latitude)
+                        statement.setDouble(13, place.longitude)
                         statement.executeUpdate()
                     }
             }
@@ -128,7 +135,13 @@ class TravelTripService(
                     val record =
                         travel.activateForTrip(
                             trip.userId,
-                            SetTravelLocationRequestDto(trip.latitude, trip.longitude, trip.city, trip.region, trip.country),
+                            SetTravelLocationRequestDto(
+                                trip.ownLatitude ?: trip.latitude,
+                                trip.ownLongitude ?: trip.longitude,
+                                trip.city,
+                                trip.region,
+                                trip.country,
+                            ),
                         )
                     if (record == null) {
                         setStatus(trip.id, "cancelled", from = "planned")
@@ -206,6 +219,8 @@ class TravelTripService(
         val status: String,
         val travelLocationId: UUID?,
         val announce: Boolean,
+        val ownLatitude: Double?,
+        val ownLongitude: Double?,
     ) {
         fun toDto() = TravelTripDto(id.toString(), city, region, country, startsOn.toString(), endsOn.toString(), status, announce)
     }
@@ -225,6 +240,8 @@ class TravelTripService(
             status = getString("status"),
             travelLocationId = getObject("travel_location_id", UUID::class.java),
             announce = getBoolean("announce_to_locals"),
+            ownLatitude = getDouble("own_latitude").takeUnless { wasNull() },
+            ownLongitude = getDouble("own_longitude").takeUnless { wasNull() },
         )
 
     companion object {

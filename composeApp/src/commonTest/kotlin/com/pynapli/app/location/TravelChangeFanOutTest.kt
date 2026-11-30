@@ -42,10 +42,13 @@ class TravelChangeFanOutTest {
         val swipe = SwipeStateHolder(EmptySwipeRepository())
         val grid = GridStateHolder(EmptyGridRepository())
         val travel =
-            TravelLocationStateHolder(travelRepository) {
-                swipe.markStale()
-                grid.invalidate()
-            }
+            TravelLocationStateHolder(
+                travelRepository,
+                onTravelChanged = {
+                    swipe.markStale()
+                    grid.invalidate()
+                },
+            )
         return Triple(travel, swipe, grid)
     }
 

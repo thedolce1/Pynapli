@@ -39,6 +39,13 @@ message is a candidate follow-up if analytics show it matters.
       loads nearby profiles; Deny shows the denied-location message (not a spinner).
 - [ ] Conversation photo button: file picker opens; a picked JPEG sends through the
       consent-tap flow. Profile → Manage photos: picked photo reaches the crop step.
+- [ ] Destination map (G3-F; needs `window.__PYNAPLI_MAP_TILES_URL__` and the tile host in the
+      CSP): Grid header → Explore → type "Etobicoke" → pick it: the map draws inside the sheet
+      with labels and the OSM/Protomaps credit; drag and click move the pin, which settles on its
+      cell with the circle; the map follows the sheet when it scrolls or resizes; Plan dates hides
+      it while the date picker is open; closing the sheet removes it (no stray element over the
+      app); no CSP violations in the console; Browse shows that place's Grid. With the URL unset
+      the sheet is search-only.
 
 ## Per-browser smoke (each of Firefox / Safari / Edge, ~5 minutes each)
 

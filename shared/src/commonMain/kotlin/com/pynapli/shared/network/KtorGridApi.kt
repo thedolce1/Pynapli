@@ -7,12 +7,14 @@ import com.pynapli.shared.network.dto.FavoriteStatusDto
 import com.pynapli.shared.network.dto.GridCountResponseDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.GridQueryResponseDto
+import com.pynapli.shared.network.dto.PlaceSuggestionsDto
 import com.pynapli.shared.network.dto.SavedGridFilterDto
 import com.pynapli.shared.network.dto.SavedGridFiltersListDto
 import com.pynapli.shared.network.dto.SavedSwipeFilterDto
 import com.pynapli.shared.network.dto.SavedSwipeFiltersListDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import com.pynapli.shared.network.dto.TravelLocationDto
+import com.pynapli.shared.network.dto.TravelPlaceDto
 import com.pynapli.shared.network.dto.TravelPlaceSearchResponseDto
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -121,4 +123,27 @@ internal class KtorGridApi(
         support.authGet("/v1/location/travel/search") {
             url.parameters.append("q", query)
         }
+
+    override suspend fun searchMapPlaces(
+        query: String,
+        sessionToken: String,
+    ): AppResult<PlaceSuggestionsDto> =
+        // POST with a JSON body: typed venue names must never appear in request URLs (and so in logs).
+        support.authSend(
+            HttpMethod.Post,
+            "/v1/places/search",
+            com.pynapli.shared.network.dto
+                .PlaceSearchRequestDto(query = query, sessionToken = sessionToken),
+        )
+
+    override suspend fun resolveMapPlace(
+        placeId: String,
+        sessionToken: String,
+    ): AppResult<TravelPlaceDto> =
+        support.authSend(
+            HttpMethod.Post,
+            "/v1/places/resolve",
+            com.pynapli.shared.network.dto
+                .PlaceResolveRequestDto(placeId = placeId, sessionToken = sessionToken),
+        )
 }

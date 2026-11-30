@@ -25,6 +25,13 @@ fun interface TravelRegionPolicy {
      * the policy is consulted on every travel-mode set call.
      */
     fun requirementFor(destination: TravelRegionRef): TravelRegionRequirement
+
+    /**
+     * True when the policy restricts any destination. G3-F lets a pin go anywhere, so a point whose
+     * country the server can't resolve (open water, outside the directory) is refused while any rule
+     * is configured: an unknown place could be a restricted one.
+     */
+    val restrictsAnyRegion: Boolean get() = false
 }
 
 /**
@@ -73,12 +80,15 @@ object EmptyTravelRegionPolicy : TravelRegionPolicy {
  * Ops-configured policy, keyed on the destination's country code. Set with
  * `PYNAPLI_TRAVEL_REGION_POLICY`, a comma-separated list of `CC=requirement` where requirement is
  * `blocked` or `age_verified`, e.g. `AE=blocked,QA=age_verified`. Countries not listed need nothing
- * extra. A destination whose country can't be resolved needs nothing extra either.
+ * extra. A destination whose country the server can't resolve is refused while any rule is set
+ * ([restrictsAnyRegion], applied by [TravelLocationService.validatedPlace]).
  */
 class ConfiguredTravelRegionPolicy(
     private val rules: Map<String, TravelRegionRequirement>,
 ) : TravelRegionPolicy {
     override fun requirementFor(destination: TravelRegionRef): TravelRegionRequirement = destination.countryCode?.uppercase()?.let { rules[it] } ?: TravelRegionRequirement.None
+
+    override val restrictsAnyRegion: Boolean get() = rules.isNotEmpty()
 
     companion object {
         /**

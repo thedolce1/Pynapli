@@ -122,7 +122,7 @@ class JdbcTonightFeedRepository(
             WITH viewer_location AS (
                 -- Passport/travel mode: an active travel_locations row overrides the
                 -- viewer's real GPS for discovery, snapped to the viewer's cell (as the Grid).
-                SELECT pynapli_location_cell(COALESCE(tl.geom, ul.own_geom)) AS geom
+                SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
                 FROM user_locations ul
                 LEFT JOIN travel_locations tl
                   ON tl.user_id = ul.user_id

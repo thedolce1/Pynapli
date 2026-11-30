@@ -292,15 +292,48 @@ Behavior:
 Anyone (Free, Social, Select) can browse a destination's Grid and Swipe deck. What stays Select is
 being there: appearing to people at the destination, and reaching them.
 
-- **Browsing is viewer-only.** `POST /v1/location/browse` (same body as Travel mode: a place from the
-  travel search) runs the Travel switch checks (risk restriction, name lengths, coordinate range,
-  region policy on the real coordinates, age gate), pins the point to the nearest known place in the
-  travel directory (within about 5 km, else `INVALID_TRAVEL_COORDINATES`), runs the region policy and
-  age gate again on that place with the directory's own labels (the client's coordinates and names
-  never decide anything), snaps it to its 0.01-degree cell, and returns a sealed `browseToken` (AES-GCM, bound to the viewer, 12 h) with the place labels.
-  It writes nothing: no `travel_locations` row, no change to the viewer's location, presence or
-  visibility. Every plan may start 12 a day (`TRAVEL_BROWSE`, `TRAVEL_BROWSE_LIMITED`); known places
-  only plus the cap keep the centre from being walked to triangulate anyone.
+- **Browsing is viewer-only.** `POST /v1/location/browse` (same body as Travel mode: any point,
+  usually a place from the search and then nudged on the map) runs the Travel switch checks
+  (`TravelLocationService.validatedPlace`: risk restriction, name lengths, coordinate range), snaps the
+  point to its 0.01-degree cell, labels it from the travel directory (nearest place within ~5 km, else
+  "Near <place>" within ~50 km, else the client's own label), runs the region policy and age gate on
+  the cell's real country (failing closed while any region rule is set and the country is unknown),
+  and returns a sealed `browseToken` (AES-GCM, bound to the viewer, 12 h) with those labels. The
+  client's coordinates and names never decide anything. It writes nothing: no `travel_locations` row,
+  no change to the viewer's location, presence or visibility. Every plan may start 12 a day
+  (`TRAVEL_BROWSE`, `TRAVEL_BROWSE_LIMITED`).
+- **G3-F: a pin may go anywhere** (founder decision 2026-11-29). Until G3-F a browse centre had to be a
+  directory place; now any point is accepted. What this does and doesn't protect (privacy review
+  2026-11-29): the ~1 km cell is the floor of what browsing can reveal, not a guarantee against locating anyone: a browse centre is never finer than the cell every location is already read at, so browsing can't place anyone more precisely than their own cell, and the 12-a-day cap only limits how many centres one account samples. Several accounts, or patience, can still sample more cells; no answer is ever finer than cell to cell. The exact pin is never stored or echoed. Travel mode and planned trips
+  keep two points (V133): others are matched and measured against the labelled city's point (or a
+  coarse 0.05-degree cell), so a trip pin on a hotel is never the hotel's cell for locals, while the
+  traveller's own centre is the pin's cell (GRID "Location privacy"). Labels come from the directory,
+  so a venue the member searched for never becomes the label locals see ("Let people there see I'm
+  coming").
+- **G3-F picker flow (Grindr Explore parity).** Search (`POST /v1/places/search`, debounced) → results
+  → the live map centred on the pick → drag the map or tap a spot (the pin stays in the middle and
+  settles on its ~1 km cell, with a soft circle and "People see you within about a kilometre") →
+  **Browse** (primary, any plan) / **Go now** (outlined) / **Plan dates** (Select; other plans get the
+  existing paywall from the server's `ENTITLEMENT_REQUIRED`) / Back. The founder scenario: in Sudbury,
+  in five days at a hotel beside a club in Etobicoke: type "Xclub Etobicoke" (the search skips the
+  venue word and finds Etobicoke), nudge the pin onto the hotel, Plan dates, "Let people there see
+  I'm coming". Without a map (no tile URL configured, an old browser, a screen reader) picking a
+  result places the pin there and the same three choices work; the map is never required.
+- **Place search is provider-neutral** (`PlaceSearchProvider`). The default
+  (`DirectoryPlaceSearchProvider`) searches the GeoNames travel directory: postal codes as before;
+  otherwise city-name prefixes, longest first, with leftover words matching the region or country
+  ("london on"), leading non-place words skipped ("Xclub Etobicoke"), and one typo forgiven
+  ("sudbry"); largest first. Suggestions carry their snapped point; an id-only provider (a future
+  Photon or geocoder) is resolved with `POST /v1/places/resolve`. Only the typed text and a random
+  per-search UUID session token may leave the server; the text is never logged. Blocked countries are
+  left out. Limits: `PLACES_SEARCH` 600/h, `PLACES_SEARCH_DAILY` 2000/day, `PLACES_RESOLVE` 120/day.
+  Clients fall back to `/v1/location/travel/search` if the endpoint fails.
+- **The map** is MapLibre (Native on Android and iOS, GL JS on the web) over a Protomaps basemap
+  archive on our own tile host (`PYNAPLI_MAP_TILES_URL`, `pmtiles://https://.../basemap.pmtiles`,
+  label fonts in `fonts/` beside it), styled by `composeApp/.../files/map/pynapli-dark-style.json`
+  (PynapliColors values). No API key and no third-party map service; the map never shows or requests
+  the device's location. "© OpenStreetMap contributors · Protomaps" stays visible under it (ODbL).
+  Shells provide it through `ProvideDestinationMapAccess`; unset URL = search-only.
 - **Grid and Swipe take `browseToken`.** The viewer's centre (and only the viewer's) becomes the
   destination cell, ahead of a Travel point, in every viewer-centre CTE (`viewerCenterGeomSql`: Grid
   rank, cache key, Visiting soon, the deck rank, its cache key, linked candidates and the swipe action
@@ -355,8 +388,15 @@ being there: appearing to people at the destination, and reaching them.
   `DestinationReachIntegrationTest` (incl. an incognito target answering the same at 50 and 500 km, the
   refusal cap answering the same near and far, an actor without a location, a traveller's home never
   changing the answer), `DestinationBrowseServiceTest`
-  (the route, pinning to a known place, the region policy on the pinned place, the 12-a-day cap, a
-  risk-restricted account); client `BrowseCityStateHolderTest`, `SwipeBrowseCityTest`.
+  (the route, a dropped pin browsed at its own cell, "Near <place>", no directory place, failing
+  closed under a region rule, the region policy on the labelled place, the 12-a-day cap, a
+  risk-restricted account), `DestinationPlaceSearchServiceTest` (venue words, region words, typos,
+  session tokens, blocked countries, id-only providers, limits, routes), `TravelLocationServiceTest`
+  (stored at the cell centre); client `BrowseCityStateHolderTest`, `SwipeBrowseCityTest`,
+  `DestinationMapPickerStateTest`.
+- G3-F unverified (no build or device run in the slice): the Android MapView inside the sheet's
+  scroll, the web DOM map tracking the sheet, and the iOS Swift side (iosApp/README.md "Destination
+  map", needs a Mac).
 - Known gaps: rewinding a pass made on a destination card re-deals it only if it is still in reach of
   the viewer's real centre; opening Message on a destination profile lands in the conversation screen
   with the server's Select message (the profile's Spark, album request and first-message composer

@@ -32,11 +32,12 @@ class JdbcTravelLocationRepository(
                     .prepareStatement(
                         """
                         INSERT INTO travel_locations (
-                            id, user_id, city, region, country, geom,
+                            id, user_id, city, region, country, geom, own_geom,
                             active_from, status
                         )
                         VALUES (
                             ?, ?, ?, ?, ?,
+                            ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
                             ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
                             ?, ?
                         )
@@ -47,10 +48,13 @@ class JdbcTravelLocationRepository(
                         statement.setString(3, request.city)
                         statement.setString(4, request.region)
                         statement.setString(5, request.country)
-                        statement.setDouble(6, request.longitude)
-                        statement.setDouble(7, request.latitude)
-                        statement.setTimestamp(8, Timestamp.from(now))
-                        statement.setString(9, TravelLocationStatus.ACTIVE)
+                        // geom: the point others see (V133); own_geom: the traveller's own pin.
+                        statement.setDouble(6, request.publicLongitude)
+                        statement.setDouble(7, request.publicLatitude)
+                        statement.setDouble(8, request.longitude)
+                        statement.setDouble(9, request.latitude)
+                        statement.setTimestamp(10, Timestamp.from(now))
+                        statement.setString(11, TravelLocationStatus.ACTIVE)
                         statement.executeUpdate()
                     }
 
@@ -118,8 +122,9 @@ class JdbcTravelLocationRepository(
         prepareStatement(
             """
             SELECT id, user_id, city, region, country,
-                   ST_Y(geom::geometry) AS latitude,
-                   ST_X(geom::geometry) AS longitude,
+                   -- The owner's own pin (V133), else the shared point for older rows.
+                   ST_Y(COALESCE(own_geom, geom)::geometry) AS latitude,
+                   ST_X(COALESCE(own_geom, geom)::geometry) AS longitude,
                    active_from, active_until, status
             FROM travel_locations
             WHERE user_id = ?
