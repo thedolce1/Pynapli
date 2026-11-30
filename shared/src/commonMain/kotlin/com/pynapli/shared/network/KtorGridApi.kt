@@ -128,17 +128,22 @@ internal class KtorGridApi(
         query: String,
         sessionToken: String,
     ): AppResult<PlaceSuggestionsDto> =
-        support.authGet("/v1/places/search") {
-            parameter("q", query)
-            parameter("session", sessionToken)
-        }
+        // POST with a JSON body: typed venue names must never appear in request URLs (and so in logs).
+        support.authSend(
+            HttpMethod.Post,
+            "/v1/places/search",
+            com.pynapli.shared.network.dto
+                .PlaceSearchRequestDto(query = query, sessionToken = sessionToken),
+        )
 
     override suspend fun resolveMapPlace(
         placeId: String,
         sessionToken: String,
     ): AppResult<TravelPlaceDto> =
-        support.authGet("/v1/places/resolve") {
-            parameter("placeId", placeId)
-            parameter("session", sessionToken)
-        }
+        support.authSend(
+            HttpMethod.Post,
+            "/v1/places/resolve",
+            com.pynapli.shared.network.dto
+                .PlaceResolveRequestDto(placeId = placeId, sessionToken = sessionToken),
+        )
 }

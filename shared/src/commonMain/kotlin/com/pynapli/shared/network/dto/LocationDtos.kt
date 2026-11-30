@@ -128,11 +128,11 @@ data class TravelPlaceSearchResponseDto(
 )
 
 /**
- * G3-F "Pick a destination on a live map": one suggestion from GET /v1/places/search (the server's
+ * G3-F "Pick a destination on a live map": one suggestion from POST /v1/places/search (the server's
  * place search, whatever provider backs it; today the GeoNames travel directory). [primaryText] is
  * what to list first (a city, or a postal code); [secondaryText] the region and country. When the
  * server already knows the point, [place] carries it, snapped to its ~1 km cell; otherwise resolve
- * [placeId] with GET /v1/places/resolve. Shown to this viewer only, never stored.
+ * [placeId] with POST /v1/places/resolve. Shown to this viewer only, never stored.
  */
 @Serializable
 data class PlaceSuggestionDto(
@@ -140,6 +140,23 @@ data class PlaceSuggestionDto(
     val primaryText: String,
     val secondaryText: String? = null,
     val place: TravelPlaceDto? = null,
+)
+
+/**
+ * Body of POST /v1/places/search. In the body, not the URL, so a typed venue or address never lands
+ * in proxy, load-balancer or CDN request logs. [sessionToken]: a fresh random UUID per search, or null.
+ */
+@Serializable
+data class PlaceSearchRequestDto(
+    val query: String,
+    val sessionToken: String? = null,
+)
+
+/** Body of POST /v1/places/resolve (a directory id carries coordinates, so it stays out of URLs too). */
+@Serializable
+data class PlaceResolveRequestDto(
+    val placeId: String,
+    val sessionToken: String? = null,
 )
 
 /** Suggestions for one query; [attribution] is the data licence text the client must show with them. */

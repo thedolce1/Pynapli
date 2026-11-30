@@ -309,7 +309,7 @@ being there: appearing to people at the destination, and reaching them.
   Travel mode and planned trips store the same cell centre (`travel_locations`, `travel_trips`), and
   their labels come from the directory, so a venue the member searched for never becomes the label
   locals see ("Let people there see I'm coming").
-- **G3-F picker flow (Grindr Explore parity).** Search (`GET /v1/places/search`, debounced) → results
+- **G3-F picker flow (Grindr Explore parity).** Search (`POST /v1/places/search`, debounced) → results
   → the live map centred on the pick → drag the map or tap a spot (the pin stays in the middle and
   settles on its ~1 km cell, with a soft circle and "People see you within about a kilometre") →
   **Browse** (primary, any plan) / **Go now** (outlined) / **Plan dates** (Select; other plans get the
@@ -323,7 +323,7 @@ being there: appearing to people at the destination, and reaching them.
   otherwise city-name prefixes, longest first, with leftover words matching the region or country
   ("london on"), leading non-place words skipped ("Xclub Etobicoke"), and one typo forgiven
   ("sudbry"); largest first. Suggestions carry their snapped point; an id-only provider (a future
-  Photon or geocoder) is resolved with `GET /v1/places/resolve`. Only the typed text and a random
+  Photon or geocoder) is resolved with `POST /v1/places/resolve`. Only the typed text and a random
   per-search UUID session token may leave the server; the text is never logged. Blocked countries are
   left out. Limits: `PLACES_SEARCH` 600/h, `PLACES_SEARCH_DAILY` 2000/day, `PLACES_RESOLVE` 120/day.
   Clients fall back to `/v1/location/travel/search` if the endpoint fails.

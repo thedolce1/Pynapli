@@ -10,13 +10,19 @@ import com.pynapli.server.safety.RateLimitRepository
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.testsupport.SingleSessionAuthRepository
 import com.pynapli.shared.core.config.LegalLinks
+import com.pynapli.shared.network.dto.PlaceResolveRequestDto
+import com.pynapli.shared.network.dto.PlaceSearchRequestDto
 import com.pynapli.shared.network.dto.PlaceSuggestionsDto
 import com.pynapli.shared.network.dto.TravelPlaceDto
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
@@ -220,22 +226,36 @@ class DestinationPlaceSearchServiceTest {
             val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
             val search =
-                client.get("/v1/places/search?q=Etobicoke&session=$session") {
+                client.post("/v1/places/search") {
                     header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(json.encodeToString(PlaceSearchRequestDto.serializer(), PlaceSearchRequestDto("Etobicoke", session)))
                 }
             assertEquals(HttpStatusCode.OK, search.status)
             val suggestion = json.decodeFromString(PlaceSuggestionsDto.serializer(), search.bodyAsText()).items.single()
             assertEquals("Etobicoke", suggestion.primaryText)
 
             val resolve =
-                client.get("/v1/places/resolve?placeId=${suggestion.placeId}&session=$session") {
+                client.post("/v1/places/resolve") {
                     header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(json.encodeToString(PlaceResolveRequestDto.serializer(), PlaceResolveRequestDto(suggestion.placeId, session)))
                 }
             assertEquals(HttpStatusCode.OK, resolve.status)
             assertEquals("Etobicoke", json.decodeFromString(TravelPlaceDto.serializer(), resolve.bodyAsText()).city)
 
-            val anonymous = client.get("/v1/places/search?q=Etobicoke")
+            val anonymous =
+                client.post("/v1/places/search") {
+                    contentType(ContentType.Application.Json)
+                    setBody(json.encodeToString(PlaceSearchRequestDto.serializer(), PlaceSearchRequestDto("Etobicoke")))
+                }
             assertEquals(HttpStatusCode.Unauthorized, anonymous.status)
+            // The query is never read from the URL: the GET form is gone.
+            val asUrl =
+                client.get("/v1/places/search?q=Etobicoke") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
+            assertTrue(asUrl.status != HttpStatusCode.OK, "GET with the query in the URL must not answer")
         }
 }
 
