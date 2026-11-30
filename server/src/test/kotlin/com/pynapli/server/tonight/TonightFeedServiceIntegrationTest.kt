@@ -692,7 +692,12 @@ class TonightFeedServiceIntegrationTest :
                 val bubble = byOrientation.bubbles.single()
                 assertEquals(1, bubble.count)
                 assertEquals(byOrientation.items.map { it.sessionId }, bubble.sessionIds)
-                assertEquals(social.toString(), byOrientation.items.single().person.userId)
+                assertEquals(
+                    social.toString(),
+                    byOrientation.items
+                        .single()
+                        .person.userId,
+                )
             }
         }
 

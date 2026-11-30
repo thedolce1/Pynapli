@@ -83,7 +83,11 @@ class TonightMapModelTest {
 
             holder.selectBubbles(setOf("z:1_1", "z:unknown"))
             assertEquals(setOf("z:1_1"), holder.state.value.selectedBubbleKeys)
-            assertEquals(listOf("a"), holder.state.value.listedItems.map { it.sessionId })
+            assertEquals(
+                listOf("a"),
+                holder.state.value.listedItems
+                    .map { it.sessionId },
+            )
 
             // The session in that bubble ended: the refetch drops the bubble, and the list is whole again.
             repository.page =
@@ -92,8 +96,15 @@ class TonightMapModelTest {
                     bubbles = listOf(mapModelBubble("z:1_2", 0.045, 0.025, 1)),
                 )
             holder.refreshSilently()
-            assertTrue(holder.state.value.selectedBubbleKeys.isEmpty())
-            assertEquals(listOf("b"), holder.state.value.listedItems.map { it.sessionId })
+            assertTrue(
+                holder.state.value.selectedBubbleKeys
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("b"),
+                holder.state.value.listedItems
+                    .map { it.sessionId },
+            )
 
             holder.setViewMode(TonightViewMode.List)
             assertEquals(TonightViewMode.List, holder.state.value.viewMode)

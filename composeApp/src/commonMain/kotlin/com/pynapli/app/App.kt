@@ -486,8 +486,14 @@ fun PynapliApp(
                     ?.collectAsState()
                     ?.value
                     ?.current
-                    ?.let { com.pynapli.app.location.MapPoint(it.latitude, it.longitude) }
-                    ?: graph.locationStateHolder.lastSentCell?.let { com.pynapli.app.location.MapPoint(it.latitude, it.longitude) },
+                    ?.let {
+                        com.pynapli.app.location
+                            .MapPoint(it.latitude, it.longitude)
+                    }
+                    ?: graph.locationStateHolder.lastSentCell?.let {
+                        com.pynapli.app.location
+                            .MapPoint(it.latitude, it.longitude)
+                    },
             psyncVisible = psyncVisible,
             onPsyncDismiss = { psyncVisible = false },
             // Psync tier limits: the sheet opens over the session, which stays where it was.
