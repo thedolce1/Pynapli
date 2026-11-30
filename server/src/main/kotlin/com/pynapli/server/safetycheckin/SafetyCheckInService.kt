@@ -119,7 +119,7 @@ class SafetyCheckInService internal constructor(
                 shareArea = request.shareArea,
                 timeZone = SafetyCheckInRules.zoneOrUtc(request.timeZone).id,
                 now = now,
-                checkInDueAt = minOf(now.plus(Duration.ofMinutes(minutes.toLong())), endsAt),
+                checkInDueAt = SafetyCheckInRules.nextDue(now, minutes, endsAt),
                 endsAt = endsAt,
                 contacts = contacts,
             )
@@ -146,7 +146,7 @@ class SafetyCheckInService internal constructor(
                     SafetyCheckInRules.MIN_CHECK_IN_MINUTES,
                     SafetyCheckInRules.MAX_CHECK_IN_MINUTES,
                 )
-        val nextDue = minOf(now.plus(Duration.ofMinutes(minutes.toLong())), current.endsAt)
+        val nextDue = SafetyCheckInRules.nextDue(now, minutes, current.endsAt)
         val outcome = repository.checkIn(userId, now, nextDue) ?: throw SafetyException("SAFETY_SHARE_NOT_FOUND")
         val partner = if (outcome.share.shareWithPartner) repository.findActivePartner(userId) else null
         if (outcome.wasOverdue && partner != null) {
@@ -269,6 +269,7 @@ internal fun SafetyShareRecord.toDto(
         lastCheckInAt = lastCheckInAt.toString(),
         checkInDueAt = checkInDueAt.toString(),
         alertAt = checkInDueAt.plus(SafetyCheckInRules.GRACE).toString(),
+        alertCovered = SafetyCheckInRules.alertCovered(checkInDueAt, endsAt),
         endsAt = endsAt.toString(),
         shareWithPartner = shareWithPartner,
         partnerIncluded = partnerIncluded,

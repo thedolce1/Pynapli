@@ -52,6 +52,9 @@ data class SafetyShareDto(
     val checkInDueAt: String,
     // When the alert goes out if they still haven't checked in (due + 10 minutes).
     val alertAt: String,
+    // False in the night's last minutes: a missed check-in would no longer raise an alert before the
+    // night ends (12 h cap). The app warns the member.
+    val alertCovered: Boolean = true,
     val endsAt: String,
     val shareWithPartner: Boolean,
     // False when sharing with a partner was asked for but there is no linked partner any more.

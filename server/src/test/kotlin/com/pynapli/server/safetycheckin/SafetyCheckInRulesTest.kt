@@ -65,6 +65,27 @@ class SafetyCheckInRulesTest {
     }
 
     @Test
+    fun aCheckInNearTheNightsEndIsPulledSoItsAlertStillFits() {
+        val start = Instant.parse("2026-11-30T20:00:00Z")
+        val endsAt = start.plusSeconds(12 * 3600)
+        // Plenty of night left: as asked.
+        assertEquals(start.plusSeconds(3600), SafetyCheckInRules.nextDue(start, 60, endsAt))
+        assertTrue(SafetyCheckInRules.alertCovered(start.plusSeconds(3600), endsAt))
+
+        // 11 h in, a 1 h check-in would be due at the hard end: pulled to end - grace - margin.
+        val late = start.plusSeconds(11 * 3600)
+        val pulled = SafetyCheckInRules.nextDue(late, 60, endsAt)
+        assertEquals(endsAt.minusSeconds(15 * 60), pulled)
+        assertTrue(SafetyCheckInRules.alertCovered(pulled, endsAt))
+
+        // Last few minutes: nothing can be covered; the due time stays and is reported uncovered.
+        val veryLate = endsAt.minusSeconds(20 * 60)
+        val due = SafetyCheckInRules.nextDue(veryLate, 30, endsAt)
+        assertEquals(endsAt, due)
+        assertFalse(SafetyCheckInRules.alertCovered(due, endsAt))
+    }
+
+    @Test
     fun statusIsComputedFromTheDueTimeAndGrace() {
         val due = Instant.parse("2026-11-30T22:00:00Z")
         assertEquals(SafetyStatus.Ok, SafetyStatus.of(due, due.minusSeconds(1)))

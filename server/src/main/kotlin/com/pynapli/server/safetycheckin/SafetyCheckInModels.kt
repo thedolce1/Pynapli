@@ -31,6 +31,39 @@ internal object SafetyCheckInRules {
     /** Missing the due time by this long flips the status to overdue and alerts the people they chose. */
     val GRACE: Duration = Duration.ofMinutes(10)
 
+    /** The worker's slack: an alert must be due at least this long before the night's hard end. */
+    val LAST_ALERT_MARGIN: Duration = Duration.ofMinutes(5)
+
+    /** Pulling a check-in earlier so its alert fits is worth it only if it is still this far away. */
+    val MIN_PULLED_CHECK_IN: Duration = Duration.ofMinutes(10)
+
+    /**
+     * The next due time for a check-in [minutes] from [now] on a night that ends hard at [endsAt]
+     * (12 h after the start, never extended). Its alert (due + grace) must fall inside the night with
+     * [LAST_ALERT_MARGIN] to spare, or it could never go out: such a check-in is pulled earlier to the
+     * last time whose alert still fits. Only when even that is too close (the last few minutes of the
+     * night) is the due time left uncovered, which [alertCovered] reports so the app can say so.
+     */
+    fun nextDue(
+        now: Instant,
+        minutes: Int,
+        endsAt: Instant,
+    ): Instant {
+        val wanted = now.plus(Duration.ofMinutes(minutes.toLong()))
+        val latestAlerted = endsAt.minus(GRACE).minus(LAST_ALERT_MARGIN)
+        return when {
+            !wanted.isAfter(latestAlerted) -> wanted
+            latestAlerted.isAfter(now.plus(MIN_PULLED_CHECK_IN)) -> latestAlerted
+            else -> minOf(wanted, endsAt)
+        }
+    }
+
+    /** Whether a missed check-in due at [dueAt] would still raise an alert before the night ends. */
+    fun alertCovered(
+        dueAt: Instant,
+        endsAt: Instant,
+    ): Boolean = !dueAt.plus(GRACE).plus(LAST_ALERT_MARGIN).isAfter(endsAt)
+
     /** Finished nights (and their sealed contact addresses) are deleted this long after they end. */
     val PURGE_AFTER: Duration = Duration.ofHours(24)
 

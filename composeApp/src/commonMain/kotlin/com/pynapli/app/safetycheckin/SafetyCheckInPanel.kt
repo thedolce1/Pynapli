@@ -345,7 +345,9 @@ private fun LiveNightCard(
         }
         share.alertAtMillis?.let { alertAt ->
             val line =
-                if (share.status == SafetyStatusUi.Overdue) {
+                if (!share.alertCovered) {
+                    "Your night ends soon, so this last check-in won't alert anyone if you miss it. End your night and start a new one if you need more time."
+                } else if (share.status == SafetyStatusUi.Overdue) {
                     "We've let $who know. Tap \"I'm OK\" and we'll tell them you're fine."
                 } else {
                     "If you haven't checked in by ${clockLabel(alertAt)}, we'll let $who know."
