@@ -168,8 +168,11 @@ id, key id and key are all set (deletion must be able to revoke).
 
 ### Browse a city (`POST /v1/location/browse`, G3-C)
 
-- Body `SetTravelLocationRequestDto` (a place from `/v1/location/travel/search`), any plan →
-  `BrowseLocationDto {browseToken, city, region?, country?, expiresAt}`. Errors: `RISK_RESTRICTED`,
+- Body `SetTravelLocationRequestDto` (any point; G3-F: typically a place search result nudged on the
+  map), any plan → `BrowseLocationDto {browseToken, city, region?, country?, expiresAt}`. The point is
+  snapped to its 0.01-degree cell and labelled from the directory ("Near <place>" when no place is
+  within ~5 km). The same snapping and labelling apply to `POST /v1/location/travel` and
+  `/v1/location/travel/trips`; `TravelLocationDto` echoes the cell centre. Errors: `RISK_RESTRICTED`,
   `AGE_VERIFICATION_REQUIRED`, `TRAVEL_REGION_UNAVAILABLE` (403), `INVALID_TRAVEL_*` (400),
   `TRAVEL_BROWSE_LIMITED` (429, 12 a day). Writes nothing.
 - `browseToken` (optional) on `GridQueryRequestDto` (query and count), `SwipeDeckRequestDto` and
@@ -177,6 +180,19 @@ id, key id and key are all set (deletion must be able to revoke).
 - `403 DESTINATION_SELECT_REQUIRED` from conversation create, Sparks, album requests and swipe likes
   on Free and Social when the target is beyond the actor's real reach (SWIPE_IMPLEMENTATION_SPEC
   "Browse a city").
+
+### Place search (`GET /v1/places/search`, `GET /v1/places/resolve`, G3-F)
+
+- Authenticated, any plan. `search?q=&session=` → `PlaceSuggestionsDto {items: [PlaceSuggestionDto
+  {placeId, primaryText, secondaryText?, place?: TravelPlaceDto}], attribution?}`. `q` under 2
+  characters answers an empty list without counting; over 80 is `400 INVALID_TRAVEL_SEARCH_QUERY`.
+  `session` is optional; when sent it must be a canonical UUID (`400 INVALID_PLACES_SESSION`); the
+  client sends a fresh random one per search and drops it after a pick. `place` (when present) is
+  already snapped to its cell; show `attribution` with the results.
+- `resolve?placeId=&session=` → `TravelPlaceDto` (snapped, city-level labels) for a suggestion that
+  came without `place`. `400 INVALID_PLACE_ID`, `404 PLACE_NOT_FOUND`, `403 TRAVEL_REGION_UNAVAILABLE`.
+- Both: `429 RATE_LIMITED` (`PLACES_SEARCH` 600/h and 2000/day; `PLACES_RESOLVE` 120/day). Backed by
+  `PlaceSearchProvider` (today the GeoNames directory); a different provider changes nothing here.
 
 ### Grid (`POST /v1/grid/query`)
 

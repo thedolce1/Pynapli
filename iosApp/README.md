@@ -36,7 +36,7 @@ Reference implementation (not compiled yet; there is no Xcode project in the rep
 
 ```swift
 import MapLibre
-import PynapliShared // the framework name produced by :composeApp
+import PynapliCompose // the framework :composeApp produces (baseName)
 
 final class PynapliDestinationMapFactory: NSObject, IosDestinationMapFactory {
     func create(styleJson: String, latitude: Double, longitude: Double,

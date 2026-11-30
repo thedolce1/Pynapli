@@ -25,7 +25,7 @@ This document is enforced by `RouteSecurityMatrixTest`: every `*Routes.kt` file 
 | `FavoriteRoutes.kt` | User-authenticated | Favorites are token-derived and private to the owner; add/remove are idempotent, rate-limited and capped; the list applies Grid visibility, block and hide rules on every read. |
 | `SavedGridFilterRoutes.kt` | User-authenticated | Saved filters are owner-scoped. |
 | `LocationRoutes.kt` | User-authenticated | Current location updates only affect the token-derived user. |
-| `TravelLocationRoutes.kt` | User-authenticated | Travel mode is token-derived and tier-gated. |
+| `TravelLocationRoutes.kt` | User-authenticated | Travel mode is token-derived and tier-gated. Browse (any plan) is rate-limited and writes nothing. G3-F `GET /v1/places/search` and `/v1/places/resolve`: any plan, rate-limited per account (`PLACES_SEARCH`, `PLACES_SEARCH_DAILY`, `PLACES_RESOLVE`); only the typed text and an optional random UUID session token reach the search provider, the text is never logged (CallLogging logs paths only). Every travel/browse/trip point is snapped to its cell server-side. |
 | `MediaRoutes.kt` | User-authenticated/local-dev mixed | Album and completion routes require bearer token. Local upload `GET/PUT /v1/media/uploads/local/{assetId}` is local/test storage only; production must use signed cloud storage. |
 | `MessageStreamRoutes.kt` | User-authenticated | SSE stream authenticates bearer token before subscription. |
 | `MessagingRoutes.kt` | User-authenticated | Thread membership, match/grid-origin rules, blocking, idempotency, and rate limits are service-owned. |

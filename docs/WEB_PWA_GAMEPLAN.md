@@ -122,7 +122,7 @@ Content-Security-Policy:
   style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style;
   frame-src https://accounts.google.com/gsi/ https://appleid.apple.com;
   connect-src 'self' https://api.pynapli.com wss://api.pynapli.com https://storage.googleapis.com
-              https://accounts.google.com/gsi/ https://appleid.apple.com;
+              https://accounts.google.com/gsi/ https://appleid.apple.com https://tiles.pynapli.com;
   img-src 'self' data: blob: https://storage.googleapis.com;
   font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 Cross-Origin-Opener-Policy: same-origin-allow-popups
@@ -135,6 +135,11 @@ Cross-Origin-Opener-Policy: same-origin-allow-popups
   JS): the script origin is the documented SDK URL, and `appleid.apple.com` is the authorization
   origin. Confirm both in the browser console (CSP violations are logged there) on the first live
   run, and add whatever the console reports.
+- `https://tiles.pynapli.com` is the destination map's tile host (G3-F: the Protomaps archive and its
+  `fonts/`, PATH_TO_TESTERS A11); use the host in `window.__PYNAPLI_MAP_TILES_URL__`. MapLibre GL JS
+  and pmtiles are vendored and same-origin (`/vendor/maplibre/`, the CSP build: no `'unsafe-eval'`
+  and no `blob:` workers), so `script-src` and `worker-src` need nothing new; the map element's inline
+  styles are covered by `style-src 'unsafe-inline'`.
 - The two `sha256-` values are the hashes of `index.html`'s inline scripts; regenerate them on every
   edit of those scripts (see `web/HOSTING.md`, "regenerating the script hashes"). The media origin
   is the signed-URL bucket host; adjust if it differs.
