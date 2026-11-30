@@ -22,7 +22,14 @@ import javax.sql.DataSource
  *   the Grid never reveals a traveller's home, and judging the home too would let anyone bisect it
  *   from these answers (re-review 2026-11-29). A local whose neighbour is away in Travel mode needs a
  *   tie to reach them. A Social member in their Travel preview reaches people where they travel.
- *   [REACH_METERS] is the largest Grid and Swipe radius step.
+ * - G3-G (rural and sparse areas): the threshold is max([REACH_METERS], the actor's HOME sparse
+ *   radius), where the home sparse radius ([HomeSparseRadius]) is the step the Grid's sparse ladder
+ *   reaches from the actor's effective cell: 100 km in a town or city, 250 or 500 km where fewer than
+ *   twelve people live within 100 or 250 km. So anyone a rural member's own widened Grid shows them,
+ *   they may contact; a city member's threshold stays 100 km. The sparse radius is a function of the
+ *   actor's cell alone (cached per cell, never of the target), always a radius step, and the target is
+ *   still judged only by the same cell-to-cell membership test at that step: the answer says no more
+ *   than the actor's own Grid at that step already shows. The "Visiting soon" trip tie stays 100 km.
  * - It never applies to an existing tie: a direct conversation between the two, a match, anything
  *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
  *   "Visiting soon" trip the target announced into the actor's area.
@@ -35,7 +42,7 @@ import javax.sql.DataSource
  *   checks first, and [decide] caps refusals per actor ([RateLimitedAction.DESTINATION_REFUSAL]), so
  *   moving one's own location to bisect someone's cell costs a refusal each step and stops at the cap.
  *   Hiding distance (show_distance = false) does not change it: such people are still in the Grid's
- *   radius membership, which is the same 100 km step.
+ *   radius membership, which is the same radius step.
  * - An actor with no location of their own is beyond reach of everyone who has one (they could
  *   otherwise clear their location and reach anyone), unless a tie exists. A target with no location
  *   stays reachable (nothing to judge).
@@ -47,6 +54,8 @@ class DestinationReachPolicy(
     private val repository: DestinationReachRepository,
     private val subscriptionService: SubscriptionService? = null,
     private val rateLimitService: RateLimitService? = null,
+    // G3-G: the actor's home sparse radius. Null keeps the flat 100 km threshold (tests, local wiring).
+    private val homeSparseRadius: HomeSparseRadius? = null,
 ) {
     /**
      * The decision for an outbound action. Call it after the action's own block, hide and rate checks.
@@ -88,7 +97,7 @@ class DestinationReachPolicy(
         targetUserId: UUID,
     ): Boolean =
         actorUserId != targetUserId &&
-            repository.reachOf(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = false) == DestinationReachAnswer.BEYOND
+            repository.reachOf(actorUserId, targetUserId, reachMetersFor(actorUserId), actorWithoutLocationIsBeyond = false) == DestinationReachAnswer.BEYOND
 
     /** The reach answer for a Free or Social actor; null when the rule does not apply (Select, self). */
     private suspend fun metered(
@@ -99,11 +108,20 @@ class DestinationReachPolicy(
         // Without a subscription service nothing is metered (tests, local wiring), as elsewhere.
         val policy = subscriptionService?.getPolicy(actorUserId) ?: return null
         if (policy.tier == SubscriptionTier.SELECT) return null
-        return repository.reachOf(actorUserId, targetUserId, REACH_METERS, actorWithoutLocationIsBeyond = true)
+        return repository.reachOf(actorUserId, targetUserId, reachMetersFor(actorUserId), actorWithoutLocationIsBeyond = true)
     }
 
+    /**
+     * G3-G: max(100 km, the actor's home sparse radius), always a radius step (100, 250 or 500 km). It
+     * depends only on the actor's own cell, never on the target.
+     */
+    private suspend fun reachMetersFor(actorUserId: UUID): Int = maxOf(REACH_METERS, homeSparseRadius?.reachMetersFor(actorUserId) ?: REACH_METERS)
+
     companion object {
-        /** The largest Grid / Swipe radius step (GridService and SWIPE_MAX_RADIUS_METERS). */
+        /**
+         * The reach everywhere that is not sparse, and the floor of every actor's threshold (G3-G: rural
+         * actors reach their home sparse radius, up to 500 km). Also the "Visiting soon" trip tie's area.
+         */
         const val REACH_METERS: Int = 100_000
 
         const val SELECT_REQUIRED_CODE: String = "DESTINATION_SELECT_REQUIRED"
@@ -270,9 +288,10 @@ class JdbcDestinationReachRepository(
                     statement.setObject(index++, targetUserId)
                     statement.setObject(index++, targetUserId)
                     statement.setObject(index++, actorUserId)
-                    // The target's announced trip into the actor's area.
+                    // The target's announced trip into the actor's area: always 100 km (G3-G widens only
+                    // the distance test below, never what counts as a trip into the actor's area).
                     statement.setObject(index++, targetUserId)
-                    statement.setDouble(index++, reachMeters.toDouble())
+                    statement.setDouble(index++, DestinationReachPolicy.REACH_METERS.toDouble())
                     // Actor without a location.
                     statement.setBoolean(index++, actorWithoutLocationIsBeyond)
                     // The effective-location distance.

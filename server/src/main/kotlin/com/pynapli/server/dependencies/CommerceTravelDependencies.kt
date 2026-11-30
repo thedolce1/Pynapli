@@ -114,6 +114,10 @@ internal fun buildCommerceTravelDependencies(
                         .JdbcDestinationReachRepository(dataSource),
                 subscriptionService = subscriptionService,
                 rateLimitService = rateLimitService,
+                // G3-G: a rural member reaches whoever their own widened home Grid shows them.
+                homeSparseRadius =
+                    com.pynapli.server.location
+                        .JdbcHomeSparseRadius(dataSource),
             ),
         travelLocationService = travelLocationService,
         travelPlaceSearchService = travelPlaceSearchService,
