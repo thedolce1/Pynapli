@@ -1,6 +1,7 @@
 package com.pynapli.server.tonight
 
 import com.pynapli.server.grid.insertActiveTravelLocation
+import com.pynapli.server.grid.insertApprovedProfilePhoto
 import com.pynapli.server.grid.moveUser
 import com.pynapli.server.grid.setProfileBoundaries
 import com.pynapli.server.grid.setProfileExperienceLevel
@@ -509,6 +510,221 @@ class TonightFeedServiceIntegrationTest :
             }
         }
 
+        // Tonight T1: map bubbles
+
+        "map bubbles sit at zone centres, group the zone's sessions, and show a count even at 1" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                // Three owners in zone 117_2442 (raw points ~2.5 km apart) and one alone in 118_2442.
+                val zoneOwners =
+                    listOf(2.3355 to 48.8355, 2.3545 to 48.8545, 2.3500 to 48.8500).map { (lon, lat) ->
+                        UUID.randomUUID().also { owner ->
+                            dataSource.seedDiscoverableUser(owner, "Zoned", lon, lat)
+                            dataSource.insertActiveSoloSession(owner, intent = "solo")
+                        }
+                    }
+                val loner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(loner, "Loner", 2.3700, 48.8500)
+                val lonerSession = dataSource.insertActiveSoloSession(loner, intent = "solo")
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                val byKey = response.bubbles.associateBy { it.bubbleKey }
+                assertEquals(setOf("z:117_2442", "z:118_2442"), byKey.keys)
+                val shared = byKey.getValue("z:117_2442")
+                assertEquals(zoneOwners.size, shared.count)
+                // The zone CENTRE: zone n spans cells 2n and 2n+1, so its centre is (2n + 0.5) hundredths.
+                assertEquals(48.845, shared.latitude, 1e-9)
+                assertEquals(2.345, shared.longitude, 1e-9)
+                val single = byKey.getValue("z:118_2442")
+                assertEquals(1, single.count)
+                assertEquals(listOf(lonerSession.toString()), single.sessionIds)
+                assertEquals(48.845, single.latitude, 1e-9)
+                assertEquals(2.365, single.longitude, 1e-9)
+                // Never finer than a zone centre: every bubble point is an odd multiple of 0.005 degree.
+                response.bubbles.forEach { bubble ->
+                    listOf(bubble.latitude, bubble.longitude).forEach { degrees ->
+                        val halfHundredths = degrees * 200
+                        assertEquals(kotlin.math.round(halfHundredths), halfHundredths, 1e-6)
+                        assertEquals(1L, kotlin.math.abs(kotlin.math.round(halfHundredths).toLong()) % 2)
+                    }
+                }
+                // Each row names the bubble that lists it, and the bubbles hold exactly the rows.
+                response.items.forEach { item -> assertTrue(item.sessionId in byKey.getValue(assertNotNull(item.bubbleKey)).sessionIds) }
+                assertEquals(response.items.size, response.bubbles.sumOf { it.count })
+            }
+        }
+
+        "an owner who hides distance is list-only: in no bubble and no count" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val hidden = UUID.randomUUID()
+                val shown = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(hidden, "Hidden", viewerLon + 0.001, viewerLat, showDistance = false)
+                dataSource.seedDiscoverableUser(shown, "Shown", viewerLon + 0.001, viewerLat)
+                dataSource.insertActiveSoloSession(hidden, intent = "solo")
+                dataSource.insertActiveSoloSession(shown, intent = "solo")
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                assertEquals(2, response.items.size)
+                val hiddenItem = response.items.single { it.person.userId == hidden.toString() }
+                assertNull(hiddenItem.bubbleKey)
+                assertNull(hiddenItem.person.zoneKey)
+                assertEquals(1, response.bubbles.sumOf { it.count })
+                assertTrue(response.bubbles.none { bubble -> hiddenItem.sessionId in bubble.sessionIds })
+            }
+        }
+
+        "Just my city moves a session to the directory city's point and into that city's bubble" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.insertTonightDirectoryCity("Paris", latitude = 48.8566, longitude = 2.3522)
+                dataSource.insertTonightDirectoryCity("Versailles", latitude = 48.8049, longitude = 2.1204)
+                // Two owners in different zones (117_2442 and 120_2444), both nearest Paris.
+                val southWest = UUID.randomUUID()
+                val northEast = UUID.randomUUID()
+                val zoned = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(southWest, "SouthWest", 2.3355, 48.8355)
+                dataSource.seedDiscoverableUser(northEast, "NorthEast", 2.4000, 48.8800)
+                dataSource.seedDiscoverableUser(zoned, "Zoned", 2.3355, 48.8355)
+                dataSource.insertActiveSoloSession(southWest, intent = "solo", locationPrecision = "city")
+                dataSource.insertActiveSoloSession(northEast, intent = "solo", locationPrecision = "city")
+                dataSource.insertActiveSoloSession(zoned, intent = "solo")
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                val city = response.bubbles.single { it.bubbleKey.startsWith("c:") }
+                assertEquals("c:4886_235", city.bubbleKey)
+                assertEquals(2, city.count)
+                assertEquals(48.86, city.latitude, 1e-9)
+                assertEquals(2.35, city.longitude, 1e-9)
+                assertEquals("Paris", city.placeLabel)
+                val people = response.items.associateBy { it.person.userId }
+                listOf(southWest, northEast).forEach { owner ->
+                    val item = people.getValue(owner.toString())
+                    assertEquals("c:4886_235", item.bubbleKey)
+                    // The row's zone is the CITY point's zone, never the owner's own.
+                    assertEquals("117_2443", item.person.zoneKey)
+                }
+                // The zone session next door keeps its own zone bubble.
+                assertEquals("z:117_2442", people.getValue(zoned.toString()).bubbleKey)
+            }
+        }
+
+        "Just my city with no directory city nearby falls back to a coarse 0.05-degree cell" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val owner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(owner, "Rural", 2.3700, 48.8700)
+                dataSource.insertActiveSoloSession(owner, intent = "solo", locationPrecision = "city")
+
+                val bubble = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100).bubbles.single()
+
+                assertEquals("c:4885_235", bubble.bubbleKey)
+                assertEquals(48.85, bubble.latitude, 1e-9)
+                assertEquals(2.35, bubble.longitude, 1e-9)
+                assertNull(bubble.placeLabel)
+            }
+        }
+
+        "blocked (either way) and hidden owners are in neither bubble counts nor thumbnails" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val blockedByViewer = UUID.randomUUID()
+                val blockedViewer = UUID.randomUUID()
+                val hiddenOwner = UUID.randomUUID()
+                val cleanOwner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                listOf(blockedByViewer, blockedViewer, hiddenOwner, cleanOwner).forEach { owner ->
+                    dataSource.seedDiscoverableUser(owner, "Owner", viewerLon + 0.001, viewerLat)
+                    dataSource.insertApprovedProfilePhoto(owner)
+                    dataSource.insertActiveSoloSession(owner, intent = "solo")
+                }
+                dataSource.insertBlock(viewer, blockedByViewer)
+                dataSource.insertBlock(blockedViewer, viewer)
+                dataSource.insertHidden(viewer, hiddenOwner)
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                val clean = response.items.single()
+                assertEquals(cleanOwner.toString(), clean.person.userId)
+                val bubble = response.bubbles.single()
+                assertEquals(1, bubble.count)
+                assertEquals(listOf(clean.sessionId), bubble.sessionIds)
+                // Thumbnails are only photos the list already shows for the rows in the bubble.
+                assertEquals(listOfNotNull(clean.person.thumbnailUrl), bubble.thumbnails.map { it.url })
+                assertEquals(1, bubble.thumbnails.size)
+            }
+        }
+
+        "bubbles follow the feed's filters" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val social = UUID.randomUUID()
+                val solo = UUID.randomUUID()
+                val straightSocial = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(social, "Social", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(solo, "Solo", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(straightSocial, "Straight", viewerLon + 0.001, viewerLat)
+                dataSource.setProfileOrientation(social, "bisexual")
+                dataSource.setProfileOrientation(straightSocial, "straight")
+                dataSource.insertActiveSoloSession(social, intent = "social")
+                dataSource.insertActiveSoloSession(solo, intent = "solo")
+                dataSource.insertActiveSoloSession(straightSocial, intent = "social")
+
+                val byIntent = service().feed(viewer, radiusMeters = 50_000, intent = "social", limit = 100)
+                assertEquals(2, byIntent.bubbles.sumOf { it.count })
+
+                val byOrientation =
+                    service().feed(
+                        viewer,
+                        radiusMeters = 50_000,
+                        intent = "social",
+                        limit = 100,
+                        orientations = listOf("bisexual"),
+                    )
+                val bubble = byOrientation.bubbles.single()
+                assertEquals(1, bubble.count)
+                assertEquals(byOrientation.items.map { it.sessionId }, bubble.sessionIds)
+                assertEquals(social.toString(), byOrientation.items.single().person.userId)
+            }
+        }
+
+        "a travelling owner's bubble sits at their public travel point, never at home" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val zoneTraveller = UUID.randomUUID()
+                val cityTraveller = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.insertTonightDirectoryCity("Paris", latitude = 48.8566, longitude = 2.3522)
+                dataSource.insertTonightDirectoryCity("Saint-Denis", latitude = 48.9362, longitude = 2.3574)
+                // Both live next to the viewer (Paris) and travel to the same point ~6 km north-west,
+                // which is nearer Saint-Denis than Paris.
+                listOf(zoneTraveller, cityTraveller).forEach { owner ->
+                    dataSource.seedDiscoverableUser(owner, "Traveller", viewerLon + 0.001, viewerLat)
+                    dataSource.insertActiveTravelLocation(owner, "Elsewhere", latitude = 48.9050, longitude = 2.3050)
+                }
+                dataSource.insertActiveSoloSession(zoneTraveller, intent = "solo")
+                dataSource.insertActiveSoloSession(cityTraveller, intent = "solo", locationPrecision = "city")
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                val bubbles = response.bubbles.associateBy { it.bubbleKey }
+                val zone = bubbles.getValue("z:115_2445")
+                assertEquals(48.905, zone.latitude, 1e-9)
+                assertEquals(2.305, zone.longitude, 1e-9)
+                val city = bubbles.getValue("c:4894_236")
+                assertEquals("Saint-Denis", city.placeLabel)
+                assertEquals(setOf("z:115_2445", "c:4894_236"), bubbles.keys)
+            }
+        }
+
         "surfaces a session photo only once it is moderation-approved" {
             runBlocking {
                 val viewer = UUID.randomUUID()
@@ -651,7 +867,16 @@ private fun DataSource.insertActiveSoloSession(
     ownerUserId: UUID,
     intent: String,
     mapVisible: Boolean = true,
-) = insertSoloSession(ownerUserId, status = "active", expiresInHours = 2, intent = intent, mapVisible = mapVisible)
+    locationPrecision: String = "zone",
+): UUID =
+    insertSoloSession(
+        ownerUserId,
+        status = "active",
+        expiresInHours = 2,
+        intent = intent,
+        mapVisible = mapVisible,
+        locationPrecision = locationPrecision,
+    )
 
 private fun DataSource.insertSoloSession(
     ownerUserId: UUID,
@@ -659,7 +884,8 @@ private fun DataSource.insertSoloSession(
     expiresInHours: Long,
     intent: String = "solo",
     mapVisible: Boolean = true,
-) {
+    locationPrecision: String = "zone",
+): UUID {
     val sessionId = UUID.randomUUID()
     val now = Instant.now()
     connection.use { connection ->
@@ -668,9 +894,9 @@ private fun DataSource.insertSoloSession(
                 """
                 INSERT INTO tonight_sessions (
                     id, created_by_user_id, mode, intent, host_mode, map_visible, status,
-                    created_at, started_at, expires_at
+                    created_at, started_at, expires_at, location_precision
                 )
-                VALUES (?, ?, 'solo', ?, 'public_meet_first', ?, ?, ?, ?, ?)
+                VALUES (?, ?, 'solo', ?, 'public_meet_first', ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, sessionId)
@@ -681,9 +907,34 @@ private fun DataSource.insertSoloSession(
                 statement.setTimestamp(6, Timestamp.from(now))
                 statement.setTimestamp(7, Timestamp.from(now))
                 statement.setTimestamp(8, Timestamp.from(now.plus(Duration.ofHours(expiresInHours))))
+                statement.setString(9, locationPrecision)
                 statement.executeUpdate()
             }
         connection.insertParticipant(sessionId, ownerUserId, role = "owner", approval = "approved")
+    }
+    return sessionId
+}
+
+/** T1: one directory city row (the `travel_places` the "Just my city" placement reads). */
+private fun DataSource.insertTonightDirectoryCity(
+    name: String,
+    latitude: Double,
+    longitude: Double,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO travel_places (kind, country_code, name, ascii_name, latitude, longitude, population)
+                VALUES ('city', 'FR', ?, ?, ?, ?, 100000)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, name)
+                statement.setString(2, name)
+                statement.setDouble(3, latitude)
+                statement.setDouble(4, longitude)
+                statement.executeUpdate()
+            }
     }
 }
 

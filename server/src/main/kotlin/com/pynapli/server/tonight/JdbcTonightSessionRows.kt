@@ -108,7 +108,7 @@ internal fun Connection.loadTonightSession(
             """
             SELECT id, created_by_user_id, mode, intent, host_mode, note,
                    photo_media_asset_id, map_visible, status,
-                   created_at, started_at, expires_at, ended_at
+                   created_at, started_at, expires_at, ended_at, location_precision
             FROM tonight_sessions
             WHERE id = ?
             """.trimIndent(),
@@ -193,6 +193,7 @@ private fun ResultSet.toTonightSession(): TonightSession =
         expiresAt = getTimestamp("expires_at").toInstant(),
         endedAt = getTimestamp("ended_at")?.toInstant(),
         participants = emptyList(),
+        locationPrecision = getString("location_precision"),
     )
 
 private fun ResultSet.toTonightParticipant(): TonightSessionParticipant =

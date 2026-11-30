@@ -23,6 +23,8 @@ data class TonightSession(
     val expiresAt: Instant,
     val endedAt: Instant?,
     val participants: List<TonightSessionParticipant>,
+    // T1: how the session is placed on the Tonight map, `zone` (default) or `city`; never finer.
+    val locationPrecision: String = TONIGHT_PRECISION_ZONE,
 )
 
 /**

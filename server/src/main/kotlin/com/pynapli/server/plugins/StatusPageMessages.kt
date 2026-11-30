@@ -121,6 +121,7 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_TONIGHT_INTENT" -> "That availability doesn't match the selected mode."
         "INVALID_TONIGHT_FILTER" -> "Those Playing Tonight filters aren't valid."
         "INVALID_TONIGHT_HOST_MODE" -> "Choose a valid hosting option."
+        "INVALID_TONIGHT_PRECISION" -> "Choose \"About 2 km\" or \"Just my city\"."
         "TONIGHT_NOTE_TOO_LONG" -> "Your note can be at most 100 characters."
         "TONIGHT_INVALID_PHOTO" -> "That photo can't be used for this session."
         "TONIGHT_NO_LINKED_PARTNER" -> "You need an active linked partner for a together session."

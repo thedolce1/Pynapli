@@ -24,3 +24,8 @@ internal val TONIGHT_VALID_HOST_MODES = setOf("hosting", "traveling", "public_me
 internal val TONIGHT_VALID_INTENTS = setOf("solo", "together", "social", "event")
 internal val TONIGHT_SOLO_INTENTS = setOf("solo", "social", "event")
 internal val TONIGHT_TOGETHER_INTENTS = setOf("together", "social", "event")
+
+// Tonight T1: map placement precision, only ever coarser than the ~2 km zone (server-enforced).
+internal const val TONIGHT_PRECISION_ZONE = "zone"
+internal const val TONIGHT_PRECISION_CITY = "city"
+internal val TONIGHT_VALID_PRECISIONS = setOf(TONIGHT_PRECISION_ZONE, TONIGHT_PRECISION_CITY)

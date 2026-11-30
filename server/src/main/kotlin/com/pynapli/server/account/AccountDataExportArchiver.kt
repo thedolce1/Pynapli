@@ -152,7 +152,7 @@ class JdbcAccountDataExportArchiver(
                 "travel" to
                     "SELECT city, region, country, status, active_from, active_until, created_at FROM travel_locations WHERE user_id = ? ORDER BY created_at",
                 "playingTonight" to
-                    "SELECT id, mode, intent, host_mode, note, map_visible, status, created_at, started_at, expires_at, ended_at FROM tonight_sessions WHERE created_by_user_id = ? ORDER BY created_at",
+                    "SELECT id, mode, intent, host_mode, note, map_visible, location_precision, status, created_at, started_at, expires_at, ended_at FROM tonight_sessions WHERE created_by_user_id = ? ORDER BY created_at",
                 "psyncSessions" to
                     "SELECT s.id, s.status, s.deck_size, s.location_label, s.created_at, s.started_at, s.ended_at FROM psync_sessions s JOIN psync_session_participants p ON p.session_id = s.id WHERE p.user_id = ? ORDER BY s.created_at",
                 "psyncChoices" to

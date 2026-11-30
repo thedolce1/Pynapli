@@ -204,6 +204,40 @@ class TonightSessionServiceIntegrationTest :
             }
         }
 
+        "map precision defaults to the zone, stores Just my city, and refuses anything finer" {
+            runBlocking {
+                val zoneUser = UUID.randomUUID()
+                val cityUser = UUID.randomUUID()
+                val pickyUser = UUID.randomUUID()
+                dataSource.insertUserWithProfile(zoneUser, "Zone Zoe")
+                dataSource.insertUserWithProfile(cityUser, "City Cal")
+                dataSource.insertUserWithProfile(pickyUser, "Picky Pia")
+                val service = paidService()
+
+                val zoneSession = service.propose(zoneUser, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo"))
+                assertEquals("zone", zoneSession.locationPrecision)
+
+                val citySession =
+                    service.propose(
+                        cityUser,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", locationPrecision = " City "),
+                    )
+                assertEquals("city", citySession.locationPrecision)
+                assertEquals("city", service.current(cityUser).session?.locationPrecision)
+
+                listOf("exact", "street", "cell", "").forEach { precision ->
+                    val error =
+                        assertFailsWith<TonightSessionException> {
+                            service.propose(
+                                pickyUser,
+                                ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", locationPrecision = precision),
+                            )
+                        }
+                    assertEquals("INVALID_TONIGHT_PRECISION", error.code)
+                }
+            }
+        }
+
         "note over 100 characters is rejected" {
             runBlocking {
                 val user = UUID.randomUUID()

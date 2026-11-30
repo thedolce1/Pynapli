@@ -75,6 +75,8 @@ class JdbcTonightFeedRepository(
                                     partnerDisplayName = rs.getString("partner_display_name"),
                                     partnerThumbnailMediaAssetId =
                                         rs.getObject("partner_thumbnail_media_asset_id", UUID::class.java),
+                                    locationPrecision = rs.getString("location_precision"),
+                                    cityPoint = rs.cityPointOrNull(),
                                 ),
                             )
                         }
@@ -83,7 +85,30 @@ class JdbcTonightFeedRepository(
             }
         }
 
+    /**
+     * T1: where a `city`-precision session is placed, or null for a `zone` session. The directory city
+     * nearest the owner's PUBLIC point when one is within [CITY_MATCH_DEGREES]; otherwise the coarse
+     * [CITY_FALLBACK_CELL_DEGREES] cell of that point (the G3-F public-point rule for a trip pin).
+     */
+    private fun java.sql.ResultSet.cityPointOrNull(): TonightCityPoint? {
+        if (getString("location_precision") != "city") return null
+        val cityLatitude = getDouble("city_latitude").takeUnless { wasNull() }
+        val cityLongitude = getDouble("city_longitude").takeUnless { wasNull() }
+        if (cityLatitude != null && cityLongitude != null) {
+            return TonightCityPoint(cityLatitude, cityLongitude, getString("city_name"))
+        }
+        val coarseLatitude = getDouble("coarse_latitude").takeUnless { wasNull() } ?: return null
+        val coarseLongitude = getDouble("coarse_longitude").takeUnless { wasNull() } ?: return null
+        return TonightCityPoint(coarseLatitude, coarseLongitude, null)
+    }
+
     companion object {
+        /** T1: a directory city within this many degrees (~50 km) places a city-precision session. */
+        const val CITY_MATCH_DEGREES: Double = 0.5
+
+        /** T1: failing that, the session sits at this coarse cell (~5 km) of the owner's public point. */
+        const val CITY_FALLBACK_CELL_DEGREES: Double = 0.05
+
         /**
          * Zone grid for the Tonight map: 0.02 degree (~2.2 km north-south), two location cells per
          * axis. Documentation only: the zone is computed in SQL by `pynapli_tonight_zone_x/_y` (V116)
@@ -168,7 +193,19 @@ class JdbcTonightFeedRepository(
                    owner_photo.media_asset_id AS owner_thumbnail_media_asset_id,
                    partner.partner_user_id,
                    partner.partner_display_name,
-                   partner.partner_thumbnail_media_asset_id
+                   partner.partner_thumbnail_media_asset_id,
+                   ts.location_precision,
+                   -- T1 "Just my city": the nearest directory city to the owner's PUBLIC point, else
+                   -- that point's coarse 0.05-degree cell. Computed only for city-precision sessions.
+                   city_point.city_latitude,
+                   city_point.city_longitude,
+                   city_point.city_name,
+                   CASE WHEN ts.location_precision = 'city'
+                        THEN round(ST_Y(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
+                   END AS coarse_latitude,
+                   CASE WHEN ts.location_precision = 'city'
+                        THEN round(ST_X(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
+                   END AS coarse_longitude
             FROM tonight_sessions ts
             CROSS JOIN viewer_location v
             JOIN tonight_session_participants owner_tsp
@@ -183,6 +220,25 @@ class JdbcTonightFeedRepository(
              AND owner_travel.status = 'active'
              AND owner_travel.active_until IS NULL
             LEFT JOIN account_risk_states owner_risk ON owner_risk.user_id = owner_user.id
+            -- The owner's PUBLIC effective point (travel public point, else the public cell): the only
+            -- point any Tonight placement is derived from.
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(owner_travel.geom, owner_ul.geom)::geometry AS g
+            ) owner_point
+            LEFT JOIN LATERAL (
+                SELECT tp.latitude AS city_latitude,
+                       tp.longitude AS city_longitude,
+                       tp.name AS city_name
+                FROM travel_places tp
+                WHERE tp.kind = 'city'
+                  AND tp.latitude BETWEEN ST_Y(owner_point.g) - $CITY_MATCH_DEGREES AND ST_Y(owner_point.g) + $CITY_MATCH_DEGREES
+                  AND tp.longitude BETWEEN ST_X(owner_point.g) - $CITY_MATCH_DEGREES AND ST_X(owner_point.g) + $CITY_MATCH_DEGREES
+                ORDER BY (tp.latitude - ST_Y(owner_point.g)) * (tp.latitude - ST_Y(owner_point.g))
+                       + ((tp.longitude - ST_X(owner_point.g)) * cos(radians(ST_Y(owner_point.g))))
+                       * ((tp.longitude - ST_X(owner_point.g)) * cos(radians(ST_Y(owner_point.g)))),
+                         tp.name ASC
+                LIMIT 1
+            ) city_point ON ts.location_precision = 'city'
             LEFT JOIN LATERAL (
                 ${profilePhotoLateral("owner_user.id")}
             ) owner_photo ON true

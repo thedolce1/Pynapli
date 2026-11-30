@@ -7,6 +7,7 @@ import com.pynapli.server.distance.toPublicDistanceLabel
 import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.grid.GridViewerTrustRepository
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.media.MediaImageSet
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.HiddenProfileRepository
@@ -108,9 +109,14 @@ class TonightFeedService(
             }
         val onlineIds = onlineUserIdsFor(presenceIds)
 
+        // T1: each row's map placement (zone centre, or city point for "Just my city"), from rows that
+        // already passed every rule above; owners hiding distance get none and stay list-only.
+        val placements = visibleRows.associate { row -> row.sessionId to TonightMapBubbles.placementFor(row) }
+
         val items =
             visibleRows.map { row ->
                 val partnerVisible = row.partnerUserId != null && row.partnerUserId !in excludedIds
+                val placement = placements[row.sessionId]
                 TonightFeedItemDto(
                     sessionId = row.sessionId.toString(),
                     mode = row.mode,
@@ -130,7 +136,8 @@ class TonightFeedService(
                             distanceMeters =
                                 if (row.ownerShowDistance) row.ownerDistanceMeters.toPublicDistanceMeters() else null,
                             // L-11: the zone is location too; an owner who hides distance gets none.
-                            zoneKey = if (row.ownerShowDistance) "${row.ownerZoneX}_${row.ownerZoneY}" else null,
+                            // T1: a city-precision session's zone is the city point's, never its own.
+                            zoneKey = placement?.zoneKey,
                         ),
                     linkedPartner =
                         if (partnerVisible) {
@@ -145,10 +152,17 @@ class TonightFeedService(
                         } else {
                             null
                         },
+                    bubbleKey = placement?.bubbleKey,
                 )
             }
 
-        return TonightFeedResponseDto(items = items)
+        val bubbles =
+            TonightMapBubbles.bubblesFor(
+                placed = visibleRows.mapNotNull { row -> placements[row.sessionId]?.let { row to it } },
+                images = MediaImageSet.originalsOnly(mediaAssetUrlResolver),
+            )
+
+        return TonightFeedResponseDto(items = items, bubbles = bubbles)
     }
 
     private suspend fun requireFilterAccess(
