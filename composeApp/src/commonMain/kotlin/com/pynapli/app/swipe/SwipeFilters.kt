@@ -157,6 +157,7 @@ data class SwipeFilters(
     companion object {
         const val DEFAULT_RADIUS_METERS: Int = 25_000
         const val MIN_RADIUS_METERS: Int = 1_000
+
         // G3-G: the largest DiscoveryRadiusSteps step, as on the Grid.
         const val MAX_RADIUS_METERS: Int = 500_000
         const val MIN_FILTER_AGE: Int = 18

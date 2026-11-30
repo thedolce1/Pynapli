@@ -81,7 +81,9 @@ class SwipeBrowseDestinationIntegrationTest :
                     DestinationReachPolicy(
                         JdbcDestinationReachRepository(dataSource),
                         subscriptionService,
-                        homeSparseRadius = com.pynapli.server.location.JdbcHomeSparseRadius(dataSource),
+                        homeSparseRadius =
+                            com.pynapli.server.location
+                                .JdbcHomeSparseRadius(dataSource),
                     ),
             )
         }

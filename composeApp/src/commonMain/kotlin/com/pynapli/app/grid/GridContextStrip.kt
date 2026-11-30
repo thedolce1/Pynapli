@@ -73,6 +73,7 @@ internal fun gridWidenedNote(
             ?: return GRID_WIDENED_NOTE
     return "Showing people up to $radius away"
 }
+
 internal const val GRID_WIDENED_TAG: String = "grid-widened-note"
 internal const val GRID_CONTACT_REACH_TAG: String = "grid-contact-reach-note"
 
