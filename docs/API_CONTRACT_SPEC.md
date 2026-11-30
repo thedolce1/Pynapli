@@ -430,6 +430,26 @@ separately.
 
 ### Safety, reports, appeals
 
+Safety check-in (T3, TRUST_AND_SAFETY_SPEC "Safety check-in"), bearer-authed, never gated:
+
+- `GET /v1/me/safety` -> `SafetyOverviewDto {share?, contactsAvailable, watching[]}`: the caller's own
+  night and any night their linked partner shared with them.
+- `POST /v1/me/safety/share` `StartSafetyShareRequestDto {displayName, checkInMinutes 15..240,
+  shareWithPartner, contacts[{email, nickname?}] <= 3, shareArea, messageKey, timeZone?,
+  tonightSessionId?}` -> `SafetyShareDto`. Errors: `INVALID_SAFETY_NAME`, `INVALID_SAFETY_CHECK_IN_TIME`,
+  `INVALID_SAFETY_MESSAGE`, `INVALID_EMAIL`, `SAFETY_TOO_MANY_CONTACTS`, `SAFETY_NO_LINKED_PARTNER`,
+  `SAFETY_NOBODY_TO_SHARE_WITH` (400); `SAFETY_SHARE_ALREADY_ACTIVE`, `SAFETY_CONTACT_OPTED_OUT` (409);
+  `SAFETY_CONTACTS_UNAVAILABLE` (503); `RATE_LIMITED` (429).
+- `POST /v1/me/safety/share/check-in` `{nextCheckInMinutes?}` -> `SafetyShareDto` ("I'm OK").
+- `DELETE /v1/me/safety/share` -> `SafetyOverviewDto` (end the night; idempotent).
+- `DELETE /v1/me/safety/share/contacts/{contactId}` -> `SafetyShareDto` (stop sharing with one contact).
+- `SafetyShareDto.status` is `ok | due | overdue`, computed at read time; `alertAt` = due + 10 min. No
+  location is ever returned.
+- Public (no session): `GET /safety/{token}` (HTML status page), `POST /safety/{token}/unsubscribe`,
+  `POST /safety/{token}/report`; the same 404 page for every dead link.
+- `POST /v1/me/tonight/quick-exit` -> `CurrentTonightSessionDto {session: null}`: ends the caller's
+  current Playing Tonight session (live or proposed) at once; idempotent.
+
 - Block, report, hide, appeals and support contact are **never premium**.
 - Blocks apply across Grid, Swipe, Activity and Messages. Hiding removes a profile from the viewer's
   discovery without treating it as blocked.

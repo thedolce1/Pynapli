@@ -152,6 +152,22 @@ Do not paywall:
 - Free limit reached: current session completes, next blocked until reset.
 - Block/report: target removed from session context.
 
+## Safety check-in and quick exit (T3, 2026-11-30)
+
+Founder decision 2026-11-30: a safety check-in makes Playing Tonight better than Grindr's Right Now.
+Full rules in TRUST_AND_SAFETY_SPEC "Safety check-in".
+
+- A **Share my night** pill under the floater opens the safety sheet (`SafetyCheckInPanel` in
+  `PynapliBottomSheet`): set an "I'm OK" interval, share with the linked partner and/or up to 3 email
+  contacts, optional ~2 km area for contacts. Once shared, the pill shows the status ("Sharing · due
+  00:30", "Check in now", "Check-in overdue"). The same panel is in the Safety center.
+- The night is independent of the session: ending, expiring or quick-exiting a session never stops
+  the check-in, and a night lasts until the member ends it (12 hours at most).
+- **Quick exit** (shown while the viewer has a live or proposed session): one tap, no confirmation,
+  ends the session at once (`POST /v1/me/tonight/quick-exit`), which takes them off the feed and map; a
+  together session's partner gets the usual "ended" push.
+- Safety pushes open Playing Tonight with the safety sheet (`target = safety`).
+
 ## Implementation Checklist
 
 - [x] Solo and linked-together Tonight modes are distinct. (PT-1: `tonight_sessions.mode` solo|together; solo goes live immediately, together starts `proposed`.)
@@ -227,6 +243,8 @@ pause/end, moderated-photo gate + attach, and "via Playing Tonight" activity lab
 capped at 3 sessions / rolling 7 days (ending/declining never gated); approve/decline/end are
 transactional with a `FOR UPDATE` session lock; location is never stored on the session (feed/
 map derive zone live in later slices). Covered by `TonightSessionServiceIntegrationTest`.
+
+- [~] Safety check-in + quick exit (T3, 2026-11-30): written, not yet built or run; see above.
 
 ## Do Not Implement
 
