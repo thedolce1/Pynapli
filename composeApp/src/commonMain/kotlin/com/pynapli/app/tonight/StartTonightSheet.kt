@@ -44,6 +44,8 @@ import com.pynapli.app.design.PynapliSheetTitle
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.wideChipHeight
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
+import com.pynapli.shared.network.dto.TONIGHT_PRECISION_CITY
+import com.pynapli.shared.network.dto.TONIGHT_PRECISION_ZONE
 
 private const val MAX_NOTE = 100
 
@@ -63,6 +65,30 @@ private enum class TonightHostMode(
     Hosting("hosting", "Hosting"),
     Traveling("traveling", "Traveling"),
 }
+
+/**
+ * T1: how precisely others see the session on the Tonight map. Both choices are at least as coarse
+ * as the ~2 km zone (the server refuses anything finer); there is no exact-location option.
+ */
+internal enum class TonightPrecision(
+    val server: String,
+    val label: String,
+    val explanation: String,
+) {
+    Zone(
+        TONIGHT_PRECISION_ZONE,
+        "About 2 km",
+        "Others see you in the bubble for your ~2 km area, with everyone else there. Never your spot.",
+    ),
+    City(
+        TONIGHT_PRECISION_CITY,
+        "Just my city",
+        "Others see you only in your city's bubble, not which part of town you're in.",
+    ),
+}
+
+/** The floater's short name for a session's map precision. */
+internal fun precisionLabel(server: String): String = TonightPrecision.entries.firstOrNull { it.server == server }?.label ?: TonightPrecision.Zone.label
 
 /**
  * Start-session sheet (PT-5). Builds a [ProposeTonightSessionRequestDto] for solo (live
@@ -99,6 +125,7 @@ internal fun StartTonightSheetBody(
     var durationHours by remember { mutableStateOf(2) }
     var note by remember { mutableStateOf("") }
     var mapVisible by remember { mutableStateOf(true) }
+    var precision by remember { mutableStateOf(TonightPrecision.Zone) }
     var selectedPhotoId by remember { mutableStateOf<String?>(null) }
 
     // Intent options depend on the structural mode (server rejects mismatches).
@@ -198,6 +225,27 @@ internal fun StartTonightSheetBody(
             Switch(checked = mapVisible, onCheckedChange = { mapVisible = it }, modifier = Modifier.testTag(StartTonightTags.MAP_VISIBLE).handCursor())
         }
 
+        if (mapVisible) {
+            // T1 (founder 2026-11-30): precision may only be coarser than the zone, never finer.
+            SectionLabel("How others see you on the map")
+            ChipRow {
+                TonightPrecision.entries.forEach { p ->
+                    SelectableChip(label = p.label, selected = precision == p, tag = StartTonightTags.precision(p.server)) { precision = p }
+                }
+            }
+            Text(
+                text = precision.explanation,
+                color = PynapliColors.TextSecondary,
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag(StartTonightTags.PRECISION_COPY),
+            )
+            Text(
+                text = "If you hide your distance, you're in the Tonight list only, not on the map.",
+                color = PynapliColors.TextTertiary,
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            )
+        }
+
         Button(
             onClick = {
                 onSubmit(
@@ -209,6 +257,7 @@ internal fun StartTonightSheetBody(
                         durationHours = durationHours,
                         mapVisible = mapVisible,
                         photoMediaAssetId = selectedPhotoId,
+                        locationPrecision = precision.server,
                     ),
                 )
             },
@@ -254,6 +303,9 @@ internal object StartTonightTags {
     const val MAP_VISIBLE = "tonight-start-map-visible"
     const val SUBMIT = "tonight-start-submit"
     const val PHOTO_ROW = "tonight-start-photo-row"
+    const val PRECISION_COPY = "tonight-start-precision-copy"
+
+    fun precision(value: String): String = "tonight-start-precision-$value"
 
     fun photo(assetId: String): String = "tonight-start-photo-$assetId"
 

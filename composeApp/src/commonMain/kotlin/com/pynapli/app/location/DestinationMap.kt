@@ -71,6 +71,70 @@ interface DestinationMapRenderer {
 }
 
 /**
+ * Tonight T1: one marker on a browse map. A Playing Tonight bubble (a ~2 km zone centre or a city
+ * point, never finer) with its session [count] and up to three [thumbnailUrls], or, with [isViewer],
+ * the viewer's own reference dot (not tappable).
+ */
+@Immutable
+data class MapBubbleMarker(
+    val key: String,
+    val point: MapPoint,
+    val count: Int,
+    val label: String,
+    val thumbnailUrls: List<String> = emptyList(),
+    val selected: Boolean = false,
+    val isViewer: Boolean = false,
+)
+
+/** Asks a browse map to move its camera to [point]. A new [nonce] repeats the request for the same point. */
+@Immutable
+data class MapRecentreRequest(
+    val point: MapPoint,
+    val nonce: Int,
+)
+
+/**
+ * Tonight T1: a browse map with bubble markers, implemented by the same platform renderers as the
+ * destination picker. Unlike [DestinationMapRenderer.Map] it never moves the camera by itself: the
+ * camera starts at the initial camera, then only the member moves it (or an explicit [MapRecentreRequest]),
+ * so markers can update live without the map jumping under a finger. A tap on the empty map does nothing.
+ *
+ * Privacy: the same rules as the picker (no device-location layer, no logging of camera positions).
+ */
+interface BubbleMapRenderer {
+    /** False where the shell has no browse map (an older iOS shell): the caller keeps its fallback. */
+    val supportsBubbleMap: Boolean get() = true
+
+    /**
+     * True when the renderer draws [MapBubbleMarker]s itself (the web map is a DOM layer that Compose
+     * can't paint over). Otherwise the caller draws them over the map from the reported camera.
+     */
+    val drawsBubbles: Boolean get() = false
+
+    /**
+     * True when the map floats above the Compose canvas (web): the caller must size it to the part of
+     * the screen nothing covers, and hide it (zero size) while a sheet is open over it.
+     */
+    val floatsOverCompose: Boolean get() = false
+
+    /**
+     * Draws the map with [styleJson] at [initialCamera] (read once). [onCameraMove] reports the camera
+     * while it moves and when it rests; [onBubbleTap] the key of a tapped marker (only when
+     * [drawsBubbles]); [recentre] moves the camera when it changes.
+     */
+    @Composable
+    fun BubbleMap(
+        styleJson: String,
+        initialCamera: MapCamera,
+        bubbles: List<MapBubbleMarker>,
+        recentre: MapRecentreRequest?,
+        onCameraMove: (MapCamera) -> Unit,
+        onBubbleTap: (String) -> Unit,
+        modifier: Modifier,
+    )
+}
+
+/**
  * What a shell provides: the renderer and the basemap archive it reads. [tilesUrl] is the fully
  * specified Protomaps archive, `pmtiles://https://<host>/<name>.pmtiles` (PYNAPLI_MAP_TILES_URL).
  * Fonts for labels are read from `fonts/` beside the archive on the same host.
@@ -86,6 +150,10 @@ data class DestinationMapAccess(
             val http = tilesUrl.removePrefix(PMTILES_SCHEME)
             return http.substringBeforeLast('/') + "/fonts/{fontstack}/{range}.pbf"
         }
+
+    /** Tonight T1: the browse-map side of [renderer], or null where the shell has none. */
+    val bubbleRenderer: BubbleMapRenderer?
+        get() = (renderer as? BubbleMapRenderer)?.takeIf { it.supportsBubbleMap }
 
     /** The style template with this deployment's archive and glyphs in place. */
     fun resolveStyle(template: String): String =

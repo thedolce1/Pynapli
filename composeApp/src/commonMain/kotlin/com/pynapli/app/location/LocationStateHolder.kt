@@ -19,6 +19,13 @@ class LocationStateHolder(
     private var lastSubmittedDeviceLocation: DeviceLocation? = null
 
     /**
+     * T1: the cell this device last sent (what the server already holds for this member), for
+     * centring the member's own Tonight map. Read on this device only; never sent or logged.
+     */
+    val lastSentCell: DeviceLocation?
+        get() = lastSubmittedDeviceLocation?.toCell()
+
+    /**
      * Bumped by [reset]. A submit that started under an older epoch belongs to the account that
      * signed out, so its answer must not write that account's anchor or location into the next one.
      */

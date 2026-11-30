@@ -55,6 +55,8 @@ internal fun PynapliOverlays(
     onPsyncOpenProfileHub: () -> Unit = {},
     psyncTravelCityName: String? = null,
     lifestyleFiltersAllowed: Boolean = true,
+    // T1: where the Tonight map opens (travel point, else the last sent cell); null lets it pick.
+    tonightViewerCentre: com.pynapli.app.location.MapPoint? = null,
     selectedTab: PynapliTab,
     playingTonightStateHolder: PlayingTonightStateHolder?,
     psyncStateHolder: PsyncStateHolder?,
@@ -109,6 +111,7 @@ internal fun PynapliOverlays(
             stateHolder = playingTonightStateHolder,
             viewerUserId = authState.session?.userId,
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
+            viewerMapCentre = tonightViewerCentre,
             onBack = onTonightDismiss,
             onOpenProfile = { userId ->
                 onTonightDismiss()

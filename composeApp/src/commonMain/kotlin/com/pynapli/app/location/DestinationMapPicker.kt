@@ -128,7 +128,7 @@ private fun PinOverlay(
 /** The style template from resources with this deployment's tiles, or null while loading or unreadable. */
 @OptIn(ExperimentalResourceApi::class)
 @Composable
-private fun rememberDestinationMapStyle(access: DestinationMapAccess): String? {
+internal fun rememberDestinationMapStyle(access: DestinationMapAccess): String? {
     val style by produceState<String?>(initialValue = null, access) {
         value = runCatchingCancellable { access.resolveStyle(Res.readBytes(STYLE_PATH).decodeToString()) }.getOrNull()
     }

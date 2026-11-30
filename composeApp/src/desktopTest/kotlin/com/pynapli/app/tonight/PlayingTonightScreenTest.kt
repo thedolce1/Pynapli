@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.pynapli.shared.core.result.AppResult
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 private class StaticTonightRepository(
     private val feed: List<TonightFeedItemUi>,
@@ -99,5 +100,22 @@ class PlayingTonightScreenTest {
 
             onNodeWithTag(PlayingTonightTags.LIVE_FLOATER).assertIsDisplayed()
             onNodeWithTag(PlayingTonightTags.END).assertIsDisplayed()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun listToggleShowsTheListAndIsRememberedOnTheHolder() =
+        runComposeUiTest {
+            val holder = PlayingTonightStateHolder(StaticTonightRepository(feed = listOf(item("a", "solo")), current = null))
+            setContent {
+                PlayingTonightScreen(stateHolder = holder, onBack = {}, onOpenProfile = {}, onMessage = {})
+            }
+            waitForIdle()
+
+            onNodeWithTag(PlayingTonightTags.VIEW_LIST).performClick()
+            waitForIdle()
+
+            onNodeWithTag(PlayingTonightTags.row("a")).assertIsDisplayed()
+            assertEquals(TonightViewMode.List, holder.state.value.viewMode)
         }
 }

@@ -478,6 +478,16 @@ fun PynapliApp(
                     ?.profile
                     ?.ageVerified == true,
             onTonightDismiss = { tonightVisible = false },
+            // T1: the Tonight map opens where the member is matched: the travel point when travelling,
+            // else the cell this device last sent. Both are already on this device; nothing is echoed.
+            tonightViewerCentre =
+                graph.travelLocationStateHolder
+                    ?.state
+                    ?.collectAsState()
+                    ?.value
+                    ?.current
+                    ?.let { com.pynapli.app.location.MapPoint(it.latitude, it.longitude) }
+                    ?: graph.locationStateHolder.lastSentCell?.let { com.pynapli.app.location.MapPoint(it.latitude, it.longitude) },
             psyncVisible = psyncVisible,
             onPsyncDismiss = { psyncVisible = false },
             // Psync tier limits: the sheet opens over the session, which stays where it was.
