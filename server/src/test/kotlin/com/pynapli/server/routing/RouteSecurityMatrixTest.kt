@@ -95,7 +95,9 @@ class RouteSecurityMatrixTest {
     private companion object {
         // EmailSignupRoutes: sign-up, verify and resend run before there is any account (rate-limited,
         // membership-private); its dev helpers are local-only (see the test above).
-        private val EXPLICIT_PUBLIC_ROUTE_FILES = setOf("HealthRoutes.kt", "EmailSignupRoutes.kt")
+        // SafetyStatusPageRoutes: the safety check-in contacts' page; a 256-bit token in the path is the
+        // capability (per-IP limited, App Check exempt, token masked in logs).
+        private val EXPLICIT_PUBLIC_ROUTE_FILES = setOf("HealthRoutes.kt", "EmailSignupRoutes.kt", "SafetyStatusPageRoutes.kt")
 
         private val routeAuthGateRegex =
             Regex(

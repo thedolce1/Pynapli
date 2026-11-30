@@ -121,6 +121,16 @@ internal class JdbcAccountDeletionActions(
                 statement.setObject(1, userId)
                 statement.executeUpdate()
             }
+        // Safety check-in: the night, its sealed contact addresses, links and unsent emails go at once
+        // (contacts' links answer "not available"); contacts' opt-outs from this member go too.
+        connection.prepareStatement("DELETE FROM safety_shares WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+        connection.prepareStatement("DELETE FROM safety_contact_opt_outs WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
     }
 
     private fun dropPendingNotifications(

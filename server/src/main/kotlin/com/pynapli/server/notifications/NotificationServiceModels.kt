@@ -25,6 +25,24 @@ object NotificationKind {
     const val TONIGHT_ENDED = "tonight_ended"
     const val PSYNC_INVITE = "psync_invite"
     const val SYSTEM_SAFETY = "system_safety"
+
+    // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"). Self kinds go to the member who set
+    // the timer; partner kinds to the linked partner they chose to share the night with.
+    const val SAFETY_CHECK_IN_DUE = "safety_check_in_due"
+    const val SAFETY_OVERDUE_SELF = "safety_overdue_self"
+    const val SAFETY_PARTNER_SHARED = "safety_partner_shared"
+    const val SAFETY_PARTNER_OVERDUE = "safety_partner_overdue"
+    const val SAFETY_PARTNER_OK = "safety_partner_ok"
+
+    /** Safety check-in pushes: never held or dropped by quiet hours (like [SYSTEM_SAFETY]). */
+    val SAFETY_CHECK_IN_KINDS: Set<String> =
+        setOf(
+            SAFETY_CHECK_IN_DUE,
+            SAFETY_OVERDUE_SELF,
+            SAFETY_PARTNER_SHARED,
+            SAFETY_PARTNER_OVERDUE,
+            SAFETY_PARTNER_OK,
+        )
 }
 
 data class NotificationEventDraft(

@@ -193,6 +193,13 @@ data class ServerConfig(
     // K3: keys the "Met in person" voucher/pair/conversation tokens (PYNAPLI_MET_IN_PERSON_TOKEN_SECRET).
     // Never rotate or lose it once confirmations exist: the tokens could no longer be matched.
     val metInPersonTokenSecret: String = "pynapli-local-dev-met-in-person-token-secret",
+    // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"): keys the at-rest encryption and the
+    // keyed hash of trusted-contact addresses (PYNAPLI_SAFETY_CONTACT_KEY). Outside local/test,
+    // contacts stay off while this is the development value (SafetyCheckInDependencies).
+    val safetyContactKey: String = DEV_SAFETY_CONTACT_KEY,
+    // Origin that serves the contacts' status page `/safety/{token}` (this API server), e.g.
+    // https://api.pynapli.com (PYNAPLI_SAFETY_LINK_BASE_URL). Contacts stay off without it outside local.
+    val safetyLinkBaseUrl: String? = null,
 ) {
     companion object {
         fun fromEnvironment(): ServerConfig {
@@ -647,6 +654,10 @@ data class ServerConfig(
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
                         ?: "pynapli-local-dev-met-in-person-token-secret",
+                safetyContactKey = nonBlankEnv("PYNAPLI_SAFETY_CONTACT_KEY") ?: DEV_SAFETY_CONTACT_KEY,
+                safetyLinkBaseUrl =
+                    nonBlankEnv("PYNAPLI_SAFETY_LINK_BASE_URL")?.trimEnd('/')
+                        ?: if (environment == "local") "http://localhost:8080" else null,
             )
         }
     }
@@ -681,6 +692,9 @@ internal fun corsAllowedOriginsFromEnvironment(
         else -> listOf("https://app.pynapli.com")
     }
 }
+
+/** Development value of [ServerConfig.safetyContactKey]; never accepted for contacts outside local/test. */
+internal const val DEV_SAFETY_CONTACT_KEY = "pynapli-local-dev-safety-contact-key"
 
 private fun nonBlankEnv(name: String): String? = System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
 

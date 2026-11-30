@@ -178,6 +178,11 @@ class ServerDependencies(
     val boostReportService: com.pynapli.server.boosts.BoostReportService? = null,
     // V134: others see a new cell only after ~5 minutes in it; promotes for members who stopped sending.
     val publicLocationPromotionWorker: com.pynapli.server.location.PublicLocationPromotionWorker? = null,
+    // Tonight T3 safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"): member routes, the
+    // contacts' public status page, and the due/overdue + email worker.
+    val safetyCheckInService: com.pynapli.server.safetycheckin.SafetyCheckInService? = null,
+    val safetyStatusPageService: com.pynapli.server.safetycheckin.SafetyStatusPageService? = null,
+    val safetyCheckInWorker: com.pynapli.server.safetycheckin.SafetyCheckInWorker? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
 ) : AutoCloseable {
@@ -196,6 +201,7 @@ class ServerDependencies(
         runCatching { metInPersonBadgeWorker.close() }
         runCatching { accountDataExportWorker?.close() }
         runCatching { tonightSessionExpiryWorker.close() }
+        runCatching { safetyCheckInWorker?.close() }
         runCatching { psyncSessionExpiryWorker?.close() }
         runCatching { matchSideEffectDrainWorker?.close() }
         runCatching { psyncPresenceWatcher?.close() }
@@ -427,6 +433,13 @@ class ServerDependencies(
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
                 )
+            val safetyCheckIn =
+                buildSafetyCheckInDependencies(
+                    config = config,
+                    dataSource = database.dataSource,
+                    notificationPublisher = core.notificationService,
+                    rateLimitService = core.rateLimitService,
+                )
             // Provider-hosted age verification is opt-in: built only when both the provider name and
             // its redirect base URL are configured. Otherwise the service keeps manual-review-only
             // behavior.
@@ -635,6 +648,9 @@ class ServerDependencies(
                                 contactBlockTokens = core.contactBlockTokens,
                             ),
                     ),
+                safetyCheckInService = safetyCheckIn.service,
+                safetyStatusPageService = safetyCheckIn.statusPageService,
+                safetyCheckInWorker = safetyCheckIn.worker,
                 profileActivityScope = profileActivityScope,
                 probes = listOf(postgres, redis),
             )

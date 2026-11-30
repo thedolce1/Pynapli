@@ -20,8 +20,9 @@ private val MUTATING_METHODS = setOf(HttpMethod.Post, HttpMethod.Put, HttpMethod
 
 // Requests that do not originate from an app instance and so cannot carry an App Check token:
 // process health checks, the Google Pub/Sub Play RTDN webhook, and the identity-provider age
-// callback. Matched by exact path or as a path-segment prefix.
-private val EXEMPT_PATH_PREFIXES = listOf("/health", "/v1/webhooks", "/v1/verification/callback")
+// callback, and the safety check-in status page's forms (a trusted contact's browser, not the app;
+// the capability token in the path authorises them). Matched by exact path or as a path-segment prefix.
+private val EXEMPT_PATH_PREFIXES = listOf("/health", "/v1/webhooks", "/v1/verification/callback", "/safety")
 
 /**
  * The App Check boundary applies to state-changing requests (POST/PUT/PATCH/DELETE) except those

@@ -144,7 +144,7 @@ class NotificationDispatchService(
         kind: String,
         now: Instant,
     ): Instant? {
-        if (!quietHoursEnabled || kind == NotificationKind.SYSTEM_SAFETY) return null
+        if (!quietHoursEnabled || kind == NotificationKind.SYSTEM_SAFETY || kind in NotificationKind.SAFETY_CHECK_IN_KINDS) return null
         if (quietHoursStartMinute == quietHoursEndMinute) return null
 
         val zone = runCatching { ZoneId.of(quietHoursTimezone) }.getOrElse { ZoneId.of("UTC") }

@@ -128,6 +128,26 @@ class TonightSessionService(
             }
     }
 
+    /**
+     * Quick exit (TRUST_AND_SAFETY_SPEC "Safety check-in"): for an uncomfortable moment. Ends whatever
+     * session the member is in (live or still proposed), which takes them off the feed and map at once,
+     * without needing a session id and without a confirmation step. Idempotent: nothing to end answers
+     * the same "no session". A safety check-in the member armed keeps running.
+     */
+    suspend fun quickExit(userId: UUID): CurrentTonightSessionDto {
+        val now = clock.instant()
+        val session = repository.findCurrentForUser(userId, now)
+        if (session != null) {
+            runCatching { end(session.id, userId) }
+                .onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    // Already ended by the partner or the expiry sweep in the meantime: same outcome.
+                    if (error !is TonightSessionException) throw error
+                }
+        }
+        return CurrentTonightSessionDto(session = null)
+    }
+
     suspend fun current(userId: UUID): CurrentTonightSessionDto {
         val now = clock.instant()
         val session = repository.findCurrentForUser(userId, now) ?: return CurrentTonightSessionDto(session = null)

@@ -299,7 +299,7 @@ fun Application.configureStatusPages() {
             statusPagesLogger.warn(
                 "Rejected malformed request: {} {} ({})",
                 call.request.httpMethod.value,
-                call.request.path(),
+                loggablePath(call.request.path()),
                 (cause.cause ?: cause).javaClass.simpleName,
             )
             call.respond(
@@ -320,7 +320,7 @@ fun Application.configureStatusPages() {
             }
             statusPagesLogger.error(
                 // path() has no query string: cursors and filter values stay out of the error log.
-                "Unhandled request failure: ${call.request.httpMethod.value} ${call.request.path()}",
+                "Unhandled request failure: ${call.request.httpMethod.value} ${loggablePath(call.request.path())}",
                 cause,
             )
             call.respond(
