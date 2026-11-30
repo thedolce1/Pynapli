@@ -126,6 +126,27 @@ class GridFollowMovementTest {
         }
 
     @Test
+    fun aShorterWholeResultIsHeldSoNobodyOutOfRangeStays() =
+        runTest {
+            val repository = MovementGridRepository(movementFeed(movementCard("a"), movementCard("b"), movementCard("c")))
+            val holder = GridStateHolder(repository)
+            holder.load()
+            holder.setOnScreen(true)
+            holder.setViewportSettledAtTop(false)
+
+            repository.feed = movementFeed(movementCard("a"), movementCard("b"))
+            holder.followMovement()
+
+            assertTrue(holder.state.value.movedOrderReady, "c is out of range at the new place")
+            assertTrue(holder.applyNewNearby())
+            assertEquals(
+                listOf("a", "b"),
+                holder.state.value.cards
+                    .map { it.id },
+            )
+        }
+
+    @Test
     fun offScreenWithTheRememberedScrollAtTheTopTheOrderAppliesAtOnce() =
         runTest {
             val repository = MovementGridRepository(movementFeed(movementCard("a"), movementCard("b")))

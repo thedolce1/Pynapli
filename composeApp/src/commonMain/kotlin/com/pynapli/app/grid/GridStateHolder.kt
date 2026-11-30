@@ -405,8 +405,10 @@ class GridStateHolder(
         _serverHasLocation.value = true
         mergeIntoShownCards(feed)
         // The same people in the same order (a short hop): the in-place update was the whole change.
+        // Not when the answer is the whole result and shorter: someone shown is no longer in it.
         val shownIds = _state.value.cards.map { it.id }
-        if (feed.cards.map { it.id } == shownIds.take(feed.cards.size)) {
+        val sameOrder = feed.cards.map { it.id } == shownIds.take(feed.cards.size)
+        if (sameOrder && (feed.nextCursor != null || shownIds.size == feed.cards.size)) {
             // An order held from an earlier move no longer describes where the viewer is.
             clearPendingNewNearby()
             return
