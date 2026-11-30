@@ -267,6 +267,9 @@ class ServerDependencies(
                     productMetrics = core.productMetrics,
                     riskService = core.riskService,
                     riskPolicyService = core.riskPolicyService,
+                    blockRepository = core.blockRepository,
+                    hiddenProfileRepository = core.hiddenProfileRepository,
+                    contactBlockVisibility = core.contactBlockVisibility,
                 )
             val activityService =
                 ActivityService(

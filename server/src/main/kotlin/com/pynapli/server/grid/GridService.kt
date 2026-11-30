@@ -68,7 +68,7 @@ class GridService(
         val radiusMeters =
             profile("grid.radius") {
                 // L-09: snap UP to a fixed step so the radius cannot be binary-searched.
-                CoarseLocation.snapRadiusMeters(request.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
+                gridRadiusMeters(request.radiusMeters, browseCenter)
             }
         val filters =
             profile("grid.filters") { gridFiltersFrom(request) }
@@ -359,7 +359,7 @@ class GridService(
         val decision = rateLimitService?.check(viewerUserId, RateLimitedAction.GRID_COUNT)
         if (decision != null && !decision.allowed) throw GridException("RATE_LIMITED")
         val browseCenter = browseCenterFor(viewerUserId, request)
-        val radiusMeters = CoarseLocation.snapRadiusMeters(request.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
+        val radiusMeters = gridRadiusMeters(request.radiusMeters, browseCenter)
         val filters = gridFiltersFrom(request)
         requireLifestyleFilterAccess(viewerUserId, filters)
         val policy = subscriptionService?.getPolicy(viewerUserId) ?: EntitlementPolicy.unrestricted()
@@ -415,6 +415,19 @@ class GridService(
     }
 
     private val countCache = GridCountCache()
+
+    /**
+     * The radius step a request searches (L-09: snapped UP to a fixed step). G3-G: a browsed city (G3-C)
+     * searches at most 100 km, whatever radius the client sends: the 250 and 500 km steps are for a
+     * member's own sparse home area, and Explore browses one city, not a region around it.
+     */
+    private fun gridRadiusMeters(
+        requestedMeters: Int,
+        browseCenter: BrowseCenter?,
+    ): Int {
+        val max = if (browseCenter == null) MAX_RADIUS_METERS else SparseGridLadder.BROWSE_CAP_METERS
+        return CoarseLocation.snapRadiusMeters(requestedMeters.coerceIn(MIN_RADIUS_METERS, max))
+    }
 
     /** The request's browse centre, or null when not browsing; a stale or foreign token is refused. */
     private fun browseCenterFor(

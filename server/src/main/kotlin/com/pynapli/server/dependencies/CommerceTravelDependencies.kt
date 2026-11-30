@@ -39,6 +39,11 @@ internal fun buildCommerceTravelDependencies(
     productMetrics: com.pynapli.server.metrics.ProductMetrics,
     riskService: com.pynapli.server.safety.RiskService? = null,
     riskPolicyService: com.pynapli.server.safety.RiskPolicyService? = null,
+    // G3-G: the home sparse radius counts exactly what the actor's own Grid shows them (GridService's
+    // per-viewer exclusions), so it can never reflect someone who blocked or hid from them.
+    blockRepository: com.pynapli.server.safety.BlockRepository? = null,
+    hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
 ): CommerceTravelDependencies {
     val subscriptionService =
         SubscriptionService(
@@ -116,8 +121,12 @@ internal fun buildCommerceTravelDependencies(
                 rateLimitService = rateLimitService,
                 // G3-G: a rural member reaches whoever their own widened home Grid shows them.
                 homeSparseRadius =
-                    com.pynapli.server.location
-                        .JdbcHomeSparseRadius(dataSource),
+                    com.pynapli.server.location.JdbcHomeSparseRadius(
+                        dataSource = dataSource,
+                        blockRepository = blockRepository,
+                        hiddenProfileRepository = hiddenProfileRepository,
+                        contactBlockVisibility = contactBlockVisibility,
+                    ),
             ),
         travelLocationService = travelLocationService,
         travelPlaceSearchService = travelPlaceSearchService,

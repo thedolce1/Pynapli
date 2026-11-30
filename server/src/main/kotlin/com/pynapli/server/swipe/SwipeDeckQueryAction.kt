@@ -42,9 +42,6 @@ internal class SwipeDeckQueryAction(
                 maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
                 maxLimit = SWIPE_MAX_LIMIT,
             )
-        // Fixed radius steps (L-09), as in the Grid: a radius between two steps returns its step, so a
-        // slider moved metre by metre can never binary-search where someone is.
-        val radiusMeters = CoarseLocation.snapRadiusMeters(deckRequest.radiusMeters)
         val limit = deckRequest.limit
         val filters = deckRequest.filters
         // Founder decision 2 (2026-11-26): every Swipe filter is free. Lifestyle tags still need age
@@ -63,6 +60,13 @@ internal class SwipeDeckQueryAction(
             } else {
                 browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
             }
+        // Fixed radius steps (L-09), as in the Grid: a radius between two steps returns its step, so a
+        // slider moved metre by metre can never binary-search where someone is. G3-G: a browsed city
+        // deals from at most 100 km, as on the Grid (the 250 and 500 km steps are for home).
+        val radiusMeters =
+            CoarseLocation.snapRadiusMeters(
+                if (browseCenter == null) deckRequest.radiusMeters else deckRequest.radiusMeters.coerceAtMost(SWIPE_BROWSE_RELAX_CAP_METERS),
+            )
         val scopeHash =
             SwipeDeckTokenCodec.deckScopeHash(
                 viewerUserId = viewerUserId,

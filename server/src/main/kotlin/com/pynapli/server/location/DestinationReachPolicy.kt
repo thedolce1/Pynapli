@@ -24,15 +24,14 @@ import javax.sql.DataSource
  *   tie to reach them. A Social member in their Travel preview reaches people where they travel.
  * - G3-G (rural and sparse areas): the threshold is max([REACH_METERS], the actor's HOME sparse
  *   radius), where the home sparse radius ([HomeSparseRadius]) is the step the Grid's sparse ladder
- *   reaches from the actor's effective cell: 100 km in a town or city, 250 or 500 km where fewer than
- *   twelve people live within 100 or 250 km. So anyone a rural member's own widened Grid shows them,
- *   they may contact; a city member's threshold stays 100 km. The sparse radius is a function of the
- *   actor's cell alone (cached per cell, never of the target), always a radius step, and the target is
- *   still judged only by the same cell-to-cell membership test at that step, which the Grid at that
- *   step also answers. The step itself counts people the actor's Grid may not show them (it must not
- *   depend on who asks), so it is a coarse "twelve people within 100 / 250 km" signal about the cell,
- *   never an identity or a distance (SWIPE_IMPLEMENTATION_SPEC, for the privacy re-review). The
- *   "Visiting soon" trip tie stays 100 km.
+ *   reaches for the actor at home: 100 km in a town or city, 250 or 500 km where fewer than twelve
+ *   people the actor's own Grid could show them live within 100 or 250 km of their home cell. So anyone
+ *   a rural member's own widened home Grid shows them, they may contact; a city member's threshold
+ *   stays 100 km, and so does a member in Travel mode. The step counts exactly the actor's own Grid
+ *   (blocks either way, hides and contact blocks left out; accounts under 7 days old never count), so
+ *   it moves only on people the actor already sees, never on someone who blocked or hid from them
+ *   (privacy review 2026-11-30). It never depends on the target; the target is still judged only by
+ *   the same cell-to-cell membership test at that step. The "Visiting soon" trip tie stays 100 km.
  * - It never applies to an existing tie: a direct conversation between the two, a match, anything
  *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
  *   "Visiting soon" trip the target announced into the actor's area.
@@ -119,6 +118,17 @@ class DestinationReachPolicy(
      * depends only on the actor's own cell, never on the target.
      */
     private suspend fun reachMetersFor(actorUserId: UUID): Int = maxOf(REACH_METERS, homeSparseRadius?.reachMetersFor(actorUserId) ?: REACH_METERS)
+
+    /**
+     * G3-G: how far [actorUserId] may start contact without a tie, for the "needs Select" line on a Grid
+     * that shows people farther than that. Null when nothing is metered (Select, or no subscription
+     * service). Only the actor's own reach: nothing about any target.
+     */
+    suspend fun contactReachMetersFor(actorUserId: UUID): Int? {
+        val policy = subscriptionService?.getPolicy(actorUserId) ?: return null
+        if (policy.tier == SubscriptionTier.SELECT) return null
+        return reachMetersFor(actorUserId)
+    }
 
     companion object {
         /**
