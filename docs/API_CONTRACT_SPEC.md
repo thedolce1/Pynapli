@@ -194,6 +194,25 @@ id, key id and key are all set (deletion must be able to revoke).
 - Both: `429 RATE_LIMITED` (`PLACES_SEARCH` 600/h and 2000/day; `PLACES_RESOLVE` 120/day). Backed by
   `PlaceSearchProvider` (today the GeoNames directory); a different provider changes nothing here.
 
+### Playing Tonight map (`POST /v1/tonight/feed/query`, `GET /v1/tonight/feed`, T1)
+
+- No new route: the feed response `TonightFeedResponseDto {items, bubbles}` gains `bubbles:
+  [TonightMapBubbleDto {bubbleKey, latitude, longitude, count, thumbnails: [{url, cacheKey?}] (max 3),
+  sessionIds, placeLabel?}]`, and each `TonightFeedItemDto` a `bubbleKey?`. Both default to empty/null,
+  so older clients ignore them.
+- `bubbleKey` is `z:{x}_{y}` (a 0.02-degree zone; the point is the zone CENTRE, `(2n + 0.5)` hundredths
+  of a degree) or `c:{latE2}_{lonE2}` (a "Just my city" place: a directory city's point, `placeLabel` its
+  name, or a 0.05-degree fallback cell with no label). Never anything finer. A bubble's sessions are
+  exactly the `items` with that `bubbleKey`; `sum(count)` equals the number of rows that have one.
+  Rows whose owner hides distance have `bubbleKey = null` and `zoneKey = null` (list only). A city
+  session's `zoneKey` is the city point's zone.
+- Bubbles are grouped after every feed rule and filter, so the map's filters are the request's
+  (`intent`, `filters.orientations/lifestyleTags/boundaryItems`, lifestyle needs age verification:
+  `403 AGE_VERIFICATION_REQUIRED`). No viewport parameter: the area is always the viewer's own radius
+  around their effective location, so a client cannot scan arbitrary places.
+- Starting a session: `ProposeTonightSessionRequestDto.locationPrecision` `"zone"` (default) | `"city"`,
+  echoed on `TonightSessionDto.locationPrecision`; anything else is `400 INVALID_TONIGHT_PRECISION`.
+
 ### Grid (`POST /v1/grid/query`)
 
 - Cards stay minimal (id, name, thumbnail, online, distance label, linked-partner mini, `verified`,
