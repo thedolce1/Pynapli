@@ -62,3 +62,36 @@ if ($failures.Count -gt 0) {
 }
 
 Write-Host "Web tokens in sync: $($mapping.Count) site vars match PynapliColors."
+
+# G3-F: the vendored map libraries (MapLibre GL JS CSP build, pmtiles) must stay byte-for-byte the npm
+# releases they were extracted from after checking the registry's integrity hashes. Any edit, an
+# unlisted file, or a missing one fails. To upgrade: extract the new release, verify it against the
+# registry's dist.integrity, and regenerate webApp/vendor-maplibre.sha256 (sha256sum format).
+$vendorDir = "webApp/src/wasmJsMain/resources/vendor/maplibre"
+$sumsPath = "webApp/vendor-maplibre.sha256"
+$vendorFailures = @()
+$listed = @{}
+foreach ($line in Get-Content $sumsPath) {
+    if ($line.Trim() -eq "") { continue }
+    $parts = $line.Trim() -split "\s+", 2
+    $name = $parts[1].Trim()
+    $listed[$name] = $true
+    $path = Join-Path $vendorDir $name
+    if (-not (Test-Path $path)) {
+        $vendorFailures += "missing vendored file $name"
+        continue
+    }
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant()
+    if ($actual -ne $parts[0].ToLowerInvariant()) {
+        $vendorFailures += "$name has sha256 $actual, expected $($parts[0])"
+    }
+}
+Get-ChildItem -Path $vendorDir -File | Where-Object { -not $listed.ContainsKey($_.Name) } | ForEach-Object {
+    $vendorFailures += "unlisted vendored file $($_.Name) (add it to $sumsPath after verifying it)"
+}
+if ($vendorFailures.Count -gt 0) {
+    Write-Host "Vendored map libraries changed:" -ForegroundColor Red
+    $vendorFailures | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+    exit 1
+}
+Write-Host "Vendored map libraries match $sumsPath ($($listed.Count) files)."

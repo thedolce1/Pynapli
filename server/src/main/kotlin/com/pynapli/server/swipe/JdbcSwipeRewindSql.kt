@@ -15,7 +15,7 @@ internal fun Connection.findLatestRewindableAction(
             -- action recorded in travel mode is still rewindable while
             -- the user is in that travel city.
             -- Snapped to the viewer's cell, like the deck (L-10/L-14).
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.geom)) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

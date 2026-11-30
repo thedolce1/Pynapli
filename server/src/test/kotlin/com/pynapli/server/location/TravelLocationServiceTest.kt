@@ -61,7 +61,7 @@ class TravelLocationServiceTest {
             val response = service.set(viewer, validRequest("Tokyo", 35.6762, 139.6503))
 
             assertEquals("Tokyo", response.city)
-            assertEquals(35.6762, response.latitude)
+            assertEquals(BrowseCenter.cellOf(35.6762, 139.6503).latitude, response.latitude, "stored at its cell centre")
         }
 
     @Test
@@ -141,8 +141,8 @@ class TravelLocationServiceTest {
             val response = service.set(viewer, validRequest("Tokyo", 35.6762, 139.6503))
 
             assertEquals("Tokyo", response.city)
-            assertEquals(35.6762, response.latitude)
-            assertEquals(139.6503, response.longitude)
+            assertEquals(BrowseCenter.cellOf(35.6762, 139.6503).latitude, response.latitude, "stored at its cell centre")
+            assertEquals(BrowseCenter.cellOf(35.6762, 139.6503).longitude, response.longitude)
             assertEquals(TravelLocationStatus.ACTIVE, response.status)
             assertNull(response.activeUntil)
             // Read-back returns the same row.

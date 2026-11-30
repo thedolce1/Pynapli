@@ -36,8 +36,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * G3-C browse endpoint: a picked point is pinned to the nearest known place (never an arbitrary
- * point) and checked again there, labels come from that place, every plan gets 12 a day, accounts
+ * G3-C browse endpoint (G3-F: a pin may go anywhere): the point is snapped to its cell, labelled from
+ * the nearest directory place (or "Near <place>"), checked there, every plan gets 12 a day, accounts
  * restricted from Travel mode can't browse, and the route answers over HTTP.
  */
 class DestinationBrowseServiceTest {
@@ -69,29 +69,61 @@ class DestinationBrowseServiceTest {
             tokenCodec = codec,
             rateLimitService = rateLimitService,
             riskPolicyService = riskPolicyService,
-            placeRepository = places,
             clock = clock,
         )
 
     @Test
-    fun aPickedPointIsPinnedToTheKnownPlaceAndLabelledFromIt() =
+    fun aDroppedPinIsBrowsedAtItsOwnCellAndLabelledFromTheNearbyPlace() =
         runBlocking {
             val browse = service().start(viewer, picked)
 
             assertEquals("Las Vegas", browse.city, "labels come from the directory, not the client")
             assertEquals("Nevada", browse.region)
             val center = assertNotNull(codec.decode(browse.browseToken, viewer, clock.instant()))
-            assertEquals(BrowseCenter.cellOf(strip.latitude, strip.longitude), center, "the centre is the known place's cell")
+            assertEquals(BrowseCenter.cellOf(picked.latitude, picked.longitude), center, "the centre is the pin's cell, not the city's")
         }
 
     @Test
-    fun aPointWithNoKnownPlaceNearbyCantBeBrowsed() =
+    fun aPinFarFromANamedPlaceIsLabelledNearTheClosestOne() =
+        runBlocking {
+            // About 20 km out in the desert: no place within ~5 km, Las Vegas within ~50 km.
+            val desert = picked.copy(latitude = 36.35, longitude = -115.30, city = "Xclub")
+            val browse = service().start(viewer, desert)
+
+            assertEquals("Near Las Vegas", browse.city, "a venue name the client sent never becomes the label")
+            val center = assertNotNull(codec.decode(browse.browseToken, viewer, clock.instant()))
+            assertEquals(BrowseCenter.cellOf(36.35, -115.30), center)
+        }
+
+    @Test
+    fun aPinIsLabelledByTheNearestCityNeverAPostalPlaceName() =
+        runBlocking {
+            // A postal centroid nearer the pin than the city's own row: its postal place name must not
+            // become the label.
+            val postal = strip.copy(kind = "postal", postalCode = "89109", name = "Las Vegas (Paradise / Strip)", latitude = 36.19, longitude = -115.13)
+            val places = BrowseTestCityAndPostal(city = strip, postal = postal)
+            val browse = service(places = places).start(viewer, picked)
+            assertEquals("Las Vegas", browse.city)
+        }
+
+    @Test
+    fun aPinNowhereNearTheDirectoryIsStillBrowsableWhenNoRegionRuleIsSet() =
+        runBlocking {
+            val browse = service(places = BrowseTestPlaces(null)).start(viewer, picked)
+
+            assertEquals("Vegas!!", browse.city, "without a directory place the client's own label stands")
+            val center = assertNotNull(codec.decode(browse.browseToken, viewer, clock.instant()))
+            assertEquals(BrowseCenter.cellOf(picked.latitude, picked.longitude), center)
+        }
+
+    @Test
+    fun aPinWhoseCountryIsUnknownIsRefusedWhileARegionRuleIsSet() =
         runBlocking {
             val error =
                 assertFailsWith<TravelLocationException> {
-                    service(places = BrowseTestPlaces(null)).start(viewer, picked)
+                    service(places = BrowseTestPlaces(null), regionPolicy = ConfiguredTravelRegionPolicy.parse("AE=blocked")).start(viewer, picked)
                 }
-            assertEquals("INVALID_TRAVEL_COORDINATES", error.code)
+            assertEquals("TRAVEL_REGION_UNAVAILABLE", error.code, "fails closed: the unknown place could be a restricted one")
         }
 
     @Test
@@ -211,6 +243,46 @@ private class BrowseTestPlaces(
         longitude: Double,
         maxDegrees: Double,
     ): TravelPlaceRecord? = place?.takeIf { kotlin.math.abs(it.latitude - latitude) <= maxDegrees && kotlin.math.abs(it.longitude - longitude) <= maxDegrees }
+
+    override suspend fun loadedDatasetVersion(): String? = "test"
+
+    override suspend fun replaceDataset(
+        version: String,
+        rows: Sequence<TravelPlaceRow>,
+    ): Int = 0
+}
+
+/** A city and a postal centroid; the centroid is always the nearest place of any kind. */
+private class BrowseTestCityAndPostal(
+    private val city: TravelPlaceRecord,
+    private val postal: TravelPlaceRecord,
+) : TravelPlaceRepository {
+    override suspend fun searchCities(
+        namePrefix: String,
+        limit: Int,
+    ): List<TravelPlaceRecord> = listOf(city)
+
+    override suspend fun searchPostal(
+        postalPrefix: String,
+        limit: Int,
+    ): List<TravelPlaceRecord> = listOf(postal)
+
+    override suspend fun nearestCountryCode(
+        latitude: Double,
+        longitude: Double,
+    ): String = city.countryCode
+
+    override suspend fun nearestPlace(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord = postal
+
+    override suspend fun nearestCity(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord = city
 
     override suspend fun loadedDatasetVersion(): String? = "test"
 

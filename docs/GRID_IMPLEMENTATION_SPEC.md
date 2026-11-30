@@ -232,8 +232,14 @@ cell) only:
   SQL, stores `accuracy_meters = NULL` and sets `geohash` to the cell label. Nothing observable
   changed: every reader already went through the cell helpers, and snapping is idempotent. The 1.6 km
   pre-filter padding was sized for raw points and is now more than enough; it is left as is.
-  `travel_locations.geom` (a picked place, not a device fix) is stored as given and read through the
-  same cells.
+  Travel points and planned trips (G3-F: a pin may be dropped anywhere, likely the hotel) keep two
+  points (V133). `travel_locations.geom` and `travel_trips.latitude/longitude` are what OTHER people
+  are matched, measured and ordered against (Grid membership, distance bucket, order, Visiting soon,
+  the reach rule): the labelled directory city's cell, or a coarse 0.05-degree cell when no city is
+  within ~50 km. `own_geom` / `own_latitude,own_longitude` hold the pin's ~1 km cell and are read only
+  for the traveller's own centre (`COALESCE(tl.own_geom, tl.geom)` in `viewerCenterGeomSql` and the
+  other viewer-centre CTEs) and the echo back to them. Labels come from the directory, never from what
+  the client searched for. Without a directory (dev and unit tests) both points are the pin's cell.
 - **Displayed distance:** cell to cell, then bucketed: under 2 km reads "1 km", whole km to 10 km,
   5 km steps to 50 km, 10 km steps beyond. Deterministic (no per-request noise to average out).
 - **Order:** rank tier first (boosted, everyone else, demoted; see "Ranking"), then a whole-km bucket
@@ -244,11 +250,16 @@ cell) only:
   effective location (a traveller matches only where they travel, never by home). The GiST
   pre-filter pads the radius by 1.6 km of cell slack.
 
-- **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a known
-  place's cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell,
-  nobody else's query reads it, and Visiting soon ignores it (trips into the viewer's own area). A
-  browse centre can only be a directory place and every plan gets 12 a day, so it can't be walked
-  cell by cell. The Select reach rule answers only what the Grid's 100 km step already answers: it
+- **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a
+  cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell, nobody
+  else's query reads it, and Visiting soon ignores it (trips into the viewer's own area).
+- **Arbitrary pins (G3-F, founder decision 2026-11-29):** browse, Travel mode and planned trips accept
+  a point anywhere, not only a directory place. The server snaps it to its cell before anything else
+  (labels, region policy, storage, the echo back), so no exact pin is kept or returned; the region
+  policy reads the cell's country from the directory and refuses an unknown country while any rule
+  is set. The ~1 km cell is the floor of what browsing reveals, not a guarantee: a browse centre is
+  never finer than the cell everyone is already read at, so no answer is finer than cell to cell; the
+  12-a-day cap only limits how many centres one account samples. The Select reach rule answers only what the Grid's 100 km step already answers: it
   judges only the target's effective location (Travel point, else home), never a traveller's home,
   which the Grid never reveals either; only for people the Grid would show (constant for hidden,
   incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied

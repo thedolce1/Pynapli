@@ -24,8 +24,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.edit
+import com.pynapli.app.location.AndroidDestinationMapRenderer
+import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.DeviceLocation
 import com.pynapli.app.location.LocationSettingsAccess
+import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.location.refreshInBackground
 import com.pynapli.app.location.silentLocationRefreshAllowed
@@ -78,6 +81,12 @@ class MainActivity : ComponentActivity() {
     private val locationSettingsAccess by lazy {
         LocationSettingsAccess(opener = AndroidLocationSettingsOpener(this))
     }
+
+    // G3-F: the destination picker's live map, only when the build carries a basemap archive
+    // (PYNAPLI_MAP_TILES_URL); without one the picker is search-only.
+    private val destinationMapAccess by lazy {
+        DestinationMapAccess.fromTilesUrl(AndroidDestinationMapRenderer(), BuildConfig.PYNAPLI_MAP_TILES_URL)
+    }
     private val mediaPickerLauncher =
         registerForActivityResult(
             ActivityResultContracts.PickVisualMedia(),
@@ -128,19 +137,21 @@ class MainActivity : ComponentActivity() {
                 null -> PynapliBootSplash()
                 else ->
                     ProvideLocationSettingsAccess(locationSettingsAccess) {
-                        PynapliApp(
-                            graph = graph.pynapliAppGraph,
-                            platform =
-                                PynapliPlatform(
-                                    onUseCurrentLocation = ::requestCurrentLocation,
-                                    onPickMediaForAlbum = ::pickMediaForAlbum,
-                                    onPickConversationPhoto = ::pickConversationPhoto,
-                                    onPickVerificationSelfie = ::pickVerificationSelfie,
-                                    onSetDiscreetIcon = ::applyLauncherIcon,
-                                    devLoginCredentials = graph.devLoginCredentials,
-                                    testerDiagnosticLabel = graph.testerDiagnosticLabel,
-                                ),
-                        )
+                        ProvideDestinationMapAccess(destinationMapAccess) {
+                            PynapliApp(
+                                graph = graph.pynapliAppGraph,
+                                platform =
+                                    PynapliPlatform(
+                                        onUseCurrentLocation = ::requestCurrentLocation,
+                                        onPickMediaForAlbum = ::pickMediaForAlbum,
+                                        onPickConversationPhoto = ::pickConversationPhoto,
+                                        onPickVerificationSelfie = ::pickVerificationSelfie,
+                                        onSetDiscreetIcon = ::applyLauncherIcon,
+                                        devLoginCredentials = graph.devLoginCredentials,
+                                        testerDiagnosticLabel = graph.testerDiagnosticLabel,
+                                    ),
+                            )
+                        }
                     }
             }
         }

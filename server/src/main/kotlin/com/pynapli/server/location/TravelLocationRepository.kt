@@ -39,12 +39,20 @@ interface TravelLocationRepository {
     ): Int
 }
 
+/**
+ * [latitude]/[longitude] are the traveller's own pin (its ~1 km cell): their own centre and the
+ * echo back to them. [publicLatitude]/[publicLongitude] are what everyone else is matched and
+ * measured against (V133): the labelled directory city, or a coarse 0.05-degree cell, so a trip to a
+ * hotel never shows locals the hotel's cell.
+ */
 data class TravelLocationUpsert(
     val latitude: Double,
     val longitude: Double,
     val city: String,
     val region: String?,
     val country: String?,
+    val publicLatitude: Double = latitude,
+    val publicLongitude: Double = longitude,
 )
 
 data class TravelLocationRecord(

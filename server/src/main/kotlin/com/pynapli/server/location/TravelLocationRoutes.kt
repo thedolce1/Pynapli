@@ -24,8 +24,27 @@ fun Application.configureTravelLocationRoutes(
     travelPlaceSearchService: TravelPlaceSearchService,
     travelTripService: TravelTripService? = null,
     destinationBrowseService: DestinationBrowseService? = null,
+    destinationPlaceSearchService: DestinationPlaceSearchService? = null,
 ) {
     routing {
+        // G3-F map picker: destination search behind PlaceSearchProvider (today the GeoNames
+        // directory). Suggestions carry snapped points; resolve is for providers that only return ids.
+        // POST with JSON bodies on purpose: a typed venue name or a directory id (which carries
+        // coordinates) must never sit in a URL, where proxies, load balancers and CDNs log it.
+        if (destinationPlaceSearchService != null) {
+            post("/v1/places/search") {
+                val user = call.authenticatedUser(authService)
+                val request = call.receive<com.pynapli.shared.network.dto.PlaceSearchRequestDto>()
+                call.respond(destinationPlaceSearchService.search(user.id, request.query, request.sessionToken))
+            }
+
+            post("/v1/places/resolve") {
+                val user = call.authenticatedUser(authService)
+                val request = call.receive<com.pynapli.shared.network.dto.PlaceResolveRequestDto>()
+                call.respond(destinationPlaceSearchService.resolve(user.id, request.placeId, request.sessionToken))
+            }
+        }
+
         // Type-ahead place resolution for the free-text travel picker. Sub-minimum
         // queries return an empty list so the client needs no length special-casing.
         get("/v1/location/travel/search") {

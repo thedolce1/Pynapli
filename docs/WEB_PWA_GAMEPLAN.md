@@ -111,7 +111,7 @@ an endless splash; error handlers and a 45s watchdog guarantee a visible failure
 
 The app's `index.html` carries no CSP of its own (its inline boot scripts and the wasm bundle make a
 meta policy easy to get wrong without a boot test). Set these on the hosting site for the app (a
-second Firebase Hosting site's `firebase.json`, separate from the marketing site's, whose
+second Firebase Hosting site, separate from the marketing site's, whose
 `same-origin` COOP would break the sign-in popups):
 
 ```
@@ -122,8 +122,8 @@ Content-Security-Policy:
   style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style;
   frame-src https://accounts.google.com/gsi/ https://appleid.apple.com;
   connect-src 'self' https://api.pynapli.com wss://api.pynapli.com https://storage.googleapis.com
-              https://accounts.google.com/gsi/ https://appleid.apple.com;
-  img-src 'self' data: blob: https://storage.googleapis.com;
+              https://accounts.google.com/gsi/ https://appleid.apple.com https://tiles.pynapli.com;
+  img-src 'self' data: blob: https://storage.googleapis.com; worker-src 'self';
   font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 Cross-Origin-Opener-Policy: same-origin-allow-popups
 ```
@@ -135,9 +135,24 @@ Cross-Origin-Opener-Policy: same-origin-allow-popups
   JS): the script origin is the documented SDK URL, and `appleid.apple.com` is the authorization
   origin. Confirm both in the browser console (CSP violations are logged there) on the first live
   run, and add whatever the console reports.
+- `https://tiles.pynapli.com` is the destination map's tile host (G3-F: the Protomaps archive and its
+  `fonts/`, PATH_TO_TESTERS A11); use the host in `window.__PYNAPLI_MAP_TILES_URL__`. MapLibre GL JS
+  and pmtiles are vendored and same-origin (`/vendor/maplibre/`, the CSP build: no `'unsafe-eval'`
+  and no `blob:` workers), so `script-src` needs nothing new and `worker-src` is just `'self'`; the map element's inline
+  styles are covered by `style-src 'unsafe-inline'`.
 - The two `sha256-` values are the hashes of `index.html`'s inline scripts; regenerate them on every
   edit of those scripts (see `web/HOSTING.md`, "regenerating the script hashes"). The media origin
   is the signed-URL bucket host; adjust if it differs.
+- **The app site's config is checked in: `firebase.app.json`** (G3-F), with exactly this policy and
+  the current boot-script hashes filled in, an SPA rewrite and `public` =
+  `webApp/build/dist/wasmJs/productionExecutable`. It names the Hosting site `pynapli-app`, so it can
+  never overwrite the marketing site: create that site once (`firebase hosting:sites:create
+  pynapli-app`, then point `app.pynapli.com` at it) and deploy with
+  `firebase deploy --only hosting --config firebase.app.json`. The root `firebase.json` stays the
+  marketing site only (no map there). Hashes are of the LF bytes (`.gitattributes` forces LF).
+- `worker-src 'self'` and `img-src data: blob:` are the two directives MapLibre GL JS documents
+  (maplibre.org/maplibre-gl-js/docs, "CSP Directives"); the worker is the same-origin
+  `/vendor/maplibre/maplibre-gl-csp-worker.js` set with `setWorkerUrl`.
 
 ## Open items
 

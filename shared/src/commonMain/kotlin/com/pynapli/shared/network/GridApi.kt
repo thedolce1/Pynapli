@@ -8,12 +8,14 @@ import com.pynapli.shared.network.dto.FavoriteStatusDto
 import com.pynapli.shared.network.dto.GridCountResponseDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.GridQueryResponseDto
+import com.pynapli.shared.network.dto.PlaceSuggestionsDto
 import com.pynapli.shared.network.dto.SavedGridFilterDto
 import com.pynapli.shared.network.dto.SavedGridFiltersListDto
 import com.pynapli.shared.network.dto.SavedSwipeFilterDto
 import com.pynapli.shared.network.dto.SavedSwipeFiltersListDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import com.pynapli.shared.network.dto.TravelLocationDto
+import com.pynapli.shared.network.dto.TravelPlaceDto
 import com.pynapli.shared.network.dto.TravelPlaceSearchResponseDto
 
 /**
@@ -82,6 +84,22 @@ interface GridApi {
 
     /** Type-ahead place search for the free-text travel picker (city name or ZIP/postal code). */
     suspend fun searchTravelPlaces(query: String): AppResult<TravelPlaceSearchResponseDto>
+
+    /**
+     * G3-F: destination suggestions from the server's place search (provider-neutral). [sessionToken]
+     * is a fresh random UUID per search session, never derived from the account; providers that bill
+     * by session group calls with it. A failure leaves the client on the directory Travel search.
+     */
+    suspend fun searchMapPlaces(
+        query: String,
+        sessionToken: String,
+    ): AppResult<PlaceSuggestionsDto> = notSupported()
+
+    /** G3-F: a picked suggestion as a snapped point with city-level labels; ends the search session. */
+    suspend fun resolveMapPlace(
+        placeId: String,
+        sessionToken: String,
+    ): AppResult<TravelPlaceDto> = notSupported()
 }
 
 // Default for the Favorites calls so hand-written test fakes of the whole client keep compiling.

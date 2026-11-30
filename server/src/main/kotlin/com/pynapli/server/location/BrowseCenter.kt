@@ -59,7 +59,7 @@ data class BrowseCenter(
  */
 internal fun viewerCenterGeomSql(
     browseCenter: BrowseCenter?,
-    travelGeom: String = "tl.geom",
+    travelGeom: String = "COALESCE(tl.own_geom, tl.geom)",
     homeGeom: String = "ul.geom",
 ): String =
     if (browseCenter == null) {

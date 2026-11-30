@@ -75,6 +75,32 @@ class TravelPlaceRepositoryIntegrationTest :
             }
         }
 
+        "LIKE wildcards in a query match only themselves" {
+            runBlocking {
+                val repository = JdbcTravelPlaceRepository(dataSource)
+                repository.replaceDataset("fixture-v1", fixtureRows())
+
+                assertEquals(emptyList(), repository.searchCities("%", 8), "a bare % must not list the directory")
+                assertEquals(emptyList(), repository.searchCities("_as", 8), "_ is not a one-character wildcard")
+                assertEquals(emptyList(), repository.searchPostal("%", 8))
+                assertEquals(emptyList(), repository.searchPostal("8910_", 8))
+                assertEquals(listOf("Las Vegas"), repository.searchCities("las v", 8).map { it.name }, "ordinary prefixes still match")
+                assertEquals("\\%a\\_b\\\\", likePrefixLiteral("%a_b\\"))
+            }
+        }
+
+        "G3-F: a pin is labelled by the nearest city row, never a nearer postal centroid" {
+            runBlocking {
+                val repository = JdbcTravelPlaceRepository(dataSource)
+                repository.replaceDataset("fixture-v1", fixtureRows())
+
+                // Right on the M5V centroid: nearestPlace finds the postal row, nearestCity the city.
+                assertEquals("postal", repository.nearestPlace(43.6444, -79.3937, 0.05)?.kind)
+                assertEquals("Toronto", repository.nearestCity(43.6444, -79.3937, 0.1)?.name)
+                assertEquals(null, repository.nearestCity(43.6444, -79.3937, 0.01))
+            }
+        }
+
         "the nearest country is resolved from coordinates, including near a border" {
             runBlocking {
                 val repository = JdbcTravelPlaceRepository(dataSource)

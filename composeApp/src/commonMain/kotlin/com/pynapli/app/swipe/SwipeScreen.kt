@@ -407,6 +407,9 @@ fun SwipeScreen(
                     stateHolder.load(ownerUserId = viewerUserId)
                 }
             },
+            // G3-F: place search results and the map pin.
+            onSelectSuggestion = { suggestion -> scope.launch { travelLocationStateHolder?.selectSuggestion(suggestion) } },
+            onMovePin = { latitude, longitude -> travelLocationStateHolder?.movePin(latitude, longitude) },
         )
     }
 

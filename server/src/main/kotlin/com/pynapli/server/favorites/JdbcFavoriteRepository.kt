@@ -130,7 +130,7 @@ internal class JdbcFavoriteRepository(
 private val LIST_VISIBLE_FAVORITES =
     """
     WITH viewer_location AS (
-        SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.geom)) AS geom
         FROM user_locations ul
         LEFT JOIN travel_locations tl
           ON tl.user_id = ul.user_id

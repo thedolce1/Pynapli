@@ -17,11 +17,14 @@ import java.util.UUID
  *   or visibility, so nobody at the destination ever sees the browser there (nobody else's query can
  *   read a browse centre; it lives only in a token the browser sends back).
  * - The destination goes through the same checks as a Travel switch ([TravelLocationService.validatedPlace]:
- *   name lengths, coordinate range, region policy on the real coordinates, age gate), then is pinned
- *   to the nearest known place from the travel directory when one is loaded, and snapped to its
- *   location cell. Arbitrary points between places can't be browsed, which with the daily cap
- *   ([RateLimitedAction.TRAVEL_BROWSE]) keeps the browse centre from being walked cell by cell to
- *   triangulate anyone's distance.
+ *   name lengths, coordinate range, snapping to its 0.01-degree location cell, labels from the travel
+ *   directory, region policy and age gate on that cell, failing closed where its country is unknown
+ *   and a region rule is set).
+ * - G3-F (founder decision 2026-11-29): the point may be dropped anywhere on the map, not only on a
+ *   known place. The ~1 km cell is the floor of what browsing reveals, not a guarantee: a browse
+ *   centre is never finer than the cell every location is read at, so no answer is finer than cell to
+ *   cell; the daily cap ([RateLimitedAction.TRAVEL_BROWSE], 12 a day on every plan) only limits how
+ *   many centres one account samples. The exact pin is never stored.
  * - Accounts restricted from Travel mode by risk can't browse either.
  *
  * What stays Select (DestinationReachPolicy): starting a conversation, a Spark, an album request or a
@@ -32,7 +35,6 @@ class DestinationBrowseService(
     private val tokenCodec: BrowseTokenCodec,
     private val rateLimitService: RateLimitService? = null,
     private val riskPolicyService: RiskPolicyService? = null,
-    private val placeRepository: TravelPlaceRepository? = null,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     suspend fun start(
@@ -42,33 +44,14 @@ class DestinationBrowseService(
         if (riskPolicyService?.isTravelRestricted(viewerUserId) == true) {
             throw TravelLocationException("RISK_RESTRICTED")
         }
-        // Validate before spending the allowance, so a mistyped place costs nothing.
-        val asked = travelLocationService.validatedPlace(viewerUserId, request)
-        // Pin to the known place and check THAT again (region policy, age gate on where it really is),
-        // with its own labels, so the client's coordinates and names never decide anything.
-        val place =
-            if (placeRepository == null) {
-                asked
-            } else {
-                val known =
-                    placeRepository.nearestPlace(asked.latitude, asked.longitude, PLACE_MATCH_DEGREES)
-                        ?: throw TravelLocationException("INVALID_TRAVEL_COORDINATES")
-                travelLocationService.validatedPlace(
-                    viewerUserId,
-                    SetTravelLocationRequestDto(
-                        latitude = known.latitude,
-                        longitude = known.longitude,
-                        city = known.name,
-                        region = known.region,
-                        country = known.countryCode,
-                    ),
-                )
-            }
-        val pinned = place.latitude to place.longitude
+        // Validate before spending the allowance, so a mistyped place costs nothing. The result is
+        // already the cell centre, labelled from the directory, so the client's coordinates and names
+        // never decide anything.
+        val place = travelLocationService.validatedPlace(viewerUserId, request)
         if (rateLimitService?.check(viewerUserId, RateLimitedAction.TRAVEL_BROWSE)?.allowed == false) {
             throw TravelLocationException("TRAVEL_BROWSE_LIMITED")
         }
-        val center = BrowseCenter.cellOf(latitude = pinned.first, longitude = pinned.second)
+        val center = BrowseCenter.cellOf(latitude = place.latitude, longitude = place.longitude)
         val expiresAt = clock.instant().plus(TOKEN_TTL)
         return BrowseLocationDto(
             browseToken = tokenCodec.encode(viewerUserId, center, expiresAt),
@@ -88,9 +71,6 @@ class DestinationBrowseService(
     companion object {
         /** A browse session lasts this long; the client then falls back to nearby. */
         val TOKEN_TTL: Duration = Duration.ofHours(12)
-
-        /** How far (degrees, ~5 km) a picked point may be from the directory place it is pinned to. */
-        const val PLACE_MATCH_DEGREES: Double = 0.05
     }
 }
 
