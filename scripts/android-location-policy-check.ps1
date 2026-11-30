@@ -1,7 +1,10 @@
 ﻿param(
     [string]$ManifestPath = "androidApp\src\main\AndroidManifest.xml",
     [string]$MainActivityPath = "androidApp\src\main\kotlin\com\pynapli\app\MainActivity.kt",
-    [switch]$RunUnitTests
+    [switch]$RunUnitTests,
+    # After a build: also check the MERGED manifest (what Play sees), where libraries add permissions
+    # and features of their own (G3-F: MapLibre). verify-android passes it after assembleDebug.
+    [switch]$CheckMergedManifest
 )
 
 $ErrorActionPreference = "Stop"
@@ -64,6 +67,26 @@ Assert-Contains $onStopBody "pendingLocationSignal\s*=\s*null" "MainActivity.onS
 # PynapliCommonGraph.startRealtime; onStop must cancel all of it so no socket outlives the foreground.
 Assert-Contains $onStopBody "realtimeJobs\.forEach \{ it\.cancel\(\) \}" "MainActivity.onStop must stop the realtime streams (Grid presence, Activity, Messages)."
 Assert-Contains $onStopBody "realtimeJobs\s*=\s*emptyList\(\)" "MainActivity.onStop must clear realtimeJobs after canceling."
+
+# G3-F: MapLibre's AAR asks for ACCESS_WIFI_STATE (its code never uses Wi-Fi APIs); the app removes it.
+Assert-Contains $manifest "android\.permission\.ACCESS_WIFI_STATE`"\s*tools:node=`"remove`"" "AndroidManifest must remove the ACCESS_WIFI_STATE permission MapLibre adds (tools:node=`"remove`")."
+
+if ($CheckMergedManifest) {
+    # Found by search rather than a fixed path: AGP has moved this output between versions.
+    $merged =
+        Get-ChildItem -Path "androidApp\build\intermediates" -Recurse -Filter AndroidManifest.xml -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "merged_manifest" -and $_.FullName -match "[Dd]ebug" } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+    if ($null -eq $merged) {
+        throw "No merged debug manifest under androidApp\build\intermediates; run after :androidApp:assembleDebug."
+    }
+    $mergedText = Get-Content $merged.FullName -Raw
+    Assert-NotContains $mergedText "android\.permission\.ACCESS_BACKGROUND_LOCATION" "Merged manifest: a library added background location ($($merged.FullName))."
+    Assert-NotContains $mergedText "android\.permission\.ACCESS_WIFI_STATE" "Merged manifest: ACCESS_WIFI_STATE came back ($($merged.FullName))."
+    Assert-NotContains $mergedText "android\.hardware\.vulkan\.version`"\s*android:required=`"true`"" "Merged manifest requires Vulkan: use org.maplibre.gl:android-sdk-opengl, not android-sdk."
+    Write-Host "Merged manifest check passed: $($merged.FullName)"
+}
 
 if ($RunUnitTests) {
     .\gradlew.bat :composeApp:desktopTest --tests com.pynapli.app.location.LocationStateHolderTest --console=plain

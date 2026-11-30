@@ -1,0 +1,26 @@
+{
+  "hosting": {
+    "site": "pynapli-app",
+    "public": "webApp/build/dist/wasmJs/productionExecutable",
+    "ignore": ["firebase.json", "firebase.app.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [{ "source": "**", "destination": "/index.html" }],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Khx6IeEmqswBRGBN2I+nDevDkQ6y9y4JmXrLgfzozRc=' 'sha256-HeKcmhvdyQuDRbrAkDuATuA1A+gqOx/cMxhwSa2HhoI=' https://accounts.google.com/gsi/client https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/ https://appleid.apple.com; connect-src 'self' https://api.pynapli.com wss://api.pynapli.com https://storage.googleapis.com https://accounts.google.com/gsi/ https://appleid.apple.com https://tiles.pynapli.com; img-src 'self' data: blob: https://storage.googleapis.com; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+          },
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=63072000; includeSubDomains; preload"
+          },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+          { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }
+        ]
+      }
+    ]
+  }
+}

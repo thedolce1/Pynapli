@@ -21,9 +21,10 @@ import java.util.UUID
  *   directory, region policy and age gate on that cell, failing closed where its country is unknown
  *   and a region rule is set).
  * - G3-F (founder decision 2026-11-29): the point may be dropped anywhere on the map, not only on a
- *   known place. What still stops the browse centre being walked cell by cell to triangulate anyone's
- *   distance is the cell itself (~1 km, the precision every location is read at) and the daily cap
- *   ([RateLimitedAction.TRAVEL_BROWSE], 12 a day on every plan). The exact pin is never stored.
+ *   known place. The ~1 km cell is the floor of what browsing reveals, not a guarantee: a browse
+ *   centre is never finer than the cell every location is read at, so no answer is finer than cell to
+ *   cell; the daily cap ([RateLimitedAction.TRAVEL_BROWSE], 12 a day on every plan) only limits how
+ *   many centres one account samples. The exact pin is never stored.
  * - Accounts restricted from Travel mode by risk can't browse either.
  *
  * What stays Select (DestinationReachPolicy): starting a conversation, a Spark, an album request or a

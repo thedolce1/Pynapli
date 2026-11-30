@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- G3-F: MapLibre's AAR declares this, but its code calls no Wi-Fi API (checked in the 13.7.1
+         classes); ACCESS_NETWORK_STATE stays, its ConnectivityReceiver needs it. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
     <application
         android:name=".PynapliApplication"

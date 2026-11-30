@@ -146,7 +146,7 @@ class JdbcDestinationReachRepository(
                 .prepareStatement(
                     """
                     WITH actor_center AS (
-                        SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.geom)) AS geom
                         FROM user_locations ul
                         LEFT JOIN travel_locations tl
                           ON tl.user_id = ul.user_id

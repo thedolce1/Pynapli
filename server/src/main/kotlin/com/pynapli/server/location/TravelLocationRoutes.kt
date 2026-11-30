@@ -29,19 +29,19 @@ fun Application.configureTravelLocationRoutes(
     routing {
         // G3-F map picker: destination search behind PlaceSearchProvider (today the GeoNames
         // directory). Suggestions carry snapped points; resolve is for providers that only return ids.
+        // POST with JSON bodies on purpose: a typed venue name or a directory id (which carries
+        // coordinates) must never sit in a URL, where proxies, load balancers and CDNs log it.
         if (destinationPlaceSearchService != null) {
-            get("/v1/places/search") {
+            post("/v1/places/search") {
                 val user = call.authenticatedUser(authService)
-                val query = call.request.queryParameters["q"].orEmpty()
-                val session = call.request.queryParameters["session"]
-                call.respond(destinationPlaceSearchService.search(user.id, query, session))
+                val request = call.receive<com.pynapli.shared.network.dto.PlaceSearchRequestDto>()
+                call.respond(destinationPlaceSearchService.search(user.id, request.query, request.sessionToken))
             }
 
-            get("/v1/places/resolve") {
+            post("/v1/places/resolve") {
                 val user = call.authenticatedUser(authService)
-                val placeId = call.request.queryParameters["placeId"]
-                val session = call.request.queryParameters["session"]
-                call.respond(destinationPlaceSearchService.resolve(user.id, placeId, session))
+                val request = call.receive<com.pynapli.shared.network.dto.PlaceResolveRequestDto>()
+                call.respond(destinationPlaceSearchService.resolve(user.id, request.placeId, request.sessionToken))
             }
         }
 

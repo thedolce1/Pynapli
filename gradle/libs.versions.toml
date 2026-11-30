@@ -51,8 +51,8 @@ googleId = "1.2.1"
 # The OpenGL ES artifact (android-sdk-opengl) on purpose: the default android-sdk AAR declares
 # <uses-feature android.hardware.vulkan.version required="true">, which would hide the app on Play
 # from every device without Vulkan 1.0. Both AARs: minSdkVersion 23, minCompileSdk 34 (checked in
-# the published AAR manifests). They add ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE to the merged
-# manifest (location permissions are already ours).
+# the published AAR manifests). They add ACCESS_NETWORK_STATE (kept) and ACCESS_WIFI_STATE (removed in
+# androidApp's manifest; the policy check reads the merged manifest). Location permissions are already ours.
 maplibreAndroid = "13.7.1"
 # Not consumed by Gradle: recorded here so every external map version has one home.
 # - MapLibre Native iOS, added in Xcode via SPM (github.com/maplibre/maplibre-gl-native-distribution,

@@ -448,7 +448,7 @@ interface TravelLocationRepository {
                 .AppError("NOT_SUPPORTED", "Not available."),
         )
 
-    /** G3-F place search (GET /v1/places/search); NOT_SUPPORTED keeps the directory Travel search. */
+    /** G3-F place search (POST /v1/places/search); NOT_SUPPORTED keeps the directory Travel search. */
     suspend fun searchMapPlaces(
         query: String,
         sessionToken: String,
@@ -458,7 +458,7 @@ interface TravelLocationRepository {
                 .AppError("NOT_SUPPORTED", "Not available."),
         )
 
-    /** G3-F: a suggestion that came without a point (GET /v1/places/resolve). */
+    /** G3-F: a suggestion that came without a point (POST /v1/places/resolve). */
     suspend fun resolveMapPlace(
         placeId: String,
         sessionToken: String,
