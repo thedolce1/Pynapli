@@ -46,7 +46,10 @@ class DestinationMapPickerStateTest {
 
             assertEquals(listOf(listed), holder.state.value.suggestions)
             assertEquals("Place data from GeoNames", holder.state.value.suggestionAttribution)
-            assertTrue(holder.state.value.searchResults.isEmpty())
+            assertTrue(
+                holder.state.value.searchResults
+                    .isEmpty(),
+            )
             assertEquals(listOf("Xclub Etobicoke" to "session-1"), repository.mapSearches)
             assertEquals(0, repository.directorySearches)
         }

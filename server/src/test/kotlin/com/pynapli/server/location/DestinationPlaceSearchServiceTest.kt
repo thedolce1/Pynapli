@@ -100,8 +100,22 @@ class DestinationPlaceSearchServiceTest {
     @Test
     fun oneTypoIsForgiven() =
         runBlocking {
-            assertEquals("Sudbury", service().search(viewer, "sudbry", session).items.firstOrNull()?.primaryText)
-            assertEquals("Toronto", service().search(viewer, "tornto", session).items.firstOrNull()?.primaryText)
+            assertEquals(
+                "Sudbury",
+                service()
+                    .search(viewer, "sudbry", session)
+                    .items
+                    .firstOrNull()
+                    ?.primaryText,
+            )
+            assertEquals(
+                "Toronto",
+                service()
+                    .search(viewer, "tornto", session)
+                    .items
+                    .firstOrNull()
+                    ?.primaryText,
+            )
         }
 
     @Test
@@ -134,7 +148,12 @@ class DestinationPlaceSearchServiceTest {
     @Test
     fun aDirectoryIdResolvesBackToItsPlace() =
         runBlocking {
-            val id = service().search(viewer, "Sudbury", session).items.single().placeId
+            val id =
+                service()
+                    .search(viewer, "Sudbury", session)
+                    .items
+                    .single()
+                    .placeId
             val place = service().resolve(viewer, id, session)
             assertEquals("Sudbury", place.city)
             assertEquals(BrowseCenter.cellOf(sudbury.latitude, sudbury.longitude).latitude, place.latitude)
