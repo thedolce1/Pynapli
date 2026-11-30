@@ -132,6 +132,13 @@ every change must keep.
   which is validated and discarded). `geohash` is the cell label `"lat:lon"` to two decimals,
   rounded to nearest (`pynapli_location_cell_label`), and nothing reads it. V116 backfilled existing rows.
   Earlier precise points remain in backups and WAL until rotated.
+- **Public cell vs own cell (V134).** `user_locations.geom` is the PUBLIC cell (what everyone else
+  sees, GiST-indexed); `own_geom` (NOT NULL) is the member's latest reported cell, read only where the
+  member is the viewer; `public_pending_since` (nullable, partial index) marks a newer own cell that
+  becomes public after 5 minutes in it. A first-ever location is public at once. The trigger
+  `user_locations_store_public_cell` (`pynapli_user_locations_public_cell`) enforces this for every
+  writer, and `PublicLocationPromotionWorker` sweeps due rows every minute. Both columns are cells;
+  `geohash` labels the public cell. See GRID_IMPLEMENTATION_SPEC "Location privacy".
 - `travel_locations.geom` and `travel_trips.latitude/longitude` are picked places, not device fixes.
   They are stored as given; every reader goes through the cell helpers.
 - PostGIS `geography(Point, 4326)` with a GiST index backs proximity queries.

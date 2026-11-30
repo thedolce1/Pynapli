@@ -243,6 +243,29 @@ cell) only:
 - **Radius:** snapped up to 2, 5, 10, 25, 50 or 100 km; membership is cell-to-cell on the
   effective location (a traveller matches only where they travel, never by home). The GiST
   pre-filter pads the radius by 1.6 km of cell slack.
+- **Public cell, ~5 minutes behind (V134, founder decision 2026-11-29):** others see a member's new
+  cell only after about 5 minutes in it, so a member watched while moving does not leave a trail of
+  cells, one per update. `user_locations.geom` is the PUBLIC cell, the one every reader that looks
+  at a person *as seen by someone else* uses: Grid membership, distance bucket and order on the
+  target side, profile distance, favorites distance, the Tonight feed (owner distance and zone),
+  Activity row distances (actor side), Swipe deck membership and action eligibility of the target,
+  rewound cards, and the reach rule's target side. Its GiST index is unchanged. `own_geom` is the
+  member's latest reported cell and is used only where the member is the viewer: their own Grid,
+  Swipe, Visiting soon and Tonight centres, the distances they see, the reach rule's actor side and
+  the impossible-travel signal, so their own Grid follows them at once. `public_pending_since`
+  marks a pending cell; it becomes public 5 minutes after it was first reported: on the member's
+  next report in that cell (two reports 5+ minutes apart), or by `PublicLocationPromotionWorker`'s
+  minute sweep for a member who stopped sending (partial index on the pending column). A
+  first-ever location is public at once, so new members appear immediately; moving back to the
+  public cell clears the pending one. The trigger `user_locations_store_public_cell` (after V116's
+  snap) applies this for every writer; a writer that sets only `geom` (seeds, scripts, tests, an
+  older build mid-deploy) places both cells at once. Both columns hold cells only, accuracy NULL.
+  Travel and browse centres are unaffected (picked places). Proof:
+  `PublicLocationCellDelayIntegrationTest`.
+- **Known residual (hide distance):** someone who hides distance shows no distance and gets a
+  location-independent order bucket, but radius membership is still judged on their real (public)
+  cell, so a viewer stepping the radius chips can still learn roughly how far they are (to the
+  radius steps). Recorded, not fixed.
 
 - **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a known
   place's cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell,
@@ -428,6 +451,8 @@ Current implementation:
   - Every fix goes through `ForegroundLocationFollower` (common): the eligibility check again, then the silent submit (cell only, only when the cell changed and the move passed 250 m), at most one send every 45 s counted from each attempt, failed ones included. Fixes inside the window are conflated and the newest is sent when it ends, so the last cell of a trip is never lost. That is at most 80 sends an hour on a highway, under the server's `LOCATION_UPDATE` 360 an hour. Fixes are never logged.
   - When a send moved the cell, the Grid follows with `GridStateHolder.followMovement`, never `load()`: whatever the distance, no spinner and no full reload. In Travel mode the Grid is centred on the travel place, so the home cell is still sent silently but the Grid is not refetched. (No city-browse mode exists on this base; when one lands it joins Travel in `movementMovesGrid`.)
   - `followMovement` fetches page one for the current filters, updates the shown tiles in place (distances and presence of everyone still on page one), then holds the new order. If the viewer is settled at the top (first row showing, no scroll or fling, no profile open, Nearby showing; off screen, the remembered scroll is at the top), it swaps in at once: `GridScreen`'s top keeper calls `requestScrollToItem(0, offset)` first, so the viewport stays put and tiles animate into their new slots (`animateItem`) instead of the lazy grid following the old first card. Otherwise the pill reads "Updated for where you are" (`GridUiState.movedOrderReady`, which outranks the "N new nearby" count) and the order applies on tap or once the viewer is back at the top. The same people in the same order (a short hop) needs no pill. A liveness refresh keeps a held movement order; one asked before the move is dropped; a load, filter change, travel change or sign-out drops it.
+  - What others see lags on purpose: the server keeps a member's public cell about 5 minutes behind
+    their latest one ("Location privacy", V134), while their own Grid uses the latest cell at once.
   - Watched app-wide while in front, not only on Grid and Swipe: the cost is one balanced-power request with a 200 m floor, the throttle caps sends, and the server's cell also serves Swipe, Messages and profile distances. A per-tab start/stop would add churn on every tab switch for little battery gain.
 
 ## Client Implementation
