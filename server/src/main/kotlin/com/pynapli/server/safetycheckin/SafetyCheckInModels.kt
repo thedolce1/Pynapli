@@ -237,11 +237,15 @@ internal data class SafetyProfileIdentity(
     val photoVerified: Boolean,
 )
 
-/** Coarse area for the status page: the centre of the member's ~2 km Tonight zone, and its age. */
+/**
+ * Coarse area for the status page: the centre of the member's ~2 km Tonight zone, or only their city
+ * when their Tonight session is at city precision ([cityOnly]). Never when it was last updated.
+ */
 internal data class SafetyArea(
     val latitude: Double,
     val longitude: Double,
-    val updatedAt: Instant,
+    val cityOnly: Boolean = false,
+    val city: String? = null,
 )
 
 internal object SafetyEmailKind {

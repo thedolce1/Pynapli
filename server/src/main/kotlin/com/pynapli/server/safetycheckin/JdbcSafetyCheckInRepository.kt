@@ -236,12 +236,13 @@ internal class JdbcSafetyCheckInRepository(
                 }
         }
 
-    override suspend fun findArea(userId: UUID): SafetyArea? =
-        dataSource.withConnection { connection ->
+    override suspend fun findArea(userId: UUID): SafetyArea? {
+        val cityOnly = tonightCityPrecision(userId)
+        return dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
                     """
-                    SELECT pynapli_tonight_zone_x(geom) AS zone_x, pynapli_tonight_zone_y(geom) AS zone_y, updated_at
+                    SELECT pynapli_tonight_zone_x(geom) AS zone_x, pynapli_tonight_zone_y(geom) AS zone_y, city
                     FROM user_locations
                     WHERE user_id = ? AND location_source <> 'travel'
                     """.trimIndent(),
@@ -252,15 +253,46 @@ internal class JdbcSafetyCheckInRepository(
                             null
                         } else {
                             // A zone is two 0.01-degree cells per axis (PLAYING_TONIGHT_SPEC "Map"): its
-                            // centre sits half a cell past the first cell centre.
+                            // centre sits half a cell past the first cell centre. No timestamp is read:
+                            // when the member last reported a location is not the contacts' business.
                             SafetyArea(
                                 latitude = (2 * rs.getInt("zone_y") + 0.5) * 0.01,
                                 longitude = (2 * rs.getInt("zone_x") + 0.5) * 0.01,
-                                updatedAt = rs.getTimestamp("updated_at").toInstant(),
+                                cityOnly = cityOnly,
+                                city = rs.getString("city")?.trim()?.takeIf { it.isNotEmpty() },
                             )
                         }
                     }
                 }
+        }
+    }
+
+    /**
+     * Whether the member's current Playing Tonight session shows them at city precision ("Just my
+     * city", Tonight T1: `tonight_sessions.location_precision`, V137). The area then names the city
+     * instead of the 2 km zone. T1 may not be deployed with this slice: a database without the column
+     * (SQLSTATE 42703) answers "no", so the zone is used.
+     */
+    private suspend fun tonightCityPrecision(userId: UUID): Boolean =
+        dataSource.withConnection { connection ->
+            try {
+                connection
+                    .prepareStatement(
+                        """
+                        SELECT ts.location_precision
+                        FROM tonight_sessions ts
+                        JOIN tonight_session_participants p ON p.session_id = ts.id
+                        WHERE p.user_id = ? AND ts.status IN ('proposed', 'active')
+                        ORDER BY ts.created_at DESC
+                        LIMIT 1
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, userId)
+                        statement.executeQuery().use { rs -> rs.next() && rs.getString(1).equals(CITY_PRECISION, ignoreCase = true) }
+                    }
+            } catch (error: java.sql.SQLException) {
+                if (error.sqlState == UNDEFINED_COLUMN) false else throw error
+            }
         }
 
     override suspend fun claimReminders(
@@ -855,6 +887,9 @@ internal class JdbcSafetyCheckInRepository(
     )
 
     private companion object {
+        const val CITY_PRECISION = "city"
+        const val UNDEFINED_COLUMN = "42703"
+
         const val SAFETY_CONTACT_REPORT_NOTE =
             "Safety check-in: an email contact reported this member's check-in link as unwanted or abusive " +
                 "(\"I don't know this person / report abuse\"). Two in 30 days suspend the member's email contacts."

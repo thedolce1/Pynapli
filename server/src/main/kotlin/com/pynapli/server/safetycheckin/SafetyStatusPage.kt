@@ -83,15 +83,7 @@ class SafetyStatusPageService internal constructor(
         val zone = share.zone
         val area =
             if (share.shareArea) {
-                repository.findArea(share.userId)?.let { area ->
-                    String.format(
-                        Locale.ROOT,
-                        "Within about 2 km of %.2f, %.2f (updated %s)",
-                        area.latitude,
-                        area.longitude,
-                        SafetyCheckInRules.timeLabel(area.updatedAt, zone),
-                    )
-                } ?: "Not available right now"
+                repository.findArea(share.userId)?.let(::areaLabel) ?: "Not available right now"
             } else {
                 null
             }
@@ -114,6 +106,14 @@ class SafetyStatusPageService internal constructor(
         val logger = org.slf4j.LoggerFactory.getLogger(SafetyStatusPageService::class.java)
     }
 }
+
+/** The area line: the city at city precision, else the 2 km zone centre. No time, no exact point. */
+internal fun areaLabel(area: SafetyArea): String =
+    when {
+        area.cityOnly && area.city != null -> "In ${area.city} (area shared tonight)"
+        area.cityOnly -> "In their city (area shared tonight)"
+        else -> String.format(Locale.ROOT, "Within about 2 km of %.2f, %.2f (area shared tonight)", area.latitude, area.longitude)
+    }
 
 /** Minimal, script-free HTML for the status page. Every member-supplied string is escaped. */
 internal object SafetyStatusHtml {
