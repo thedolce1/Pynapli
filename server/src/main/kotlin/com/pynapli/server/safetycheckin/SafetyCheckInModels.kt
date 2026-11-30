@@ -155,9 +155,13 @@ internal data class NewSafetyShare(
 /** What the status page and the email renderer need for one contact's link. */
 internal data class SafetyLinkView(
     val contactId: UUID,
-    val contactActive: Boolean,
+    val revoked: Boolean,
+    val unsubscribed: Boolean,
+    val reported: Boolean,
     val share: SafetyShareRecord,
-)
+) {
+    val contactActive: Boolean get() = !revoked && !unsubscribed && !reported
+}
 
 /** A claimed reminder or overdue transition. */
 internal data class SafetyDueClaim(

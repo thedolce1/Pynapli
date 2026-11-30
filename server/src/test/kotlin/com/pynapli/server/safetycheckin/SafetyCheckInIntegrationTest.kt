@@ -143,7 +143,7 @@ class SafetyCheckInIntegrationTest :
             }
         }
 
-        "an ended night answers not found, and a malformed token never reaches the database" {
+        "an ended night still lets a contact opt out of everyone, and that survives the purge" {
             runBlocking {
                 val fixture = SafetyFixture(dataSource)
                 val member = dataSource.insertSafetyUser()
@@ -159,8 +159,19 @@ class SafetyCheckInIntegrationTest :
                 val token = assertNotNull(safetyTokenIn(fixture.mailer.sent.single().body))
                 fixture.service.end(member)
                 assertNull(fixture.pages.view(token))
-                assertFalse(fixture.pages.report(token))
-                assertNull(fixture.pages.view("not-a-token"))
+                assertTrue(fixture.pages.page(token) is SafetyPage.Ended)
+                assertEquals(SafetyPage.NotFound, fixture.pages.page("not-a-token"))
+
+                assertTrue(fixture.pages.unsubscribe(token, SafetyUnsubscribeScope.Everyone))
+                assertEquals(SafetyPage.NotFound, fixture.pages.page(token))
+
+                // Purged a day later; the global opt-out stays, so nobody can add the address again.
+                fixture.clock.advance(Duration.ofHours(25))
+                fixture.alerts.tick()
+                assertEquals(0, dataSource.countSafetyShares())
+                val someoneElse = dataSource.insertSafetyUser()
+                val error = assertFailsWith<SafetyException> { fixture.service.start(someoneElse, fixture.withContact("friend@example.com")) }
+                assertEquals("SAFETY_CONTACT_OPTED_OUT", error.code)
             }
         }
 
@@ -230,6 +241,13 @@ private class SafetyFixture(
             clock = clock,
         )
     val pages = SafetyStatusPageService(repository, clock)
+
+    fun withContact(email: String): StartSafetyShareRequestDto =
+        StartSafetyShareRequestDto(
+            displayName = "Sam",
+            checkInMinutes = 60,
+            contacts = listOf(SafetyContactInputDto(email = email)),
+        )
 }
 
 private class SafetyTestClock(

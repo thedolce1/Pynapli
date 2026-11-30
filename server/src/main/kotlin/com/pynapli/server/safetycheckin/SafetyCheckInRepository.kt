@@ -94,10 +94,14 @@ internal interface SafetyCheckInRepository {
     // Public status page.
     suspend fun findLink(tokenHash: String): SafetyLinkView?
 
-    /** "Stop these emails": this link stops, and the member can't add this address again. */
+    /**
+     * "Stop these emails": this link stops, and the member can't add this address again; with
+     * [everyone], no member can (a keyed hash that outlives the purge and any account deletion).
+     */
     suspend fun unsubscribe(
         tokenHash: String,
         now: Instant,
+        everyone: Boolean = false,
     ): Boolean
 
     /** "Report abuse": stops this link like [unsubscribe] and flags the row for review. */

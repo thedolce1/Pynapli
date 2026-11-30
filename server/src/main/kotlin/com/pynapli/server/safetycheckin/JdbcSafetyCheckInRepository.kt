@@ -447,7 +447,9 @@ internal class JdbcSafetyCheckInRepository(
                 .prepareStatement(
                     """
                     SELECT c.id AS contact_id,
-                           (c.revoked_at IS NULL AND c.unsubscribed_at IS NULL AND c.reported_at IS NULL) AS contact_active,
+                           c.revoked_at IS NOT NULL AS contact_revoked,
+                           c.unsubscribed_at IS NOT NULL AS contact_unsubscribed,
+                           c.reported_at IS NOT NULL AS contact_reported,
                            $SHARE_COLUMNS
                     FROM safety_share_contacts c
                     JOIN safety_shares s ON s.id = c.share_id
@@ -461,7 +463,9 @@ internal class JdbcSafetyCheckInRepository(
                         } else {
                             SafetyLinkView(
                                 contactId = rs.getObject("contact_id", UUID::class.java),
-                                contactActive = rs.getBoolean("contact_active"),
+                                revoked = rs.getBoolean("contact_revoked"),
+                                unsubscribed = rs.getBoolean("contact_unsubscribed"),
+                                reported = rs.getBoolean("contact_reported"),
                                 share = rs.toShare(),
                             )
                         }
@@ -472,7 +476,8 @@ internal class JdbcSafetyCheckInRepository(
     override suspend fun unsubscribe(
         tokenHash: String,
         now: Instant,
-    ): Boolean = stopLink(tokenHash, now, column = "unsubscribed_at")
+        everyone: Boolean,
+    ): Boolean = stopLink(tokenHash, now, column = "unsubscribed_at", everyone = everyone)
 
     override suspend fun report(
         tokenHash: String,
@@ -483,6 +488,7 @@ internal class JdbcSafetyCheckInRepository(
         tokenHash: String,
         now: Instant,
         column: String,
+        everyone: Boolean = false,
     ): Boolean {
         require(column == "unsubscribed_at" || column == "reported_at")
         return dataSource.withConnection { connection ->
@@ -519,6 +525,16 @@ internal class JdbcSafetyCheckInRepository(
                     statement.setString(3, stopped.emailHash)
                     statement.setTimestamp(4, Timestamp.from(now))
                     statement.executeUpdate()
+                }
+                if (everyone) {
+                    prepareStatement(
+                        "INSERT INTO safety_global_opt_outs (key_version, email_hash, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                    ).use { statement ->
+                        statement.setInt(1, stopped.keyVersion)
+                        statement.setString(2, stopped.emailHash)
+                        statement.setTimestamp(3, Timestamp.from(now))
+                        statement.executeUpdate()
+                    }
                 }
                 val contactId = stopped.contactId
                 skipPendingFor(this, contactId)

@@ -12,19 +12,74 @@ internal data class SafetyStatusView(
     val areaLabel: String?,
 )
 
+/** The three answers the page can give for a token. */
+internal sealed interface SafetyPage {
+    /** A live night and a contact still sharing it: the status. */
+    data class Live(
+        val view: SafetyStatusView,
+    ) : SafetyPage
+
+    /**
+     * The link exists and the contact hasn't stopped it, but the night ended (or the member stopped
+     * sharing with them): no status, only the stop and report options, which keep working until the
+     * night is purged.
+     */
+    data class Ended(
+        val name: String,
+    ) : SafetyPage
+
+    /** Malformed, unknown or purged, or the contact already stopped or reported it. */
+    data object NotFound : SafetyPage
+}
+
+/** Which "stop" the contact chose. */
+enum class SafetyUnsubscribeScope {
+    /** Stop emails from this member (they can't add the address again). */
+    ThisPerson,
+
+    /** Never email check-ins to this address again, from anyone (keyed hash, survives purge and deletion). */
+    Everyone,
+}
+
 /**
- * The public status page behind each contact's link (TRUST_AND_SAFETY_SPEC "Safety check-in"). One
- * answer, the same "not found" page, for a token that is malformed, unknown, revoked, unsubscribed,
- * reported, or whose night ended: a visitor can't tell which.
+ * The public status page behind each contact's link (TRUST_AND_SAFETY_SPEC "Safety check-in"). The
+ * status shows only while the night is live; the stop and report options keep working on any link
+ * that still exists (until the 24 h purge), so a contact can always opt out of an email they received.
  */
 class SafetyStatusPageService internal constructor(
     private val repository: SafetyCheckInRepository,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    internal suspend fun view(token: String): SafetyStatusView? {
-        val link = liveLink(token) ?: return null
-        val now = clock.instant()
+    internal suspend fun page(token: String): SafetyPage {
+        val link = existingLink(token) ?: return SafetyPage.NotFound
+        if (link.unsubscribed || link.reported) return SafetyPage.NotFound
         val share = link.share
+        if (link.revoked || !share.isLive(clock.instant())) return SafetyPage.Ended(share.displayName)
+        return SafetyPage.Live(statusView(share))
+    }
+
+    /** The live status, or null when the page would not show one. */
+    internal suspend fun view(token: String): SafetyStatusView? = (page(token) as? SafetyPage.Live)?.view
+
+    suspend fun unsubscribe(
+        token: String,
+        scope: SafetyUnsubscribeScope = SafetyUnsubscribeScope.ThisPerson,
+    ): Boolean {
+        existingLink(token) ?: return false
+        return repository.unsubscribe(SafetyContactCrypto.tokenHash(token), clock.instant(), everyone = scope == SafetyUnsubscribeScope.Everyone)
+    }
+
+    suspend fun report(token: String): Boolean {
+        val link = existingLink(token) ?: return false
+        if (link.reported) return false
+        val reported = repository.report(SafetyContactCrypto.tokenHash(token), clock.instant())
+        // The share id only, never the token, name or address. The durable record is the moderation row.
+        if (reported) logger.warn("Safety check-in link reported as unwanted or abusive: share {}", link.share.id)
+        return reported
+    }
+
+    private suspend fun statusView(share: SafetyShareRecord): SafetyStatusView {
+        val now = clock.instant()
         val zone = share.zone
         val area =
             if (share.shareArea) {
@@ -49,24 +104,10 @@ class SafetyStatusPageService internal constructor(
         )
     }
 
-    suspend fun unsubscribe(token: String): Boolean {
-        liveLink(token) ?: return false
-        return repository.unsubscribe(SafetyContactCrypto.tokenHash(token), clock.instant())
-    }
-
-    suspend fun report(token: String): Boolean {
-        val link = liveLink(token) ?: return false
-        val reported = repository.report(SafetyContactCrypto.tokenHash(token), clock.instant())
-        // The review signal until the admin console lists these (the row keeps reported_at): the share
-        // id only, never the token, name or address.
-        if (reported) logger.warn("Safety check-in link reported as unwanted or abusive: share {}", link.share.id)
-        return reported
-    }
-
-    private suspend fun liveLink(token: String): SafetyLinkView? {
+    /** Any link that still exists (not purged), whatever its state. */
+    private suspend fun existingLink(token: String): SafetyLinkView? {
         if (!SafetyContactCrypto.looksLikeToken(token)) return null
-        val link = repository.findLink(SafetyContactCrypto.tokenHash(token)) ?: return null
-        return link.takeIf { it.contactActive && it.share.isLive(clock.instant()) }
+        return repository.findLink(SafetyContactCrypto.tokenHash(token))
     }
 
     private companion object {
@@ -93,7 +134,6 @@ internal object SafetyStatusHtml {
         val area = view.areaLabel?.let { "<p><strong>Area:</strong> ${escape(it)}</p>" }.orEmpty()
         val next =
             if (view.status == SafetyStatus.Ok) "<p><strong>Next check-in due:</strong> ${escape(view.dueLabel)}</p>" else ""
-        val safeToken = escape(token)
         return page(
             title = "Check-in status",
             body =
@@ -104,16 +144,44 @@ internal object SafetyStatusHtml {
                 <p><strong>Last check-in:</strong> ${escape(view.lastCheckInLabel)}</p>
                 $next
                 $area
-                <p class="muted">Reload this page to see the latest status. It stops working when $name ends their night.</p>
-                <hr>
-                <form method="post" action="/safety/$safeToken/unsubscribe">
-                  <button type="submit">Stop these emails</button>
-                </form>
-                <form method="post" action="/safety/$safeToken/report">
-                  <button type="submit" class="link">I don't know this person / report abuse</button>
-                </form>
-                """.trimIndent(),
+                <p class="muted">Reload this page to see the latest status. It stops showing a status when $name ends their night.</p>
+                """.trimIndent() + stopForms(view.name, token),
         )
+    }
+
+    /** A link whose night is over: no status, but the contact can still opt out or report. */
+    fun ended(
+        name: String,
+        token: String,
+    ): String =
+        page(
+            title = "Check-in ended",
+            body =
+                """
+                <h1>This check-in has ended</h1>
+                <p>${escape(name)}'s night is over, or they stopped sharing it with you. There's nothing to do.</p>
+                """.trimIndent() + stopForms(name, token),
+        )
+
+    private fun stopForms(
+        name: String,
+        token: String,
+    ): String {
+        val safeName = escape(name)
+        val safeToken = escape(token)
+        return "\n" +
+            """
+            <hr>
+            <form method="post" action="/safety/$safeToken/unsubscribe">
+              <button type="submit">Stop emails from $safeName</button>
+            </form>
+            <form method="post" action="/safety/$safeToken/unsubscribe-all">
+              <button type="submit">Never email me check-ins again</button>
+            </form>
+            <form method="post" action="/safety/$safeToken/report">
+              <button type="submit" class="link">I don't know this person / report abuse</button>
+            </form>
+            """.trimIndent()
     }
 
     fun notFound(): String =
@@ -122,18 +190,26 @@ internal object SafetyStatusHtml {
             body =
                 """
                 <h1>This link isn't available</h1>
-                <p>It may have expired, because the night it was for has ended, or it was turned off.</p>
+                <p>It may have expired, or it was turned off.</p>
                 """.trimIndent(),
         )
 
-    fun unsubscribed(): String =
+    fun unsubscribed(scope: SafetyUnsubscribeScope): String =
         page(
             title = "Emails stopped",
             body =
-                """
-                <h1>You won't get these emails any more</h1>
-                <p>This link is now turned off, and this person can't add your address as a check-in contact again.</p>
-                """.trimIndent(),
+                when (scope) {
+                    SafetyUnsubscribeScope.ThisPerson ->
+                        """
+                        <h1>You won't get these emails any more</h1>
+                        <p>This link is now turned off, and this person can't add your address as a check-in contact again.</p>
+                        """.trimIndent()
+                    SafetyUnsubscribeScope.Everyone ->
+                        """
+                        <h1>You won't get check-in emails from us again</h1>
+                        <p>This link is now turned off, and nobody can add your address as a check-in contact.</p>
+                        """.trimIndent()
+                },
         )
 
     fun reported(): String =
@@ -142,7 +218,7 @@ internal object SafetyStatusHtml {
             body =
                 """
                 <h1>Thanks for telling us</h1>
-                <p>This link is now turned off, you won't get more emails from it, and our team will review what happened.</p>
+                <p>This link is now turned off, this person can't email you again, and our team will review what happened.</p>
                 """.trimIndent(),
         )
 
