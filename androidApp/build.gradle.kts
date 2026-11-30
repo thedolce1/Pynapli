@@ -58,6 +58,21 @@ android {
             "PYNAPLI_GOOGLE_SERVER_CLIENT_ID",
             buildConfigString(stringProperty("pynapli.android.googleServerClientId", "")),
         )
+
+        // G3-F destination map: the Protomaps basemap archive, fully specified for MapLibre's
+        // PMTiles support, e.g. pmtiles://https://tiles.pynapli.com/basemap.pmtiles. Public, not a
+        // secret, but config: -Ppynapli.android.mapTilesUrl, local.properties, or the
+        // PYNAPLI_MAP_TILES_URL environment variable. Blank (the default) hides the map.
+        buildConfigField(
+            "String",
+            "PYNAPLI_MAP_TILES_URL",
+            buildConfigString(
+                stringProperty(
+                    "pynapli.android.mapTilesUrl",
+                    providers.environmentVariable("PYNAPLI_MAP_TILES_URL").orNull ?: "",
+                ),
+            ),
+        )
     }
 
     buildFeatures {
@@ -187,6 +202,10 @@ kotlin {
         implementation(libs.androidx.credentials)
         implementation(libs.androidx.credentials.play.services.auth)
         implementation(libs.googleid)
+        // G3-F destination map (MapLibre Native; AndroidView interop from Compose UI).
+        implementation(compose.runtime)
+        implementation(compose.ui)
+        implementation(libs.maplibre.android)
     }
 }
 

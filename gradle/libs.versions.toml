@@ -42,6 +42,22 @@ androidxCore = "1.16.0"
 androidxCredentials = "1.6.0"
 # Sign in with Google library (developers.google.com/identity/android-credential-manager/releases).
 googleId = "1.2.1"
+# G3-F destination map (founder decision 2026-11-29: open-source stack, no Google Maps).
+# MapLibre Native Android (github.com/maplibre/maplibre-native/releases, android-v13.7.1,
+# 2026-10-15; Maven Central org.maplibre.gl:android-sdk). PMTiles sources are built in since 11.7.0
+# (maplibre.org/maplibre-native/android/examples/data/PMTiles). 13.8.0 (2026-11-26) is also stable
+# but three days old at pinning; 13.7.1 is the newest stable with weeks in the field. Its POM wants
+# kotlin-stdlib 2.2.10, kotlinx-coroutines 1.10.2 and fragment 1.8.9, all at or below ours.
+maplibreAndroid = "13.7.1"
+# Not consumed by Gradle: recorded here so every external map version has one home.
+# - MapLibre Native iOS, added in Xcode via SPM (github.com/maplibre/maplibre-gl-native-distribution,
+#   ios-v7.0.0, 2026-10-28; 7.x needs iOS 15.5+ and imports MapLibre, not Mapbox). See iosApp/README.md.
+maplibreIos = "7.0.0"
+# - MapLibre GL JS, vendored under webApp/src/wasmJsMain/resources/vendor/maplibre/ (npm maplibre-gl,
+#   CSP build dist/maplibre-gl-csp.js + worker; latest 5.x, 2026-11-11; 6.x is ESM-only).
+maplibreGlJs = "5.24.1"
+# - pmtiles (npm, github.com/protomaps/PMTiles, 4.5.0 2026-08-10), vendored beside it.
+pmtilesJs = "4.5.0"
 spotless = "8.6.0"
 ktlint = "1.7.1"
 
@@ -116,6 +132,7 @@ firebase-appcheck-playintegrity = { module = "com.google.firebase:firebase-appch
 firebase-appcheck-debug = { module = "com.google.firebase:firebase-appcheck-debug" }
 firebase-admin = { module = "com.google.firebase:firebase-admin", version.ref = "firebaseAdmin" }
 play-billing = { module = "com.android.billingclient:billing-ktx", version.ref = "playBilling" }
+maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibreAndroid" }
 
 cloud-sql-postgres-socket-factory = { module = "com.google.cloud.sql:postgres-socket-factory", version.ref = "cloudSqlPostgresSocketFactory" }
 postgres = { module = "org.postgresql:postgresql", version.ref = "postgres" }
