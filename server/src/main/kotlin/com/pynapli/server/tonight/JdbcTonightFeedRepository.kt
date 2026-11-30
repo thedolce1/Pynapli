@@ -194,8 +194,10 @@ class JdbcTonightFeedRepository(
                    -- Zones come from the owner's CELL in integer arithmetic (V116), never the raw point.
                    pynapli_tonight_zone_x(COALESCE(owner_travel.geom, owner_ul.geom)) AS owner_zone_x,
                    pynapli_tonight_zone_y(COALESCE(owner_travel.geom, owner_ul.geom)) AS owner_zone_y,
+                   -- A couple whose partner hides location orders like a hidden-distance owner: the
+                   -- owner's distance would place the co-located partner.
                    pynapli_order_bucket_m(
-                       owner_ds.show_distance,
+                       owner_ds.show_distance AND NOT couple.partner_hides_location,
                        pynapli_coarse_distance_m(v.geom, placed.geom),
                        ?,
                        'tonight:' || ST_AsText(v.geom::geometry),
@@ -206,7 +208,7 @@ class JdbcTonightFeedRepository(
                    partner.partner_user_id,
                    partner.partner_display_name,
                    partner.partner_thumbnail_media_asset_id,
-                   partner.partner_hides_location,
+                   couple.partner_hides_location,
                    ts.location_precision,
                    -- T1 "Just my city": the nearest directory city to the owner's PUBLIC point, else
                    -- that point's coarse 0.05-degree cell. Computed only for city-precision sessions.
@@ -303,6 +305,14 @@ class JdbcTonightFeedRepository(
                 ORDER BY partner_user.id ASC
                 LIMIT 1
             ) partner ON ts.mode = 'together'
+            -- T1: a together session whose partner hides distance, is incognito, or could not be
+            -- resolved at all (no partner row: fail closed) is list-only with no distance.
+            CROSS JOIN LATERAL (
+                SELECT CASE
+                           WHEN ts.mode = 'together' THEN COALESCE(partner.partner_hides_location, true)
+                           ELSE false
+                       END AS partner_hides_location
+            ) couple
             WHERE ts.status = 'active'
               AND ts.paused_at IS NULL
               AND ts.expires_at > ?

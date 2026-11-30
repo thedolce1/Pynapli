@@ -126,7 +126,9 @@ keeps all of that except where privacy for swingers needs more (founder decision
   it, and the reverse. It does NOT hide the person elsewhere: their Grid tile and profile still show
   their usual ~1 km cell distance (the start sheet says so).
 - **Couples are on the map only if both partners would be.** A together session is list-only (no
-  bubble, no `zoneKey`) when either partner hides distance or browses incognito.
+  bubble, no `zoneKey`) and shows no distance (ordered like a hidden-distance row, since the owner's
+  distance would place the co-located partner) when either partner hides distance, browses
+  incognito, or the partner can't be resolved (fail closed).
 - **Bubbles are the feed, grouped.** `bubbles` on the feed response are built from exactly the rows
   that passed every feed rule (blocks both ways, hides, "Hide from people you know", owner
   eligibility, risk, incognito, travel opt-out, intent/orientation/lifestyle/boundary filters and the

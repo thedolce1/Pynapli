@@ -133,9 +133,9 @@ class TonightFeedService(
                             online = row.ownerUserId in onlineIds,
                             // T1: for a "Just my city" row this is the distance to the CITY point (the
                             // repository measures every row from where it is placed), named as an area.
-                            distanceLabel = if (row.ownerShowDistance) row.publicDistanceLabel() else null,
+                            distanceLabel = if (row.showsDistance()) row.publicDistanceLabel() else null,
                             distanceMeters =
-                                if (row.ownerShowDistance) row.ownerDistanceMeters.toPublicDistanceMeters() else null,
+                                if (row.showsDistance()) row.ownerDistanceMeters.toPublicDistanceMeters() else null,
                             // L-11: the zone is location too; an owner who hides distance gets none.
                             // T1: a city-precision session's zone is the city point's, never its own.
                             zoneKey = placement?.zoneKey,
@@ -165,6 +165,13 @@ class TonightFeedService(
 
         return TonightFeedResponseDto(items = items, bubbles = bubbles)
     }
+
+    /**
+     * Distance is shown only when the owner shows it AND, for a together session, the partner neither
+     * hides distance nor browses incognito (and was resolved): the owner's distance would place the
+     * co-located partner.
+     */
+    private fun TonightFeedRow.showsDistance(): Boolean = ownerShowDistance && !partnerHidesLocation
 
     private fun TonightFeedRow.publicDistanceLabel(): String {
         val label = ownerDistanceMeters.toPublicDistanceLabel()

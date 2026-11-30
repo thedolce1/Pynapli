@@ -772,7 +772,7 @@ class TonightFeedServiceIntegrationTest :
             }
         }
 
-        "a together session is list-only when either partner hides distance or is incognito" {
+        "a together session is list-only with no distance when a partner hides, is incognito or is gone" {
             runBlocking {
                 val viewer = UUID.randomUUID()
                 dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
@@ -789,21 +789,35 @@ class TonightFeedServiceIntegrationTest :
                 dataSource.seedDiscoverableUser(incognitoOwner, "Incognito", viewerLon + 0.001, viewerLat)
                 dataSource.seedDiscoverableUser(incognitoPartner, "Incognito P", viewerLon + 0.001, viewerLat)
                 dataSource.setTonightTestIncognito(incognitoPartner)
+                // A partner the feed can't resolve (deleted here) fails closed like a hiding one.
+                val goneOwner = UUID.randomUUID()
+                val gonePartner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(goneOwner, "Gone", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(gonePartner, "Gone P", viewerLon + 0.001, viewerLat)
                 dataSource.insertActiveTogetherSession(cleanOwner, cleanPartner, intent = "together")
                 dataSource.insertActiveTogetherSession(hidingOwner, hidingPartner, intent = "together")
                 dataSource.insertActiveTogetherSession(incognitoOwner, incognitoPartner, intent = "together")
+                dataSource.insertActiveTogetherSession(goneOwner, gonePartner, intent = "together")
+                dataSource.markTonightTestUserDeleted(gonePartner)
 
                 val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
 
                 val byOwner = response.items.associateBy { it.person.userId }
-                assertEquals(3, byOwner.size)
-                assertNotNull(byOwner.getValue(cleanOwner.toString()).bubbleKey)
-                listOf(hidingOwner, incognitoOwner).forEach { owner ->
+                assertEquals(4, byOwner.size)
+                val clean = byOwner.getValue(cleanOwner.toString())
+                assertNotNull(clean.bubbleKey)
+                assertNotNull(clean.person.distanceLabel)
+                assertNotNull(clean.person.distanceMeters)
+                listOf(hidingOwner, incognitoOwner, goneOwner).forEach { owner ->
                     val row = byOwner.getValue(owner.toString())
                     assertNull(row.bubbleKey)
                     assertNull(row.person.zoneKey)
+                    // The owner's distance would place the co-located partner.
+                    assertNull(row.person.distanceLabel)
+                    assertNull(row.person.distanceMeters)
                     assertTrue(response.bubbles.none { row.sessionId in it.sessionIds })
                 }
+                assertNull(byOwner.getValue(goneOwner.toString()).linkedPartner)
                 assertEquals(1, response.bubbles.sumOf { it.count })
             }
         }
@@ -996,6 +1010,15 @@ private fun DataSource.insertSoloSession(
         connection.insertParticipant(sessionId, ownerUserId, role = "owner", approval = "approved")
     }
     return sessionId
+}
+
+private fun DataSource.markTonightTestUserDeleted(userId: UUID) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE users SET deleted_at = now() WHERE id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
 }
 
 private fun DataSource.setTonightTestIncognito(userId: UUID) {
