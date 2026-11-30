@@ -348,11 +348,14 @@ private fun TravelGoOrPlan(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(TravelModeTags.GO_OR_PLAN)) {
         Text(text = place.displayName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         // G3-F: a live map when the shell has one; drag it or tap to move the pin. Without a map the
-        // pin is simply the picked result, so everything below works from the search alone.
-        DestinationMapPicker(
-            pin = MapPoint(place.latitude, place.longitude),
-            onPinMoved = { point -> onMovePin(point.latitude, point.longitude) },
-        )
+        // pin is simply the picked result, so everything below works from the search alone. Hidden
+        // while the date picker is open: the web map is a DOM layer that would float over the dialog.
+        if (!picking) {
+            DestinationMapPicker(
+                pin = MapPoint(place.latitude, place.longitude),
+                onPinMoved = { point -> onMovePin(point.latitude, point.longitude) },
+            )
+        }
         Text(
             text = "Go now, or pick your dates and Travel mode turns on when you arrive and off when you leave.",
             style = MaterialTheme.typography.bodySmall,

@@ -18,11 +18,15 @@ import com.pynapli.app.PynapliRoutes
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.pynapliTextScaleForBrowserFont
+import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.LocationSettingsAccess
+import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.media.PickedMediaRouter
 import com.pynapli.shared.core.result.runCatchingCancellable
+import com.pynapli.web.location.WebDestinationMapRenderer
+import com.pynapli.web.location.webMapTilesUrl
 import com.pynapli.web.platform.browserDefaultFontSizePx
 import com.pynapli.web.platform.documentVisible
 import com.pynapli.web.platform.onDocumentVisibilityChange
@@ -184,23 +188,30 @@ private fun WebAppContent(
 ) {
     // A page cannot open the browser's site settings, so a blocked location gets directions instead.
     ProvideLocationSettingsAccess(WebLocationSettingsAccess) {
-        PynapliApp(
-            graph = graph.pynapliAppGraph,
-            platform =
-                PynapliPlatform(
-                    onUseCurrentLocation = locationAdapter::requestCurrentLocation,
-                    onPickMediaForAlbum = mediaPicker::pickForAlbum,
-                    onPickConversationPhoto = mediaPicker::pickConversationPhoto,
-                    onPickVerificationSelfie = mediaPicker::pickVerificationSelfie,
-                    // Founder-locked web behavior: Store is read-only; browsers have no launcher icon.
-                    storePurchasesAvailable = false,
-                    discreetIconSupported = false,
-                    devLoginCredentials = graph.devLoginCredentials,
-                    testerDiagnosticLabel = graph.testerDiagnosticLabel,
-                    onNavigationRouteChanged = router::onRouteChanged,
-                ),
-        )
+        // G3-F: the destination picker's live map, only when index.html names a basemap archive.
+        ProvideDestinationMapAccess(WebDestinationMapAccess) {
+            PynapliApp(
+                graph = graph.pynapliAppGraph,
+                platform =
+                    PynapliPlatform(
+                        onUseCurrentLocation = locationAdapter::requestCurrentLocation,
+                        onPickMediaForAlbum = mediaPicker::pickForAlbum,
+                        onPickConversationPhoto = mediaPicker::pickConversationPhoto,
+                        onPickVerificationSelfie = mediaPicker::pickVerificationSelfie,
+                        // Founder-locked web behavior: Store is read-only; browsers have no launcher icon.
+                        storePurchasesAvailable = false,
+                        discreetIconSupported = false,
+                        devLoginCredentials = graph.devLoginCredentials,
+                        testerDiagnosticLabel = graph.testerDiagnosticLabel,
+                        onNavigationRouteChanged = router::onRouteChanged,
+                    ),
+            )
+        }
     }
+}
+
+private val WebDestinationMapAccess: DestinationMapAccess? by lazy {
+    DestinationMapAccess.fromTilesUrl(WebDestinationMapRenderer(), webMapTilesUrl())
 }
 
 private val WebLocationSettingsAccess =
