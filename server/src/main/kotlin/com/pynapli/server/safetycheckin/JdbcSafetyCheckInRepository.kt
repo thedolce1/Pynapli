@@ -106,7 +106,7 @@ internal class JdbcSafetyCheckInRepository(
                     statement.setObject(3, before.id)
                     statement.executeUpdate()
                 }
-                if (wasOverdue) settleAlert(this, before.id, before.checkInDueAt)
+                if (wasOverdue) settleAlert(this, before.id, before.checkInDueAt, now)
                 val after = checkNotNull(liveShareRow(this, userId, now, forUpdate = false))
                 SafetyCheckInOutcome(share = after.withContacts(this), wasOverdue = wasOverdue, previousDueAt = before.checkInDueAt)
             }
@@ -136,7 +136,7 @@ internal class JdbcSafetyCheckInRepository(
                     statement.setObject(1, before.id)
                     statement.executeUpdate()
                 }
-                if (wasOverdue) settleAlert(this, before.id, before.checkInDueAt)
+                if (wasOverdue) settleAlert(this, before.id, before.checkInDueAt, now)
                 SafetyCheckInOutcome(
                     share = before.copy(status = "ended").withContacts(this),
                     wasOverdue = wasOverdue,
@@ -577,6 +577,7 @@ internal class JdbcSafetyCheckInRepository(
         connection: Connection,
         shareId: UUID,
         dueFor: Instant,
+        now: Instant,
     ) {
         connection
             .prepareStatement(
@@ -593,8 +594,8 @@ internal class JdbcSafetyCheckInRepository(
         connection
             .prepareStatement(
                 """
-                INSERT INTO safety_email_outbox (id, contact_id, kind, idempotency_key, due_for)
-                SELECT gen_random_uuid(), o.contact_id, 'resolved', 'resolved:' || o.contact_id::text || ':' || ?, o.due_for
+                INSERT INTO safety_email_outbox (id, contact_id, kind, idempotency_key, due_for, next_attempt_at, created_at)
+                SELECT gen_random_uuid(), o.contact_id, 'resolved', 'resolved:' || o.contact_id::text || ':' || ?, o.due_for, ?, ?
                 FROM safety_email_outbox o
                 WHERE o.kind = 'overdue' AND o.status IN ('sent', 'sending') AND o.due_for = ?
                   AND o.contact_id IN (SELECT id FROM safety_share_contacts WHERE share_id = ?)
@@ -602,8 +603,10 @@ internal class JdbcSafetyCheckInRepository(
                 """.trimIndent(),
             ).use { statement ->
                 statement.setString(1, dueFor.toEpochMilli().toString())
-                statement.setTimestamp(2, Timestamp.from(dueFor))
-                statement.setObject(3, shareId)
+                statement.setTimestamp(2, Timestamp.from(now))
+                statement.setTimestamp(3, Timestamp.from(now))
+                statement.setTimestamp(4, Timestamp.from(dueFor))
+                statement.setObject(5, shareId)
                 statement.executeUpdate()
             }
     }
