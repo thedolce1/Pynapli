@@ -131,8 +131,9 @@ class TonightFeedService(
                             thumbnailUrl =
                                 row.ownerThumbnailMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
                             online = row.ownerUserId in onlineIds,
-                            distanceLabel =
-                                if (row.ownerShowDistance) row.ownerDistanceMeters.toPublicDistanceLabel() else null,
+                            // T1: for a "Just my city" row this is the distance to the CITY point (the
+                            // repository measures every row from where it is placed), named as an area.
+                            distanceLabel = if (row.ownerShowDistance) row.publicDistanceLabel() else null,
                             distanceMeters =
                                 if (row.ownerShowDistance) row.ownerDistanceMeters.toPublicDistanceMeters() else null,
                             // L-11: the zone is location too; an owner who hides distance gets none.
@@ -163,6 +164,12 @@ class TonightFeedService(
             )
 
         return TonightFeedResponseDto(items = items, bubbles = bubbles)
+    }
+
+    private fun TonightFeedRow.publicDistanceLabel(): String {
+        val label = ownerDistanceMeters.toPublicDistanceLabel()
+        val city = cityPoint?.name?.takeIf { locationPrecision == TONIGHT_PRECISION_CITY }
+        return if (city != null) "$city area · $label" else label
     }
 
     private suspend fun requireFilterAccess(

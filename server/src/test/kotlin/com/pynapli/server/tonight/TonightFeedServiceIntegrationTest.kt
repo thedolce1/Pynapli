@@ -725,6 +725,84 @@ class TonightFeedServiceIntegrationTest :
             }
         }
 
+        // Privacy review 2026-11-30: a "Just my city" row must not measure the owner's real cell, or
+        // a viewer moving their own cell could pin the owner down while the bubble says "Paris".
+        "a Just my city row's distance, order and radius membership do not move with the owner's cell" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val cityOwner = UUID.randomUUID()
+                val nearZone = UUID.randomUUID()
+                val farZone = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.insertTonightDirectoryCity("Paris", latitude = 48.8566, longitude = 2.3522)
+                // ~4 km south-west of the viewer; Paris is the only (so the nearest) directory city.
+                dataSource.seedDiscoverableUser(cityOwner, "City", 2.3300, 48.8300)
+                dataSource.seedDiscoverableUser(nearZone, "Near", 2.3600, 48.8600)
+                dataSource.seedDiscoverableUser(farZone, "Far", 2.4300, 48.8600)
+                val citySession = dataSource.insertActiveSoloSession(cityOwner, intent = "solo", locationPrecision = "city")
+                dataSource.insertActiveSoloSession(nearZone, intent = "solo")
+                dataSource.insertActiveSoloSession(farZone, intent = "solo")
+
+                fun snapshot() = runBlocking { service().feed(viewer, radiusMeters = 5_000, intent = null, limit = 100) }
+
+                val before = snapshot()
+                // ~6 km away: outside a 5 km radius by their own cell, inside it by the Paris point.
+                dataSource.moveUser(cityOwner, longitude = 2.4100, latitude = 48.9000)
+                val after = snapshot()
+
+                // The zone owner ~6 km away shows that the radius is real.
+                assertTrue(after.items.none { it.person.userId == farZone.toString() })
+                listOf(before, after).forEach { response ->
+                    val row = response.items.single { it.sessionId == citySession.toString() }
+                    assertEquals("c:4886_235", row.bubbleKey)
+                    assertTrue(assertNotNull(row.person.distanceLabel).startsWith("Paris area · "))
+                }
+                val rowBefore = before.items.single { it.sessionId == citySession.toString() }
+                val rowAfter = after.items.single { it.sessionId == citySession.toString() }
+                assertEquals(rowBefore.person.distanceMeters, rowAfter.person.distanceMeters)
+                assertEquals(rowBefore.person.distanceLabel, rowAfter.person.distanceLabel)
+                assertEquals(rowBefore.person.zoneKey, rowAfter.person.zoneKey)
+                assertEquals(before.items.map { it.sessionId }, after.items.map { it.sessionId })
+                assertEquals(before.bubbles, after.bubbles)
+            }
+        }
+
+        "a together session is list-only when either partner hides distance or is incognito" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                val cleanOwner = UUID.randomUUID()
+                val cleanPartner = UUID.randomUUID()
+                val hidingOwner = UUID.randomUUID()
+                val hidingPartner = UUID.randomUUID()
+                val incognitoOwner = UUID.randomUUID()
+                val incognitoPartner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(cleanOwner, "Clean", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(cleanPartner, "Clean P", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(hidingOwner, "Hiding", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(hidingPartner, "Hiding P", viewerLon + 0.001, viewerLat, showDistance = false)
+                dataSource.seedDiscoverableUser(incognitoOwner, "Incognito", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(incognitoPartner, "Incognito P", viewerLon + 0.001, viewerLat)
+                dataSource.setTonightTestIncognito(incognitoPartner)
+                dataSource.insertActiveTogetherSession(cleanOwner, cleanPartner, intent = "together")
+                dataSource.insertActiveTogetherSession(hidingOwner, hidingPartner, intent = "together")
+                dataSource.insertActiveTogetherSession(incognitoOwner, incognitoPartner, intent = "together")
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+
+                val byOwner = response.items.associateBy { it.person.userId }
+                assertEquals(3, byOwner.size)
+                assertNotNull(byOwner.getValue(cleanOwner.toString()).bubbleKey)
+                listOf(hidingOwner, incognitoOwner).forEach { owner ->
+                    val row = byOwner.getValue(owner.toString())
+                    assertNull(row.bubbleKey)
+                    assertNull(row.person.zoneKey)
+                    assertTrue(response.bubbles.none { row.sessionId in it.sessionIds })
+                }
+                assertEquals(1, response.bubbles.sumOf { it.count })
+            }
+        }
+
         "surfaces a session photo only once it is moderation-approved" {
             runBlocking {
                 val viewer = UUID.randomUUID()
@@ -913,6 +991,15 @@ private fun DataSource.insertSoloSession(
         connection.insertParticipant(sessionId, ownerUserId, role = "owner", approval = "approved")
     }
     return sessionId
+}
+
+private fun DataSource.setTonightTestIncognito(userId: UUID) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE discovery_settings SET incognito = true WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
 }
 
 /** T1: one directory city row (the `travel_places` the "Just my city" placement reads). */

@@ -83,7 +83,7 @@ internal enum class TonightPrecision(
     City(
         TONIGHT_PRECISION_CITY,
         "Just my city",
-        "Others see you only in your city's bubble, not which part of town you're in.",
+        "On the Tonight map and list, others see you in your city's bubble, not which part of town. Your Grid profile still shows your usual distance.",
     ),
 }
 

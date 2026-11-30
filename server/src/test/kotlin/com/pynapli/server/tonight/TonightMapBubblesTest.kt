@@ -28,6 +28,15 @@ class TonightMapBubblesTest :
             )
         }
 
+        "a together session whose partner hides location has no placement" {
+            assertNull(TonightMapBubbles.placementFor(bubbleTestRow(partnerHides = true)))
+            assertNull(
+                TonightMapBubbles.placementFor(
+                    bubbleTestRow(partnerHides = true, precision = "city", city = TonightCityPoint(48.8566, 2.3522, "Paris")),
+                ),
+            )
+        }
+
         "a city session without a city point fails closed instead of using its zone" {
             assertNull(TonightMapBubbles.placementFor(bubbleTestRow(precision = "city", city = null)))
         }
@@ -73,6 +82,7 @@ private fun bubbleTestRow(
     precision: String = "zone",
     city: TonightCityPoint? = null,
     thumbnail: UUID? = null,
+    partnerHides: Boolean = false,
 ): TonightFeedRow =
     TonightFeedRow(
         sessionId = UUID.randomUUID(),
@@ -93,4 +103,5 @@ private fun bubbleTestRow(
         partnerThumbnailMediaAssetId = null,
         locationPrecision = precision,
         cityPoint = city,
+        partnerHidesLocation = partnerHides,
     )

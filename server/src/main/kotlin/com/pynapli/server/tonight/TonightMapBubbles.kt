@@ -27,11 +27,15 @@ internal object TonightMapBubbles {
 
     /**
      * The row's placement, or null when it has none: an owner who hides distance is list-only (the
-     * zone is location too, L-11), and a city session whose city point could not be computed fails
-     * closed rather than falling back to the finer zone.
+     * zone is location too, L-11), so is a together session whose partner hides distance or is
+     * incognito, and a city session whose city point could not be computed fails closed rather than
+     * falling back to the finer zone.
      */
     fun placementFor(row: TonightFeedRow): TonightPlacement? {
         if (!row.ownerShowDistance) return null
+        // A couple is on the map only if BOTH partners would be: either one hiding distance or
+        // browsing incognito keeps the together session in the list only.
+        if (row.partnerHidesLocation) return null
         if (row.locationPrecision == TONIGHT_PRECISION_CITY) {
             val city = row.cityPoint ?: return null
             // The directory point (or the 0.05-degree fallback) in whole hundredths: one key per place.
