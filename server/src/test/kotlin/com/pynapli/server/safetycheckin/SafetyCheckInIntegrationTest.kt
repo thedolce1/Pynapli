@@ -4,12 +4,23 @@ import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationOutboxRecord
 import com.pynapli.server.notifications.NotificationPublisher
+import com.pynapli.server.safety.RateLimitCounter
+import com.pynapli.server.safety.RateLimitRepository
+import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.SafetyException
+import com.pynapli.server.subscriptions.EntitlementPolicy
+import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.tonight.JdbcTonightSessionRepository
+import com.pynapli.server.tonight.TonightSessionService
+import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.SafetyCheckInRequestDto
 import com.pynapli.shared.network.dto.SafetyContactInputDto
 import com.pynapli.shared.network.dto.StartSafetyShareRequestDto
+import com.pynapli.shared.network.dto.SubscriptionTier
 import io.kotest.core.spec.style.StringSpec
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Duration
@@ -206,11 +217,145 @@ class SafetyCheckInIntegrationTest :
                 assertEquals(0, dataSource.countSafetyShares())
             }
         }
+
+        "one address gets at most 5 invites a day across all members" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource, rateLimitService = RateLimitService(SafetyCountingRateLimits()))
+                repeat(5) {
+                    fixture.service.start(dataSource.insertSafetyUser(), fixture.withContact("friend@example.com"))
+                }
+                val sixth = assertFailsWith<SafetyException> { fixture.service.start(dataSource.insertSafetyUser(), fixture.withContact("friend@example.com")) }
+                assertEquals("RATE_LIMITED", sixth.code)
+                // Another address is unaffected.
+                fixture.service.start(dataSource.insertSafetyUser(), fixture.withContact("other@example.com"))
+            }
+        }
+
+        "a report writes a moderation row, and two in 30 days suspend email contacts but not the partner" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val member = dataSource.insertSafetyUser()
+                val partner = dataSource.insertSafetyUser()
+                dataSource.linkSafetyPartners(member, partner)
+                repeat(2) { night ->
+                    fixture.service.start(member, fixture.withContact("friend$night@example.com"))
+                    fixture.alerts.tick()
+                    val token = assertNotNull(safetyTokenIn(fixture.mailer.sent.last().body))
+                    assertTrue(fixture.pages.report(token))
+                    assertFalse(fixture.pages.report(token)) // once per link
+                    fixture.service.end(member)
+                }
+                assertEquals(2, dataSource.countSafetyModerationReports(member))
+
+                val error = assertFailsWith<SafetyException> { fixture.service.start(member, fixture.withContact("new@example.com")) }
+                assertEquals("SAFETY_CONTACTS_SUSPENDED", error.code)
+                assertTrue(fixture.service.overview(member).contactsSuspended)
+                fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 60, shareWithPartner = true))
+
+                // The reports outlive the purge of the nights they were about.
+                fixture.clock.advance(Duration.ofHours(37))
+                fixture.alerts.tick()
+                assertEquals(2, dataSource.countSafetyModerationReports(member))
+            }
+        }
+
+        "alerts are capped at two per contact a night, and so are the follow-ups" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val member = dataSource.insertSafetyUser()
+                fixture.service.start(member, fixture.withContact("friend@example.com").copy(checkInMinutes = 15))
+                fixture.alerts.tick()
+                repeat(3) {
+                    fixture.clock.advance(Duration.ofMinutes(26)) // 15 min due + 10 min grace passed
+                    fixture.alerts.tick()
+                    fixture.service.checkIn(member, SafetyCheckInRequestDto(nextCheckInMinutes = 15))
+                    fixture.alerts.tick()
+                }
+                assertEquals(2, fixture.mailer.sent.count { it.subject == "Sam hasn't checked in yet" })
+                assertEquals(2, fixture.mailer.sent.count { it.subject == "Sam has checked in" })
+                // Every email carries the link and the way to stop them.
+                assertTrue(fixture.mailer.sent.all { safetyTokenIn(it.body) != null && "To stop these emails" in it.body })
+            }
+        }
+
+        "a shared area is the 2 km zone with no update time" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val member = dataSource.insertSafetyUser()
+                dataSource.placeSafetyUser(member, latitude = 43.6712, longitude = -79.4123)
+                fixture.service.start(member, fixture.withContact("friend@example.com").copy(shareArea = true))
+                fixture.alerts.tick()
+                val token = assertNotNull(safetyTokenIn(fixture.mailer.sent.single().body))
+                val area = assertNotNull(assertNotNull(fixture.pages.view(token)).areaLabel)
+                assertTrue(area.startsWith("Within about 2 km of 43.6"), area)
+                assertTrue(area.endsWith("(area shared tonight)"), area)
+                assertFalse("updated" in area, area)
+            }
+        }
+
+        "email contacts need a verified photo; the name contacts see is the profile name" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val unverified = dataSource.insertSafetyUser(verified = false)
+                val error = assertFailsWith<SafetyException> { fixture.service.start(unverified, fixture.withContact("friend@example.com")) }
+                assertEquals("SAFETY_VERIFICATION_REQUIRED", error.code)
+
+                val member = dataSource.insertSafetyUser(name = "Robin")
+                val share = fixture.service.start(member, fixture.withContact("friend@example.com").copy(nickname = "Bunny"))
+                assertEquals("Robin", share.displayName)
+                fixture.alerts.tick()
+                assertEquals("Robin added you as a check-in contact", fixture.mailer.sent.single().subject)
+            }
+        }
+
+        "quick exit ends the Tonight session at once and the shared night keeps running" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val member = dataSource.insertSafetyUser()
+                val partner = dataSource.insertSafetyUser()
+                dataSource.linkSafetyPartners(member, partner)
+                val subscriptions = mockk<SubscriptionService>()
+                coEvery { subscriptions.getPolicy(any()) } returns safetyTestPolicy()
+                val tonight = TonightSessionService(repository = JdbcTonightSessionRepository(dataSource), subscriptionService = subscriptions)
+                tonight.propose(member, ProposeTonightSessionRequestDto())
+                fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 60, shareWithPartner = true))
+
+                assertNull(tonight.quickExit(member).session)
+                assertNull(tonight.current(member).session)
+                assertNull(tonight.quickExit(member).session) // idempotent
+                assertNotNull(fixture.service.overview(member).share)
+            }
+        }
+
+        "account deletion removes the nights and the member's opt-outs but keeps global ones and reports" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val member = dataSource.insertSafetyUser()
+                fixture.service.start(member, fixture.withContact("a@example.com"))
+                fixture.alerts.tick()
+                val first = assertNotNull(safetyTokenIn(fixture.mailer.sent.last().body))
+                assertTrue(fixture.pages.unsubscribe(first, SafetyUnsubscribeScope.Everyone))
+                fixture.service.end(member)
+                fixture.service.start(member, fixture.withContact("b@example.com"))
+                fixture.alerts.tick()
+                val second = assertNotNull(safetyTokenIn(fixture.mailer.sent.last().body))
+                assertTrue(fixture.pages.report(second))
+
+                dataSource.connection.use { it.deleteSafetyCheckInDataOf(member) }
+
+                assertEquals(0, dataSource.countSafetyShares())
+                assertEquals(0, dataSource.countSafetyRows("SELECT count(*) FROM safety_contact_opt_outs"))
+                assertEquals(1, dataSource.countSafetyRows("SELECT count(*) FROM safety_global_opt_outs"))
+                assertEquals(1, dataSource.countSafetyRows("SELECT count(*) FROM safety_contact_reports"))
+                assertEquals(SafetyPage.NotFound, fixture.pages.page(second))
+            }
+        }
     })
 
 private class SafetyFixture(
     dataSource: DataSource,
     contactsAvailable: Boolean = true,
+    rateLimitService: RateLimitService? = null,
 ) {
     val clock = SafetyTestClock(Instant.parse("2026-11-30T21:00:00Z"))
     val publisher = SafetyRecordingPublisher()
@@ -222,7 +367,7 @@ private class SafetyFixture(
             repository = repository,
             crypto = crypto,
             notificationPublisher = publisher,
-            rateLimitService = null,
+            rateLimitService = rateLimitService,
             contactsAvailable = contactsAvailable,
             clock = clock,
         )
@@ -326,6 +471,74 @@ private fun DataSource.linkSafetyPartners(
             }
     }
 }
+
+/** In-memory counters: enough for the per-address cap (windows never end inside a test). */
+private class SafetyCountingRateLimits : RateLimitRepository {
+    private val counts = mutableMapOf<String, Long>()
+
+    override suspend fun increment(
+        key: String,
+        windowSeconds: Long,
+    ): RateLimitCounter {
+        val count = (counts[key] ?: 0L) + 1
+        counts[key] = count
+        return RateLimitCounter(count = count, ttlSeconds = windowSeconds)
+    }
+
+    override suspend fun current(key: String): RateLimitCounter? = counts[key]?.let { RateLimitCounter(count = it, ttlSeconds = 60) }
+}
+
+private fun safetyTestPolicy(): EntitlementPolicy =
+    EntitlementPolicy(
+        tier = SubscriptionTier.SELECT,
+        activityRevealLimit = Int.MAX_VALUE,
+        advancedFiltersAllowed = true,
+        gridPageLimit = 60,
+        gridResultDepthLimit = 60,
+        psyncMaxDeckSize = 50,
+    )
+
+private fun DataSource.placeSafetyUser(
+    userId: UUID,
+    latitude: Double,
+    longitude: Double,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "INSERT INTO user_locations (user_id, geom, location_source) VALUES (?, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, 'gps')",
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setDouble(2, longitude)
+                statement.setDouble(3, latitude)
+                statement.executeUpdate()
+            }
+    }
+}
+
+private fun DataSource.countSafetyModerationReports(userId: UUID): Int =
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "SELECT count(*) FROM safety_reports WHERE reported_user_id = ? AND source = 'system' AND target_type = 'session' AND status = 'open'",
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
+            }
+    }
+
+private fun DataSource.countSafetyRows(sql: String): Int =
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getInt(1)
+            }
+        }
+    }
 
 private fun DataSource.countSafetyShares(): Int =
     connection.use { connection ->
