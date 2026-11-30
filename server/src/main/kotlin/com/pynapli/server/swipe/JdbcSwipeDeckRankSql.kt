@@ -53,18 +53,8 @@ internal fun Connection.queryDeckRank(
     val partnerViewers = listOfNotNull(viewerUserId, coViewerUserId)
     val candidateSource =
         if (forcedTargetUserIds == null) {
-            """
-            SELECT near_home.user_id
-            FROM viewer_location v
-            JOIN user_locations near_home ON ST_DWithin(v.geom, near_home.geom, ?)
-            UNION
-            SELECT near_travel.user_id
-            FROM viewer_location v
-            JOIN travel_locations near_travel
-              ON near_travel.status = 'active'
-             AND near_travel.active_until IS NULL
-             AND ST_DWithin(v.geom, near_travel.geom, ?)
-            """.trimIndent()
+            // G3-G: nearest-first and capped above 100 km, so the 250 and 500 km steps stay bounded.
+            CoarseLocation.nearbyIdsSql(radiusMeters)
         } else {
             "SELECT unnest(?::uuid[]) AS user_id"
         }

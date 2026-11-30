@@ -541,10 +541,10 @@ class GridServiceTest {
                 )
             val service = GridService(repository)
 
-            // At the maximum radius, so the one-card first page is not widened (plan G10).
-            val firstPage = service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 100_000, limit = 1))
+            // At the maximum radius (500 km since G3-G), so the one-card first page is not widened.
+            val firstPage = service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 500_000, limit = 1))
             val nextCursor = assertNotNull(firstPage.nextCursor)
-            service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 100_000, limit = 1, cursor = nextCursor))
+            service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 500_000, limit = 1, cursor = nextCursor))
 
             assertEquals(listOf(null, anchor.copy(seenCount = 1)), repository.receivedCursors)
         }
@@ -630,10 +630,10 @@ class GridServiceTest {
             assertEquals("INVALID_GRID_CURSOR", error.code)
         }
 
-    // FILTERS_SPEC "Default deck / never-empty": an empty first page at the requested radius
-    // widens once to the maximum radius so the viewer still sees nearby-ish people.
+    // FILTERS_SPEC "Default deck / never-empty", G3-G ladder: an empty first page at the requested
+    // radius climbs 100, 250 and 500 km while the page stays sparse, and serves the widest step.
     @Test
-    fun queryGridWidensToMaxRadiusWhenFirstPageEmpty() =
+    fun queryGridClimbsTheLadderToTheCapWhileTheFirstPageStaysSparse() =
         runBlocking {
             val targetId = UUID.randomUUID()
             val repository =
@@ -645,8 +645,63 @@ class GridServiceTest {
 
             val response = service.queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 25_000))
 
-            assertEquals(listOf(25_000, 100_000), repository.receivedRadii)
+            assertEquals(listOf(25_000, 100_000, 250_000, 500_000), repository.receivedRadii)
             assertEquals(listOf(targetId.toString()), response.items.map { it.userId })
+            assertTrue(response.widened)
+            assertEquals(500_000, response.widenedRadiusMeters)
+        }
+
+    // G3-G: the ladder stops at the first step that holds a page's worth (12) of people.
+    @Test
+    fun queryGridStopsClimbingAtTheFirstStepThatFills() =
+        runBlocking {
+            val repository =
+                RadiusAwareGridRepository(
+                    cardsAtMaxRadius =
+                        List(12) { index ->
+                            GridCardRecord(UUID.randomUUID(), "Rural $index", showDistance = true, distanceMeters = 180_000.0)
+                        },
+                    minMatchRadiusMeters = 250_000,
+                )
+            val service = GridService(repository)
+
+            val response = service.queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 50_000))
+
+            assertEquals(listOf(50_000, 100_000, 250_000), repository.receivedRadii)
+            assertEquals(12, response.items.size)
+            assertEquals(250_000, response.widenedRadiusMeters)
+        }
+
+    // G3-G: a radius the viewer picked at 250 km climbs only to 500 km; at 500 km nothing widens.
+    @Test
+    fun aWidePickedRadiusClimbsOnlyTheStepsAboveIt() =
+        runBlocking {
+            val sparse = RadiusAwareGridRepository(cardsAtMaxRadius = emptyList())
+            GridService(sparse).queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 250_000))
+            assertEquals(listOf(250_000, 500_000), sparse.receivedRadii)
+
+            val atCap = RadiusAwareGridRepository(cardsAtMaxRadius = emptyList())
+            val response = GridService(atCap).queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 500_000))
+            assertEquals(listOf(500_000), atCap.receivedRadii)
+            assertEquals(false, response.widened)
+            assertNull(response.widenedRadiusMeters)
+        }
+
+    // G3-G: a widened cursor is sealed to the step it was searched at, and continues there.
+    @Test
+    fun aCursorWidenedTo250KmContinuesAt250Km() =
+        runBlocking {
+            val viewerId = UUID.randomUUID()
+            val repository = LimitAwareGridRepository(totalCards = 40, minMatchRadiusMeters = 250_000)
+            val service = GridService(repository)
+
+            val first = service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 25_000, limit = 12))
+            assertEquals(250_000, first.widenedRadiusMeters)
+            val second = service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 25_000, limit = 12, cursor = assertNotNull(first.nextCursor)))
+
+            assertEquals(listOf(25_000, 100_000, 250_000, 250_000), repository.receivedRadii)
+            assertEquals(250_000, second.widenedRadiusMeters)
+            assertEquals(12, second.items.size)
         }
 
     // Plan G10: a widened page pages normally. Its cursor is sealed to the widened scope (max radius
@@ -663,6 +718,7 @@ class GridServiceTest {
             assertEquals(listOf(25_000, 100_000), repository.receivedRadii)
             assertEquals(12, first.items.size)
             assertTrue(first.widened)
+            assertEquals(100_000, first.widenedRadiusMeters)
             val cursor = assertNotNull(first.nextCursor, "a widened page must offer the next page")
 
             val second = service.queryGrid(viewerId, GridQueryRequestDto(radiusMeters = 25_000, limit = 12, cursor = cursor))

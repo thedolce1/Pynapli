@@ -153,6 +153,9 @@ internal class SwipeDeckQueryAction(
             }
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
+        // G3-G: a thin home deck may relax its radius up to the 500 km step, as the Grid's sparse ladder
+        // widens; a browsed city (G3-C) still relaxes no farther than 100 km, as before.
+        val relaxCapMeters = if (browseCenter == null) SWIPE_MAX_RADIUS_METERS else SWIPE_BROWSE_RELAX_CAP_METERS
         val result =
             if (
                 firstPass.viewerHadLocation &&
@@ -160,7 +163,7 @@ internal class SwipeDeckQueryAction(
                 SwipeDeckRelaxation.hasRelaxableFilters(
                     filters = filters,
                     radiusMeters = radiusMeters,
-                    maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
+                    maxRadiusMeters = relaxCapMeters,
                     dealbreakers = dealbreakerSet,
                 )
             ) {
@@ -169,7 +172,7 @@ internal class SwipeDeckQueryAction(
                     CoarseLocation.snapRadiusMeters(
                         SwipeDeckRelaxation.relaxRadius(
                             radiusMeters = radiusMeters,
-                            maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
+                            maxRadiusMeters = relaxCapMeters,
                             dealbreakers = dealbreakerSet,
                         ),
                     )
