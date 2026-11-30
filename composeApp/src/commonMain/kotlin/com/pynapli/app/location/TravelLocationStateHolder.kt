@@ -1,9 +1,13 @@
 package com.pynapli.app.location
 
 import androidx.compose.runtime.Immutable
+import com.pynapli.app.conversation.newMessageIdempotencyKey
 import com.pynapli.shared.core.result.AppResult
+import com.pynapli.shared.location.snapToLocationCell
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.BrowseLocationDto
+import com.pynapli.shared.network.dto.PlaceSuggestionDto
+import com.pynapli.shared.network.dto.PlaceSuggestionsDto
 import com.pynapli.shared.network.dto.PlanTravelTripRequestDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import com.pynapli.shared.network.dto.TravelLocationDto
@@ -39,6 +43,8 @@ class TravelLocationStateHolder(
      * trip cancelled); the graph wires it to mark both stale.
      */
     private val onTravelChanged: () -> Unit = {},
+    /** A fresh random UUID per place-search session; never derived from the account. */
+    private val sessionTokenFactory: () -> String = { newMessageIdempotencyKey() },
 ) {
     private val _state = MutableStateFlow(TravelLocationUiState())
     val state: StateFlow<TravelLocationUiState> = _state.asStateFlow()
@@ -46,12 +52,20 @@ class TravelLocationStateHolder(
     /** Bumped by [reset]; a [load] that started before it belongs to the account that signed out. */
     private var epoch = 0
 
+    /** G3-F: false once the place search failed; the directory Travel search answers instead. */
+    private var mapSearchAvailable = true
+
+    /** The current place-search session token; a pick ends it. */
+    private var searchSession: String? = null
+
     /**
      * Signed out: forget this account's Travel state (current city, search, trips), so the next
      * account on the device never sees it, nor has its Grid's travel key compared against it.
      */
     fun reset() {
         epoch += 1
+        mapSearchAvailable = true
+        searchSession = null
         _state.value = TravelLocationUiState()
     }
 
@@ -82,6 +96,7 @@ class TravelLocationStateHolder(
             it.copy(
                 searchQuery = query,
                 searchResults = if (query.isBlank()) emptyList() else it.searchResults,
+                suggestions = if (query.isBlank()) emptyList() else it.suggestions,
             )
         }
     }
@@ -89,10 +104,33 @@ class TravelLocationStateHolder(
     suspend fun runSearch() {
         val query = _state.value.searchQuery.trim()
         if (query.length < MIN_SEARCH_QUERY_LENGTH) {
-            _state.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            _state.update { it.copy(searchResults = emptyList(), suggestions = emptyList(), isSearching = false) }
             return
         }
         _state.update { it.copy(isSearching = true) }
+        // G3-F: the provider-neutral place search first; any failure (an older server, a limit) falls
+        // back to the directory Travel search for the rest of this sign-in.
+        if (mapSearchAvailable) {
+            val session = searchSession ?: sessionTokenFactory().also { searchSession = it }
+            when (val mapResult = repository.searchMapPlaces(query, session)) {
+                is AppResult.Success -> {
+                    _state.update { current ->
+                        if (current.searchQuery.trim() == query) {
+                            current.copy(
+                                isSearching = false,
+                                suggestions = mapResult.value.items,
+                                suggestionAttribution = mapResult.value.attribution,
+                                searchResults = emptyList(),
+                            )
+                        } else {
+                            current.copy(isSearching = false)
+                        }
+                    }
+                    return
+                }
+                is AppResult.Failure -> mapSearchAvailable = false
+            }
+        }
         when (val result = repository.searchPlaces(query)) {
             is AppResult.Success ->
                 _state.update { current ->
@@ -136,6 +174,7 @@ class TravelLocationStateHolder(
                         selectedPlace = null,
                         searchQuery = "",
                         searchResults = emptyList(),
+                        suggestions = emptyList(),
                     )
                 }
                 onTravelChanged()
@@ -185,6 +224,7 @@ class TravelLocationStateHolder(
                         browse = null,
                         searchQuery = "",
                         searchResults = emptyList(),
+                        suggestions = emptyList(),
                     )
                 }
                 onTravelChanged()
@@ -213,7 +253,54 @@ class TravelLocationStateHolder(
 
     /** Picked a place: the sheet asks "Go now" or "Plan dates" before anything switches. */
     fun selectPlace(place: TravelPlaceDto?) {
-        _state.update { it.copy(selectedPlace = place, errorCode = null, errorMessage = null) }
+        // A pick ends the search session (a provider that bills by session counts it as one).
+        if (place != null) searchSession = null
+        _state.update { it.copy(selectedPlace = place, pinMoved = false, errorCode = null, errorMessage = null) }
+    }
+
+    /**
+     * G3-F: picked a suggestion from the place search. One that already carries its point is selected
+     * at once; one that doesn't (a provider returning ids only) is resolved first. Either way the pin
+     * starts on the result, so the screen-reader path needs no map.
+     */
+    suspend fun selectSuggestion(suggestion: PlaceSuggestionDto) {
+        suggestion.place?.let { place ->
+            selectPlace(place)
+            return
+        }
+        val session = searchSession ?: sessionTokenFactory()
+        _state.update { it.copy(isSaving = true, errorCode = null, errorMessage = null) }
+        val startedEpoch = epoch
+        val result = repository.resolveMapPlace(suggestion.placeId, session)
+        if (startedEpoch != epoch) return
+        when (result) {
+            is AppResult.Success -> {
+                _state.update { it.copy(isSaving = false) }
+                selectPlace(result.value)
+            }
+            is AppResult.Failure ->
+                _state.update { it.copy(isSaving = false, errorCode = result.error.code, errorMessage = result.error.message) }
+        }
+    }
+
+    /**
+     * G3-F: the map pin came to rest at [latitude], [longitude] (already its cell centre). Moves the
+     * selected place's point only; the labels stay the search result's until the server names the
+     * destination from its own directory when it is browsed or switched on.
+     */
+    fun movePin(
+        latitude: Double,
+        longitude: Double,
+    ) {
+        val snapped = snapToLocationCell(latitude, longitude)
+        _state.update { current ->
+            val selected = current.selectedPlace ?: return@update current
+            if (selected.latitude == snapped.latitude && selected.longitude == snapped.longitude) return@update current
+            current.copy(
+                selectedPlace = selected.copy(latitude = snapped.latitude, longitude = snapped.longitude),
+                pinMoved = true,
+            )
+        }
     }
 
     /** Plans a trip to the selected place; true when it's saved (and on now, if it starts today). */
@@ -240,7 +327,7 @@ class TravelLocationStateHolder(
         return when (val result = repository.planTrip(request)) {
             is AppResult.Success -> {
                 _state.update {
-                    it.copy(isSaving = false, selectedPlace = null, searchQuery = "", searchResults = emptyList())
+                    it.copy(isSaving = false, selectedPlace = null, searchQuery = "", searchResults = emptyList(), suggestions = emptyList())
                 }
                 loadTrips()
                 // A trip that starts today is already on: show it as the current destination.
@@ -319,6 +406,11 @@ data class TravelLocationUiState(
     val selectedPlace: TravelPlaceDto? = null,
     // G3-C "Browse a city": the destination being browsed (viewer-only), or null for nearby.
     val browse: BrowseLocationDto? = null,
+    // G3-F: results of the provider-neutral place search (empty when the directory search answered),
+    // the licence line to show with them, and whether the pin was moved off the picked result.
+    val suggestions: List<PlaceSuggestionDto> = emptyList(),
+    val suggestionAttribution: String? = null,
+    val pinMoved: Boolean = false,
 ) {
     // Free has no Travel; Social's monthly preview is used up. Both lead to the Select paywall.
     val entitlementRequired: Boolean get() = errorCode == "ENTITLEMENT_REQUIRED" || previewUsed
@@ -355,6 +447,26 @@ interface TravelLocationRepository {
             com.pynapli.shared.core.result
                 .AppError("NOT_SUPPORTED", "Not available."),
         )
+
+    /** G3-F place search (GET /v1/places/search); NOT_SUPPORTED keeps the directory Travel search. */
+    suspend fun searchMapPlaces(
+        query: String,
+        sessionToken: String,
+    ): AppResult<PlaceSuggestionsDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError("NOT_SUPPORTED", "Not available."),
+        )
+
+    /** G3-F: a suggestion that came without a point (GET /v1/places/resolve). */
+    suspend fun resolveMapPlace(
+        placeId: String,
+        sessionToken: String,
+    ): AppResult<TravelPlaceDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError("NOT_SUPPORTED", "Not available."),
+        )
 }
 
 class ApiTravelLocationRepository(
@@ -375,6 +487,16 @@ class ApiTravelLocationRepository(
     override suspend fun cancelTrip(tripId: String): AppResult<Unit> = apiClient.cancelTravelTrip(tripId)
 
     override suspend fun startBrowse(request: SetTravelLocationRequestDto): AppResult<BrowseLocationDto> = apiClient.startBrowse(request)
+
+    override suspend fun searchMapPlaces(
+        query: String,
+        sessionToken: String,
+    ): AppResult<PlaceSuggestionsDto> = apiClient.searchMapPlaces(query, sessionToken)
+
+    override suspend fun resolveMapPlace(
+        placeId: String,
+        sessionToken: String,
+    ): AppResult<TravelPlaceDto> = apiClient.resolveMapPlace(placeId, sessionToken)
 }
 
 private val BANNER_CODES = setOf("AGE_VERIFICATION_REQUIRED", "ENTITLEMENT_REQUIRED", "TRAVEL_PREVIEW_RATE_LIMITED")
