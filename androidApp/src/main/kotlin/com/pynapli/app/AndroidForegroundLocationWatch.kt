@@ -77,7 +77,11 @@ internal class AndroidForegroundLocationWatch(
     fun stop() {
         val running = listener ?: return
         listener = null
-        LocationManagerCompat.removeUpdates(locationManager, running)
+        try {
+            LocationManagerCompat.removeUpdates(locationManager, running)
+        } catch (_: SecurityException) {
+            // Permission revoked while watching: Android already stopped delivering fixes.
+        }
     }
 
     private fun preferredProvider(): String? =
