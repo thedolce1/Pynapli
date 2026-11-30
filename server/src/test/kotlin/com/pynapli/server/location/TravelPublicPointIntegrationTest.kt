@@ -72,7 +72,12 @@ class TravelPublicPointIntegrationTest :
 
                 // The local at the hotel: not within 5 km of the traveller (the city is ~12 km away)...
                 val near = grid.queryGrid(hotelLocal, GridQueryRequestDto(radiusMeters = 5_000, limit = 30))
-                assertFalse(near.items.any { it.userId == traveller.toString() }, "the hotel's cell never reaches locals")
+                // A two-person test area widens past 5 km (sparse-area rule); either way the traveller is
+                // never placed at the hotel: absent, or only on a widened page and ~12 km away.
+                near.items.singleOrNull { it.userId == traveller.toString() }?.let { card ->
+                    assertTrue(near.widened, "inside 5 km only on a widened page")
+                    assertTrue(assertNotNull(card.distanceMeters) >= 10_000, "the hotel's cell never reaches locals, got ${card.distanceMeters}")
+                }
                 // ...and further out, measured from the city, not the hotel.
                 val wide = grid.queryGrid(hotelLocal, GridQueryRequestDto(radiusMeters = 25_000, limit = 30))
                 val card = assertNotNull(wide.items.singleOrNull { it.userId == traveller.toString() })
