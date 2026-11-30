@@ -136,10 +136,10 @@ bucket, order tiebreak), user-id tie-breaker and seen-count state for tier depth
 AES-256-GCM under a key derived from the cursor secret, random nonce, `g2.` prefix; old `v1.`
 cursors are rejected as `INVALID_GRID_CURSOR`. Pages are at least 12 cards (`MIN_PAGE_SIZE`); only
 the tier depth cap can make a final page shorter. A sparse-area widened answer (see "Default Deck /
-Never-Empty") pages under its own scope: the 100 km step plus the radius the viewer asked for
-(`gridScopeHash(widenedFromRadiusMeters = ...)`). The client keeps sending its own radius; a cursor that
-does not decode under the normal scope is tried under the widened one, so a widened cursor only ever
-continues the request that produced it.
+Never-Empty") pages under its own scope: the ladder step it was searched at (100, 250 or 500 km, G3-G)
+plus the radius the viewer asked for (`gridScopeHash(widenedFromRadiusMeters = ...)`). The client keeps
+sending its own radius; a cursor that does not decode under the normal scope is tried under each ladder
+step above it, so a widened cursor only ever continues the request that produced it, at its own step.
 
 ### Locked cards past the tier depth (Section 3, 2026-11-25)
 
@@ -246,9 +246,16 @@ cell) only:
   of the cell-to-cell distance, then a stable pseudo-random tiebreak seeded by the viewer cell (V95).
   The tier depends only on the candidate, never on where anyone is. Someone who hides distance gets an order
   bucket that does not depend on where they are (uniform over the first min(radius, 25 km)).
-- **Radius:** snapped up to 2, 5, 10, 25, 50 or 100 km; membership is cell-to-cell on the
-  effective location (a traveller matches only where they travel, never by home). The GiST
-  pre-filter pads the radius by 1.6 km of cell slack.
+- **Radius:** snapped up to 2, 5, 10, 25, 50, 100, 250 or 500 km (`DiscoveryRadiusSteps`; 250 and
+  500 km since G3-G, for rural members); membership is cell-to-cell on the effective location (a
+  traveller matches only where they travel, never by home). The GiST pre-filter pads the radius by
+  1.6 km of cell slack. Above 100 km the pre-filter is the 5,000 nearest homes plus the 5,000 nearest
+  Travel points (`CoarseLocation.nearbyIdsSql`, a GiST nearest-first scan): in a sparse area that is
+  everyone, in a metro it bounds the rank to about a dense 100 km rank's size. The cut leaks nothing
+  finer than the Grid: `user_locations` holds only cells (V116) and a Travel point is the public point
+  the Grid ranks from, so "among the nearest 5,000" is a function of the cell order the cards already show.
+- **Displayed distance beyond 100 km (G3-G, V135):** 25 km buckets up to 250 km, then 50 km buckets
+  (`pynapli_public_distance_m`, mirrored by `DistanceRounding`); under 100 km nothing changed.
 
 - **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a
   cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell, nobody
@@ -259,7 +266,7 @@ cell) only:
   policy reads the cell's country from the directory and refuses an unknown country while any rule
   is set. The ~1 km cell is the floor of what browsing reveals, not a guarantee: a browse centre is
   never finer than the cell everyone is already read at, so no answer is finer than cell to cell; the
-  12-a-day cap only limits how many centres one account samples. The Select reach rule answers only what the Grid's 100 km step already answers: it
+  12-a-day cap only limits how many centres one account samples. The Select reach rule answers only what the Grid's radius step already answers (100 km, or the actor's home sparse radius, G3-G): it
   judges only the target's effective location (Travel point, else home), never a traveller's home,
   which the Grid never reveals either; only for people the Grid would show (constant for hidden,
   incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied
@@ -590,8 +597,11 @@ as its state.
   (`AccountBoundGridSnapshotStore`): a cross-tab account switch, or no session, reads as empty and
   removes it; sign-out clears it.
 - Empty: "No one nearby yet" only when there are no cards, no active filter and no error; the server
-  widens a sparse first page, the client only renders. When the server says it widened
-  (`GridQueryResponseDto.widened`), the context strip adds "Showing people farther away".
+  widens a sparse first page, the client only renders. On the home Grid that means nobody within
+  500 km, so the subtitle points at Explore (the location at the top) rather than a wider radius. When
+  the server says it widened (`GridQueryResponseDto.widened`), the context strip says "Showing people up
+  to 250 km away" from `widenedRadiusMeters`, in the member's unit (G3-G; "Showing people farther
+  away" from an older server).
 - Presence heartbeat (plan G2, client): `PresenceHeartbeat` sends `POST /v1/presence/heartbeat`
   once on becoming eligible and about every 60 s while signed in, out of the sign-up stepper and
   visible; launched with the realtime jobs (stopped in the background on Android and iOS, paused on
@@ -727,20 +737,39 @@ area. Two layers guarantee this:
    proximity → recency). No structured filter means no `WHERE` predicate is applied for that
    dimension — the cardinality gate (`cardinality(?::text[]) = 0 OR ...`) short-circuits an empty
    filter to "match everyone", so an empty filter set never narrows the result.
-2. **Widen when sparse (plan G10, 2026-11-24; was widen-on-empty).** If the **first page** at the
-   requested radius would show fewer than 12 people (`SPARSE_FIRST_PAGE`) and the radius is below the
-   maximum (`MAX_RADIUS_METERS = 100_000`), the server ranks once more at the maximum radius and serves
-   that instead. Distance-first ordering makes it a superset that starts with the same nearby people.
-   Server-side and transparent to the client. It mirrors the Swipe deck's radius relaxation
-   (`SwipeDeckRelaxation.relaxRadius`).
+2. **Sparse widening ladder (plan G10 2026-11-24; ladder G3-G 2026-11-30).** If the **first page** at
+   the requested radius would show fewer than 12 people (`SparseGridLadder.SPARSE_FIRST_PAGE`), the
+   server ranks again one ladder step out, 100 km, then 250 km, then 500 km (only the steps above the
+   radius asked for), stops at the first step whose first page holds 12 people, and serves that step,
+   or the 500 km step when none fills. Each step is a superset that starts with the same nearby people.
+   Server-side; the response says `widened` and `widenedRadiusMeters` (the step searched). It mirrors
+   the Swipe deck's radius relaxation (`SwipeDeckRelaxation.relaxRadius`, which may now also reach
+   500 km at home).
+
+   **Why (founder 2026-11-30, "include 100km+ for rural users ... how does grindr handle a sparse
+   grid? we should do the same").** Grindr's grid displays "the folks closest to you"
+   ([help.grindr.com/hc/en-us/articles/12155355365011](https://help.grindr.com/hc/en-us/articles/12155355365011)),
+   ordered by proximity ([grindr.com/blog/mitigating-risk-for-the-global-grindr-community](https://www.grindr.com/blog/mitigating-risk-for-the-global-grindr-community)),
+   so it fills up wherever you are and the distance it spans varies with local density; there is no
+   published fixed radius, and its plans limit how many profiles you see (the App Store listing sells
+   more profiles per tier), not how far away they are. Pynapli keeps its radius slider (a swinger who
+   picks 25 km means it) and so deviates in one way: the ladder overrides a chosen radius only when the
+   first page is nearly empty. **N = 12** (one minimum page, not a plan page of 60): a 2 km Grid with
+   40 people stays a 2 km Grid; the rank tier sorts before distance, so every widening lets far people
+   outrank demoted locals (and puts a boosted member 400 km away first), and widening less keeps locals
+   first; and the same 12 decides who gets extended reach (below), where 60 would hand 250 km reach to
+   most suburbs.
+
+   **Never past 500 km for the home Grid**; Explore ("Browse a city") is for farther. A browsed city
+   (G3-C) still widens no farther than 100 km, as before.
 
 Rules for widening (`GridService.queryGrid`):
 
 - **First page only.** It fires when `cursor == null`. A later short page is honest exhaustion of a
   scrolled grid — never widen mid-pagination.
-- **It pages normally.** The widened answer carries a cursor sealed to the widened scope (100 km plus
-  the radius asked for; see "Pagination"), and the follow-up pages are ranked at 100 km. (Before G10 a
-  widened page was edge-fill only with `nextCursor = null`.)
+- **It pages normally.** The widened answer carries a cursor sealed to the widened scope (the step
+  searched plus the radius asked for; see "Pagination"), and the follow-up pages are ranked at that
+  step. (Before G10 a widened page was edge-fill only with `nextCursor = null`.)
 - **Respects explicit filters.** Widening only relaxes *distance*. Any structured filters the viewer
   did select (gender, orientation, intents, lifestyle, verified, online-only, Fresh, etc.) still apply
   at the wide radius — a filter is still a promise.
@@ -748,11 +777,17 @@ Rules for widening (`GridService.queryGrid`):
   online filter. This deliberately replaces the earlier "honest empties" rule (viewer-specific empties
   never widened): with a threshold rather than zero, the number that matters is the number of people on
   screen, so "Online" in a quiet area now shows online people farther out instead of two tiles.
-- **Location privacy is unchanged:** the wide query is the same cell-to-cell rank at a fixed radius
-  step, so it reveals nothing a viewer could not get by choosing 100 km themselves.
-- **Cost:** a sparse first page costs two rank queries (the narrow one is small by definition; the
-  100 km one is the same query the load test measures), each served from the shared 5 s window when
-  another viewer in the cell asked first.
+- **Location privacy is unchanged:** every pass is the same cell-to-cell rank at a fixed radius step
+  (the ladder's steps are `DiscoveryRadiusSteps` steps), so it reveals nothing a viewer could not get by
+  choosing that step themselves.
+- **Cost:** a city's first page fills at the radius asked and nothing more runs. A sparse first page
+  costs one extra rank per step climbed (at most three); a sparse area's ranks are small by
+  definition, and the 250 and 500 km steps rank the bounded nearest-first pool (see "Radius"), so a
+  metro request that only looks sparse because of narrow filters still climbs at bounded cost. Each
+  pass uses the shared 5 s rank window, whose key includes the radius searched (`GridRankCacheKey`).
+  Tests: `GridServiceTest` ladder cases, `GridSparseLadderIntegrationTest` (a rural viewer with people
+  at 80, 180 and 420 km reaches 500 km nearest first; 13 within 250 km stops at 250 km and pages there;
+  a dense city viewer never widens).
 
 ## Realtime Updates
 
@@ -1047,8 +1082,9 @@ updates when the app pauses, prefer event deltas over polling.
   concurrent clients.
 - [x] Message rate limiting; ranking does not reward spam volume.
 - [x] Never-empty: with no filters the Grid is a plain proximity query, and a **first page** showing
-  fewer than 12 people widens once to `MAX_RADIUS_METERS` and pages normally under a widened cursor
-  scope (plan G10; `GridServiceTest`). Explicit filters still apply.
+  fewer than 12 people climbs the sparse ladder (100, 250, 500 km; G3-G) and pages normally under a
+  widened cursor scope sealed to the step (plan G10; `GridServiceTest`, `GridSparseLadderIntegrationTest`).
+  Explicit filters still apply.
 - [x] Presence like Grindr's (plan G2): any authenticated request, a socket opening or
   `POST /v1/presence/heartbeat` keeps the dot for 15 minutes (socket re-auth ticks, session sign-outs
   and deletion don't count; logout and deletion drop it); the stream sends came-online and jittered

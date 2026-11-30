@@ -318,7 +318,9 @@ Rules:
 - `Hosts` and `Travels` should be self-declared.
 - `Public meet first` should be treated as a trust/safety-friendly signal.
 - `Distance radius` is a hard filter in Grid unless the user explicitly expands it.
-- The radius is one of the server's fixed steps, 2, 5, 10, 25, 50 or 100 km (L-09,
+- The radius is one of the server's fixed steps, 2, 5, 10, 25, 50, 100, 250 or 500 km (L-09; 250
+  and 500 km since G3-G for rural members, on the Grid and Swipe sliders alike; a sparse home Grid also
+  widens up to 500 km by itself, GRID_IMPLEMENTATION_SPEC "Sparse widening ladder"),
   `DiscoveryRadiusSteps` in `:shared`, used by the server's `CoarseLocation`). The Grid slider stops
   only on those steps and its label ("Within 25 km") names the step the server searches. Any other
   value, from an old saved preset, stored filters or a crafted request, snaps up to the next step on
