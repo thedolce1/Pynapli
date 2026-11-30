@@ -797,8 +797,14 @@ area. Two layers guarantee this:
    first page is nearly empty. **N = 12** (one minimum page, not a plan page of 60): a 2 km Grid with
    40 people stays a 2 km Grid; the rank tier sorts before distance, so every widening lets far people
    outrank demoted locals (and puts a boosted member 400 km away first), and widening less keeps locals
-   first; and the same 12 decides who gets extended reach (below), where 60 would hand 250 km reach to
-   most suburbs.
+   first; and the same 12 decides who gets extended reach (SWIPE_IMPLEMENTATION_SPEC "Browse a city":
+   reach = max(100 km, the actor's home sparse radius), counted per actor on exactly their own Grid),
+   where 60 would hand 250 km reach to most suburbs. A Free or Social Grid that shows people beyond the
+   viewer's reach says so: `contactReachMeters`, "Messaging people farther than 100 km away needs
+   Select". A browse token caps every radius (Grid, count, Swipe) at 100 km.
+
+   **Deploy order:** V135 (coarser buckets beyond 100 km) must deploy after V134 (G3-E public-cell
+   delay); merge G3-E before G3-G.
 
    **Never past 500 km for the home Grid**; Explore ("Browse a city") is for farther. A browsed city
    (G3-C) still widens no farther than 100 km, as before.
