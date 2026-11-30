@@ -213,6 +213,7 @@ private fun ColumnScope.NearbyGridSections(
             distanceUnit = distanceUnit,
             widened = state.widened,
             widenedRadiusMeters = state.widenedRadiusMeters,
+            contactReachMeters = state.contactReachMeters,
         )
     }
     state.paywallMessage?.let { message ->

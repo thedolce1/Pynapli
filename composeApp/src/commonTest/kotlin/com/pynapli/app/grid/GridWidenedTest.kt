@@ -59,4 +59,28 @@ class GridWidenedTest {
         assertEquals(GRID_WIDENED_NOTE, gridWidenedNote(null, AppSettings.UNIT_METRIC))
         assertTrue(gridWidenedNote(250_000, AppSettings.UNIT_IMPERIAL).endsWith("mi away"))
     }
+
+    // G3-G: past the viewer's contact reach, one line says what messaging needs; nothing otherwise.
+    @Test
+    fun theContactReachLineNamesTheReach() {
+        assertEquals("Messaging people farther than 100 km away needs Select", gridContactReachNote(100_000, AppSettings.UNIT_METRIC))
+        assertEquals(null, gridContactReachNote(null, AppSettings.UNIT_METRIC))
+    }
+
+    @Test
+    fun theContactReachReachesTheState() =
+        runTest {
+            val holder =
+                GridStateHolder(
+                    object : GridFeedRepository {
+                        override suspend fun loadGrid(
+                            filters: GridFilters,
+                            cursor: String?,
+                        ): GridFeedUi = GridFeedUi(cards = listOf(someone), widened = true, widenedRadiusMeters = 250_000, contactReachMeters = 100_000)
+                    },
+                )
+
+            holder.load()
+            assertEquals(100_000, holder.state.value.contactReachMeters)
+        }
 }

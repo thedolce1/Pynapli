@@ -56,6 +56,9 @@ class GridService(
     private val mediaImages: MediaImageResolver? = null,
     // G3-C "Browse a city": resolves a request's browse token to the destination cell it ranks from.
     private val browseCenters: BrowseCenterResolver? = null,
+    // G3-G: the viewer's own contact reach, for the "needs Select" line when the Grid shows people
+    // farther than it (a widened or a picked 250/500 km home Grid).
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     suspend fun queryGrid(
         viewerUserId: UUID,
@@ -303,6 +306,17 @@ class GridService(
                     }
                 }
             }
+        // G3-G: when this home Grid reaches past 100 km (widened, or a picked 250/500 km step), say how
+        // far the viewer may start contact on their plan, if that is short of what the Grid shows. Only
+        // the viewer's own reach (DestinationReachPolicy), never anything about the people shown. A
+        // browsed city has its own Select banner (G3-C).
+        val shownRadius = widenedTo ?: radiusMeters
+        val contactReachMeters =
+            if (browseCenter == null && shownRadius > com.pynapli.server.location.DestinationReachPolicy.REACH_METERS) {
+                profile("grid.contactReach") { destinationReachPolicy?.contactReachMetersFor(viewerUserId) }?.takeIf { it < shownRadius }
+            } else {
+                null
+            }
         val seenCount = seenBefore + dtoCards.size
         val effectiveNextAnchor =
             when {
@@ -335,6 +349,7 @@ class GridService(
             resultLimitTier = policy.tier.takeIf { resultLimitReached },
             widened = widened,
             widenedRadiusMeters = widenedTo,
+            contactReachMeters = contactReachMeters,
             lockedFromIndex = lockedFrom.takeIf { lockSignal },
             unlockTier = policy.gridUnlockTier.takeIf { lockSignal },
             pageSize = pageLimit,

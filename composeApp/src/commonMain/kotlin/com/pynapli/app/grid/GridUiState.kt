@@ -38,6 +38,8 @@ data class GridUiState(
     val widened: Boolean = false,
     // G3-G: how far it searched ("Showing people up to 250 km away"); null from an older server.
     val widenedRadiusMeters: Int? = null,
+    // G3-G: set when the Grid shows people farther than this Free or Social viewer may message.
+    val contactReachMeters: Int? = null,
     // Section 3: the plan that unlocks the locked cards ("social" or "select", the server's
     // unlockTier); names the boundary banner and focuses the plans sheet. Null when nothing is locked.
     val unlockTier: String? = null,

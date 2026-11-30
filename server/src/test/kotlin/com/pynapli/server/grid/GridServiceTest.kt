@@ -687,6 +687,48 @@ class GridServiceTest {
             assertNull(response.widenedRadiusMeters)
         }
 
+    // G3-G: a Free viewer whose Grid shows people past their contact reach is told how far they may
+    // message; a viewer whose home sparse radius covers the step, or on Select, is not.
+    @Test
+    fun aGridPastTheViewersReachCarriesTheirContactReach() =
+        runBlocking {
+            fun reachPolicy(homeSparseMeters: Int) =
+                com.pynapli.server.location.DestinationReachPolicy(
+                    repository =
+                        object : com.pynapli.server.location.DestinationReachRepository {
+                            override suspend fun reachOf(
+                                actorUserId: UUID,
+                                targetUserId: UUID,
+                                reachMeters: Int,
+                                actorWithoutLocationIsBeyond: Boolean,
+                            ) = com.pynapli.server.location.DestinationReachAnswer.REACHABLE
+                        },
+                    subscriptionService = freeSubscriptionService(),
+                    homeSparseRadius =
+                        object : com.pynapli.server.location.HomeSparseRadius {
+                            override suspend fun reachMetersFor(actorUserId: UUID): Int = homeSparseMeters
+                        },
+                )
+
+            fun farOnly() =
+                RadiusAwareGridRepository(
+                    cardsAtMaxRadius = List(12) { GridCardRecord(UUID.randomUUID(), "Far $it", showDistance = true, distanceMeters = 180_000.0) },
+                    minMatchRadiusMeters = 250_000,
+                )
+
+            val town = GridService(farOnly(), subscriptionService = freeSubscriptionService(), destinationReachPolicy = reachPolicy(100_000))
+            val townPage = town.queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 50_000))
+            assertEquals(250_000, townPage.widenedRadiusMeters)
+            assertEquals(100_000, townPage.contactReachMeters)
+
+            val rural = GridService(farOnly(), subscriptionService = freeSubscriptionService(), destinationReachPolicy = reachPolicy(250_000))
+            assertNull(rural.queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 50_000)).contactReachMeters)
+
+            // Within 100 km nothing is said.
+            val near = GridService(LimitAwareGridRepository(totalCards = 20), subscriptionService = freeSubscriptionService(), destinationReachPolicy = reachPolicy(100_000))
+            assertNull(near.queryGrid(UUID.randomUUID(), GridQueryRequestDto(radiusMeters = 50_000)).contactReachMeters)
+        }
+
     // G3-G: a widened cursor is sealed to the step it was searched at, and continues there.
     @Test
     fun aCursorWidenedTo250KmContinuesAt250Km() =

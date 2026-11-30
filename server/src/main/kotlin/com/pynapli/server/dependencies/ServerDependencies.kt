@@ -413,6 +413,7 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
                     browseCenters = commerceTravel.destinationBrowseService.asResolver(),
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val tonight =
                 buildTonightDependencies(
