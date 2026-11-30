@@ -16,22 +16,21 @@
 -- cell is 5 minutes old (two consecutive reports >= 5 min apart in the cell), and (b) for a member
 -- who stopped sending, in PublicLocationPromotionWorker's periodic sweep. A first-ever location is
 -- public at once, so new members appear immediately. Cells only: both columns hold cell centres and
--- accuracy stays NULL.
+-- accuracy stays NULL (the V116 trigger still snaps geom, clears accuracy and labels the geohash from
+-- the public cell; nothing reads the geohash).
 
 ALTER TABLE user_locations ADD COLUMN IF NOT EXISTS own_geom GEOGRAPHY(Point, 4326);
 ALTER TABLE user_locations ADD COLUMN IF NOT EXISTS public_pending_since TIMESTAMPTZ;
 
--- Backfill under the V116 trigger (which only snaps): everyone's own cell is their current cell.
+-- Backfill (the V116 trigger only snaps geom, a no-op here): everyone's own cell is their current cell.
 UPDATE user_locations SET own_geom = geom WHERE own_geom IS NULL;
-
-ALTER TABLE user_locations ALTER COLUMN own_geom SET NOT NULL;
 
 -- The sweep reads only rows with a pending cell.
 CREATE INDEX IF NOT EXISTS idx_user_locations_public_pending
     ON user_locations (public_pending_since)
     WHERE public_pending_since IS NOT NULL;
 
--- Two cells are the same cell (both are already snapped, so the coordinates compare exactly).
+-- Two points are the same point (cells are snapped, so the coordinates compare exactly).
 CREATE OR REPLACE FUNCTION pynapli_same_cell(a geography, b geography)
 RETURNS boolean
 LANGUAGE sql
@@ -44,38 +43,32 @@ AS $$
     END
 $$;
 
--- The V116 guarantee (cells only, no accuracy, the cell label) plus the public-cell delay, enforced
--- for every writer. Which column a writer changed says what it meant:
---   * own_geom changed (JdbcLocationRepository, the one app writer): the member moved. geom (public)
---     first catches up with a pending cell that is already 5 minutes old, then the new own cell is
---     pending from now, unless it is the public cell again.
---   * only geom changed (seeds, load-test scripts, tests, or an instance still on the previous build
---     during a rolling deploy): a direct placement, public and own at once, nothing pending.
---   * neither changed (the same cell reported again, or the sweep): a pending cell 5 minutes old is
---     promoted; otherwise the row is kept as written.
+-- The public-cell delay, enforced for every writer. Its own trigger, so V116's function stays as it
+-- was; it fires after user_locations_store_cell (row triggers fire in name order), so geom is
+-- already the snapped cell here. Which column a writer changed says what it meant:
+--   * own_geom changed (JdbcLocationRepository, the one app writer): the member moved. The public
+--     cell first catches up with a pending cell that is already 5 minutes old; then the new own cell
+--     is pending from now, unless it is the public cell again.
+--   * only geom changed (seeds, load-test scripts, tests, the sweep, or an instance still on the
+--     previous build during a rolling deploy): a direct placement, public and own at once.
+--   * neither changed (the same cell reported again): a pending cell 5 minutes old is promoted;
+--     otherwise the row is kept as written.
 -- An INSERT is a first-ever location: public at once.
-CREATE OR REPLACE FUNCTION pynapli_user_locations_store_cell()
+CREATE OR REPLACE FUNCTION pynapli_user_locations_public_cell()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 DECLARE
     public_cell geography;
 BEGIN
-    NEW.geom := pynapli_location_cell(NEW.geom);
-    IF NEW.own_geom IS NOT NULL THEN
-        NEW.own_geom := pynapli_location_cell(NEW.own_geom);
-    END IF;
-    NEW.accuracy_meters := NULL;
-
     IF TG_OP = 'INSERT' THEN
+        -- The app writes both columns as the same cell; a writer that names only geom gets it copied.
         NEW.own_geom := COALESCE(NEW.own_geom, NEW.geom);
-        NEW.geom := NEW.own_geom;
         NEW.public_pending_since := NULL;
     ELSIF NEW.own_geom IS NULL THEN
-        -- A writer that does not know the column (an older build): treat it as a direct placement.
         NEW.own_geom := NEW.geom;
         NEW.public_pending_since := NULL;
-    ELSIF NOT pynapli_same_cell(NEW.own_geom, OLD.own_geom) THEN
+    ELSIF NOT pynapli_same_cell(pynapli_location_cell(NEW.own_geom), OLD.own_geom) THEN
         public_cell :=
             CASE
                 WHEN OLD.public_pending_since IS NOT NULL
@@ -84,18 +77,29 @@ BEGIN
                 ELSE OLD.geom
             END;
         NEW.geom := public_cell;
+        NEW.geohash := pynapli_location_cell_label(NEW.geom);
         NEW.public_pending_since :=
-            CASE WHEN pynapli_same_cell(NEW.own_geom, public_cell) THEN NULL ELSE now() END;
+            CASE WHEN pynapli_same_cell(pynapli_location_cell(NEW.own_geom), public_cell) THEN NULL ELSE now() END;
     ELSIF NOT pynapli_same_cell(NEW.geom, OLD.geom) THEN
         NEW.own_geom := NEW.geom;
         NEW.public_pending_since := NULL;
     ELSIF OLD.public_pending_since IS NOT NULL
           AND OLD.public_pending_since <= now() - interval '5 minutes' THEN
-        NEW.geom := NEW.own_geom;
+        NEW.geom := pynapli_location_cell(NEW.own_geom);
+        NEW.geohash := pynapli_location_cell_label(NEW.geom);
         NEW.public_pending_since := NULL;
     END IF;
-
-    NEW.geohash := pynapli_location_cell_label(NEW.geom);
+    -- Whatever path, the own cell is a cell.
+    NEW.own_geom := pynapli_location_cell(NEW.own_geom);
     RETURN NEW;
 END
 $$;
+
+DROP TRIGGER IF EXISTS user_locations_store_public_cell ON user_locations;
+CREATE TRIGGER user_locations_store_public_cell
+BEFORE INSERT OR UPDATE ON user_locations
+FOR EACH ROW
+EXECUTE FUNCTION pynapli_user_locations_public_cell();
+
+-- After the trigger exists: an INSERT that names no own_geom (an older build, a seed) gets it there.
+ALTER TABLE user_locations ALTER COLUMN own_geom SET NOT NULL;
