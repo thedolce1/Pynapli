@@ -50,6 +50,8 @@ services before the product needs it.
   implementation without client changes, sending it only the typed text and the client's random
   session token. The map itself is client-side MapLibre over a Protomaps archive on Cloudflare R2
   (`PYNAPLI_MAP_TILES_URL`, a client build setting); the server holds no map key and serves no tiles.
+  Tile requests reveal which areas a member viewed, so the tile bucket and its custom domain keep no
+  per-request logs (no Logpush, aggregate analytics only; PATH_TO_TESTERS A11).
 
 ### Grid
 

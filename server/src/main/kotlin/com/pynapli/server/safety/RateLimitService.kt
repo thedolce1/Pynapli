@@ -187,8 +187,9 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.MEDIA_UPLOAD, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Type-ahead: every debounced keystroke is a query, so the budget is generous.
                 RateLimitPolicy(action = RateLimitedAction.TRAVEL_SEARCH, limit = 600, windowSeconds = ONE_HOUR_SECONDS),
-                // G3-C "Browse a city" (every plan): destinations started per day. Each is a validated known
-                // place; the cap stops the browse centre being walked place by place to triangulate people.
+                // G3-C "Browse a city" (every plan): destinations started per day. Since G3-F any point,
+                // snapped to its ~1 km cell (the floor of what browsing reveals); the cap limits how many
+                // centres one account samples, it does not by itself stop sampling.
                 RateLimitPolicy(action = RateLimitedAction.TRAVEL_BROWSE, limit = 12, windowSeconds = ONE_DAY_SECONDS),
                 // G3-F map picker search (PlaceSearchProvider). Debounced type-ahead, like TRAVEL_SEARCH; the
                 // daily ceiling bounds directory scraping now and the bill if a paid provider is plugged in.

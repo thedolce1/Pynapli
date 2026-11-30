@@ -303,12 +303,13 @@ being there: appearing to people at the destination, and reaching them.
   no change to the viewer's location, presence or visibility. Every plan may start 12 a day
   (`TRAVEL_BROWSE`, `TRAVEL_BROWSE_LIMITED`).
 - **G3-F: a pin may go anywhere** (founder decision 2026-11-29). Until G3-F a browse centre had to be a
-  directory place; now any point is accepted. What keeps the centre from being walked cell by cell to
-  triangulate anyone is the cell itself (~1 km, the precision every location is read at) and the
-  12-a-day cap; 12 cells a day can't bisect anyone's cell. The exact pin is never stored or echoed:
-  Travel mode and planned trips store the same cell centre (`travel_locations`, `travel_trips`), and
-  their labels come from the directory, so a venue the member searched for never becomes the label
-  locals see ("Let people there see I'm coming").
+  directory place; now any point is accepted. What this does and doesn't protect (privacy review
+  2026-11-29): the ~1 km cell is the floor of what browsing can reveal, not a guarantee against locating anyone: a browse centre is never finer than the cell every location is already read at, so browsing can't place anyone more precisely than their own cell, and the 12-a-day cap only limits how many centres one account samples. Several accounts, or patience, can still sample more cells; no answer is ever finer than cell to cell. The exact pin is never stored or echoed. Travel mode and planned trips
+  keep two points (V133): others are matched and measured against the labelled city's point (or a
+  coarse 0.05-degree cell), so a trip pin on a hotel is never the hotel's cell for locals, while the
+  traveller's own centre is the pin's cell (GRID "Location privacy"). Labels come from the directory,
+  so a venue the member searched for never becomes the label locals see ("Let people there see I'm
+  coming").
 - **G3-F picker flow (Grindr Explore parity).** Search (`POST /v1/places/search`, debounced) → results
   → the live map centred on the pick → drag the map or tap a spot (the pin stays in the middle and
   settles on its ~1 km cell, with a soft circle and "People see you within about a kilometre") →

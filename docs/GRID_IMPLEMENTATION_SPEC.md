@@ -257,8 +257,9 @@ cell) only:
   a point anywhere, not only a directory place. The server snaps it to its cell before anything else
   (labels, region policy, storage, the echo back), so no exact pin is kept or returned; the region
   policy reads the cell's country from the directory and refuses an unknown country while any rule
-  is set. A browse centre is ~1 km and every plan gets 12 a day, so walking it to bisect someone's
-  cell is still out of reach. The Select reach rule answers only what the Grid's 100 km step already answers: it
+  is set. The ~1 km cell is the floor of what browsing reveals, not a guarantee: a browse centre is
+  never finer than the cell everyone is already read at, so no answer is finer than cell to cell; the
+  12-a-day cap only limits how many centres one account samples. The Select reach rule answers only what the Grid's 100 km step already answers: it
   judges only the target's effective location (Travel point, else home), never a traveller's home,
   which the Grid never reveals either; only for people the Grid would show (constant for hidden,
   incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied
