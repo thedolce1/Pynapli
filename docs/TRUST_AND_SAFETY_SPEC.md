@@ -1136,30 +1136,39 @@ parameter of the deletion and export classes is required, so neither can be buil
 
 Founder decision 2026-11-30: make Playing Tonight better than Grindr's Right Now with a safety
 check-in that builds trust, especially for single women. Built 2026-11-30 (V138,
-`server/.../safetycheckin/`, `composeApp/.../safetycheckin/`); not yet built or run (no Gradle in the
-slice).
+`server/.../safetycheckin/`, `composeApp/.../safetycheckin/`), revised the same day after an
+independent safety review; not yet built or run (no Gradle in the slice).
 
 ### What a member can do
 
-- **Share my night** (Playing Tonight safety sheet, or the Safety center at any time): a first name or
-  nickname for tonight (1–40 characters, no links, `@` or markup), a check-in interval (15 min–4 h; the
-  client offers 30 min, 1, 2, 3, 4 h), and who to tell: their **linked partner** (push, in-app view)
-  and/or **up to 3 trusted contacts by email** who need not be members. No SMS (no vendor). Contacts
-  are typed and confirmed every night: the server keeps no standing list. A preset message is chosen
-  for an alert ("Please call or message me", "Please try calling me", "Call me, and get help if you
-  can't reach me"); never free text, because it is emailed to addresses outside the app. Optional
-  **"Share my area (about 2 km)"** for that night only.
+- **Share my night** (Playing Tonight safety sheet, or the Safety center at any time): a check-in
+  interval (15 min–4 h; the client offers 30 min, 1, 2, 3, 4 h) and who to tell: their **linked
+  partner** (push, in-app view) and/or **up to 3 trusted contacts by email** who need not be members.
+  No SMS (no vendor). Contacts are typed and confirmed every night: the server keeps no standing list.
+  A preset message is chosen for an alert ("Please call or message me", "Please try calling me",
+  "Call me, and get help if you can't reach me"); never free text, because it is emailed to addresses
+  outside the app. Optional **"Share my area (about 2 km)"** for that night only.
+- **Who contacts see:** the member's **profile display name**, read at the start (moderated, one per
+  account), never a name typed for the night: nobody can pose as someone else in a stranger's inbox.
+  An optional per-night nickname is shown only to the linked partner in the app.
+- **Email contacts need a photo-verified profile** (`profiles.face_photo_verified_at`;
+  `SAFETY_VERIFICATION_REQUIRED`). Sharing with a linked partner does not.
 - **I'm OK**: one tap moves the next check-in (same interval, or a new preset). Ten minutes before it
   is due the member gets a push ("Time to check in"); if it is still not confirmed 10 minutes after the
   due time (the grace), the status is **overdue**: the member gets "Your check-in is overdue", the
   partner gets "Your partner missed a check-in", and each contact gets one calm email with the chosen
-  message and their status link. A later "I'm OK" (or ending the night) sends "They've checked in" to
-  everyone who was alerted. On Android the member's reminder carries an "I'm OK" action that opens the
-  app and checks in (foreground delivery; see gaps); tapping any safety push opens the safety sheet.
-- **End my night**: stops the timer and turns every link off at once. A night also ends on its own
-  12 hours after it started. Ending a Playing Tonight session does **not** end the night: the check-in
-  is independent of the session (sessions end after 2 hours, on partner-offline and on unlink).
-- **Stop sharing** with one contact (revokes that link).
+  message. A later "I'm OK" (or ending the night) sends "has checked in" to everyone who was alerted.
+  **At most 2 alert emails per contact per night**, and so at most 2 follow-ups. On Android the
+  member's reminder carries an "I'm OK" action that opens the app and checks in (foreground delivery;
+  see gaps); tapping any safety push opens the safety sheet.
+- **The last stretch:** a night ends hard 12 hours after it started (never extended). A check-in whose
+  alert (due + 10 min grace + 5 min worker slack) would fall after that is pulled earlier to the last
+  time whose alert still fits. Only in the final ~25 minutes, when even that is too close, is it left
+  uncovered: `alertCovered = false` and the app tells the member a missed check-in won't alert anyone.
+- **End my night**: stops the timer at once. Ending a Playing Tonight session does **not** end the
+  night: the check-in is independent of the session (sessions end after 2 hours, on partner-offline
+  and on unlink).
+- **Stop sharing** with one contact (their link stops showing a status).
 - **Quick exit** (Playing Tonight, under the floater): ends whatever session the member is in at once,
   with no confirmation, which takes them off the feed and the map (`POST /v1/me/tonight/quick-exit`,
   idempotent, never gated). A shared night keeps running.
@@ -1171,37 +1180,56 @@ pushes).
 ### The contacts' status page
 
 `GET /safety/{token}` on the API host (`PYNAPLI_SAFETY_LINK_BASE_URL`): a minimal server-rendered page,
-no script, no external resources. It shows the chosen name, "Last check-in 22:40 GMT", "Next check-in
-due 00:30 GMT", the status, and the area ("Within about 2 km of 43.67, -79.41 (updated 22:35 GMT)") only
-when the member turned it on: read at render time from the member's **public** cell
-(`user_locations.geom`, never `own_geom`, never a travel point) snapped to the 2 km Tonight zone
-centre; it is never stored on the share. Never the account, profile, photos or exact location. Times
-are in the member's device time zone, labelled.
+no script, no external resources. While the night is live it shows the member's profile name, "Last
+check-in 22:40 GMT", "Next check-in due 00:30 GMT", the status, and, only when the member turned it on,
+the area: "Within about 2 km of 43.67, -79.41 (area shared tonight)", or only the city ("In Toronto
+(area shared tonight)") when the member's Playing Tonight session is at city precision ("Just my city",
+T1's `tonight_sessions.location_precision`; a database without that column falls back to the zone).
+The area is read at render time from the member's **public** cell (`user_locations.geom`, never
+`own_geom`, never a travel point) snapped to the 2 km Tonight zone centre; it is never stored, and no
+location timestamp is shown (it would reveal when the member last reported a location). Never the
+account, profile, photos or exact location. Times are in the member's device time zone, labelled.
 
 - **Tokens**: 32 random bytes (base64url, 43 characters), one per contact. Stored only as SHA-256 (the
-  lookup) and AES-GCM sealed (so the alert email can carry the link again). Revocable (Stop sharing),
-  and dead when the night ends (at most 12 hours). Malformed, unknown, revoked, unsubscribed, reported
-  and ended links all answer the same 404 page.
-- **Stop these emails** (`POST /safety/{token}/unsubscribe`): turns the link off, and that member can
-  never add that address again (`safety_contact_opt_outs`; the member is told
-  `SAFETY_CONTACT_OPTED_OUT`).
-- **I don't know this person / report abuse** (`POST /safety/{token}/report`): the same, plus
-  `reported_at` on the row and a WARN log line with the share id only. Forms are POST so a mail
-  scanner's link prefetch can't trigger them.
+  lookup) and AES-GCM sealed (so each email can carry the link again).
+- **Three answers:** the live status; "This check-in has ended" (night over, or the member stopped
+  sharing with this contact) with the stop and report forms only; or the same 404 page for malformed,
+  unknown, purged, unsubscribed or reported links.
+- **The forms work until the link is purged** (24 h after the night), not only while it is live, so a
+  contact can always opt out of an email they received:
+  - **Stop emails from {name}** (`POST /safety/{token}/unsubscribe`): this member can never add the
+    address again (`safety_contact_opt_outs`, keyed hash).
+  - **Never email me check-ins again** (`POST /safety/{token}/unsubscribe-all`): no member can add the
+    address again (`safety_global_opt_outs`, keyed hash with no member reference, so it survives the
+    purge and every account deletion).
+  - **I don't know this person / report abuse** (`POST /safety/{token}/report`): stops the link, opts the
+    address out of this member, writes `safety_contact_reports` (member, hash of the share id, time;
+    outlives the purge) and a **system report in the moderation queue** (`safety_reports`, source
+    `system`, target `session`, category `other`, `target_id` = the share hash). **Two reports in 30
+    days suspend the member's email contacts** (`SAFETY_CONTACTS_SUSPENDED`); partner sharing still
+    works.
+  Starting a night refuses any address opted out globally or from this member
+  (`SAFETY_CONTACT_OPTED_OUT`, without saying which). The forms are POST so a mail scanner's link
+  prefetch can't trigger them.
 - Hardening: per-IP `SAFETY_STATUS_PAGE_IP` 300/h; App Check exempt (`/safety`); the token is masked
-  in request and error logs (`loggablePath`); `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
-  `Referrer-Policy: no-referrer`, strict CSP, `X-Frame-Options: DENY`.
+  in request and error logs (`loggablePath`); every response sends `Cache-Control: no-store`,
+  `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` (the global
+  security-headers plugin, and the page itself when that plugin is absent), `X-Content-Type-Options:
+  nosniff` and a strict CSP (`default-src 'none'; style-src 'unsafe-inline'; form-action 'self';
+  base-uri 'none'; frame-ancestors 'none'`). Covered by `SafetyStatusPageRoutesTest`.
 
 ### Email
 
 Contact emails go through `SafetyMailer` (local: `.pynapli-local-mail/safety-mail.txt`, never the
-log), from a durable outbox (`safety_email_outbox`, one row per contact and kind and due time,
-idempotent keys, retries with backoff up to 5 attempts, rendered at send time so a revoked,
-unsubscribed or ended night is skipped). Wording (`SafetyEmailWording`): sender "Pynapli check-in";
-subjects "{name} added you as a check-in contact", "{name} hasn't checked in yet", "{name} has
-checked in"; calm ("This often just means their phone is off or out of battery"); names Pynapli and
-nothing about what kind of app it is (`SafetyCheckInRulesTest` forbids lifestyle words). **Founder
-call:** confirm the sender name and subjects, or choose a fully neutral sender.
+log), from a durable outbox (`safety_email_outbox`, one row per contact, kind and due time, idempotent
+keys, retries with backoff up to 5 attempts, rendered at send time so a revoked, unsubscribed or
+ended night is skipped). Wording (`SafetyEmailWording`): sender name from **one config point,
+`PYNAPLI_SAFETY_SENDER_NAME`, default "Check-in"**; neutral subjects without the app name ("{name}
+added you as a check-in contact", "{name} hasn't checked in yet", "{name} has checked in"); calm bodies
+("This often just means their phone is off or out of battery"); the app is named only once, in the
+footer that says why the email came. **Every email**, the "has checked in" one included, carries the
+status link and the line on how to stop the emails or report. `SafetyCheckInRulesTest` forbids
+lifestyle words and checks the footer and link. **Founder call:** the sender name and subjects.
 
 Email contacts are offered only when a mailer is configured, a link host is set and (outside
 local/test) `PYNAPLI_SAFETY_CONTACT_KEY` is not the development value; otherwise
@@ -1209,13 +1237,21 @@ local/test) `PYNAPLI_SAFETY_CONTACT_KEY` is not the development value; otherwise
 
 ### Storage, keys, logs and abuse limits
 
-- `safety_shares` (one live night per member), `safety_share_contacts` (`email_sealed` AES-256-GCM
-  under `PYNAPLI_SAFETY_CONTACT_KEY` with the row id and field as associated data, `email_hash` =
-  HMAC-SHA256 of the normalised address under the same key with its own label, `token_hash`,
-  `token_sealed`, a member-facing label: nickname or "a•••@example.com"), `safety_contact_opt_outs`,
-  `safety_email_outbox`. Finished nights and everything under them are deleted 24 hours after they
-  end; account deletion deletes them at once.
-- Nothing logs names, addresses, tokens, messages or areas; the worker logs counts only.
+- `safety_shares` (one live night per member; profile name, optional partner nickname),
+  `safety_share_contacts` (`email_sealed` AES-256-GCM with the row id and field as associated data,
+  `email_hash` = HMAC-SHA256 of the normalised address with its own label, `key_version`,
+  `token_hash`, `token_sealed`, a member-facing label: nickname or "a•••@example.com"),
+  `safety_contact_opt_outs`, `safety_global_opt_outs`, `safety_contact_reports`, `safety_email_outbox`.
+  Finished nights and everything under them are deleted 24 hours after they end; account deletion
+  deletes the member's nights and per-member opt-outs at once (`deleteSafetyCheckInDataOf`) and keeps
+  global opt-outs and reports.
+- **Key rotation:** `PYNAPLI_SAFETY_CONTACT_KEY` is the current key, version
+  `PYNAPLI_SAFETY_CONTACT_KEY_VERSION` (default 1); retired keys stay in
+  `PYNAPLI_SAFETY_CONTACT_OLD_KEYS` ("1=<secret>,..."). New rows seal and hash under the current
+  version and record it; in-flight nights open with their row's version; opt-outs match under every
+  known version. Dropping a retired key only orphans opt-outs stored under it.
+- Nothing logs names, addresses, tokens, messages or areas; the worker logs counts only; a report logs
+  the share id only.
 - Limits: `SAFETY_SHARE_START` 6/day and `SAFETY_CONTACT_ADD` 12/day per member;
   `SAFETY_CONTACT_ADDRESS` 5/day per address across all members; `SAFETY_CHECK_IN` 120/h. A Redis
   outage fails closed for contacts and open for a partner-only night. Never gated by plan or risk tier
@@ -1225,22 +1261,29 @@ local/test) `PYNAPLI_SAFETY_CONTACT_KEY` is not the development value; otherwise
   own always go through, the partner's follow their safety-notification switch. The partner is
   resolved from the active link at send time, so a partner unlinked since is not told.
 - Worker: `SafetyCheckInWorker` every 30 s under `PostgresJobLock`; reminder and overdue are latches
-  per due time (`reminder_sent_for`, `overdue_notified_for`) claimed with `FOR UPDATE SKIP LOCKED`, so
-  ticks are idempotent and survive restarts.
+  per due time (`reminder_sent_for`, `overdue_notified_for`) claimed with `FOR UPDATE SKIP LOCKED`.
+  The overdue claim queues the contact emails in its own transaction; the two overdue pushes live in
+  the notification outbox, so the claim leaves a durable "pushes owed" marker
+  (`overdue_notified_for` ahead of `overdue_pushed_for`) that every tick works off with
+  `enqueueOrThrow` and clears only after both writes succeed. A crash loses nothing; a repeat is a
+  no-op (idempotency keys).
 
 ### Gaps and founder calls
 
 - **Founder:** sender name and subjects (above); a **privacy-policy update** before go-live (contact
-  addresses are processed for the night and deleted within 24 h of its end; the optional coarse area is
-  shown to people the member chose; the email provider is a processor); the email provider itself
-  (PATH_TO_TESTERS A6) plus `PYNAPLI_SAFETY_CONTACT_KEY` and `PYNAPLI_SAFETY_LINK_BASE_URL` (A12).
-- Reported links are not yet listed in the admin console (the row keeps `reported_at`; ops can find
-  them from the log line).
+  addresses are processed for the night and deleted within 24 h of its end; a contact's opt-out is kept
+  as a keyed code indefinitely; reports are kept as moderation records; the optional coarse area or
+  city is shown to the people the member chose; the email provider is a processor); the email provider
+  itself (PATH_TO_TESTERS A6) plus the A12 settings.
+- The admin console shows contact reports as system reports in the existing queue; there is no
+  dedicated view or a way to lift a suspension early (it lapses 30 days after the second report).
 - One-tap "I'm OK" from a notification works on Android when the push is drawn by the app (foreground);
   a background push is drawn by the system without the action (tap still opens the safety sheet).
   Making it always available needs data-only pushes for that kind. iOS needs a
   `UNNotificationCategory` for `safety_check_in_due` (Mac).
-- Not in the account data export (the data lives at most ~36 hours).
+- City precision depends on T1's column name and value (`location_precision = 'city'`); re-check when
+  T1 merges.
+- Not in the account data export (a night lives at most ~36 hours).
 
 ## Transparency Policy
 
