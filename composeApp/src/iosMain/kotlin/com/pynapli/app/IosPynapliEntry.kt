@@ -1,6 +1,10 @@
 package com.pynapli.app
 
 import androidx.compose.ui.window.ComposeUIViewController
+import com.pynapli.app.location.DestinationMapAccess
+import com.pynapli.app.location.IosDestinationMapFactory
+import com.pynapli.app.location.IosDestinationMapRenderer
+import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.media.MediaAlbumKindUi
 import com.pynapli.shared.core.config.PynapliConfig
 import platform.UIKit.UIViewController
@@ -47,6 +51,10 @@ object IosPynapliEntry {
      * @param onPickMediaForAlbum Swift presents `PHPickerViewController` for the given album.
      * @param onPickConversationPhoto Same picker, for the conversation composer.
      * @param storePurchasesAvailable Leave false until StoreKit 2 lands, matching the web shell.
+     * @param destinationMap G3-F: the shell's MapLibre map factory (iosApp/README.md "Destination map").
+     * @param mapTilesUrl G3-F: `PynapliMapTilesUrl` from Info.plist (set by xcconfig from
+     *   PYNAPLI_MAP_TILES_URL), e.g. `pmtiles://https://tiles.pynapli.com/basemap.pmtiles`. Either
+     *   null keeps the destination picker search-only.
      */
     fun createViewController(
         graph: IosAppGraph,
@@ -55,22 +63,40 @@ object IosPynapliEntry {
         onPickConversationPhoto: () -> Unit,
         storePurchasesAvailable: Boolean = false,
         testerDiagnosticLabel: String? = null,
-    ): UIViewController =
-        ComposeUIViewController {
-            PynapliApp(
-                graph = graph.pynapliAppGraph,
-                platform =
-                    PynapliPlatform(
-                        onUseCurrentLocation = onUseCurrentLocation,
-                        onPickMediaForAlbum = onPickMediaForAlbum,
-                        onPickConversationPhoto = onPickConversationPhoto,
-                        // No launcher-icon disguise on iOS: alternate app icons exist but are a
-                        // separate capability from Android's activity-alias swap, so the Profile
-                        // toggle stays hidden until it is actually implemented.
-                        discreetIconSupported = false,
-                        storePurchasesAvailable = storePurchasesAvailable,
-                        testerDiagnosticLabel = testerDiagnosticLabel,
-                    ),
-            )
+        destinationMap: IosDestinationMapFactory? = null,
+        mapTilesUrl: String? = null,
+    ): UIViewController {
+        val mapAccess = DestinationMapAccess.fromTilesUrl(destinationMap?.let { IosDestinationMapRenderer(it) }, mapTilesUrl)
+        return ComposeUIViewController {
+            ProvideDestinationMapAccess(mapAccess) {
+                IosPynapliApp(graph, onUseCurrentLocation, onPickMediaForAlbum, onPickConversationPhoto, storePurchasesAvailable, testerDiagnosticLabel)
+            }
         }
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun IosPynapliApp(
+        graph: IosAppGraph,
+        onUseCurrentLocation: () -> Unit,
+        onPickMediaForAlbum: (MediaAlbumKindUi) -> Unit,
+        onPickConversationPhoto: () -> Unit,
+        storePurchasesAvailable: Boolean,
+        testerDiagnosticLabel: String?,
+    ) {
+        PynapliApp(
+            graph = graph.pynapliAppGraph,
+            platform =
+                PynapliPlatform(
+                    onUseCurrentLocation = onUseCurrentLocation,
+                    onPickMediaForAlbum = onPickMediaForAlbum,
+                    onPickConversationPhoto = onPickConversationPhoto,
+                    // No launcher-icon disguise on iOS: alternate app icons exist but are a
+                    // separate capability from Android's activity-alias swap, so the Profile
+                    // toggle stays hidden until it is actually implemented.
+                    discreetIconSupported = false,
+                    storePurchasesAvailable = storePurchasesAvailable,
+                    testerDiagnosticLabel = testerDiagnosticLabel,
+                ),
+        )
+    }
 }

@@ -14,3 +14,80 @@ The Kotlin/Compose framework is produced by `:composeApp`. The native iOS shell 
 
 Product rules belong in `shared` and `server`, not in Swift.
 
+
+## Destination map (G3-F)
+
+The destination picker ("Explore a city" sheet) shows a live map when the shell supplies one. Kotlin
+defines the seam (`composeApp/src/iosMain/.../location/IosDestinationMap.kt`); Swift implements it with
+MapLibre Native iOS. No API key: the basemap is a Protomaps `.pmtiles` archive on our own tile host.
+
+1. **Add MapLibre with SPM** (Xcode > File > Add Package Dependencies):
+   `https://github.com/maplibre/maplibre-gl-native-distribution`, rule "Up to Next Major" from
+   **7.0.0** (version recorded as `maplibreIos` in `gradle/libs.versions.toml`; 7.x needs iOS 15.5+
+   and is imported as `MapLibre`). PMTiles (`pmtiles://https://...`) is built in since iOS 6.10.0.
+2. **Config**: add `PYNAPLI_MAP_TILES_URL = pmtiles:/$()/https:/$()/tiles.pynapli.com/basemap.pmtiles`
+   to the build's `.xcconfig` (the `$()` stops xcconfig reading `//` as a comment) and an Info.plist
+   key `PynapliMapTilesUrl` = `$(PYNAPLI_MAP_TILES_URL)`. Empty keeps the picker search-only.
+3. **Pass it in** when building the root controller:
+   `IosPynapliEntry.shared.createViewController(..., destinationMap: PynapliDestinationMapFactory(),
+   mapTilesUrl: Bundle.main.object(forInfoDictionaryKey: "PynapliMapTilesUrl") as? String)`.
+
+Reference implementation (not compiled yet; there is no Xcode project in the repo):
+
+```swift
+import MapLibre
+import PynapliShared // the framework name produced by :composeApp
+
+final class PynapliDestinationMapFactory: NSObject, IosDestinationMapFactory {
+    func create(styleJson: String, latitude: Double, longitude: Double,
+                listener: IosDestinationMapListener) -> IosDestinationMapView {
+        PynapliDestinationMap(styleJson: styleJson, latitude: latitude, longitude: longitude, listener: listener)
+    }
+}
+
+final class PynapliDestinationMap: NSObject, IosDestinationMapView, MLNMapViewDelegate {
+    private let mapView: MLNMapView
+    private let listener: IosDestinationMapListener
+    private let styleFile: URL
+    var view: UIView { mapView }
+
+    init(styleJson: String, latitude: Double, longitude: Double, listener: IosDestinationMapListener) {
+        self.listener = listener
+        // MLNMapView takes a style URL; the resolved style JSON is written to a private cache file.
+        styleFile = FileManager.default.temporaryDirectory.appendingPathComponent("pynapli-map-style.json")
+        try? styleJson.data(using: .utf8)?.write(to: styleFile, options: .completeFileProtection)
+        mapView = MLNMapView(frame: .zero, styleURL: styleFile)
+        super.init()
+        mapView.delegate = self
+        mapView.showsUserLocation = false // never: the pin picks a place, not "me"
+        mapView.isRotateEnabled = false
+        mapView.isPitchEnabled = false
+        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), zoomLevel: 14, animated: false)
+        mapView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: mapView)
+        mapView.setCenter(mapView.convert(point, toCoordinateFrom: mapView), animated: true)
+    }
+
+    func recentre(latitude: Double, longitude: Double) {
+        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), animated: true)
+    }
+
+    func close() {
+        mapView.delegate = nil
+        try? FileManager.default.removeItem(at: styleFile)
+    }
+
+    func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+        listener.onCameraIdle(latitude: mapView.centerCoordinate.latitude,
+                              longitude: mapView.centerCoordinate.longitude,
+                              zoom: mapView.zoomLevel)
+    }
+}
+```
+
+Device check before testers (needs a Mac): the map draws with labels; dragging moves the map, not the
+sheet; the pin settles on its ~1 km cell after each drag or tap; the OSM/Protomaps credit and
+MapLibre's attribution button are visible; Settings > Privacy shows no location use from the map.
