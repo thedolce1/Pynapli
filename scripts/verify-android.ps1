@@ -24,3 +24,6 @@ if (!$env:ANDROID_HOME) {
 if ($LASTEXITCODE -ne 0) {
     throw "Android verification failed."
 }
+
+# The merged manifest is what Play sees: library-added permissions and features (G3-F: MapLibre).
+.\scripts\android-location-policy-check.ps1 -CheckMergedManifest
