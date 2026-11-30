@@ -104,7 +104,16 @@ internal interface SafetyCheckInRepository {
         everyone: Boolean = false,
     ): Boolean
 
-    /** "Report abuse": stops this link like [unsubscribe] and flags the row for review. */
+    /** Contact reports against [userId]'s links since [since] (the suspension rule). */
+    suspend fun countContactReportsSince(
+        userId: UUID,
+        since: Instant,
+    ): Int
+
+    /**
+     * "Report abuse": stops this link like [unsubscribe], records a durable report row and a system
+     * report in the moderation queue.
+     */
     suspend fun report(
         tokenHash: String,
         now: Instant,

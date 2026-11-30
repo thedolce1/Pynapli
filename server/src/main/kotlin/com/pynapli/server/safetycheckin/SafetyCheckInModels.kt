@@ -18,6 +18,10 @@ internal object SafetyCheckInRules {
     /** Overdue emails per contact per night (and so "they've checked in" follow-ups): no flooding. */
     const val MAX_ALERTS_PER_CONTACT = 2
 
+    /** Contact reports that suspend a member's email contacts (partner sharing stays). */
+    const val REPORTS_TO_SUSPEND_CONTACTS = 2
+    val REPORT_WINDOW: Duration = Duration.ofDays(30)
+
     /** A night lasts at most this long; every link dies with it. */
     val MAX_NIGHT: Duration = Duration.ofHours(12)
 

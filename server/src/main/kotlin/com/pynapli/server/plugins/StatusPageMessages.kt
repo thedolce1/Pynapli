@@ -245,6 +245,7 @@ internal fun userSafeMessage(code: String): String =
         "SAFETY_NO_LINKED_PARTNER" -> "You don't have a linked partner to share with."
         "SAFETY_NOBODY_TO_SHARE_WITH" -> "Choose your partner or at least one contact to share with."
         "SAFETY_CONTACTS_UNAVAILABLE" -> "Email contacts aren't available right now. You can still share with your linked partner."
+        "SAFETY_CONTACTS_SUSPENDED" -> "Email contacts are paused on your account after reports. You can still share with your linked partner."
         "SAFETY_CONTACT_OPTED_OUT" -> "One of these contacts asked not to get check-in emails from you."
         "SAFETY_SHARE_ALREADY_ACTIVE" -> "You're already sharing tonight."
         "SAFETY_SHARE_NOT_FOUND" -> "You're not sharing a night right now."

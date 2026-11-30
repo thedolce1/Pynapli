@@ -42,6 +42,7 @@ class SafetyCheckInService internal constructor(
         return SafetyOverviewDto(
             share = share?.toDto(now, partnerIncluded = partner != null),
             contactsAvailable = contactsAvailable,
+            contactsSuspended = contactsSuspended(userId, now),
             watching = repository.findSharesWatchedBy(userId, now).map { it.toWatchedDto(now) },
         )
     }
@@ -66,6 +67,7 @@ class SafetyCheckInService internal constructor(
                     email to SafetyCheckInRules.cleanNickname(input.nickname)
                 }.distinctBy { it.first }
         if (addresses.isNotEmpty() && !contactsAvailable) throw SafetyException("SAFETY_CONTACTS_UNAVAILABLE")
+        if (addresses.isNotEmpty() && contactsSuspended(userId, now)) throw SafetyException("SAFETY_CONTACTS_SUSPENDED")
         if (request.shareWithPartner && repository.findActivePartner(userId) == null) {
             throw SafetyException("SAFETY_NO_LINKED_PARTNER")
         }
@@ -167,6 +169,14 @@ class SafetyCheckInService internal constructor(
         val partner = if (share.shareWithPartner) repository.findActivePartner(userId) else null
         return share.toDto(now, partnerIncluded = partner != null)
     }
+
+    /** Two contact reports in 30 days suspend email contacts; partner sharing is unaffected. */
+    private suspend fun contactsSuspended(
+        userId: UUID,
+        now: Instant,
+    ): Boolean =
+        repository.countContactReportsSince(userId, now.minus(SafetyCheckInRules.REPORT_WINDOW)) >=
+            SafetyCheckInRules.REPORTS_TO_SUSPEND_CONTACTS
 
     private fun validMinutes(minutes: Int): Int {
         if (minutes !in SafetyCheckInRules.MIN_CHECK_IN_MINUTES..SafetyCheckInRules.MAX_CHECK_IN_MINUTES) {

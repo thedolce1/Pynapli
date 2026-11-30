@@ -84,6 +84,8 @@ data class SafetyOverviewDto(
     val share: SafetyShareDto? = null,
     // False while no email provider is configured: the client offers partner sharing only.
     val contactsAvailable: Boolean = false,
+    // Two reports from contacts in 30 days: email contacts are off for this member; partner sharing works.
+    val contactsSuspended: Boolean = false,
     val watching: List<WatchedSafetyShareDto> = emptyList(),
 )
 

@@ -499,7 +499,7 @@ internal class JdbcSafetyCheckInRepository(
                         UPDATE safety_share_contacts c SET $column = COALESCE(c.$column, ?)
                         FROM safety_shares s
                         WHERE c.token_hash = ? AND s.id = c.share_id
-                        RETURNING c.id, c.email_hash, c.key_version, s.user_id
+                        RETURNING c.id, c.email_hash, c.key_version, s.user_id, s.id AS share_id
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setTimestamp(1, Timestamp.from(now))
@@ -513,6 +513,7 @@ internal class JdbcSafetyCheckInRepository(
                                     emailHash = rs.getString("email_hash"),
                                     keyVersion = rs.getInt("key_version"),
                                     ownerId = rs.getObject("user_id", UUID::class.java),
+                                    shareId = rs.getObject("share_id", UUID::class.java),
                                 )
                             }
                         }
@@ -536,6 +537,7 @@ internal class JdbcSafetyCheckInRepository(
                         statement.executeUpdate()
                     }
                 }
+                if (column == "reported_at") recordReport(this, stopped, now)
                 val contactId = stopped.contactId
                 skipPendingFor(this, contactId)
                 true
@@ -543,7 +545,59 @@ internal class JdbcSafetyCheckInRepository(
         }
     }
 
+    override suspend fun countContactReportsSince(
+        userId: UUID,
+        since: Instant,
+    ): Int =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement("SELECT count(*) FROM safety_contact_reports WHERE user_id = ? AND created_at >= ?")
+                .use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setTimestamp(2, Timestamp.from(since))
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+                }
+        }
+
     // ── helpers ────────────────────────────────────────────────────────────────
+
+    /**
+     * A contact reported the link: a durable row that outlives the night's purge (it counts toward the
+     * automatic suspension of the member's email contacts) and a system report in the existing
+     * moderation queue (`safety_reports`, source 'system', target 'session'), keyed by a hash of the
+     * share id so the queue never holds the id of a night that is about to be purged.
+     */
+    private fun recordReport(
+        connection: Connection,
+        stopped: StoppedContact,
+        now: Instant,
+    ) {
+        val shareRef = SafetyContactCrypto.tokenHash("safety-share:${stopped.shareId}")
+        connection
+            .prepareStatement("INSERT INTO safety_contact_reports (id, user_id, share_ref, created_at) VALUES (?, ?, ?, ?)")
+            .use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, stopped.ownerId)
+                statement.setString(3, shareRef)
+                statement.setTimestamp(4, Timestamp.from(now))
+                statement.executeUpdate()
+            }
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, target_id, category, note, source, created_at)
+                VALUES (?, ?, ?, 'session', ?, 'other', ?, 'system', ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, stopped.ownerId)
+                statement.setObject(3, stopped.ownerId)
+                statement.setString(4, shareRef)
+                statement.setString(5, SAFETY_CONTACT_REPORT_NOTE)
+                statement.setTimestamp(6, Timestamp.from(now))
+                statement.executeUpdate()
+            }
+    }
 
     private fun liveShareRow(
         connection: Connection,
@@ -734,6 +788,7 @@ internal class JdbcSafetyCheckInRepository(
         val emailHash: String,
         val keyVersion: Int,
         val ownerId: UUID,
+        val shareId: UUID,
     )
 
     private data class ClaimedEmailRow(
@@ -745,6 +800,10 @@ internal class JdbcSafetyCheckInRepository(
     )
 
     private companion object {
+        const val SAFETY_CONTACT_REPORT_NOTE =
+            "Safety check-in: an email contact reported this member's check-in link as unwanted or abusive " +
+                "(\"I don't know this person / report abuse\"). Two in 30 days suspend the member's email contacts."
+
         // Aliased so joins with safety_share_contacts (which has its own id/created_at) stay unambiguous.
         const val SHARE_COLUMNS =
             "s.id AS share_id_col, s.user_id AS share_user_id, s.tonight_session_id, s.display_name, s.message_key, " +
