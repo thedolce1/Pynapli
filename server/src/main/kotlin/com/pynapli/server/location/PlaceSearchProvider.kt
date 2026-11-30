@@ -76,6 +76,11 @@ class DirectoryPlaceSearchProvider(
         val text = query.trim()
         if (US_ZIP_PATTERN.matches(text)) return repository.searchPostal(text, limit).map { it.toCandidate() }
         if (CA_POSTAL_PATTERN.matches(text)) return repository.searchPostal(text.take(3), limit).map { it.toCandidate() }
+        // The whole query as typed first, exactly as the Travel search does ("St. John's", "Winston-Salem").
+        if (text.length >= MIN_NAME_LENGTH) {
+            val asTyped = repository.searchCities(text, limit)
+            if (asTyped.isNotEmpty()) return asTyped.map { it.toCandidate() }
+        }
         val words = words(text)
         if (words.isEmpty()) return emptyList()
         // Skip leading words that aren't a place ("Xclub Etobicoke"), then try the longest name first.
@@ -160,7 +165,8 @@ class DirectoryPlaceSearchProvider(
             text
                 .lowercase(Locale.ROOT)
                 .split(SEPARATORS)
-                .map { it.trim('.', '-', '\'') }
+                // Periods stay ("st." must still prefix "St. Louis"); stray quotes and dashes go.
+                .map { it.trim('-', '\'') }
                 .filter { it.isNotEmpty() }
                 .take(MAX_WORDS)
 

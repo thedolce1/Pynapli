@@ -62,7 +62,7 @@ final class PynapliDestinationMap: NSObject, IosDestinationMapView, MLNMapViewDe
         mapView.showsUserLocation = false // never: the pin picks a place, not "me"
         mapView.isRotateEnabled = false
         mapView.isPitchEnabled = false
-        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), zoomLevel: 14, animated: false)
+        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), zoomLevel: 12, animated: false)
         mapView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
     }
 

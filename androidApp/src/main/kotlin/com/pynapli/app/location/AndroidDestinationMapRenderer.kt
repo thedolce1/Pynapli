@@ -119,7 +119,7 @@ class AndroidDestinationMapRenderer : DestinationMapRenderer {
     }
 
     private companion object {
-        // About a neighbourhood across the 240dp map: enough to place a pin beside a venue.
-        const val INITIAL_ZOOM = 14.0
+        // A few km across the 240dp map: the ~1 km circle (~70dp here) and its neighbourhood in view.
+        const val INITIAL_ZOOM = 12.0
     }
 }

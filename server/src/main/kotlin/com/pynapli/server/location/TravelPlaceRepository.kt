@@ -32,6 +32,17 @@ interface TravelPlaceRepository {
         maxDegrees: Double,
     ): TravelPlaceRecord? = null
 
+    /**
+     * G3-F: the nearest CITY row within [maxDegrees] on each axis, for labelling a dropped pin. Postal
+     * rows are left out: their names are GeoNames postal place names ("Etobicoke (Islington / Kingsway
+     * Park)"), not city names, and a centroid can sit nearer a pin than the city's own row.
+     */
+    suspend fun nearestCity(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord? = nearestPlace(latitude, longitude, maxDegrees)?.takeIf { it.kind == "city" }
+
     /** Version string of the currently loaded dataset, or null when never loaded. */
     suspend fun loadedDatasetVersion(): String?
 

@@ -48,6 +48,11 @@ googleId = "1.2.1"
 # (maplibre.org/maplibre-native/android/examples/data/PMTiles). 13.8.0 (2026-11-26) is also stable
 # but three days old at pinning; 13.7.1 is the newest stable with weeks in the field. Its POM wants
 # kotlin-stdlib 2.2.10, kotlinx-coroutines 1.10.2 and fragment 1.8.9, all at or below ours.
+# The OpenGL ES artifact (android-sdk-opengl) on purpose: the default android-sdk AAR declares
+# <uses-feature android.hardware.vulkan.version required="true">, which would hide the app on Play
+# from every device without Vulkan 1.0. Both AARs: minSdkVersion 23, minCompileSdk 34 (checked in
+# the published AAR manifests). They add ACCESS_NETWORK_STATE and ACCESS_WIFI_STATE to the merged
+# manifest (location permissions are already ours).
 maplibreAndroid = "13.7.1"
 # Not consumed by Gradle: recorded here so every external map version has one home.
 # - MapLibre Native iOS, added in Xcode via SPM (github.com/maplibre/maplibre-gl-native-distribution,
@@ -117,6 +122,10 @@ sqldelight-native-driver = { module = "app.cash.sqldelight:native-driver", versi
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.ref = "coil" }
 compose-ui-backhandler = { module = "org.jetbrains.compose.ui:ui-backhandler", version.ref = "composeMultiplatform" }
+# :androidApp (G3-F map interop: AndroidView) outside a KMP sourceSets block, where the plugin's
+# compose.* accessors are not used; Gradle module metadata maps these to the androidx artifacts.
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "androidxFragment" }
@@ -132,7 +141,7 @@ firebase-appcheck-playintegrity = { module = "com.google.firebase:firebase-appch
 firebase-appcheck-debug = { module = "com.google.firebase:firebase-appcheck-debug" }
 firebase-admin = { module = "com.google.firebase:firebase-admin", version.ref = "firebaseAdmin" }
 play-billing = { module = "com.android.billingclient:billing-ktx", version.ref = "playBilling" }
-maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibreAndroid" }
+maplibre-android = { module = "org.maplibre.gl:android-sdk-opengl", version.ref = "maplibreAndroid" }
 
 cloud-sql-postgres-socket-factory = { module = "com.google.cloud.sql:postgres-socket-factory", version.ref = "cloudSqlPostgresSocketFactory" }
 postgres = { module = "org.postgresql:postgresql", version.ref = "postgres" }

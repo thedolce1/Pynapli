@@ -75,6 +75,18 @@ class TravelPlaceRepositoryIntegrationTest :
             }
         }
 
+        "G3-F: a pin is labelled by the nearest city row, never a nearer postal centroid" {
+            runBlocking {
+                val repository = JdbcTravelPlaceRepository(dataSource)
+                repository.replaceDataset("fixture-v1", fixtureRows())
+
+                // Right on the M5V centroid: nearestPlace finds the postal row, nearestCity the city.
+                assertEquals("postal", repository.nearestPlace(43.6444, -79.3937, 0.05)?.kind)
+                assertEquals("Toronto", repository.nearestCity(43.6444, -79.3937, 0.1)?.name)
+                assertEquals(null, repository.nearestCity(43.6444, -79.3937, 0.01))
+            }
+        }
+
         "the nearest country is resolved from coordinates, including near a border" {
             runBlocking {
                 val repository = JdbcTravelPlaceRepository(dataSource)

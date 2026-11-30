@@ -105,9 +105,10 @@ class TravelLocationService(
         // the traveller sleeps. The nearest place within ~5 km names the pin; failing that, the nearest
         // within ~50 km as "Near <place>"; only where the directory has nothing do the client's labels
         // stand (they then name only what the traveller chose to call it).
-        val named = placeRepository?.nearestPlace(cell.latitude, cell.longitude, LABEL_MATCH_DEGREES)
-        val around = if (named == null) placeRepository?.nearestPlace(cell.latitude, cell.longitude, LABEL_NEAR_DEGREES) else null
-        val labelCity = named?.name ?: around?.let { "Near ${it.name}".take(MAX_CITY_LENGTH) } ?: city
+        // City rows only: postal rows carry postal place names, not city names.
+        val named = placeRepository?.nearestCity(cell.latitude, cell.longitude, LABEL_MATCH_DEGREES)
+        val around = if (named == null) placeRepository?.nearestCity(cell.latitude, cell.longitude, LABEL_NEAR_DEGREES) else null
+        val labelCity = (named?.name ?: around?.let { "Near ${it.name}" } ?: city).take(MAX_CITY_LENGTH)
         val directoryPlace = named ?: around
         val labelRegion = if (directoryPlace != null) directoryPlace.region else region
         val labelCountry = if (directoryPlace != null) directoryPlace.countryCode else country

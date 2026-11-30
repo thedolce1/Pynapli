@@ -26,7 +26,7 @@
     'use strict';
 
     var BASE = '/vendor/maplibre/';
-    var INITIAL_ZOOM = 14;
+    var INITIAL_ZOOM = 12; // a few km across: the ~1 km circle and its neighbourhood in view
     var PIN_RADIUS_METERS = 1000;
     var ready = null;
     var maps = {};

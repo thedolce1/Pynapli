@@ -77,7 +77,7 @@ internal fun DestinationMapPicker(
                 modifier = Modifier.fillMaxSize(),
             )
             if (!access.renderer.drawsCenterPin) {
-                PinOverlay(camera = camera, modifier = Modifier.align(Alignment.Center))
+                PinOverlay(camera = camera, modifier = Modifier.matchParentSize())
             }
         }
         Text(
@@ -107,9 +107,12 @@ private fun PinOverlay(
         if (radiusDp != null && radiusDp in 6f..400f) {
             val fill = PynapliColors.Accent.copy(alpha = 0.14f)
             val ring = PynapliColors.Accent.copy(alpha = 0.55f)
-            Canvas(modifier = Modifier.size((radiusDp * 2).dp)) {
-                drawCircle(color = fill)
-                drawCircle(color = ring, style = Stroke(width = 1.5.dp.toPx()))
+            // A canvas the size of the map with an explicit radius: the circle may be larger than
+            // the map box at close zoom, and a sized canvas would be clamped to the box.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = radiusDp.dp.toPx()
+                drawCircle(color = fill, radius = radius)
+                drawCircle(color = ring, radius = radius, style = Stroke(width = 1.5.dp.toPx()))
             }
         }
         // The pin's tip sits on the centre.

@@ -96,6 +96,17 @@ class DestinationBrowseServiceTest {
         }
 
     @Test
+    fun aPinIsLabelledByTheNearestCityNeverAPostalPlaceName() =
+        runBlocking {
+            // A postal centroid nearer the pin than the city's own row: its postal place name must not
+            // become the label.
+            val postal = strip.copy(kind = "postal", postalCode = "89109", name = "Las Vegas (Paradise / Strip)", latitude = 36.19, longitude = -115.13)
+            val places = BrowseTestCityAndPostal(city = strip, postal = postal)
+            val browse = service(places = places).start(viewer, picked)
+            assertEquals("Las Vegas", browse.city)
+        }
+
+    @Test
     fun aPinNowhereNearTheDirectoryIsStillBrowsableWhenNoRegionRuleIsSet() =
         runBlocking {
             val browse = service(places = BrowseTestPlaces(null)).start(viewer, picked)
@@ -232,6 +243,46 @@ private class BrowseTestPlaces(
         longitude: Double,
         maxDegrees: Double,
     ): TravelPlaceRecord? = place?.takeIf { kotlin.math.abs(it.latitude - latitude) <= maxDegrees && kotlin.math.abs(it.longitude - longitude) <= maxDegrees }
+
+    override suspend fun loadedDatasetVersion(): String? = "test"
+
+    override suspend fun replaceDataset(
+        version: String,
+        rows: Sequence<TravelPlaceRow>,
+    ): Int = 0
+}
+
+/** A city and a postal centroid; the centroid is always the nearest place of any kind. */
+private class BrowseTestCityAndPostal(
+    private val city: TravelPlaceRecord,
+    private val postal: TravelPlaceRecord,
+) : TravelPlaceRepository {
+    override suspend fun searchCities(
+        namePrefix: String,
+        limit: Int,
+    ): List<TravelPlaceRecord> = listOf(city)
+
+    override suspend fun searchPostal(
+        postalPrefix: String,
+        limit: Int,
+    ): List<TravelPlaceRecord> = listOf(postal)
+
+    override suspend fun nearestCountryCode(
+        latitude: Double,
+        longitude: Double,
+    ): String = city.countryCode
+
+    override suspend fun nearestPlace(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord = postal
+
+    override suspend fun nearestCity(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord = city
 
     override suspend fun loadedDatasetVersion(): String? = "test"
 

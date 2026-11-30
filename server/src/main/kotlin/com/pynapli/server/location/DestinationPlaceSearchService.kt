@@ -75,8 +75,9 @@ class DestinationPlaceSearchService(
         val latitude = candidate.latitude
         val longitude = candidate.longitude
         // The policy reads where the point really is, from the directory first, as Travel mode does.
+        // Only worth a directory lookup per suggestion when some rule could refuse the place.
         val countryCode =
-            if (latitude != null && longitude != null && latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+            if (regionPolicy.restrictsAnyRegion && latitude != null && longitude != null && latitude in -90.0..90.0 && longitude in -180.0..180.0) {
                 placeRepository?.nearestCountryCode(latitude, longitude) ?: candidate.countryCode
             } else {
                 candidate.countryCode

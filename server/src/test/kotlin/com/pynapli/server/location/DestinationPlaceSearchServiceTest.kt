@@ -54,7 +54,8 @@ class DestinationPlaceSearchServiceTest {
     private val londonOntario = city("London", "Ontario", "CA", 42.98339, -81.23304)
     private val sudbury = city("Sudbury", "Ontario", "CA", 46.49, -80.99001)
     private val dubai = city("Dubai", "Dubai", "AE", 25.07725, 55.30927)
-    private val directory = PlaceSearchTestDirectory(listOf(toronto, london, londonOntario, etobicoke, sudbury, dubai))
+    private val stLouis = city("St. Louis", "Missouri", "US", 38.62727, -90.19789)
+    private val directory = PlaceSearchTestDirectory(listOf(toronto, london, londonOntario, etobicoke, sudbury, dubai, stLouis))
 
     private fun service(
         provider: PlaceSearchProvider = DirectoryPlaceSearchProvider(directory),
@@ -87,6 +88,13 @@ class DestinationPlaceSearchServiceTest {
             assertEquals(listOf("Ontario, CA"), service().search(viewer, "london on", session).items.map { it.secondaryText })
             assertEquals(listOf("England, GB"), service().search(viewer, "London, GB", session).items.map { it.secondaryText })
             assertEquals(2, service().search(viewer, "london", session).items.size)
+        }
+
+    @Test
+    fun namesWithPunctuationStillMatchAsTyped() =
+        runBlocking {
+            assertEquals(listOf("St. Louis"), service().search(viewer, "St. Louis", session).items.map { it.primaryText })
+            assertEquals(listOf("St. Louis"), service().search(viewer, "st. louis missouri", session).items.map { it.primaryText })
         }
 
     @Test

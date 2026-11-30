@@ -203,8 +203,8 @@ kotlin {
         implementation(libs.androidx.credentials.play.services.auth)
         implementation(libs.googleid)
         // G3-F destination map (MapLibre Native; AndroidView interop from Compose UI).
-        implementation(compose.runtime)
-        implementation(compose.ui)
+        implementation(libs.compose.runtime)
+        implementation(libs.compose.ui)
         implementation(libs.maplibre.android)
     }
 }

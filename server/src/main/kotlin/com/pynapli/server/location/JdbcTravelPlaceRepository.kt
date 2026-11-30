@@ -68,15 +68,29 @@ class JdbcTravelPlaceRepository(
         latitude: Double,
         longitude: Double,
         maxDegrees: Double,
+    ): TravelPlaceRecord? = nearest(latitude, longitude, maxDegrees, citiesOnly = false)
+
+    override suspend fun nearestCity(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord? = nearest(latitude, longitude, maxDegrees, citiesOnly = true)
+
+    private suspend fun nearest(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+        citiesOnly: Boolean,
     ): TravelPlaceRecord? =
         dataSource.withConnection { connection ->
-            // Same bounding box + planar ordering as nearestCountryCode, over every place kind.
+            // Same bounding box + planar ordering as nearestCountryCode; every kind unless citiesOnly.
+            val kindFilter = if (citiesOnly) "AND kind = 'city'" else ""
             connection
                 .prepareStatement(
                     """
                     SELECT kind, country_code, postal_code, name, region, latitude, longitude
                     FROM travel_places
-                    WHERE latitude BETWEEN ? AND ?
+                    WHERE latitude BETWEEN ? AND ? $kindFilter
                       AND longitude BETWEEN ? AND ?
                     ORDER BY (latitude - ?) * (latitude - ?)
                            + ((longitude - ?) * cos(radians(?))) * ((longitude - ?) * cos(radians(?)))
