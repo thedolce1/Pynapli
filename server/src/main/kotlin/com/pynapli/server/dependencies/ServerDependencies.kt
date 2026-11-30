@@ -176,6 +176,8 @@ class ServerDependencies(
     val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // G3-B Boost report (owner-only counts of what a Boost brought in).
     val boostReportService: com.pynapli.server.boosts.BoostReportService? = null,
+    // V134: others see a new cell only after ~5 minutes in it; promotes for members who stopped sending.
+    val publicLocationPromotionWorker: com.pynapli.server.location.PublicLocationPromotionWorker? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
 ) : AutoCloseable {
@@ -183,6 +185,7 @@ class ServerDependencies(
 
     override fun close() {
         runCatching { presenceOfflineScanner.close() }
+        runCatching { publicLocationPromotionWorker?.close() }
         runCatching { playStoreSubscriptionSyncWorker?.close() }
         runCatching { activityRetentionWorker?.close() }
         runCatching { dataRetentionWorker?.close() }
@@ -598,6 +601,9 @@ class ServerDependencies(
                 psyncSessionService = swipe.psyncSessionService,
                 psyncSessionExpiryWorker = swipe.psyncSessionExpiryWorker,
                 matchSideEffectDrainWorker = swipe.matchSideEffectDrainWorker,
+                publicLocationPromotionWorker =
+                    com.pynapli.server.location
+                        .PublicLocationPromotionWorker(database.dataSource),
                 psyncPresenceWatcher =
                     com.pynapli.server.psync.PsyncPresenceWatcher(
                         dataSource = database.dataSource,

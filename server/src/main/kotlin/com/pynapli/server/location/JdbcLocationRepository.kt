@@ -12,6 +12,11 @@ class JdbcLocationRepository(
      * with `pynapli_location_cell`, so whatever a caller passes, only the cell centre is stored. The
      * accuracy is always NULL (it described a precise fix that is no longer kept) and the geohash is
      * the stored cell's label (`pynapli_location_cell_label`, V116), derived from the same snapped point.
+     *
+     * Writes the member's OWN cell (`own_geom`, V134) only. The public cell everyone else sees
+     * (`geom`) is the trigger's call: a first-ever location is public at once; a move leaves the old
+     * public cell in place until the new one has been reported for 5 minutes (here, on a later write,
+     * or by [PublicLocationPromotionWorker] for a member who stopped sending).
      */
     override suspend fun upsertCurrentLocation(
         userId: UUID,
@@ -22,16 +27,15 @@ class JdbcLocationRepository(
                 .prepareStatement(
                     """
                     INSERT INTO user_locations (
-                        user_id, geom, geohash, city, region, country,
+                        user_id, geom, own_geom, geohash, city, region, country,
                         location_source, accuracy_meters, updated_at
                     )
-                    SELECT ?, cell.geom, pynapli_location_cell_label(cell.geom), ?, ?, ?, ?, NULL::integer, now()
+                    SELECT ?, cell.geom, cell.geom, pynapli_location_cell_label(cell.geom), ?, ?, ?, ?, NULL::integer, now()
                     FROM (
                         SELECT pynapli_location_cell(ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography) AS geom
                     ) cell
                     ON CONFLICT (user_id) DO UPDATE SET
-                        geom = excluded.geom,
-                        geohash = excluded.geohash,
+                        own_geom = excluded.own_geom,
                         city = excluded.city,
                         region = excluded.region,
                         country = excluded.country,
@@ -67,8 +71,8 @@ class JdbcLocationRepository(
             connection
                 .prepareStatement(
                     """
-                    SELECT ST_Y(geom::geometry) AS latitude,
-                           ST_X(geom::geometry) AS longitude,
+                    SELECT ST_Y(own_geom::geometry) AS latitude,
+                           ST_X(own_geom::geometry) AS longitude,
                            location_source,
                            updated_at,
                            EXISTS (

@@ -22,6 +22,8 @@ import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.LocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
+import com.pynapli.app.location.foregroundLocationFollower
+import com.pynapli.app.location.foregroundLocationWatchEligible
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.media.PickedMediaRouter
 import com.pynapli.shared.core.result.runCatchingCancellable
@@ -33,6 +35,9 @@ import com.pynapli.web.platform.onDocumentVisibilityChange
 import com.pynapli.web.platform.onDocumentVisible
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -62,6 +67,8 @@ fun main() {
             gridStateHolder = graph.pynapliAppGraph.gridStateHolder,
             scope = appScope,
             silentRefreshAllowed = { granted -> graph.pynapliAppGraph.silentLocationRefreshAllowed(granted) },
+            // The watch starts only after the Permissions API said granted, and a revocation stops it.
+            follower = graph.pynapliAppGraph.foregroundLocationFollower(appScope) { true },
         )
     val mediaPicker =
         WebMediaPicker(
@@ -87,7 +94,18 @@ fun main() {
     // The Grid's 60 s liveness refresh is one of those jobs; a hidden tab pauses it, since a browser
     // never cancels the jobs the way Android and iOS do in the background.
     graph.pynapliAppGraph.gridStateHolder.setAppVisible(documentVisible())
-    onDocumentVisibilityChange { visible -> graph.pynapliAppGraph.gridStateHolder.setAppVisible(visible) }
+    val tabVisible = MutableStateFlow(documentVisible())
+    onDocumentVisibilityChange { visible ->
+        graph.pynapliAppGraph.gridStateHolder.setAppVisible(visible)
+        tabVisible.value = visible
+    }
+    // G3-E foreground location watch: only while the tab is visible and the account is eligible
+    // (signed in, no sign-up stepper, the server already holding its location); a hidden tab clears it.
+    appScope.launch {
+        combine(graph.pynapliAppGraph.foregroundLocationWatchEligible(), tabVisible) { eligible, visible -> eligible && visible }
+            .distinctUntilChanged()
+            .collect { wanted -> locationAdapter.setWatchWanted(wanted) }
+    }
 
     // Another tab signing out (or in as someone else) ends this tab's session, never hands it over.
     graph.followSessionChangesFromOtherTabs(appScope)

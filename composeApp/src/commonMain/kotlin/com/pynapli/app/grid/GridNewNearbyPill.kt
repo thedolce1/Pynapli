@@ -17,7 +17,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,22 +42,42 @@ internal object GridNewNearbyTags {
 /** Copy for the pill: "1 new nearby", "5 new nearby". Capped so a huge refresh never shouts. */
 internal fun newNearbyLabel(count: Int): String = if (count > 99) "99+ new nearby" else "$count new nearby"
 
+/** The pill's copy when the held order is for where the viewer moved to (G3-E). */
+internal const val MOVED_ORDER_LABEL: String = "Updated for where you are"
+
+/**
+ * The pill's copy: a move outranks a count, since the held order is for another place, not only
+ * new people at this one. Null when there is nothing to show.
+ */
+internal fun gridPillLabel(
+    count: Int,
+    movedOrderReady: Boolean,
+): String? =
+    when {
+        movedOrderReady -> MOVED_ORDER_LABEL
+        count > 0 -> newNearbyLabel(count)
+        else -> null
+    }
+
 /**
  * "N new nearby" (plan G7): floats over the top of the Grid when a quiet refresh found people who
- * are not on screen yet. The cards underneath never move on their own; tapping this applies the new
- * order and scrolls to the top. A transient action, so it takes the gold accent.
+ * are not on screen yet, or "Updated for where you are" (G3-E) when the viewer moved while scrolled
+ * down. The cards underneath never move on their own; tapping this applies the new order and
+ * scrolls to the top. A transient action, so it takes the gold accent.
  */
 @Composable
 internal fun GridNewNearbyPill(
     count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    movedOrderReady: Boolean = false,
 ) {
-    // Keep the last count while the pill animates out, so it never reads "0 new nearby".
-    var shownCount by remember { mutableIntStateOf(count) }
-    LaunchedEffect(count) { if (count > 0) shownCount = count }
+    val label = gridPillLabel(count, movedOrderReady)
+    // Keep the last copy while the pill animates out, so it never reads "0 new nearby".
+    var shownLabel by remember { mutableStateOf(label.orEmpty()) }
+    LaunchedEffect(label) { if (label != null) shownLabel = label }
     AnimatedVisibility(
-        visible = count > 0,
+        visible = label != null,
         enter = fadeIn(PynapliMotion.standardTween()) + slideInVertically(PynapliMotion.standardTween()) { -it },
         exit = fadeOut(PynapliMotion.standardTween()) + slideOutVertically(PynapliMotion.standardTween()) { -it },
         modifier = modifier,
@@ -70,8 +90,11 @@ internal fun GridNewNearbyPill(
                     .clip(PynapliShape.PillShape)
                     .background(PynapliColors.Accent)
                     .handCursor()
-                    .clickable(onClickLabel = "Show new people nearby", role = Role.Button, onClick = onClick)
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .clickable(
+                        onClickLabel = if (movedOrderReady) "Show people near where you are" else "Show new people nearby",
+                        role = Role.Button,
+                        onClick = onClick,
+                    ).padding(horizontal = 14.dp, vertical = 7.dp)
                     .testTag(GridNewNearbyTags.PILL),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -83,7 +106,7 @@ internal fun GridNewNearbyPill(
                 modifier = Modifier.size(14.dp),
             )
             Text(
-                text = newNearbyLabel(shownCount),
+                text = shownLabel,
                 color = PynapliColors.TextInverse,
                 fontSize = PynapliType.Caption,
                 fontWeight = FontWeight.SemiBold,

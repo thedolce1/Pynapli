@@ -2,11 +2,14 @@ package com.pynapli.web
 
 import com.pynapli.app.grid.GridStateHolder
 import com.pynapli.app.location.DeviceLocation
+import com.pynapli.app.location.ForegroundLocationFollower
 import com.pynapli.app.location.LocationStateHolder
 import com.pynapli.app.location.refreshInBackground
 import com.pynapli.app.location.submitAndRefresh
 import com.pynapli.web.platform.geolocationAvailable
 import com.pynapli.web.platform.requestBrowserGeolocation
+import com.pynapli.web.platform.startBrowserGeolocationWatch
+import com.pynapli.web.platform.stopBrowserGeolocationWatch
 import com.pynapli.web.platform.whenGeolocationAlreadyGranted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -28,7 +31,18 @@ class WebLocationAdapter(
      * permission. Null disables the silent refresh.
      */
     private val silentRefreshAllowed: ((permissionGranted: Boolean) -> Boolean)?,
+    /**
+     * The foreground watch's common half (G3-E): every watched fix goes through it (eligibility,
+     * cell-only, changed cells only, 45 s throttle, Grid follow). Null disables the watch.
+     */
+    private val follower: ForegroundLocationFollower? = null,
 ) {
+    /** The shell wants the watch (tab visible and the account eligible); see [setWatchWanted]. */
+    private var watchWanted = false
+
+    /** A `watchPosition` is running (its id is kept on the JS side). */
+    private var watching = false
+
     fun requestCurrentLocation() {
         if (!geolocationAvailable()) {
             locationStateHolder.markUnavailable()
@@ -47,12 +61,56 @@ class WebLocationAdapter(
                         gridStateHolder,
                     )
                 }
+                // The member just granted (or re-granted) the permission: follow them from now on.
+                if (watchWanted && !watching) startWatchIfGranted()
             },
             // A browser remembers a refusal for the site and will not prompt again from a click, so
             // the screen explains where its switch is (LocationSettingsAccess.blockedHint).
             onPermissionDenied = { locationStateHolder.markPermissionDenied(permanently = true) },
             onUnavailable = { locationStateHolder.markUnavailable() },
         )
+    }
+
+    /**
+     * Foreground location watch (G3-E). [wanted] is "the tab is visible and the account is eligible"
+     * (signed in, no sign-up stepper, the server already holding this account's location). The watch
+     * itself starts only once the Permissions API reports `granted`, so it never prompts; a hidden
+     * tab, a sign-out or a revoked permission clears it. Fixes are never logged.
+     */
+    fun setWatchWanted(wanted: Boolean) {
+        watchWanted = wanted
+        if (wanted) startWatchIfGranted() else stopWatch()
+    }
+
+    private fun startWatchIfGranted() {
+        val follower = follower ?: return
+        if (!geolocationAvailable() || watching) return
+        whenGeolocationAlreadyGranted {
+            // The permission query is asynchronous: the tab may have been hidden meanwhile.
+            if (!watchWanted || watching) return@whenGeolocationAlreadyGranted
+            watching = true
+            startBrowserGeolocationWatch(
+                onFix = { latitude, longitude, accuracyMeters ->
+                    if (watching) {
+                        follower.onFix(
+                            DeviceLocation(
+                                latitude = latitude,
+                                longitude = longitude,
+                                accuracyMeters = accuracyMeters.toInt(),
+                            ),
+                        )
+                    }
+                },
+                // Revoked in the site settings: stop quietly; the Grid's own denial copy covers the rest.
+                onPermissionDenied = { stopWatch() },
+            )
+        }
+    }
+
+    private fun stopWatch() {
+        if (watching) stopBrowserGeolocationWatch()
+        watching = false
+        follower?.stop()
     }
 
     /**

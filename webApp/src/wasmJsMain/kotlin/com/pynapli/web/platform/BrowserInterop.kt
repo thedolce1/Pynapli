@@ -119,6 +119,46 @@ internal fun requestBrowserGeolocation(
     )
 
 /**
+ * Starts the foreground location watch (G3-E): `watchPosition` at low accuracy, accepting a fix up to
+ * 30 s old. The watch id lives on the JS side (`window.__pynapliGeoWatch`), so a second start is a
+ * no-op. A refusal (error code 1: the permission was revoked) clears the watch and calls
+ * [onPermissionDenied]; any other error is ignored, since the watch keeps trying on its own.
+ */
+internal fun startBrowserGeolocationWatch(
+    onFix: (Double, Double, Double) -> Unit,
+    onPermissionDenied: () -> Unit,
+): Unit =
+    js(
+        """{
+        if (window.__pynapliGeoWatch != null) { return; }
+        window.__pynapliGeoWatch = navigator.geolocation.watchPosition(
+            function (position) {
+                onFix(position.coords.latitude, position.coords.longitude, position.coords.accuracy);
+            },
+            function (error) {
+                if (error.code === 1) {
+                    if (window.__pynapliGeoWatch != null) { navigator.geolocation.clearWatch(window.__pynapliGeoWatch); }
+                    window.__pynapliGeoWatch = null;
+                    onPermissionDenied();
+                }
+            },
+            { enableHighAccuracy: false, maximumAge: 30000, timeout: 60000 }
+        );
+    }""",
+    )
+
+/** Stops the foreground location watch; a no-op when none runs. */
+internal fun stopBrowserGeolocationWatch(): Unit =
+    js(
+        """{
+        if (window.__pynapliGeoWatch != null) {
+            navigator.geolocation.clearWatch(window.__pynapliGeoWatch);
+            window.__pynapliGeoWatch = null;
+        }
+    }""",
+    )
+
+/**
  * Calls [handler] when ANOTHER tab of this origin changes localStorage [key] (the `storage` event
  * never fires in the tab that wrote). A null event key means that tab cleared all of storage.
  */

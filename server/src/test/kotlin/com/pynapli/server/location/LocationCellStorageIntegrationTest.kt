@@ -35,7 +35,8 @@ class LocationCellStorageIntegrationTest :
         "a precise update stores exactly the cell centre, no accuracy, and a geohash that labels the cell" {
             runBlocking {
                 val user = UUID.randomUUID()
-                dataSource.insertDiscoverableUser(user, "Member", age = 30, longitude = 0.0, latitude = 0.0)
+                // Already in this cell, so the public cell (which the geohash labels) is this one too (V134).
+                dataSource.insertDiscoverableUser(user, "Member", age = 30, longitude = -73.5672, latitude = 45.5018)
 
                 val response =
                     service().updateCurrentLocation(
@@ -227,7 +228,7 @@ private fun DataSource.storedLocation(userId: UUID): StoredLocation? =
         connection
             .prepareStatement(
                 """
-                SELECT ST_X(geom::geometry) AS longitude, ST_Y(geom::geometry) AS latitude,
+                SELECT ST_X(own_geom::geometry) AS longitude, ST_Y(own_geom::geometry) AS latitude,
                        accuracy_meters, geohash, xmin::text AS row_version
                 FROM user_locations
                 WHERE user_id = ?
