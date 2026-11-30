@@ -102,6 +102,7 @@ internal data class SafetyShareRecord(
     val userId: UUID,
     val tonightSessionId: UUID?,
     val displayName: String,
+    val nickname: String?,
     val messageKey: String,
     val shareWithPartner: Boolean,
     val shareArea: Boolean,
@@ -146,6 +147,7 @@ internal data class NewSafetyShare(
     val userId: UUID,
     val tonightSessionId: UUID?,
     val displayName: String,
+    val nickname: String?,
     val messageKey: String,
     val shareWithPartner: Boolean,
     val shareArea: Boolean,
@@ -194,6 +196,12 @@ internal data class SafetyEmailJob(
     val tokenSealed: ByteArray,
     val keyVersion: Int,
     val share: SafetyShareRecord,
+)
+
+/** The member's profile name (what contacts see) and whether their face photo is verified. */
+internal data class SafetyProfileIdentity(
+    val displayName: String,
+    val photoVerified: Boolean,
 )
 
 /** Coarse area for the status page: the centre of the member's ~2 km Tonight zone, and its age. */

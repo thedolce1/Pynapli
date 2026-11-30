@@ -73,7 +73,7 @@ class SafetyCheckInStateHolderTest {
             val started =
                 holder.start(
                     SafetyShareDraft(
-                        displayName = " Sam ",
+                        nickname = " Sammy ",
                         checkInMinutes = 60,
                         shareWithPartner = true,
                         contacts = listOf(SafetyContactDraft(email = "jo@example.com", nickname = "Jo"), SafetyContactDraft(email = " ")),
@@ -83,7 +83,7 @@ class SafetyCheckInStateHolderTest {
 
             assertTrue(started)
             val sent = assertNotNull(repository.lastStart)
-            assertEquals("Sam", sent.displayName)
+            assertEquals("Sammy", sent.nickname)
             assertEquals("Europe/London", sent.timeZone)
             assertEquals(listOf("jo@example.com"), sent.contacts.map { it.email })
             assertEquals(SafetyStatusUi.Ok, holder.state.value.share?.status)
@@ -95,7 +95,7 @@ class SafetyCheckInStateHolderTest {
             val repository = FakeSafetyCheckInRepository()
             val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
 
-            val started = holder.start(SafetyShareDraft(displayName = "Sam", checkInMinutes = 60, shareWithPartner = false, contacts = emptyList(), shareArea = false))
+            val started = holder.start(SafetyShareDraft(checkInMinutes = 60, shareWithPartner = false, contacts = emptyList(), shareArea = false))
 
             assertFalse(started)
             assertNull(repository.lastStart)
@@ -108,7 +108,7 @@ class SafetyCheckInStateHolderTest {
             val repository = FakeSafetyCheckInRepository().apply { startError = AppError("SAFETY_CONTACTS_UNAVAILABLE", "Email contacts aren't available right now.") }
             val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
 
-            val started = holder.start(SafetyShareDraft(displayName = "Sam", checkInMinutes = 60, shareWithPartner = true, contacts = emptyList(), shareArea = false))
+            val started = holder.start(SafetyShareDraft(checkInMinutes = 60, shareWithPartner = true, contacts = emptyList(), shareArea = false))
 
             assertFalse(started)
             assertEquals("Email contacts aren't available right now.", holder.state.value.errorMessage)

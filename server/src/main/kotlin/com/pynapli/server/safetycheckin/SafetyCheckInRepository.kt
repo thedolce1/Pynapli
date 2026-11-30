@@ -104,6 +104,9 @@ internal interface SafetyCheckInRepository {
         everyone: Boolean = false,
     ): Boolean
 
+    /** The member's profile display name and photo verification, or null without a named profile. */
+    suspend fun findProfileIdentity(userId: UUID): SafetyProfileIdentity?
+
     /** Contact reports against [userId]'s links since [since] (the suspension rule). */
     suspend fun countContactReportsSince(
         userId: UUID,

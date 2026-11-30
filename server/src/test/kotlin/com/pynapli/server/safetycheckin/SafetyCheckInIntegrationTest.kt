@@ -44,7 +44,6 @@ class SafetyCheckInIntegrationTest :
                     fixture.service.start(
                         member,
                         StartSafetyShareRequestDto(
-                            displayName = "Sam",
                             checkInMinutes = 60,
                             shareWithPartner = true,
                             contacts = listOf(SafetyContactInputDto(email = "Friend@Example.com", nickname = "Jo")),
@@ -88,7 +87,6 @@ class SafetyCheckInIntegrationTest :
                 fixture.service.start(
                     member,
                     StartSafetyShareRequestDto(
-                        displayName = "Sam",
                         checkInMinutes = 30,
                         shareWithPartner = true,
                         contacts = listOf(SafetyContactInputDto(email = "friend@example.com")),
@@ -125,7 +123,6 @@ class SafetyCheckInIntegrationTest :
                 val member = dataSource.insertSafetyUser()
                 val request =
                     StartSafetyShareRequestDto(
-                        displayName = "Sam",
                         checkInMinutes = 60,
                         contacts = listOf(SafetyContactInputDto(email = "friend@example.com")),
                     )
@@ -150,7 +147,6 @@ class SafetyCheckInIntegrationTest :
                 fixture.service.start(
                     member,
                     StartSafetyShareRequestDto(
-                        displayName = "Sam",
                         checkInMinutes = 60,
                         contacts = listOf(SafetyContactInputDto(email = "friend@example.com")),
                     ),
@@ -181,16 +177,15 @@ class SafetyCheckInIntegrationTest :
                 val member = dataSource.insertSafetyUser()
                 val withContact =
                     StartSafetyShareRequestDto(
-                        displayName = "Sam",
                         checkInMinutes = 60,
                         contacts = listOf(SafetyContactInputDto(email = "friend@example.com")),
                     )
                 assertEquals("SAFETY_CONTACTS_UNAVAILABLE", assertFailsWith<SafetyException> { fixture.service.start(member, withContact) }.code)
-                val withPartner = StartSafetyShareRequestDto(displayName = "Sam", checkInMinutes = 60, shareWithPartner = true)
+                val withPartner = StartSafetyShareRequestDto(checkInMinutes = 60, shareWithPartner = true)
                 assertEquals("SAFETY_NO_LINKED_PARTNER", assertFailsWith<SafetyException> { fixture.service.start(member, withPartner) }.code)
-                val nobody = StartSafetyShareRequestDto(displayName = "Sam", checkInMinutes = 60)
+                val nobody = StartSafetyShareRequestDto(checkInMinutes = 60)
                 assertEquals("SAFETY_NOBODY_TO_SHARE_WITH", assertFailsWith<SafetyException> { fixture.service.start(member, nobody) }.code)
-                val badName = StartSafetyShareRequestDto(displayName = "www.spam.example", checkInMinutes = 60, shareWithPartner = true)
+                val badName = StartSafetyShareRequestDto(nickname = "www.spam.example", checkInMinutes = 60, shareWithPartner = true)
                 assertEquals("INVALID_SAFETY_NAME", assertFailsWith<SafetyException> { fixture.service.start(member, badName) }.code)
             }
         }
@@ -201,7 +196,7 @@ class SafetyCheckInIntegrationTest :
                 val member = dataSource.insertSafetyUser()
                 val partner = dataSource.insertSafetyUser()
                 dataSource.linkSafetyPartners(member, partner)
-                fixture.service.start(member, StartSafetyShareRequestDto(displayName = "Sam", checkInMinutes = 240, shareWithPartner = true))
+                fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 240, shareWithPartner = true))
 
                 fixture.clock.advance(Duration.ofHours(12).plusMinutes(1))
                 assertNull(fixture.service.overview(member).share)
@@ -244,7 +239,6 @@ private class SafetyFixture(
 
     fun withContact(email: String): StartSafetyShareRequestDto =
         StartSafetyShareRequestDto(
-            displayName = "Sam",
             checkInMinutes = 60,
             contacts = listOf(SafetyContactInputDto(email = email)),
         )
@@ -286,13 +280,29 @@ private class SafetyRecordingMailer : SafetyMailer {
 
 private fun safetyTokenIn(body: String): String? = Regex("/safety/([A-Za-z0-9_-]{43})").find(body)?.groupValues?.get(1)
 
-private fun DataSource.insertSafetyUser(): UUID {
+/** A member with a profile named [name]; photo-verified unless [verified] is false (contacts need it). */
+private fun DataSource.insertSafetyUser(
+    name: String = "Sam",
+    verified: Boolean = true,
+): UUID {
     val userId = UUID.randomUUID()
     connection.use { connection ->
         connection.prepareStatement("INSERT INTO users (id, status) VALUES (?, 'active')").use { statement ->
             statement.setObject(1, userId)
             statement.executeUpdate()
         }
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO profiles (user_id, display_name, display_age, relationship_context, moderation_status, visibility_status, face_photo_verified_at)
+                VALUES (?, ?, 30, 'single', 'approved', 'visible', ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setString(2, name)
+                statement.setTimestamp(3, if (verified) java.sql.Timestamp.from(Instant.parse("2026-11-01T00:00:00Z")) else null)
+                statement.executeUpdate()
+            }
     }
     return userId
 }

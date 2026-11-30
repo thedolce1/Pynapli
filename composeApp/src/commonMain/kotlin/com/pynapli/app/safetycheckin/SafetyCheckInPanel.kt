@@ -101,6 +101,12 @@ fun SafetyCheckInPanel(
             ShareMyNightForm(
                 isSubmitting = state.isMutating,
                 contactsAvailable = state.contactsAvailable,
+                contactsBlockedReason =
+                    when {
+                        state.contactsSuspended -> "Email contacts are paused on your account after reports. You can still share with your linked partner."
+                        !state.photoVerified -> "Verify your profile photo to add email contacts. It stops anyone using a made-up name in someone's inbox."
+                        else -> null
+                    },
                 onSubmit = { draft -> scope.launch { stateHolder.start(draft.copy(tonightSessionId = tonightSessionId)) } },
             )
         } else {
@@ -127,9 +133,11 @@ fun SafetyCheckInPanel(
 private fun ShareMyNightForm(
     isSubmitting: Boolean,
     contactsAvailable: Boolean,
+    contactsBlockedReason: String?,
     onSubmit: (SafetyShareDraft) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    var nickname by remember { mutableStateOf("") }
+    val contactsAllowed = contactsAvailable && contactsBlockedReason == null
     var minutes by remember { mutableStateOf(60) }
     var withPartner by remember { mutableStateOf(true) }
     var shareArea by remember { mutableStateOf(false) }
@@ -145,13 +153,10 @@ private fun ShareMyNightForm(
             style = MaterialTheme.typography.bodySmall,
         )
 
-        OutlinedTextField(
-            value = name,
-            onValueChange = { if (it.length <= SAFETY_NAME_MAX) name = it },
-            label = { Text("Your first name or nickname") },
-            supportingText = { Text("What your contacts see. Not your profile name unless you type it.") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.NAME),
+        Text(
+            "Contacts see your profile name, so they know it's really you.",
+            color = PynapliColors.TextTertiary,
+            style = MaterialTheme.typography.labelSmall,
         )
 
         PynapliSectionTitle("Check in every")
@@ -166,6 +171,14 @@ private fun ShareMyNightForm(
             }
         }
 
+        OutlinedTextField(
+            value = nickname,
+            onValueChange = { if (it.length <= SAFETY_NAME_MAX) nickname = it },
+            label = { Text("Nickname for your partner (optional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.NAME),
+        )
+
         SafetySwitchRow(
             title = "My linked partner",
             subtitle = "They get a notification now, and if you miss a check-in.",
@@ -175,7 +188,9 @@ private fun ShareMyNightForm(
         )
 
         PynapliSectionTitle("Trusted contacts (up to 3)")
-        if (contactsAvailable) {
+        if (contactsAvailable && contactsBlockedReason != null) {
+            Text(contactsBlockedReason, color = PynapliColors.Warning, style = MaterialTheme.typography.labelSmall)
+        } else if (contactsAvailable) {
             Text(
                 "They get an email with a private link to your check-in status. They don't need Pynapli. You confirm them each night.",
                 color = PynapliColors.TextTertiary,
@@ -249,10 +264,10 @@ private fun ShareMyNightForm(
                 if (!isSubmitting) {
                     onSubmit(
                         SafetyShareDraft(
-                            displayName = name,
+                            nickname = nickname,
                             checkInMinutes = minutes,
                             shareWithPartner = withPartner,
-                            contacts = if (contactsAvailable) contacts.toList() else emptyList(),
+                            contacts = if (contactsAllowed) contacts.toList() else emptyList(),
                             shareArea = shareArea,
                             messageKey = messageKey,
                         ),

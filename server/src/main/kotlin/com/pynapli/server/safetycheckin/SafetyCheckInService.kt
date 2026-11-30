@@ -43,6 +43,7 @@ class SafetyCheckInService internal constructor(
             share = share?.toDto(now, partnerIncluded = partner != null),
             contactsAvailable = contactsAvailable,
             contactsSuspended = contactsSuspended(userId, now),
+            photoVerified = repository.findProfileIdentity(userId)?.photoVerified == true,
             watching = repository.findSharesWatchedBy(userId, now).map { it.toWatchedDto(now) },
         )
     }
@@ -52,7 +53,13 @@ class SafetyCheckInService internal constructor(
         request: StartSafetyShareRequestDto,
     ): SafetyShareDto {
         val now = clock.instant()
-        val displayName = SafetyCheckInRules.cleanDisplayName(request.displayName) ?: throw SafetyException("INVALID_SAFETY_NAME")
+        // Contacts see the PROFILE display name (moderated, one per account), never free text typed per
+        // night: nobody can pose as someone else to a stranger's inbox.
+        val identity = repository.findProfileIdentity(userId) ?: throw SafetyException("SAFETY_PROFILE_REQUIRED")
+        val nickname =
+            request.nickname?.takeIf { it.isNotBlank() }?.let {
+                SafetyCheckInRules.cleanDisplayName(it) ?: throw SafetyException("INVALID_SAFETY_NAME")
+            }
         val minutes = validMinutes(request.checkInMinutes)
         if (request.messageKey !in SafetyCheckInRules.MESSAGE_KEYS) throw SafetyException("INVALID_SAFETY_MESSAGE")
         if (request.contacts.size > SafetyCheckInRules.MAX_CONTACTS) throw SafetyException("SAFETY_TOO_MANY_CONTACTS")
@@ -68,6 +75,7 @@ class SafetyCheckInService internal constructor(
                 }.distinctBy { it.first }
         if (addresses.isNotEmpty() && !contactsAvailable) throw SafetyException("SAFETY_CONTACTS_UNAVAILABLE")
         if (addresses.isNotEmpty() && contactsSuspended(userId, now)) throw SafetyException("SAFETY_CONTACTS_SUSPENDED")
+        if (addresses.isNotEmpty() && !identity.photoVerified) throw SafetyException("SAFETY_VERIFICATION_REQUIRED")
         if (request.shareWithPartner && repository.findActivePartner(userId) == null) {
             throw SafetyException("SAFETY_NO_LINKED_PARTNER")
         }
@@ -104,7 +112,8 @@ class SafetyCheckInService internal constructor(
                 id = UUID.randomUUID(),
                 userId = userId,
                 tonightSessionId = tonightSessionId,
-                displayName = displayName,
+                displayName = identity.displayName,
+                nickname = nickname,
                 messageKey = request.messageKey,
                 shareWithPartner = request.shareWithPartner,
                 shareArea = request.shareArea,
@@ -255,6 +264,7 @@ internal fun SafetyShareRecord.toDto(
     SafetyShareDto(
         id = id.toString(),
         displayName = displayName,
+        nickname = nickname,
         status = SafetyStatus.of(checkInDueAt, now).wire,
         lastCheckInAt = lastCheckInAt.toString(),
         checkInDueAt = checkInDueAt.toString(),
@@ -283,7 +293,8 @@ internal fun SafetyShareRecord.toDto(
 internal fun SafetyShareRecord.toWatchedDto(now: Instant): WatchedSafetyShareDto =
     WatchedSafetyShareDto(
         shareId = id.toString(),
-        displayName = displayName,
+        // The partner sees the per-night nickname when one was set.
+        displayName = nickname ?: displayName,
         status = SafetyStatus.of(checkInDueAt, now).wire,
         lastCheckInAt = lastCheckInAt.toString(),
         checkInDueAt = checkInDueAt.toString(),

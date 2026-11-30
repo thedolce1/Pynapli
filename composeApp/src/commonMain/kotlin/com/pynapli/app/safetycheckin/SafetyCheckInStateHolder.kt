@@ -62,6 +62,10 @@ data class SafetyCheckInUiState(
     val loaded: Boolean = false,
     val share: SafetyShareUi? = null,
     val contactsAvailable: Boolean = false,
+    // Two contact reports in 30 days paused email contacts for this member.
+    val contactsSuspended: Boolean = false,
+    // Email contacts need a photo-verified profile.
+    val photoVerified: Boolean = false,
     val watching: List<WatchedNightUi> = emptyList(),
     val errorMessage: String? = null,
     val notice: String? = null,
@@ -70,7 +74,8 @@ data class SafetyCheckInUiState(
 /** What the "Share my night" form sends. Contacts are typed every night: no standing list. */
 @Immutable
 data class SafetyShareDraft(
-    val displayName: String,
+    // Optional, shown only to the linked partner. Contacts always see the profile display name.
+    val nickname: String = "",
     val checkInMinutes: Int,
     val shareWithPartner: Boolean,
     val contacts: List<SafetyContactDraft>,
@@ -114,10 +119,6 @@ class SafetyCheckInStateHolder(
     /** "Share my night". Returns true when the night started, so the form can close. */
     suspend fun start(draft: SafetyShareDraft): Boolean {
         val contacts = draft.contacts.filter { it.email.isNotBlank() }
-        if (draft.displayName.isBlank()) {
-            _state.update { it.copy(errorMessage = "Add the name your contacts know you by.") }
-            return false
-        }
         if (!draft.shareWithPartner && contacts.isEmpty()) {
             _state.update { it.copy(errorMessage = "Choose your partner or add at least one contact.") }
             return false
@@ -125,7 +126,7 @@ class SafetyCheckInStateHolder(
         _state.update { it.copy(isMutating = true, errorMessage = null) }
         val request =
             StartSafetyShareRequestDto(
-                displayName = draft.displayName.trim(),
+                nickname = draft.nickname.trim().ifEmpty { null },
                 checkInMinutes = draft.checkInMinutes,
                 shareWithPartner = draft.shareWithPartner,
                 contacts = contacts.map { SafetyContactInputDto(email = it.email.trim(), nickname = it.nickname.trim().ifEmpty { null }) },
@@ -196,6 +197,8 @@ class SafetyCheckInStateHolder(
             loaded = true,
             share = overview.share?.toUi(),
             contactsAvailable = overview.contactsAvailable,
+            contactsSuspended = overview.contactsSuspended,
+            photoVerified = overview.photoVerified,
             watching =
                 overview.watching.map {
                     WatchedNightUi(

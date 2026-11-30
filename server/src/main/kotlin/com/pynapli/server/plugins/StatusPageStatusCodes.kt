@@ -234,7 +234,9 @@ internal fun safetyStatusFor(code: String): HttpStatusCode =
         "SAFETY_CONTACT_OPTED_OUT",
         -> HttpStatusCode.Conflict
         "SAFETY_CONTACTS_UNAVAILABLE" -> HttpStatusCode.ServiceUnavailable
-        "SAFETY_CONTACTS_SUSPENDED" -> HttpStatusCode.Forbidden
+        "SAFETY_CONTACTS_SUSPENDED",
+        "SAFETY_VERIFICATION_REQUIRED",
+        -> HttpStatusCode.Forbidden
         "APPEAL_TARGET_NOT_APPEALABLE" -> HttpStatusCode.Forbidden
         "BLOCK_SELF_FORBIDDEN",
         "REPORT_SELF_FORBIDDEN",

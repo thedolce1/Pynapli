@@ -10,8 +10,9 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class StartSafetyShareRequestDto(
-    // First name or nickname: the only identity contacts see. 1..40 characters, no links.
-    val displayName: String,
+    // Optional per-night nickname, shown only to the linked partner in the app (1..40, no links).
+    // Contacts always see the member's profile display name: no free-text identity, no impersonation.
+    val nickname: String? = null,
     // Minutes until the first check-in is due (15..240).
     val checkInMinutes: Int,
     val shareWithPartner: Boolean = false,
@@ -42,7 +43,9 @@ data class SafetyCheckInRequestDto(
 @Serializable
 data class SafetyShareDto(
     val id: String,
+    // The profile display name: what contacts see.
     val displayName: String,
+    val nickname: String? = null,
     // ok | due | overdue, computed by the server at read time.
     val status: String,
     val lastCheckInAt: String,
@@ -86,6 +89,8 @@ data class SafetyOverviewDto(
     val contactsAvailable: Boolean = false,
     // Two reports from contacts in 30 days: email contacts are off for this member; partner sharing works.
     val contactsSuspended: Boolean = false,
+    // Email contacts need a photo-verified profile (impersonation guard); partner sharing doesn't.
+    val photoVerified: Boolean = false,
     val watching: List<WatchedSafetyShareDto> = emptyList(),
 )
 

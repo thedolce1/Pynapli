@@ -28,8 +28,8 @@ internal class JdbcSafetyCheckInRepository(
                     """
                     INSERT INTO safety_shares (
                         id, user_id, tonight_session_id, display_name, message_key, share_with_partner,
-                        share_area, time_zone, status, last_check_in_at, check_in_due_at, created_at, ends_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
+                        share_area, time_zone, status, last_check_in_at, check_in_due_at, created_at, ends_at, nickname
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, share.id)
@@ -44,6 +44,7 @@ internal class JdbcSafetyCheckInRepository(
                     statement.setTimestamp(10, Timestamp.from(share.checkInDueAt))
                     statement.setTimestamp(11, Timestamp.from(share.now))
                     statement.setTimestamp(12, Timestamp.from(share.endsAt))
+                    statement.setString(13, share.nickname)
                     statement.executeUpdate()
                 }
                 share.contacts.forEach { contact ->
@@ -545,6 +546,24 @@ internal class JdbcSafetyCheckInRepository(
         }
     }
 
+    override suspend fun findProfileIdentity(userId: UUID): SafetyProfileIdentity? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement("SELECT display_name, face_photo_verified_at IS NOT NULL AS photo_verified FROM profiles WHERE user_id = ?")
+                .use { statement ->
+                    statement.setObject(1, userId)
+                    statement.executeQuery().use { rs ->
+                        if (!rs.next()) {
+                            null
+                        } else {
+                            rs.getString("display_name")?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+                                SafetyProfileIdentity(displayName = name.take(80), photoVerified = rs.getBoolean("photo_verified"))
+                            }
+                        }
+                    }
+                }
+        }
+
     override suspend fun countContactReportsSince(
         userId: UUID,
         since: Instant,
@@ -763,6 +782,7 @@ internal class JdbcSafetyCheckInRepository(
             userId = getObject("share_user_id", UUID::class.java),
             tonightSessionId = getObject("tonight_session_id", UUID::class.java),
             displayName = getString("display_name"),
+            nickname = getString("nickname"),
             messageKey = getString("message_key"),
             shareWithPartner = getBoolean("share_with_partner"),
             shareArea = getBoolean("share_area"),
@@ -806,7 +826,7 @@ internal class JdbcSafetyCheckInRepository(
 
         // Aliased so joins with safety_share_contacts (which has its own id/created_at) stay unambiguous.
         const val SHARE_COLUMNS =
-            "s.id AS share_id_col, s.user_id AS share_user_id, s.tonight_session_id, s.display_name, s.message_key, " +
+            "s.id AS share_id_col, s.user_id AS share_user_id, s.tonight_session_id, s.display_name, s.nickname, s.message_key, " +
                 "s.share_with_partner, s.share_area, s.time_zone, s.status AS share_status, s.last_check_in_at, " +
                 "s.check_in_due_at, s.overdue_notified_for, s.created_at AS share_created_at, s.ends_at"
 
