@@ -31,13 +31,15 @@ internal fun GridContextStrip(
     modifier: Modifier = Modifier,
     // The server widened a sparse first page: say so, neutrally, instead of a silent farther grid.
     widened: Boolean = false,
+    // G3-G: the ladder step it searched, so the note can say how far ("up to 250 km away").
+    widenedRadiusMeters: Int? = null,
 ) {
     val rangeLabel = remember(cards, distanceUnit) { gridDistanceRangeLabel(cards, distanceUnit) }
     Column(modifier = modifier.fillMaxWidth()) {
         GridContextCounts(cards = cards, rangeLabel = rangeLabel)
         if (widened) {
             Text(
-                text = GRID_WIDENED_NOTE,
+                text = gridWidenedNote(widenedRadiusMeters, distanceUnit),
                 color = PynapliColors.TextTertiary,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp).testTag(GRID_WIDENED_TAG),
@@ -47,6 +49,20 @@ internal fun GridContextStrip(
 }
 
 internal const val GRID_WIDENED_NOTE: String = "Showing people farther away"
+
+/**
+ * G3-G: "Showing people up to 250 km away" (in the member's unit), naming the step the server's sparse
+ * ladder searched. An older server sends no radius: the plain note.
+ */
+internal fun gridWidenedNote(
+    widenedRadiusMeters: Int?,
+    distanceUnit: String,
+): String {
+    val radius =
+        widenedRadiusMeters?.let { formatDistanceForUnit(distanceMeters = it, fallbackLabel = null, distanceUnit = distanceUnit) }
+            ?: return GRID_WIDENED_NOTE
+    return "Showing people up to $radius away"
+}
 internal const val GRID_WIDENED_TAG: String = "grid-widened-note"
 
 @Composable

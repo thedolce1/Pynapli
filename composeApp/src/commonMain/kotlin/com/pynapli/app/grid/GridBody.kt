@@ -30,6 +30,12 @@ internal enum class GridPhase { Loading, LocationRequired, Error, EmptyFiltered,
 
 internal const val GRID_EMPTY_TITLE: String = "No one nearby yet"
 
+// G3-G: the home Grid is empty only when nobody is within 500 km, so the way on is Explore (the
+// location at the top), not a wider radius.
+internal const val GRID_EMPTY_HOME_SUBTITLE: String =
+    "No one within 500 km yet. Tap the location at the top to explore another city, or pull down to look again."
+internal const val GRID_EMPTY_ELSEWHERE_SUBTITLE: String = "New people join every day. Pull down or tap Refresh to look again."
+
 internal fun gridPhase(state: GridUiState): GridPhase =
     when {
         // Still reading the cold-start cache: the same skeleton as a first network load, as one
@@ -143,11 +149,12 @@ internal fun GridBody(
 
             GridPhase.Empty -> {
                 // A true empty Grid: no filters, no error, and the server already widened the search
-                // as far as it goes (plan G10). The client only says so, honestly.
+                // as far as it goes (plan G10; G3-G: 500 km for the home Grid). The client only says so,
+                // honestly, and points a home Grid at Explore for anywhere farther.
                 PynapliEmptyState(
                     icon = Icons.Filled.SearchOff,
                     title = elsewhereCity?.let { "No one in $it yet" } ?: GRID_EMPTY_TITLE,
-                    subtitle = "New people join every day. Pull down or tap Refresh to look again.",
+                    subtitle = if (elsewhereCity == null) GRID_EMPTY_HOME_SUBTITLE else GRID_EMPTY_ELSEWHERE_SUBTITLE,
                     actionLabel = "Refresh",
                     onAction = onRetry,
                     modifier = Modifier.fillMaxSize(),
