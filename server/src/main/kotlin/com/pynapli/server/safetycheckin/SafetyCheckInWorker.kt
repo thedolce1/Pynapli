@@ -83,11 +83,30 @@ internal class SafetyCheckInAlerts(
     }
 
     private suspend fun raiseOverdue(now: Instant): Int {
-        // The contacts' emails are queued in the same transaction as the claim (repository).
+        // The contacts' emails are queued in the same transaction as the claim (repository). The
+        // pushes go to the notification outbox, another store, so the claim also leaves a durable
+        // "pushes owed" marker (overdue_notified_for ahead of overdue_pushed_for): every tick queues
+        // the pushes for every marked share and clears the marker only after both writes succeeded.
+        // A crash in between loses nothing, and a repeat is a no-op (idempotency keys).
         val claims = repository.claimOverdue(now, SafetyCheckInRules.GRACE, BATCH)
-        claims.forEach { claim ->
-            val due = claim.dueAt.toEpochMilli()
-            notificationPublisher?.enqueue(
+        repository.listOverduePushesOwed(BATCH).forEach { owed ->
+            val queued =
+                runCatching { queueOverduePushes(owed) }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        logger.warn("Safety overdue push not queued yet, retrying next tick: {}", error.javaClass.simpleName)
+                    }.isSuccess
+            if (queued) repository.markOverduePushed(owed.shareId, owed.dueAt)
+        }
+        return claims.size
+    }
+
+    /** Both overdue pushes for one claim; throws when an outbox write fails, so the marker stays. */
+    private suspend fun queueOverduePushes(claim: SafetyDueClaim) {
+        val publisher = notificationPublisher ?: return
+        val due = claim.dueAt.toEpochMilli()
+        run {
+            publisher.enqueueOrThrow(
                 NotificationEventDraft(
                     recipientUserId = claim.userId,
                     actorUserId = null,
@@ -100,7 +119,7 @@ internal class SafetyCheckInAlerts(
             if (claim.shareWithPartner) {
                 // Resolved now, not at start: a partner unlinked since then is not told.
                 repository.findActivePartner(claim.userId)?.let { partner ->
-                    notificationPublisher?.enqueue(
+                    publisher.enqueueOrThrow(
                         NotificationEventDraft(
                             recipientUserId = partner,
                             actorUserId = claim.userId,
@@ -113,7 +132,6 @@ internal class SafetyCheckInAlerts(
                 }
             }
         }
-        return claims.size
     }
 
     private data class EmailCounts(

@@ -347,6 +347,41 @@ internal class JdbcSafetyCheckInRepository(
             }
         }
 
+    override suspend fun listOverduePushesOwed(limit: Int): List<SafetyDueClaim> =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT id, user_id, share_with_partner, overdue_notified_for AS check_in_due_at
+                    FROM safety_shares
+                    WHERE status = 'active'
+                      AND overdue_notified_for IS NOT NULL
+                      AND overdue_pushed_for IS DISTINCT FROM overdue_notified_for
+                    ORDER BY overdue_notified_for
+                    LIMIT ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setInt(1, limit)
+                    statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toDueClaim()) } }
+                }
+        }
+
+    override suspend fun markOverduePushed(
+        shareId: UUID,
+        dueAt: Instant,
+    ) {
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement("UPDATE safety_shares SET overdue_pushed_for = ? WHERE id = ? AND overdue_notified_for = ?")
+                .use { statement ->
+                    statement.setTimestamp(1, Timestamp.from(dueAt))
+                    statement.setObject(2, shareId)
+                    statement.setTimestamp(3, Timestamp.from(dueAt))
+                    statement.executeUpdate()
+                }
+        }
+    }
+
     override suspend fun expireEnded(now: Instant): Int =
         dataSource.withConnection { connection ->
             connection

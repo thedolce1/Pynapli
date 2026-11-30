@@ -70,6 +70,15 @@ internal interface SafetyCheckInRepository {
         limit: Int,
     ): List<SafetyDueClaim>
 
+    /** Live shares whose overdue claim's pushes are not known to be queued yet. */
+    suspend fun listOverduePushesOwed(limit: Int): List<SafetyDueClaim>
+
+    /** Records that the overdue pushes for [dueAt] are queued (no-op if the share moved on). */
+    suspend fun markOverduePushed(
+        shareId: UUID,
+        dueAt: Instant,
+    )
+
     suspend fun expireEnded(now: Instant): Int
 
     suspend fun purgeFinished(before: Instant): Int
