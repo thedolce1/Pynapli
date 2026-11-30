@@ -22,14 +22,27 @@ import javax.crypto.spec.SecretKeySpec
  *    limits and opt-outs without opening anything.
  *  - [newToken]/[tokenHash]: the status-page token is 32 random bytes; only its SHA-256 is looked up.
  *
+ * Keys are versioned for rotation: [currentVersion] seals and hashes everything new, and rows record
+ * the version they were written with (`key_version`). Older keys stay in [keys] so in-flight nights
+ * can still be opened and opt-outs stored under an old key still match ([emailHashes]).
+ *
  * Nothing here logs.
  */
 class SafetyContactCrypto(
-    secret: String,
+    val currentVersion: Int,
+    keys: Map<Int, String>,
 ) {
-    private val sealKey: SecretKeySpec =
-        SecretKeySpec(sha256("$SEAL_DOMAIN$secret".toByteArray(Charsets.UTF_8)), "AES")
-    private val hashKey: ByteArray = sha256("$HASH_DOMAIN$secret".toByteArray(Charsets.UTF_8))
+    /** A single, version-1 key (local, tests). */
+    constructor(secret: String) : this(1, mapOf(1 to secret))
+
+    private val sealKeys: Map<Int, SecretKeySpec> =
+        keys.mapValues { (_, secret) -> SecretKeySpec(sha256("$SEAL_DOMAIN$secret".toByteArray(Charsets.UTF_8)), "AES") }
+    private val hashKeys: Map<Int, ByteArray> =
+        keys.mapValues { (_, secret) -> sha256("$HASH_DOMAIN$secret".toByteArray(Charsets.UTF_8)) }
+
+    init {
+        require(currentVersion in keys) { "The current safety contact key version has no key." }
+    }
 
     fun seal(
         contactId: UUID,
@@ -38,21 +51,23 @@ class SafetyContactCrypto(
     ): ByteArray {
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, sealKey, GCMParameterSpec(TAG_BITS, nonce))
+        cipher.init(Cipher.ENCRYPT_MODE, sealKeys.getValue(currentVersion), GCMParameterSpec(TAG_BITS, nonce))
         cipher.updateAAD(associatedData(contactId, field))
         return nonce + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
     }
 
-    /** The value, or null when the blob was not sealed by this key for [contactId] and [field]. */
+    /** The value, or null when the blob was not sealed by key [keyVersion] for [contactId] and [field]. */
     fun open(
         contactId: UUID,
         field: String,
         sealed: ByteArray,
+        keyVersion: Int = currentVersion,
     ): String? {
+        val key = sealKeys[keyVersion] ?: return null
         if (sealed.size <= NONCE_BYTES + TAG_BITS / 8) return null
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, sealKey, GCMParameterSpec(TAG_BITS, sealed.copyOfRange(0, NONCE_BYTES)))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed.copyOfRange(0, NONCE_BYTES)))
             cipher.updateAAD(associatedData(contactId, field))
             cipher.doFinal(sealed.copyOfRange(NONCE_BYTES, sealed.size)).toString(Charsets.UTF_8)
         } catch (_: GeneralSecurityException) {
@@ -64,9 +79,18 @@ class SafetyContactCrypto(
         }
     }
 
-    fun emailHash(normalisedEmail: String): String {
+    /** The address's keyed hash under the current key (what new rows store). */
+    fun emailHash(normalisedEmail: String): String = emailHashUnder(hashKeys.getValue(currentVersion), normalisedEmail)
+
+    /** The address's keyed hash under every known key version, for matching opt-outs written earlier. */
+    fun emailHashes(normalisedEmail: String): Map<Int, String> = hashKeys.mapValues { (_, key) -> emailHashUnder(key, normalisedEmail) }
+
+    private fun emailHashUnder(
+        key: ByteArray,
+        normalisedEmail: String,
+    ): String {
         val mac = Mac.getInstance(HMAC)
-        mac.init(SecretKeySpec(hashKey, HMAC))
+        mac.init(SecretKeySpec(key, HMAC))
         return base64Url(mac.doFinal(normalisedEmail.toByteArray(Charsets.UTF_8)))
     }
 

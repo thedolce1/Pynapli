@@ -35,7 +35,11 @@ internal fun buildSafetyCheckInDependencies(
     rateLimitService: RateLimitService,
 ): SafetyCheckInDependencies {
     val repository = JdbcSafetyCheckInRepository(dataSource)
-    val crypto = SafetyContactCrypto(config.safetyContactKey)
+    val crypto =
+        SafetyContactCrypto(
+            currentVersion = config.safetyContactKeyVersion,
+            keys = config.safetyContactOldKeys + (config.safetyContactKeyVersion to config.safetyContactKey),
+        )
     val mailer = if (config.usesLocalFileMailer()) LocalFileSafetyMailer() else UnconfiguredSafetyMailer
     val keyAcceptable = config.environment in setOf("local", "test") || config.safetyContactKey != DEV_SAFETY_CONTACT_KEY
     val contactsAvailable = mailer.isConfigured && config.safetyLinkBaseUrl != null && keyAcceptable

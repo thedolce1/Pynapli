@@ -165,8 +165,8 @@ internal class SafetyCheckInAlerts(
         if (job.kind != SafetyEmailKind.RESOLVED && !share.isLive(now)) return null
         // An overdue email is stale once they checked in for that due time.
         if (job.kind == SafetyEmailKind.OVERDUE && job.dueFor != share.checkInDueAt) return null
-        val to = crypto.open(job.contactId, SafetyContactCrypto.FIELD_EMAIL, job.emailSealed) ?: return null
-        val token = crypto.open(job.contactId, SafetyContactCrypto.FIELD_TOKEN, job.tokenSealed) ?: return null
+        val to = crypto.open(job.contactId, SafetyContactCrypto.FIELD_EMAIL, job.emailSealed, job.keyVersion) ?: return null
+        val token = crypto.open(job.contactId, SafetyContactCrypto.FIELD_TOKEN, job.tokenSealed, job.keyVersion) ?: return null
         val link = "$linkBaseUrl/safety/$token"
         val zone = share.zone
         return when (job.kind) {

@@ -12,8 +12,11 @@ CREATE TABLE safety_shares (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     tonight_session_id UUID NULL REFERENCES tonight_sessions(id) ON DELETE SET NULL,
-    -- First name or nickname the member chose for tonight; the only identity a contact sees.
-    display_name TEXT NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 40),
+    -- The member's PROFILE display name at the start (not free text: no impersonation); the only
+    -- identity a contact sees.
+    display_name TEXT NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 80),
+    -- Optional per-night nickname, shown only to the linked partner in the app.
+    nickname TEXT NULL CHECK (nickname IS NULL OR char_length(nickname) BETWEEN 1 AND 40),
     -- A preset message, never free text: these go to arbitrary addresses, so no spam payload.
     message_key TEXT NOT NULL CHECK (message_key IN ('check_on_me', 'call_me', 'call_me_then_help')),
     share_with_partner BOOLEAN NOT NULL DEFAULT FALSE,
@@ -25,6 +28,10 @@ CREATE TABLE safety_shares (
     -- The due instant each latch fired for: a new check-in moves the due time, which re-arms both.
     reminder_sent_for TIMESTAMPTZ NULL,
     overdue_notified_for TIMESTAMPTZ NULL,
+    -- The overdue pushes (member + partner) for that due instant have been queued. A claim whose
+    -- pushes were lost (crash between claim and queue) is retried until this catches up; the push
+    -- outbox's idempotency key makes a retry a no-op.
+    overdue_pushed_for TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- The night's hard end: at most 12 hours after the start. Links die with it.
     ends_at TIMESTAMPTZ NOT NULL,
@@ -49,6 +56,8 @@ CREATE TABLE safety_share_contacts (
     email_sealed BYTEA NOT NULL,
     -- HMAC-SHA256 of the normalised address (same key, own domain label): per-address limits and opt-outs.
     email_hash TEXT NOT NULL,
+    -- Which PYNAPLI_SAFETY_CONTACT_KEY version sealed and hashed this row (key rotation).
+    key_version SMALLINT NOT NULL DEFAULT 1,
     -- SHA-256 of the status-page token (lookup); the token itself sealed, for the alert email's link.
     token_hash TEXT NOT NULL UNIQUE,
     token_sealed BYTEA NOT NULL,
@@ -60,13 +69,35 @@ CREATE TABLE safety_share_contacts (
 
 CREATE INDEX idx_safety_share_contacts_share ON safety_share_contacts (share_id);
 
--- A contact who chose "Stop these emails" is never emailed by that member again.
+-- A contact who chose "Stop emails from this person" is never emailed by that member again.
 CREATE TABLE safety_contact_opt_outs (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key_version SMALLINT NOT NULL,
     email_hash TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (user_id, email_hash)
+    PRIMARY KEY (user_id, key_version, email_hash)
 );
+
+-- "Never email me check-ins": no member can add this address again. Keyed hash only, no member
+-- reference, so it survives the nightly purge and any account deletion.
+CREATE TABLE safety_global_opt_outs (
+    key_version SMALLINT NOT NULL,
+    email_hash TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (key_version, email_hash)
+);
+
+-- Every "I don't know this person / report abuse" from a contact, kept past the purge: counts toward
+-- the automatic suspension of a member's email contacts (2 in 30 days). The moderation queue gets a
+-- system row in safety_reports at the same time. share_ref is a hash of the share id, never the id.
+CREATE TABLE safety_contact_reports (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    share_ref TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_safety_contact_reports_user ON safety_contact_reports (user_id, created_at DESC);
 
 -- Contact emails, drained by SafetyCheckInWorker. Rendered at send time from the live share, so a
 -- revoked or unsubscribed contact, or a night that already ended, is skipped instead of sent.

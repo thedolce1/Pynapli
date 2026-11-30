@@ -129,6 +129,7 @@ internal data class NewSafetyContact(
     val label: String,
     val emailSealed: ByteArray,
     val emailHash: String,
+    val keyVersion: Int,
     val tokenHash: String,
     val tokenSealed: ByteArray,
 )
@@ -180,6 +181,7 @@ internal data class SafetyEmailJob(
     val contactActive: Boolean,
     val emailSealed: ByteArray,
     val tokenSealed: ByteArray,
+    val keyVersion: Int,
     val share: SafetyShareRecord,
 )
 

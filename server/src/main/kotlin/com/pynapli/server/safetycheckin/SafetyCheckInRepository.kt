@@ -40,10 +40,11 @@ internal interface SafetyCheckInRepository {
         now: Instant,
     ): Boolean
 
-    suspend fun optedOutHashes(
+    /** Whether any of these (key version, address hash) pairs opted out of [userId]'s emails, or of all. */
+    suspend fun anyOptedOut(
         userId: UUID,
-        emailHashes: Collection<String>,
-    ): Set<String>
+        versionedHashes: Collection<Pair<Int, String>>,
+    ): Boolean
 
     suspend fun findActivePartner(userId: UUID): UUID?
 

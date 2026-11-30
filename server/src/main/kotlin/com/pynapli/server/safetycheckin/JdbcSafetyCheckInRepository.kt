@@ -49,8 +49,8 @@ internal class JdbcSafetyCheckInRepository(
                 share.contacts.forEach { contact ->
                     prepareStatement(
                         """
-                        INSERT INTO safety_share_contacts (id, share_id, label, email_sealed, email_hash, token_hash, token_sealed, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO safety_share_contacts (id, share_id, label, email_sealed, email_hash, token_hash, token_sealed, created_at, key_version)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, contact.id)
@@ -61,6 +61,7 @@ internal class JdbcSafetyCheckInRepository(
                         statement.setString(6, contact.tokenHash)
                         statement.setBytes(7, contact.tokenSealed)
                         statement.setTimestamp(8, Timestamp.from(share.now))
+                        statement.setInt(9, contact.keyVersion)
                         statement.executeUpdate()
                     }
                     prepareStatement(
@@ -170,18 +171,35 @@ internal class JdbcSafetyCheckInRepository(
             }
         }
 
-    override suspend fun optedOutHashes(
+    override suspend fun anyOptedOut(
         userId: UUID,
-        emailHashes: Collection<String>,
-    ): Set<String> {
-        if (emailHashes.isEmpty()) return emptySet()
+        versionedHashes: Collection<Pair<Int, String>>,
+    ): Boolean {
+        if (versionedHashes.isEmpty()) return false
         return dataSource.withConnection { connection ->
+            val versions = connection.createArrayOf("int4", versionedHashes.map { it.first }.toTypedArray())
+            val hashes = connection.createArrayOf("text", versionedHashes.map { it.second }.toTypedArray())
             connection
-                .prepareStatement("SELECT email_hash FROM safety_contact_opt_outs WHERE user_id = ? AND email_hash = ANY(?)")
-                .use { statement ->
-                    statement.setObject(1, userId)
-                    statement.setArray(2, connection.createArrayOf("text", emailHashes.toTypedArray()))
-                    statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }
+                .prepareStatement(
+                    """
+                    WITH candidates AS (SELECT * FROM unnest(?::int4[], ?::text[]) AS c(key_version, email_hash))
+                    SELECT EXISTS (
+                        SELECT 1 FROM candidates c
+                        WHERE EXISTS (
+                                  SELECT 1 FROM safety_global_opt_outs g
+                                  WHERE g.key_version = c.key_version AND g.email_hash = c.email_hash
+                              )
+                           OR EXISTS (
+                                  SELECT 1 FROM safety_contact_opt_outs o
+                                  WHERE o.user_id = ? AND o.key_version = c.key_version AND o.email_hash = c.email_hash
+                              )
+                    )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setArray(1, versions)
+                    statement.setArray(2, hashes)
+                    statement.setObject(3, userId)
+                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
                 }
         }
     }
@@ -471,7 +489,7 @@ internal class JdbcSafetyCheckInRepository(
                         UPDATE safety_share_contacts c SET $column = COALESCE(c.$column, ?)
                         FROM safety_shares s
                         WHERE c.token_hash = ? AND s.id = c.share_id
-                        RETURNING c.id, c.email_hash, s.user_id
+                        RETURNING c.id, c.email_hash, c.key_version, s.user_id
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setTimestamp(1, Timestamp.from(now))
@@ -480,23 +498,25 @@ internal class JdbcSafetyCheckInRepository(
                             if (!rs.next()) {
                                 null
                             } else {
-                                Triple(
-                                    rs.getObject("id", UUID::class.java),
-                                    rs.getString("email_hash"),
-                                    rs.getObject("user_id", UUID::class.java),
+                                StoppedContact(
+                                    contactId = rs.getObject("id", UUID::class.java),
+                                    emailHash = rs.getString("email_hash"),
+                                    keyVersion = rs.getInt("key_version"),
+                                    ownerId = rs.getObject("user_id", UUID::class.java),
                                 )
                             }
                         }
                     } ?: return@inTransaction false
-                val (contactId, emailHash, ownerId) = stopped
                 prepareStatement(
-                    "INSERT INTO safety_contact_opt_outs (user_id, email_hash, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                    "INSERT INTO safety_contact_opt_outs (user_id, key_version, email_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 ).use { statement ->
-                    statement.setObject(1, ownerId)
-                    statement.setString(2, emailHash)
-                    statement.setTimestamp(3, Timestamp.from(now))
+                    statement.setObject(1, stopped.ownerId)
+                    statement.setInt(2, stopped.keyVersion)
+                    statement.setString(3, stopped.emailHash)
+                    statement.setTimestamp(4, Timestamp.from(now))
                     statement.executeUpdate()
                 }
+                val contactId = stopped.contactId
                 skipPendingFor(this, contactId)
                 true
             }
@@ -630,7 +650,7 @@ internal class JdbcSafetyCheckInRepository(
         connection
             .prepareStatement(
                 """
-                SELECT c.email_sealed, c.token_sealed,
+                SELECT c.email_sealed, c.token_sealed, c.key_version,
                        (c.revoked_at IS NULL AND c.unsubscribed_at IS NULL AND c.reported_at IS NULL) AS contact_active,
                        $SHARE_COLUMNS
                 FROM safety_share_contacts c
@@ -652,6 +672,7 @@ internal class JdbcSafetyCheckInRepository(
                             contactActive = rs.getBoolean("contact_active"),
                             emailSealed = rs.getBytes("email_sealed"),
                             tokenSealed = rs.getBytes("token_sealed"),
+                            keyVersion = rs.getInt("key_version"),
                             share = rs.toShare(),
                         )
                     }
@@ -683,6 +704,13 @@ internal class JdbcSafetyCheckInRepository(
             shareWithPartner = getBoolean("share_with_partner"),
             dueAt = getTimestamp("check_in_due_at").toInstant(),
         )
+
+    private data class StoppedContact(
+        val contactId: UUID,
+        val emailHash: String,
+        val keyVersion: Int,
+        val ownerId: UUID,
+    )
 
     private data class ClaimedEmailRow(
         val id: UUID,

@@ -75,7 +75,8 @@ class SafetyCheckInService internal constructor(
         val hashes = addresses.associate { (email, _) -> email to crypto.emailHash(email) }
         // A contact who chose "Stop these emails" from this member is not emailed again. The member is
         // told: it's their own contact, and silently dropping a safety contact would be worse.
-        if (repository.optedOutHashes(userId, hashes.values).isNotEmpty()) throw SafetyException("SAFETY_CONTACT_OPTED_OUT")
+        val everyVersion = addresses.flatMap { (email, _) -> crypto.emailHashes(email).map { (version, hash) -> version to hash } }
+        if (repository.anyOptedOut(userId, everyVersion)) throw SafetyException("SAFETY_CONTACT_OPTED_OUT")
         addresses.forEach { (email, _) ->
             limit(userId, RateLimitedAction.SAFETY_CONTACT_ADD)
             limitSubject("safety-contact:${hashes.getValue(email)}", RateLimitedAction.SAFETY_CONTACT_ADDRESS)
@@ -90,6 +91,7 @@ class SafetyCheckInService internal constructor(
                     label = nickname ?: SafetyCheckInRules.maskEmail(email),
                     emailSealed = crypto.seal(contactId, SafetyContactCrypto.FIELD_EMAIL, email),
                     emailHash = hashes.getValue(email),
+                    keyVersion = crypto.currentVersion,
                     tokenHash = SafetyContactCrypto.tokenHash(token),
                     tokenSealed = crypto.seal(contactId, SafetyContactCrypto.FIELD_TOKEN, token),
                 )

@@ -24,6 +24,20 @@ class SafetyCheckInRulesTest {
     }
 
     @Test
+    fun aRotatedKeyringStillOpensAndMatchesWhatTheOldKeyWrote() {
+        val contactId = UUID.randomUUID()
+        val old = SafetyContactCrypto("old-key")
+        val sealed = old.seal(contactId, SafetyContactCrypto.FIELD_EMAIL, "friend@example.com")
+        val rotated = SafetyContactCrypto(currentVersion = 2, keys = mapOf(1 to "old-key", 2 to "new-key"))
+
+        assertEquals("friend@example.com", rotated.open(contactId, SafetyContactCrypto.FIELD_EMAIL, sealed, keyVersion = 1))
+        assertNull(rotated.open(contactId, SafetyContactCrypto.FIELD_EMAIL, sealed, keyVersion = 2))
+        assertEquals(old.emailHash("friend@example.com"), rotated.emailHashes("friend@example.com")[1])
+        assertEquals(rotated.emailHash("friend@example.com"), rotated.emailHashes("friend@example.com")[2])
+        assertEquals(mapOf(1 to "a=b", 3 to "c"), com.pynapli.server.config.versionedKeysFrom("1=a=b, 3=c, x=y, 4="))
+    }
+
+    @Test
     fun emailHashIsKeyedAndStable() {
         val crypto = SafetyContactCrypto("rules-test-key")
         assertEquals(crypto.emailHash("a@example.com"), crypto.emailHash("a@example.com"))
