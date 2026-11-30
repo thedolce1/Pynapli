@@ -238,6 +238,8 @@ class GridStateHolder(
                         cards = feed.cards,
                         nextCursor = feed.nextCursor,
                         widened = feed.widened,
+                        widenedRadiusMeters = feed.widenedRadiusMeters,
+                        contactReachMeters = feed.contactReachMeters,
                         unlockTier = feed.unlockTier,
                         paywallMessage = feed.resultLimitPaywallMessage ?: current.paywallMessage.takeIf { keepGatePrompt },
                         paywallUpgradeTier = feed.resultLimitUpgradeTier ?: current.paywallUpgradeTier.takeIf { keepGatePrompt },
@@ -505,6 +507,8 @@ class GridStateHolder(
                 cards = feed.cards,
                 nextCursor = feed.nextCursor,
                 widened = feed.widened,
+                widenedRadiusMeters = feed.widenedRadiusMeters,
+                contactReachMeters = feed.contactReachMeters,
                 unlockTier = feed.unlockTier,
                 paywallMessage = feed.resultLimitPaywallMessage,
                 paywallUpgradeTier = feed.resultLimitUpgradeTier,
@@ -746,6 +750,8 @@ class GridStateHolder(
                         cards = cards,
                         nextCursor = feed.nextCursor,
                         widened = feed.widened,
+                        widenedRadiusMeters = feed.widenedRadiusMeters,
+                        contactReachMeters = feed.contactReachMeters,
                         unlockTier = feed.unlockTier ?: existing.unlockTier,
                         paywallMessage = if (lockBoundary) null else feed.resultLimitPaywallMessage,
                         paywallUpgradeTier = if (lockBoundary) null else feed.resultLimitUpgradeTier,
@@ -1067,6 +1073,8 @@ internal fun GridQueryResponseDto.toGridFeedUi(): GridFeedUi =
         resultLimitReached = resultLimitReached,
         resultLimitTier = resultLimitTier,
         widened = widened,
+        widenedRadiusMeters = widenedRadiusMeters,
+        contactReachMeters = contactReachMeters,
         lockedFromIndex = lockedFromIndex,
         unlockTier = unlockTier,
     )
@@ -1090,6 +1098,10 @@ data class GridFeedUi(
     val resultLimitTier: String? = null,
     // The server widened a sparse first page (and every page continuing its cursor).
     val widened: Boolean = false,
+    // G3-G: the ladder step it searched (100, 250 or 500 km); null when not widened or from an older server.
+    val widenedRadiusMeters: Int? = null,
+    // G3-G: how far a Free or Social viewer may start contact, when this Grid shows people farther.
+    val contactReachMeters: Int? = null,
     // Section 3: the server's 0-based overall index where locking starts, and the plan that unlocks
     // the locked cards. Null when nothing is locked for this viewer.
     val lockedFromIndex: Int? = null,

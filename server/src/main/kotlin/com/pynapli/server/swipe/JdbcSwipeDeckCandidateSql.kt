@@ -87,18 +87,10 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
             WHERE ul.user_id = ?
         ),
         -- Index pre-filter, as in queryDeckRank: anyone whose home or active travel point is within
-        -- the padded radius. Every effective location that passes the exact test below is in here.
+        -- the padded radius (nearest-first and capped above 100 km, G3-G). Every effective location
+        -- that passes the exact test below is in here.
         near_ids AS (
-            SELECT near_home.user_id
-            FROM viewer_location v
-            JOIN user_locations near_home ON ST_DWithin(v.geom, near_home.geom, ?)
-            UNION
-            SELECT near_travel.user_id
-            FROM viewer_location v
-            JOIN travel_locations near_travel
-              ON near_travel.status = 'active'
-             AND near_travel.active_until IS NULL
-             AND ST_DWithin(v.geom, near_travel.geom, ?)
+            ${CoarseLocation.nearbyIdsSql(radiusMeters)}
         )
         SELECT upl.user_id
         FROM viewer_location v

@@ -221,15 +221,15 @@ class GridRankOrderPinTest :
 
         // Section 3 (2026-11-25), added deliberately; the pins above are unchanged because locking never
         // touches the rank. A client's opt-in to locked cards must not move a single card: through the
-        // service, opted in or not, a Free viewer gets the repository's order (this sparse set widens to
-        // 100 km, so the reference is the 100 km rank), and nothing this shallow is locked. Locked-tail
+        // service, opted in or not, a Free viewer gets the repository's order (this sparse set climbs the
+        // G3-G ladder to 500 km, so the reference is the 500 km rank), and nothing this shallow is locked. Locked-tail
         // order across the depth is pinned on 1,300 people in GridLockedCardsIntegrationTest.
         "the locked-card opt-in never changes the served order" {
             runBlocking {
                 seed()
                 val reference =
                     JdbcGridRepository(dataSource, rankCacheTtl = Duration.ZERO)
-                        .queryNearby(viewer, 100_000, 120)
+                        .queryNearby(viewer, 500_000, 120)
                         .cards
                         .map { it.userId.toString() }
                 val service =

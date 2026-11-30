@@ -158,7 +158,10 @@ class GridLocationPrivacyTest :
                     val expected = byStep.getValue(CoarseLocation.snapRadiusMeters(requested))
                     assertEquals(expected, grid.all(attacker, requested).map { it.userId }, "radius $requested leaked a non-step membership")
                 }
-                assertEquals(listOf(2_000, 2_000, 5_000, 5_000, 10_000, 100_000), listOf(1_000, 2_000, 2_001, 5_000, 5_001, 250_000).map(CoarseLocation::snapRadiusMeters))
+                assertEquals(
+                    listOf(2_000, 2_000, 5_000, 5_000, 10_000, 250_000, 250_000, 500_000, 500_000),
+                    listOf(1_000, 2_000, 2_001, 5_000, 5_001, 100_001, 250_000, 250_001, 900_000).map(CoarseLocation::snapRadiusMeters),
+                )
             }
         }
 

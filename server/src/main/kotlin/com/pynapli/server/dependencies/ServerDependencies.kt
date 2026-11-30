@@ -267,6 +267,9 @@ class ServerDependencies(
                     productMetrics = core.productMetrics,
                     riskService = core.riskService,
                     riskPolicyService = core.riskPolicyService,
+                    blockRepository = core.blockRepository,
+                    hiddenProfileRepository = core.hiddenProfileRepository,
+                    contactBlockVisibility = core.contactBlockVisibility,
                 )
             val activityService =
                 ActivityService(
@@ -410,6 +413,7 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
                     browseCenters = commerceTravel.destinationBrowseService.asResolver(),
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val tonight =
                 buildTonightDependencies(

@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 class GridRadiusStepsTest {
     @Test
     fun theStepsAreTheServers() {
-        assertEquals(listOf(2_000, 5_000, 10_000, 25_000, 50_000, 100_000), DiscoveryRadiusSteps.METERS)
+        assertEquals(listOf(2_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000), DiscoveryRadiusSteps.METERS)
         assertEquals(DiscoveryRadiusSteps.METERS.first(), GridFilters.MIN_RADIUS_METERS)
         assertEquals(DiscoveryRadiusSteps.METERS.last(), GridFilters.MAX_RADIUS_METERS)
         assertEquals(GridFilters.DEFAULT_RADIUS_METERS, GridFilters.snapRadius(GridFilters.DEFAULT_RADIUS_METERS))
@@ -23,7 +23,10 @@ class GridRadiusStepsTest {
         assertEquals("Within 50 km", distanceRadiusLabel(26_000))
         assertEquals("Within 25 km", distanceRadiusLabel(25_000))
         assertEquals("Within 2 km", distanceRadiusLabel(1_000))
-        assertEquals("Within 100 km", distanceRadiusLabel(250_000))
+        // G3-G: rural members can search 250 and 500 km; nothing past 500 km (Explore is for farther).
+        assertEquals("Within 250 km", distanceRadiusLabel(250_000))
+        assertEquals("Within 250 km", distanceRadiusLabel(180_000))
+        assertEquals("Within 500 km", distanceRadiusLabel(900_000))
     }
 
     @Test
@@ -31,7 +34,9 @@ class GridRadiusStepsTest {
         assertEquals(2_000, radiusForSliderPosition(0f))
         assertEquals(10_000, radiusForSliderPosition(2.4f))
         assertEquals(25_000, radiusForSliderPosition(2.6f))
-        assertEquals(100_000, radiusForSliderPosition(9f))
+        assertEquals(100_000, radiusForSliderPosition(5f))
+        assertEquals(250_000, radiusForSliderPosition(6f))
+        assertEquals(500_000, radiusForSliderPosition(9f))
     }
 
     @Test

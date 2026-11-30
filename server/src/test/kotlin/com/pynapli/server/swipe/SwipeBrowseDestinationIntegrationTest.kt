@@ -76,7 +76,15 @@ class SwipeBrowseDestinationIntegrationTest :
                 repository = JdbcSwipeRepository(dataSource),
                 subscriptionService = subscriptionService,
                 browseCenters = browse.asResolver(),
-                destinationReachPolicy = DestinationReachPolicy(JdbcDestinationReachRepository(dataSource), subscriptionService),
+                // G3-G production wiring: San Francisco to New York is past any home sparse radius (500 km cap).
+                destinationReachPolicy =
+                    DestinationReachPolicy(
+                        JdbcDestinationReachRepository(dataSource),
+                        subscriptionService,
+                        homeSparseRadius =
+                            com.pynapli.server.location
+                                .JdbcHomeSparseRadius(dataSource),
+                    ),
             )
         }
 

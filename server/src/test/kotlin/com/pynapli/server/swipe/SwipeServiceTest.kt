@@ -860,7 +860,7 @@ class SwipeServiceTest {
 
             assertEquals(2, repository.queryDeckCallCount)
             assertEquals(10_000, repository.recordedQueryDeckRadii[0])
-            // Distance is not a dealbreaker -> radius doubles (capped at MAX_RADIUS_METERS = 100_000)
+            // Distance is not a dealbreaker -> radius doubles (capped at SWIPE_MAX_RADIUS_METERS = 500_000)
             // and is rounded up to its radius step.
             assertEquals(25_000, repository.recordedQueryDeckRadii[1])
         }

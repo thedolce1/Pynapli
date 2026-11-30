@@ -23,7 +23,8 @@ import kotlin.math.roundToInt
 
 /**
  * The Grid radius slider moves between the server's radius steps only (DiscoveryRadiusSteps: 2, 5,
- * 10, 25, 50, 100 km), and the label names the step, which is exactly the radius the server searches.
+ * 10, 25, 50, 100, 250, 500 km), and the label names the step, which is exactly the radius the server
+ * searches. 250 and 500 km are for rural members (G3-G); farther than that is Explore.
  */
 @Composable
 internal fun DistanceSection(

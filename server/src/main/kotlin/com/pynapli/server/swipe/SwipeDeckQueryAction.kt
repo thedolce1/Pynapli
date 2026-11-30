@@ -42,9 +42,6 @@ internal class SwipeDeckQueryAction(
                 maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
                 maxLimit = SWIPE_MAX_LIMIT,
             )
-        // Fixed radius steps (L-09), as in the Grid: a radius between two steps returns its step, so a
-        // slider moved metre by metre can never binary-search where someone is.
-        val radiusMeters = CoarseLocation.snapRadiusMeters(deckRequest.radiusMeters)
         val limit = deckRequest.limit
         val filters = deckRequest.filters
         // Founder decision 2 (2026-11-26): every Swipe filter is free. Lifestyle tags still need age
@@ -63,6 +60,13 @@ internal class SwipeDeckQueryAction(
             } else {
                 browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
             }
+        // Fixed radius steps (L-09), as in the Grid: a radius between two steps returns its step, so a
+        // slider moved metre by metre can never binary-search where someone is. G3-G: a browsed city
+        // deals from at most 100 km, as on the Grid (the 250 and 500 km steps are for home).
+        val radiusMeters =
+            CoarseLocation.snapRadiusMeters(
+                if (browseCenter == null) deckRequest.radiusMeters else deckRequest.radiusMeters.coerceAtMost(SWIPE_BROWSE_RELAX_CAP_METERS),
+            )
         val scopeHash =
             SwipeDeckTokenCodec.deckScopeHash(
                 viewerUserId = viewerUserId,
@@ -153,6 +157,9 @@ internal class SwipeDeckQueryAction(
             }
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
+        // G3-G: a thin home deck may relax its radius up to the 500 km step, as the Grid's sparse ladder
+        // widens; a browsed city (G3-C) still relaxes no farther than 100 km, as before.
+        val relaxCapMeters = if (browseCenter == null) SWIPE_MAX_RADIUS_METERS else SWIPE_BROWSE_RELAX_CAP_METERS
         val result =
             if (
                 firstPass.viewerHadLocation &&
@@ -160,7 +167,7 @@ internal class SwipeDeckQueryAction(
                 SwipeDeckRelaxation.hasRelaxableFilters(
                     filters = filters,
                     radiusMeters = radiusMeters,
-                    maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
+                    maxRadiusMeters = relaxCapMeters,
                     dealbreakers = dealbreakerSet,
                 )
             ) {
@@ -169,7 +176,7 @@ internal class SwipeDeckQueryAction(
                     CoarseLocation.snapRadiusMeters(
                         SwipeDeckRelaxation.relaxRadius(
                             radiusMeters = radiusMeters,
-                            maxRadiusMeters = SWIPE_MAX_RADIUS_METERS,
+                            maxRadiusMeters = relaxCapMeters,
                             dealbreakers = dealbreakerSet,
                         ),
                     )

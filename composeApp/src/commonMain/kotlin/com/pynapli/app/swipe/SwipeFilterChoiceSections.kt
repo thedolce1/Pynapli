@@ -21,8 +21,10 @@ import com.pynapli.app.grid.LifestyleGroup
 import com.pynapli.app.grid.LifestyleSection
 import com.pynapli.app.grid.LogisticsTag
 import com.pynapli.app.grid.VERIFIED_COUPLES_ONLY_LABEL
+import com.pynapli.shared.distance.DiscoveryRadiusSteps
 import com.pynapli.shared.network.dto.SwipeDealbreakerKey
 import com.pynapli.shared.profile.ProfileTaxonomies
+import kotlin.math.roundToInt
 
 @Composable
 internal fun WhoSection(
@@ -115,26 +117,36 @@ internal fun AgeSection(
     }
 }
 
+/**
+ * G3-G: the Swipe distance slider moves between the server's radius steps (DiscoveryRadiusSteps: 2,
+ * 5, 10, 25, 50, 100, 250, 500 km), exactly like the Grid's, and names the step the server searches.
+ * Before this it was continuous 1-100 km and said "Within 26 km" while the server searched 50 km.
+ */
 @Composable
 internal fun DistanceSection(
     radiusMeters: Int,
     onChange: (Int) -> Unit,
 ) {
-    val km = (radiusMeters + 500) / 1_000
+    val steps = DiscoveryRadiusSteps.METERS
     Column {
         Text(
-            text = "Within $km km",
+            text = swipeDistanceLabel(radiusMeters),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Slider(
-            value = radiusMeters.toFloat(),
-            onValueChange = { value -> onChange(value.toInt()) },
-            valueRange = SwipeFilters.MIN_RADIUS_METERS.toFloat()..SwipeFilters.MAX_RADIUS_METERS.toFloat(),
+            value = DiscoveryRadiusSteps.indexOf(radiusMeters).toFloat(),
+            onValueChange = { value -> onChange(steps[value.roundToInt().coerceIn(0, steps.lastIndex)]) },
+            valueRange = 0f..(steps.size - 1).toFloat(),
+            // Material counts the stops between the two ends.
+            steps = steps.size - 2,
             modifier = Modifier.handCursor(),
         )
     }
 }
+
+/** "Within 250 km": the step the server searches for [radiusMeters] (every step is a whole km). */
+internal fun swipeDistanceLabel(radiusMeters: Int): String = "Within ${DiscoveryRadiusSteps.snapUp(radiusMeters) / 1_000} km"
 
 @Composable
 internal fun IntentStylesSection(

@@ -52,7 +52,26 @@ class GridDistancePrivacyTest :
         }
 
         "SQL public distance buckets match the Kotlin buckets" {
-            val samples = listOf(0.0, 999.0, 1_999.9, 2_000.0, 7_654.3, 9_999.9, 10_000.0, 24_999.0, 49_999.0, 50_000.0, 99_999.0)
+            val samples =
+                listOf(
+                    0.0,
+                    999.0,
+                    1_999.9,
+                    2_000.0,
+                    7_654.3,
+                    9_999.9,
+                    10_000.0,
+                    24_999.0,
+                    49_999.0,
+                    50_000.0,
+                    99_999.0,
+                    100_000.0,
+                    180_000.0,
+                    249_999.0,
+                    250_000.0,
+                    420_000.0,
+                    499_999.0,
+                )
             dataSource.connection.use { connection ->
                 samples.forEach { d ->
                     connection.prepareStatement("SELECT pynapli_public_distance_m(?)").use { statement ->

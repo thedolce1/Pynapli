@@ -36,6 +36,10 @@ data class GridUiState(
     val movedOrderReady: Boolean = false,
     // The server widened a sparse first page beyond the chosen distance: a quiet note says so.
     val widened: Boolean = false,
+    // G3-G: how far it searched ("Showing people up to 250 km away"); null from an older server.
+    val widenedRadiusMeters: Int? = null,
+    // G3-G: set when the Grid shows people farther than this Free or Social viewer may message.
+    val contactReachMeters: Int? = null,
     // Section 3: the plan that unlocks the locked cards ("social" or "select", the server's
     // unlockTier); names the boundary banner and focuses the plans sheet. Null when nothing is locked.
     val unlockTier: String? = null,
@@ -250,9 +254,9 @@ data class GridFilters(
     companion object {
         const val DEFAULT_RADIUS_METERS: Int = 50_000
 
-        // The server tests only DiscoveryRadiusSteps (2, 5, 10, 25, 50, 100 km); these are its ends.
+        // The server tests only DiscoveryRadiusSteps (2, 5, 10, 25, 50, 100, 250, 500 km); these are its ends.
         const val MIN_RADIUS_METERS: Int = 2_000
-        const val MAX_RADIUS_METERS: Int = 100_000
+        const val MAX_RADIUS_METERS: Int = 500_000
         const val MIN_FILTER_AGE: Int = 18
         const val MAX_FILTER_AGE: Int = 99
         const val PAGE_SIZE: Int = 60

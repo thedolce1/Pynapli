@@ -80,6 +80,9 @@ class DestinationReachIntegrationTest :
                 repository = JdbcDestinationReachRepository(dataSource),
                 subscriptionService = SubscriptionService(StaticSubscriptionRepository(own = subscriptions), entitlementCacheTtl = Duration.ZERO),
                 rateLimitService = rateLimitService,
+                // G3-G, as in production. This sparse test area reaches 500 km; every far fixture here
+                // (Los Angeles ~560 km, New York ~4,100 km) is past it, so each answer is unchanged.
+                homeSparseRadius = JdbcHomeSparseRadius(dataSource),
             )
 
         fun messaging(): MessagingService =

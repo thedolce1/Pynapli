@@ -63,17 +63,10 @@ internal fun Connection.queryGridRank(
         -- without this every visible user was scanned and distance-tested (EXPLAIN on 106k users:
         -- seq scan, ~1.1 s). The radius here is padded by the cell slack so the exact cell-to-cell
         -- membership test in base_candidates never misses a candidate.
+        -- G3-G: above 100 km (the 250 and 500 km steps) the two lookups are nearest-first and capped
+        -- (CoarseLocation.nearbyIdsSql), so a wide step in a dense metro stays bounded.
         nearby_ids AS (
-            SELECT near_home.user_id
-            FROM viewer_location v
-            JOIN user_locations near_home ON ST_DWithin(v.geom, near_home.geom, ?)
-            UNION
-            SELECT near_travel.user_id
-            FROM viewer_location v
-            JOIN travel_locations near_travel
-              ON near_travel.status = 'active'
-             AND near_travel.active_until IS NULL
-             AND ST_DWithin(v.geom, near_travel.geom, ?)
+            ${CoarseLocation.nearbyIdsSql(radiusMeters)}
         ),
         -- Rank tier inputs (plan G3) for the nearby candidates only: one set each, which the planner
         -- builds once and hash-joins (G2-2 ticket 6). No bind parameters.

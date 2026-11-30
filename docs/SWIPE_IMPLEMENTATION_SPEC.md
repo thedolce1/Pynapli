@@ -349,8 +349,8 @@ being there: appearing to people at the destination, and reaching them.
 - **Reaching people there stays Select** (`DestinationReachPolicy`, server-side). On Free and Social,
   starting a direct conversation, a Spark, an album request or a like of any kind (like, Pineapple
   Like) toward someone whose effective location (their Travel point while travelling, else home) is
-  more than 100 km (the largest discovery radius, cell to cell) from where the actor really is (their
-  own Travel point while in Travel mode, else home) is refused with `DESTINATION_SELECT_REQUIRED`
+  farther (cell to cell) than the actor's reach from where the actor really is (their own Travel point
+  while in Travel mode, else home) is refused with `DESTINATION_SELECT_REQUIRED`
   (403). Only the effective point is judged, exactly as the Grid: the Grid never reveals a
   traveller's home, and judging the home as well would let anyone far from the Travel point bisect
   the home from these answers (re-review 2026-11-29). So a local whose neighbour is away in Travel
@@ -361,6 +361,43 @@ being there: appearing to people at the destination, and reaching them.
   a like from them, an active profile link, or a Visiting soon trip they announced into the actor's
   area. Social's Travel preview still reaches people where it travels, because reach is measured from
   the Travel point.
+- **Reach = max(100 km, the actor's home sparse radius)** (G3-G, founder 2026-11-30: "include 100km+
+  for rural users"). The home sparse radius (`HomeSparseRadius` / `JdbcHomeSparseRadius`) is the step
+  the Grid's sparse ladder reaches for the actor AT HOME with no filters: 100 km where at least 12
+  people the actor's own Grid could show them live within 100 km of their home cell
+  (`user_locations.own_geom`), else 250 km where they live within 250 km, else 500 km
+  (GRID_IMPLEMENTATION_SPEC "Sparse widening ladder"). So anyone a rural member's own widened home
+  Grid shows them, they may contact; a town or city member stays at 100 km, a member in Travel mode
+  reaches 100 km from their Travel point (Social's preview, as before), and nobody on Free or Social
+  reaches past 500 km without a tie (Explore stays the way to farther cities). The Visiting soon trip
+  tie keeps its 100 km area. Privacy (independent review 2026-11-30 BLOCKED a cell-only count, which
+  included people who blocked or hid from the actor: twelve sock accounts could watch the 100/250 km
+  flip and bisect a blocker's cell; fixed):
+  - **Per actor, exactly the actor's own Grid:** the count leaves out blocks either way, the actor's
+    hides and people hiding from them (contact blocks), on top of the Grid's discoverability rule, so
+    the step moves only on people the actor already sees in their own Grid. Cached per (actor, cell)
+    for 5 minutes.
+  - **Home only:** never a Travel pin or a browse centre.
+  - **Aged accounts only:** accounts under 7 days old never count, so fresh socks can't tune a step.
+    A "held this home cell for 7 days" rule was also asked for; nothing records when a member arrived
+    in their current cell (V134 keeps only the 5-minute public-cell delay), so it is not applied.
+  - It is always a radius step, never depends on the target, and the target is still judged only by
+    cell-to-cell membership of their effective public point at that step, only when discoverable,
+    with constant answers for hidden targets, the refusal cap and tie exemption as before.
+  - **Cost:** two GiST nearest-first scans (people at home, people travelling) that stop at the first
+    12 qualifying people, so a rural cell beside a metro reads a handful of index rows.
+  - **Browse cap:** a browse token caps the Grid, its count and the Swipe deck at 100 km whatever
+    radius the client sends; 250 and 500 km are for a member's own home area.
+  - **Told up front:** a Free or Social home Grid that shows people beyond the viewer's reach (widened
+    or a picked 250/500 km) carries `contactReachMeters`, and the strip adds "Messaging people
+    farther than 100 km away needs Select". (The Swipe deck has no such line yet.)
+  Tests: `DestinationReachSparseIntegrationTest` (a rural Free member Sparks someone 180 km and 420 km
+  away who are in their widened Grid but not someone 700 km away; a city Free member can't Spark
+  someone 180 km away; a twelfth visible neighbour flips 500 to 100 km while a twelfth who blocked the
+  actor, whom the actor blocked or hid, who hides from the actor, or whose account is new, never does;
+  twelve incognito neighbours change nothing; a Travel-mode actor reaches 100 km),
+  `GridBrowseDestinationIntegrationTest` (a 500 km browse searches 100 km), `GridServiceTest`
+  (`contactReachMeters`).
 - **Not a location oracle** (privacy review 2026-11-27, BLOCK fixed). Moving one's own location is
   cheap, so the answer may say no more than the Grid already does. The distance is judged only for a
   target the Grid would show (live account, visible profile, not incognito, on the Grid or Swipe,
@@ -373,13 +410,17 @@ being there: appearing to people at the destination, and reaching them.
   `RATE_LIMITED` until the window resets, so the cap itself says nothing about distance; ties never
   consult distance and stay allowed.
   Hiding distance (`show_distance = false`) is not treated specially: those people are still in the
-  Grid's radius membership, which is the same 100 km step. An actor with no location of their own is
+  Grid's radius membership, which is the same radius step. An actor with no location of their own is
   beyond reach of everyone who has one, unless a tie exists (otherwise clearing one's location would
   reach anyone).
 - **Why not scope by a browse token on the action:** the action routes take only a target id, so a
   token would be optional and bypassable. The distance rule was checked against existing flows: every
-  surface a Free member can contact from shows only people within 100 km of where they are, except
-  the tie cases above, which are exempt. Accepted narrowing: a Free member can no longer start a new
+  surface a Free member could contact from showed only people within 100 km of where they are, except
+  the tie cases above, which are exempt. Since G3-G that no longer holds everywhere: a member can see
+  people beyond their reach after picking 250 or 500 km, when narrow filters make a city Grid climb
+  the ladder, and on a thin home Swipe deck (which may now relax its radius to 500 km where it never
+  dealt past 100 km; founder call whether Swipe relaxation should stop at the home sparse radius).
+  Those cards behave like browsed ones: Select (or a tie) to start contact. Accepted narrowing: a Free member can no longer start a new
   chat with someone far away they reached outside discovery (an old favourite who moved, a shared
   profile link) unless one of the ties holds.
 - Select keeps full Travel mode unchanged (being seen there, "Traveling here", planned trips, the
@@ -759,7 +800,9 @@ Load proof: `scripts/swipe-api-load-test.ps1` (run history in git).
   at the viewer's cell centre and card distances are cell to cell. A traveller is never ranked by
   their home GPS.
 - [x] Deck location privacy matches the Grid (L-09/L-10/L-14): the requested (and relaxed) radius
-  is rounded up to the 2/5/10/25/50/100 km steps; membership is the cell-to-cell distance of the
+  is rounded up to the 2/5/10/25/50/100/250/500 km steps (250 and 500 km since G3-G; a thin home deck
+  may relax its radius up to 500 km, a browsed city's deck still no farther than 100 km; above 100 km
+  the pre-filter is the bounded nearest-first pool, `CoarseLocation.nearbyIdsSql`); membership is the cell-to-cell distance of the
   candidate's effective location (travel point when travelling) from the viewer's effective cell,
   after a GiST `ST_DWithin` pre-filter padded by the cell slack, so a traveller is matched only
   where they travel; the rank cache is keyed by the viewer's cell. The action-eligibility check and

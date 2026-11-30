@@ -31,23 +31,63 @@ internal fun GridContextStrip(
     modifier: Modifier = Modifier,
     // The server widened a sparse first page: say so, neutrally, instead of a silent farther grid.
     widened: Boolean = false,
+    // G3-G: the ladder step it searched, so the note can say how far ("up to 250 km away").
+    widenedRadiusMeters: Int? = null,
+    // G3-G: the viewer's contact reach, when this Grid shows people beyond it (Free and Social).
+    contactReachMeters: Int? = null,
 ) {
     val rangeLabel = remember(cards, distanceUnit) { gridDistanceRangeLabel(cards, distanceUnit) }
     Column(modifier = modifier.fillMaxWidth()) {
         GridContextCounts(cards = cards, rangeLabel = rangeLabel)
         if (widened) {
             Text(
-                text = GRID_WIDENED_NOTE,
+                text = gridWidenedNote(widenedRadiusMeters, distanceUnit),
                 color = PynapliColors.TextTertiary,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp).testTag(GRID_WIDENED_TAG),
+            )
+        }
+        gridContactReachNote(contactReachMeters, distanceUnit)?.let { note ->
+            Text(
+                text = note,
+                color = PynapliColors.TextTertiary,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp).testTag(GRID_CONTACT_REACH_TAG),
             )
         }
     }
 }
 
 internal const val GRID_WIDENED_NOTE: String = "Showing people farther away"
+
+/**
+ * G3-G: "Showing people up to 250 km away" (in the member's unit), naming the step the server's sparse
+ * ladder searched. An older server sends no radius: the plain note.
+ */
+internal fun gridWidenedNote(
+    widenedRadiusMeters: Int?,
+    distanceUnit: String,
+): String {
+    val radius =
+        widenedRadiusMeters?.let { formatDistanceForUnit(distanceMeters = it, fallbackLabel = null, distanceUnit = distanceUnit) }
+            ?: return GRID_WIDENED_NOTE
+    return "Showing people up to $radius away"
+}
+
 internal const val GRID_WIDENED_TAG: String = "grid-widened-note"
+internal const val GRID_CONTACT_REACH_TAG: String = "grid-contact-reach-note"
+
+/**
+ * G3-G: "Messaging people farther than 100 km away needs Select", in the member's unit, when the server
+ * says this Grid shows people beyond the viewer's contact reach. Null otherwise (Select, within reach).
+ */
+internal fun gridContactReachNote(
+    contactReachMeters: Int?,
+    distanceUnit: String,
+): String? {
+    val reach = contactReachMeters?.let { formatDistanceForUnit(distanceMeters = it, fallbackLabel = null, distanceUnit = distanceUnit) } ?: return null
+    return "Messaging people farther than $reach away needs Select"
+}
 
 @Composable
 private fun GridContextCounts(

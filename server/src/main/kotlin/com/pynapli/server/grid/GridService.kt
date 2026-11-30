@@ -56,6 +56,9 @@ class GridService(
     private val mediaImages: MediaImageResolver? = null,
     // G3-C "Browse a city": resolves a request's browse token to the destination cell it ranks from.
     private val browseCenters: BrowseCenterResolver? = null,
+    // G3-G: the viewer's own contact reach, for the "needs Select" line when the Grid shows people
+    // farther than it (a widened or a picked 250/500 km home Grid).
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     suspend fun queryGrid(
         viewerUserId: UUID,
@@ -68,7 +71,7 @@ class GridService(
         val radiusMeters =
             profile("grid.radius") {
                 // L-09: snap UP to a fixed step so the radius cannot be binary-searched.
-                CoarseLocation.snapRadiusMeters(request.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
+                gridRadiusMeters(request.radiusMeters, browseCenter)
             }
         val filters =
             profile("grid.filters") { gridFiltersFrom(request) }
@@ -95,32 +98,41 @@ class GridService(
         val servedDepth = if (lockingApplies) policy.gridLockedPreviewDepth else lockedFrom
         val depthLimited = servedDepth != Int.MAX_VALUE
 
-        // The one cursor scope recipe: [scopeLimit] is the page size, [widened] the sparse-area scope.
+        // The one cursor scope recipe: [scopeLimit] is the page size, [widenedTo] the sparse ladder step
+        // a widened page was searched at (null when not widened).
         fun gridScope(
             scopeLimit: Int,
-            widened: Boolean,
+            widenedTo: Int?,
         ): String =
             DiscoveryCursorCodec.gridScopeHash(
                 viewerUserId = viewerUserId,
-                radiusMeters = if (widened) MAX_RADIUS_METERS else radiusMeters,
+                radiusMeters = widenedTo ?: radiusMeters,
                 limit = scopeLimit,
                 filters = filters,
                 onlineOnly = request.onlineOnly,
-                widenedFromRadiusMeters = if (widened) radiusMeters else null,
+                widenedFromRadiusMeters = if (widenedTo != null) radiusMeters else null,
                 acceptLockedCards = request.acceptLockedCards,
                 // G2-1: Visiting soon has its own keyset order (arrival day first), so its cursors never
                 // continue Nearby. Part of every scope, the page-size fallbacks included.
                 visitingSoonOnly = request.visitingSoonOnly,
                 browseCellKey = browseCenter?.cellKey(),
             )
-        val cursorScopeHash = profile("grid.cursorScope") { gridScope(pageLimit, widened = false) }
-        // Sparse-area widening (plan G10) pages under its own scope: the widened radius plus the radius
-        // the viewer asked for. The client keeps sending its own radius, so a follow-up cursor that does
-        // not decode under the normal scope is tried under the widened one. Both are sealed, so neither
-        // can be forged, and a widened cursor continues only the request that produced it.
-        val canWiden = !request.visitingSoonOnly && radiusMeters < MAX_RADIUS_METERS
-        val widenedScopeHash = if (canWiden) gridScope(pageLimit, widened = true) else null
-        var continuingWidened = false
+        val cursorScopeHash = profile("grid.cursorScope") { gridScope(pageLimit, widenedTo = null) }
+        // Sparse-area widening (plan G10, G3-G ladder) pages under its own scope: the step searched plus
+        // the radius the viewer asked for. The client keeps sending its own radius, so a follow-up cursor
+        // that does not decode under the normal scope is tried under each ladder step. All are sealed, so
+        // none can be forged, and a widened cursor continues only the request that produced it.
+        // G3-C browsing widens no farther than 100 km, as before: the wider steps are the HOME grid's.
+        val widenSteps =
+            if (request.visitingSoonOnly) {
+                emptyList<Int>()
+            } else {
+                SparseGridLadder.stepsAbove(
+                    radiusMeters,
+                    capMeters = if (browseCenter == null) SparseGridLadder.HOME_CAP_METERS else SparseGridLadder.BROWSE_CAP_METERS,
+                )
+            }
+        var continuingRadius: Int? = null
 
         fun decodeOrNull(
             token: String,
@@ -140,12 +152,15 @@ class GridService(
             profile("grid.cursorDecode") {
                 request.cursor?.let { token ->
                     decodeOrNull(token, cursorScopeHash)
-                        ?: widenedScopeHash?.let { decodeOrNull(token, it) }?.also { continuingWidened = true }
-                        ?: otherPageSizes.firstNotNullOfOrNull { size -> decodeOrNull(token, gridScope(size, widened = false)) }
-                        ?: otherPageSizes
-                            .takeIf { canWiden }
-                            ?.firstNotNullOfOrNull { size -> decodeOrNull(token, gridScope(size, widened = true)) }
-                            ?.also { continuingWidened = true }
+                        ?: widenSteps.firstNotNullOfOrNull { step ->
+                            decodeOrNull(token, gridScope(pageLimit, widenedTo = step))?.also { continuingRadius = step }
+                        }
+                        ?: otherPageSizes.firstNotNullOfOrNull { size -> decodeOrNull(token, gridScope(size, widenedTo = null)) }
+                        ?: otherPageSizes.firstNotNullOfOrNull { size ->
+                            widenSteps.firstNotNullOfOrNull { step ->
+                                decodeOrNull(token, gridScope(size, widenedTo = step))?.also { continuingRadius = step }
+                            }
+                        }
                         ?: throw GridException("INVALID_GRID_CURSOR")
                 }
             }
@@ -232,23 +247,31 @@ class GridService(
             return VisiblePage(result = result, filteredCards = filteredCards, onlineUserIds = onlineUserIds)
         }
 
-        // Plan G10 sparse areas (GRID_IMPLEMENTATION_SPEC "Default Deck / Never-Empty"): when the first
-        // page at the requested radius would show fewer than SPARSE_FIRST_PAGE people, rank again at
-        // the maximum radius and serve that instead. Distance-first ordering makes it a superset that
-        // starts with the same nearby people. The widened answer pages normally under its own cursor
-        // scope (above), and every filter still applies: only distance relaxes. Location privacy is
-        // unchanged: the wide query is the same cell-to-cell rank at a fixed radius step.
-        val queryRadius = if (continuingWidened) MAX_RADIUS_METERS else radiusMeters
-        val first = visiblePage(queryRadius)
-        val widenNow = canWiden && cursor == null && first.filteredCards.size < minOf(SPARSE_FIRST_PAGE, limit)
-        val page =
-            if (widenNow) {
+        // Plan G10 / G3-G sparse areas (GRID_IMPLEMENTATION_SPEC "Sparse widening ladder"): like Grindr,
+        // whose grid is the nearest people whatever the distance, a first page at the requested radius
+        // showing fewer than SPARSE_FIRST_PAGE people is ranked again one ladder step out (100, then
+        // 250, then 500 km), stopping at the first step that holds enough people or at the cap. Each
+        // step is a superset that starts with the same nearby people. The widened answer pages normally
+        // under its own cursor scope (above), and every filter still applies: only distance relaxes.
+        // Location privacy is unchanged: each pass is the same cell-to-cell rank at a fixed radius step.
+        // Cost: a city's first pass fills and nothing more runs; a wide step's candidate pool is capped
+        // (CoarseLocation.WIDE_POOL_CAP), so even a filtered metro request climbing to 500 km is bounded.
+        val queryRadius = continuingRadius ?: radiusMeters
+        var page = visiblePage(queryRadius)
+        var searchedRadius = queryRadius
+        if (cursor == null) {
+            for (step in widenSteps) {
+                if (page.filteredCards.size >= minOf(SPARSE_FIRST_PAGE, limit)) break
                 profileCount("grid.rank.widenPass")
-                profile("grid.repositoryWiden") { visiblePage(MAX_RADIUS_METERS) }
-            } else {
-                first
+                val wider = profile("grid.repositoryWiden") { visiblePage(step) }
+                // Each step is a superset (CoarseLocation.nearbyIdsSql); never trade a page for a smaller one.
+                if (wider.filteredCards.size < page.filteredCards.size) break
+                page = wider
+                searchedRadius = step
             }
-        val widened = widenNow || continuingWidened
+        }
+        val widenedTo = searchedRadius.takeIf { it != radiusMeters }
+        val widened = widenedTo != null
         val result = page.result
         val filteredCards = page.filteredCards
         val onlineUserIds = page.onlineUserIds
@@ -283,6 +306,17 @@ class GridService(
                     }
                 }
             }
+        // G3-G: when this home Grid reaches past 100 km (widened, or a picked 250/500 km step), say how
+        // far the viewer may start contact on their plan, if that is short of what the Grid shows. Only
+        // the viewer's own reach (DestinationReachPolicy), never anything about the people shown. A
+        // browsed city has its own Select banner (G3-C).
+        val shownRadius = widenedTo ?: radiusMeters
+        val contactReachMeters =
+            if (browseCenter == null && shownRadius > com.pynapli.server.location.DestinationReachPolicy.REACH_METERS) {
+                profile("grid.contactReach") { destinationReachPolicy?.contactReachMetersFor(viewerUserId) }?.takeIf { it < shownRadius }
+            } else {
+                null
+            }
         val seenCount = seenBefore + dtoCards.size
         val effectiveNextAnchor =
             when {
@@ -296,7 +330,7 @@ class GridService(
             effectiveNextAnchor != null &&
                 depthLimited &&
                 seenCount >= servedDepth
-        val nextScopeHash = if (widened) widenedScopeHash ?: cursorScopeHash else cursorScopeHash
+        val nextScopeHash = if (widenedTo != null) gridScope(pageLimit, widenedTo = widenedTo) else cursorScopeHash
         val nextCursor =
             effectiveNextAnchor
                 ?.takeUnless { resultLimitReached }
@@ -314,6 +348,8 @@ class GridService(
             resultLimitReached = resultLimitReached,
             resultLimitTier = policy.tier.takeIf { resultLimitReached },
             widened = widened,
+            widenedRadiusMeters = widenedTo,
+            contactReachMeters = contactReachMeters,
             lockedFromIndex = lockedFrom.takeIf { lockSignal },
             unlockTier = policy.gridUnlockTier.takeIf { lockSignal },
             pageSize = pageLimit,
@@ -338,7 +374,7 @@ class GridService(
         val decision = rateLimitService?.check(viewerUserId, RateLimitedAction.GRID_COUNT)
         if (decision != null && !decision.allowed) throw GridException("RATE_LIMITED")
         val browseCenter = browseCenterFor(viewerUserId, request)
-        val radiusMeters = CoarseLocation.snapRadiusMeters(request.radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
+        val radiusMeters = gridRadiusMeters(request.radiusMeters, browseCenter)
         val filters = gridFiltersFrom(request)
         requireLifestyleFilterAccess(viewerUserId, filters)
         val policy = subscriptionService?.getPolicy(viewerUserId) ?: EntitlementPolicy.unrestricted()
@@ -395,6 +431,19 @@ class GridService(
 
     private val countCache = GridCountCache()
 
+    /**
+     * The radius step a request searches (L-09: snapped UP to a fixed step). G3-G: a browsed city (G3-C)
+     * searches at most 100 km, whatever radius the client sends: the 250 and 500 km steps are for a
+     * member's own sparse home area, and Explore browses one city, not a region around it.
+     */
+    private fun gridRadiusMeters(
+        requestedMeters: Int,
+        browseCenter: BrowseCenter?,
+    ): Int {
+        val max = if (browseCenter == null) MAX_RADIUS_METERS else SparseGridLadder.BROWSE_CAP_METERS
+        return CoarseLocation.snapRadiusMeters(requestedMeters.coerceIn(MIN_RADIUS_METERS, max))
+    }
+
     /** The request's browse centre, or null when not browsing; a stale or foreign token is refused. */
     private fun browseCenterFor(
         viewerUserId: UUID,
@@ -432,7 +481,9 @@ class GridService(
 
     companion object {
         private const val MIN_RADIUS_METERS = 1_000
-        private const val MAX_RADIUS_METERS = 100_000
+
+        // G3-G: the largest radius step a member can pick (DiscoveryRadiusSteps); Explore is for farther.
+        private const val MAX_RADIUS_METERS = SparseGridLadder.HOME_CAP_METERS
         private const val MAX_LIMIT = 120
         const val MIN_PAGE_SIZE = 12
 
@@ -440,8 +491,8 @@ class GridService(
         // A cursor sealed under any of them continues under the viewer's current plan.
         internal val GRID_TIER_PAGE_SIZES: List<Int> = listOf(60, 90, MAX_LIMIT)
 
-        // Plan G10: a first page showing fewer people than this widens to MAX_RADIUS_METERS.
-        const val SPARSE_FIRST_PAGE = 12
+        // Plan G10 / G3-G: a first page showing fewer people than this climbs the sparse ladder.
+        const val SPARSE_FIRST_PAGE = SparseGridLadder.SPARSE_FIRST_PAGE
 
         // Plan G2-4: the filter sheet count stops here ("500+").
         const val GRID_COUNT_CAP = 500

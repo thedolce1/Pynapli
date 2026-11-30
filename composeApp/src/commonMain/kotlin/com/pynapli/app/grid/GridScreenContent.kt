@@ -208,7 +208,13 @@ private fun ColumnScope.NearbyGridSections(
         GridTravelRow(city = city, onTurnOff = onTurnOffTravel, browsing = browsingCity)
     }
     if (state.cards.isNotEmpty()) {
-        GridContextStrip(cards = state.cards, distanceUnit = distanceUnit, widened = state.widened)
+        GridContextStrip(
+            cards = state.cards,
+            distanceUnit = distanceUnit,
+            widened = state.widened,
+            widenedRadiusMeters = state.widenedRadiusMeters,
+            contactReachMeters = state.contactReachMeters,
+        )
     }
     state.paywallMessage?.let { message ->
         GridPaywallRow(

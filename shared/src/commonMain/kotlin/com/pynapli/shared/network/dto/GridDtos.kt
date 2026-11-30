@@ -76,9 +76,17 @@ data class GridQueryResponseDto(
     val advancedFiltersApplied: Boolean = false,
     val resultLimitReached: Boolean = false,
     val resultLimitTier: String? = null,
-    // Plan G10: the first page was sparse at the requested radius, so this page (and every page that
-    // continues its cursor) comes from the 100 km step. Drives "Showing people farther away".
+    // Plan G10 / G3-G: the first page was sparse at the requested radius, so this page (and every page
+    // that continues its cursor) comes from a wider step of the sparse ladder (100, 250, 500 km).
+    // Drives "Showing people farther away".
     val widened: Boolean = false,
+    // G3-G: the radius step a widened page was searched at (100_000, 250_000 or 500_000), for the
+    // banner "Showing people up to 250 km away". Null when not widened, and from an older server.
+    val widenedRadiusMeters: Int? = null,
+    // G3-G: set on Free and Social when this Grid shows people farther than the viewer may start contact
+    // with (their reach: 100 km, or their home sparse radius). Drives "Messaging people farther than
+    // 100 km away needs Select". Null on Select, within reach, while browsing, or from an older server.
+    val contactReachMeters: Int? = null,
     // Section 3 (only for requests with acceptLockedCards): the 0-based position in the whole result
     // where locked cards start (the viewer's tier depth). Set on the page holding the first locked
     // card, on every later page, and on the page whose next page starts locked. Null otherwise.
