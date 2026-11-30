@@ -22,7 +22,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 
 /**
- * G3-F destination map on Android: MapLibre Native (org.maplibre.gl:android-sdk) reading the
+ * G3-F destination map on Android: MapLibre Native (org.maplibre.gl:android-sdk-opengl) reading the
  * Protomaps archive through its built-in `pmtiles://` support (MapLibre Android 11.7.0+,
  * maplibre.org/maplibre-native/android/examples/data/PMTiles). No API key, no Google services.
  *
