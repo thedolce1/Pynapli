@@ -1,5 +1,7 @@
 package com.pynapli.app.tonight
 
+import com.pynapli.app.safetycheckin.SafetyCheckInStateHolder
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
@@ -22,6 +24,8 @@ import kotlinx.coroutines.flow.update
 class PlayingTonightStateHolder(
     private val repository: TonightRepository,
     private val radiusMeters: Int = DEFAULT_RADIUS_METERS,
+    /** "Share my night" (TRUST_AND_SAFETY_SPEC "Safety check-in"); also shown in the Safety center. */
+    val safetyCheckIn: SafetyCheckInStateHolder? = null,
 ) {
     private val _state = MutableStateFlow(PlayingTonightUiState())
     val state: StateFlow<PlayingTonightUiState> = _state.asStateFlow()
@@ -153,6 +157,28 @@ class PlayingTonightStateHolder(
     }
 
     /**
+     * Quick exit (TRUST_AND_SAFETY_SPEC "Safety check-in"): for an uncomfortable moment. No
+     * confirmation: the floater clears at once and the server ends whatever session the viewer is in,
+     * which takes them off the feed and the map. A shared night (safety check-in) keeps running.
+     */
+    suspend fun quickExit() {
+        val sessionId = _state.value.currentSession?.id
+        _state.update { it.copy(currentSession = null, errorMessage = null) }
+        val result = repository.quickExit()
+        val failed =
+            result is AppResult.Failure &&
+                (sessionId == null || repository.endSession(sessionId) is AppResult.Failure)
+        if (failed) {
+            // Put the truth back rather than pretend: they are still visible.
+            refreshCurrentSession()
+            _state.update { it.copy(errorMessage = "Couldn't leave Playing Tonight. Check your connection and try again.") }
+        } else {
+            _state.update { it.copy(notice = "You're off Playing Tonight.") }
+            refreshSilently()
+        }
+    }
+
+    /**
      * Propose a session. Solo goes live immediately; linked-together starts `proposed` and waits
      * for the partner. Either way the result becomes the viewer's current session (drives the floater).
      */
@@ -208,6 +234,15 @@ class PlayingTonightStateHolder(
 
     fun clearNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    /** A safety check-in push was opened: show the safety sheet when the screen is up. */
+    fun requestSafetySheet() {
+        _state.update { it.copy(safetySheetRequested = true) }
+    }
+
+    fun consumeSafetySheetRequest() {
+        _state.update { it.copy(safetySheetRequested = false) }
     }
 
     /**
@@ -268,6 +303,9 @@ interface TonightRepository {
     suspend fun decline(sessionId: String): AppResult<TonightSessionUi>
 
     suspend fun endSession(sessionId: String): AppResult<TonightSessionUi>
+
+    /** Quick exit: ends whatever session the viewer is in. Defaults to unsupported for simple fakes. */
+    suspend fun quickExit(): AppResult<Unit> = AppResult.Failure(AppError(code = "UNSUPPORTED", message = "Quick exit isn't available here."))
 }
 
 private val TONIGHT_GATED_FILTER_CODES = setOf("AGE_VERIFICATION_REQUIRED")
@@ -334,6 +372,12 @@ class ApiTonightRepository(
     override suspend fun endSession(sessionId: String): AppResult<TonightSessionUi> =
         when (val result = apiClient.endTonightSession(sessionId)) {
             is AppResult.Success -> AppResult.Success(result.value.toUi())
+            is AppResult.Failure -> AppResult.Failure(result.error)
+        }
+
+    override suspend fun quickExit(): AppResult<Unit> =
+        when (val result = apiClient.quickExitTonight()) {
+            is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Failure -> AppResult.Failure(result.error)
         }
 }

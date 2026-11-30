@@ -127,6 +127,7 @@ fun PynapliApp(
             profileLinksStateHolder = graph.profileLinksStateHolder,
             deepLinkStateHolder = graph.deepLinkStateHolder,
             matchCelebrationStateHolder = graph.matchCelebrationStateHolder,
+            playingTonightStateHolder = graph.playingTonightStateHolder,
             activeNotification = activeNotification,
             onNotification = { activeNotification = it },
             onSelectTab = { selectedTab = it },

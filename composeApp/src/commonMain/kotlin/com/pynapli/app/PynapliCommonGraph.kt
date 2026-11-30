@@ -146,7 +146,14 @@ class PynapliCommonGraph(
             },
         )
 
-    val playingTonightStateHolder = PlayingTonightStateHolder(ApiTonightRepository(apiClient))
+    /** "Share my night" safety check-in: the Tonight safety sheet and the Safety center share it. */
+    val safetyCheckInStateHolder =
+        com.pynapli.app.safetycheckin.SafetyCheckInStateHolder(
+            com.pynapli.app.safetycheckin
+                .ApiSafetyCheckInRepository(apiClient),
+        )
+
+    val playingTonightStateHolder = PlayingTonightStateHolder(ApiTonightRepository(apiClient), safetyCheckIn = safetyCheckInStateHolder)
 
     /** The per-viewer `PsyncStateHolder` is built in `PynapliApp` from this. */
     val psyncRepository = ApiPsyncRepository(apiClient)

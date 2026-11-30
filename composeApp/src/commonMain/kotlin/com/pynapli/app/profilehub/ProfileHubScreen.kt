@@ -63,6 +63,8 @@ fun ProfileHubScreen(
     onPickVerificationSelfie: (() -> Unit)? = null,
     // "Hide from people you know" (Privacy); null hides the entry.
     contactBlocksStateHolder: ContactBlocksStateHolder? = null,
+    // "Share my night" in the Safety center; null hides it.
+    safetyCheckInStateHolder: com.pynapli.app.safetycheckin.SafetyCheckInStateHolder? = null,
     // Settings > Sign-in methods; null (or nothing to offer) hides the row.
     signInMethodsStateHolder: SignInMethodsStateHolder? = null,
 ) {
@@ -221,6 +223,7 @@ fun ProfileHubScreen(
             onContactSupport = { contact -> runCatching { uriHandler.openUri(contact.toMailtoUri()) } },
             onClearMessage = stateHolder::clearMessage,
             modifier = modifier,
+            safetyCheckIn = safetyCheckInStateHolder,
         )
     } else {
         ProfileHubContent(

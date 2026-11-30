@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.OnlineDot
+import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonSize
 import com.pynapli.app.design.PynapliButtonStyle
@@ -64,6 +65,8 @@ import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliEmptyState
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliSheetColumn
+import com.pynapli.app.design.PynapliSheetTitle
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.handCursor
@@ -72,7 +75,12 @@ import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.automirrored.filled.Chat
 import com.pynapli.app.design.icons.filled.Add
 import com.pynapli.app.design.icons.filled.DarkMode
+import com.pynapli.app.design.icons.filled.Security
 import com.pynapli.app.design.pynapliIconButtonSize
+import com.pynapli.app.safetycheckin.SafetyCheckInPanel
+import com.pynapli.app.safetycheckin.SafetyCheckInUiState
+import com.pynapli.app.safetycheckin.SafetyStatusUi
+import com.pynapli.app.safetycheckin.clockLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -99,6 +107,17 @@ fun PlayingTonightScreen(
     val scope = rememberCoroutineScope()
     var showStartSheet by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
+    var showSafetySheet by remember { mutableStateOf(false) }
+    val safetyHolder = stateHolder.safetyCheckIn
+    val safetyState = safetyHolder?.state?.collectAsState()?.value
+
+    LaunchedEffect(state.safetySheetRequested) {
+        if (state.safetySheetRequested) {
+            if (safetyHolder != null) showSafetySheet = true
+            stateHolder.consumeSafetySheetRequest()
+        }
+    }
+    LaunchedEffect(safetyHolder) { safetyHolder?.refreshSilently() }
 
     LaunchedEffect(Unit) { stateHolder.load() }
     // The feed is live (people start and end sessions all evening) and has no socket: refetch it
@@ -131,16 +150,26 @@ fun PlayingTonightScreen(
     }
 
     val floater: @Composable (Modifier) -> Unit = { floaterModifier ->
-        TonightTopFloater(
-            session = state.currentSession,
-            viewerUserId = viewerUserId,
-            onBack = onBack,
-            onStartSession = { showStartSheet = true },
-            onApprove = { scope.launch { stateHolder.approveSession() } },
-            onDecline = { scope.launch { stateHolder.declineSession() } },
-            onEnd = { scope.launch { stateHolder.endCurrentSession() } },
-            modifier = floaterModifier,
-        )
+        Column(modifier = floaterModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TonightTopFloater(
+                session = state.currentSession,
+                viewerUserId = viewerUserId,
+                onBack = onBack,
+                onStartSession = { showStartSheet = true },
+                onApprove = { scope.launch { stateHolder.approveSession() } },
+                onDecline = { scope.launch { stateHolder.declineSession() } },
+                onEnd = { scope.launch { stateHolder.endCurrentSession() } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            TonightSafetyBar(
+                safetyLabel = safetyBarLabel(safetyState),
+                safetyAvailable = safetyHolder != null,
+                showQuickExit = state.currentSession != null,
+                onOpenSafety = { showSafetySheet = true },
+                // No confirmation on purpose: this is for an uncomfortable moment.
+                onQuickExit = { scope.launch { stateHolder.quickExit() } },
+            )
+        }
     }
     val feed: @Composable (Modifier) -> Unit = { feedModifier ->
         TonightFeed(
@@ -173,6 +202,21 @@ fun PlayingTonightScreen(
                 scope.launch { stateHolder.setFeedFilters(filters) }
             },
         )
+    }
+
+    if (showSafetySheet && safetyHolder != null) {
+        PynapliBottomSheet(
+            onDismiss = { showSafetySheet = false },
+            modifier = Modifier.testTag(PlayingTonightTags.SAFETY_SHEET),
+        ) {
+            PynapliSheetColumn {
+                PynapliSheetTitle(text = "Safety")
+                SafetyCheckInPanel(
+                    stateHolder = safetyHolder,
+                    tonightSessionId = state.currentSession?.id,
+                )
+            }
+        }
     }
 
     if (showStartSheet) {
@@ -565,6 +609,53 @@ private fun TonightTopFloater(
     }
 }
 
+/**
+ * Under the floater: the safety check-in entry (its status when a night is shared) and, while the
+ * viewer is on Playing Tonight, Quick exit, which ends the session at once with no confirmation.
+ */
+@Composable
+private fun TonightSafetyBar(
+    safetyLabel: String,
+    safetyAvailable: Boolean,
+    showQuickExit: Boolean,
+    onOpenSafety: () -> Unit,
+    onQuickExit: () -> Unit,
+) {
+    if (!safetyAvailable && !showQuickExit) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (safetyAvailable) {
+            PynapliPill(
+                text = safetyLabel,
+                selected = safetyLabel != SAFETY_ENTRY_LABEL,
+                onClick = onOpenSafety,
+                modifier = Modifier.testTag(PlayingTonightTags.SAFETY),
+                leading = { Icon(Icons.Filled.Security, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(14.dp)) },
+            )
+        }
+        if (showQuickExit) {
+            PynapliPill(
+                text = "Quick exit",
+                accent = PynapliColors.Danger,
+                selected = true,
+                onClick = onQuickExit,
+                modifier = Modifier.testTag(PlayingTonightTags.QUICK_EXIT),
+            )
+        }
+    }
+}
+
+private const val SAFETY_ENTRY_LABEL = "Share my night"
+
+private fun safetyBarLabel(state: SafetyCheckInUiState?): String {
+    val share = state?.share ?: return SAFETY_ENTRY_LABEL
+    val due = share.checkInDueAtMillis?.let { " · due ${clockLabel(it)}" }.orEmpty()
+    return when (share.status) {
+        SafetyStatusUi.Ok -> "Sharing$due"
+        SafetyStatusUi.Due -> "Check in now"
+        SafetyStatusUi.Overdue -> "Check-in overdue"
+    }
+}
+
 @Composable
 private fun FloaterCard(
     modifier: Modifier = Modifier,
@@ -874,6 +965,9 @@ private fun humanizeHostMode(hostMode: String): String =
 
 internal object PlayingTonightTags {
     const val SCREEN = "tonight-screen"
+    const val SAFETY = "tonight-safety"
+    const val SAFETY_SHEET = "tonight-safety-sheet"
+    const val QUICK_EXIT = "tonight-quick-exit"
     const val BACK = "tonight-back"
     const val LIST = "tonight-list"
     const val FILTERS = "tonight-filters"

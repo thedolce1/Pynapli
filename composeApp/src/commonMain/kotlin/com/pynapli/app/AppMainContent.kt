@@ -138,6 +138,7 @@ internal fun ColumnScope.PynapliMainContent(
                 contactBlocksStateHolder = contactBlocksStateHolder,
                 signInMethodsStateHolder = signInMethodsStateHolder,
                 onPickVerificationSelfie = onPickVerificationSelfie,
+                safetyCheckInStateHolder = playingTonightStateHolder?.safetyCheckIn,
             )
         profileSurface == ProfileSurface.MediaAlbums -> {
             MediaAlbumsScreen(
@@ -263,6 +264,7 @@ private fun ColumnScope.ProfileHubSurface(
     contactBlocksStateHolder: com.pynapli.app.contactblocks.ContactBlocksStateHolder? = null,
     signInMethodsStateHolder: com.pynapli.app.profilehub.SignInMethodsStateHolder? = null,
     onPickVerificationSelfie: (() -> Unit)? = null,
+    safetyCheckInStateHolder: com.pynapli.app.safetycheckin.SafetyCheckInStateHolder? = null,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val messagesState by messagesStateHolder.state.collectAsState()
@@ -344,6 +346,7 @@ private fun ColumnScope.ProfileHubSurface(
         contactBlocksStateHolder = contactBlocksStateHolder,
         signInMethodsStateHolder = signInMethodsStateHolder,
         onPickVerificationSelfie = onPickVerificationSelfie,
+        safetyCheckInStateHolder = safetyCheckInStateHolder,
         // Cap + center the settings column on wide windows so it reads as an
         // intentional column instead of stretching edge-to-edge (WEB_PWA_GAMEPLAN).
         modifier =

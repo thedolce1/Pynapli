@@ -148,4 +148,6 @@ data class PlayingTonightUiState(
     val errorMessage: String? = null,
     // A passing, non-error line ("Your partner can't join tonight.").
     val notice: String? = null,
+    // A check-in notification asked for the safety sheet (opened once, then consumed).
+    val safetySheetRequested: Boolean = false,
 )

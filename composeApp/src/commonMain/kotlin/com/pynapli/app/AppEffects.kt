@@ -48,6 +48,8 @@ internal fun PynapliAppEffects(
     onOpenStore: () -> Unit,
     onOpenActivityProfile: (com.pynapli.shared.network.dto.ActivityEventDto) -> Unit = {},
     matchCelebrationStateHolder: com.pynapli.app.match.MatchCelebrationStateHolder? = null,
+    // Safety check-in pushes open Playing Tonight's safety sheet; "I'm OK" also confirms.
+    playingTonightStateHolder: com.pynapli.app.tonight.PlayingTonightStateHolder? = null,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
@@ -175,6 +177,17 @@ internal fun PynapliAppEffects(
                 AppDeepLinkStateHolder.TARGET_PSYNC -> {
                     onSelectTab(PynapliTab.Swipe)
                     onOpenPsync()
+                }
+
+                AppDeepLinkStateHolder.TARGET_SAFETY,
+                AppDeepLinkStateHolder.TARGET_SAFETY_OK,
+                -> {
+                    onSelectTab(PynapliTab.Grid)
+                    onOpenTonight()
+                    playingTonightStateHolder?.requestSafetySheet()
+                    if (command.target == AppDeepLinkStateHolder.TARGET_SAFETY_OK) {
+                        playingTonightStateHolder?.safetyCheckIn?.confirmFromNotification()
+                    }
                 }
             }
             holder.markHandled(command.commandId)
