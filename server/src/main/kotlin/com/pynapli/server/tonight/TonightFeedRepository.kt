@@ -57,6 +57,8 @@ data class TonightFeedRow(
     // T1: `zone` (default) or `city`; for `city`, where the session is placed (null for `zone`).
     val locationPrecision: String = "zone",
     val cityPoint: TonightCityPoint? = null,
+    // T1: the linked partner of a together session hides distance or is incognito: list-only.
+    val partnerHidesLocation: Boolean = false,
 )
 
 /**

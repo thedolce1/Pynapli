@@ -36,7 +36,9 @@ class JdbcTonightFeedRepository(
     ): List<TonightFeedRow> =
         dataSource.withConnection { connection ->
             connection.prepareStatement(SQL).use { statement ->
-                val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
+                // The pre-filter is widened by how far a "Just my city" placement can sit from the
+                // owner's own point; exact membership (by the placed point) runs after it.
+                val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS + CITY_PREFILTER_PAD_METERS
                 var index = 1
                 statement.setObject(index++, viewerUserId) // viewer_location CTE
                 statement.setInt(index++, radiusMeters) // order bucket: hidden placement span
@@ -77,6 +79,7 @@ class JdbcTonightFeedRepository(
                                         rs.getObject("partner_thumbnail_media_asset_id", UUID::class.java),
                                     locationPrecision = rs.getString("location_precision"),
                                     cityPoint = rs.cityPointOrNull(),
+                                    partnerHidesLocation = rs.getBoolean("partner_hides_location"),
                                 ),
                             )
                         }
@@ -108,6 +111,12 @@ class JdbcTonightFeedRepository(
 
         /** T1: failing that, the session sits at this coarse cell (~5 km) of the owner's public point. */
         const val CITY_FALLBACK_CELL_DEGREES: Double = 0.05
+
+        /**
+         * T1: the most a city placement can sit from the owner's own point (a [CITY_MATCH_DEGREES] box
+         * is ~56 km north-south and less east-west), plus slack. Widens only the index pre-filter.
+         */
+        const val CITY_PREFILTER_PAD_METERS: Double = 80_000.0
 
         /**
          * Zone grid for the Tonight map: 0.02 degree (~2.2 km north-south), two location cells per
@@ -178,13 +187,16 @@ class JdbcTonightFeedRepository(
                    owner_user.id AS owner_user_id,
                    COALESCE(NULLIF(owner_profile.display_name, ''), 'New member') AS owner_display_name,
                    owner_ds.show_distance AS owner_show_distance,
-                   pynapli_coarse_distance_m(v.geom, COALESCE(owner_travel.geom, owner_ul.geom)) AS owner_distance_meters,
+                   -- Distance, order and radius membership are measured from where the session is
+                   -- PLACED: the owner's public point for a zone session, the city point for a "Just my
+                   -- city" one (privacy review 2026-11-30), so a city row never measures the real cell.
+                   pynapli_coarse_distance_m(v.geom, placed.geom) AS owner_distance_meters,
                    -- Zones come from the owner's CELL in integer arithmetic (V116), never the raw point.
                    pynapli_tonight_zone_x(COALESCE(owner_travel.geom, owner_ul.geom)) AS owner_zone_x,
                    pynapli_tonight_zone_y(COALESCE(owner_travel.geom, owner_ul.geom)) AS owner_zone_y,
                    pynapli_order_bucket_m(
                        owner_ds.show_distance,
-                       pynapli_coarse_distance_m(v.geom, COALESCE(owner_travel.geom, owner_ul.geom)),
+                       pynapli_coarse_distance_m(v.geom, placed.geom),
                        ?,
                        'tonight:' || ST_AsText(v.geom::geometry),
                        owner_user.id
@@ -194,6 +206,7 @@ class JdbcTonightFeedRepository(
                    partner.partner_user_id,
                    partner.partner_display_name,
                    partner.partner_thumbnail_media_asset_id,
+                   partner.partner_hides_location,
                    ts.location_precision,
                    -- T1 "Just my city": the nearest directory city to the owner's PUBLIC point, else
                    -- that point's coarse 0.05-degree cell. Computed only for city-precision sessions.
@@ -239,6 +252,28 @@ class JdbcTonightFeedRepository(
                          tp.name ASC
                 LIMIT 1
             ) city_point ON ts.location_precision = 'city'
+            -- Where the session is placed: the city point's cell for "Just my city", else the owner's
+            -- public effective point. Everything others observe about the row is measured from it.
+            CROSS JOIN LATERAL (
+                SELECT CASE
+                           WHEN ts.location_precision = 'city' THEN pynapli_location_cell(
+                               ST_SetSRID(
+                                   ST_MakePoint(
+                                       COALESCE(
+                                           city_point.city_longitude,
+                                           round(ST_X(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
+                                       ),
+                                       COALESCE(
+                                           city_point.city_latitude,
+                                           round(ST_Y(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
+                                       )
+                                   ),
+                                   4326
+                               )::geography
+                           )
+                           ELSE COALESCE(owner_travel.geom, owner_ul.geom)
+                       END AS geom
+            ) placed
             LEFT JOIN LATERAL (
                 ${profilePhotoLateral("owner_user.id")}
             ) owner_photo ON true
@@ -249,10 +284,14 @@ class JdbcTonightFeedRepository(
                 -- the service, not filtered here (the session row still shows).
                 SELECT partner_user.id AS partner_user_id,
                        COALESCE(NULLIF(partner_profile.display_name, ''), 'New member') AS partner_display_name,
-                       partner_photo.media_asset_id AS partner_thumbnail_media_asset_id
+                       partner_photo.media_asset_id AS partner_thumbnail_media_asset_id,
+                       -- T1: a together session is list-only when EITHER partner hides distance or is
+                       -- incognito (no settings row counts as hiding: fail closed).
+                       COALESCE((NOT partner_ds.show_distance) OR partner_ds.incognito, true) AS partner_hides_location
                 FROM tonight_session_participants partner_tsp
                 JOIN users partner_user ON partner_user.id = partner_tsp.user_id
                 JOIN profiles partner_profile ON partner_profile.user_id = partner_user.id
+                LEFT JOIN discovery_settings partner_ds ON partner_ds.user_id = partner_user.id
                 LEFT JOIN LATERAL (
                     ${profilePhotoLateral("partner_user.id")}
                 ) partner_photo ON true
@@ -277,13 +316,14 @@ class JdbcTonightFeedRepository(
               AND COALESCE(owner_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
               -- Same travel opt-out the Grid honours.
               AND (owner_travel.id IS NULL OR owner_ds.visible_while_traveling = true)
-              -- Index-friendly padded pre-filter, then exact cell-to-cell membership of the
-              -- owner's EFFECTIVE location (a traveller is never matched by their home).
+              -- Index-friendly padded pre-filter, then exact cell-to-cell membership of where the
+              -- session is PLACED (a traveller is never matched by their home; a "Just my city"
+              -- session only by its city point).
               AND (
                   ST_DWithin(v.geom, owner_ul.geom, ?)
                   OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
               )
-              AND pynapli_coarse_distance_m(v.geom, COALESCE(owner_travel.geom, owner_ul.geom)) <= ?
+              AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
               AND (?::text IS NULL OR ts.intent = ?::text)
               -- The session OWNER's own orientation, lifestyle and boundaries (same predicates as
               -- Grid and Swipe); a linked partner's values never stand in for the owner's.
