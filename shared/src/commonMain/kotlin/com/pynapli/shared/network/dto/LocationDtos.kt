@@ -126,3 +126,25 @@ data class TravelPlaceDto(
 data class TravelPlaceSearchResponseDto(
     val items: List<TravelPlaceDto>,
 )
+
+/**
+ * G3-F "Pick a destination on a live map": one suggestion from GET /v1/places/search (the server's
+ * place search, whatever provider backs it; today the GeoNames travel directory). [primaryText] is
+ * what to list first (a city, or a postal code); [secondaryText] the region and country. When the
+ * server already knows the point, [place] carries it, snapped to its ~1 km cell; otherwise resolve
+ * [placeId] with GET /v1/places/resolve. Shown to this viewer only, never stored.
+ */
+@Serializable
+data class PlaceSuggestionDto(
+    val placeId: String,
+    val primaryText: String,
+    val secondaryText: String? = null,
+    val place: TravelPlaceDto? = null,
+)
+
+/** Suggestions for one query; [attribution] is the data licence text the client must show with them. */
+@Serializable
+data class PlaceSuggestionsDto(
+    val items: List<PlaceSuggestionDto>,
+    val attribution: String? = null,
+)

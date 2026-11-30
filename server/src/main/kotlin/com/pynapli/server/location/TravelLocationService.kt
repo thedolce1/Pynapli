@@ -97,11 +97,36 @@ class TravelLocationService(
         // age_verified_at signal the lifestyle filter gate uses
         // (SavedGridFilterService) so the client routes through the existing
         // verification flow on AGE_VERIFICATION_REQUIRED.
-        // The policy is applied to where the coordinates really are, not to the client's label.
+        // G3-F: a pin may be dropped anywhere, so the exact point is never kept. Everything below
+        // (labels, region policy, storage, the echo back) uses the centre of its 0.01-degree cell.
+        val cell = BrowseCenter.cellOf(request.latitude, request.longitude)
+        // Labels come from the travel directory, never from what the client typed or searched for: a
+        // venue name ("Xclub") as a Travel label would tell people at the destination exactly where
+        // the traveller sleeps. The nearest place within ~5 km names the pin; failing that, the nearest
+        // within ~50 km as "Near <place>"; only where the directory has nothing do the client's labels
+        // stand (they then name only what the traveller chose to call it).
+        val named = placeRepository?.nearestPlace(cell.latitude, cell.longitude, LABEL_MATCH_DEGREES)
+        val around = if (named == null) placeRepository?.nearestPlace(cell.latitude, cell.longitude, LABEL_NEAR_DEGREES) else null
+        val labelCity = named?.name ?: around?.let { "Near ${it.name}".take(MAX_CITY_LENGTH) } ?: city
+        val directoryPlace = named ?: around
+        val labelRegion = if (directoryPlace != null) directoryPlace.region else region
+        val labelCountry = if (directoryPlace != null) directoryPlace.countryCode else country
+        // The policy is applied to where the coordinates really are, not to the client's label. With the
+        // directory loaded it alone decides the country; the client's label is a fallback only without it.
         val countryCode =
-            placeRepository?.nearestCountryCode(request.latitude, request.longitude)
-                ?: country?.takeIf { it.length == 2 && it.all(Char::isLetter) }?.uppercase()
-        when (regionPolicy.requirementFor(TravelRegionRef(city, region, country, countryCode))) {
+            if (placeRepository != null) {
+                placeRepository.nearestCountryCode(cell.latitude, cell.longitude)
+            } else {
+                country?.takeIf { it.length == 2 && it.all(Char::isLetter) }?.uppercase()
+            }
+        val requirement =
+            if (countryCode == null && regionPolicy.restrictsAnyRegion) {
+                // Fail closed: an unknown place could be a restricted one.
+                TravelRegionRequirement.Blocked
+            } else {
+                regionPolicy.requirementFor(TravelRegionRef(labelCity, labelRegion, labelCountry, countryCode))
+            }
+        when (requirement) {
             TravelRegionRequirement.None -> Unit
             TravelRegionRequirement.Blocked -> throw TravelLocationException("TRAVEL_REGION_UNAVAILABLE")
             TravelRegionRequirement.AgeVerified -> {
@@ -110,11 +135,11 @@ class TravelLocationService(
             }
         }
         return TravelLocationUpsert(
-            latitude = request.latitude,
-            longitude = request.longitude,
-            city = city,
-            region = region,
-            country = country,
+            latitude = cell.latitude,
+            longitude = cell.longitude,
+            city = labelCity,
+            region = labelRegion,
+            country = labelCountry,
         )
     }
 
@@ -236,6 +261,12 @@ class TravelLocationService(
         const val MAX_LATITUDE = 90.0
         const val MIN_LONGITUDE = -180.0
         const val MAX_LONGITUDE = 180.0
+
+        /** A pin within this many degrees (~5 km) of a directory place takes that place's name. */
+        const val LABEL_MATCH_DEGREES: Double = 0.05
+
+        /** Failing that, a place within this many degrees (~50 km) labels it "Near <place>". */
+        const val LABEL_NEAR_DEGREES: Double = 0.5
     }
 }
 

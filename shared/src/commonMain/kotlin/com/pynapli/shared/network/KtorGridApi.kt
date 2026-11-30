@@ -7,12 +7,14 @@ import com.pynapli.shared.network.dto.FavoriteStatusDto
 import com.pynapli.shared.network.dto.GridCountResponseDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.GridQueryResponseDto
+import com.pynapli.shared.network.dto.PlaceSuggestionsDto
 import com.pynapli.shared.network.dto.SavedGridFilterDto
 import com.pynapli.shared.network.dto.SavedGridFiltersListDto
 import com.pynapli.shared.network.dto.SavedSwipeFilterDto
 import com.pynapli.shared.network.dto.SavedSwipeFiltersListDto
 import com.pynapli.shared.network.dto.SetTravelLocationRequestDto
 import com.pynapli.shared.network.dto.TravelLocationDto
+import com.pynapli.shared.network.dto.TravelPlaceDto
 import com.pynapli.shared.network.dto.TravelPlaceSearchResponseDto
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.delete
@@ -120,5 +122,23 @@ internal class KtorGridApi(
     override suspend fun searchTravelPlaces(query: String): AppResult<TravelPlaceSearchResponseDto> =
         support.authGet("/v1/location/travel/search") {
             url.parameters.append("q", query)
+        }
+
+    override suspend fun searchMapPlaces(
+        query: String,
+        sessionToken: String,
+    ): AppResult<PlaceSuggestionsDto> =
+        support.authGet("/v1/places/search") {
+            parameter("q", query)
+            parameter("session", sessionToken)
+        }
+
+    override suspend fun resolveMapPlace(
+        placeId: String,
+        sessionToken: String,
+    ): AppResult<TravelPlaceDto> =
+        support.authGet("/v1/places/resolve") {
+            parameter("placeId", placeId)
+            parameter("session", sessionToken)
         }
 }

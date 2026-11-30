@@ -190,6 +190,12 @@ class RateLimitService(
                 // G3-C "Browse a city" (every plan): destinations started per day. Each is a validated known
                 // place; the cap stops the browse centre being walked place by place to triangulate people.
                 RateLimitPolicy(action = RateLimitedAction.TRAVEL_BROWSE, limit = 12, windowSeconds = ONE_DAY_SECONDS),
+                // G3-F map picker search (PlaceSearchProvider). Debounced type-ahead, like TRAVEL_SEARCH; the
+                // daily ceiling bounds directory scraping now and the bill if a paid provider is plugged in.
+                // Resolving an id is rarer still (directory suggestions already carry their point).
+                RateLimitPolicy(action = RateLimitedAction.PLACES_SEARCH, limit = 600, windowSeconds = ONE_HOUR_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.PLACES_SEARCH_DAILY, limit = 2_000, windowSeconds = ONE_DAY_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.PLACES_RESOLVE, limit = 120, windowSeconds = ONE_DAY_SECONDS),
                 // G3-C: refusals for reaching someone beyond reach (DESTINATION_SELECT_REQUIRED) per actor.
                 // Past it the answer is RATE_LIMITED, so moving one's own location to bisect someone's
                 // cell stops after a handful of steps. Honest browsers rarely hit more than a few.
@@ -289,6 +295,9 @@ object RateLimitedAction {
     const val MEDIA_UPLOAD = "media_upload"
     const val TRAVEL_SEARCH = "travel_search"
     const val TRAVEL_BROWSE = "travel_browse"
+    const val PLACES_SEARCH = "places_search"
+    const val PLACES_SEARCH_DAILY = "places_search_daily"
+    const val PLACES_RESOLVE = "places_resolve"
     const val DESTINATION_REFUSAL = "destination_refusal"
     const val AGE_VERIFICATION_START = "age_verification_start"
     const val PHOTO_VERIFICATION_CHALLENGE = "photo_verification_challenge"
