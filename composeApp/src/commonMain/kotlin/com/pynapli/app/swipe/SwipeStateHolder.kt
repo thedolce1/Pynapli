@@ -20,6 +20,10 @@ class SwipeStateHolder(
      * the match stays in [SwipeUiState.pendingMatch] for the Swipe screen to show itself.
      */
     private val onMatch: ((MatchDto) -> Unit)? = null,
+    // G3-C "Browse a city": the live browse token (TravelLocationStateHolder), sent on deck requests
+    // and kept on each queued action; and what to do when the server says it expired.
+    private val browseToken: () -> String? = { null },
+    private val onBrowseTokenRejected: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(SwipeUiState())
     val state: StateFlow<SwipeUiState> = _state.asStateFlow()
@@ -55,7 +59,7 @@ class SwipeStateHolder(
                 errorMessage = null,
             )
         }
-        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest())
+        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = browseToken()))
         when (val result = deckResult) {
             is AppResult.Success ->
                 _state.update {
@@ -68,6 +72,12 @@ class SwipeStateHolder(
                     )
                 }
             is AppResult.Failure -> {
+                if (result.error.code == INVALID_BROWSE_TOKEN) {
+                    // The browse ended server-side: back to nearby, whose reload replaces this answer.
+                    _state.update { it.copy(isLoading = false) }
+                    onBrowseTokenRejected()
+                    return
+                }
                 // Every filter is free (founder decision 2, 2026-11-26). The one filter gate left is
                 // age verification for lifestyle tags: take out only those and ask again, once (the
                 // re-ask carries none, so it cannot be refused for them).
@@ -107,7 +117,7 @@ class SwipeStateHolder(
         val cursor = current.nextCursor ?: return
         if (current.cards.size >= LOAD_MORE_THRESHOLD) return
         _state.update { it.copy(isPaging = true) }
-        when (val result = repository.loadDeck(current.swipeFilters.toSwipeDeckRequest(cursor = cursor))) {
+        when (val result = repository.loadDeck(current.swipeFilters.toSwipeDeckRequest(cursor = cursor).copy(browseToken = browseToken()))) {
             is AppResult.Success ->
                 _state.update { state ->
                     val existingIds = state.cards.mapTo(mutableSetOf()) { it.userId }
@@ -223,6 +233,7 @@ class SwipeStateHolder(
                 card = card,
                 action = action,
                 noteText = noteText,
+                browseToken = browseToken(),
             )
         pendingActions += queuedAction
         persistPendingActions()

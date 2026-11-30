@@ -129,7 +129,7 @@ Free limits:
 - No full Likes You list
 - Every filter (founder decision 2, 2026-11-26: no filter is paid); no saved filter presets
 - No incognito
-- No travel mode
+- No travel mode (browsing any city's Grid and deck is free on every plan; reaching people there is Select)
 - No Pineapple Like notes except possibly promo inventory
 
 ## Pynapli Social
@@ -569,7 +569,9 @@ Bad paywall moments:
 | Full Viewed You | No | Limited | Yes |
 | Full Likes You | No | Limited | Yes |
 | Incognito | No | No/Maybe | Yes |
-| Travel mode | No | Preview | Yes |
+| Browse a city (Grid and deck, not seen there) | Yes | Yes | Yes |
+| Message, Spark, album request or like people in a browsed city | No | Only where a Travel preview is on | Yes |
+| Travel mode (seen there, "Traveling here", planned trips) | No | Preview | Yes |
 | Pineapple Likes | Limited/promo | Weekly | More weekly |
 | Notes on Pineapple Likes | With any Pineapple Like | With any Pineapple Like | With any Pineapple Like |
 | Monthly Boost | No | Discounted | Included |

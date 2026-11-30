@@ -64,6 +64,39 @@ class JdbcTravelPlaceRepository(
                 }
         }
 
+    override suspend fun nearestPlace(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord? =
+        dataSource.withConnection { connection ->
+            // Same bounding box + planar ordering as nearestCountryCode, over every place kind.
+            connection
+                .prepareStatement(
+                    """
+                    SELECT kind, country_code, postal_code, name, region, latitude, longitude
+                    FROM travel_places
+                    WHERE latitude BETWEEN ? AND ?
+                      AND longitude BETWEEN ? AND ?
+                    ORDER BY (latitude - ?) * (latitude - ?)
+                           + ((longitude - ?) * cos(radians(?))) * ((longitude - ?) * cos(radians(?)))
+                    LIMIT 1
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setDouble(1, latitude - maxDegrees)
+                    statement.setDouble(2, latitude + maxDegrees)
+                    statement.setDouble(3, longitude - maxDegrees)
+                    statement.setDouble(4, longitude + maxDegrees)
+                    statement.setDouble(5, latitude)
+                    statement.setDouble(6, latitude)
+                    statement.setDouble(7, longitude)
+                    statement.setDouble(8, latitude)
+                    statement.setDouble(9, longitude)
+                    statement.setDouble(10, latitude)
+                    statement.executeQuery().use { rs -> rs.readPlaces().firstOrNull() }
+                }
+        }
+
     override suspend fun searchPostal(
         postalPrefix: String,
         limit: Int,

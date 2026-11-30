@@ -18,6 +18,8 @@ interface SwipeRepository {
         // A Psync deck's other partner: partner minis and the Linked / verified-couples rules must hold
         // for both partners (PSYNC_SPEC). Null for an ordinary deck.
         coViewerUserId: UUID? = null,
+        // G3-C "Browse a city": deal from this destination cell instead of the viewer's own centre.
+        browseCenter: com.pynapli.server.location.BrowseCenter? = null,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(
@@ -86,6 +88,9 @@ interface SwipeRepository {
         targetUserId: UUID,
         radiusMeters: Int,
         now: Instant,
+        // G3-C: the deck's browse centre, so a destination card stays actionable (a pass; a like then
+        // meets DestinationReachPolicy). Ignored by this default.
+        browseCenter: com.pynapli.server.location.BrowseCenter? = null,
     ): SwipeActionPreconditionCheck =
         SwipeActionPreconditionCheck(
             deckCardActionable =

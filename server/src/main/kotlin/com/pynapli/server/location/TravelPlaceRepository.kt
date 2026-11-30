@@ -22,6 +22,16 @@ interface TravelPlaceRepository {
         longitude: Double,
     ): String? = null
 
+    /**
+     * The known place (city or postal centroid) nearest to a point within [maxDegrees] on each axis,
+     * or null when none is that close. G3-C pins a browse centre to it, so only real places are browsed.
+     */
+    suspend fun nearestPlace(
+        latitude: Double,
+        longitude: Double,
+        maxDegrees: Double,
+    ): TravelPlaceRecord? = null
+
     /** Version string of the currently loaded dataset, or null when never loaded. */
     suspend fun loadedDatasetVersion(): String?
 

@@ -93,6 +93,9 @@ fun GridProfileBrowser(
     onOpenPhotoVerification: (() -> Unit)? = null,
     // Section 3's locked cards open the paywall from their page.
     onOpenStore: () -> Unit = {},
+    // G3-C: the city being browsed, if any, and the Select plans (reaching people there is Select).
+    browsingPlaceLabel: String? = null,
+    onOpenSelectStore: () -> Unit = onOpenStore,
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember { ProfilePagerController() }
@@ -163,6 +166,14 @@ fun GridProfileBrowser(
 
     if (!profileState.visible) return
 
+    // G3-C: a Spark, album request or first message toward someone in another city came back
+    // DESTINATION_SELECT_REQUIRED: say what unlocks it, with the plans one tap away.
+    val showDestinationUpgrade = profileState.destinationSelectRequired || composerState.destinationSelectRequired
+    val openSelectStore = {
+        profileDetailStateHolder.dismiss()
+        onOpenSelectStore()
+    }
+
     @Composable
     fun OpenProfile(state: ProfileDetailUiState) {
         ProfileDetailContent(
@@ -203,6 +214,7 @@ fun GridProfileBrowser(
             onDismiss = profileDetailStateHolder::dismiss,
             widePresentation = PynapliWideSheetPresentation.SidePanel,
         ) {
+            if (showDestinationUpgrade) DestinationSelectBanner(placeLabel = browsingPlaceLabel, onUpgrade = openSelectStore)
             OpenProfile(profileState)
         }
         return
@@ -286,6 +298,7 @@ fun GridProfileBrowser(
                     onNext = { step(1) },
                 )
             }
+            if (showDestinationUpgrade) DestinationSelectBanner(placeLabel = browsingPlaceLabel, onUpgrade = openSelectStore)
             HorizontalPager(
                 state = pagerState,
                 // Keyed by person, so a page removed or appended underneath keeps everyone else in place.

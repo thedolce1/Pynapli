@@ -40,6 +40,9 @@ class SwipeService(
     viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
     // The viewer's own hides, for the rewound card's partner mini (G2-4).
     hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    // G3-C "Browse a city": browse tokens on deck and action requests, and what stays Select there.
+    browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     private val dtoMapper = SwipeDtoMapper(mediaAssetUrlResolver, mediaImages)
     private val sideEffects =
@@ -60,6 +63,7 @@ class SwipeService(
             clock = clock,
             contactBlockVisibility = contactBlockVisibility,
             viewerTrustRepository = viewerTrustRepository,
+            browseCenters = browseCenters,
         )
     private val submitAction =
         SwipeSubmitAction(
@@ -71,6 +75,8 @@ class SwipeService(
             subscriptionService = subscriptionService,
             clock = clock,
             contactBlockVisibility = contactBlockVisibility,
+            browseCenters = browseCenters,
+            destinationReachPolicy = destinationReachPolicy,
         )
     private val rewindAction =
         SwipeRewindAction(

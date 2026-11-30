@@ -2,6 +2,8 @@ package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
@@ -25,15 +27,20 @@ internal fun PreparedStatement.setNullableUuid(
  * CTE of the rank query. The cell is snapped IN SQL with the same `pynapli_location_cell` the rank
  * query ranks from, so two viewers share a cache key exactly when they share a rank origin (L-14).
  *
+ * A G3-C browse centre, when set, comes first (the viewer's own row must still exist).
+ *
  * Returns null when the viewer has no location row at all.
  */
-internal fun Connection.findGridViewerLocationCacheKey(viewerUserId: UUID): GridLocationCacheKey? =
+internal fun Connection.findGridViewerLocationCacheKey(
+    viewerUserId: UUID,
+    browseCenter: BrowseCenter? = null,
+): GridLocationCacheKey? =
     prepareStatement(
         """
         SELECT ST_X(pynapli_location_cell(geom)::geometry) AS longitude,
                ST_Y(pynapli_location_cell(geom)::geometry) AS latitude
         FROM (
-            SELECT COALESCE(tl.geom, ul.geom) AS geom
+            SELECT ${viewerCenterGeomSql(browseCenter)} AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

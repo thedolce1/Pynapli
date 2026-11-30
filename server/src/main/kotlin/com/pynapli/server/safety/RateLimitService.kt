@@ -52,6 +52,28 @@ class RateLimitService(
     }
 
     /**
+     * Where [userId] stands against [action]'s limit without counting anything: allowed while the
+     * counter is below the limit (one more counted attempt would still fit). G3-C uses it so an actor
+     * past the destination-refusal cap gets the same answer for every target.
+     */
+    suspend fun peek(
+        userId: UUID,
+        action: String,
+    ): RateLimitDecision {
+        val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
+        val counter = repository.current(policy.keyFor(userId))
+        val count = counter?.count ?: 0
+        return RateLimitDecision(
+            allowed = count < policy.limit,
+            action = policy.action,
+            count = count,
+            limit = policy.limit,
+            ttlSeconds = counter?.ttlSeconds ?: 0,
+            windowSeconds = policy.windowSeconds,
+        )
+    }
+
+    /**
      * Counts one [action] for [subject]. With [fallbackOnOutage], a Redis failure is answered by the
      * in-process [outageFallback] instead of throwing: for flows that must keep working (sign-in).
      */
@@ -165,6 +187,13 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.MEDIA_UPLOAD, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Type-ahead: every debounced keystroke is a query, so the budget is generous.
                 RateLimitPolicy(action = RateLimitedAction.TRAVEL_SEARCH, limit = 600, windowSeconds = ONE_HOUR_SECONDS),
+                // G3-C "Browse a city" (every plan): destinations started per day. Each is a validated known
+                // place; the cap stops the browse centre being walked place by place to triangulate people.
+                RateLimitPolicy(action = RateLimitedAction.TRAVEL_BROWSE, limit = 12, windowSeconds = ONE_DAY_SECONDS),
+                // G3-C: refusals for reaching someone beyond reach (DESTINATION_SELECT_REQUIRED) per actor.
+                // Past it the answer is RATE_LIMITED, so moving one's own location to bisect someone's
+                // cell stops after a handful of steps. Honest browsers rarely hit more than a few.
+                RateLimitPolicy(action = RateLimitedAction.DESTINATION_REFUSAL, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.AGE_VERIFICATION_START, limit = 5, windowSeconds = ONE_HOUR_SECONDS),
                 // Selfie verification: a new pose each challenge, so cap re-rolling for an easy pose.
                 RateLimitPolicy(action = RateLimitedAction.PHOTO_VERIFICATION_CHALLENGE, limit = 10, windowSeconds = ONE_HOUR_SECONDS),
@@ -259,6 +288,8 @@ object RateLimitedAction {
     const val GRID_COUNT = "grid_count"
     const val MEDIA_UPLOAD = "media_upload"
     const val TRAVEL_SEARCH = "travel_search"
+    const val TRAVEL_BROWSE = "travel_browse"
+    const val DESTINATION_REFUSAL = "destination_refusal"
     const val AGE_VERIFICATION_START = "age_verification_start"
     const val PHOTO_VERIFICATION_CHALLENGE = "photo_verification_challenge"
     const val PHOTO_VERIFICATION_SUBMIT = "photo_verification_submit"

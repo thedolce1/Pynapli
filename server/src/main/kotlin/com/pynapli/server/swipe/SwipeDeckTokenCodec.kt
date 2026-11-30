@@ -241,6 +241,9 @@ class SwipeDeckTokenCodec(
             limit: Int,
             filters: DiscoveryFilters,
             dealbreakers: Set<String> = emptySet(),
+            // G3-C "Browse a city": the destination cell the deck is dealt from, so a browse deck's
+            // cursor never continues the nearby deck or the reverse. Appended only when set.
+            browseCellKey: String? = null,
         ): String {
             val normalized =
                 buildString {
@@ -288,6 +291,7 @@ class SwipeDeckTokenCodec(
                     if (dealbreakers.isNotEmpty()) {
                         append("|dealbreakers=").append(dealbreakers.sorted().joinToString(","))
                     }
+                    browseCellKey?.let { append("|browse=").append(it) }
                 }
             return sha256Base64Url(normalized)
         }

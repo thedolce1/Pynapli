@@ -95,6 +95,11 @@ Discover (and be visible) in another city on both Grid and Swipe. Planned trips 
 and off by date, and "Visiting soon" shows announced trips (opt-in per trip). Region availability is
 server policy (`PYNAPLI_TRAVEL_REGION_POLICY`).
 
+Browse a city (founder decision 2026-11-27, Grindr Explore parity): every plan can look at another
+city's Grid and Swipe deck without being seen there. Being visible at the destination and starting
+contact with people there (messages, Sparks, album requests, likes) is Select. Details:
+[SWIPE_IMPLEMENTATION_SPEC](SWIPE_IMPLEMENTATION_SPEC.md) "Browse a city".
+
 ## Playing Tonight
 
 A short-lived session that says "available tonight", solo or together. Together mode needs both

@@ -3,17 +3,23 @@ package com.pynapli.server.swipe
 import com.pynapli.server.discovery.CoupleVerifiedFilterSql
 import com.pynapli.server.discovery.LinkedPartnerFilterSql
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.BrowseCenter
+import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
 import java.util.UUID
 
-internal fun Connection.findViewerLocationCacheKey(viewerUserId: UUID): DeckLocationCacheKey? =
+internal fun Connection.findViewerLocationCacheKey(
+    viewerUserId: UUID,
+    // G3-C "Browse a city": the destination cell replaces the viewer's own centre.
+    browseCenter: BrowseCenter? = null,
+): DeckLocationCacheKey? =
     prepareStatement(
         """
         SELECT ST_X(geom::geometry) AS longitude,
                ST_Y(geom::geometry) AS latitude
         FROM (
             -- The viewer's cell at their effective location: the rank window depends on nothing finer.
-            SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom
+            SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
@@ -53,6 +59,7 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
     // A Psync deck's other partner (the partner must be shown to both), else null.
     coViewerUserId: UUID? = null,
     limit: Int = 2_000,
+    browseCenter: BrowseCenter? = null,
 ): Set<UUID> {
     // A Psync deck is shown to both partners: the partner must be shown to each (PSYNC_SPEC).
     val partnerViewers = listOfNotNull(viewerUserId, coViewerUserId)
@@ -76,7 +83,7 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
-            CROSS JOIN LATERAL (SELECT pynapli_location_cell(COALESCE(tl.geom, ul.geom)) AS geom) cell
+            CROSS JOIN LATERAL (SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom) cell
             WHERE ul.user_id = ?
         ),
         -- Index pre-filter, as in queryDeckRank: anyone whose home or active travel point is within

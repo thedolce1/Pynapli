@@ -1,6 +1,7 @@
 package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
+import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.profiling.profileBlocking
 import com.pynapli.server.profiling.profileCount
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,8 @@ internal class JdbcGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
-    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, bypassSharedCache = false)
+        browseCenter: BrowseCenter?,
+    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, browseCenter, bypassSharedCache = false)
 
     // The result count (plan G2-4): the same rank, filters and hydration as the first Grid page, ranked
     // for this viewer directly. A count window is larger than a page, so it never fills the shared cache.
@@ -42,7 +44,8 @@ internal class JdbcGridRepository(
         limit: Int,
         filters: DiscoveryFilters,
         hiddenFromViewerIds: Set<UUID>,
-    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, null, hiddenFromViewerIds, bypassSharedCache = true)
+        browseCenter: BrowseCenter?,
+    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, null, hiddenFromViewerIds, browseCenter, bypassSharedCache = true)
 
     private suspend fun nearby(
         viewerUserId: UUID,
@@ -51,13 +54,14 @@ internal class JdbcGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: BrowseCenter?,
         bypassSharedCache: Boolean,
     ): GridQueryResult =
         withContext(Dispatchers.IO) {
             profileBlocking("grid.db.connectionWait") { dataSource.connection }.use { connection ->
                 val viewerLocationKey =
                     profileBlocking("grid.db.viewerLocation") {
-                        connection.findGridViewerLocationCacheKey(viewerUserId)
+                        connection.findGridViewerLocationCacheKey(viewerUserId, browseCenter)
                     }
 
                 if (viewerLocationKey == null) {
@@ -77,6 +81,7 @@ internal class JdbcGridRepository(
                             filters = filters,
                             cursor = cursor,
                             hiddenFromViewerIds = hiddenFromViewerIds,
+                            browseCenter = browseCenter,
                             bypassSharedCache = bypassSharedCache,
                         )
                     }
@@ -154,11 +159,12 @@ internal class JdbcGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: BrowseCenter?,
     ): GridQueryResult =
         withContext(Dispatchers.IO) {
             dataSource.connection.use { connection ->
                 val viewerLocationKey =
-                    connection.findGridViewerLocationCacheKey(viewerUserId)
+                    connection.findGridViewerLocationCacheKey(viewerUserId, browseCenter)
                         ?: return@withContext GridQueryResult(viewerHadLocation = false, cards = emptyList())
                 // One extra row says whether a next page exists. Per viewer, never cached.
                 val ranked =
@@ -170,6 +176,7 @@ internal class JdbcGridRepository(
                         orderSeed = viewerLocationKey.orderSeed,
                         hiddenFromViewerIds = hiddenFromViewerIds,
                         cursor = cursor,
+                        browseCenter = browseCenter,
                     )
                 val rows = ranked.take(limit)
                 if (rows.isEmpty()) return@withContext GridQueryResult(viewerHadLocation = true, cards = emptyList())
@@ -228,9 +235,12 @@ internal class JdbcGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: BrowseCenter? = null,
         bypassSharedCache: Boolean = false,
     ): GridRankPage {
-        val viewerTravelActive = viewerHasActiveTravelLocation(viewerUserId)
+        // G3-C: a browse centre is a plain cell like anyone's home, so a browsing viewer (even one in
+        // Travel mode) shares the window keyed by that cell; only a Travel centre bypasses it.
+        val viewerTravelActive = browseCenter == null && viewerHasActiveTravelLocation(viewerUserId)
 
         if (
             bypassSharedCache ||
@@ -239,7 +249,7 @@ internal class JdbcGridRepository(
             viewerTravelActive
         ) {
             profileCount("grid.rank.uncached")
-            return queryGridRankUncached(viewerUserId, viewerLocationKey, radiusMeters, limit, filters, cursor, hiddenFromViewerIds)
+            return queryGridRankUncached(viewerUserId, viewerLocationKey, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, browseCenter)
         }
 
         val cacheWindow = rankCacheWindow.coerceAtLeast(limit)
@@ -263,6 +273,7 @@ internal class JdbcGridRepository(
                     // EXCLUSION-FREE window: no self filter, no per-viewer block.
                     userSpecificViewerId = null,
                     orderSeed = viewerLocationKey.orderSeed,
+                    browseCenter = browseCenter,
                 )
             }
         profileCount(if (rankedNow) "grid.rank.cacheMiss" else "grid.rank.cacheHit")
@@ -288,7 +299,7 @@ internal class JdbcGridRepository(
 
         // The window could not settle this page: a second rank pass, ranked for this viewer.
         profileCount("grid.rank.windowFallback")
-        return queryGridRankUncached(viewerUserId, viewerLocationKey, radiusMeters, limit, filters, cursor, hiddenFromViewerIds)
+        return queryGridRankUncached(viewerUserId, viewerLocationKey, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, browseCenter)
     }
 
     /**
@@ -306,6 +317,7 @@ internal class JdbcGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: BrowseCenter?,
     ): GridRankPage {
         // The keyset cursor predicate is pushed into the SQL here (matching the
         // original single query), so a `limit + 1` fetch is sufficient: the extra
@@ -321,6 +333,7 @@ internal class JdbcGridRepository(
                 orderSeed = viewerLocationKey.orderSeed,
                 cursor = cursor,
                 hiddenFromViewerIds = hiddenFromViewerIds,
+                browseCenter = browseCenter,
             )
         val page = ranked.take(limit)
         val hasMore = ranked.size > limit

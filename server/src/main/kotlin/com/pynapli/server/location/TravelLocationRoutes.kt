@@ -23,6 +23,7 @@ fun Application.configureTravelLocationRoutes(
     travelLocationService: TravelLocationService,
     travelPlaceSearchService: TravelPlaceSearchService,
     travelTripService: TravelTripService? = null,
+    destinationBrowseService: DestinationBrowseService? = null,
 ) {
     routing {
         // Type-ahead place resolution for the free-text travel picker. Sub-minimum
@@ -53,6 +54,16 @@ fun Application.configureTravelLocationRoutes(
             val user = call.authenticatedUser(authService)
             val cleared = travelLocationService.clear(user.id)
             if (cleared) call.respond(HttpStatusCode.NoContent) else call.respond(HttpStatusCode.NotFound)
+        }
+
+        // G3-C "Browse a city" (every plan): a sealed, viewer-only destination for Grid and Swipe
+        // requests. Writes nothing and never makes the viewer visible there (DestinationBrowseService).
+        if (destinationBrowseService != null) {
+            post("/v1/location/browse") {
+                val user = call.authenticatedUser(authService)
+                val request = call.receive<SetTravelLocationRequestDto>()
+                call.respond(destinationBrowseService.start(user.id, request))
+            }
         }
 
         // Planned trips (Select): Travel mode scheduled ahead, switched on and off by the server.

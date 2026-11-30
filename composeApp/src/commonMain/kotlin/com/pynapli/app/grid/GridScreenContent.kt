@@ -46,6 +46,8 @@ internal fun GridScreenContent(
     // Travel mode destination when it is on. The Grid is showing that city, not where the viewer is.
     travelCityName: String? = null,
     onTurnOffTravel: () -> Unit = {},
+    // G3-C: [travelCityName] is a browsed city (viewer-only), not Travel mode.
+    browsingCity: Boolean = false,
     // Favorites view; null hides the Favorites chip.
     favoritesState: FavoritesUiState? = null,
     favoritesGridState: LazyGridState? = null,
@@ -120,6 +122,7 @@ internal fun GridScreenContent(
                 gridState = gridState,
                 travelCityName = travelCityName,
                 onTurnOffTravel = onTurnOffTravel,
+                browsingCity = browsingCity,
                 onOpenStore = onOpenStore,
                 onOpenAgeVerification = onOpenAgeVerification,
                 onRefresh = onRefresh,
@@ -188,6 +191,7 @@ private fun ColumnScope.NearbyGridSections(
     gridState: LazyGridState,
     travelCityName: String?,
     onTurnOffTravel: () -> Unit,
+    browsingCity: Boolean,
     onOpenStore: () -> Unit,
     onOpenAgeVerification: () -> Unit,
     onRefresh: () -> Unit,
@@ -201,7 +205,7 @@ private fun ColumnScope.NearbyGridSections(
     // Without this, someone who forgot Travel mode was on sees another city's people and
     // distances with nothing on the Grid saying why (the Swipe header already shows it).
     travelCityName?.let { city ->
-        GridTravelRow(city = city, onTurnOff = onTurnOffTravel)
+        GridTravelRow(city = city, onTurnOff = onTurnOffTravel, browsing = browsingCity)
     }
     if (state.cards.isNotEmpty()) {
         GridContextStrip(cards = state.cards, distanceUnit = distanceUnit, widened = state.widened)
@@ -239,6 +243,7 @@ private fun ColumnScope.NearbyGridSections(
                 onClearFilters = onClearAllFilters,
                 modifier = Modifier.fillMaxSize(),
                 onOpenUnlockStore = onOpenUnlockStore,
+                elsewhereCity = travelCityName,
             )
             // Floats over the cards; they never move until it is tapped (or the Grid is refreshed).
             GridNewNearbyPill(

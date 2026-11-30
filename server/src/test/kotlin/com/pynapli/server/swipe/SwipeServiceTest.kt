@@ -1806,6 +1806,7 @@ private class InMemorySwipeRepository(
         excludedTargetUserIds: Set<UUID>,
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): SwipeDeckResult {
         recordedQueryDeckFilters += filters
         recordedQueryDeckRadii += radiusMeters

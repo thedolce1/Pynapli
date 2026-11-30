@@ -55,6 +55,22 @@ data class TravelLocationDto(
     val status: String,
 )
 
+/**
+ * G3-C "Browse a city" (every plan, Grindr Explore parity): a viewer-only search centre. Start it with
+ * POST /v1/location/browse (same body as Travel mode: a place from the travel search) and send
+ * [browseToken] on Grid and Swipe requests. Browsing never writes Travel mode, never moves the viewer
+ * and never shows them at the destination. [expiresAt] is when the token stops working; the client
+ * falls back to nearby then. The labels are the picked place's, for the "Browsing <place>" banner.
+ */
+@Serializable
+data class BrowseLocationDto(
+    val browseToken: String,
+    val city: String,
+    val region: String? = null,
+    val country: String? = null,
+    val expiresAt: String,
+)
+
 /** Plan Travel mode ahead: it switches on at local midnight on [startsOn] and off after [endsOn]. */
 @Serializable
 data class PlanTravelTripRequestDto(

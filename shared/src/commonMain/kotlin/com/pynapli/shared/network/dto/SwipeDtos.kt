@@ -81,6 +81,9 @@ data class SwipeDeckRequestDto(
     val partnerOrientations: List<String> = emptyList(),
     val partnerVerifiedOnly: Boolean = false,
     val excludeSingleMen: Boolean = false,
+    // G3-C "Browse a city": the sealed token from POST /v1/location/browse; the deck is dealt from that
+    // destination for this viewer only (same meaning as GridQueryRequestDto.browseToken).
+    val browseToken: String? = null,
 )
 
 @Serializable
@@ -132,6 +135,9 @@ data class SwipeActionRequestDto(
     val action: String,
     // Only on a Pineapple Like: an optional note of up to PineappleLikeNote.MAX_LENGTH characters.
     val noteText: String? = null,
+    // G3-C: the browse token of the deck this card was dealt from, so a pass on a destination card is
+    // checked against the destination. Likes toward people there still need Select (server rule).
+    val browseToken: String? = null,
 )
 
 @Serializable

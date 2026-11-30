@@ -1,6 +1,7 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.location.centerFor
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.profiling.profile
 import com.pynapli.server.safety.BlockRepository
@@ -21,6 +22,8 @@ internal class SwipeDeckQueryAction(
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // Lifestyle tags need an age-verified viewer (safety, not payment), as on the Grid and Tonight.
     private val viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
+    // G3-C "Browse a city": resolves a deck request's browse token to its destination cell.
+    private val browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
 ) {
     suspend fun queryDeck(
         viewerUserId: UUID,
@@ -52,6 +55,14 @@ internal class SwipeDeckQueryAction(
             if (!ageVerified) throw SwipeException("AGE_VERIFICATION_REQUIRED")
         }
         val now = clock.instant()
+        // G3-C: a browse token deals this deck from the destination's cell, for this viewer only. A
+        // Psync deck is the couple's shared deck where they are, so it never browses.
+        val browseCenter =
+            if (psyncPartnerUserId != null) {
+                null
+            } else {
+                browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
+            }
         val scopeHash =
             SwipeDeckTokenCodec.deckScopeHash(
                 viewerUserId = viewerUserId,
@@ -59,6 +70,7 @@ internal class SwipeDeckQueryAction(
                 limit = limit,
                 filters = filters,
                 dealbreakers = deckRequest.dealbreakers,
+                browseCellKey = browseCenter?.cellKey(),
             )
         val cursor =
             request.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { token ->
@@ -136,6 +148,7 @@ internal class SwipeDeckQueryAction(
                     // "Linked" treats a partner hiding from the viewer as not shown, as the card does.
                     hiddenFromViewerIds = partnerHiddenIds,
                     coViewerUserId = psyncPartnerUserId,
+                    browseCenter = browseCenter,
                 )
             }
         val dealbreakerSet = deckRequest.dealbreakers
@@ -171,6 +184,7 @@ internal class SwipeDeckQueryAction(
                             excludedTargetUserIds = alreadySeen,
                             hiddenFromViewerIds = partnerHiddenIds,
                             coViewerUserId = psyncPartnerUserId,
+                            browseCenter = browseCenter,
                         )
                     }
                 val merged = (firstPass.cards + secondPass.cards).distinctBy { it.userId }

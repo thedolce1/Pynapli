@@ -33,6 +33,8 @@ class ActivityService(
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // G2-2: actor photos on rows use the Grid thumbnail when ready, with stable cache keys.
     mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
+    // G3-C: reaching people in another city is Select (DestinationReachPolicy).
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     private val signalActions =
         ActivitySignalActions(
@@ -44,6 +46,7 @@ class ActivityService(
             riskPolicyService = riskPolicyService,
             activityBroadcaster = activityBroadcaster,
             contactBlockVisibility = contactBlockVisibility,
+            destinationReachPolicy = destinationReachPolicy,
         )
     private val feedActions =
         ActivityFeedActions(

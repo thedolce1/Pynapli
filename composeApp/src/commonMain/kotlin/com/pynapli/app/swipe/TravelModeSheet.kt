@@ -63,9 +63,12 @@ import kotlin.time.Instant
  * Free-text UX (founder decision 2026-06-09): type a city name or ZIP/postal code
  * — e.g. a Toronto user typing "Las Vegas" or "89101" before a weekend trip — and
  * pick from server-resolved suggestions. When a destination is active, the sheet
- * shows it with a "Clear travel mode" action. Free-tier users see a paywall hint
- * instead of the picker — the server returns `ENTITLEMENT_REQUIRED` and the sheet
- * folds the picker to the paywall copy.
+ * shows it with a "Clear travel mode" action.
+ *
+ * G3-C (founder decision 2026-11-27, Grindr Explore parity): the picker is open to every plan. A
+ * picked place offers "Browse" (any plan: look at that city's Grid and deck, nobody there sees you)
+ * next to Travel mode's "Go now" / "Plan dates" (Select). When the server refuses Travel mode
+ * (`ENTITLEMENT_REQUIRED`), the paywall hint shows above the picker, which stays usable for browsing.
  */
 @Composable
 internal fun TravelModeSheet(
@@ -80,6 +83,9 @@ internal fun TravelModeSheet(
     onSelectPlace: ((TravelPlaceDto?) -> Unit)? = null,
     onPlanTrip: (place: TravelPlaceDto, startsOn: String, endsOn: String, announce: Boolean) -> Unit = { _, _, _, _ -> },
     onCancelTrip: (tripId: String) -> Unit = {},
+    // G3-C "Browse a city" (every plan); null hides the Browse choice.
+    onBrowse: ((TravelPlaceDto) -> Unit)? = null,
+    onStopBrowsing: () -> Unit = {},
 ) {
     // Debounced type-ahead: re-query when the user pauses typing.
     LaunchedEffect(state.searchQuery) {
@@ -94,104 +100,44 @@ internal fun TravelModeSheet(
         modifier = Modifier.testTag(TravelModeTags.SHEET),
     ) {
         PynapliSheetColumn {
-            PynapliSheetTitle(text = "Travel mode")
+            PynapliSheetTitle(text = if (onBrowse != null) "Explore a city" else "Travel mode")
             PynapliSectionIntro(
                 text =
-                    "Type a city or ZIP/postal code and your Grid and deck show people there. " +
-                        "One location at a time. Clear it to go back to local.",
+                    if (onBrowse != null) {
+                        "Type a city or ZIP/postal code to browse the Grid and deck there, on any plan. " +
+                            "Nobody there sees you browsing. With Select, Travel mode puts you there too, " +
+                            "so people can find and message you."
+                    } else {
+                        "Type a city or ZIP/postal code and your Grid and deck show people there. " +
+                            "One location at a time. Clear it to go back to local."
+                    },
             )
 
             if (state.ageVerificationRequired) {
                 TravelVerificationBanner(onVerify = onOpenAgeVerification)
-            } else if (state.entitlementRequired) {
-                if (state.previewUsed) {
-                    Text(
-                        text = "You've used this month's Travel preview.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TravelPaywallBanner(onSubscribe = onOpenStore)
             } else {
-                state.errorMessage?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                state.current?.let { dto ->
-                    Text(
-                        text = "Currently in ${dto.city}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (state.trips.isNotEmpty()) TravelTripsList(trips = state.trips, onCancel = onCancelTrip)
-                val selected = state.selectedPlace
-                if (selected != null && onSelectPlace != null) {
-                    TravelGoOrPlan(
-                        place = selected,
-                        isSaving = state.isSaving,
-                        onGoNow = { onPickPlace(selected) },
-                        onPlan = { startsOn, endsOn, announce -> onPlanTrip(selected, startsOn, endsOn, announce) },
-                        onBack = { onSelectPlace(null) },
-                    )
-                }
-                OutlinedTextField(
-                    value = state.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(TravelModeTags.SEARCH_FIELD),
-                    placeholder = { Text(text = "City, ZIP, or postal code") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon =
-                        if (state.isSearching) {
-                            {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    singleLine = true,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    state.searchResults.forEach { place ->
-                        // With trip planning wired, a pick first asks "Go now" or "Plan dates".
-                        TravelPlaceRow(place = place, onPick = { onSelectPlace?.invoke(place) ?: onPickPlace(place) })
-                    }
-                    if (
-                        state.searchResults.isEmpty() &&
-                        !state.isSearching &&
-                        state.searchQuery.trim().length >= TravelLocationStateHolder.MIN_SEARCH_QUERY_LENGTH
-                    ) {
+                if (state.entitlementRequired) {
+                    if (state.previewUsed) {
                         Text(
-                            text = "No places match yet — keep typing.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "You've used this month's Travel preview.",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 4.dp),
                         )
                     }
-                    if (state.searchResults.isNotEmpty()) {
-                        // CC BY 4.0: attribute the data where it is shown.
-                        Text(
-                            text = LegalLinks.GEONAMES_ATTRIBUTION,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp).testTag(TravelModeTags.ATTRIBUTION),
-                        )
-                    }
+                    TravelPaywallBanner(onSubscribe = onOpenStore)
+                }
+                // Without Browse there is nothing to pick while Travel mode is refused, as before.
+                if (!state.entitlementRequired || onBrowse != null) {
+                    TravelPickerBody(
+                        state = state,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onPickPlace = onPickPlace,
+                        onSelectPlace = onSelectPlace,
+                        onPlanTrip = onPlanTrip,
+                        onCancelTrip = onCancelTrip,
+                        onBrowse = onBrowse,
+                        onStopBrowsing = onStopBrowsing,
+                    )
                 }
             }
 
@@ -209,6 +155,119 @@ internal fun TravelModeSheet(
                     },
             ) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.handCursor()) { Text(text = "Close") }
+            }
+        }
+    }
+}
+
+/** The search, its results, the current destination and planned trips (the sheet's picker part). */
+@Composable
+private fun TravelPickerBody(
+    state: TravelLocationUiState,
+    onSearchQueryChange: (String) -> Unit,
+    onPickPlace: (TravelPlaceDto) -> Unit,
+    onSelectPlace: ((TravelPlaceDto?) -> Unit)?,
+    onPlanTrip: (place: TravelPlaceDto, startsOn: String, endsOn: String, announce: Boolean) -> Unit,
+    onCancelTrip: (tripId: String) -> Unit,
+    onBrowse: ((TravelPlaceDto) -> Unit)?,
+    onStopBrowsing: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!state.entitlementRequired) {
+            state.errorMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        state.browse?.let { browse ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().testTag(TravelModeTags.BROWSING)) {
+                Text(
+                    text = "Browsing ${browse.city}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onStopBrowsing,
+                    modifier = Modifier.testTag(TravelModeTags.STOP_BROWSING).handCursor(),
+                ) { Text(text = "Back to nearby") }
+            }
+        }
+        state.current?.let { dto ->
+            Text(
+                text = "Currently in ${dto.city}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (state.trips.isNotEmpty()) TravelTripsList(trips = state.trips, onCancel = onCancelTrip)
+        val selected = state.selectedPlace
+        if (selected != null && onSelectPlace != null) {
+            TravelGoOrPlan(
+                place = selected,
+                isSaving = state.isSaving,
+                onGoNow = { onPickPlace(selected) },
+                onPlan = { startsOn, endsOn, announce -> onPlanTrip(selected, startsOn, endsOn, announce) },
+                onBack = { onSelectPlace(null) },
+                onBrowse = onBrowse?.let { browse -> { browse(selected) } },
+            )
+        }
+        OutlinedTextField(
+            value = state.searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(TravelModeTags.SEARCH_FIELD),
+            placeholder = { Text(text = "City, ZIP, or postal code") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon =
+                if (state.isSearching) {
+                    {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                } else {
+                    null
+                },
+            singleLine = true,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            state.searchResults.forEach { place ->
+                // With trip planning wired, a pick first asks "Go now" or "Plan dates".
+                TravelPlaceRow(place = place, onPick = { onSelectPlace?.invoke(place) ?: onPickPlace(place) })
+            }
+            if (
+                state.searchResults.isEmpty() &&
+                !state.isSearching &&
+                state.searchQuery.trim().length >= TravelLocationStateHolder.MIN_SEARCH_QUERY_LENGTH
+            ) {
+                Text(
+                    text = "No places match yet — keep typing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            if (state.searchResults.isNotEmpty()) {
+                // CC BY 4.0: attribute the data where it is shown.
+                Text(
+                    text = LegalLinks.GEONAMES_ATTRIBUTION,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).testTag(TravelModeTags.ATTRIBUTION),
+                )
             }
         }
     }
@@ -250,6 +309,8 @@ private fun TravelGoOrPlan(
     onGoNow: () -> Unit,
     onPlan: (startsOn: String, endsOn: String, announce: Boolean) -> Unit,
     onBack: () -> Unit,
+    // G3-C: look around without Travel mode, on any plan.
+    onBrowse: (() -> Unit)? = null,
 ) {
     var picking by remember { mutableStateOf(false) }
     // Off by default: a trip is private unless the traveller chooses to be seen before arriving.
@@ -272,6 +333,18 @@ private fun TravelGoOrPlan(
                 modifier = Modifier.weight(1f),
             )
             Switch(checked = announce, onCheckedChange = { announce = it }, modifier = Modifier.handCursor())
+        }
+        if (onBrowse != null) {
+            Text(
+                text = "Browse ${place.city} on any plan; nobody there sees you. Travel mode (Select) puts you there and lets you message people.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onBrowse,
+                enabled = !isSaving,
+                modifier = Modifier.testTag(TravelModeTags.BROWSE).handCursor(enabled = !isSaving),
+            ) { Text("Browse ${place.city}") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onGoNow, enabled = !isSaving, modifier = Modifier.handCursor(enabled = !isSaving)) { Text("Go now") }
@@ -452,6 +525,9 @@ internal object TravelModeTags {
     const val TRIPS = "travel_mode_trips"
     const val GO_OR_PLAN = "travel_mode_go_or_plan"
     const val ANNOUNCE = "travel_mode_announce"
+    const val BROWSE = "travel_mode_browse"
+    const val BROWSING = "travel_mode_browsing"
+    const val STOP_BROWSING = "travel_mode_stop_browsing"
     const val OPEN_SHEET: String = "travel-mode-open-sheet"
     const val SHEET: String = "travel-mode-sheet"
     const val CLEAR: String = "travel-mode-clear"

@@ -244,7 +244,18 @@ cell) only:
   effective location (a traveller matches only where they travel, never by home). The GiST
   pre-filter pads the radius by 1.6 km of cell slack.
 
-Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`.
+- **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a known
+  place's cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell,
+  nobody else's query reads it, and Visiting soon ignores it (trips into the viewer's own area). A
+  browse centre can only be a directory place and every plan gets 12 a day, so it can't be walked
+  cell by cell. The Select reach rule answers only what the Grid's 100 km step already answers: it
+  judges only the target's effective location (Travel point, else home), never a traveller's home,
+  which the Grid never reveals either; only for people the Grid would show (constant for hidden,
+  incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied
+  target answers the same.
+
+Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`,
+`GridBrowseDestinationIntegrationTest`, `DestinationReachIntegrationTest`.
 
 Favorites follow the same rules without a radius: the displayed distance is the public bucket of the
 cell-to-cell distance (as on profile detail), the order key is that public bucket (never finer than the
@@ -549,8 +560,10 @@ as its state.
 
 ### Header, tile and web cache (2026-11-24, Section 2, plans G8, G11, G12)
 
-- Header: avatar, the location pill ("Nearby", or the Travel city while Travel mode is on; never a
-  precise place) which opens the same `TravelModeSheet` and `TravelLocationStateHolder` Swipe uses
+- Header: avatar, the location pill ("Nearby", the browsed city while browsing (G3-C, any plan, with a
+  "Browsing <place> · Back to nearby" row; SWIPE_IMPLEMENTATION_SPEC "Browse a city"), or the Travel
+  city while Travel mode is on; never a precise place) which opens the same `TravelModeSheet` and
+  `TravelLocationStateHolder` Swipe uses
   (Select paywall focus; every travel change reloads the Grid and marks the Swipe deck stale), then
   the Boost control, Refresh (wide windows) and Tonight; no header Filters icon. Below it one chip row for both views: Filters (with its active count),
   Online, Favorites (a view switch, not a filter; it replaced the Nearby/Favorites switch), Fresh,

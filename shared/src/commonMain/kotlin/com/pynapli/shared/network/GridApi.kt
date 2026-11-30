@@ -54,6 +54,13 @@ interface GridApi {
 
     suspend fun clearTravelLocation(): AppResult<Unit>
 
+    /** G3-C "Browse a city" (every plan): a sealed, viewer-only destination for Grid and Swipe requests. */
+    suspend fun startBrowse(request: SetTravelLocationRequestDto): AppResult<com.pynapli.shared.network.dto.BrowseLocationDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError("NOT_SUPPORTED", "Not available."),
+        )
+
     /** Planned trips (Select): Travel mode scheduled ahead. */
     suspend fun listTravelTrips(): AppResult<com.pynapli.shared.network.dto.TravelTripsDto> =
         AppResult.Failure(

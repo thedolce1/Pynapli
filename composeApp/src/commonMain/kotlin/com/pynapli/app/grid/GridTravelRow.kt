@@ -25,11 +25,15 @@ object GridTravelTags {
     const val TURN_OFF = "grid_travel_turn_off"
 }
 
-/** "Browsing Las Vegas · Travel mode", with a way back home right there. */
+/**
+ * "Browsing Las Vegas · Travel mode", with a way back home right there. For a G3-C browse (any
+ * plan, nobody there sees the viewer) it reads "Browsing Las Vegas" with "Back to nearby".
+ */
 @Composable
 internal fun GridTravelRow(
     city: String,
     onTurnOff: () -> Unit,
+    browsing: Boolean = false,
 ) {
     Row(
         modifier =
@@ -44,7 +48,7 @@ internal fun GridTravelRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "Browsing $city · Travel mode",
+            text = if (browsing) "Browsing $city" else "Browsing $city · Travel mode",
             color = PynapliColors.TextPrimary,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
@@ -52,7 +56,7 @@ internal fun GridTravelRow(
             modifier = Modifier.weight(1f),
         )
         PynapliPill(
-            text = "Turn off",
+            text = if (browsing) "Back to nearby" else "Turn off",
             onClick = onTurnOff,
             modifier = Modifier.testTag(GridTravelTags.TURN_OFF),
         )

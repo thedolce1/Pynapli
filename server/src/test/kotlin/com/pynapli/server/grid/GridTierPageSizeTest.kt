@@ -169,6 +169,7 @@ private class NumberedGridRepository(
         filters: DiscoveryFilters,
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
+        browseCenter: com.pynapli.server.location.BrowseCenter?,
     ): GridQueryResult {
         val start = cursor?.orderBucket?.plus(1) ?: 0
         val page = cards.drop(start).take(limit)

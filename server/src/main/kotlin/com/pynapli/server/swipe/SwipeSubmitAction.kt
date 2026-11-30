@@ -1,5 +1,6 @@
 package com.pynapli.server.swipe
 
+import com.pynapli.server.location.centerFor
 import com.pynapli.server.profiling.profile
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
@@ -20,6 +21,10 @@ internal class SwipeSubmitAction(
     private val subscriptionService: SubscriptionService?,
     private val clock: Clock,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // G3-C: the deck's browse centre keeps destination cards actionable; likes toward people there
+    // stay Select (DestinationReachPolicy).
+    private val browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     suspend fun submitAction(
         viewerUserId: UUID,
@@ -60,6 +65,8 @@ internal class SwipeSubmitAction(
             } catch (error: SwipeDeckTokenException) {
                 throw SwipeException(error.code)
             }
+        val browseCenter =
+            browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
         val preconditions =
             profile("swipe.action.preconditions") {
                 repository.checkActionPreconditions(
@@ -69,6 +76,7 @@ internal class SwipeSubmitAction(
                     targetUserId = targetUserId,
                     radiusMeters = SWIPE_MAX_RADIUS_METERS,
                     now = now,
+                    browseCenter = browseCenter,
                 )
             }
         if (!preconditions.deckCardActionable) {
@@ -91,6 +99,15 @@ internal class SwipeSubmitAction(
         // (and so match) someone who now hides from the viewer. Same answer as any ineligible target.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) {
             throw SwipeException("INVALID_SWIPE_TARGET")
+        }
+        // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
+        // viewer's real reach needs Select. The rule reads where both really are, never the token.
+        if (action != SwipeAction.PASS) {
+            when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
+                com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
+                com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
+                else -> Unit
+            }
         }
 
         // "Allow notes with Pineapple Likes" off: refuse the note, not the like. Nothing is spent, so

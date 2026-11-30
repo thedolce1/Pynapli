@@ -87,6 +87,7 @@ class SqlDelightSwipeActionQueueStore(
                 ),
             action = action,
             noteText = noteText,
+            browseToken = browseToken,
         )
 
     private fun PersistedQueuedSwipeAction.toQueuedAction(): QueuedSwipeAction =
@@ -106,6 +107,7 @@ class SqlDelightSwipeActionQueueStore(
                 ),
             action = action,
             noteText = noteText,
+            browseToken = browseToken,
         )
 
     companion object {
@@ -134,6 +136,8 @@ private data class PersistedQueuedSwipeAction(
     val card: PersistedSwipeCard,
     val action: String,
     val noteText: String?,
+    // G3-C; absent in queues written before it.
+    val browseToken: String? = null,
 )
 
 @Serializable

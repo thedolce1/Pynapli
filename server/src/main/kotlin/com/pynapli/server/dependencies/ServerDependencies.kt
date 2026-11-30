@@ -33,6 +33,7 @@ import com.pynapli.server.grid.SavedGridFilterService
 import com.pynapli.server.location.LocationService
 import com.pynapli.server.location.TravelLocationService
 import com.pynapli.server.location.TravelPlaceSearchService
+import com.pynapli.server.location.asResolver
 import com.pynapli.server.media.JdbcMediaCleanupRepository
 import com.pynapli.server.media.JdbcMediaRepository
 import com.pynapli.server.media.LocalMediaUploadStorage
@@ -115,6 +116,7 @@ class ServerDependencies(
     val travelTripService: com.pynapli.server.location.TravelTripService? = null,
     val travelTripWorker: com.pynapli.server.location.TravelTripWorker? = null,
     val travelPlaceSearchService: TravelPlaceSearchService,
+    val destinationBrowseService: com.pynapli.server.location.DestinationBrowseService? = null,
     val presenceService: PresenceService,
     val gridService: GridService,
     val messagingService: MessagingService,
@@ -276,6 +278,7 @@ class ServerDependencies(
                     cursorCodec = ActivityCursorCodec(config.activityCursorSecret),
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -402,6 +405,7 @@ class ServerDependencies(
                     rateLimitService = core.rateLimitService,
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
+                    browseCenters = commerceTravel.destinationBrowseService.asResolver(),
                 )
             val tonight =
                 buildTonightDependencies(
@@ -477,6 +481,7 @@ class ServerDependencies(
                     travelLocationRepository = core.travelLocationRepository,
                     contactBlockTokens = core.contactBlockTokens,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             val swipe =
                 buildSwipeDependencies(
@@ -497,6 +502,8 @@ class ServerDependencies(
                     matchConversationOpener = messaging.messagingService.matchConversationOpener,
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
+                    browseCenters = commerceTravel.destinationBrowseService.asResolver(),
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
                 )
             return ServerDependencies(
                 config = config,
@@ -538,6 +545,7 @@ class ServerDependencies(
                     com.pynapli.server.location
                         .TravelTripWorker(commerceTravel.travelTripService),
                 travelPlaceSearchService = commerceTravel.travelPlaceSearchService,
+                destinationBrowseService = commerceTravel.destinationBrowseService,
                 presenceService = core.presenceService,
                 gridService = grid.gridService,
                 messagingService = messaging.messagingService,

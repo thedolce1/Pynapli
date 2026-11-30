@@ -82,7 +82,7 @@ fun GridScreen(
     LaunchedEffect(stateHolder) {
         // Travel switched on or off (from Swipe) while the Grid was away: the cards are another place's.
         val leftWith = stateHolder.travelKeyWhenLeft
-        if (leftWith != null && leftWith != travelState.current.travelKey()) stateHolder.invalidate()
+        if (leftWith != null && leftWith != travelState.discoveryKey()) stateHolder.invalidate()
         stateHolder.primeFromCacheThenLoad()
     }
 
@@ -140,8 +140,7 @@ fun GridScreen(
                 travelLocationStateHolder
                     ?.state
                     ?.value
-                    ?.current
-                    .travelKey()
+                    .discoveryKey()
             stateHolder.rememberScroll(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
             if (favoritesGridState != null) {
                 favoritesStateHolder?.rememberScroll(favoritesGridState.firstVisibleItemIndex, favoritesGridState.firstVisibleItemScrollOffset)
@@ -202,11 +201,13 @@ fun GridScreen(
             scope.launch { if (stateHolder.applyNewNearby()) gridState.scrollToItem(0) }
         },
         onOpenTravel = travelLocationStateHolder?.let { { travelSheetVisible = true } },
-        travelCityName = travelState.current?.city,
+        travelCityName = travelState.discoveryPlaceLabel,
+        browsingCity = travelState.isBrowsing,
         onTurnOffTravel = {
             travelLocationStateHolder?.let { holder ->
                 scope.launch {
-                    holder.clear()
+                    // "Back to nearby" ends a browse (G3-C); "Turn off" ends Travel mode.
+                    if (holder.state.value.isBrowsing) holder.stopBrowsing() else holder.clear()
                     stateHolder.refresh()
                 }
             }
@@ -285,6 +286,22 @@ fun GridScreen(
                     reloadForNewPlace()
                 }
             },
+            // G3-C: any plan browses a city's Grid; nobody there sees the viewer.
+            onBrowse = { place ->
+                scope.launch {
+                    if (travelLocationStateHolder.startBrowse(place)) {
+                        travelSheetVisible = false
+                        reloadForNewPlace()
+                    }
+                }
+            },
+            onStopBrowsing = {
+                travelSheetVisible = false
+                scope.launch {
+                    travelLocationStateHolder.stopBrowsing()
+                    reloadForNewPlace()
+                }
+            },
         )
     }
 
@@ -321,7 +338,12 @@ fun GridScreen(
         onOpenPhotoVerification = onOpenPhotoVerification,
         // The pager's locked "See plans" page: the same plan the banner sells.
         onOpenStore = { onOpenUnlockStore(state.unlockTier) },
+        browsingPlaceLabel = travelState.browse?.city,
+        onOpenSelectStore = onOpenTravelStore,
     )
 }
 
 private fun com.pynapli.shared.network.dto.TravelLocationDto?.travelKey(): String = this?.let { "${it.city}|${it.latitude}|${it.longitude}|${it.activeFrom}" } ?: "none"
+
+/** Where the Grid is ranked from: Travel mode plus a G3-C browse, so a change to either reloads it. */
+private fun TravelLocationUiState?.discoveryKey(): String = "${this?.current.travelKey()}|${this?.browse?.browseToken ?: "nearby"}"

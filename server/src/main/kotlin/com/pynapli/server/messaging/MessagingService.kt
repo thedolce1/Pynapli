@@ -36,6 +36,8 @@ class MessagingService(
     private val productMetrics: ProductMetrics? = null,
     // "Hide from people you know" (viewer side only): pair with JdbcMessagingRepository's tokens.
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // G3-C: reaching people in another city is Select (DestinationReachPolicy).
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     private val featureAccess = MessagingFeatureAccess(subscriptionService)
     private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility)
@@ -50,6 +52,7 @@ class MessagingService(
             realtimePublisher = realtimePublisher,
             featureAccess = featureAccess,
             riskPolicyService = riskPolicyService,
+            destinationReachPolicy = destinationReachPolicy,
         )
     private val messageActions =
         MessagingMessageActions(

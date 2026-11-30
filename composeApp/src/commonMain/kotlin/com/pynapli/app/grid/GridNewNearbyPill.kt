@@ -94,8 +94,7 @@ internal fun GridNewNearbyPill(
                         onClickLabel = if (movedOrderReady) "Show people near where you are" else "Show new people nearby",
                         role = Role.Button,
                         onClick = onClick,
-                    )
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ).padding(horizontal = 14.dp, vertical = 7.dp)
                     .testTag(GridNewNearbyTags.PILL),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

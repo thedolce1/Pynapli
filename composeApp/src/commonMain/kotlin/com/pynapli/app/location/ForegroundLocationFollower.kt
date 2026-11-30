@@ -82,7 +82,7 @@ class ForegroundLocationFollower(
 /**
  * The follower for this graph; the shell supplies only its [scope] (main thread) and whether the OS
  * or browser permission is granted right now. Device movement moves the Grid only while Travel mode
- * is off: a travelling viewer's Grid is centred on the travel place.
+ * is off and no city is being browsed: then the Grid is centred on the travel place or the browsed city.
  */
 fun PynapliAppGraph.foregroundLocationFollower(
     scope: CoroutineScope,
@@ -94,10 +94,8 @@ fun PynapliAppGraph.foregroundLocationFollower(
         scope = scope,
         allowed = { silentLocationRefreshAllowed(osPermissionGranted()) },
         movementMovesGrid = {
-            travelLocationStateHolder
-                ?.state
-                ?.value
-                ?.current == null
+            val travel = travelLocationStateHolder?.state?.value
+            travel?.current == null && travel?.isBrowsing != true
         },
     )
 
