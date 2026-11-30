@@ -30,6 +30,10 @@ data class GridUiState(
     // People the last quiet refresh found who are not on screen yet: the "N new nearby" pill. The
     // shown order never changes under the finger; tapping the pill (or refreshing) applies it.
     val newNearbyCount: Int = 0,
+    // G3-E: the device moved to another cell while the app was open, and the order for where the
+    // viewer is now waits behind the pill ("Updated for where you are") because they are scrolled
+    // down or mid-gesture. Applied on tap or once they are back at the top, never under the finger.
+    val movedOrderReady: Boolean = false,
     // The server widened a sparse first page beyond the chosen distance: a quiet note says so.
     val widened: Boolean = false,
     // G3-G: how far it searched ("Showing people up to 250 km away"); null from an older server.

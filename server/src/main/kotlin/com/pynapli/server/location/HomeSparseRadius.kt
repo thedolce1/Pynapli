@@ -56,8 +56,8 @@ class JdbcHomeSparseRadius(
     private fun java.sql.Connection.actorCell(actorUserId: UUID): Pair<Double, Double>? =
         prepareStatement(
             """
-            SELECT ST_X(pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.geom))::geometry) AS longitude,
-                   ST_Y(pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.geom))::geometry) AS latitude
+            SELECT ST_X(pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom))::geometry) AS longitude,
+                   ST_Y(pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom))::geometry) AS latitude
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id

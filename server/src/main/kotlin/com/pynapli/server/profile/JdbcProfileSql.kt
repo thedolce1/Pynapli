@@ -181,7 +181,7 @@ internal object JdbcProfileSql {
         JOIN discovery_settings ds ON ds.user_id = u.id
         LEFT JOIN account_risk_states target_risk ON target_risk.user_id = u.id
         LEFT JOIN LATERAL (
-            SELECT COALESCE(viewer_travel.own_geom, viewer_travel.geom, viewer_home.geom) AS geom
+            SELECT COALESCE(viewer_travel.own_geom, viewer_travel.geom, viewer_home.own_geom) AS geom
             FROM user_locations viewer_home
             LEFT JOIN travel_locations viewer_travel
               ON viewer_travel.user_id = viewer_home.user_id

@@ -131,6 +131,16 @@ class GridStateHolder(
     private var pendingAt: TimeMark? = null
     private var liveRefreshInFlight = false
 
+    /**
+     * True while [pendingFeed] is the order for the place the viewer moved to ([followMovement],
+     * G3-E), not only people new to the same place. It is held even with nobody new in it, and the
+     * pill reads "Updated for where you are".
+     */
+    private var heldForMovement = false
+
+    /** Bumped by every [followMovement] answer, so a liveness answer asked before the move is dropped. */
+    private var movementAnswers = 0
+
     /** How many of the shown cards came from page one (the slots a page-one refresh speaks for). */
     private var pageOneSize = 0
 
@@ -143,7 +153,10 @@ class GridStateHolder(
     private fun clearPendingNewNearby() {
         pendingFeed = null
         pendingAt = null
-        _state.update { if (it.newNearbyCount == 0) it else it.copy(newNearbyCount = 0) }
+        heldForMovement = false
+        _state.update {
+            if (it.newNearbyCount == 0 && !it.movedOrderReady) it else it.copy(newNearbyCount = 0, movedOrderReady = false)
+        }
     }
 
     suspend fun load(quiet: Boolean = false) {
@@ -316,6 +329,7 @@ class GridStateHolder(
         if (inFlightLoad != null || liveRefreshInFlight) return
         val generation = feedGeneration
         val filters = current.filters
+        val movementsBefore = movementAnswers
         liveRefreshInFlight = true
         try {
             val feed =
@@ -329,40 +343,136 @@ class GridStateHolder(
                 }
             // A reload, filter change or sign-out happened meanwhile: this answer describes old cards.
             if (generation != feedGeneration || _state.value.filters != filters) return
+            // The viewer moved while this was on the wire: it may rank the old place, and the newer
+            // movement answer already updated the cards.
+            if (movementAnswers != movementsBefore) return
             val answeredAt = timeSource.markNow()
             liveAt = answeredAt
             _serverHasLocation.value = true
-            val shownIds = _state.value.cards.mapTo(HashSet()) { it.id }
-            val newCount = newNearbyCount(feed, shownIds)
-            val freshById = feed.cards.associateBy { it.id }
-            // The shown cards this answer speaks for: all of them when it is the whole result (no next
-            // page), otherwise the slots that came from page one. Cards from later pages are beyond
-            // what a page-one refresh can see, so they keep their last known state until a reload or
-            // a presence delta (a known limitation of refreshing page one only).
-            val coveredSlots = if (feed.nextCursor == null) Int.MAX_VALUE else pageOneSize
-            _state.update { shownState ->
-                shownState.copy(
-                    cards =
-                        shownState.cards.mapIndexed { index, shown ->
-                            val fresh = freshById[shown.id]
-                            when {
-                                // Same slot, newer facts; the tile colours stay put so nothing flickers.
-                                fresh != null -> fresh.copy(linkedPartnerTone = shown.linkedPartnerTone)
-                                // Gone from the answer that covers this slot (hidden, incognito, moved
-                                // away): never keep a stale green dot. The card stays put (no reorder
-                                // under the finger) with its presence unknown until the order is applied.
-                                index < coveredSlots -> shown.withPresenceUnknown()
-                                else -> shown
-                            }
-                        },
-                    newNearbyCount = newCount,
-                )
-            }
-            pendingFeed = if (newCount > 0) feed else null
-            pendingAt = if (newCount > 0) answeredAt else null
+            val newCount = mergeIntoShownCards(feed)
+            // A held order for where the viewer moved stays held (this answer is the same place, newer).
+            val hold = newCount > 0 || heldForMovement
+            pendingFeed = if (hold) feed else null
+            pendingAt = if (hold) answeredAt else null
         } finally {
             liveRefreshInFlight = false
         }
+    }
+
+    /**
+     * Updates the cards already on screen in place from a fresh first page, never moving one, and
+     * returns how many people in [feed] are not on screen yet (also written as the pill count).
+     */
+    private fun mergeIntoShownCards(feed: GridFeedUi): Int {
+        val shownIds = _state.value.cards.mapTo(HashSet()) { it.id }
+        val newCount = newNearbyCount(feed, shownIds)
+        val freshById = feed.cards.associateBy { it.id }
+        // The shown cards this answer speaks for: all of them when it is the whole result (no next
+        // page), otherwise the slots that came from page one. Cards from later pages are beyond
+        // what a page-one refresh can see, so they keep their last known state until a reload or
+        // a presence delta (a known limitation of refreshing page one only).
+        val coveredSlots = if (feed.nextCursor == null) Int.MAX_VALUE else pageOneSize
+        _state.update { shownState ->
+            shownState.copy(
+                cards =
+                    shownState.cards.mapIndexed { index, shown ->
+                        val fresh = freshById[shown.id]
+                        when {
+                            // Same slot, newer facts; the tile colours stay put so nothing flickers.
+                            fresh != null -> fresh.copy(linkedPartnerTone = shown.linkedPartnerTone)
+                            // Gone from the answer that covers this slot (hidden, incognito, moved
+                            // away): never keep a stale green dot. The card stays put (no reorder
+                            // under the finger) with its presence unknown until the order is applied.
+                            index < coveredSlots -> shown.withPresenceUnknown()
+                            else -> shown
+                        }
+                    },
+                newNearbyCount = newCount,
+            )
+        }
+        return newCount
+    }
+
+    /**
+     * The viewer's device moved to another cell while the app was open (G3-E, foreground location
+     * watch) and the server now holds the new cell: page one for where they are now, without ever
+     * moving a card under the finger, a spinner or a full reload.
+     *
+     * The answer first updates the shown cards in place (distances and presence of everyone still on
+     * page one), then the new order is held. It is applied at once, in place, when the viewer is
+     * settled at the top ([setViewportSettledAtTop]: first row showing, not scrolling, no profile
+     * open, Nearby showing; off screen, the remembered scroll is at the top). The screen's top keeper
+     * ([attachTopKeeper]) pins the viewport to the top first, so the tiles animate into their new
+     * slots instead of the grid following the old first card. Otherwise it waits behind the pill
+     * ("Updated for where you are"), applied on tap or once the viewer is back at the top.
+     *
+     * Not a [load]: no generation bump (a page being appended survives until the order applies), no
+     * spinner, no error; a failure is a silent no-op. A load already on the wire may have been asked
+     * before the server had the new cell, so it is awaited and this asks again.
+     */
+    suspend fun followMovement() {
+        inFlightLoad?.applied?.await()
+        val current = _state.value
+        if (current.cards.isEmpty()) {
+            // Nothing on screen to keep in place (an empty result): a quiet load answers for the new cell.
+            load(quiet = true)
+            return
+        }
+        val generation = feedGeneration
+        val filters = current.filters
+        val feed = runCatchingCancellable { repository.loadGrid(filters) }.getOrNull() ?: return
+        if (generation != feedGeneration || _state.value.filters != filters) return
+        movementAnswers += 1
+        val answeredAt = timeSource.markNow()
+        liveAt = answeredAt
+        _serverHasLocation.value = true
+        mergeIntoShownCards(feed)
+        // The same people in the same order (a short hop): the in-place update was the whole change.
+        // Not when the answer is the whole result and shorter: someone shown is no longer in it.
+        val shownIds = _state.value.cards.map { it.id }
+        val sameOrder = feed.cards.map { it.id } == shownIds.take(feed.cards.size)
+        if (sameOrder && (feed.nextCursor != null || shownIds.size == feed.cards.size)) {
+            // An order held from an earlier move no longer describes where the viewer is.
+            clearPendingNewNearby()
+            return
+        }
+        pendingFeed = feed
+        pendingAt = answeredAt
+        heldForMovement = true
+        _state.update { it.copy(movedOrderReady = true) }
+        if (settledAtTop()) applyMovedOrderInPlace()
+    }
+
+    private val viewportSettledAtTop = MutableStateFlow(true)
+
+    /** Pins the Grid's viewport to the top before an in-place order swap; null while the Grid is not composed. */
+    private var topKeeper: (() -> Unit)? = null
+
+    /**
+     * The Grid screen supplies [keeper] while composed: called synchronously right before an order
+     * for a new place is swapped in at the top, so it can `requestScrollToItem(0)` against the very
+     * measure that sees the new cards.
+     */
+    fun attachTopKeeper(keeper: (() -> Unit)?) {
+        topKeeper = keeper
+    }
+
+    /**
+     * The Grid screen reports whether the viewer is settled at the top: the first row showing, no
+     * scroll or fling in progress, no profile open and Nearby showing. Returning to the top applies a
+     * held order for where the viewer moved ([followMovement]).
+     */
+    suspend fun setViewportSettledAtTop(settled: Boolean) {
+        viewportSettledAtTop.value = settled
+        if (settled && heldForMovement && _onScreen.value) applyMovedOrderInPlace()
+    }
+
+    private fun settledAtTop(): Boolean = if (_onScreen.value) viewportSettledAtTop.value else scrollAnchor.index == 0
+
+    private suspend fun applyMovedOrderInPlace() {
+        if (!heldForMovement || pendingFeed == null || inFlightLoad != null) return
+        topKeeper?.invoke()
+        applyHeldPage()
     }
 
     /**
@@ -371,17 +481,24 @@ class GridStateHolder(
      * load already on the wire nothing is applied: that load answers instead.
      */
     suspend fun applyNewNearby(): Boolean {
-        val feed = pendingFeed ?: return false
-        val answeredAt = pendingAt
+        if (pendingFeed == null) return false
         if (inFlightLoad != null) {
             clearPendingNewNearby()
             return false
         }
+        return applyHeldPage()
+    }
+
+    /** Applies [pendingFeed] (new order, cursor and paywall together); callers checked no load is on the wire. */
+    private suspend fun applyHeldPage(): Boolean {
+        val feed = pendingFeed ?: return false
+        val answeredAt = pendingAt
         // A page-two request started against the old order must not append onto the new one.
         feedGeneration += 1
         appliedGeneration = feedGeneration
         pendingFeed = null
         pendingAt = null
+        heldForMovement = false
         loadedAt = answeredAt ?: timeSource.markNow()
         pageOneSize = feed.cards.size
         _state.update { current ->
@@ -395,6 +512,7 @@ class GridStateHolder(
                 paywallUpgradeTier = feed.resultLimitUpgradeTier,
                 isLoadingMore = false,
                 newNearbyCount = 0,
+                movedOrderReady = false,
             )
         }
         saveSnapshot(feed.cards)
@@ -676,8 +794,10 @@ class GridStateHolder(
             val kept = pending.copy(cards = pending.cards.filterNot { it.id == userId })
             val shownIds = _state.value.cards.mapTo(HashSet()) { it.id }
             val newCount = newNearbyCount(kept, shownIds)
-            pendingFeed = if (newCount > 0) kept else null
-            if (newCount == 0) pendingAt = null
+            // An order for where the viewer moved stays held with nobody new in it.
+            val hold = newCount > 0 || heldForMovement
+            pendingFeed = if (hold) kept else null
+            if (!hold) pendingAt = null
             _state.update { it.copy(newNearbyCount = newCount) }
         }
         // Keep the cold-start cache in step, so someone just blocked or hidden never paints again.
@@ -774,6 +894,7 @@ class GridStateHolder(
         liveAt = null
         pendingFeed = null
         pendingAt = null
+        heldForMovement = false
         pageOneSize = 0
         // The next account starts from its own stored filters (none on this device yet).
         filtersRestored = false

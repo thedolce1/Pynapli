@@ -44,10 +44,12 @@ object IosPynapliEntry {
     /**
      * The root view controller.
      *
-     * @param onUseCurrentLocation Swift asks CoreLocation for a one-shot fix and feeds it back
-     *   through `graph.pynapliAppGraph.locationStateHolder`. One-shot on purpose: the Android policy
-     *   check (`scripts/android-location-policy-check.ps1`) forbids background or continuous
-     *   updates, and iOS should not diverge from that.
+     * @param onUseCurrentLocation Swift asks CoreLocation for a one-shot fix (requesting When-In-Use
+     *   authorization if needed) and feeds it back through `graph.pynapliAppGraph.locationStateHolder`.
+     *   This is the only place that asks. Keeping the Grid current while the app is open is the
+     *   separate foreground watch (`IosAppGraph.onLocationWatchWanted` / `foregroundLocationFix`,
+     *   G3-E), which never asks and stops with `stopRealtime`; no background location, matching
+     *   `scripts/android-location-policy-check.ps1` on Android.
      * @param onPickMediaForAlbum Swift presents `PHPickerViewController` for the given album.
      * @param onPickConversationPhoto Same picker, for the conversation composer.
      * @param storePurchasesAvailable Leave false until StoreKit 2 lands, matching the web shell.

@@ -215,13 +215,53 @@ Already written and type-checked: `composeApp/src/iosMain/.../notifications/IosP
 not Keychain: a device token is not a secret and should die with an uninstall, matching Android's
 SharedPreferences choice).
 
-Remaining, all Swift: CoreLocation one-shot fix (matching the policy
-`android-location-policy-check.ps1` enforces — no background location, no continuous updates),
+Remaining, all Swift: CoreLocation one-shot fix for "Share my location" plus the G3-E foreground
+watch below (matching the policy `android-location-policy-check.ps1` enforces on Android: no
+background location, continuous updates only in the foreground watch, stopped on background),
 `PHPickerViewController` for photos, APNs registration, permission prompts, and the Firebase Apple
 SDK for Crashlytics and App Check.
 
 CoreLocation was deliberately not written in Kotlin: the delegate/threading model is exactly the kind
 of interop that compiles cleanly and misbehaves at runtime, and it is short in Swift.
+
+**Foreground location watch (G3-E, Kotlin side written 2026-11-29, Swift side open).** Kotlin decides
+when the watch runs and what is sent (GRID_IMPLEMENTATION_SPEC "Location Strategy"); Swift only
+starts or stops one `CLLocationManager` and forwards fixes. The Kotlin seam is on `IosAppGraph` and
+rides with `startRealtime`/`stopRealtime`, so it is wired by the `scenePhase` hook above. When-In-Use
+only: `allowsBackgroundLocationUpdates` stays false, no `UIBackgroundModes` location entry and no
+Info.plist key beyond `NSLocationWhenInUseUsageDescription`. The watch never requests authorization;
+"Share my location" is the only place that asks. Untested sketch:
+
+```swift
+final class LocationWatch: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let graph: IosAppGraph
+    init(graph: IosAppGraph) {
+        self.graph = graph
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        manager.distanceFilter = 200
+        // Set before the first graph.startRealtime().
+        graph.onLocationWatchWanted = { [weak self] wanted in
+            wanted.boolValue ? self?.manager.startUpdatingLocation() : self?.manager.stopUpdatingLocation()
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        graph.locationAuthorizationChanged(authorizedWhenInUse: status == .authorizedWhenInUse || status == .authorizedAlways)
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let fix = locations.last else { return }
+        graph.foregroundLocationFix(latitude: fix.coordinate.latitude,
+                                    longitude: fix.coordinate.longitude,
+                                    horizontalAccuracyMeters: fix.horizontalAccuracy)
+    }
+}
+```
+
+Never log the fix. The common `ForegroundLocationFollower` applies eligibility, cell-only sends, the
+changed-cell rule and the 45 s throttle, so none of that belongs in Swift.
 
 ### 5. StoreKit 2 (~2–3 days, can follow first release)
 Implement `StorePurchaseGateway` against StoreKit 2 and verify receipts server-side. The server

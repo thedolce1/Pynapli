@@ -259,6 +259,29 @@ cell) only:
   the Grid ranks from, so "among the nearest 5,000" is a function of the cell order the cards already show.
 - **Displayed distance beyond 100 km (G3-G, V135):** 25 km buckets up to 250 km, then 50 km buckets
   (`pynapli_public_distance_m`, mirrored by `DistanceRounding`); under 100 km nothing changed.
+- **Public cell, ~5 minutes behind (V134, founder decision 2026-11-29):** others see a member's new
+  cell only after about 5 minutes in it, so a member watched while moving does not leave a trail of
+  cells, one per update. `user_locations.geom` is the PUBLIC cell, the one every reader that looks
+  at a person *as seen by someone else* uses: Grid membership, distance bucket and order on the
+  target side, profile distance, favorites distance, the Tonight feed (owner distance and zone),
+  Activity row distances (actor side), Swipe deck membership and action eligibility of the target,
+  rewound cards, and the reach rule's target side. Its GiST index is unchanged. `own_geom` is the
+  member's latest reported cell and is used only where the member is the viewer: their own Grid,
+  Swipe, Visiting soon and Tonight centres, the distances they see, the reach rule's actor side and
+  the impossible-travel signal, so their own Grid follows them at once. `public_pending_since`
+  marks a pending cell; it becomes public 5 minutes after it was first reported: on the member's
+  next report in that cell (two reports 5+ minutes apart), or by `PublicLocationPromotionWorker`'s
+  minute sweep for a member who stopped sending (partial index on the pending column). A
+  first-ever location is public at once, so new members appear immediately; moving back to the
+  public cell clears the pending one. The trigger `user_locations_store_public_cell` (after V116's
+  snap) applies this for every writer; a writer that sets only `geom` (seeds, scripts, tests, an
+  older build mid-deploy) places both cells at once. Both columns hold cells only, accuracy NULL.
+  Travel and browse centres are unaffected (picked places). Proof:
+  `PublicLocationCellDelayIntegrationTest`.
+- **Known residual (hide distance):** someone who hides distance shows no distance and gets a
+  location-independent order bucket, but radius membership is still judged on their real (public)
+  cell, so a viewer stepping the radius chips can still learn roughly how far they are (to the
+  radius steps). Recorded, not fixed.
 
 - **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a
   cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell, nobody
@@ -414,7 +437,9 @@ Location should be useful but battery-conscious and privacy-aware.
 - Use last known location for instant first render.
 - Request fresh location after initial render.
 - Use while-in-use location by default.
-- Avoid continuous exact GPS streaming.
+- No continuous exact GPS streaming. The one continuous source is the foreground watch (below):
+  balanced power / hundred-metre accuracy, a 200 m minimum distance, only while the app is in front,
+  and only the cell is ever sent.
 - Snap to coarse cells and coarse buckets, never per-request noise (see Location privacy).
 - Respect hide-distance settings, including in ordering.
 - Stop active location updates when app backgrounds.
@@ -439,6 +464,17 @@ Current implementation:
 - Denied location keeps the Grid in a recovery state: no Grid cards are shown, the `Use current location` action remains available, and the app displays `Location permission is required to load nearby profiles.` after Android permission denial. Under it the state says neutrally what not sharing costs ("Without your location, you won't appear to anyone nearby."), and when asking again cannot help (permission blocked for good, location services off, a browser that remembers the refusal) it offers "Open Settings" on Android or directions to the site setting on the web (ONBOARDING_AUTH_SPEC, Permissions).
 - Resume refresh (2026-11-24, Section 1): on app resume (Android `onStart`, and once at cold start after the session settles) and on a web tab becoming visible (and a signed-in page load), the silent refresh runs iff `silentLocationRefreshAllowed` holds: signed in, not in the sign-up stepper, the OS or browser permission *already* granted, and the server already holding a current location for this account, seen as the last live Grid answer not being `LOCATION_REQUIRED` (`GridStateHolder.serverHasLocation`: null until a live answer and after sign-out, so cached cards never count; no location is echoed to the client). Nothing about it is stored on the device. A cold start waits up to 20 s for that first live answer. A member who skipped at sign-up has no server location, so another account's OS grant on the same device never sends theirs. Travel needs no exception: a Travel-mode viewer without a current location is answered `LOCATION_REQUIRED` (`GridTravelOnlyViewerTest`), because the viewer lookup reads `user_locations` and only overlays the travel point. Accepted residual: an existing member who signs in on someone else's device where location is already granted gets their location refreshed without a new prompt, as on Grindr. Such a member gets a fresh fix, silently: no progress, no error text, never a prompt (Android checks the permission; the web checks `navigator.permissions` reports `granted` first). Android uses a last-known fix under 2 minutes old, else one cancellable `getCurrentLocation` that `onStop` cancels. `LocationStateHolder.refreshInBackground` applies the thresholds above plus one more rule: a fix still in the last sent 0.01-degree cell is not sent. When it is sent, the grid refreshes quietly (cards swap in place). The movement anchor stays in memory only, so the first fix after a process start is always sent. Coordinates are never logged.
 - Sign-out resets `LocationStateHolder` (state, anchor, and any submit still in flight), so the next account on the device sends its own first fix.
+- Foreground watch (G3-E, 2026-11-29; "a member on a streetcar down St Clair"): while the app is in front, Grindr keeps the grid current as you move, and so does Pynapli. Each shell runs an OS watch only while the app is in front, the account is eligible and the permission is *already* granted; it never prompts. Eligibility is `foregroundLocationWatchEligible` (the account half of `silentLocationRefreshAllowed`, live: signed in, not in the sign-up stepper, `serverHasLocation == true`), so a sign-in, sign-out or first live Grid answer starts or stops the watch in place.
+  - Android: `AndroidForegroundLocationWatch`, `LocationManagerCompat.requestLocationUpdates` on the network provider (GPS only when it is the one left), `QUALITY_BALANCED_POWER_ACCURACY`, an update at most every 30 s and only after 200 m, `LocationListenerCompat` (minSdk 23). Started from `onStart`, a permission grant and eligibility changes; `MainActivity.onStop` stops it, which `scripts/android-location-policy-check.ps1` asserts (continuous updates are allowed only in that file).
+  - iOS: CoreLocation stays in Swift (IOS_BRINGUP_PLAN step 4). `IosAppGraph.onLocationWatchWanted` tells Swift when to start or stop one `CLLocationManager` (`distanceFilter` 200 m, `kCLLocationAccuracyHundredMeters`, When-In-Use only, no background updates, no new Info.plist key); Swift forwards fixes to `foregroundLocationFix` and authorization to `locationAuthorizationChanged`. It rides with `startRealtime`/`stopRealtime`.
+  - Web: `navigator.geolocation.watchPosition` (`enableHighAccuracy: false`, `maximumAge` 30 s) only after the Permissions API reports `granted` and while the tab is visible; `clearWatch` on a hidden tab, sign-out or a revocation (error code 1, silently).
+  - Desktop dev shell: none (fixed coordinate).
+  - Every fix goes through `ForegroundLocationFollower` (common): the eligibility check again, then the silent submit (cell only, only when the cell changed and the move passed 250 m), at most one send every 45 s counted from each attempt, failed ones included. Fixes inside the window are conflated and the newest is sent when it ends, so the last cell of a trip is never lost. That is at most 80 sends an hour on a highway, under the server's `LOCATION_UPDATE` 360 an hour. Fixes are never logged.
+  - When a send moved the cell, the Grid follows with `GridStateHolder.followMovement`, never `load()`: whatever the distance, no spinner and no full reload. In Travel mode the Grid is centred on the travel place, so the home cell is still sent silently but the Grid is not refetched. (No city-browse mode exists on this base; when one lands it joins Travel in `movementMovesGrid`.)
+  - `followMovement` fetches page one for the current filters, updates the shown tiles in place (distances and presence of everyone still on page one), then holds the new order. If the viewer is settled at the top (first row showing, no scroll or fling, no profile open, Nearby showing; off screen, the remembered scroll is at the top), it swaps in at once: `GridScreen`'s top keeper calls `requestScrollToItem(0, offset)` first, so the viewport stays put and tiles animate into their new slots (`animateItem`) instead of the lazy grid following the old first card. Otherwise the pill reads "Updated for where you are" (`GridUiState.movedOrderReady`, which outranks the "N new nearby" count) and the order applies on tap or once the viewer is back at the top. The same people in the same order (a short hop) needs no pill. A liveness refresh keeps a held movement order; one asked before the move is dropped; a load, filter change, travel change or sign-out drops it.
+  - What others see lags on purpose: the server keeps a member's public cell about 5 minutes behind
+    their latest one ("Location privacy", V134), while their own Grid uses the latest cell at once.
+  - Watched app-wide while in front, not only on Grid and Swipe: the cost is one balanced-power request with a 200 m floor, the throttle caps sends, and the server's cell also serves Swipe, Messages and profile distances. A per-tab start/stop would add churn on every tab switch for little battery gain.
 
 ## Client Implementation
 
@@ -552,7 +588,8 @@ as its state.
   cards from later pages are left as they were (only page one is fetched),
   and people not on screen are held back behind an "N new nearby" pill (`GridNewNearbyPill`).
   Tapping the pill, pull-to-refresh or the wide-window Refresh button applies the held-back order and
-  scrolls to the top.
+  scrolls to the top. A move to another cell while scrolled down holds the order for the new place
+  behind the same pill, reading "Updated for where you are" (G3-E; "Location Strategy").
 - `refreshLive` is not a `load()`: it never bumps the feed generation (a page being appended
   survives), never touches filters, spinner or errors, fails silently, and skips while any other
   Grid request is on the wire. A load, filter change, travel change (`invalidate`), block/hide (for
@@ -1074,6 +1111,9 @@ updates when the app pauses, prefer event deltas over polling.
 - [x] Instant cached first render (`GridSnapshotStore`, last 60 cards) followed by a quiet refresh.
 - [x] Location updates are thresholded before submission; denied-location QA
   (`scripts/android-grid-denied-location-qa.ps1`).
+- [x] Foreground location watch on Android, iOS (Kotlin seam; Swift side with the Mac) and web, the
+  Grid following a move without moving a card under the finger (G3-E, 2026-11-29; written, not yet
+  built or run; `ForegroundLocationFollowerTest`, `GridFollowMovementTest`). Open: device walks.
 - [ ] Partial: no background location, guarded by `scripts/android-location-policy-check.ps1`;
   physical-device battery profiling (`scripts/android-grid-battery-profile.ps1`) and store policy
   review remain.
