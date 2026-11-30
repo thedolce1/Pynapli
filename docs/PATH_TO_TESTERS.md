@@ -137,7 +137,7 @@ Founder decision (2026-07-09): launch the funnel together (backend → PWA → s
 | C2 | Build `webApp/build/dist/wasmJs/productionExecutable` and host at **`app.pynapli.com`** with an SPA rewrite (serve `index.html` for unknown paths) | 🔵 | Deep links 404 without the rewrite. Can be a second Firebase Hosting site. |
 | C3 | CORS: non-local defaults to `https://app.pynapli.com`; `PYNAPLI_CORS_ALLOWED_ORIGINS` **replaces** that default, so include it if you set the variable | 🔵 | |
 | C4 | Deploy `pynapli.com` | 🔵 | below |
-| C5 | Destination map on the web (after A11): set `window.__PYNAPLI_MAP_TILES_URL__` in `index.html` and add the tile host to the app site's CSP `connect-src` (WEB_PWA_GAMEPLAN "Response headers"); recompute the boot-script hash, since the edit changes it | 🔵 | Then walk WEB_BROWSER_QA_CHECKLIST's destination map item |
+| C5 | Destination map on the web (after A11): set `window.__PYNAPLI_MAP_TILES_URL__` in `index.html`; the app site's headers are checked in as `firebase.app.json` (site `pynapli-app`, CSP `connect-src` already lists `https://tiles.pynapli.com`; change it if the tile host differs). Editing `index.html` changes its first boot-script hash: recompute it and update `firebase.app.json` (WEB_PWA_GAMEPLAN "Response headers") | 🔵 | Deploy with `firebase deploy --only hosting --config firebase.app.json`; then walk WEB_BROWSER_QA_CHECKLIST's destination map item |
 
 ```bash
 cd web && npm run build && cd ..

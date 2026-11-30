@@ -14,3 +14,7 @@
 *.apk binary
 *.keystore binary
 *.jks binary
+
+# Vendored third-party bundles: keep their bytes exactly as released (checked by
+# scripts/check-web-tokens.ps1 against webApp/vendor-maplibre.sha256).
+webApp/src/wasmJsMain/resources/vendor/** -text
