@@ -60,6 +60,13 @@ class JdbcTonightSessionRepository(
 
     override suspend fun expireStale(now: Instant): Int = dataSource.expireStaleTonightSessions(now)
 
+    override suspend fun isPhotoVerified(userId: UUID): Boolean = dataSource.isTonightOwnerPhotoVerified(userId)
+
+    override suspend fun activateDueScheduled(
+        now: Instant,
+        onlySessionId: UUID?,
+    ): List<TonightSessionRepository.TonightActivatedSession> = dataSource.activateDueScheduledTonightSessions(now, onlySessionId)
+
     override suspend fun claimSessionsDueForReminder(
         now: Instant,
         leadWindow: Duration,

@@ -204,6 +204,62 @@ Do not paywall:
 - Free limit reached: current session completes, next blocked until reset.
 - Block/report: target removed from session context.
 
+## Looking for, plan later tonight, verified only (T2, 2026-11-30)
+
+Founder decisions 2026-11-30; all three are free (founder decision 2026-11-26: no plan for any filter).
+
+**Member kinds** (`TonightMemberKinds` in `:shared`, turned into SQL by `TonightKindSql`, so server,
+clients and this mapping can't drift): `couple`, `single_woman`, `single_man`, `single_other`.
+
+- A viewer is `couple` when they have an active link to an active partner (either direction);
+  otherwise their kinds come from their own `profiles.gender`.
+- A session owner is `couple` for a together session, or when their linked partner is shown to this
+  viewer (`LinkedPartnerFilterSql.visiblePartnerExists`, the exact gate behind the partner mini, so the
+  match never reveals a hidden partner); otherwise their gender's kinds.
+- Gender to kinds: `woman` = single_woman; `man` = single_man; `non_binary` = single_other;
+  `trans_woman` = single_woman AND single_other; `trans_man` = single_man AND single_other. Trans
+  members follow their gender identity (as the 2026-11-27 "No single men" decision already counts a
+  trans man as a man) and also count for "Trans & non-binary". `self_describe` and no declared gender
+  have no kind: they match only sessions looking for anyone (self-describe never matches a structured
+  filter).
+- The viewer's kind is always derived server-side; a client never says who it is.
+
+**Mutual match.** A session's `lookingFor` (empty = anyone). The feed defaults to "Matches you": a
+session shows only if its `lookingFor` is empty or overlaps the viewer's kinds, AND, when the viewer's
+own live or scheduled session has a `lookingFor`, only if the owner's kinds overlap it. "Everyone"
+(`showEveryone`) drops only this match. It runs in the feed SQL before the limit, so bubbles stay the
+same rows as the list. Empty state: when Matches you is empty but Everyone would list someone, the
+client says "Nobody tonight is looking for someone like you yet" with "Show everyone".
+
+**Plan later tonight.** `startsAt` up to 12 hours ahead (server-enforced, `INVALID_TONIGHT_START_TIME`);
+default now. Status model: a new `scheduled` status between approval and live:
+
+- solo, later: created `scheduled`; solo, now: `active` (as before);
+- together: `proposed` until the partner answers; approved more than a minute before `startsAt` it becomes `scheduled`,
+  approved after it `active` at once (window from approval, as before);
+- `scheduled` becomes `active` at `startsAt` (`started_at = starts_at`); the window counts from
+  `startsAt`. The 5-minute Tonight worker flips due sessions first in each tick
+  (`status = 'scheduled' AND starts_at <= now` is the idempotency guard); until then reads already
+  treat a due scheduled session as live (feed, Grid badge and filter), and reading your own session
+  flips it at once.
+- One session at a time counts scheduled ones. End and quick exit cancel a scheduled session. A
+  planned session counts against the free weekly cap when it is created, even if cancelled before its
+  start: it is listed as a "Later" row from then on, so a refund would give free, unlimited feed presence
+  (review 2026-11-30).
+- Before its start a scheduled session is a "Later · 22:00" row in the list (time in the viewer's
+  zone), after the live rows: never on the map, no zone, no Grid moon badge.
+- No "you're live" push exists (the Tonight kinds are invite, accepted, declined, ended, reminder), so
+  activation sends none; `TONIGHT_ACCEPTED` copy now says "joined" since it also fires for a planned
+  approval.
+
+**Verified only.** Owner switch "Only photo-verified members can see this" (`verifiedOnly`). A viewer
+sees the session (feed row, bubble count and thumbnail, Grid moon badge, Grid "Playing tonight"
+filter) only when photo-verified (`profiles.face_photo_verified_at`, the Grid's "Face photo verified"
+column; photo verification writes it together with `verified_at`). Unverified viewers get no hint.
+The owner must be photo-verified (`TONIGHT_PHOTO_VERIFICATION_REQUIRED`); the start sheet shows the
+switch off with "Verify your photo to use this" and a link to the Hub's photo verification. The Grid
+"Playing tonight" filter is now per viewer, so it is never served from the shared rank cache.
+
 ## Safety check-in and quick exit (T3, 2026-11-30)
 
 Founder decisions 2026-11-30: a safety check-in makes Playing Tonight better than Grindr's Right Now,
@@ -225,7 +281,7 @@ and it stays in-app only (nothing is sent outside the app). Full rules in TRUST_
 ## Implementation Checklist
 
 - [x] Solo and linked-together Tonight modes are distinct. (PT-1: `tonight_sessions.mode` solo|together; solo goes live immediately, together starts `proposed`.)
-- [x] Linked-together session requires both approvals. (PT-1: `tonight_session_participants` owner auto-approved + partner pending; session flips to `active` only when all approved. Either participant can end; decline sets `declined` with no public signal.)
+- [x] Linked-together session requires both approvals. (T2: approved before a planned start it waits as `scheduled`.) (PT-1: `tonight_session_participants` owner auto-approved + partner pending; session flips to `active` only when all approved. Either participant can end; decline sets `declined` with no public signal.)
 - [x] Session duration and expiry. (PT-1: default 2h window 1..24, `expires_at` reset from activation; `expireStale()` sweep + reads filter `expires_at > now`.)
 - [x] Grid indicator on individual tiles. (PT-2: `GridCardDto.tonightActive` hydrated per page from active sessions; subtle gold moon badge at the tile top-start — never a couple card. `tonightAvailableOnly` filter unified onto active sessions.)
 - [x] Feed uses session context without creating couple accounts. (PT-3 backend: `GET /v1/tonight/feed` — one row per live session anchored on the owner with the linked partner as a mini-avatar, never a couple card. Grid-style PostGIS discovery with the same owner eligibility gates + block/hidden split; map-only opt-out via `map_visible`; zone-only location. Client list UI lands in PT-4.)
@@ -300,6 +356,7 @@ transactional with a `FOR UPDATE` session lock; location is never stored on the 
 map derive zone live in later slices). Covered by `TonightSessionServiceIntegrationTest`.
 
 - [~] Safety check-in + quick exit (T3, 2026-11-30): written, not yet built or run; see above.
+- [~] Looking for, plan later tonight, verified only (T2, 2026-11-30, V139): written, not yet built or run; see "T2" above. Tests: `TonightFeedServiceIntegrationTest` (match default, Everyone, mutual, together = couple, hidden partner, linked viewer, verified-only incl. bubbles, Later rows, due scheduled, empty state), `TonightSessionServiceIntegrationTest` (startsAt validation, idempotent activation, together approval before start, no refund on cancel, quick exit, lookingFor, verified owner), `GridFilterDiscoveryTest` + `GridRankCacheKeyTest` (badge and filter), `PlayingTonightStateHolderTest`, `StartTonightSheetTest`.
 
 ## Do Not Implement
 

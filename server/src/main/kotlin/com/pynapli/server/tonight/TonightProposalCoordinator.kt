@@ -28,8 +28,8 @@ internal class TonightProposalCoordinator(
         // (TRUST_AND_SAFETY_SPEC). Declining/ending stays unrestricted.
         if (isSocialActionRestricted(userId)) throw TonightSessionException("RISK_RESTRICTED")
 
-        val proposal = request.toValidatedProposal(userId)
         val now = clock.instant()
+        val proposal = request.toValidatedProposal(userId, now)
         // Fast path: reject the common case before building anything. The insert re-runs both
         // checks under a lock, which is what actually holds against concurrent proposals.
         if (repository.hasActiveOrProposedSession(userId, now)) {
@@ -42,7 +42,8 @@ internal class TonightProposalCoordinator(
         }
 
         val sessionId = UUID.randomUUID()
-        val expiresAt = now.plus(Duration.ofHours(proposal.durationHours.toLong()))
+        // T2: the window counts from the planned start (now, unless planned for later tonight).
+        val expiresAt = proposal.startsAt.plus(Duration.ofHours(proposal.durationHours.toLong()))
         val session = buildSession(userId, sessionId, proposal, now, expiresAt)
         val persisted =
             when (val outcome = repository.insertSessionIfAllowed(session.value, now, weeklyCap)) {
@@ -70,7 +71,10 @@ internal class TonightProposalCoordinator(
 
     suspend fun isSocialActionRestricted(userId: UUID): Boolean = riskPolicyService?.isSocialActionRestricted(userId) == true
 
-    private suspend fun ProposeTonightSessionRequestDto.toValidatedProposal(userId: UUID): ValidatedTonightProposal {
+    private suspend fun ProposeTonightSessionRequestDto.toValidatedProposal(
+        userId: UUID,
+        now: Instant,
+    ): ValidatedTonightProposal {
         val mode = mode.trim().lowercase()
         if (mode !in TONIGHT_VALID_MODES) throw TonightSessionException("INVALID_TONIGHT_MODE")
 
@@ -107,6 +111,37 @@ internal class TonightProposalCoordinator(
                 parsed
             }
 
+        // T2 "Plan later tonight": at most 12 hours ahead; a time within the next minute (or a few
+        // minutes back, clock skew) is "now". Anything else is refused, never clamped.
+        val startsAt =
+            startsAt?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                val parsed =
+                    runCatching { Instant.parse(raw) }
+                        .getOrElse { throw TonightSessionException("INVALID_TONIGHT_START_TIME") }
+                when {
+                    parsed.isBefore(now.minus(TONIGHT_START_PAST_TOLERANCE)) ->
+                        throw TonightSessionException("INVALID_TONIGHT_START_TIME")
+                    parsed.isAfter(now.plus(TONIGHT_MAX_START_AHEAD)) ->
+                        throw TonightSessionException("INVALID_TONIGHT_START_TIME")
+                    parsed.isAfter(now.plus(TONIGHT_START_NOW_TOLERANCE)) -> parsed
+                    else -> now
+                }
+            } ?: now
+
+        // T2 "Looking for": only the known kinds; empty = anyone.
+        val lookingFor =
+            lookingFor
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+        if (lookingFor.any { it !in TONIGHT_VALID_LOOKING_FOR }) throw TonightSessionException("INVALID_TONIGHT_LOOKING_FOR")
+
+        // T2 "Verified only": the owner must be photo-verified to ask it of others.
+        if (verifiedOnly && !repository.isPhotoVerified(userId)) {
+            throw TonightSessionException("TONIGHT_PHOTO_VERIFICATION_REQUIRED")
+        }
+
         return ValidatedTonightProposal(
             mode = mode,
             intent = intent,
@@ -116,6 +151,9 @@ internal class TonightProposalCoordinator(
             photoAssetId = photoAssetId,
             mapVisible = mapVisible,
             locationPrecision = locationPrecision,
+            startsAt = startsAt,
+            lookingFor = lookingFor,
+            verifiedOnly = verifiedOnly,
         )
     }
 
@@ -140,9 +178,13 @@ internal class TonightProposalCoordinator(
                             photoMediaAssetId = proposal.photoAssetId,
                             mapVisible = proposal.mapVisible,
                             locationPrecision = proposal.locationPrecision,
-                            status = TONIGHT_STATUS_ACTIVE,
+                            // T2: a solo session planned for later waits as 'scheduled' until startsAt.
+                            status = if (proposal.startsAt.isAfter(now)) TONIGHT_STATUS_SCHEDULED else TONIGHT_STATUS_ACTIVE,
                             createdAt = now,
-                            startedAt = now,
+                            startedAt = if (proposal.startsAt.isAfter(now)) null else now,
+                            startsAt = proposal.startsAt,
+                            lookingFor = proposal.lookingFor,
+                            verifiedOnly = proposal.verifiedOnly,
                             expiresAt = expiresAt,
                             endedAt = null,
                             participants =
@@ -177,6 +219,9 @@ internal class TonightProposalCoordinator(
                             status = TONIGHT_STATUS_PROPOSED,
                             createdAt = now,
                             startedAt = null,
+                            startsAt = proposal.startsAt,
+                            lookingFor = proposal.lookingFor,
+                            verifiedOnly = proposal.verifiedOnly,
                             expiresAt = expiresAt,
                             endedAt = null,
                             participants =
@@ -225,4 +270,7 @@ private data class ValidatedTonightProposal(
     val photoAssetId: UUID?,
     val mapVisible: Boolean,
     val locationPrecision: String,
+    val startsAt: Instant,
+    val lookingFor: List<String>,
+    val verifiedOnly: Boolean,
 )

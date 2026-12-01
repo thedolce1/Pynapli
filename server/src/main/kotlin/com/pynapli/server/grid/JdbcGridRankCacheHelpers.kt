@@ -98,7 +98,15 @@ internal fun Connection.viewerHasActiveTravelLocation(viewerUserId: UUID): Boole
  * they never share a window either (plan G2-3). "Haven't chatted" tests this viewer's own messages, so
  * it is per viewer too (plan G2-4).
  */
-internal fun DiscoveryFilters.isGridRankCacheEligible(): Boolean = linkedOnly == null && !verifiedCouplesOnly && !hasPartnerFilters && !excludeSingleMen && !haventChattedOnly
+internal fun DiscoveryFilters.isGridRankCacheEligible(): Boolean =
+    linkedOnly == null &&
+        !verifiedCouplesOnly &&
+        !hasPartnerFilters &&
+        !excludeSingleMen &&
+        !haventChattedOnly &&
+        // Tonight T2: "Playing tonight" now depends on whether THIS viewer is photo-verified (a
+        // verified-only session counts only for them), so its window is never shared cross-viewer.
+        !tonightAvailableOnly
 
 /**
  * Stable cache-class key for the FILTER properties that define the ranked

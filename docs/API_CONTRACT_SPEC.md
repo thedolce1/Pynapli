@@ -213,6 +213,26 @@ id, key id and key are all set (deletion must be able to revoke).
 - Starting a session: `ProposeTonightSessionRequestDto.locationPrecision` `"zone"` (default) | `"city"`,
   echoed on `TonightSessionDto.locationPrecision`; anything else is `400 INVALID_TONIGHT_PRECISION`.
 
+### Playing Tonight T2: looking for, plan later, verified only (V139)
+
+- `ProposeTonightSessionRequestDto` gains `startsAt?` (ISO-8601 instant; null or within the next
+  minute = now, up to 12 hours ahead, else `400 INVALID_TONIGHT_START_TIME`; a few minutes in the past
+  reads as now), `lookingFor: [kind]` (`couple | single_woman | single_man | single_other`, empty =
+  anyone; anything else `400 INVALID_TONIGHT_LOOKING_FOR`) and `verifiedOnly` (default false; the owner
+  must be photo-verified, else `403 TONIGHT_PHOTO_VERIFICATION_REQUIRED`). `TonightSessionDto` echoes
+  `startsAt`, `lookingFor` and `verifiedOnly`, and `status` gains `scheduled` (approved, goes live at
+  `startsAt`; the window counts from it). `DELETE /v1/tonight/sessions/{id}` and quick exit cancel a
+  scheduled session; cancelled before its start, it is not charged to the free weekly cap.
+- Feed: `TonightFeedQueryRequestDto.showEveryone` (default false = "Matches you"; `GET` takes
+  `?showEveryone=true`). Matches you keeps sessions whose `lookingFor` is empty or contains the
+  viewer's kind and, when the viewer's own live or scheduled session has a `lookingFor`, only owners of
+  those kinds. Kinds are always server-derived (`TonightMemberKinds` in `:shared`), never sent by a
+  client about itself. Verified-only sessions reach only photo-verified viewers in both modes (row,
+  bubble, Grid `tonightActive` and the Grid "Playing tonight" filter), with no hint otherwise.
+- `TonightFeedResponseDto` gains `viewerPhotoVerified` and `everyoneWouldShowMore` (true only when
+  Matches you is empty and Everyone would list someone). `TonightFeedItemDto.startsAt?` is set on a
+  session planned for later: list only (`bubbleKey` and `zoneKey` null), after the live rows.
+
 ### Grid (`POST /v1/grid/query`)
 
 - Cards stay minimal (id, name, thumbnail, online, distance label, linked-partner mini, `verified`,
@@ -466,7 +486,7 @@ only (nothing is sent outside the app):
   `alertCovered` is false in a night's last minutes, when a missed check-in can no longer alert the
   partner before the 12 h end. The member's own DTO never carries a location.
 - `POST /v1/me/tonight/quick-exit` -> `CurrentTonightSessionDto {session: null}`: ends the caller's
-  current Playing Tonight session (live or proposed) at once; idempotent.
+  current Playing Tonight session (live, proposed or scheduled) at once; idempotent.
 
 - Block, report, hide, appeals and support contact are **never premium**.
 - Blocks apply across Grid, Swipe, Activity and Messages. Hiding removes a profile from the viewer's

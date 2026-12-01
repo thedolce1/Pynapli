@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.pynapli.app.grid.Boundary
 import com.pynapli.app.grid.LifestyleTag
 import com.pynapli.shared.network.dto.TonightFeedFiltersDto
+import com.pynapli.shared.network.dto.TonightMemberKinds
 
 /**
  * Availability intent for a Playing Tonight session. Server tokens are the canonical wire
@@ -57,7 +58,30 @@ data class TonightFeedItemUi(
     val linkedPartner: TonightLinkedPartnerUi?,
     // T1: the map bubble listing this row; null when the person hides distance (list-only).
     val bubbleKey: String? = null,
-)
+    // T2: set while the session is planned for later tonight (ISO instant): a list-only "Later" row.
+    val startsAt: String? = null,
+) {
+    val isLater: Boolean get() = startsAt != null
+}
+
+/**
+ * Tonight T2 "Looking for" choices, the server's member kinds
+ * ([com.pynapli.shared.network.dto.TonightMemberKinds]). None selected = anyone.
+ */
+enum class TonightLookingFor(
+    val serverValue: String,
+    val label: String,
+) {
+    Couples(TonightMemberKinds.COUPLE, "Couples"),
+    SingleWomen(TonightMemberKinds.SINGLE_WOMAN, "Single women"),
+    SingleMen(TonightMemberKinds.SINGLE_MAN, "Single men"),
+    TransNonBinary(TonightMemberKinds.SINGLE_OTHER, "Trans & non-binary"),
+    ;
+
+    companion object {
+        fun fromServer(value: String): TonightLookingFor? = entries.firstOrNull { it.serverValue == value }
+    }
+}
 
 @Immutable
 data class TonightLinkedPartnerUi(
@@ -84,9 +108,16 @@ data class TonightSessionUi(
     val participants: List<TonightParticipantUi> = emptyList(),
     // T1: "zone" (About 2 km) or "city" (Just my city).
     val locationPrecision: String = "zone",
+    // T2: when it goes live (ISO instant), who it is looking for, and verified-only visibility.
+    val startsAt: String? = null,
+    val lookingFor: List<String> = emptyList(),
+    val verifiedOnly: Boolean = false,
 ) {
     /** True while a linked-together session is waiting for the other partner to approve. */
     val isProposed: Boolean get() = status == "proposed"
+
+    /** T2: approved and planned for later tonight; goes live at [startsAt]. */
+    val isScheduled: Boolean get() = status == "scheduled"
 
     /** True when [viewerUserId] is the pending partner who must approve/decline this session. */
     fun pendingApprovalFor(viewerUserId: String?): Boolean =
@@ -159,6 +190,12 @@ data class PlayingTonightUiState(
     val bubbles: List<TonightBubbleUi> = emptyList(),
     val viewMode: TonightViewMode = TonightViewMode.Map,
     val selectedBubbleKeys: Set<String> = emptySet(),
+    // T2: "Matches you" (false, the default) or "Everyone"; whether the viewer is photo-verified (the
+    // start sheet's "verified only" switch); and whether "Everyone" would list someone when the match
+    // left the feed empty (the honest empty state).
+    val showEveryone: Boolean = false,
+    val viewerPhotoVerified: Boolean = false,
+    val everyoneWouldShowMore: Boolean = false,
 ) {
     /** The rows the feed list shows: every row, or only the tapped bubble's. */
     val listedItems: List<TonightFeedItemUi>
@@ -174,4 +211,7 @@ data class PlayingTonightUiState(
 data class TonightFeedPageUi(
     val items: List<TonightFeedItemUi>,
     val bubbles: List<TonightBubbleUi> = emptyList(),
+    // T2: see [PlayingTonightUiState.viewerPhotoVerified] / [PlayingTonightUiState.everyoneWouldShowMore].
+    val viewerPhotoVerified: Boolean = false,
+    val everyoneWouldShowMore: Boolean = false,
 )

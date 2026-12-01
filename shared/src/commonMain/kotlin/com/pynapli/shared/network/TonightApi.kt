@@ -25,6 +25,17 @@ interface TonightApi {
         filters: TonightFeedFiltersDto,
     ): AppResult<TonightFeedResponseDto> = getTonightFeed(radiusMeters, intent)
 
+    /**
+     * Tonight T2: the filtered feed, "Matches you" ([showEveryone] false) or "Everyone". Defaults to
+     * the filtered call (which the server answers as "Matches you") so test fakes need not implement it.
+     */
+    suspend fun getTonightFeed(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFiltersDto,
+        showEveryone: Boolean,
+    ): AppResult<TonightFeedResponseDto> = getTonightFeed(radiusMeters, intent, filters)
+
     suspend fun getCurrentTonightSession(): AppResult<CurrentTonightSessionDto>
 
     suspend fun proposeTonightSession(request: ProposeTonightSessionRequestDto): AppResult<TonightSessionDto>

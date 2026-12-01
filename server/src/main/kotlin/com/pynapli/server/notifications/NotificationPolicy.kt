@@ -89,9 +89,11 @@ internal fun notificationCopy(
                 "Your linked partner wants to swipe together.",
             )
         NotificationKind.TONIGHT_ACCEPTED ->
+            // Tonight T2: also sent when the partner approves a session planned for later, so the copy
+            // says "joined", not "live now".
             NotificationCopy(
-                "You're live tonight",
-                "Your partner joined. You're on Playing Tonight together.",
+                "Your partner is in",
+                "Your partner joined your Playing Tonight session.",
             )
         // Neutral on purpose (PLAYING_TONIGHT_SPEC: a decline is never a public signal).
         NotificationKind.TONIGHT_DECLINED ->

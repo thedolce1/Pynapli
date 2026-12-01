@@ -103,7 +103,7 @@ internal class JdbcAccountDeletionActions(
                 """
                 UPDATE tonight_sessions
                 SET status = 'ended', ended_at = COALESCE(ended_at, now())
-                WHERE status IN ('proposed', 'active')
+                WHERE status IN ('proposed', 'scheduled', 'active')
                   AND id IN (SELECT session_id FROM tonight_session_participants WHERE user_id = ?)
                 """.trimIndent(),
             ).use { statement ->

@@ -30,6 +30,9 @@ import java.util.UUID
  *  - zone-only location (a 0.02-degree zone of the owner's effective location, omitted when
  *    the owner hides distance) — never precise coordinates;
  *  - online resolved from presence; thumbnails resolved to signed/public URLs.
+ * Tonight T2 adds, in the repository's SQL (so bubbles stay grouped from the very same rows):
+ * verified-only sessions only for photo-verified viewers, the mutual "looking for" match (unless
+ * `showEveryone`), and sessions planned for later tonight as list-only "Later" rows.
  */
 class TonightFeedService(
     private val repository: TonightFeedRepository,
@@ -54,6 +57,8 @@ class TonightFeedService(
         orientations: List<String> = emptyList(),
         lifestyleTags: List<String> = emptyList(),
         boundaryItems: List<String> = emptyList(),
+        // T2: false = "Matches you" (the default), true = "Everyone" (drops only the looking-for match).
+        showEveryone: Boolean = false,
     ): TonightFeedResponseDto {
         val normalizedIntent = intent?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (normalizedIntent != null && normalizedIntent !in VALID_INTENTS) {
@@ -77,16 +82,11 @@ class TonightFeedService(
         val boundedRadius = CoarseLocation.snapRadiusMeters(radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
         val boundedLimit = limit.coerceIn(MIN_LIMIT, MAX_LIMIT)
 
-        val rows =
-            repository.feedNear(
-                viewerUserId = viewerUserId,
-                radiusMeters = boundedRadius,
-                intent = normalizedIntent,
-                limit = boundedLimit,
-                now = clock.instant(),
-                filters = filters,
-            )
-        if (rows.isEmpty()) return TonightFeedResponseDto(items = emptyList())
+        val now = clock.instant()
+        // T2: who the viewer is (kinds from their own profile and partner link, never the client),
+        // whether they are photo-verified, and what their own session is looking for.
+        val viewerMatch = repository.viewerMatchContext(viewerUserId, now)
+        val hiddenFromViewer = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
 
         // Per-viewer identity exclusions, applied after the repository (same split as
         // GridService): a blocked/hidden OWNER drops the row; a blocked/hidden PARTNER
@@ -94,10 +94,34 @@ class TonightFeedService(
         val excludedIds =
             blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty() +
                 hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty() +
-                contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
+                hiddenFromViewer
 
-        val visibleRows = rows.filterNot { it.ownerUserId in excludedIds }
-        if (visibleRows.isEmpty()) return TonightFeedResponseDto(items = emptyList())
+        suspend fun visibleRowsFor(
+            applyMatch: Boolean,
+            rowLimit: Int,
+        ): List<TonightFeedRow> =
+            repository
+                .feedNear(
+                    viewerUserId = viewerUserId,
+                    radiusMeters = boundedRadius,
+                    intent = normalizedIntent,
+                    limit = rowLimit,
+                    now = now,
+                    filters = filters,
+                    match = TonightFeedMatch(apply = applyMatch, viewer = viewerMatch, hiddenFromViewerIds = hiddenFromViewer),
+                ).filterNot { it.ownerUserId in excludedIds }
+
+        // T2: live rows first, then "Later" rows; each group keeps the feed's coarse order.
+        val visibleRows = visibleRowsFor(applyMatch = !showEveryone, rowLimit = boundedLimit).sortedBy { it.startsLaterAt != null }
+        if (visibleRows.isEmpty()) {
+            // Honest empty state: say "Everyone" would show someone only when it really would.
+            val everyoneWouldShowMore = !showEveryone && visibleRowsFor(applyMatch = false, rowLimit = MAX_LIMIT).isNotEmpty()
+            return TonightFeedResponseDto(
+                items = emptyList(),
+                viewerPhotoVerified = viewerMatch.viewerPhotoVerified,
+                everyoneWouldShowMore = everyoneWouldShowMore,
+            )
+        }
 
         // Resolve online for every surfaced owner + (non-excluded) partner in one call.
         val presenceIds =
@@ -154,6 +178,8 @@ class TonightFeedService(
                             null
                         },
                     bubbleKey = placement?.bubbleKey,
+                    // T2: a session planned for later tonight; the client shows "Later · 22:00".
+                    startsAt = row.startsLaterAt?.toString(),
                 )
             }
 
@@ -163,7 +189,7 @@ class TonightFeedService(
                 images = MediaImageSet.originalsOnly(mediaAssetUrlResolver),
             )
 
-        return TonightFeedResponseDto(items = items, bubbles = bubbles)
+        return TonightFeedResponseDto(items = items, bubbles = bubbles, viewerPhotoVerified = viewerMatch.viewerPhotoVerified)
     }
 
     /**

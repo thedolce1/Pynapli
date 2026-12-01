@@ -52,7 +52,7 @@ internal fun Connection.hasActiveOrProposedTonightSession(
             FROM tonight_session_participants p
             JOIN tonight_sessions s ON s.id = p.session_id
             WHERE p.user_id = ?
-              AND s.status IN ('proposed', 'active')
+              AND s.status IN ('proposed', 'scheduled', 'active')
               AND s.expires_at > ?
         )
         """.trimIndent(),
@@ -84,6 +84,8 @@ internal fun Connection.countTonightSessionsCreatedSince(
         WHERE created_by_user_id = ?
           AND created_at > ?
           AND status <> 'declined'
+          -- T2: a planned session counts when it is created, like any other. It is listed as a
+          -- "Later" row from then on, so refunding a cancel would give free, unlimited feed presence.
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
@@ -138,7 +140,7 @@ internal suspend fun DataSource.findCurrentTonightSessionForUser(
                         FROM tonight_sessions s
                         JOIN tonight_session_participants p ON p.session_id = s.id
                         WHERE p.user_id = ?
-                          AND s.status IN ('proposed', 'active')
+                          AND s.status IN ('proposed', 'scheduled', 'active')
                           AND s.expires_at > ?
                         ORDER BY s.created_at DESC
                         LIMIT 1
@@ -162,12 +164,82 @@ internal suspend fun DataSource.expireStaleTonightSessions(now: Instant): Int =
                     """
                     UPDATE tonight_sessions
                     SET status = 'expired'
-                    WHERE status IN ('proposed', 'active')
+                    WHERE status IN ('proposed', 'scheduled', 'active')
                       AND expires_at <= ?
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setTimestamp(1, Timestamp.from(now))
                     statement.executeUpdate()
+                }
+        }
+    }
+
+/**
+ * T2: flip scheduled sessions whose start has come to 'active' (started_at = starts_at, the window was
+ * already counted from it). `status = 'scheduled' AND starts_at <= now` is the idempotency guard: a
+ * second sweep, a second replica or a concurrent read finds nothing left to flip. [onlySessionId]
+ * narrows it to one session (a read of the owner's own session). Returns each flipped session with
+ * its participants.
+ */
+internal suspend fun DataSource.activateDueScheduledTonightSessions(
+    now: Instant,
+    onlySessionId: UUID?,
+): List<TonightSessionRepository.TonightActivatedSession> =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            val activated =
+                connection
+                    .prepareStatement(
+                        """
+                        UPDATE tonight_sessions
+                        SET status = 'active',
+                            started_at = starts_at
+                        WHERE status = 'scheduled'
+                          AND starts_at <= ?
+                          AND expires_at > ?
+                          AND (?::uuid IS NULL OR id = ?::uuid)
+                        RETURNING id
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setTimestamp(1, Timestamp.from(now))
+                        statement.setTimestamp(2, Timestamp.from(now))
+                        if (onlySessionId == null) {
+                            statement.setNull(3, java.sql.Types.OTHER)
+                            statement.setNull(4, java.sql.Types.OTHER)
+                        } else {
+                            statement.setObject(3, onlySessionId)
+                            statement.setObject(4, onlySessionId)
+                        }
+                        statement.executeQuery().use { rs ->
+                            buildList {
+                                while (rs.next()) add(rs.getObject("id", UUID::class.java))
+                            }
+                        }
+                    }
+            if (activated.isEmpty()) return@use emptyList<TonightSessionRepository.TonightActivatedSession>()
+            val participants = connection.loadTonightParticipantsBySession(activated)
+            activated.map { id ->
+                TonightSessionRepository.TonightActivatedSession(
+                    sessionId = id,
+                    participantUserIds = participants[id].orEmpty().toList(),
+                )
+            }
+        }
+    }
+
+/** T2: the photo-verification gate for "verified only" (the Grid "Face photo verified" column). */
+internal suspend fun DataSource.isTonightOwnerPhotoVerified(userId: UUID): Boolean =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT EXISTS (SELECT 1 FROM profiles WHERE user_id = ? AND face_photo_verified_at IS NOT NULL)",
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        rs.getBoolean(1)
+                    }
                 }
         }
     }

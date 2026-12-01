@@ -19,6 +19,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -695,7 +696,249 @@ class TonightSessionServiceIntegrationTest :
                 assertEquals("active", dataSource.statusOf(sessionId))
             }
         }
+
+        // ---- Tonight T2: plan later tonight, looking for, verified only ----
+
+        "T2 startsAt: past, more than 12 hours ahead or unreadable is refused; later tonight is scheduled" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Planner Pia")
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val service = paidService(clock = Clock.fixed(now, ZoneOffset.UTC))
+
+                listOf(
+                    now.minus(Duration.ofHours(1)).toString(),
+                    now.plus(Duration.ofHours(13)).toString(),
+                    "tonight at ten",
+                ).forEach { startsAt ->
+                    val error =
+                        assertFailsWith<TonightSessionException> {
+                            service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = startsAt))
+                        }
+                    assertEquals("INVALID_TONIGHT_START_TIME", error.code, startsAt)
+                }
+
+                val startsAt = now.plus(Duration.ofHours(3))
+                val session =
+                    service.propose(
+                        user,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", durationHours = 2, startsAt = startsAt.toString()),
+                    )
+                assertEquals("scheduled", session.status)
+                assertNull(session.startedAt)
+                assertEquals(startsAt, Instant.parse(session.startsAt!!))
+                // The window counts from the planned start.
+                assertEquals(startsAt.plus(Duration.ofHours(2)), Instant.parse(session.expiresAt))
+                // One session at a time: a scheduled session counts as the member's current one.
+                assertEquals(session.id, service.current(user).session?.id)
+                val again =
+                    assertFailsWith<TonightSessionException> {
+                        service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo"))
+                    }
+                assertEquals("TONIGHT_ALREADY_ACTIVE", again.code)
+            }
+        }
+
+        "T2 a start within the next minute is live now" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Now Nia")
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val session =
+                    paidService(clock = Clock.fixed(now, ZoneOffset.UTC)).propose(
+                        user,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = now.plusSeconds(20).toString()),
+                    )
+                assertEquals("active", session.status)
+                assertEquals(now, Instant.parse(session.startsAt!!))
+            }
+        }
+
+        "T2 scheduled session goes live at its start, once (worker activation is idempotent)" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Later Lou")
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val startsAt = now.plus(Duration.ofHours(1))
+                val proposed =
+                    paidService(clock = Clock.fixed(now, ZoneOffset.UTC)).propose(
+                        user,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = startsAt.toString()),
+                    )
+                val sessionId = UUID.fromString(proposed.id)
+
+                // Before the start nothing flips.
+                assertEquals(0, paidService(clock = Clock.fixed(now.plus(Duration.ofMinutes(30)), ZoneOffset.UTC)).activateScheduled())
+                assertEquals("scheduled", dataSource.statusOf(sessionId))
+
+                val atStart = paidService(clock = Clock.fixed(startsAt.plus(Duration.ofMinutes(1)), ZoneOffset.UTC))
+                assertEquals(1, atStart.activateScheduled())
+                assertEquals(0, atStart.activateScheduled(), "a second tick must not re-activate")
+                assertEquals("active", dataSource.statusOf(sessionId))
+                val live = atStart.current(user).session
+                assertNotNull(live)
+                assertEquals("active", live.status)
+                assertEquals(startsAt, Instant.parse(live.startedAt!!))
+            }
+        }
+
+        "T2 reading your own session at its start shows it live before the worker ticks" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Eager Eve")
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val startsAt = now.plus(Duration.ofHours(2))
+                paidService(clock = Clock.fixed(now, ZoneOffset.UTC)).propose(
+                    user,
+                    ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = startsAt.toString()),
+                )
+
+                val current = paidService(clock = Clock.fixed(startsAt.plusSeconds(5), ZoneOffset.UTC)).current(user).session
+                assertNotNull(current)
+                assertEquals("active", current.status)
+            }
+        }
+
+        "T2 together: partner approving before the start makes it scheduled, window from the start" {
+            runBlocking {
+                val owner = UUID.randomUUID()
+                val partner = UUID.randomUUID()
+                dataSource.insertUserWithProfile(owner, "Owner Ona")
+                dataSource.insertUserWithProfile(partner, "Partner Pax")
+                dataSource.insertActiveLink(owner, partner)
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val startsAt = now.plus(Duration.ofHours(2))
+                val publisher = RecordingPublisher()
+                val service = paidService(clock = Clock.fixed(now, ZoneOffset.UTC), notificationPublisher = publisher)
+
+                val proposed =
+                    service.propose(
+                        owner,
+                        ProposeTonightSessionRequestDto(mode = "together", intent = "together", durationHours = 3, startsAt = startsAt.toString()),
+                    )
+                assertEquals("proposed", proposed.status)
+
+                val approved = service.approve(UUID.fromString(proposed.id), partner)
+                assertEquals("scheduled", approved.status)
+                assertNull(approved.startedAt)
+                assertEquals(startsAt.plus(Duration.ofHours(3)), Instant.parse(approved.expiresAt))
+                assertTrue(
+                    publisher.drafts.any { it.kind == NotificationKind.TONIGHT_ACCEPTED && it.recipientUserId == owner },
+                    "the proposer hears their partner accepted",
+                )
+
+                val atStart = paidService(clock = Clock.fixed(startsAt.plusSeconds(30), ZoneOffset.UTC))
+                assertEquals(1, atStart.activateScheduled())
+                assertEquals("active", atStart.current(partner).session?.status)
+            }
+        }
+
+        "T2 cancelling a scheduled session ends it but still counts against the weekly quota; quick exit cancels one too" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Cancel Cai")
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+                val service = paidService(clock = Clock.fixed(now, ZoneOffset.UTC))
+                val repository = JdbcTonightSessionRepository(dataSource)
+
+                val first =
+                    service.propose(
+                        user,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = now.plus(Duration.ofHours(4)).toString()),
+                    )
+                val ended = service.end(UUID.fromString(first.id), user)
+                assertEquals("ended", ended.status)
+                // No refund: it was listed as a "Later" row, so schedule-then-cancel can't dodge the cap.
+                assertEquals(1, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
+
+                val second =
+                    service.propose(
+                        user,
+                        ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", startsAt = now.plus(Duration.ofHours(4)).toString()),
+                    )
+                assertNull(service.quickExit(user).session)
+                assertEquals("ended", dataSource.statusOf(UUID.fromString(second.id)))
+                assertNull(service.current(user).session)
+
+                // A live session counts too: three created, three counted.
+                val live = service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo"))
+                service.end(UUID.fromString(live.id), user)
+                assertEquals(3, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
+            }
+        }
+
+        "T2 lookingFor: known kinds are stored once and sorted, anything else is refused" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Seeker Sol")
+                val service = paidService()
+
+                val error =
+                    assertFailsWith<TonightSessionException> {
+                        service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", lookingFor = listOf("unicorns")))
+                    }
+                assertEquals("INVALID_TONIGHT_LOOKING_FOR", error.code)
+
+                val session =
+                    service.propose(
+                        user,
+                        ProposeTonightSessionRequestDto(
+                            mode = "solo",
+                            intent = "solo",
+                            lookingFor = listOf("single_woman", "Couple", "couple"),
+                        ),
+                    )
+                assertEquals(listOf("couple", "single_woman"), session.lookingFor)
+                assertEquals(listOf("couple", "single_woman"), service.current(user).session?.lookingFor)
+            }
+        }
+
+        "T2 verifiedOnly needs a photo-verified owner" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Unverified Uma")
+                val service = paidService()
+
+                val error =
+                    assertFailsWith<TonightSessionException> {
+                        service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", verifiedOnly = true))
+                    }
+                assertEquals("TONIGHT_PHOTO_VERIFICATION_REQUIRED", error.code)
+
+                dataSource.markSessionTestUserPhotoVerified(user)
+                val session = service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo", verifiedOnly = true))
+                assertTrue(session.verifiedOnly)
+            }
+        }
+
+        "T2 a together session proposed and approved at the same sub-microsecond instant goes live, not scheduled" {
+            runBlocking {
+                val owner = UUID.randomUUID()
+                val partner = UUID.randomUUID()
+                dataSource.insertUserWithProfile(owner, "Owner Nano")
+                dataSource.insertUserWithProfile(partner, "Partner Nano")
+                dataSource.insertActiveLink(owner, partner)
+                // Nanoseconds Postgres can't store: starts_at reads back rounded.
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusNanos(123_456_789)
+                val service = paidService(clock = Clock.fixed(now, ZoneOffset.UTC))
+
+                val proposed = service.propose(owner, ProposeTonightSessionRequestDto(mode = "together", intent = "together"))
+                val approved = service.approve(UUID.fromString(proposed.id), partner)
+                assertEquals("active", approved.status)
+            }
+        }
     })
+
+private fun DataSource.markSessionTestUserPhotoVerified(userId: UUID) {
+    connection.use { connection ->
+        connection
+            .prepareStatement("UPDATE profiles SET face_photo_verified_at = now(), verified_at = now() WHERE user_id = ?")
+            .use { statement ->
+                statement.setObject(1, userId)
+                statement.executeUpdate()
+            }
+    }
+}
 
 private class RecordingPublisher : NotificationPublisher {
     val drafts = mutableListOf<NotificationEventDraft>()
