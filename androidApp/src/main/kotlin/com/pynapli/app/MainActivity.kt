@@ -40,6 +40,7 @@ import com.pynapli.app.media.MediaAlbumKindUi
 import com.pynapli.app.media.MediaPickTarget
 import com.pynapli.app.media.PickedMediaForUpload
 import com.pynapli.app.notifications.PynapliNotificationDeepLinks
+import com.pynapli.app.security.ProvideScreenSecurity
 import com.pynapli.shared.core.result.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
     // G3-E foreground location watch: built with the graph, running only while started, eligible and
     // already permitted (updateLocationWatch); onStop always stops it.
     private var locationWatch: AndroidForegroundLocationWatch? = null
+    private val screenSecurity = AndroidScreenSecurity(this)
     private var locationFollower: ForegroundLocationFollower? = null
     private var locationWatchEligible = false
     private var pendingPickTarget: MediaPickTarget? = null
@@ -148,19 +150,22 @@ class MainActivity : ComponentActivity() {
                 else ->
                     ProvideLocationSettingsAccess(locationSettingsAccess) {
                         ProvideDestinationMapAccess(destinationMapAccess) {
-                            PynapliApp(
-                                graph = graph.pynapliAppGraph,
-                                platform =
-                                    PynapliPlatform(
-                                        onUseCurrentLocation = ::requestCurrentLocation,
-                                        onPickMediaForAlbum = ::pickMediaForAlbum,
-                                        onPickConversationPhoto = ::pickConversationPhoto,
-                                        onPickVerificationSelfie = ::pickVerificationSelfie,
-                                        onSetDiscreetIcon = ::applyLauncherIcon,
-                                        devLoginCredentials = graph.devLoginCredentials,
-                                        testerDiagnosticLabel = graph.testerDiagnosticLabel,
-                                    ),
-                            )
+                            // T4c: FLAG_SECURE while the venue roster or check-in sheets are open.
+                            ProvideScreenSecurity(screenSecurity) {
+                                PynapliApp(
+                                    graph = graph.pynapliAppGraph,
+                                    platform =
+                                        PynapliPlatform(
+                                            onUseCurrentLocation = ::requestCurrentLocation,
+                                            onPickMediaForAlbum = ::pickMediaForAlbum,
+                                            onPickConversationPhoto = ::pickConversationPhoto,
+                                            onPickVerificationSelfie = ::pickVerificationSelfie,
+                                            onSetDiscreetIcon = ::applyLauncherIcon,
+                                            devLoginCredentials = graph.devLoginCredentials,
+                                            testerDiagnosticLabel = graph.testerDiagnosticLabel,
+                                        ),
+                                )
+                            }
                         }
                     }
             }
@@ -186,7 +191,7 @@ class MainActivity : ComponentActivity() {
         if (isStarted) startRealtimeStreams(graph)
         val follower = graph.pynapliAppGraph.foregroundLocationFollower(activityScope, ::hasLocationPermission)
         locationFollower = follower
-        locationWatch = AndroidForegroundLocationWatch(applicationContext, follower::onFix)
+        locationWatch = AndroidForegroundLocationWatch(applicationContext, follower::onFix, onLost = follower::stop)
         // Sign-in, sign-out, the sign-up stepper and the first live Grid answer flip eligibility while
         // the app is in front; each flip starts or stops the watch.
         activityScope.launch {

@@ -112,6 +112,9 @@ fun PynapliApp(
                 graph.locationStateHolder.reset()
                 // And its Travel state: the next account must not see (or be ranked from) A's city.
                 graph.travelLocationStateHolder?.reset()
+                // And its Playing Tonight session, venue check-in and "Here now" roster (T4c): the
+                // location heartbeat stops with it.
+                graph.playingTonightStateHolder?.clearForSignOut()
                 // And its Boost (balance, countdown, report).
                 graph.boostStateHolder?.clear()
             }

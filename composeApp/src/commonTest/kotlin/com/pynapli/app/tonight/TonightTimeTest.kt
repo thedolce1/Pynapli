@@ -27,4 +27,14 @@ class TonightTimeTest {
         assertNull(tonightStartAtSubmit(null, nowMillis = now))
         assertNull(tonightStartAtSubmit("not a time", nowMillis = now))
     }
+
+    @Test
+    fun theCheckInLineSaysWhenTheViewerBecomesVisibleThenHereNow() {
+        val visibleFrom = "2026-11-30T22:40:00Z"
+        val before = Instant.parse("2026-11-30T22:30:00Z").toEpochMilliseconds()
+        val after = Instant.parse("2026-11-30T22:41:00Z").toEpochMilliseconds()
+        assertEquals("Checked in · visible here from 22:40", tonightCheckInStatusLabel(visibleFrom, before, kotlinx.datetime.TimeZone.UTC))
+        assertEquals("Checked in · Here now", tonightCheckInStatusLabel(visibleFrom, after, kotlinx.datetime.TimeZone.UTC))
+        assertEquals("Checked in", tonightCheckInStatusLabel("not a time", after, kotlinx.datetime.TimeZone.UTC))
+    }
 }

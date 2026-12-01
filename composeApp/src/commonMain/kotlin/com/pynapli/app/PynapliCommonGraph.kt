@@ -153,7 +153,15 @@ class PynapliCommonGraph(
                 .ApiSafetyCheckInRepository(apiClient),
         )
 
-    val playingTonightStateHolder = PlayingTonightStateHolder(ApiTonightRepository(apiClient), safetyCheckIn = safetyCheckInStateHolder)
+    val playingTonightStateHolder =
+        PlayingTonightStateHolder(
+            ApiTonightRepository(apiClient),
+            safetyCheckIn = safetyCheckInStateHolder,
+            // T4c: while a venue check-in is held, the location is reported at least every 5 minutes.
+            // A lambda: locationStateHolder is declared further down.
+            locationHeartbeat = { held -> locationStateHolder.setCheckInHeartbeat(held) },
+            isTravelling = { travelLocationStateHolder.state.value.current != null },
+        )
 
     /** The per-viewer `PsyncStateHolder` is built in `PynapliApp` from this. */
     val psyncRepository = ApiPsyncRepository(apiClient)

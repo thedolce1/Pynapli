@@ -67,5 +67,34 @@ internal fun tonightStartAtSubmit(
     return isoInstant.takeIf { start.toEpochMilliseconds() - nowMillis >= LATER_MIN_LEAD_MILLIS }
 }
 
+/**
+ * T4c: whether others checked in at the venue can see the viewer's check-in yet ([visibleFromIso] has
+ * passed). An unreadable time counts as not yet.
+ */
+@OptIn(ExperimentalTime::class)
+internal fun tonightCheckInVisibleNow(
+    visibleFromIso: String,
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+): Boolean {
+    val visibleFrom = runCatching { Instant.parse(visibleFromIso) }.getOrNull() ?: return false
+    return nowMillis >= visibleFrom.toEpochMilliseconds()
+}
+
+/**
+ * T4c floater line for a live check-in: "Checked in · visible here from 22:40" (the viewer's clock)
+ * until [visibleFromIso], then "Checked in · Here now". Never the venue's name: the floater is on screen
+ * where anyone nearby can read it.
+ */
+internal fun tonightCheckInStatusLabel(
+    visibleFromIso: String,
+    nowMillis: Long,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+): String =
+    if (tonightCheckInVisibleNow(visibleFromIso, nowMillis)) {
+        "Checked in · Here now"
+    } else {
+        tonightClockLabel(visibleFromIso, zone)?.let { "Checked in · visible here from $it" } ?: "Checked in"
+    }
+
 private const val HOUR_MILLIS = 3_600_000L
 private const val LATER_MIN_LEAD_MILLIS = 120_000L

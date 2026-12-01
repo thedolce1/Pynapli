@@ -4,6 +4,7 @@ import com.pynapli.app.PynapliAppGraph
 import com.pynapli.app.grid.GridStateHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -34,6 +35,13 @@ import kotlin.time.Duration.Companion.seconds
  *   [movementMovesGrid] says no: in Travel mode the Grid is centred on the travel place, so device
  *   movement still updates the home cell silently but never refetches the Grid.
  *
+ * - Tonight T4c heartbeat: while [LocationStateHolder.checkInHeartbeat] is on (a venue check-in is
+ *   held, or the member has the venue picker or check-in confirmation open), the last fix this watch delivered is sent again once [LocationStateHolder.heartbeatDue]
+ *   says 5 minutes have passed, even though the member has not moved (the OS watch only reports
+ *   after 200 m, so a member standing in a club gets no new fix). Only while the watch is running:
+ *   [stop] forgets the fix, so a backgrounded app or a hidden tab never re-asserts an old place; the
+ *   server then lets the check-in go stale (off the roster after 10 minutes, checked out after 30).
+ *
  * Main-thread only, like the shells' callbacks that feed it ([latest] and [worker] are not
  * synchronised; every read-and-return happens without a suspension in between).
  */
@@ -44,12 +52,23 @@ class ForegroundLocationFollower(
     private val allowed: () -> Boolean,
     private val movementMovesGrid: () -> Boolean,
     private val minSendInterval: Duration = MIN_SEND_INTERVAL,
+    private val heartbeatTick: Duration = HEARTBEAT_TICK,
 ) {
     private var latest: DeviceLocation? = null
     private var worker: Job? = null
 
+    // The newest fix of the running watch, kept (unlike [latest]) for the check-in heartbeat.
+    private var lastWatchedFix: DeviceLocation? = null
+    private var heartbeatWorker: Job? = null
+
     /** A fix from the shell's foreground watch. Never prompts, never shows anything. */
     fun onFix(location: DeviceLocation) {
+        lastWatchedFix = location
+        if (heartbeatWorker?.isActive != true) heartbeatWorker = scope.launch { heartbeat() }
+        queue(location)
+    }
+
+    private fun queue(location: DeviceLocation) {
         latest = location
         if (worker?.isActive == true) return
         worker = scope.launch { drain() }
@@ -60,6 +79,33 @@ class ForegroundLocationFollower(
         worker?.cancel()
         worker = null
         latest = null
+        heartbeatWorker?.cancel()
+        heartbeatWorker = null
+        lastWatchedFix = null
+    }
+
+    /**
+     * Checks whether a check-in heartbeat is due when it is switched on (so a member opening the
+     * venue picker gets a fresh location to the server at once) and then once per [heartbeatTick];
+     * if due, queues the watch's last fix through the usual drain (same throttle, same [allowed]
+     * gate). A failed send leaves the heartbeat due, so it is tried again on the next tick rather
+     * than 5 minutes later.
+     */
+    private suspend fun heartbeat() {
+        coroutineScope {
+            launch {
+                locationStateHolder.checkInHeartbeat.collect { on -> if (on) queueHeartbeatIfDue() }
+            }
+            while (true) {
+                delay(heartbeatTick)
+                queueHeartbeatIfDue()
+            }
+        }
+    }
+
+    private fun queueHeartbeatIfDue() {
+        val fix = lastWatchedFix ?: return
+        if (locationStateHolder.heartbeatDue() && latest == null && worker?.isActive != true) queue(fix)
     }
 
     private suspend fun drain() {
@@ -76,6 +122,9 @@ class ForegroundLocationFollower(
     companion object {
         /** The client-side floor between two watched sends. */
         val MIN_SEND_INTERVAL: Duration = 45.seconds
+
+        /** How often the check-in heartbeat looks whether a send is due (sends stay 5 minutes apart). */
+        val HEARTBEAT_TICK: Duration = 60.seconds
     }
 }
 
