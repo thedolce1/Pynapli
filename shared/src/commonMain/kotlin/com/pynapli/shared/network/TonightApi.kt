@@ -7,9 +7,11 @@ import com.pynapli.shared.network.dto.ReportTonightVenueClosedResponseDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueRequestDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueResponseDto
 import com.pynapli.shared.network.dto.TonightFeedFiltersDto
+import com.pynapli.shared.network.dto.TonightCheckInRequestDto
 import com.pynapli.shared.network.dto.TonightFeedResponseDto
 import com.pynapli.shared.network.dto.TonightSessionDto
 import com.pynapli.shared.network.dto.TonightVenueNearbyResponseDto
+import com.pynapli.shared.network.dto.UpdateTonightCheckInRequestDto
 
 /**
  * Playing-Tonight slice of the API surface, split out of the monolithic [PynapliApiClient]
@@ -71,6 +73,31 @@ interface TonightApi {
 
     /** Reports that a venue has closed; the same answer whether or not it was a repeat. */
     suspend fun reportTonightVenueClosed(venueId: String): AppResult<ReportTonightVenueClosedResponseDto> = tonightVenuesUnsupported()
+
+    /**
+     * Tonight T4b: checks the caller's live session in at [venueId] (photo-verified members only), seen
+     * by others there only after [delay] (`TonightCheckInDelays`). A together session waits for the
+     * partner. Defaults to a failure so test fakes need not implement it.
+     */
+    suspend fun checkInTonightVenue(request: TonightCheckInRequestDto): AppResult<CurrentTonightSessionDto> = tonightVenuesUnsupported()
+
+    /** Ends the check-in at once (either partner); idempotent, never limited. */
+    suspend fun checkOutTonightVenue(): AppResult<CurrentTonightSessionDto> = tonightVenuesUnsupported()
+
+    /** The partner approves a pending check-in. */
+    suspend fun approveTonightCheckIn(): AppResult<CurrentTonightSessionDto> = tonightVenuesUnsupported()
+
+    /** The partner declines a pending check-in (it is deleted). */
+    suspend fun declineTonightCheckIn(): AppResult<CurrentTonightSessionDto> = tonightVenuesUnsupported()
+
+    /** Shows or hides the venue in the linked partner's safety check-in view. */
+    suspend fun updateTonightCheckIn(request: UpdateTonightCheckInRequestDto): AppResult<CurrentTonightSessionDto> = tonightVenuesUnsupported()
+
+    /**
+     * "Here now": other verified members checked in at [venueId] (no distance, zone or bubble). Empty
+     * whenever the caller isn't checked in and visible there.
+     */
+    suspend fun tonightVenueRoster(venueId: String): AppResult<TonightFeedResponseDto> = tonightVenuesUnsupported()
 }
 
 private fun tonightVenuesUnsupported(): AppResult.Failure =
