@@ -275,8 +275,7 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
   TONIGHT_CHECK_IN_LOCATION_STALE` (no own location reported in the last 10 minutes, or the public
   location has not caught up yet / Travel is on: try again in a few minutes), `409
   TONIGHT_CHECK_IN_NO_LIVE_SESSION`, `409 TONIGHT_CHECK_IN_ALREADY_ACTIVE`, `400 TONIGHT_VENUE_TOO_FAR`,
-  `400 INVALID_TONIGHT_CHECK_IN_DELAY`, `404 TONIGHT_VENUE_NOT_FOUND`, `429 RATE_LIMITED` (6/day and a
-  30-minute cooldown).
+  `400 INVALID_TONIGHT_CHECK_IN_DELAY`, `404 TONIGHT_VENUE_NOT_FOUND`, `429 TONIGHT_CHECK_IN_COOLDOWN` (within 30 minutes of the last check-in), `429 RATE_LIMITED` (6 a day).
 - `POST /v1/me/tonight/check-out` (no body) → `CurrentTonightSessionDto`; idempotent, never limited.
 - `POST /v1/me/tonight/check-in/approve` and `/decline` (the partner of a together session) →
   `CurrentTonightSessionDto`; `404 TONIGHT_CHECK_IN_NOT_FOUND` when nothing waits for them. Approve has

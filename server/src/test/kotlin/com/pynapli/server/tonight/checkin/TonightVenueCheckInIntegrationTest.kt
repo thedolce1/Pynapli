@@ -757,7 +757,7 @@ class TonightVenueCheckInIntegrationTest :
 
                 world.checkIns.checkIn(owner, request)
                 world.checkIns.checkOut(owner)
-                world.assertCode("RATE_LIMITED") { world.checkIns.checkIn(owner, request) }
+                world.assertCode("TONIGHT_CHECK_IN_COOLDOWN") { world.checkIns.checkIn(owner, request) }
                 // The cooldown refused it before the daily unit was spent: five more fit after cooldowns.
                 repeat(5) {
                     world.clearCooldown(owner)

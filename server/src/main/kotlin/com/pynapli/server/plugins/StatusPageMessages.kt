@@ -145,6 +145,7 @@ internal fun userSafeMessage(code: String): String =
         "TONIGHT_CHECK_IN_UNAVAILABLE" -> "Checking in isn't available right now. It's off while you browse incognito."
         "TONIGHT_CHECK_IN_LOCATION_STALE" -> "We need your current location to check you in. Refresh your location and try again."
         "TONIGHT_VENUE_TOO_FAR" -> "You need to be at the venue to check in."
+        "TONIGHT_CHECK_IN_COOLDOWN" -> "You checked in recently. Try again a little later."
         "TONIGHT_CHECK_IN_ALREADY_ACTIVE" -> "Your session is already checked in. Check out first."
         "TONIGHT_CHECK_IN_NOT_FOUND" -> "There's no check-in waiting for you."
         "TONIGHT_CHECK_IN_NO_LIVE_SESSION" -> "Start your Playing Tonight session before checking in."

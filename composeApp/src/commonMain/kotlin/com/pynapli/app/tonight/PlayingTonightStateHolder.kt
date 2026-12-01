@@ -660,7 +660,9 @@ internal fun tonightCheckInErrorCopy(
                 if (travelling) " Check-in isn't available while Travel is on." else ""
         "TONIGHT_VENUE_TOO_FAR" -> "You need to be at the venue to check in."
         "TONIGHT_CHECK_IN_VERIFICATION_REQUIRED" -> "Verify your photo to check in at a venue."
-        "RATE_LIMITED" -> "You've checked in a lot today. Try again later."
+        // The 30-minute gap between check-ins, then the daily limit (6): different codes, honest copy.
+        "TONIGHT_CHECK_IN_COOLDOWN" -> "You checked in recently. Try again a little later."
+        "RATE_LIMITED" -> "You've checked in a lot today. Try again tomorrow."
         "TONIGHT_CHECK_IN_UNAVAILABLE", "RISK_RESTRICTED" -> "Check-in isn't available right now (incognito or account limits)."
         "TONIGHT_CHECK_IN_NO_LIVE_SESSION" -> "You can check in while your session is live."
         "TONIGHT_CHECK_IN_ALREADY_ACTIVE" -> "You're already checked in tonight."
