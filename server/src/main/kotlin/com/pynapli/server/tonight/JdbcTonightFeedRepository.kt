@@ -461,8 +461,10 @@ class JdbcTonightFeedRepository(
               ${LifestyleFilterSql.predicates("owner_profile")}
               $MATCH_SQL
             -- L-08 ordering: coarse km bucket (distance-independent for owners who hide it),
-            -- then a stable pseudo-random tiebreak; never exact distance.
-            ORDER BY order_bucket ASC, order_tiebreak ASC, ts.id ASC
+            -- then a stable pseudo-random tiebreak; never exact distance. T2: live rows first, so
+            -- "Later" rows never push live rows (and the bubbles built from them) past the LIMIT.
+            -- (A due row the worker hasn't flipped yet sorts with the Later rows for at most one tick.)
+            ORDER BY (ts.status = 'scheduled') ASC, order_bucket ASC, order_tiebreak ASC, ts.id ASC
             LIMIT ?
             """.trimIndent()
     }

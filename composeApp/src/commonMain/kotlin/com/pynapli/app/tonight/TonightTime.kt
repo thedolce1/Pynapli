@@ -53,4 +53,19 @@ internal fun tonightStartChoices(
     return listOf(TonightStartChoice(label = "Now", isoInstant = null)) + later
 }
 
+/**
+ * The start to send when the member taps the button. The choices are computed when the sheet opens, so a
+ * sheet left open can hold an hour that has come or gone: anything under [LATER_MIN_LEAD_MILLIS] ahead
+ * starts now instead of sending a time the server would refuse or turn live anyway.
+ */
+@OptIn(ExperimentalTime::class)
+internal fun tonightStartAtSubmit(
+    isoInstant: String?,
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+): String? {
+    val start = isoInstant?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
+    return isoInstant.takeIf { start.toEpochMilliseconds() - nowMillis >= LATER_MIN_LEAD_MILLIS }
+}
+
 private const val HOUR_MILLIS = 3_600_000L
+private const val LATER_MIN_LEAD_MILLIS = 120_000L

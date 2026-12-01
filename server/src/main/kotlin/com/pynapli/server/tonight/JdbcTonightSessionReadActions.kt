@@ -84,14 +84,8 @@ internal fun Connection.countTonightSessionsCreatedSince(
         WHERE created_by_user_id = ?
           AND created_at > ?
           AND status <> 'declined'
-          -- T2: a planned session cancelled before it ever started is refunded (never went live).
-          AND NOT (
-              status = 'ended'
-              AND started_at IS NULL
-              AND starts_at IS NOT NULL
-              AND ended_at IS NOT NULL
-              AND ended_at < starts_at
-          )
+          -- T2: a planned session counts when it is created, like any other. It is listed as a
+          -- "Later" row from then on, so refunding a cancel would give free, unlimited feed presence.
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)

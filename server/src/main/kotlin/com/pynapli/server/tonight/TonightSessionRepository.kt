@@ -21,7 +21,7 @@ interface TonightSessionRepository {
 
     /**
      * True if [userId] participates in a session that is still live/pending
-     * (status IN ('proposed','active') AND expires_at > [now]).
+     * (status IN ('proposed','scheduled','active') AND expires_at > [now]).
      */
     suspend fun hasActiveOrProposedSession(
         userId: UUID,
@@ -115,7 +115,7 @@ interface TonightSessionRepository {
     suspend fun findById(sessionId: UUID): TonightSession?
 
     /**
-     * The user's current non-terminal session (status IN ('proposed','active') AND
+     * The user's current non-terminal session (status IN ('proposed','scheduled','active') AND
      * expires_at > [now]) with participant display names joined, or null.
      */
     suspend fun findCurrentForUser(

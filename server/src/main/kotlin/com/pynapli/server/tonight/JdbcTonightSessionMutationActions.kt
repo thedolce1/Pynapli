@@ -94,7 +94,12 @@ internal suspend fun DataSource.approveTonightParticipant(
                 val participant =
                     session.participants.firstOrNull { it.userId == userId }
                         ?: return@inTransaction ApproveOutcome.NotParticipant
-                if (session.status != TONIGHT_STATUS_PROPOSED || participant.approvalStatus != TONIGHT_APPROVAL_PENDING) {
+                // An expired proposal the sweep hasn't reached yet can't be approved back to life.
+                if (
+                    session.status != TONIGHT_STATUS_PROPOSED ||
+                    participant.approvalStatus != TONIGHT_APPROVAL_PENDING ||
+                    !session.expiresAt.isAfter(now)
+                ) {
                     return@inTransaction ApproveOutcome.NotPending
                 }
 

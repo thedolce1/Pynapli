@@ -35,6 +35,9 @@ class StartTonightSheetTest {
             }
             waitForIdle()
 
+            // The photo row scrolls sideways inside the sheet's vertical scroll, and performScrollTo on a photo
+            // only moves the row; bring the row itself into view first (T2's sections push it below the fold).
+            onNodeWithTag(StartTonightTags.PHOTO_ROW, useUnmergedTree = true).performScrollTo()
             onNodeWithTag(StartTonightTags.photo("a2"), useUnmergedTree = true).performScrollTo().performClick()
             onNodeWithTag(StartTonightTags.SUBMIT, useUnmergedTree = true).performScrollTo().performClick()
 
@@ -119,7 +122,7 @@ class StartTonightSheetTest {
             onNodeWithTag(StartTonightTags.LATER_COPY, useUnmergedTree = true).assertExists()
             onNodeWithTag(StartTonightTags.SUBMIT, useUnmergedTree = true).performScrollTo().performClick()
 
-            assertEquals("2026-11-30T22:00:00Z", captured?.startsAt)
+            assertEquals("2099-11-30T22:00:00Z", captured?.startsAt)
             assertEquals(listOf("couple", "single_woman"), captured?.lookingFor)
         }
 
@@ -159,6 +162,6 @@ class StartTonightSheetTest {
 private val T2_CHOICES =
     listOf(
         TonightStartChoice(label = "Now", isoInstant = null),
-        TonightStartChoice(label = "21:00", isoInstant = "2026-11-30T21:00:00Z"),
-        TonightStartChoice(label = "22:00", isoInstant = "2026-11-30T22:00:00Z"),
+        TonightStartChoice(label = "21:00", isoInstant = "2099-11-30T21:00:00Z"),
+        TonightStartChoice(label = "22:00", isoInstant = "2099-11-30T22:00:00Z"),
     )

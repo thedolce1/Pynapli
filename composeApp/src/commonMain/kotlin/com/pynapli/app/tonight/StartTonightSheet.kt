@@ -217,9 +217,10 @@ internal fun StartTonightSheetBody(
         Text(
             text =
                 if (lookingFor.isEmpty()) {
-                    "Anyone. Pick who you're looking for and only they see your session."
+                    "Anyone. Pick who you're looking for to be matched with them first."
                 } else {
-                    "Only ${lookingFor.sortedBy { it.ordinal }.joinToString(", ") { it.label.lowercase() }} see your session."
+                    "Matched with ${lookingFor.sortedBy { it.ordinal }.joinToString(", ") { it.label.lowercase() }} first. " +
+                        "Others can still find you under Everyone and on the Grid."
                 },
             color = PynapliColors.TextTertiary,
             style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
@@ -347,7 +348,7 @@ internal fun StartTonightSheetBody(
                         mapVisible = mapVisible,
                         photoMediaAssetId = selectedPhotoId,
                         locationPrecision = precision.server,
-                        startsAt = whenChoices.getOrNull(startChoice)?.isoInstant,
+                        startsAt = tonightStartAtSubmit(whenChoices.getOrNull(startChoice)?.isoInstant),
                         lookingFor = lookingFor.sortedBy { it.ordinal }.map { it.serverValue },
                         verifiedOnly = verifiedOnly && viewerPhotoVerified,
                     ),

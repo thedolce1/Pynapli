@@ -242,8 +242,10 @@ default now. Status model: a new `scheduled` status between approval and live:
   (`status = 'scheduled' AND starts_at <= now` is the idempotency guard); until then reads already
   treat a due scheduled session as live (feed, Grid badge and filter), and reading your own session
   flips it at once.
-- One session at a time counts scheduled ones. End and quick exit cancel a scheduled session; one
-  cancelled before its start is not charged to the free weekly cap (counted as never having gone live).
+- One session at a time counts scheduled ones. End and quick exit cancel a scheduled session. A
+  planned session counts against the free weekly cap when it is created, even if cancelled before its
+  start: it is listed as a "Later" row from then on, so a refund would give free, unlimited feed presence
+  (review 2026-11-30).
 - Before its start a scheduled session is a "Later · 22:00" row in the list (time in the viewer's
   zone), after the live rows: never on the map, no zone, no Grid moon badge.
 - No "you're live" push exists (the Tonight kinds are invite, accepted, declined, ended, reminder), so
@@ -354,7 +356,7 @@ transactional with a `FOR UPDATE` session lock; location is never stored on the 
 map derive zone live in later slices). Covered by `TonightSessionServiceIntegrationTest`.
 
 - [~] Safety check-in + quick exit (T3, 2026-11-30): written, not yet built or run; see above.
-- [~] Looking for, plan later tonight, verified only (T2, 2026-11-30, V139): written, not yet built or run; see "T2" above. Tests: `TonightFeedServiceIntegrationTest` (match default, Everyone, mutual, together = couple, hidden partner, linked viewer, verified-only incl. bubbles, Later rows, due scheduled, empty state), `TonightSessionServiceIntegrationTest` (startsAt validation, idempotent activation, together approval before start, refund, quick exit, lookingFor, verified owner), `GridFilterDiscoveryTest` + `GridRankCacheKeyTest` (badge and filter), `PlayingTonightStateHolderTest`, `StartTonightSheetTest`.
+- [~] Looking for, plan later tonight, verified only (T2, 2026-11-30, V139): written, not yet built or run; see "T2" above. Tests: `TonightFeedServiceIntegrationTest` (match default, Everyone, mutual, together = couple, hidden partner, linked viewer, verified-only incl. bubbles, Later rows, due scheduled, empty state), `TonightSessionServiceIntegrationTest` (startsAt validation, idempotent activation, together approval before start, no refund on cancel, quick exit, lookingFor, verified owner), `GridFilterDiscoveryTest` + `GridRankCacheKeyTest` (badge and filter), `PlayingTonightStateHolderTest`, `StartTonightSheetTest`.
 
 ## Do Not Implement
 

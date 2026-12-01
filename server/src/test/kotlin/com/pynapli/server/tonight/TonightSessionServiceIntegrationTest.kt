@@ -833,7 +833,7 @@ class TonightSessionServiceIntegrationTest :
             }
         }
 
-        "T2 cancelling a scheduled session ends it and refunds the weekly quota; quick exit cancels one too" {
+        "T2 cancelling a scheduled session ends it but still counts against the weekly quota; quick exit cancels one too" {
             runBlocking {
                 val user = UUID.randomUUID()
                 dataSource.insertUserWithProfile(user, "Cancel Cai")
@@ -848,7 +848,8 @@ class TonightSessionServiceIntegrationTest :
                     )
                 val ended = service.end(UUID.fromString(first.id), user)
                 assertEquals("ended", ended.status)
-                assertEquals(0, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
+                // No refund: it was listed as a "Later" row, so schedule-then-cancel can't dodge the cap.
+                assertEquals(1, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
 
                 val second =
                     service.propose(
@@ -859,10 +860,10 @@ class TonightSessionServiceIntegrationTest :
                 assertEquals("ended", dataSource.statusOf(UUID.fromString(second.id)))
                 assertNull(service.current(user).session)
 
-                // A session that went live is never refunded.
+                // A live session counts too: three created, three counted.
                 val live = service.propose(user, ProposeTonightSessionRequestDto(mode = "solo", intent = "solo"))
                 service.end(UUID.fromString(live.id), user)
-                assertEquals(1, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
+                assertEquals(3, repository.countSessionsCreatedSince(user, now.minus(Duration.ofDays(7))))
             }
         }
 
