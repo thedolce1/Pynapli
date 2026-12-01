@@ -16,3 +16,25 @@ Datasets bundled into the product, with their licenses and attribution obligatio
 - **In the app:** the attribution line is shown under Travel mode search results (where the data
   is displayed) and as "Place data: GeoNames (CC BY 4.0)" in Settings > Legal, linking to
   geonames.org (`LegalLinks.GEONAMES_ATTRIBUTION` / `LegalLinks.GEONAMES`).
+
+## OpenStreetMap venues (Playing Tonight venue directory)
+
+- **What:** `tonight_venues` rows imported from OpenStreetMap elements tagged `amenity=swingerclub`
+  (nodes, ways and relations at their centre; name and point only), by `TonightVenueDatasetLoader` from
+  `server/src/main/resources/tonight/tonight_venues.tsv.gz`. Founder decisions 2026-11-30: only
+  `amenity=swingerclub`, never a bulk `amenity=nightclub` import, never private homes or house parties;
+  each imported venue is shown only after an admin approves it. Admin-added venues (lifestyle bars,
+  sauna clubs, party venues) sit in the same table.
+- **License:** [ODbL 1.0](https://opendatacommons.org/licenses/odbl/). The venue table is treated as a
+  derivative database: attribution is required, and if the derivative database is publicly used, it
+  (or the changes) must be offered under ODbL. Counsel to confirm the share-alike scope before launch.
+- **Attribution:** "(c) OpenStreetMap contributors (ODbL)" (`LegalLinks.OSM_ATTRIBUTION`), linking to
+  https://www.openstreetmap.org/copyright (`LegalLinks.OSM`).
+- **Regeneration:** `scripts/generate-tonight-venues.sh [overpass.json]` (Overpass query in the header;
+  needs curl, jq, gzip). The TSV header carries a version, generation date, source and licence line. A
+  new version is UPSERTED, never replaced: new venues wait for review, a venue OSM renamed or moved goes
+  back to review, a venue gone from OSM is flagged for an admin, and admin decisions otherwise survive.
+- **Not yet shipped:** no dataset resource is committed (T4a). Without it the loader skips quietly and
+  only admin-added venues exist. Committing the generated `.gz` is the step that imports OSM data.
+- **In the app:** every nearby-venue answer carries the attribution line for the client to show with
+  the list (T4c), and Settings > Legal shows "Venue data: (c) OpenStreetMap contributors (ODbL)".

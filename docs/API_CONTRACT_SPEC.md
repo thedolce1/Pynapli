@@ -213,6 +213,29 @@ id, key id and key are all set (deletion must be able to revoke).
 - Starting a session: `ProposeTonightSessionRequestDto.locationPrecision` `"zone"` (default) | `"city"`,
   echoed on `TonightSessionDto.locationPrecision`; anything else is `400 INVALID_TONIGHT_PRECISION`.
 
+### Tonight venues (`POST /v1/tonight/venues/*`, T4a)
+
+Written 2026-11-30, not yet built or run. Public business data only: no member data, no check-ins,
+counts or rosters (T4b/T4c). Bearer-authed, any plan; JSON bodies only, so nothing lands in URLs or logs.
+
+- `POST /v1/tonight/venues/nearby` body `TonightVenueNearbyRequestDto {radiusMeters?}` (default 25 km;
+  snapped up to a Grid radius step, then capped at 50 km) → `TonightVenueNearbyResponseDto {items:
+  [TonightVenueDto {venueId, name, kind, cityName?, distanceLabel?}], radiusMeters, attribution}`. Only
+  `active` venues. The distance is the coarse public bucket, cell to cell from the viewer's own
+  discovery cell (the Travel point while travelling); neither the viewer's nor the venue's coordinates
+  are returned. No location → empty list. Show `attribution` ("(c) OpenStreetMap contributors (ODbL)")
+  with the list. `kind`: `swinger_club | lifestyle_bar | sauna_club | nightclub | party_venue`.
+- `POST /v1/tonight/venues/suggest` body `SuggestTonightVenueRequestDto {name (2..80), cityPlaceId,
+  kind, website?, osmUrl?, note? (<=200)}` → `SuggestTonightVenueResponseDto {suggestionId, status:
+  "pending"}`. `cityPlaceId` is a `/v1/places/search` id; the server resolves the city label. Decoded
+  strictly: any other field (coordinates included) is `400 INVALID_TONIGHT_VENUE_SUGGESTION`, as are a
+  `nightclub` kind, an unknown city, a non-http(s) website and an `osmUrl` that is not
+  `https://www.openstreetmap.org/{node|way|relation}/<id>`.
+- `POST /v1/tonight/venues/report-closed` body `{venueId}` → `{received: true}`, the same for a repeat.
+  `404 TONIGHT_VENUE_NOT_FOUND` for an unknown or non-active venue. One report per member per venue; the
+  third distinct report flags the venue for an admin (it stays listed).
+- `429 RATE_LIMITED`: nearby 120/h, suggest 5/day, report-closed 10/day (per account).
+
 ### Grid (`POST /v1/grid/query`)
 
 - Cards stay minimal (id, name, thumbnail, online, distance label, linked-partner mini, `verified`,
@@ -533,6 +556,16 @@ partner-link review, metrics) are frozen. "Met in person" moderation (added 2026
 under the same gate, built minimally: one read view and three actions (each with its undo) under
 `/v1/admin/met-in-person`, each senior + step-up MFA + `X-Admin-Reason` and audited (TRUST_AND_SAFETY_SPEC "Met in person"). See
 [ADMIN_MODERATION_CONSOLE_SPEC.md](ADMIN_MODERATION_CONSOLE_SPEC.md).
+
+Tonight venue review (T4a, 2026-11-30, written, not yet built or run), operator-level (no senior role or
+MFA; venues are public business data), every decision with `X-Admin-Reason` and a `tonight_venue.*` /
+`tonight_venue_suggestion.*` audit row: `GET /v1/admin/tonight-venues?status=&flagged=true&limit=`,
+`POST /v1/admin/tonight-venues/{id}/approve|reject|close|reopen`, `POST /{id}/edit` (name, kind,
+latitude+longitude, cityName, countryCode), `GET /v1/admin/tonight-venues/suggestions?status=`,
+`POST /suggestions/{id}/approve` (body: latitude, longitude, optional name/kind/city: the admin places
+the venue) and `POST /suggestions/{id}/reject`. Deciding a suggestion drops its author. Codes:
+`404 TONIGHT_VENUE_NOT_FOUND | TONIGHT_VENUE_SUGGESTION_NOT_FOUND`, `409 TONIGHT_VENUE_STATE_CONFLICT |
+TONIGHT_VENUE_SUGGESTION_NOT_PENDING`, `400 INVALID_TONIGHT_VENUE | INVALID_TONIGHT_VENUE_STATUS`.
 
 ## Open items
 
