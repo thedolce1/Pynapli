@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -19,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -34,17 +32,14 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliButton
-import com.pynapli.app.design.PynapliButtonSize
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
-import com.pynapli.shared.network.dto.SafetyMessageKeys
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -54,10 +49,10 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 /**
- * "Share my night" (TRUST_AND_SAFETY_SPEC "Safety check-in"): the form when nothing is shared, the
- * live check-in card ("I'm OK", contacts, end) when a night is shared, and any night a linked partner
- * shared with the viewer. One composable for the Playing Tonight safety sheet and the Safety center,
- * on every client. Plain Column (no lazy list) so it can sit inside either.
+ * "Share my night" (TRUST_AND_SAFETY_SPEC "Safety check-in"), in-app only: the form when nothing is
+ * shared, the live check-in card ("I'm OK", end) when a night is shared with the linked partner, and
+ * any night the partner shared with the viewer. One composable for the Playing Tonight safety sheet and
+ * the Safety center, on every client. Plain Column (no lazy list) so it can sit inside either.
  */
 @Composable
 fun SafetyCheckInPanel(
@@ -97,26 +92,28 @@ fun SafetyCheckInPanel(
         }
 
         val share = state.share
-        if (share == null) {
-            ShareMyNightForm(
-                isSubmitting = state.isMutating,
-                contactsAvailable = state.contactsAvailable,
-                contactsBlockedReason =
-                    when {
-                        state.contactsSuspended -> "Email contacts are paused on your account after reports. You can still share with your linked partner."
-                        !state.photoVerified -> "Verify your profile photo to add email contacts. It stops anyone using a made-up name in someone's inbox."
-                        else -> null
-                    },
-                onSubmit = { draft -> scope.launch { stateHolder.start(draft.copy(tonightSessionId = tonightSessionId)) } },
-            )
-        } else {
-            LiveNightCard(
-                share = share,
-                isMutating = state.isMutating,
-                onImOk = { next -> scope.launch { stateHolder.imOk(next) } },
-                onEndNight = { scope.launch { stateHolder.endNight() } },
-                onRemoveContact = { id -> scope.launch { stateHolder.removeContact(id) } },
-            )
+        when {
+            share != null ->
+                LiveNightCard(
+                    share = share,
+                    isMutating = state.isMutating,
+                    onImOk = { next -> scope.launch { stateHolder.imOk(next) } },
+                    onEndNight = { scope.launch { stateHolder.endNight() } },
+                )
+            state.loaded && !state.hasLinkedPartner ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Share my night", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Link with your partner to share your night: they'll see your check-ins and get a notification if you miss one.",
+                        color = PynapliColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            else ->
+                ShareMyNightForm(
+                    isSubmitting = state.isMutating,
+                    onSubmit = { draft -> scope.launch { stateHolder.start(draft.copy(tonightSessionId = tonightSessionId)) } },
+                )
         }
 
         if (state.watching.isNotEmpty()) {
@@ -132,31 +129,19 @@ fun SafetyCheckInPanel(
 @Composable
 private fun ShareMyNightForm(
     isSubmitting: Boolean,
-    contactsAvailable: Boolean,
-    contactsBlockedReason: String?,
     onSubmit: (SafetyShareDraft) -> Unit,
 ) {
     var nickname by remember { mutableStateOf("") }
-    val contactsAllowed = contactsAvailable && contactsBlockedReason == null
     var minutes by remember { mutableStateOf(60) }
-    var withPartner by remember { mutableStateOf(true) }
     var shareArea by remember { mutableStateOf(false) }
-    var messageKey by remember { mutableStateOf(SafetyMessageKeys.CHECK_ON_ME) }
-    val contacts = remember { mutableStateListOf<SafetyContactDraft>() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Share my night", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(
-            "Set a check-in time. If you don't tap \"I'm OK\" by then (plus 10 minutes), the people you choose are told, calmly, " +
-                "with the message you pick. Nobody sees where you are unless you turn on your area below.",
+            "Your linked partner sees your check-ins in the app. If you don't tap \"I'm OK\" by your check-in time " +
+                "(plus 10 minutes), they get a notification. Nobody outside Pynapli is contacted.",
             color = PynapliColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
-        )
-
-        Text(
-            "Contacts see your profile name, so they know it's really you.",
-            color = PynapliColors.TextTertiary,
-            style = MaterialTheme.typography.labelSmall,
         )
 
         PynapliSectionTitle("Check in every")
@@ -179,101 +164,17 @@ private fun ShareMyNightForm(
             modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.NAME),
         )
 
-        SafetySwitchRow(
-            title = "My linked partner",
-            subtitle = "They get a notification now, and if you miss a check-in.",
-            checked = withPartner,
-            onCheckedChange = { withPartner = it },
-            tag = SafetyCheckInTags.PARTNER,
-        )
-
-        PynapliSectionTitle("Trusted contacts (up to 3)")
-        if (contactsAvailable && contactsBlockedReason != null) {
-            Text(contactsBlockedReason, color = PynapliColors.Warning, style = MaterialTheme.typography.labelSmall)
-        } else if (contactsAvailable) {
-            Text(
-                "They get an email with a private link to your check-in status. They don't need Pynapli. You confirm them each night.",
-                color = PynapliColors.TextTertiary,
-                style = MaterialTheme.typography.labelSmall,
-            )
-            contacts.forEachIndexed { index, contact ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(
-                        value = contact.email,
-                        onValueChange = { contacts[index] = contact.copy(email = it.take(SAFETY_EMAIL_MAX)) },
-                        label = { Text("Email") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.contactEmail(index)),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = contact.nickname,
-                            onValueChange = { contacts[index] = contact.copy(nickname = it.take(SAFETY_NAME_MAX)) },
-                            label = { Text("Name (only you see it)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = { contacts.removeAt(index) },
-                            modifier = Modifier.handCursor(),
-                        ) { Text("Remove") }
-                    }
-                }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Share my area with my partner (about 2 km)", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                Text("Tonight only. A rough area, or just your city, never your exact spot.", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
             }
-            if (contacts.size < SafetyCheckInStateHolder.MAX_CONTACTS) {
-                PynapliButton(
-                    text = "Add a contact",
-                    onClick = { contacts.add(SafetyContactDraft(email = "")) },
-                    modifier = Modifier.testTag(SafetyCheckInTags.ADD_CONTACT),
-                    style = PynapliButtonStyle.Secondary,
-                    size = PynapliButtonSize.Compact,
-                )
-            }
-        } else {
-            Text(
-                "Email contacts aren't available yet. You can share with your linked partner.",
-                color = PynapliColors.TextTertiary,
-                style = MaterialTheme.typography.labelSmall,
-            )
+            Switch(checked = shareArea, onCheckedChange = { shareArea = it }, modifier = Modifier.testTag(SafetyCheckInTags.AREA).handCursor())
         }
-
-        PynapliSectionTitle("If I miss a check-in, tell them")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SAFETY_MESSAGES.forEach { (key, label) ->
-                PynapliPill(
-                    text = label,
-                    selected = messageKey == key,
-                    onClick = { messageKey = key },
-                    modifier = Modifier.testTag(SafetyCheckInTags.message(key)),
-                )
-            }
-        }
-
-        SafetySwitchRow(
-            title = "Share my area (about 2 km)",
-            subtitle = "Tonight only. Contacts see a rough area on their status page, never your exact spot.",
-            checked = shareArea,
-            onCheckedChange = { shareArea = it },
-            tag = SafetyCheckInTags.AREA,
-        )
 
         PynapliButton(
             text = if (isSubmitting) "Sharing…" else "Share my night",
-            onClick = {
-                if (!isSubmitting) {
-                    onSubmit(
-                        SafetyShareDraft(
-                            nickname = nickname,
-                            checkInMinutes = minutes,
-                            shareWithPartner = withPartner,
-                            contacts = if (contactsAllowed) contacts.toList() else emptyList(),
-                            shareArea = shareArea,
-                            messageKey = messageKey,
-                        ),
-                    )
-                }
-            },
+            onClick = { if (!isSubmitting) onSubmit(SafetyShareDraft(checkInMinutes = minutes, nickname = nickname, shareArea = shareArea)) },
             modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.SUBMIT),
         )
     }
@@ -288,7 +189,6 @@ private fun LiveNightCard(
     isMutating: Boolean,
     onImOk: (Int?) -> Unit,
     onEndNight: () -> Unit,
-    onRemoveContact: (String) -> Unit,
 ) {
     var nextMinutes by remember(share.id) { mutableStateOf<Int?>(null) }
     val now by produceState(initialValue = nowMillis()) {
@@ -298,12 +198,6 @@ private fun LiveNightCard(
         }
     }
     val (statusLabel, statusColor) = statusPresentation(share.status)
-    val who =
-        buildList {
-            if (share.partnerIncluded) add("your partner")
-            val activeContacts = share.contacts.count { it.state == "active" }
-            if (activeContacts > 0) add(if (activeContacts == 1) "your contact" else "your $activeContacts contacts")
-        }.joinToString(" and ").ifEmpty { "nobody (no one is set to be told)" }
 
     Column(
         modifier =
@@ -330,7 +224,7 @@ private fun LiveNightCard(
                         .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag(SafetyCheckInTags.STATUS),
             )
-            Text("Sharing as ${share.displayName}", color = PynapliColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            Text("Shared with your partner", color = PynapliColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
         share.lastCheckInAtMillis?.let {
             Text("Last check-in ${clockLabel(it)}", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
@@ -345,14 +239,14 @@ private fun LiveNightCard(
         }
         share.alertAtMillis?.let { alertAt ->
             val line =
-                if (!share.alertCovered) {
-                    "Your night ends soon, so this last check-in won't alert anyone if you miss it. End your night and start a new one if you need more time."
-                } else if (share.status == SafetyStatusUi.Overdue) {
-                    "We've let $who know. Tap \"I'm OK\" and we'll tell them you're fine."
-                } else {
-                    "If you haven't checked in by ${clockLabel(alertAt)}, we'll let $who know."
+                when {
+                    !share.partnerIncluded -> "You're no longer linked with a partner, so nobody will be told if you miss a check-in."
+                    !share.alertCovered ->
+                        "Your night ends soon, so this last check-in won't alert your partner if you miss it. End your night and start a new one if you need more time."
+                    share.status == SafetyStatusUi.Overdue -> "We've let your partner know. Tap \"I'm OK\" and we'll tell them you're fine."
+                    else -> "If you haven't checked in by ${clockLabel(alertAt)}, we'll let your partner know."
                 }
-            Text(line, color = PynapliColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            Text(line, color = if (share.partnerIncluded) PynapliColors.TextSecondary else PynapliColors.Warning, style = MaterialTheme.typography.bodySmall)
         }
 
         PynapliButton(
@@ -368,28 +262,6 @@ private fun LiveNightCard(
             }
         }
 
-        if (share.contacts.isNotEmpty()) {
-            PynapliSectionTitle("Contacts tonight")
-            share.contacts.forEach { contact ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(contact.label, color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                        Text(contactStateLabel(contact.state), color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (contact.state == "active") {
-                        TextButton(
-                            onClick = { onRemoveContact(contact.id) },
-                            enabled = !isMutating,
-                            modifier = Modifier.handCursor(enabled = !isMutating),
-                        ) { Text("Stop sharing") }
-                    }
-                }
-            }
-        }
-        if (share.shareWithPartner && !share.partnerIncluded) {
-            Text("You're no longer linked with a partner, so no partner will be told.", color = PynapliColors.Warning, style = MaterialTheme.typography.labelSmall)
-        }
-
         PynapliButton(
             text = "End my night",
             onClick = { if (!isMutating) onEndNight() },
@@ -397,7 +269,7 @@ private fun LiveNightCard(
             style = PynapliButtonStyle.Secondary,
         )
         Text(
-            "Ending stops the timer and turns every link off. Nights end on their own after 12 hours.",
+            "Ending stops the timer. Nights end on their own after 12 hours.",
             color = PynapliColors.TextTertiary,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -426,6 +298,7 @@ private fun WatchedNightRow(night: WatchedNightUi) {
                     night.checkInDueAtMillis?.let { "next due ${clockLabel(it)}" },
                 ).joinToString(" · ")
             if (times.isNotEmpty()) Text(times, color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            night.areaLabel?.let { Text(it, color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall) }
         }
         Text(
             statusLabel,
@@ -434,23 +307,6 @@ private fun WatchedNightRow(night: WatchedNightUi) {
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
-    }
-}
-
-@Composable
-private fun SafetySwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    tag: String,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-            Text(subtitle, color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(tag).handCursor())
     }
 }
 
@@ -488,13 +344,6 @@ private fun statusPresentation(status: SafetyStatusUi): Pair<String, Color> =
 
 private fun presetLabel(minutes: Int): String = if (minutes < 60) "$minutes min" else "${minutes / 60} h"
 
-private fun contactStateLabel(state: String): String =
-    when (state) {
-        "revoked" -> "Stopped by you"
-        "unsubscribed" -> "Asked not to get these emails"
-        else -> "Has your link"
-    }
-
 private fun dueCountdown(
     dueMillis: Long,
     nowMillis: Long,
@@ -517,15 +366,7 @@ internal fun clockLabel(epochMillis: Long): String {
     return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
 }
 
-private val SAFETY_MESSAGES: List<Pair<String, String>> =
-    listOf(
-        SafetyMessageKeys.CHECK_ON_ME to "Please call or message me",
-        SafetyMessageKeys.CALL_ME to "Please try calling me",
-        SafetyMessageKeys.CALL_ME_THEN_HELP to "Call me, and get help if you can't reach me",
-    )
-
 private const val SAFETY_NAME_MAX = 40
-private const val SAFETY_EMAIL_MAX = 254
 private const val SAFETY_REFRESH_MILLIS = 60_000L
 private const val SAFETY_CLOCK_TICK_MILLIS = 30_000L
 private const val SAFETY_NOTICE_MILLIS = 4_000L
@@ -533,9 +374,7 @@ private const val SAFETY_NOTICE_MILLIS = 4_000L
 internal object SafetyCheckInTags {
     const val PANEL = "safety-panel"
     const val NAME = "safety-name"
-    const val PARTNER = "safety-partner"
     const val AREA = "safety-area"
-    const val ADD_CONTACT = "safety-add-contact"
     const val SUBMIT = "safety-submit"
     const val LIVE = "safety-live"
     const val STATUS = "safety-status"
@@ -543,8 +382,4 @@ internal object SafetyCheckInTags {
     const val END = "safety-end"
 
     fun preset(minutes: Int): String = "safety-preset-$minutes"
-
-    fun message(key: String): String = "safety-message-$key"
-
-    fun contactEmail(index: Int): String = "safety-contact-email-$index"
 }

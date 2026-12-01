@@ -3,7 +3,6 @@ package com.pynapli.app.safetycheckin
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.SafetyCheckInRequestDto
-import com.pynapli.shared.network.dto.SafetyContactDto
 import com.pynapli.shared.network.dto.SafetyOverviewDto
 import com.pynapli.shared.network.dto.SafetyShareDto
 import com.pynapli.shared.network.dto.StartSafetyShareRequestDto
@@ -25,10 +24,7 @@ private fun safetyShareDto(status: String = "ok"): SafetyShareDto =
         checkInDueAt = "2026-11-30T22:00:00Z",
         alertAt = "2026-11-30T22:10:00Z",
         endsAt = "2026-12-01T09:00:00Z",
-        shareWithPartner = true,
         partnerIncluded = true,
-        messageKey = "check_on_me",
-        contacts = listOf(SafetyContactDto(id = "c1", label = "Jo", state = "active")),
     )
 
 private class FakeSafetyCheckInRepository : SafetyCheckInRepository {
@@ -37,8 +33,9 @@ private class FakeSafetyCheckInRepository : SafetyCheckInRepository {
     var lastStart: StartSafetyShareRequestDto? = null
     var lastCheckIn: SafetyCheckInRequestDto? = null
     var watching: List<WatchedSafetyShareDto> = emptyList()
+    var hasPartner: Boolean = true
 
-    override suspend fun overview(): AppResult<SafetyOverviewDto> = AppResult.Success(SafetyOverviewDto(share = share, contactsAvailable = true, watching = watching))
+    override suspend fun overview(): AppResult<SafetyOverviewDto> = AppResult.Success(SafetyOverviewDto(share = share, hasLinkedPartner = hasPartner, watching = watching))
 
     override suspend fun start(request: StartSafetyShareRequestDto): AppResult<SafetyShareDto> {
         lastStart = request
@@ -56,69 +53,51 @@ private class FakeSafetyCheckInRepository : SafetyCheckInRepository {
         share = null
         return overview()
     }
-
-    override suspend fun removeContact(contactId: String): AppResult<SafetyShareDto> {
-        val current = share ?: return AppResult.Failure(AppError("SAFETY_SHARE_NOT_FOUND", "Not sharing."))
-        return AppResult.Success(current.copy(contacts = current.contacts.map { if (it.id == contactId) it.copy(state = "revoked") else it }).also { share = it })
-    }
 }
 
 class SafetyCheckInStateHolderTest {
     @Test
-    fun startSendsTheDraftWithTheDeviceTimeZoneAndDropsBlankContacts() =
+    fun startSendsTheIntervalNicknameAndArea() =
         runTest {
             val repository = FakeSafetyCheckInRepository()
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "Europe/London" })
+            val holder = SafetyCheckInStateHolder(repository)
 
-            val started =
-                holder.start(
-                    SafetyShareDraft(
-                        nickname = " Sammy ",
-                        checkInMinutes = 60,
-                        shareWithPartner = true,
-                        contacts = listOf(SafetyContactDraft(email = "jo@example.com", nickname = "Jo"), SafetyContactDraft(email = " ")),
-                        shareArea = false,
-                    ),
-                )
+            val started = holder.start(SafetyShareDraft(checkInMinutes = 60, nickname = " Sammy ", shareArea = true))
 
             assertTrue(started)
             val sent = assertNotNull(repository.lastStart)
+            assertEquals(60, sent.checkInMinutes)
             assertEquals("Sammy", sent.nickname)
-            assertEquals("Europe/London", sent.timeZone)
-            assertEquals(listOf("jo@example.com"), sent.contacts.map { it.email })
+            assertTrue(sent.shareArea)
             assertEquals(SafetyStatusUi.Ok, holder.state.value.share?.status)
-        }
-
-    @Test
-    fun aNightNeedsSomeoneToTell() =
-        runTest {
-            val repository = FakeSafetyCheckInRepository()
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
-
-            val started = holder.start(SafetyShareDraft(checkInMinutes = 60, shareWithPartner = false, contacts = emptyList(), shareArea = false))
-
-            assertFalse(started)
-            assertNull(repository.lastStart)
-            assertNotNull(holder.state.value.errorMessage)
         }
 
     @Test
     fun serverErrorsSurfaceAndTheFormStaysOpen() =
         runTest {
-            val repository = FakeSafetyCheckInRepository().apply { startError = AppError("SAFETY_CONTACTS_UNAVAILABLE", "Email contacts aren't available right now.") }
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
+            val repository = FakeSafetyCheckInRepository().apply { startError = AppError("SAFETY_NO_LINKED_PARTNER", "Link with your partner to share your night with them.") }
+            val holder = SafetyCheckInStateHolder(repository)
 
-            val started = holder.start(SafetyShareDraft(checkInMinutes = 60, shareWithPartner = true, contacts = emptyList(), shareArea = false))
+            val started = holder.start(SafetyShareDraft(checkInMinutes = 60))
 
             assertFalse(started)
-            assertEquals("Email contacts aren't available right now.", holder.state.value.errorMessage)
+            assertEquals("Link with your partner to share your night with them.", holder.state.value.errorMessage)
+        }
+
+    @Test
+    fun withoutAPartnerTheHolderSaysSo() =
+        runTest {
+            val repository = FakeSafetyCheckInRepository().apply { hasPartner = false }
+            val holder = SafetyCheckInStateHolder(repository)
+            holder.load()
+            assertFalse(holder.state.value.hasLinkedPartner)
         }
 
     @Test
     fun overdueShowsAndImOkClearsIt() =
         runTest {
             val repository = FakeSafetyCheckInRepository().apply { share = safetyShareDto(status = "overdue") }
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
+            val holder = SafetyCheckInStateHolder(repository)
             holder.load()
             assertEquals(SafetyStatusUi.Overdue, holder.state.value.share?.status)
 
@@ -132,7 +111,7 @@ class SafetyCheckInStateHolderTest {
     fun confirmFromNotificationChecksInOnlyWhenANightIsLive() =
         runTest {
             val repository = FakeSafetyCheckInRepository()
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
+            val holder = SafetyCheckInStateHolder(repository)
 
             holder.confirmFromNotification()
             assertNull(repository.lastCheckIn)
@@ -144,7 +123,7 @@ class SafetyCheckInStateHolderTest {
         }
 
     @Test
-    fun endingTheNightClearsItAndAPartnersNightIsListed() =
+    fun endingTheNightClearsItAndAPartnersNightIsListedWithItsArea() =
         runTest {
             val repository =
                 FakeSafetyCheckInRepository().apply {
@@ -158,15 +137,14 @@ class SafetyCheckInStateHolderTest {
                                 lastCheckInAt = "2026-11-30T20:00:00Z",
                                 checkInDueAt = "2026-11-30T21:00:00Z",
                                 endsAt = "2026-12-01T08:00:00Z",
+                                areaLabel = "In Toronto",
                             ),
                         )
                 }
-            val holder = SafetyCheckInStateHolder(repository, timeZoneId = { "UTC" })
+            val holder = SafetyCheckInStateHolder(repository)
             holder.load()
             assertEquals(listOf(SafetyStatusUi.Overdue), holder.state.value.watching.map { it.status })
-
-            holder.removeContact("c1")
-            assertEquals("revoked", holder.state.value.share?.contacts?.single()?.state)
+            assertEquals("In Toronto", holder.state.value.watching.single().areaLabel)
 
             holder.endNight()
             assertNull(holder.state.value.share)

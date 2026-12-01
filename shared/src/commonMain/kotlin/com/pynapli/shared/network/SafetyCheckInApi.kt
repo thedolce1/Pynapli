@@ -10,7 +10,7 @@ import io.ktor.http.HttpMethod
 
 /**
  * Safety check-in slice of the API surface (TRUST_AND_SAFETY_SPEC "Safety check-in"): "Share my
- * night", "I'm OK", end the night, and remove a contact. Every method has a default so hand-written
+ * night" with the linked partner, "I'm OK", and end the night. In-app only. Every method has a default so hand-written
  * test fakes of [PynapliApiClient] keep compiling; the Ktor client overrides them all.
  */
 interface SafetyCheckInApi {
@@ -21,8 +21,6 @@ interface SafetyCheckInApi {
     suspend fun safetyCheckIn(request: SafetyCheckInRequestDto): AppResult<SafetyShareDto> = safetyCheckInUnsupported()
 
     suspend fun endSafetyShare(): AppResult<SafetyOverviewDto> = safetyCheckInUnsupported()
-
-    suspend fun removeSafetyContact(contactId: String): AppResult<SafetyShareDto> = safetyCheckInUnsupported()
 }
 
 private fun safetyCheckInUnsupported(): AppResult<Nothing> = AppResult.Failure(AppError(code = "UNSUPPORTED", message = "Safety check-in isn't available here."))
@@ -38,6 +36,4 @@ internal class KtorSafetyCheckInApi(
     override suspend fun safetyCheckIn(request: SafetyCheckInRequestDto): AppResult<SafetyShareDto> = support.authSend(HttpMethod.Post, "/v1/me/safety/share/check-in", request)
 
     override suspend fun endSafetyShare(): AppResult<SafetyOverviewDto> = support.authDelete("/v1/me/safety/share")
-
-    override suspend fun removeSafetyContact(contactId: String): AppResult<SafetyShareDto> = support.authDelete("/v1/me/safety/share/contacts/$contactId")
 }
