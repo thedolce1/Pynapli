@@ -10,6 +10,8 @@ import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.tonight.JdbcTonightSessionRepository
 import com.pynapli.server.tonight.TonightSessionService
+import com.pynapli.server.tonight.checkin.JdbcTonightCheckInRepository
+import com.pynapli.server.tonight.venues.insertVenue
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.SafetyCheckInRequestDto
 import com.pynapli.shared.network.dto.StartSafetyShareRequestDto
@@ -18,6 +20,7 @@ import io.kotest.core.spec.style.StringSpec
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -208,6 +211,31 @@ class SafetyCheckInIntegrationTest :
             }
         }
 
+        "T4b: the partner sees the venue only while the toggle is on, and never after check-out" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
+                val (member, partner) = dataSource.linkedSafetyPair()
+                fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 60))
+                val venue = dataSource.insertVenue("Club Nyx Velvet", 48.8566, 2.3522, "active")
+                val session = dataSource.insertLiveSafetySession(member, fixture.clock.instant())
+                dataSource.insertSafetyVenueCheckIn(session, venue, member, fixture.clock.instant())
+
+                suspend fun areaLine(): String? =
+                    fixture.service
+                        .overview(partner)
+                        .watching
+                        .single()
+                        .areaLabel
+                assertNull(areaLine(), "checked in, toggle off: nothing")
+
+                dataSource.setSafetyVenueShare(session, true)
+                assertEquals("At Club Nyx Velvet", areaLine())
+
+                JdbcTonightCheckInRepository(dataSource).checkOut(member)
+                assertNull(areaLine(), "gone the moment the check-in ends")
+            }
+        }
+
         "the night expires after 12 hours and is purged a day later" {
             runBlocking {
                 val fixture = SafetyFixture(dataSource)
@@ -368,6 +396,82 @@ private fun DataSource.placeSafetyUser(
                 statement.setDouble(3, latitude)
                 statement.executeUpdate()
             }
+    }
+}
+
+/** T4b: a live solo Tonight session for [owner] around [now] (the fixture clock). */
+private fun DataSource.insertLiveSafetySession(
+    owner: UUID,
+    now: Instant,
+): UUID {
+    val sessionId = UUID.randomUUID()
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO tonight_sessions (
+                    id, created_by_user_id, mode, intent, host_mode, map_visible, status, created_at, started_at, expires_at
+                )
+                VALUES (?, ?, 'solo', 'solo', 'public_meet_first', true, 'active', ?, ?, ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, owner)
+                statement.setTimestamp(3, Timestamp.from(now))
+                statement.setTimestamp(4, Timestamp.from(now))
+                statement.setTimestamp(5, Timestamp.from(now.plus(Duration.ofHours(2))))
+                statement.executeUpdate()
+            }
+        connection
+            .prepareStatement(
+                "INSERT INTO tonight_session_participants (session_id, user_id, role, approval_status, approved_at) VALUES (?, ?, 'owner', 'approved', now())",
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, owner)
+                statement.executeUpdate()
+            }
+    }
+    return sessionId
+}
+
+/** T4b: a live venue check-in on [sessionId], toggle off. */
+private fun DataSource.insertSafetyVenueCheckIn(
+    sessionId: UUID,
+    venueId: UUID,
+    owner: UUID,
+    now: Instant,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO tonight_venue_check_ins (
+                    session_id, venue_id, owner_user_id, status, checked_in_at, visible_from, hard_expires_at, previous_verified_only
+                )
+                VALUES (?, ?, ?, 'live', ?, ?, ?, false)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, venueId)
+                statement.setObject(3, owner)
+                statement.setTimestamp(4, Timestamp.from(now))
+                statement.setTimestamp(5, Timestamp.from(now.plus(Duration.ofMinutes(15))))
+                statement.setTimestamp(6, Timestamp.from(now.plus(Duration.ofHours(6))))
+                statement.executeUpdate()
+            }
+    }
+}
+
+private fun DataSource.setSafetyVenueShare(
+    sessionId: UUID,
+    share: Boolean,
+) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE tonight_venue_check_ins SET share_venue_with_partner = ? WHERE session_id = ?").use { statement ->
+            statement.setBoolean(1, share)
+            statement.setObject(2, sessionId)
+            statement.executeUpdate()
+        }
     }
 }
 
