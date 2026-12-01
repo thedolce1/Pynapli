@@ -149,6 +149,8 @@ class ServerDependencies(
     val psyncBroadcaster: com.pynapli.server.psync.PsyncBroadcaster,
     val messageBroadcaster: MessageBroadcaster,
     val presenceBroadcaster: PresenceBroadcaster,
+    // Cards entering a viewer's presence window get their current state (GRID_IMPLEMENTATION_SPEC).
+    val presenceSnapshotService: com.pynapli.server.presence.PresenceSnapshotService? = null,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val hiddenProfileRepository: HiddenProfileRepository,
@@ -642,6 +644,13 @@ class ServerDependencies(
                 psyncBroadcaster = core.psyncBroadcaster,
                 messageBroadcaster = core.messageBroadcaster,
                 presenceBroadcaster = core.presenceBroadcaster,
+                presenceSnapshotService =
+                    com.pynapli.server.presence.PresenceSnapshotService(
+                        presenceService = core.presenceService,
+                        visibility = core.presenceVisibility,
+                        blockRepository = core.blockRepository,
+                        contactBlockVisibility = core.contactBlockVisibility,
+                    ),
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,
                 hiddenProfileRepository = core.hiddenProfileRepository,

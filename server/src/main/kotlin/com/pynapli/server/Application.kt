@@ -213,6 +213,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         broadcaster = dependencies.presenceBroadcaster,
         blockRepository = dependencies.blockRepository,
         contactBlockVisibility = dependencies.contactBlockVisibility,
+        snapshots = dependencies.presenceSnapshotService,
     )
     configurePresenceHeartbeatRoutes(dependencies.authService, dependencies.presenceService)
     configureGridRoutes(dependencies.authService, dependencies.gridService, dependencies.requestProfilerFactory)
