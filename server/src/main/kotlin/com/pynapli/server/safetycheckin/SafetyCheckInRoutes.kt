@@ -17,7 +17,7 @@ import io.ktor.server.routing.routing
 /**
  * Member side of the safety check-in (bearer-authed; TRUST_AND_SAFETY_SPEC "Safety check-in"). Thin:
  * [SafetyCheckInService] enforces every rule. Never gated by plan or risk tier ("Do not block safety
- * actions due to risk tier").
+ * actions due to risk tier"). In-app only: there are no public routes.
  */
 fun Application.configureSafetyCheckInRoutes(
     authService: AuthService,
@@ -44,11 +44,6 @@ fun Application.configureSafetyCheckInRoutes(
         delete("/v1/me/safety/share") {
             val user = call.authenticatedUser(authService)
             call.respond(service.end(user.id))
-        }
-
-        delete("/v1/me/safety/share/contacts/{contactId}") {
-            val user = call.authenticatedUser(authService)
-            call.respond(service.revokeContact(user.id, call.parameters["contactId"].orEmpty()))
         }
     }
 }

@@ -56,7 +56,6 @@ import com.pynapli.server.safety.configureAppealRoutes
 import com.pynapli.server.safety.configureRequestLimits
 import com.pynapli.server.safety.configureSafetyRoutes
 import com.pynapli.server.safetycheckin.configureSafetyCheckInRoutes
-import com.pynapli.server.safetycheckin.configureSafetyStatusPageRoutes
 import com.pynapli.server.subscriptions.configurePlayStoreRtdnRoutes
 import com.pynapli.server.subscriptions.configureSubscriptionAdminRoutes
 import com.pynapli.server.subscriptions.configureSubscriptionRoutes
@@ -218,7 +217,6 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureTonightSessionRoutes(dependencies.authService, dependencies.tonightSessionService)
     configureTonightFeedRoutes(dependencies.authService, dependencies.tonightFeedService)
     dependencies.safetyCheckInService?.let { configureSafetyCheckInRoutes(dependencies.authService, it) }
-    dependencies.safetyStatusPageService?.let { configureSafetyStatusPageRoutes(it) }
     configurePsyncRoutes(dependencies.authService, dependencies.psyncSessionService)
     configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster, dependencies.psyncPresenceWatcher)
     configureActivityRoutes(dependencies.authService, dependencies.activityService)

@@ -268,10 +268,6 @@ internal val REQUEST_LIMIT_RULES =
         // Continue with Google / Apple (the service adds a per-identity limit once a token verifies).
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/social/nonce"), RateLimitedAction.AUTH_SOCIAL_NONCE_IP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/social/(?:google|apple)"), RateLimitedAction.AUTH_SOCIAL_IP, LimitKey.CLIENT_IP),
-        // The safety check-in status page and its forms: a contact's browser, no session. Per IP, so
-        // walking tokens is slow on top of their 256 random bits.
-        RequestLimitRule(HttpMethod.Get, Regex("/safety/$ID"), RateLimitedAction.SAFETY_STATUS_PAGE_IP, LimitKey.CLIENT_IP),
-        RequestLimitRule(HttpMethod.Post, Regex("/safety/$ID/(?:unsubscribe|unsubscribe-all|report)"), RateLimitedAction.SAFETY_STATUS_PAGE_IP, LimitKey.CLIENT_IP),
         // Signed in: per user.
         RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/threads/$ID/messages"), RateLimitedAction.MESSAGE_SEND),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/threads/$ID/media"), RateLimitedAction.MESSAGE_SEND),

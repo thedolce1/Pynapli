@@ -40,28 +40,12 @@ fun Application.configureMonitoring() {
         format { call ->
             monitoringLogLine(
                 method = call.request.httpMethod.value,
-                path = loggablePath(call.request.path()),
+                path = call.request.path(),
                 status = call.response.status()?.value,
             )
         }
     }
 }
-
-/**
- * The request path as it may be logged. The safety check-in status page carries its capability token
- * in the path (`/safety/{token}`, TRUST_AND_SAFETY_SPEC "Safety check-in"), so that segment is masked;
- * every other path is already resource ids only.
- */
-internal fun loggablePath(path: String): String =
-    if (path.startsWith(SAFETY_STATUS_PATH_PREFIX)) {
-        val rest = path.removePrefix(SAFETY_STATUS_PATH_PREFIX)
-        val tail = rest.substringAfter('/', missingDelimiterValue = "")
-        if (tail.isEmpty()) "$SAFETY_STATUS_PATH_PREFIX***" else "$SAFETY_STATUS_PATH_PREFIX***/$tail"
-    } else {
-        path
-    }
-
-private const val SAFETY_STATUS_PATH_PREFIX = "/safety/"
 
 /** Pure, query-string-free request log line. Extracted so the redaction contract is unit-testable. */
 internal fun monitoringLogLine(

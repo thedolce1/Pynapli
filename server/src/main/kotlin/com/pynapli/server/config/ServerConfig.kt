@@ -193,21 +193,6 @@ data class ServerConfig(
     // K3: keys the "Met in person" voucher/pair/conversation tokens (PYNAPLI_MET_IN_PERSON_TOKEN_SECRET).
     // Never rotate or lose it once confirmations exist: the tokens could no longer be matched.
     val metInPersonTokenSecret: String = "pynapli-local-dev-met-in-person-token-secret",
-    // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"): keys the at-rest encryption and the
-    // keyed hash of trusted-contact addresses (PYNAPLI_SAFETY_CONTACT_KEY). Outside local/test,
-    // contacts stay off while this is the development value (SafetyCheckInDependencies).
-    val safetyContactKey: String = DEV_SAFETY_CONTACT_KEY,
-    // Rotation: the current key's version (PYNAPLI_SAFETY_CONTACT_KEY_VERSION, default 1) and the
-    // retired keys still needed to open in-flight nights and match old opt-outs
-    // (PYNAPLI_SAFETY_CONTACT_OLD_KEYS = "1=<secret>,2=<secret>", from the secret manager only).
-    val safetyContactKeyVersion: Int = 1,
-    val safetyContactOldKeys: Map<Int, String> = emptyMap(),
-    // Display name of the contact emails' sender (PYNAPLI_SAFETY_SENDER_NAME). Founder call; the
-    // neutral default names no app.
-    val safetySenderName: String = "Check-in",
-    // Origin that serves the contacts' status page `/safety/{token}` (this API server), e.g.
-    // https://api.pynapli.com (PYNAPLI_SAFETY_LINK_BASE_URL). Contacts stay off without it outside local.
-    val safetyLinkBaseUrl: String? = null,
 ) {
     companion object {
         fun fromEnvironment(): ServerConfig {
@@ -662,13 +647,6 @@ data class ServerConfig(
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
                         ?: "pynapli-local-dev-met-in-person-token-secret",
-                safetyContactKey = nonBlankEnv("PYNAPLI_SAFETY_CONTACT_KEY") ?: DEV_SAFETY_CONTACT_KEY,
-                safetyContactKeyVersion = nonBlankEnv("PYNAPLI_SAFETY_CONTACT_KEY_VERSION")?.toIntOrNull()?.takeIf { it > 0 } ?: 1,
-                safetyContactOldKeys = versionedKeysFrom(System.getenv("PYNAPLI_SAFETY_CONTACT_OLD_KEYS")),
-                safetySenderName = nonBlankEnv("PYNAPLI_SAFETY_SENDER_NAME")?.take(60) ?: "Check-in",
-                safetyLinkBaseUrl =
-                    nonBlankEnv("PYNAPLI_SAFETY_LINK_BASE_URL")?.trimEnd('/')
-                        ?: if (environment == "local") "http://localhost:8080" else null,
             )
         }
     }
@@ -703,18 +681,6 @@ internal fun corsAllowedOriginsFromEnvironment(
         else -> listOf("https://app.pynapli.com")
     }
 }
-
-/** "1=secret,2=secret" -> {1: secret, 2: secret}; split on the first '=' so a secret may contain one. */
-internal fun versionedKeysFrom(value: String?): Map<Int, String> =
-    commaList(value)
-        .mapNotNull { pair ->
-            val version = pair.substringBefore('=', missingDelimiterValue = "").trim().toIntOrNull()
-            val secret = pair.substringAfter('=', missingDelimiterValue = "").trim()
-            if (version == null || version <= 0 || secret.isEmpty()) null else version to secret
-        }.toMap()
-
-/** Development value of [ServerConfig.safetyContactKey]; never accepted for contacts outside local/test. */
-internal const val DEV_SAFETY_CONTACT_KEY = "pynapli-local-dev-safety-contact-key"
 
 private fun nonBlankEnv(name: String): String? = System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
 

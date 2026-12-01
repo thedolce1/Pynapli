@@ -1,5 +1,6 @@
 package com.pynapli.server.safetycheckin
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -13,7 +14,6 @@ internal interface SafetyCheckInRepository {
         data object AlreadyActive : InsertOutcome
     }
 
-    /** Inserts the night, its contacts and their invite emails in one transaction. */
     suspend fun insertShare(share: NewSafetyShare): InsertOutcome
 
     suspend fun findLiveShareForUser(
@@ -21,30 +21,21 @@ internal interface SafetyCheckInRepository {
         now: Instant,
     ): SafetyShareRecord?
 
-    /** "I'm OK": moves the due time; queues "they're OK" emails when the previous alert went out. */
+    /** "I'm OK": moves the due time; reports whether the previous due time's alert had gone out. */
     suspend fun checkIn(
         userId: UUID,
         now: Instant,
         nextDueAt: Instant,
     ): SafetyCheckInOutcome?
 
-    /** Ends the night: links stop working at once, unsent emails are dropped (except "they're OK"). */
+    /** Ends the night. Null when there was no live night. */
     suspend fun endShare(
         userId: UUID,
         now: Instant,
     ): SafetyCheckInOutcome?
 
-    suspend fun revokeContact(
-        userId: UUID,
-        contactId: UUID,
-        now: Instant,
-    ): Boolean
-
-    /** Whether any of these (key version, address hash) pairs opted out of [userId]'s emails, or of all. */
-    suspend fun anyOptedOut(
-        userId: UUID,
-        versionedHashes: Collection<Pair<Int, String>>,
-    ): Boolean
+    /** The member's profile display name, or null without a named profile. */
+    suspend fun findProfileName(userId: UUID): String?
 
     suspend fun findActivePartner(userId: UUID): UUID?
 
@@ -59,14 +50,13 @@ internal interface SafetyCheckInRepository {
     // Worker.
     suspend fun claimReminders(
         now: Instant,
-        lead: java.time.Duration,
+        lead: Duration,
         limit: Int,
     ): List<SafetyDueClaim>
 
-    /** Claims shares past due + grace and queues the overdue email for each active contact. */
     suspend fun claimOverdue(
         now: Instant,
-        grace: java.time.Duration,
+        grace: Duration,
         limit: Int,
     ): List<SafetyDueClaim>
 
@@ -82,52 +72,4 @@ internal interface SafetyCheckInRepository {
     suspend fun expireEnded(now: Instant): Int
 
     suspend fun purgeFinished(before: Instant): Int
-
-    suspend fun claimEmailJobs(
-        now: Instant,
-        staleBefore: Instant,
-        limit: Int,
-    ): List<SafetyEmailJob>
-
-    suspend fun markEmail(
-        jobId: UUID,
-        status: String,
-        now: Instant,
-    )
-
-    suspend fun retryEmail(
-        jobId: UUID,
-        nextAttemptAt: Instant,
-    )
-
-    // Public status page.
-    suspend fun findLink(tokenHash: String): SafetyLinkView?
-
-    /**
-     * "Stop these emails": this link stops, and the member can't add this address again; with
-     * [everyone], no member can (a keyed hash that outlives the purge and any account deletion).
-     */
-    suspend fun unsubscribe(
-        tokenHash: String,
-        now: Instant,
-        everyone: Boolean = false,
-    ): Boolean
-
-    /** The member's profile display name and photo verification, or null without a named profile. */
-    suspend fun findProfileIdentity(userId: UUID): SafetyProfileIdentity?
-
-    /** Contact reports against [userId]'s links since [since] (the suspension rule). */
-    suspend fun countContactReportsSince(
-        userId: UUID,
-        since: Instant,
-    ): Int
-
-    /**
-     * "Report abuse": stops this link like [unsubscribe], records a durable report row and a system
-     * report in the moderation queue.
-     */
-    suspend fun report(
-        tokenHash: String,
-        now: Instant,
-    ): Boolean
 }

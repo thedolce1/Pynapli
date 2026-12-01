@@ -178,10 +178,9 @@ class ServerDependencies(
     val boostReportService: com.pynapli.server.boosts.BoostReportService? = null,
     // V134: others see a new cell only after ~5 minutes in it; promotes for members who stopped sending.
     val publicLocationPromotionWorker: com.pynapli.server.location.PublicLocationPromotionWorker? = null,
-    // Tonight T3 safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"): member routes, the
-    // contacts' public status page, and the due/overdue + email worker.
+    // Tonight T3 safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"), in-app only: member
+    // routes and the due/overdue push worker.
     val safetyCheckInService: com.pynapli.server.safetycheckin.SafetyCheckInService? = null,
-    val safetyStatusPageService: com.pynapli.server.safetycheckin.SafetyStatusPageService? = null,
     val safetyCheckInWorker: com.pynapli.server.safetycheckin.SafetyCheckInWorker? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
@@ -435,7 +434,6 @@ class ServerDependencies(
                 )
             val safetyCheckIn =
                 buildSafetyCheckInDependencies(
-                    config = config,
                     dataSource = database.dataSource,
                     notificationPublisher = core.notificationService,
                     rateLimitService = core.rateLimitService,
@@ -649,7 +647,6 @@ class ServerDependencies(
                             ),
                     ),
                 safetyCheckInService = safetyCheckIn.service,
-                safetyStatusPageService = safetyCheckIn.statusPageService,
                 safetyCheckInWorker = safetyCheckIn.worker,
                 profileActivityScope = profileActivityScope,
                 probes = listOf(postgres, redis),
