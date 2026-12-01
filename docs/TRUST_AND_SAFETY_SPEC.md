@@ -1215,6 +1215,30 @@ carries a location.
   T1 merges.
 - Not in the account data export (a night lives at most ~36 hours).
 
+### Venue check-in and the partner (Tonight T4b)
+
+With a live venue check-in, the member can turn on "Show the venue to my partner"
+(`shareVenueWithPartner`, off by default). The partner's watched night then says "At <venue>, <city>"
+instead of the area line, read live from the check-in row (`findSharedVenue`), never stored on the
+night, and gone the moment the check-in ends. Off, or without a check-in, the area rules above apply.
+
+## Venue check-in threats (Tonight T4b)
+
+Full rules and the threat table (screenshots, people who know you, distance cross-referencing, timing,
+hostile verified viewer, partner, venue staff, scraping, data at rest, side channels, admin insider):
+PLAYING_TONIGHT_SPEC "T4b venue check-in". In short:
+
+- Seen only by photo-verified members checked in at the same venue (own cell within 1.5 km to check in,
+  3 km to stay and read), after a 10-20 or 25-35 minute jittered delay; everyone else gets the same
+  empty roster, and at most an anonymous crowd (3+, 10+, 25+) from their own visible rows.
+- Every feed exclusion applies both ways through the same code (blocks, hides, "Hide from people you
+  know", risk, incognito, mutual match); checking in forces the session verified-only and places it by
+  city on the map and list.
+- The venue never reaches the Grid, a profile, Activity, Messages, pushes, logs or the map; the row is
+  hard-deleted on every end (no history table, ever); the export shows only the current check-in.
+- Not gated by plan; check-in needs photo verification and is refused to restricted tiers. Check-out and
+  quick exit are never limited or gated.
+
 ## Transparency Policy
 
 Use selective transparency.

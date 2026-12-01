@@ -260,6 +260,35 @@ counts or rosters (T4b/T4c). Bearer-authed, any plan; JSON bodies only, so nothi
 - `POST /v1/tonight/venues/report-closed` body `{venueId}` → `{received: true}`, the same for a repeat.
   `404 TONIGHT_VENUE_NOT_FOUND` for an unknown or non-active venue. One report per member per venue; the
   third distinct report flags the venue for an admin (it stays listed).
+
+### Tonight venue check-in (T4b)
+
+Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified members, JSON bodies only
+(no venue id in any URL). Rules: PLAYING_TONIGHT_SPEC "T4b venue check-in".
+
+- `POST /v1/me/tonight/check-in` body `TonightCheckInRequestDto {venueId, delay: "15" | "30"}` →
+  `CurrentTonightSessionDto`, whose `session.checkIn` is `TonightCheckInDto {venueId, venueName,
+  venueCityName?, status: pending_partner | live, visibleFrom, hardExpiresAt, shareVenueWithPartner,
+  needsYourApproval}`. `checkIn` is sent ONLY to the session's own participants (this route, the other
+  check-in routes and `GET /v1/me/tonight/session`). Errors: `403 TONIGHT_CHECK_IN_VERIFICATION_REQUIRED`,
+  `403 RISK_RESTRICTED`, `409 TONIGHT_CHECK_IN_UNAVAILABLE` (incognito), `409
+  TONIGHT_CHECK_IN_NO_LIVE_SESSION`, `409 TONIGHT_CHECK_IN_ALREADY_ACTIVE`, `400 TONIGHT_VENUE_TOO_FAR`,
+  `400 INVALID_TONIGHT_CHECK_IN_DELAY`, `404 TONIGHT_VENUE_NOT_FOUND`, `429 RATE_LIMITED` (6/day and a
+  30-minute cooldown).
+- `POST /v1/me/tonight/check-out` (no body) → `CurrentTonightSessionDto`; idempotent, never limited.
+- `POST /v1/me/tonight/check-in/approve` and `/decline` (the partner of a together session) →
+  `CurrentTonightSessionDto`; `404 TONIGHT_CHECK_IN_NOT_FOUND` when nothing waits for them. Approve has
+  the check-in gates.
+- `PATCH /v1/me/tonight/check-in` body `UpdateTonightCheckInRequestDto {shareVenueWithPartner}` →
+  `CurrentTonightSessionDto` (no change without a check-in).
+- `POST /v1/tonight/venues/here` body `TonightVenueRosterRequestDto {venueId}` → `TonightFeedResponseDto`
+  with `bubbles = []` and every row's `distanceLabel`, `distanceMeters`, `zoneKey` and `bubbleKey` null.
+  The same empty body for anyone not checked in (live, past their own delay, within 3 km) at that venue,
+  and for any malformed or unknown body. `429 RATE_LIMITED` at 60/h.
+- `TonightVenueDto` (nearby) gains `crowd?`: `"3+" | "10+" | "25+"`, photo-verified viewers only, never
+  below 3.
+- Push kinds `tonight_check_in_proposed`, `tonight_check_in_declined` (partner only, payload `{target:
+  "tonight"}`, no venue).
 - `429 RATE_LIMITED`: nearby 120/h (fails open on a limiter outage), suggest 5/day and report-closed
   10/day (fail closed), plus at most 5 suggestions still pending under the account per 24 h. Bodies are
   validated before a unit is spent.
