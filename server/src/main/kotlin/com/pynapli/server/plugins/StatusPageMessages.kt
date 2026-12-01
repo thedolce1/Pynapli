@@ -240,7 +240,6 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_SAFETY_REQUEST" -> "That check-in request wasn't valid."
         "INVALID_SAFETY_NAME" -> "A nickname can be up to 40 characters, with no links."
         "INVALID_SAFETY_CHECK_IN_TIME" -> "Choose a check-in time between 15 minutes and 4 hours."
-        "SAFETY_NO_LINKED_PARTNER" -> "Link with your partner to share your night with them."
         "SAFETY_PROFILE_REQUIRED" -> "Add a display name to your profile first."
         "SAFETY_SHARE_ALREADY_ACTIVE" -> "You're already sharing tonight."
         "SAFETY_SHARE_NOT_FOUND" -> "You're not sharing a night right now."

@@ -1144,10 +1144,14 @@ Pynapli members is on hold until the founder confirms scope.
 ### What a member can do
 
 - **Share my night** (Playing Tonight safety sheet, or the Safety center at any time) with their
-  **linked partner** (required; without one the panel explains linking): a check-in interval (15 min–4
-  h; the client offers 30 min, 1, 2, 3, 4 h), an optional per-night nickname for the partner's view,
-  and optional **"Share my area with my partner (about 2 km)"** for that night only. The partner gets a
-  push ("Your partner shared their night") and sees the night in the same panel.
+  **linked partner**: a check-in interval (15 min–4 h; the client offers 30 min, 1, 2, 3, 4 h), an
+  optional per-night nickname for the partner's view, and optional **"Share my area with my partner
+  (about 2 km)"** for that night only. The partner gets a push ("Your partner shared their night") and
+  sees the night in the same panel.
+- **Without a linked partner** (founder 2026-11-30) the same night is a **personal check-in timer**:
+  the reminder and overdue pushes go to the member only, nothing goes to anyone else, and the
+  partner-only options (nickname, area) are ignored. Panel copy: "A personal check-in timer: we'll
+  remind you. Link your partner to share your night with them."
 - **I'm OK**: one tap moves the next check-in (same interval, or a new preset). Ten minutes before it
   is due the member gets a push ("Time to check in"); if it is still not confirmed 10 minutes after the
   due time (the grace), the status is **overdue**: the member gets "Your check-in is overdue" and the
@@ -1205,8 +1209,8 @@ carries a location.
   a background push is drawn by the system without the action (tap still opens the safety sheet).
   Making it always available needs data-only pushes for that kind. iOS needs a
   `UNNotificationCategory` for `safety_check_in_due` (Mac).
-- A member without a linked partner can't share a night (founder to decide whether other Pynapli
-  members may be chosen; not built).
+- A member without a linked partner gets a personal timer only (founder to decide whether other
+  Pynapli members may be chosen; not built).
 - City precision depends on T1's column name and value (`location_precision = 'city'`); re-check when
   T1 merges.
 - Not in the account data export (a night lives at most ~36 hours).

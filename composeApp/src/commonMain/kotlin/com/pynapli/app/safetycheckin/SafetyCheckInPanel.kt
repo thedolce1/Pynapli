@@ -92,28 +92,20 @@ fun SafetyCheckInPanel(
         }
 
         val share = state.share
-        when {
-            share != null ->
-                LiveNightCard(
-                    share = share,
-                    isMutating = state.isMutating,
-                    onImOk = { next -> scope.launch { stateHolder.imOk(next) } },
-                    onEndNight = { scope.launch { stateHolder.endNight() } },
-                )
-            state.loaded && !state.hasLinkedPartner ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Share my night", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Link with your partner to share your night: they'll see your check-ins and get a notification if you miss one.",
-                        color = PynapliColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            else ->
-                ShareMyNightForm(
-                    isSubmitting = state.isMutating,
-                    onSubmit = { draft -> scope.launch { stateHolder.start(draft.copy(tonightSessionId = tonightSessionId)) } },
-                )
+        if (share != null) {
+            LiveNightCard(
+                share = share,
+                isMutating = state.isMutating,
+                onImOk = { next -> scope.launch { stateHolder.imOk(next) } },
+                onEndNight = { scope.launch { stateHolder.endNight() } },
+            )
+        } else {
+            ShareMyNightForm(
+                isSubmitting = state.isMutating,
+                // Without a linked partner the night is a personal timer: no partner-only options.
+                withPartner = !state.loaded || state.hasLinkedPartner,
+                onSubmit = { draft -> scope.launch { stateHolder.start(draft.copy(tonightSessionId = tonightSessionId)) } },
+            )
         }
 
         if (state.watching.isNotEmpty()) {
@@ -129,6 +121,7 @@ fun SafetyCheckInPanel(
 @Composable
 private fun ShareMyNightForm(
     isSubmitting: Boolean,
+    withPartner: Boolean,
     onSubmit: (SafetyShareDraft) -> Unit,
 ) {
     var nickname by remember { mutableStateOf("") }
@@ -136,10 +129,19 @@ private fun ShareMyNightForm(
     var shareArea by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Share my night", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(
-            "Your linked partner sees your check-ins in the app. If you don't tap \"I'm OK\" by your check-in time " +
-                "(plus 10 minutes), they get a notification. Nobody outside Pynapli is contacted.",
+            if (withPartner) "Share my night" else "Check-in timer",
+            color = PynapliColors.TextPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            if (withPartner) {
+                "Your linked partner sees your check-ins in the app. If you don't tap \"I'm OK\" by your check-in time " +
+                    "(plus 10 minutes), they get a notification. Nobody outside Pynapli is contacted."
+            } else {
+                SOLO_TIMER_COPY
+            },
             color = PynapliColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -156,25 +158,42 @@ private fun ShareMyNightForm(
             }
         }
 
-        OutlinedTextField(
-            value = nickname,
-            onValueChange = { if (it.length <= SAFETY_NAME_MAX) nickname = it },
-            label = { Text("Nickname for your partner (optional)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.NAME),
-        )
+        if (withPartner) {
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = { if (it.length <= SAFETY_NAME_MAX) nickname = it },
+                label = { Text("Nickname for your partner (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.NAME),
+            )
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Share my area with my partner (about 2 km)", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                Text("Tonight only. A rough area, or just your city, never your exact spot.", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Share my area with my partner (about 2 km)", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Text("Tonight only. A rough area, or just your city, never your exact spot.", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                }
+                Switch(checked = shareArea, onCheckedChange = { shareArea = it }, modifier = Modifier.testTag(SafetyCheckInTags.AREA).handCursor())
             }
-            Switch(checked = shareArea, onCheckedChange = { shareArea = it }, modifier = Modifier.testTag(SafetyCheckInTags.AREA).handCursor())
         }
 
         PynapliButton(
-            text = if (isSubmitting) "Sharing…" else "Share my night",
-            onClick = { if (!isSubmitting) onSubmit(SafetyShareDraft(checkInMinutes = minutes, nickname = nickname, shareArea = shareArea)) },
+            text =
+                when {
+                    isSubmitting -> "Starting…"
+                    withPartner -> "Share my night"
+                    else -> "Start my timer"
+                },
+            onClick = {
+                if (!isSubmitting) {
+                    onSubmit(
+                        SafetyShareDraft(
+                            checkInMinutes = minutes,
+                            nickname = if (withPartner) nickname else "",
+                            shareArea = withPartner && shareArea,
+                        ),
+                    )
+                }
+            },
             modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.SUBMIT),
         )
     }
@@ -224,7 +243,11 @@ private fun LiveNightCard(
                         .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag(SafetyCheckInTags.STATUS),
             )
-            Text("Shared with your partner", color = PynapliColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (share.partnerIncluded) "Shared with your partner" else "Personal timer",
+                color = PynapliColors.TextSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         share.lastCheckInAtMillis?.let {
             Text("Last check-in ${clockLabel(it)}", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
@@ -240,13 +263,13 @@ private fun LiveNightCard(
         share.alertAtMillis?.let { alertAt ->
             val line =
                 when {
-                    !share.partnerIncluded -> "You're no longer linked with a partner, so nobody will be told if you miss a check-in."
+                    !share.partnerIncluded -> SOLO_TIMER_COPY
                     !share.alertCovered ->
                         "Your night ends soon, so this last check-in won't alert your partner if you miss it. End your night and start a new one if you need more time."
                     share.status == SafetyStatusUi.Overdue -> "We've let your partner know. Tap \"I'm OK\" and we'll tell them you're fine."
                     else -> "If you haven't checked in by ${clockLabel(alertAt)}, we'll let your partner know."
                 }
-            Text(line, color = if (share.partnerIncluded) PynapliColors.TextSecondary else PynapliColors.Warning, style = MaterialTheme.typography.bodySmall)
+            Text(line, color = PynapliColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
 
         PynapliButton(
@@ -365,6 +388,9 @@ internal fun clockLabel(epochMillis: Long): String {
     val time = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
     return "${time.hour.toString().padStart(2, '0')}:${time.minute.toString().padStart(2, '0')}"
 }
+
+/** Founder copy (2026-11-30) for a member without a linked partner. */
+private const val SOLO_TIMER_COPY = "A personal check-in timer: we'll remind you. Link your partner to share your night with them."
 
 private const val SAFETY_NAME_MAX = 40
 private const val SAFETY_REFRESH_MILLIS = 60_000L

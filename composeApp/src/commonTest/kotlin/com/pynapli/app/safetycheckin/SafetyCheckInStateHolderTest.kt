@@ -34,13 +34,14 @@ private class FakeSafetyCheckInRepository : SafetyCheckInRepository {
     var lastCheckIn: SafetyCheckInRequestDto? = null
     var watching: List<WatchedSafetyShareDto> = emptyList()
     var hasPartner: Boolean = true
+    var soloShare: Boolean = false
 
     override suspend fun overview(): AppResult<SafetyOverviewDto> = AppResult.Success(SafetyOverviewDto(share = share, hasLinkedPartner = hasPartner, watching = watching))
 
     override suspend fun start(request: StartSafetyShareRequestDto): AppResult<SafetyShareDto> {
         lastStart = request
         startError?.let { return AppResult.Failure(it) }
-        return AppResult.Success(safetyShareDto().also { share = it })
+        return AppResult.Success(safetyShareDto().copy(partnerIncluded = !soloShare).also { share = it })
     }
 
     override suspend fun checkIn(request: SafetyCheckInRequestDto): AppResult<SafetyShareDto> {
@@ -85,12 +86,17 @@ class SafetyCheckInStateHolderTest {
         }
 
     @Test
-    fun withoutAPartnerTheHolderSaysSo() =
+    fun withoutAPartnerTheNightIsAPersonalTimer() =
         runTest {
             val repository = FakeSafetyCheckInRepository().apply { hasPartner = false }
             val holder = SafetyCheckInStateHolder(repository)
             holder.load()
             assertFalse(holder.state.value.hasLinkedPartner)
+
+            repository.soloShare = true
+            assertTrue(holder.start(SafetyShareDraft(checkInMinutes = 30)))
+            assertEquals(false, holder.state.value.share?.partnerIncluded)
+            assertEquals("Your check-in timer is on.", holder.state.value.notice)
         }
 
     @Test

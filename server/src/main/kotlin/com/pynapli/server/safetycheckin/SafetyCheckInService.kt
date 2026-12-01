@@ -19,7 +19,8 @@ import java.util.UUID
 
 /**
  * Safety check-in product authority (TRUST_AND_SAFETY_SPEC "Safety check-in"). In-app only: "Share
- * my night" with the linked partner (push + in-app view), an "I'm OK" timer, and ending the night.
+ * my night" with the linked partner (push + in-app view), or, without one, a personal "I'm OK" timer
+ * that only reminds the member; and ending the night.
  * Nothing is sent to anyone outside the app. Status (ok / due / overdue) is computed from timestamps at
  * read time, so it is right even when a push never arrived. Never logs names or areas.
  */
@@ -50,13 +51,18 @@ class SafetyCheckInService internal constructor(
     ): SafetyShareDto {
         val now = clock.instant()
         val minutes = validMinutes(request.checkInMinutes)
-        val nickname =
-            request.nickname?.takeIf { it.isNotBlank() }?.let {
-                SafetyCheckInRules.cleanNickname(it) ?: throw SafetyException("INVALID_SAFETY_NAME")
-            }
         val tonightSessionId = request.tonightSessionId?.let { runCatching { UUID.fromString(it.trim()) }.getOrNull() }
-        // The partner is the only audience: no partner, nothing to share.
-        val partner = repository.findActivePartner(userId) ?: throw SafetyException("SAFETY_NO_LINKED_PARTNER")
+        // With a linked partner the night is shared with them. Without one it is a personal timer:
+        // reminder and overdue pushes to the member only, and the partner-only options are ignored.
+        val partner = repository.findActivePartner(userId)
+        val nickname =
+            if (partner == null) {
+                null
+            } else {
+                request.nickname?.takeIf { it.isNotBlank() }?.let {
+                    SafetyCheckInRules.cleanNickname(it) ?: throw SafetyException("INVALID_SAFETY_NAME")
+                }
+            }
         val displayName = repository.findProfileName(userId) ?: throw SafetyException("SAFETY_PROFILE_REQUIRED")
         limit(userId)
 
@@ -68,7 +74,7 @@ class SafetyCheckInService internal constructor(
                 tonightSessionId = tonightSessionId,
                 displayName = displayName,
                 nickname = nickname,
-                shareArea = request.shareArea,
+                shareArea = partner != null && request.shareArea,
                 now = now,
                 checkInDueAt = SafetyCheckInRules.nextDue(now, minutes, endsAt),
                 endsAt = endsAt,
@@ -78,8 +84,8 @@ class SafetyCheckInService internal constructor(
                 is SafetyCheckInRepository.InsertOutcome.Inserted -> outcome.share
                 SafetyCheckInRepository.InsertOutcome.AlreadyActive -> throw SafetyException("SAFETY_SHARE_ALREADY_ACTIVE")
             }
-        tellPartner(partner, userId, inserted.id, NotificationKind.SAFETY_PARTNER_SHARED, "start")
-        return inserted.toDto(now, partnerIncluded = true)
+        partner?.let { tellPartner(it, userId, inserted.id, NotificationKind.SAFETY_PARTNER_SHARED, "start") }
+        return inserted.toDto(now, partnerIncluded = partner != null)
     }
 
     suspend fun checkIn(

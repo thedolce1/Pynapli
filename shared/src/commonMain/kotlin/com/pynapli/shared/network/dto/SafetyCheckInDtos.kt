@@ -12,9 +12,9 @@ import kotlinx.serialization.Serializable
 data class StartSafetyShareRequestDto(
     // Minutes until the first check-in is due (15..240).
     val checkInMinutes: Int,
-    // Optional per-night nickname for the partner view (1..40, no links).
+    // Optional per-night nickname for the partner view (1..40, no links). Ignored without a partner.
     val nickname: String? = null,
-    // "Share my area with my partner (about 2 km)" for tonight only.
+    // "Share my area with my partner (about 2 km)" for tonight only. Ignored without a partner.
     val shareArea: Boolean = false,
     val tonightSessionId: String? = null,
 )
@@ -40,7 +40,7 @@ data class SafetyShareDto(
     // the night ends (12 h cap). The app warns the member.
     val alertCovered: Boolean = true,
     val endsAt: String,
-    // False when the member is no longer linked with a partner: nobody will be alerted.
+    // False for a personal timer (no linked partner): only the member is reminded.
     val partnerIncluded: Boolean = false,
     val shareArea: Boolean = false,
 )
@@ -62,7 +62,7 @@ data class WatchedSafetyShareDto(
 @Serializable
 data class SafetyOverviewDto(
     val share: SafetyShareDto? = null,
-    // False without a linked partner: there is nobody to share a night with.
+    // False without a linked partner: a night is then a personal timer that only reminds the member.
     val hasLinkedPartner: Boolean = false,
     val watching: List<WatchedSafetyShareDto> = emptyList(),
 )

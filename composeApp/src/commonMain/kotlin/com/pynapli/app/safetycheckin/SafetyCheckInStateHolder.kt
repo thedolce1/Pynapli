@@ -104,7 +104,8 @@ class SafetyCheckInStateHolder(
             )
         return when (val result = repository.start(request)) {
             is AppResult.Success -> {
-                _state.update { it.copy(isMutating = false, share = result.value.toUi(), notice = "Your partner can see your check-ins tonight.") }
+                val notice = if (result.value.partnerIncluded) "Your partner can see your check-ins tonight." else "Your check-in timer is on."
+                _state.update { it.copy(isMutating = false, share = result.value.toUi(), notice = notice) }
                 refreshSilently()
                 true
             }
@@ -120,7 +121,13 @@ class SafetyCheckInStateHolder(
         _state.update { it.copy(isMutating = true, errorMessage = null) }
         when (val result = repository.checkIn(SafetyCheckInRequestDto(nextCheckInMinutes = nextMinutes))) {
             is AppResult.Success ->
-                _state.update { it.copy(isMutating = false, share = result.value.toUi(), notice = "Checked in. Your partner can see you're OK.") }
+                _state.update {
+                    it.copy(
+                        isMutating = false,
+                        share = result.value.toUi(),
+                        notice = if (result.value.partnerIncluded) "Checked in. Your partner can see you're OK." else "Checked in.",
+                    )
+                }
             is AppResult.Failure ->
                 _state.update { it.copy(isMutating = false, errorMessage = result.error.message) }
         }

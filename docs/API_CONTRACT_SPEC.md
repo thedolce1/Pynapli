@@ -437,9 +437,10 @@ only (nothing is sent outside the app):
   night and any night their linked partner shared with them (`WatchedSafetyShareDto` carries
   `areaLabel` only when the member shared their area: "Within about 2 km of ..." or "In <city>").
 - `POST /v1/me/safety/share` `StartSafetyShareRequestDto {checkInMinutes 15..240, nickname?, shareArea,
-  tonightSessionId?}` -> `SafetyShareDto`. Errors: `INVALID_SAFETY_NAME`, `INVALID_SAFETY_CHECK_IN_TIME`,
-  `SAFETY_NO_LINKED_PARTNER`, `SAFETY_PROFILE_REQUIRED` (400); `SAFETY_SHARE_ALREADY_ACTIVE` (409);
-  `RATE_LIMITED` (429).
+  tonightSessionId?}` -> `SafetyShareDto`. Without a linked partner the night is a personal timer
+  (`partnerIncluded = false`; `nickname` and `shareArea` are ignored; only the member is pushed).
+  Errors: `INVALID_SAFETY_NAME`, `INVALID_SAFETY_CHECK_IN_TIME`, `SAFETY_PROFILE_REQUIRED` (400);
+  `SAFETY_SHARE_ALREADY_ACTIVE` (409); `RATE_LIMITED` (429).
 - `POST /v1/me/safety/share/check-in` `{nextCheckInMinutes?}` -> `SafetyShareDto` ("I'm OK").
 - `DELETE /v1/me/safety/share` -> `SafetyOverviewDto` (end the night; idempotent).
 - `SafetyShareDto.status` is `ok | due | overdue`, computed at read time; `alertAt` = due + 10 min;

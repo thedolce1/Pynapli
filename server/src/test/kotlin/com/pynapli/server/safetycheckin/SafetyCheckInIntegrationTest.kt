@@ -57,13 +57,37 @@ class SafetyCheckInIntegrationTest :
             }
         }
 
-        "a night needs a linked partner and a valid nickname and interval" {
+        "without a partner a night is a personal timer: only the member is reminded and alerted" {
             runBlocking {
                 val fixture = SafetyFixture(dataSource)
                 val single = dataSource.insertSafetyUser()
-                assertEquals("SAFETY_NO_LINKED_PARTNER", assertFailsWith<SafetyException> { fixture.service.start(single, StartSafetyShareRequestDto(checkInMinutes = 60)) }.code)
                 assertFalse(fixture.service.overview(single).hasLinkedPartner)
 
+                // Partner-only options are ignored, a bad nickname included.
+                val share = fixture.service.start(single, StartSafetyShareRequestDto(checkInMinutes = 30, nickname = "www.spam.example", shareArea = true))
+                assertFalse(share.partnerIncluded)
+                assertFalse(share.shareArea)
+                assertNull(share.nickname)
+
+                fixture.clock.advance(Duration.ofMinutes(25))
+                fixture.alerts.tick()
+                fixture.clock.advance(Duration.ofMinutes(16))
+                fixture.alerts.tick()
+                fixture.alerts.tick()
+                fixture.service.checkIn(single, SafetyCheckInRequestDto())
+                fixture.service.end(single)
+
+                assertEquals(
+                    listOf(NotificationKind.SAFETY_CHECK_IN_DUE, NotificationKind.SAFETY_OVERDUE_SELF),
+                    fixture.publisher.kinds(single),
+                )
+                assertTrue(fixture.publisher.drafts.all { it.recipientUserId == single })
+            }
+        }
+
+        "a shared night needs a valid nickname and interval, one at a time" {
+            runBlocking {
+                val fixture = SafetyFixture(dataSource)
                 val (member, _) = dataSource.linkedSafetyPair()
                 assertEquals(
                     "INVALID_SAFETY_NAME",
