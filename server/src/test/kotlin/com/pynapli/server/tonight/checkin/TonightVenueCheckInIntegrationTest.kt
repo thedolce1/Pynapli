@@ -96,7 +96,12 @@ class TonightVenueCheckInIntegrationTest :
                 assertTrue(current.session!!.verifiedOnly, "checking in forces verified-only")
                 assertTrue(dataSource.verifiedOnly(session))
                 // The owner's own current session carries it too (participants only).
-                assertNotNull(world.sessions.current(owner).session?.checkIn)
+                assertNotNull(
+                    world.sessions
+                        .current(owner)
+                        .session
+                        ?.checkIn,
+                )
 
                 val after = world.checkIns.checkOut(owner)
                 assertNull(after.session?.checkIn)
@@ -130,6 +135,7 @@ class TonightVenueCheckInIntegrationTest :
                 val world = CheckInWorld(dataSource)
                 val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
                 val closed = dataSource.insertVenue("Closed Club", VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_CLOSED)
+
                 fun request(id: UUID = venue) = TonightCheckInRequestDto(venueId = id.toString(), delay = "30")
 
                 val unverified = dataSource.member("Una", verified = false)
@@ -187,7 +193,12 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
 
                 world.clock.advance(Duration.ofMinutes(5))
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.isEmpty())
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .isEmpty(),
+                )
 
                 world.clock.advance(Duration.ofMinutes(16))
                 val roster = world.checkIns.roster(viewer, venue.toString())
@@ -260,12 +271,21 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.setRiskTier(goesRestricted, "quarantine")
                 world.clock.advance(Duration.ofMinutes(36))
 
-                val ids = world.checkIns.roster(viewer, venue.toString()).items.map { it.person.userId }
+                val ids =
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .map { it.person.userId }
                 assertEquals(listOf(clean.toString()), ids)
 
                 // An unverified viewer gets nothing at all.
                 dataSource.exec("UPDATE profiles SET face_photo_verified_at = NULL WHERE user_id = ?", viewer)
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.isEmpty())
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .isEmpty(),
+                )
             }
         }
 
@@ -281,8 +301,19 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.clock.advance(Duration.ofMinutes(36))
 
-                assertTrue(world.checkIns.roster(hiddenFromMap, venue.toString()).items.isEmpty())
-                assertTrue(world.checkIns.roster(other, venue.toString()).items.isEmpty(), "and it is never listed")
+                assertTrue(
+                    world.checkIns
+                        .roster(hiddenFromMap, venue.toString())
+                        .items
+                        .isEmpty(),
+                )
+                assertTrue(
+                    world.checkIns
+                        .roster(other, venue.toString())
+                        .items
+                        .isEmpty(),
+                    "and it is never listed",
+                )
             }
         }
 
@@ -310,13 +341,28 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.clock.advance(Duration.ofMinutes(36))
-                assertEquals(1, world.checkIns.roster(viewer, venue.toString()).items.size)
+                assertEquals(
+                    1,
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items.size,
+                )
 
                 // ~4.4 km east.
                 dataSource.moveUser(viewer, VENUE_LON + 0.06, VENUE_LAT)
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.isEmpty())
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .isEmpty(),
+                )
                 // The other member no longer sees them either, before any sweep.
-                assertTrue(world.checkIns.roster(other, venue.toString()).items.isEmpty())
+                assertTrue(
+                    world.checkIns
+                        .roster(other, venue.toString())
+                        .items
+                        .isEmpty(),
+                )
 
                 assertEquals(1, world.checkIns.sweep())
                 assertEquals(0, dataSource.checkInRows(viewerSession))
@@ -348,12 +394,22 @@ class TonightVenueCheckInIntegrationTest :
                 assertFalse(duringJson.contains(VENUE_NAME), duringJson)
                 assertFalse(duringJson.contains(venue.toString()), duringJson)
                 // Verified-only while checked in: an unverified viewer doesn't see the session at all.
-                assertTrue(world.feed.feed(unverifiedViewer, 50_000, null, 100).items.none { it.person.userId == owner.toString() })
+                assertTrue(
+                    world.feed
+                        .feed(unverifiedViewer, 50_000, null, 100)
+                        .items
+                        .none { it.person.userId == owner.toString() },
+                )
 
                 world.checkIns.checkOut(owner)
                 val after = row(world.feed.feed(viewer, 50_000, null, 100))
                 assertTrue(after.bubbleKey!!.startsWith("z:"), after.bubbleKey)
-                assertTrue(world.feed.feed(unverifiedViewer, 50_000, null, 100).items.any { it.person.userId == owner.toString() })
+                assertTrue(
+                    world.feed
+                        .feed(unverifiedViewer, 50_000, null, 100)
+                        .items
+                        .any { it.person.userId == owner.toString() },
+                )
             }
         }
 
@@ -386,7 +442,14 @@ class TonightVenueCheckInIntegrationTest :
                     assertFalse(json.contains(venue.toString()), "$surface carries the venue id: $json")
                 }
                 // The owner's own session does carry it (participants only).
-                assertEquals(VENUE_NAME, world.sessions.current(owner).session?.checkIn?.venueName)
+                assertEquals(
+                    VENUE_NAME,
+                    world.sessions
+                        .current(owner)
+                        .session
+                        ?.checkIn
+                        ?.venueName,
+                )
             }
         }
 
@@ -542,19 +605,48 @@ class TonightVenueCheckInIntegrationTest :
                 val proposed = world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
                 assertEquals(TonightCheckInRules.STATUS_PENDING_PARTNER, proposed.session?.checkIn?.status)
                 assertFalse(proposed.session!!.checkIn!!.needsYourApproval)
-                assertTrue(world.sessions.current(partner).session!!.checkIn!!.needsYourApproval)
+                assertTrue(
+                    world.sessions
+                        .current(partner)
+                        .session!!
+                        .checkIn!!
+                        .needsYourApproval,
+                )
                 // The proposer can't approve their own proposal.
                 world.assertCode("TONIGHT_CHECK_IN_NOT_FOUND") { world.checkIns.approve(owner) }
 
                 world.clock.advance(Duration.ofMinutes(36))
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.isEmpty(), "pending is invisible")
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .isEmpty(),
+                    "pending is invisible",
+                )
 
                 world.checkIns.approve(partner)
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.isEmpty(), "the delay counts again from approval")
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .isEmpty(),
+                    "the delay counts again from approval",
+                )
                 world.clock.advance(Duration.ofMinutes(36))
-                assertEquals(listOf(together.toString()), world.checkIns.roster(viewer, venue.toString()).items.map { it.sessionId })
+                assertEquals(
+                    listOf(together.toString()),
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .map { it.sessionId },
+                )
                 // The partner (not the session owner) never sees their own session in the roster.
-                assertTrue(world.checkIns.roster(partner, venue.toString()).items.none { it.sessionId == together.toString() })
+                assertTrue(
+                    world.checkIns
+                        .roster(partner, venue.toString())
+                        .items
+                        .none { it.sessionId == together.toString() },
+                )
 
                 // Either partner checks out.
                 world.checkIns.checkOut(partner)
@@ -595,11 +687,28 @@ class TonightVenueCheckInIntegrationTest :
                 val owner = dataSource.member("Olive")
                 dataSource.liveSession(owner)
                 world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
-                assertFalse(world.checkIns.update(owner, UpdateTonightCheckInRequestDto(false)).session!!.checkIn!!.shareVenueWithPartner)
-                assertTrue(world.checkIns.update(owner, UpdateTonightCheckInRequestDto(true)).session!!.checkIn!!.shareVenueWithPartner)
+                assertFalse(
+                    world.checkIns
+                        .update(owner, UpdateTonightCheckInRequestDto(false))
+                        .session!!
+                        .checkIn!!
+                        .shareVenueWithPartner,
+                )
+                assertTrue(
+                    world.checkIns
+                        .update(owner, UpdateTonightCheckInRequestDto(true))
+                        .session!!
+                        .checkIn!!
+                        .shareVenueWithPartner,
+                )
                 world.checkIns.checkOut(owner)
                 // Without a check-in the toggle changes nothing.
-                assertNull(world.checkIns.update(owner, UpdateTonightCheckInRequestDto(true)).session?.checkIn)
+                assertNull(
+                    world.checkIns
+                        .update(owner, UpdateTonightCheckInRequestDto(true))
+                        .session
+                        ?.checkIn,
+                )
             }
         }
 
@@ -758,10 +867,17 @@ private suspend fun hideFromWorld(
     world.checkIns.checkIn(blocker, TonightCheckInRequestDto(venue.toString(), "15"))
     world.checkIns.checkIn(target, TonightCheckInRequestDto(venue.toString(), "15"))
     world.clock.advance(Duration.ofMinutes(36))
-    val targetSees = world.checkIns.roster(target, venue.toString()).items.any { it.person.userId == blocker.toString() }
+    val targetSees =
+        world.checkIns
+            .roster(target, venue.toString())
+            .items
+            .any { it.person.userId == blocker.toString() }
     return HideFromWorld(
         targetSeesBlocker = targetSees,
-        blockerRosterSize = world.checkIns.roster(blocker, venue.toString()).items.size,
+        blockerRosterSize =
+            world.checkIns
+                .roster(blocker, venue.toString())
+                .items.size,
     )
 }
 

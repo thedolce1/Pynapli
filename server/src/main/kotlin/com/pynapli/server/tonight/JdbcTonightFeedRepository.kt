@@ -325,14 +325,14 @@ class JdbcTonightFeedRepository(
         /** The feed: within the viewer's radius. Placeholders: padded radius twice, exact radius. */
         private val RADIUS_WHERE_SQL =
             """
-              -- Index-friendly padded pre-filter, then exact cell-to-cell membership of where the
-              -- session is PLACED (a traveller is never matched by their home; a "Just my city"
-              -- session only by its city point).
-              AND (
-                  ST_DWithin(v.geom, owner_ul.geom, ?)
-                  OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
-              )
-              AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
+            -- Index-friendly padded pre-filter, then exact cell-to-cell membership of where the
+            -- session is PLACED (a traveller is never matched by their home; a "Just my city"
+            -- session only by its city point).
+            AND (
+                ST_DWithin(v.geom, owner_ul.geom, ?)
+                OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
+            )
+            AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
             """.trimIndent()
 
         /**
@@ -343,22 +343,22 @@ class JdbcTonightFeedRepository(
          */
         private val VENUE_WHERE_SQL =
             """
-              AND ci.venue_id = ANY(?::uuid[])
-              AND ci.status = 'live'
-              AND ci.visible_from <= ?
-              AND ci.hard_expires_at > ?
-              AND ts.status = 'active'
-              AND ts.paused_at IS NULL
-              AND owner_profile.face_photo_verified_at IS NOT NULL
-              AND EXISTS (
-                  SELECT 1
-                  FROM tonight_venues tv
-                  JOIN user_locations ci_ul ON ci_ul.user_id = ci.owner_user_id
-                  WHERE tv.id = ci.venue_id
-                    AND tv.status = 'active'
-                    AND ci_ul.location_source NOT IN ('travel', 'manual_city')
-                    AND ST_DWithin(ci_ul.own_geom, tv.geom, ?)
-              )
+            AND ci.venue_id = ANY(?::uuid[])
+            AND ci.status = 'live'
+            AND ci.visible_from <= ?
+            AND ci.hard_expires_at > ?
+            AND ts.status = 'active'
+            AND ts.paused_at IS NULL
+            AND owner_profile.face_photo_verified_at IS NOT NULL
+            AND EXISTS (
+                SELECT 1
+                FROM tonight_venues tv
+                JOIN user_locations ci_ul ON ci_ul.user_id = ci.owner_user_id
+                WHERE tv.id = ci.venue_id
+                  AND tv.status = 'active'
+                  AND ci_ul.location_source NOT IN ('travel', 'manual_city')
+                  AND ST_DWithin(ci_ul.own_geom, tv.geom, ?)
+            )
             """.trimIndent()
 
         private fun feedSql(venueMode: Boolean): String =

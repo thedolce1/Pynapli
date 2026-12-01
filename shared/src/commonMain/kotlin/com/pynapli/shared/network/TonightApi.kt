@@ -6,8 +6,8 @@ import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.ReportTonightVenueClosedResponseDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueRequestDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueResponseDto
-import com.pynapli.shared.network.dto.TonightFeedFiltersDto
 import com.pynapli.shared.network.dto.TonightCheckInRequestDto
+import com.pynapli.shared.network.dto.TonightFeedFiltersDto
 import com.pynapli.shared.network.dto.TonightFeedResponseDto
 import com.pynapli.shared.network.dto.TonightSessionDto
 import com.pynapli.shared.network.dto.TonightVenueNearbyResponseDto
