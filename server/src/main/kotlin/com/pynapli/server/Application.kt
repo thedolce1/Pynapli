@@ -62,6 +62,7 @@ import com.pynapli.server.subscriptions.configureSubscriptionRoutes
 import com.pynapli.server.swipe.configureMatchCelebrationRoutes
 import com.pynapli.server.swipe.configureSavedSwipeFilterRoutes
 import com.pynapli.server.swipe.configureSwipeRoutes
+import com.pynapli.server.tonight.checkin.configureTonightCheckInRoutes
 import com.pynapli.server.tonight.configureTonightFeedRoutes
 import com.pynapli.server.tonight.configureTonightSessionRoutes
 import com.pynapli.server.tonight.venues.configureAdminTonightVenueRoutes
@@ -220,6 +221,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureTonightSessionRoutes(dependencies.authService, dependencies.tonightSessionService)
     configureTonightFeedRoutes(dependencies.authService, dependencies.tonightFeedService)
     dependencies.tonightVenueService?.let { configureTonightVenueRoutes(dependencies.authService, it) }
+    dependencies.tonightCheckInService?.let { configureTonightCheckInRoutes(dependencies.authService, it) }
     dependencies.safetyCheckInService?.let { configureSafetyCheckInRoutes(dependencies.authService, it) }
     configurePsyncRoutes(dependencies.authService, dependencies.psyncSessionService)
     configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster, dependencies.psyncPresenceWatcher)

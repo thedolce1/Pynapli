@@ -89,6 +89,52 @@ data class TonightSessionDto(
     val startsAt: String? = null,
     val lookingFor: List<String> = emptyList(),
     val verifiedOnly: Boolean = false,
+    // Tonight T4b: the session's venue check-in. Sent ONLY to the session's own participants (their
+    // current session and the check-in routes); never on a feed row, Grid card, profile or push.
+    val checkIn: TonightCheckInDto? = null,
+)
+
+/**
+ * Tonight T4b venue check-in (PLAYING_TONIGHT_SPEC "Venue check-in (T4)"), as the session's own
+ * participants see it. Only photo-verified members checked in at the same venue ever see that anyone is
+ * there, and only from [visibleFrom]; the check-in is deleted (no history) when it ends.
+ */
+@Serializable
+data class TonightCheckInDto(
+    val venueId: String,
+    val venueName: String,
+    val venueCityName: String? = null,
+    // pending_partner (a together session's partner hasn't approved yet) | live
+    val status: String,
+    // When others checked in at the venue can first see this session (ISO-8601).
+    val visibleFrom: String,
+    // When it ends at the latest: 6 hours after checking in, or the session's end if sooner (ISO-8601).
+    val hardExpiresAt: String,
+    // The linked partner's safety check-in view shows "At <venue>" while this is on.
+    val shareVenueWithPartner: Boolean = false,
+    // True for the partner who still has to approve or decline a pending check-in.
+    val needsYourApproval: Boolean = false,
+)
+
+/** Tonight T4b delay before others at the venue can see a check-in: about 15 or about 30 minutes. */
+object TonightCheckInDelays {
+    const val ABOUT_15_MINUTES = "15"
+    const val ABOUT_30_MINUTES = "30"
+
+    val all: List<String> = listOf(ABOUT_15_MINUTES, ABOUT_30_MINUTES)
+}
+
+/** Body of `POST /v1/me/tonight/check-in`. [delay] is one of [TonightCheckInDelays]; there is no "now". */
+@Serializable
+data class TonightCheckInRequestDto(
+    val venueId: String,
+    val delay: String = TonightCheckInDelays.ABOUT_15_MINUTES,
+)
+
+/** Body of `PATCH /v1/me/tonight/check-in`. */
+@Serializable
+data class UpdateTonightCheckInRequestDto(
+    val shareVenueWithPartner: Boolean,
 )
 
 @Serializable

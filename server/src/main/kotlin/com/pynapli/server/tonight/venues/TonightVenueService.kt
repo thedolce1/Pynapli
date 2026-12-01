@@ -30,9 +30,10 @@ import java.util.UUID
 
 /**
  * Member side of the Tonight venue directory (T4a, PLAYING_TONIGHT_SPEC "Venue check-in (T4)"):
- * nearby active venues, suggesting a venue, and reporting one closed. Exposes no member data at all:
- * no check-ins, counts or rosters. Distances are coarse buckets from the viewer's own cell, and the
- * viewer's location is never echoed.
+ * nearby active venues, suggesting a venue, and reporting one closed. No check-ins or rosters; since
+ * T4b a photo-verified viewer also gets an anonymous bucketed crowd per venue ([TonightVenueCrowd],
+ * never below 3). Distances are coarse buckets from the viewer's own cell, and the viewer's location is
+ * never echoed.
  */
 class TonightVenueService internal constructor(
     private val repository: TonightVenueRepository,
@@ -40,6 +41,8 @@ class TonightVenueService internal constructor(
     private val reportTokens: TonightVenueReportTokens,
     private val rateLimitService: RateLimitService?,
     private val clock: Clock = Clock.systemUTC(),
+    // T4b: the anonymous per-venue crowd (photo-verified viewers only), from venue check-in.
+    private val crowd: TonightVenueCrowd? = null,
 ) {
     suspend fun nearby(
         userId: UUID,
@@ -47,11 +50,14 @@ class TonightVenueService internal constructor(
     ): TonightVenueNearbyResponseDto {
         spendFailOpen(userId, RateLimitedAction.TONIGHT_VENUE_LIST)
         val radius = snapRadius(request.radiusMeters)
-        val items =
+        val rows =
             repository
                 .nearby(userId, radius, TonightVenueRules.NEARBY_LIMIT)
                 // Order by the public bucket, then name: never finer than what the label shows.
                 .sortedWith(compareBy<NearbyTonightVenueRow>({ it.cellDistanceMeters.toPublicDistanceMeters() }, { it.name }, { it.id }))
+        val crowds = crowdsFor(userId, rows.map { it.id })
+        val items =
+            rows
                 .map { row ->
                     TonightVenueDto(
                         venueId = row.id.toString(),
@@ -60,9 +66,26 @@ class TonightVenueService internal constructor(
                         cityName = row.cityName,
                         distanceLabel = row.cellDistanceMeters.toPublicDistanceLabel().ifEmpty { null },
                         distanceBucketMeters = row.cellDistanceMeters.toPublicDistanceMeters(),
+                        crowd = crowds[row.id],
                     )
                 }
         return TonightVenueNearbyResponseDto(items = items, radiusMeters = radius, attribution = LegalLinks.OSM_ATTRIBUTION)
+    }
+
+    /** T4b crowd buckets; a failure there never takes the venue list down (it just shows none). */
+    private suspend fun crowdsFor(
+        userId: UUID,
+        venueIds: List<UUID>,
+    ): Map<UUID, String> {
+        val source = crowd ?: return emptyMap()
+        if (venueIds.isEmpty()) return emptyMap()
+        return try {
+            source.crowdFor(userId, venueIds)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     /**

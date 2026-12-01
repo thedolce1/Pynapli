@@ -25,6 +25,8 @@ class TonightSessionService(
     presenceService: PresenceService? = null,
     riskPolicyService: RiskPolicyService? = null,
     private val clock: Clock = Clock.systemUTC(),
+    // T4b venue check-in: shown on the participant's own session, dropped on quick exit.
+    private val checkInHooks: TonightCheckInHooks? = null,
 ) {
     private val proposalCoordinator =
         TonightProposalCoordinator(
@@ -138,15 +140,22 @@ class TonightSessionService(
      * the same "no session". A safety check-in the member armed keeps running.
      */
     suspend fun quickExit(userId: UUID): CurrentTonightSessionDto {
-        val now = clock.instant()
-        val session = repository.findCurrentForUser(userId, now)
-        if (session != null) {
-            runCatching { end(session.id, userId) }
-                .onFailure { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    // Already ended by the partner or the expiry sweep in the meantime: same outcome.
-                    if (error !is TonightSessionException) throw error
-                }
+        try {
+            val now = clock.instant()
+            val session = repository.findCurrentForUser(userId, now)
+            if (session != null) {
+                // T4b: ending the session first drops its venue check-in in the same transaction (V141).
+                runCatching { end(session.id, userId) }
+                    .onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        // Already ended by the partner or the expiry sweep in the meantime: same outcome.
+                        if (error !is TonightSessionException) throw error
+                    }
+            }
+        } finally {
+            // T4b backstop: off any venue whatever happened above (no session, a failed end, an error).
+            // Best effort, and never masks the original error.
+            runCatching { checkInHooks?.checkOutAll(userId) }
         }
         return CurrentTonightSessionDto(session = null)
     }
@@ -159,9 +168,16 @@ class TonightSessionService(
         if (session.status == TONIGHT_STATUS_SCHEDULED && !session.effectiveStart.isAfter(now)) {
             repository.activateDueScheduled(now, onlySessionId = session.id)
             val live = repository.findCurrentForUser(userId, now) ?: return CurrentTonightSessionDto(session = null)
-            return CurrentTonightSessionDto(session = live.toDto())
+            return CurrentTonightSessionDto(session = live.toDtoFor(userId))
         }
-        return CurrentTonightSessionDto(session = session.toDto())
+        return CurrentTonightSessionDto(session = session.toDtoFor(userId))
+    }
+
+    /** The participant's own view: T4b adds the session's venue check-in (participants only). */
+    private suspend fun TonightSession.toDtoFor(userId: UUID): TonightSessionDto {
+        val dto = toDto()
+        val checkIn = checkInHooks?.checkInFor(id, userId) ?: return dto
+        return dto.copy(checkIn = checkIn)
     }
 
     /** For a future expiry-sweep worker. Returns rows swept to 'expired'. */

@@ -7,6 +7,7 @@ import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
+import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
 import com.pynapli.server.tonight.venues.eraseTonightVenueDataOf
 import java.sql.Connection
@@ -103,6 +104,8 @@ internal class JdbcAccountDeletionActions(
         connection: Connection,
         userId: UUID,
     ) {
+        // Tonight T4b: any venue check-in goes first (no history is ever kept).
+        connection.deleteTonightCheckInsOf(userId)
         connection
             .prepareStatement(
                 """

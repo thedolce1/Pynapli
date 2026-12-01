@@ -155,6 +155,9 @@ class JdbcAccountDataExportArchiver(
                 // names its author). Closure reports are stored only as a keyed token and can't be listed.
                 "tonightVenueSuggestions" to
                     "SELECT id, name, city_name, kind, website, osm_url, note, status, created_at FROM tonight_venue_suggestions WHERE suggested_by_user_id = ? ORDER BY created_at",
+                // Tonight T4b: only the CURRENT venue check-in, labelled "deleted when you check out";
+                // there is no history to export.
+                "tonightVenueCheckIn" to com.pynapli.server.tonight.checkin.TONIGHT_CHECK_IN_EXPORT_SQL,
                 "playingTonight" to
                     "SELECT id, mode, intent, host_mode, note, map_visible, location_precision, looking_for, verified_only, status, created_at, starts_at, started_at, expires_at, ended_at FROM tonight_sessions WHERE created_by_user_id = ? ORDER BY created_at",
                 "psyncSessions" to

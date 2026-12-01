@@ -4,6 +4,7 @@ import com.pynapli.server.location.DirectoryPlaceSearchProvider
 import com.pynapli.server.location.JdbcTravelPlaceRepository
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.tonight.venues.JdbcTonightVenueRepository
+import com.pynapli.server.tonight.venues.TonightVenueCrowd
 import com.pynapli.server.tonight.venues.TonightVenueDatasetLoader
 import com.pynapli.server.tonight.venues.TonightVenueModerationService
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -26,6 +27,8 @@ internal fun buildTonightVenueDependencies(
     rateLimitService: RateLimitService,
     // K3, the server's pseudonymous-token key (TonightVenueReportTokens).
     reportTokenSecret: String,
+    // T4b: the anonymous per-venue crowd on the nearby list (venue check-in).
+    crowd: TonightVenueCrowd? = null,
 ): TonightVenueDependencies {
     val repository = JdbcTonightVenueRepository(dataSource)
     // The OSM dataset is optional: a broken resource or a failed load must never block boot. The next
@@ -44,6 +47,7 @@ internal fun buildTonightVenueDependencies(
                 placeSearchProvider = DirectoryPlaceSearchProvider(JdbcTravelPlaceRepository(dataSource)),
                 reportTokens = TonightVenueReportTokens(reportTokenSecret),
                 rateLimitService = rateLimitService,
+                crowd = crowd,
             ),
         moderationService = TonightVenueModerationService(repository),
     )

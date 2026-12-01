@@ -47,6 +47,16 @@ internal interface SafetyCheckInRepository {
 
     suspend fun findArea(userId: UUID): SafetyArea?
 
+    /**
+     * Tonight T4b: the venue [userId] is checked in at right now, only while their live check-in shares
+     * it with their partner (`share_venue_with_partner`). Read live from the check-in row, never stored
+     * here, so it is gone the moment the check-in ends.
+     */
+    suspend fun findSharedVenue(
+        userId: UUID,
+        now: Instant,
+    ): SafetyVenue?
+
     // Worker.
     suspend fun claimReminders(
         now: Instant,

@@ -37,6 +37,35 @@ data class TonightVenueDto(
     val distanceLabel: String? = null,
     // The same public bucket in metres, so the client can format it in the viewer's unit.
     val distanceBucketMeters: Int? = null,
+    // Tonight T4b: an anonymous count of checked-in members this viewer could see there, bucketed
+    // ("3+", "10+", "25+"); null below 3, and always null for a viewer who isn't photo-verified.
+    val crowd: String? = null,
+)
+
+/** Tonight T4b crowd buckets on [TonightVenueDto.crowd]. Nothing is ever shown below 3. */
+object TonightVenueCrowdBuckets {
+    const val THREE_PLUS = "3+"
+    const val TEN_PLUS = "10+"
+    const val TWENTY_FIVE_PLUS = "25+"
+
+    /** The bucket for [count] visible check-ins, or null below 3. */
+    fun of(count: Int): String? =
+        when {
+            count >= 25 -> TWENTY_FIVE_PLUS
+            count >= 10 -> TEN_PLUS
+            count >= 3 -> THREE_PLUS
+            else -> null
+        }
+}
+
+/**
+ * Body of `POST /v1/tonight/venues/here` (T4b "Here now"). The answer is a `TonightFeedResponseDto`
+ * with no distance, zone or bubble on any row, and the same empty body whenever the caller isn't
+ * checked in (and visible) at that venue right now.
+ */
+@Serializable
+data class TonightVenueRosterRequestDto(
+    val venueId: String,
 )
 
 @Serializable

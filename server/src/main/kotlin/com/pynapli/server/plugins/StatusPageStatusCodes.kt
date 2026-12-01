@@ -140,6 +140,17 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         // Tonight venues (T4a).
         "TONIGHT_VENUE_NOT_FOUND" -> HttpStatusCode.NotFound
         "INVALID_TONIGHT_VENUE_SUGGESTION" -> HttpStatusCode.BadRequest
+        // Tonight venue check-in (T4b).
+        "TONIGHT_CHECK_IN_VERIFICATION_REQUIRED" -> HttpStatusCode.Forbidden
+        "TONIGHT_VENUE_TOO_FAR",
+        "INVALID_TONIGHT_CHECK_IN_DELAY",
+        -> HttpStatusCode.BadRequest
+        "TONIGHT_CHECK_IN_UNAVAILABLE",
+        "TONIGHT_CHECK_IN_LOCATION_STALE",
+        "TONIGHT_CHECK_IN_ALREADY_ACTIVE",
+        "TONIGHT_CHECK_IN_NO_LIVE_SESSION",
+        -> HttpStatusCode.Conflict
+        "TONIGHT_CHECK_IN_NOT_FOUND" -> HttpStatusCode.NotFound
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         else -> HttpStatusCode.BadRequest
     }

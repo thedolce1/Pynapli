@@ -23,6 +23,11 @@ object NotificationKind {
     const val TONIGHT_ACCEPTED = "tonight_accepted"
     const val TONIGHT_DECLINED = "tonight_declined"
     const val TONIGHT_ENDED = "tonight_ended"
+
+    // Tonight T4b venue check-in, partner only and neutral: the payload never names the venue, and
+    // members checked in at the same venue are never pushed anything.
+    const val TONIGHT_CHECK_IN_PROPOSED = "tonight_check_in_proposed"
+    const val TONIGHT_CHECK_IN_DECLINED = "tonight_check_in_declined"
     const val PSYNC_INVITE = "psync_invite"
     const val SYSTEM_SAFETY = "system_safety"
 

@@ -7,12 +7,15 @@ import com.pynapli.shared.network.dto.ReportTonightVenueClosedRequestDto
 import com.pynapli.shared.network.dto.ReportTonightVenueClosedResponseDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueRequestDto
 import com.pynapli.shared.network.dto.SuggestTonightVenueResponseDto
+import com.pynapli.shared.network.dto.TonightCheckInRequestDto
 import com.pynapli.shared.network.dto.TonightFeedFiltersDto
 import com.pynapli.shared.network.dto.TonightFeedQueryRequestDto
 import com.pynapli.shared.network.dto.TonightFeedResponseDto
 import com.pynapli.shared.network.dto.TonightSessionDto
 import com.pynapli.shared.network.dto.TonightVenueNearbyRequestDto
 import com.pynapli.shared.network.dto.TonightVenueNearbyResponseDto
+import com.pynapli.shared.network.dto.TonightVenueRosterRequestDto
+import com.pynapli.shared.network.dto.UpdateTonightCheckInRequestDto
 import io.ktor.http.HttpMethod
 
 /** Ktor implementation of [TonightApi], composed into `KtorPynapliApiClient` via delegation. */
@@ -59,4 +62,17 @@ internal class KtorTonightApi(
     override suspend fun suggestTonightVenue(request: SuggestTonightVenueRequestDto): AppResult<SuggestTonightVenueResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/suggest", request)
 
     override suspend fun reportTonightVenueClosed(venueId: String): AppResult<ReportTonightVenueClosedResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/report-closed", ReportTonightVenueClosedRequestDto(venueId = venueId))
+
+    // Tonight T4b venue check-in: JSON bodies only, so no venue id ever sits in a URL.
+    override suspend fun checkInTonightVenue(request: TonightCheckInRequestDto): AppResult<CurrentTonightSessionDto> = support.authSend(HttpMethod.Post, "/v1/me/tonight/check-in", request)
+
+    override suspend fun checkOutTonightVenue(): AppResult<CurrentTonightSessionDto> = support.authPost("/v1/me/tonight/check-out")
+
+    override suspend fun approveTonightCheckIn(): AppResult<CurrentTonightSessionDto> = support.authPost("/v1/me/tonight/check-in/approve")
+
+    override suspend fun declineTonightCheckIn(): AppResult<CurrentTonightSessionDto> = support.authPost("/v1/me/tonight/check-in/decline")
+
+    override suspend fun updateTonightCheckIn(request: UpdateTonightCheckInRequestDto): AppResult<CurrentTonightSessionDto> = support.authSend(HttpMethod.Patch, "/v1/me/tonight/check-in", request)
+
+    override suspend fun tonightVenueRoster(venueId: String): AppResult<TonightFeedResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/here", TonightVenueRosterRequestDto(venueId = venueId))
 }
