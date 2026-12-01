@@ -909,6 +909,23 @@ class TonightSessionServiceIntegrationTest :
                 assertTrue(session.verifiedOnly)
             }
         }
+
+        "T2 a together session proposed and approved at the same sub-microsecond instant goes live, not scheduled" {
+            runBlocking {
+                val owner = UUID.randomUUID()
+                val partner = UUID.randomUUID()
+                dataSource.insertUserWithProfile(owner, "Owner Nano")
+                dataSource.insertUserWithProfile(partner, "Partner Nano")
+                dataSource.insertActiveLink(owner, partner)
+                // Nanoseconds Postgres can't store: starts_at reads back rounded.
+                val now = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusNanos(123_456_789)
+                val service = paidService(clock = Clock.fixed(now, ZoneOffset.UTC))
+
+                val proposed = service.propose(owner, ProposeTonightSessionRequestDto(mode = "together", intent = "together"))
+                val approved = service.approve(UUID.fromString(proposed.id), partner)
+                assertEquals("active", approved.status)
+            }
+        }
     })
 
 private fun DataSource.markSessionTestUserPhotoVerified(userId: UUID) {

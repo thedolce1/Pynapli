@@ -107,7 +107,10 @@ internal suspend fun DataSource.approveTonightParticipant(
                 if (allApproved) {
                     // Honor the originally-requested window length, counted from when it goes live.
                     val originalWindow = java.time.Duration.between(session.effectiveStart, session.expiresAt)
-                    if (session.effectiveStart.isAfter(now)) {
+                    // Same "now" rule as propose: a start within the tolerance is now. (starts_at comes
+                    // back from Postgres at microsecond precision, so a strict compare against the
+                    // in-memory clock could turn a "now" session into a scheduled one.)
+                    if (session.effectiveStart.isAfter(now.plus(TONIGHT_START_NOW_TOLERANCE))) {
                         // T2: approved before the planned start: it waits as 'scheduled' and the window
                         // counts from starts_at.
                         connection.scheduleTonightSession(sessionId, expiresAt = session.effectiveStart.plus(originalWindow))

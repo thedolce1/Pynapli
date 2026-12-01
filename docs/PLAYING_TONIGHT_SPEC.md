@@ -235,7 +235,7 @@ client says "Nobody tonight is looking for someone like you yet" with "Show ever
 default now. Status model: a new `scheduled` status between approval and live:
 
 - solo, later: created `scheduled`; solo, now: `active` (as before);
-- together: `proposed` until the partner answers; approved before `startsAt` it becomes `scheduled`,
+- together: `proposed` until the partner answers; approved more than a minute before `startsAt` it becomes `scheduled`,
   approved after it `active` at once (window from approval, as before);
 - `scheduled` becomes `active` at `startsAt` (`started_at = starts_at`); the window counts from
   `startsAt`. The 5-minute Tonight worker flips due sessions first in each tick
