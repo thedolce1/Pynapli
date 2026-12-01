@@ -6,8 +6,8 @@ import java.util.UUID
 
 /**
  * Storage for Tonight venue check-ins (T4b). The service enforces the rules; this reads and writes.
- * Every end deletes the row outright (no history, ever) and, while the session lives on, gives it back
- * the verified-only choice the check-in overrode.
+ * Every end deletes the row outright (no history, ever) and restores nothing: the session keeps the
+ * city placement it got at check-in, and its verified-only choice was never touched.
  */
 internal interface TonightCheckInRepository {
     /** Whether [userId] is photo-verified and browsing incognito. */
@@ -28,7 +28,8 @@ internal interface TonightCheckInRepository {
 
     /**
      * Inserts [checkIn] under the session row's lock, re-checking that the session is still live, has no
-     * check-in and that the venue is listed and in reach; forces the session's verified-only on.
+     * check-in and that the venue is listed and in reach; sets the session's precision to `city` for
+     * the rest of the session (never set back).
      */
     suspend fun insert(checkIn: NewTonightCheckIn): TonightCheckInInsertOutcome
 

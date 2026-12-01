@@ -446,9 +446,9 @@ private fun DataSource.insertSafetyVenueCheckIn(
             .prepareStatement(
                 """
                 INSERT INTO tonight_venue_check_ins (
-                    session_id, venue_id, owner_user_id, status, checked_in_at, visible_from, hard_expires_at, previous_verified_only
+                    session_id, venue_id, owner_user_id, status, checked_in_at, visible_from, hard_expires_at
                 )
-                VALUES (?, ?, ?, 'live', ?, ?, ?, false)
+                VALUES (?, ?, ?, 'live', ?, ?, ?)
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, sessionId)

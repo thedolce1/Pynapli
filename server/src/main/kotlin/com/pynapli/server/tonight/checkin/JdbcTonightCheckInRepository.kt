@@ -94,23 +94,19 @@ internal class JdbcTonightCheckInRepository(
         dataSource.withConnection { connection ->
             connection.inTransaction {
                 // The session row's lock serialises a double tap, the partner and an end racing this.
-                val previousVerifiedOnly =
+                val live =
                     prepareStatement(
-                        "SELECT verified_only, status, paused_at, expires_at FROM tonight_sessions WHERE id = ? FOR UPDATE",
+                        "SELECT status, paused_at, expires_at FROM tonight_sessions WHERE id = ? FOR UPDATE",
                     ).use { statement ->
                         statement.setObject(1, checkIn.sessionId)
                         statement.executeQuery().use { rs ->
-                            if (!rs.next()) {
-                                null
-                            } else {
-                                val live =
-                                    rs.getString("status") == "active" &&
-                                        rs.getTimestamp("paused_at") == null &&
-                                        rs.getTimestamp("expires_at").toInstant().isAfter(checkIn.checkedInAt)
-                                if (live) rs.getBoolean("verified_only") else null
-                            }
+                            rs.next() &&
+                                rs.getString("status") == "active" &&
+                                rs.getTimestamp("paused_at") == null &&
+                                rs.getTimestamp("expires_at").toInstant().isAfter(checkIn.checkedInAt)
                         }
-                    } ?: return@inTransaction TonightCheckInInsertOutcome.NoLiveSession
+                    }
+                if (!live) return@inTransaction TonightCheckInInsertOutcome.NoLiveSession
                 val existing =
                     prepareStatement("SELECT 1 FROM tonight_venue_check_ins WHERE session_id = ?").use { statement ->
                         statement.setObject(1, checkIn.sessionId)
@@ -126,8 +122,8 @@ internal class JdbcTonightCheckInRepository(
                     """
                     INSERT INTO tonight_venue_check_ins (
                         session_id, venue_id, owner_user_id, status, partner_approved_at,
-                        checked_in_at, visible_from, hard_expires_at, share_venue_with_partner, previous_verified_only
-                    ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, false, ?)
+                        checked_in_at, visible_from, hard_expires_at, share_venue_with_partner
+                    ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, false)
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, checkIn.sessionId)
@@ -137,11 +133,11 @@ internal class JdbcTonightCheckInRepository(
                     statement.setTimestamp(5, Timestamp.from(checkIn.checkedInAt))
                     statement.setTimestamp(6, Timestamp.from(checkIn.visibleFrom))
                     statement.setTimestamp(7, Timestamp.from(checkIn.hardExpiresAt))
-                    statement.setBoolean(8, previousVerifiedOnly)
                     statement.executeUpdate()
                 }
-                // Checked in = verified-only for as long as it lasts (restored when it ends).
-                prepareStatement("UPDATE tonight_sessions SET verified_only = true WHERE id = ?").use { statement ->
+                // Placed by city for the rest of the session, never set back (a flip at check-out would
+                // mark the check-in window). Verified-only is left as the owner chose it.
+                prepareStatement("UPDATE tonight_sessions SET location_precision = 'city' WHERE id = ?").use { statement ->
                     statement.setObject(1, checkIn.sessionId)
                     statement.executeUpdate()
                 }
@@ -227,9 +223,8 @@ internal class JdbcTonightCheckInRepository(
                               SELECT 1 FROM tonight_session_participants p
                               WHERE p.session_id = ci.session_id AND p.user_id = ?
                           )
-                        RETURNING ci.session_id, ci.owner_user_id, ci.status, ci.checked_in_at, ci.previous_verified_only
-                    ),
-                    $RESTORE_CTE
+                        RETURNING ci.session_id, ci.owner_user_id, ci.status, ci.checked_in_at
+                    )
                     SELECT session_id, owner_user_id, status, checked_in_at FROM gone
                     """.trimIndent(),
                 ).use { statement ->
@@ -250,9 +245,8 @@ internal class JdbcTonightCheckInRepository(
                             SELECT 1 FROM tonight_session_participants p
                             WHERE p.session_id = ci.session_id AND p.user_id = ?
                         )
-                        RETURNING ci.session_id, ci.previous_verified_only
-                    ),
-                    $RESTORE_CTE
+                        RETURNING ci.session_id
+                    )
                     SELECT count(*) AS deleted FROM gone
                     """.trimIndent(),
                 ).use { statement ->
@@ -389,9 +383,8 @@ internal class JdbcTonightCheckInRepository(
                         DELETE FROM tonight_venue_check_ins ci
                         USING doomed
                         WHERE ci.session_id = doomed.session_id
-                        RETURNING ci.session_id, ci.owner_user_id, ci.status, ci.checked_in_at, ci.previous_verified_only
-                    ),
-                    $RESTORE_CTE
+                        RETURNING ci.session_id, ci.owner_user_id, ci.status, ci.checked_in_at
+                    )
                     SELECT session_id, owner_user_id, status, checked_in_at FROM gone
                     """.trimIndent(),
                 ).use { statement ->
@@ -478,23 +471,6 @@ internal class JdbcTonightCheckInRepository(
             FROM tonight_venue_check_ins ci
             JOIN tonight_venues v ON v.id = ci.venue_id
             JOIN tonight_sessions ts ON ts.id = ci.session_id
-            """
-
-        /**
-         * After a `gone` CTE that returned `session_id` and `previous_verified_only`: a session that is
-         * still live gets back the verified-only choice the check-in overrode. (Executed even though the
-         * final SELECT never reads it: PostgreSQL runs every data-modifying CTE.)
-         */
-        private const val RESTORE_CTE =
-            """
-            restored AS (
-                UPDATE tonight_sessions ts
-                SET verified_only = gone.previous_verified_only
-                FROM gone
-                WHERE ts.id = gone.session_id
-                  AND ts.status = 'active'
-                RETURNING ts.id
-            )
             """
     }
 }

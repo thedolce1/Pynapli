@@ -19,8 +19,10 @@
 --   visible_from             when others at the venue may first see it (a 10-20 or 25-35 minute jitter).
 --   hard_expires_at          checked_in_at + 6 h; extending a session never extends it.
 --   share_venue_with_partner the T3 safety view shows "At <venue>" to the linked partner (read live).
---   previous_verified_only   the session's T2 verified_only before checking in forced it on; restored
---                            when the check-in ends while the session lives on.
+--
+-- Checking in never changes the session's T2 verified_only (the roster and crowd are verified-only on
+-- both sides already). It does set the session's location_precision to 'city' for the rest of the
+-- session, and nothing ever sets it back: a precision flip at check-out would mark the check-in window.
 
 CREATE TABLE tonight_venue_check_ins (
     session_id UUID PRIMARY KEY REFERENCES tonight_sessions(id) ON DELETE CASCADE,
@@ -32,7 +34,6 @@ CREATE TABLE tonight_venue_check_ins (
     visible_from TIMESTAMPTZ NOT NULL,
     hard_expires_at TIMESTAMPTZ NOT NULL,
     share_venue_with_partner BOOLEAN NOT NULL DEFAULT false,
-    previous_verified_only BOOLEAN NOT NULL,
     CONSTRAINT tonight_venue_check_ins_times CHECK (visible_from >= checked_in_at AND hard_expires_at > checked_in_at)
 );
 
@@ -60,23 +61,14 @@ WHEN (NEW.status <> 'active')
 EXECUTE FUNCTION pynapli_tonight_session_drop_check_in();
 
 -- A venue that stops being listed (closed or rejected by an admin, sent back to review by the OSM
--- loader) loses every check-in at it in the same transaction, and each still-live session gets its
--- own verified-only choice back.
+-- loader) loses every check-in at it in the same transaction. Nothing is restored (the sessions stay
+-- city-placed). A venue hard delete cascades the same way through the foreign key.
 CREATE OR REPLACE FUNCTION pynapli_tonight_venue_drop_check_ins()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    WITH gone AS (
-        DELETE FROM tonight_venue_check_ins
-        WHERE venue_id = NEW.id
-        RETURNING session_id, previous_verified_only
-    )
-    UPDATE tonight_sessions ts
-    SET verified_only = gone.previous_verified_only
-    FROM gone
-    WHERE ts.id = gone.session_id
-      AND ts.status = 'active';
+    DELETE FROM tonight_venue_check_ins WHERE venue_id = NEW.id;
     RETURN NULL;
 END
 $$;
