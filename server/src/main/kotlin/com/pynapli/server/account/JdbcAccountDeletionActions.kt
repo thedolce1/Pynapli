@@ -7,6 +7,7 @@ import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
+import com.pynapli.server.tonight.venues.eraseTonightVenueDataOf
 import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
@@ -123,6 +124,8 @@ internal class JdbcAccountDeletionActions(
                 statement.executeUpdate()
             }
         connection.deleteSafetyCheckInDataOf(userId)
+        // Tonight venue suggestions still pending under their name (T4a).
+        connection.eraseTonightVenueDataOf(userId)
     }
 
     private fun dropPendingNotifications(

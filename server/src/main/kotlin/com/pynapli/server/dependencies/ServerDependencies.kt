@@ -182,6 +182,10 @@ class ServerDependencies(
     // routes and the due/overdue push worker.
     val safetyCheckInService: com.pynapli.server.safetycheckin.SafetyCheckInService? = null,
     val safetyCheckInWorker: com.pynapli.server.safetycheckin.SafetyCheckInWorker? = null,
+    // Tonight T4a venue directory (PLAYING_TONIGHT_SPEC "Venue check-in (T4)"): member nearby/suggest/
+    // report-closed and the admin review routes. No member data is exposed.
+    val tonightVenueService: com.pynapli.server.tonight.venues.TonightVenueService? = null,
+    val tonightVenueModerationService: com.pynapli.server.tonight.venues.TonightVenueModerationService? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
 ) : AutoCloseable {
@@ -275,6 +279,13 @@ class ServerDependencies(
                     blockRepository = core.blockRepository,
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     contactBlockVisibility = core.contactBlockVisibility,
+                )
+            // After the travel directory has loaded (commerceTravel): venue city labels come from it.
+            val tonightVenues =
+                buildTonightVenueDependencies(
+                    dataSource = database.dataSource,
+                    rateLimitService = core.rateLimitService,
+                    reportTokenSecret = config.metInPersonTokenSecret,
                 )
             val activityService =
                 ActivityService(
@@ -648,6 +659,8 @@ class ServerDependencies(
                     ),
                 safetyCheckInService = safetyCheckIn.service,
                 safetyCheckInWorker = safetyCheckIn.worker,
+                tonightVenueService = tonightVenues.service,
+                tonightVenueModerationService = tonightVenues.moderationService,
                 profileActivityScope = profileActivityScope,
                 probes = listOf(postgres, redis),
             )

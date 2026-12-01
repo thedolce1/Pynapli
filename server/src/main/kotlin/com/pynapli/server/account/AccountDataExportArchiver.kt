@@ -151,6 +151,10 @@ class JdbcAccountDataExportArchiver(
                     "SELECT anchored_at, created_at FROM included_allowance_anchors WHERE user_id = ?",
                 "travel" to
                     "SELECT city, region, country, status, active_from, active_until, created_at FROM travel_locations WHERE user_id = ? ORDER BY created_at",
+                // Tonight venue suggestions still pending under their name (a decided one no longer
+                // names its author). Closure reports are stored only as a keyed token and can't be listed.
+                "tonightVenueSuggestions" to
+                    "SELECT id, name, city_name, kind, website, osm_url, note, status, created_at FROM tonight_venue_suggestions WHERE suggested_by_user_id = ? ORDER BY created_at",
                 "playingTonight" to
                     "SELECT id, mode, intent, host_mode, note, map_visible, location_precision, status, created_at, started_at, expires_at, ended_at FROM tonight_sessions WHERE created_by_user_id = ? ORDER BY created_at",
                 "psyncSessions" to

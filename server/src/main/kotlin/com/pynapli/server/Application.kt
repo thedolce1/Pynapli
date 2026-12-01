@@ -64,6 +64,8 @@ import com.pynapli.server.swipe.configureSavedSwipeFilterRoutes
 import com.pynapli.server.swipe.configureSwipeRoutes
 import com.pynapli.server.tonight.configureTonightFeedRoutes
 import com.pynapli.server.tonight.configureTonightSessionRoutes
+import com.pynapli.server.tonight.venues.configureAdminTonightVenueRoutes
+import com.pynapli.server.tonight.venues.configureTonightVenueRoutes
 import com.pynapli.server.verification.configureAdminPhotoVerificationRoutes
 import com.pynapli.server.verification.configureAgeVerificationAdminRoutes
 import com.pynapli.server.verification.configureAgeVerificationCallbackRoute
@@ -170,6 +172,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureAdminSubscriptionSupportRoutes(dependencies.config, dependencies.adminSubscriptionSupportService)
     configureAdminDashboardRoutes(dependencies.config, dependencies.adminDashboardService)
     configureAdminMediaReviewRoutes(dependencies.config, dependencies.adminMediaReviewService)
+    dependencies.tonightVenueModerationService?.let { configureAdminTonightVenueRoutes(dependencies.config, it) }
     configureAgeVerificationAdminRoutes(dependencies.config, dependencies.ageVerificationService)
     configureAgeVerificationCallbackRoute(dependencies.config, dependencies.ageVerificationService)
     configureAdminPhotoVerificationRoutes(dependencies.config, dependencies.photoVerificationService)
@@ -216,6 +219,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureSavedGridFilterRoutes(dependencies.authService, dependencies.savedGridFilterService)
     configureTonightSessionRoutes(dependencies.authService, dependencies.tonightSessionService)
     configureTonightFeedRoutes(dependencies.authService, dependencies.tonightFeedService)
+    dependencies.tonightVenueService?.let { configureTonightVenueRoutes(dependencies.authService, it) }
     dependencies.safetyCheckInService?.let { configureSafetyCheckInRoutes(dependencies.authService, it) }
     configurePsyncRoutes(dependencies.authService, dependencies.psyncSessionService)
     configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster, dependencies.psyncPresenceWatcher)
