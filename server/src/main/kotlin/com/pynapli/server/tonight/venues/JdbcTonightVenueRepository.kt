@@ -94,7 +94,19 @@ internal class JdbcTonightVenueRepository(
                         setMissing(connection, current.id, null, now)
                     }
                 }
-                markSeen(connection, seen, now)
+                // An empty dataset says nothing about any venue: what was in the previous load counts as
+                // still seen (so the next real dataset still flags a drop-out), what had already dropped
+                // out stays out (so an answered absence is not raised again).
+                val previousAt = previous?.loadedAt
+                val stillSeen =
+                    if (dataset.isNotEmpty()) {
+                        seen
+                    } else {
+                        existing.values
+                            .filter { venue -> previousAt != null && venue.osmLastSeenAt != null && !venue.osmLastSeenAt.isBefore(previousAt) }
+                            .map { it.id }
+                    }
+                markSeen(connection, stillSeen, now)
                 // Flagged missing only on the load it first drops out of (it was in the previous load).
                 // An admin decision clears the flag; it is not raised again until the venue reappears
                 // and drops out once more. An empty dataset is a failed export: nothing is flagged.
