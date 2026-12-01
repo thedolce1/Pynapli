@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
@@ -119,7 +121,11 @@ internal fun CheckInConfirmBody(
                     text = label,
                     selected = delay == value,
                     onClick = { delay = value },
-                    modifier = Modifier.wideChipHeight().testTag(VenueSheetTags.delay(value)),
+                    modifier =
+                        Modifier
+                            .wideChipHeight()
+                            .semantics { selected = delay == value }
+                            .testTag(VenueSheetTags.delay(value)),
                 )
             }
         }
