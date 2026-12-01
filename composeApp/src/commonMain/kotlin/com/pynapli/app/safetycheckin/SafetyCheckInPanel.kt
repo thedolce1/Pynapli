@@ -59,6 +59,10 @@ fun SafetyCheckInPanel(
     stateHolder: SafetyCheckInStateHolder,
     modifier: Modifier = Modifier,
     tonightSessionId: String? = null,
+    // Tonight T4c: null unless the viewer is checked in at a venue; then the "Share the venue with my
+    // partner" switch shows with this value (off by default on the server).
+    shareVenueWithPartner: Boolean? = null,
+    onShareVenueWithPartnerChange: (Boolean) -> Unit = {},
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -89,6 +93,25 @@ fun SafetyCheckInPanel(
         }
         state.notice?.let { message ->
             SafetyMessageBand(message = message, isError = false, onDismiss = stateHolder::clearNotice)
+        }
+
+        // T4c: only while checked in, and only with a linked partner to show it to.
+        if (shareVenueWithPartner != null && (!state.loaded || state.hasLinkedPartner)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Share the venue with my partner", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Your linked partner's safety view shows where you're checked in, until you check out. Nobody else sees it.",
+                        color = PynapliColors.TextTertiary,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Switch(
+                    checked = shareVenueWithPartner,
+                    onCheckedChange = onShareVenueWithPartnerChange,
+                    modifier = Modifier.testTag(SafetyCheckInTags.SHARE_VENUE).handCursor(),
+                )
+            }
         }
 
         val share = state.share
@@ -406,6 +429,7 @@ internal object SafetyCheckInTags {
     const val STATUS = "safety-status"
     const val IM_OK = "safety-im-ok"
     const val END = "safety-end"
+    const val SHARE_VENUE = "safety-share-venue"
 
     fun preset(minutes: Int): String = "safety-preset-$minutes"
 }

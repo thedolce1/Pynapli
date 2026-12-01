@@ -115,6 +115,7 @@ internal fun PynapliOverlays(
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
             viewerMapCentre = tonightViewerCentre,
             onOpenPhotoVerification = onTonightOpenPhotoVerification,
+            distanceUnit = appSettingsState.settings.distanceUnit,
             onBack = onTonightDismiss,
             onOpenProfile = { userId ->
                 onTonightDismiss()

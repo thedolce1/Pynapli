@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.automirrored.filled.Chat
 import com.pynapli.app.design.icons.filled.Add
 import com.pynapli.app.design.icons.filled.DarkMode
+import com.pynapli.app.design.icons.filled.Place
 import com.pynapli.app.design.icons.filled.Security
 import com.pynapli.app.design.pynapliIconButtonSize
 import com.pynapli.app.design.wideChipHeight
@@ -84,6 +86,7 @@ import com.pynapli.app.safetycheckin.SafetyCheckInPanel
 import com.pynapli.app.safetycheckin.SafetyCheckInUiState
 import com.pynapli.app.safetycheckin.SafetyStatusUi
 import com.pynapli.app.safetycheckin.clockLabel
+import com.pynapli.shared.settings.AppSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -110,12 +113,29 @@ fun PlayingTonightScreen(
     // T2: the existing photo verification, for "Verify your photo to use this" in the start sheet.
     onOpenPhotoVerification: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    // T4c: the viewer's distance unit (Settings), for venue distances in the picker.
+    distanceUnit: String = AppSettings.UNIT_METRIC,
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
     var showStartSheet by remember { mutableStateOf(false) }
     var showFiltersSheet by remember { mutableStateOf(false) }
     var showSafetySheet by remember { mutableStateOf(false) }
+    // T4c venue check-in sheets: the picker, the confirmation for the picked venue, and "Here now".
+    var showVenuePicker by remember { mutableStateOf(false) }
+    var confirmVenue by remember { mutableStateOf<TonightVenueUi?>(null) }
+    var showVenueHere by remember { mutableStateOf(false) }
+    val checkIn = state.currentSession?.checkIn
+    // The check-in ended (checked out, declined, quick exit, session over): its sheet goes with it.
+    if (checkIn == null && showVenueHere) showVenueHere = false
+    val openPhotoVerification: (() -> Unit)? =
+        onOpenPhotoVerification?.let { open ->
+            {
+                showVenuePicker = false
+                confirmVenue = null
+                open()
+            }
+        }
     val safetyHolder = stateHolder.safetyCheckIn
     val safetyState = safetyHolder?.state?.collectAsState()?.value
 
@@ -169,6 +189,23 @@ fun PlayingTonightScreen(
                 onEnd = { scope.launch { stateHolder.endCurrentSession() } },
                 modifier = Modifier.fillMaxWidth(),
             )
+            // T4c: the check-in entry while live, or the check-in's status. Never the venue's name.
+            TonightCheckInBar(
+                session = state.currentSession,
+                onCheckIn = {
+                    if (!state.viewerPhotoVerified && openPhotoVerification != null) {
+                        openPhotoVerification()
+                    } else {
+                        stateHolder.clearVenueMessage()
+                        showVenuePicker = true
+                        scope.launch { stateHolder.loadVenues() }
+                    }
+                },
+                onOpenCheckIn = { showVenueHere = true },
+                onCheckOut = { scope.launch { stateHolder.checkOut() } },
+                onApprove = { scope.launch { stateHolder.approveCheckIn() } },
+                onDecline = { scope.launch { stateHolder.declineCheckIn() } },
+            )
             TonightSafetyBar(
                 safetyLabel = safetyBarLabel(safetyState),
                 safetyAvailable = safetyHolder != null,
@@ -197,7 +234,7 @@ fun PlayingTonightScreen(
         state.notice?.let { message -> TonightError(message, stateHolder::clearNotice, errorModifier, isError = false) }
     }
     // A sheet over the screen: the web map (a DOM layer above the canvas) must step aside for it.
-    val sheetOpen = showStartSheet || showFiltersSheet
+    val sheetOpen = showStartSheet || showFiltersSheet || showSafetySheet || showVenuePicker || confirmVenue != null || showVenueHere
     val map: @Composable (Dp, Dp, Modifier) -> Unit = { topInset, bottomInset, mapModifier ->
         TonightMapArea(
             bubbles = state.bubbles,
@@ -241,6 +278,9 @@ fun PlayingTonightScreen(
                 SafetyCheckInPanel(
                     stateHolder = safetyHolder,
                     tonightSessionId = state.currentSession?.id,
+                    // T4c: only while checked in; the partner's safety view then names the venue.
+                    shareVenueWithPartner = checkIn?.shareVenueWithPartner,
+                    onShareVenueWithPartnerChange = { share -> scope.launch { stateHolder.setShareVenueWithPartner(share) } },
                 )
             }
         }
@@ -267,7 +307,170 @@ fun PlayingTonightScreen(
                 },
         )
     }
+
+    if (showVenuePicker) {
+        VenuePickerSheet(
+            venueState = state.venue,
+            distanceUnit = distanceUnit,
+            onDismiss = { showVenuePicker = false },
+            onPick = { venue ->
+                stateHolder.clearVenueMessage()
+                showVenuePicker = false
+                confirmVenue = venue
+            },
+            onReportClosed = { venueId -> scope.launch { stateHolder.reportVenueClosed(venueId) } },
+            onSearchCities = { query -> scope.launch { stateHolder.searchSuggestCities(query) } },
+            onSuggest = { draft ->
+                scope.launch {
+                    stateHolder.suggestVenue(
+                        name = draft.name,
+                        cityPlaceId = draft.cityPlaceId,
+                        kind = draft.kind,
+                        website = draft.website,
+                        note = draft.note,
+                    )
+                }
+            },
+            onDismissMessage = stateHolder::clearVenueMessage,
+        )
+    }
+
+    confirmVenue?.let { venue ->
+        val session = state.currentSession
+        CheckInConfirmSheet(
+            venue = venue,
+            together = session?.mode == "together",
+            locationPrecision = session?.locationPrecision ?: "zone",
+            isSubmitting = state.venue.isSubmitting,
+            message = state.venue.message,
+            verificationRequired = state.venue.verificationRequired,
+            onDismiss = {
+                confirmVenue = null
+                stateHolder.clearVenueMessage()
+            },
+            onConfirm = { delay ->
+                scope.launch {
+                    if (stateHolder.checkIn(venue.venueId, delay)) confirmVenue = null
+                }
+            },
+            onOpenPhotoVerification = openPhotoVerification,
+            onDismissMessage = stateHolder::clearVenueMessage,
+        )
+    }
+
+    if (showVenueHere && checkIn != null) {
+        VenueHereSheet(
+            checkIn = checkIn,
+            venueState = state.venue,
+            onDismiss = { showVenueHere = false },
+            onLoadRoster = { scope.launch { stateHolder.loadRoster() } },
+            onOpenProfile = { userId ->
+                showVenueHere = false
+                onOpenProfile(userId)
+            },
+            onMessage = { userId ->
+                showVenueHere = false
+                onMessage(userId)
+            },
+            onCheckOut = {
+                showVenueHere = false
+                scope.launch { stateHolder.checkOut() }
+            },
+            onApprove = { scope.launch { stateHolder.approveCheckIn() } },
+            onDecline = {
+                showVenueHere = false
+                scope.launch { stateHolder.declineCheckIn() }
+            },
+        )
+    }
 }
+
+/**
+ * T4c, under the session floater: "Check in at a venue" while the viewer's session is live and has no
+ * check-in; otherwise the check-in's status. Shoulder-surfing rule: the venue's name never appears
+ * here (only inside [VenueHereSheet]). Check out is one tap, no confirmation.
+ */
+@Composable
+private fun TonightCheckInBar(
+    session: TonightSessionUi?,
+    onCheckIn: () -> Unit,
+    onOpenCheckIn: () -> Unit,
+    onCheckOut: () -> Unit,
+    onApprove: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    if (session == null) return
+    val checkIn = session.checkIn
+    if (checkIn == null) {
+        if (!session.isLive) return
+        FloaterCard(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .handCursor()
+                    .clickable(onClick = onCheckIn)
+                    .testTag(VenueSheetTags.ENTRY),
+            leadingDashed = true,
+        ) {
+            Icon(Icons.Filled.Place, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(18.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Check in at a venue", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Only verified members there too can see you", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        return
+    }
+    val now by produceState(initialValue = tonightNowMillis(), checkIn.visibleFrom) {
+        while (true) {
+            delay(CHECK_IN_CLOCK_TICK_MILLIS)
+            value = tonightNowMillis()
+        }
+    }
+    FloaterCard(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .handCursor()
+                .clickable(onClick = onOpenCheckIn)
+                .testTag(VenueSheetTags.BAR),
+    ) {
+        Icon(Icons.Filled.Place, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(18.dp))
+        Text(
+            text =
+                when {
+                    checkIn.isPendingPartner && checkIn.needsYourApproval -> "Your partner suggested a check-in"
+                    checkIn.isPendingPartner -> "Waiting for your partner"
+                    else -> tonightCheckInStatusLabel(checkIn.visibleFrom, now)
+                },
+            color = PynapliColors.TextPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (checkIn.isPendingPartner && checkIn.needsYourApproval) {
+            PynapliButton("Decline", onDecline, Modifier.testTag(VenueSheetTags.BAR_DECLINE), style = PynapliButtonStyle.Secondary, size = PynapliButtonSize.Compact)
+            PynapliButton("Approve", onApprove, Modifier.testTag(VenueSheetTags.BAR_APPROVE), style = PynapliButtonStyle.Primary, size = PynapliButtonSize.Compact)
+        } else {
+            PynapliButton(
+                if (checkIn.isPendingPartner) "Cancel" else "Check out",
+                onCheckOut,
+                Modifier.testTag(VenueSheetTags.BAR_CHECK_OUT),
+                style = PynapliButtonStyle.Secondary,
+                size = PynapliButtonSize.Compact,
+            )
+        }
+    }
+}
+
+@OptIn(kotlin.time.ExperimentalTime::class)
+private fun tonightNowMillis(): Long =
+    kotlin.time.Clock.System
+        .now()
+        .toEpochMilliseconds()
+
+private const val CHECK_IN_CLOCK_TICK_MILLIS = 30_000L
 
 /**
  * Phone layout: full-bleed map under a top floater and a draggable bottom sheet. The map projects
@@ -986,8 +1189,9 @@ private fun IntentFilterRow(
     }
 }
 
+/** One session row: the feed's, and the T4c "Here now" roster's (whose rows carry no distance). */
 @Composable
-private fun TonightSessionRow(
+internal fun TonightSessionRow(
     item: TonightFeedItemUi,
     onOpenProfile: (String) -> Unit,
     onMessage: (String) -> Unit,
