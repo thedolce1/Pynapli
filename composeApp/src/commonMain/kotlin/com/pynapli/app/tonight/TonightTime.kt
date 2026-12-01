@@ -6,10 +6,8 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/**
- * Tonight T2 "Plan later tonight" times. The server sends and takes instants; the client only formats
- * them in the viewer's own zone. [zone] is a parameter so tests are deterministic.
- */
+// Tonight T2 "Plan later tonight" times. The server sends and takes instants; the client only formats
+// them in the viewer's own zone. The zone is a parameter so tests are deterministic.
 
 /** "22:00" on the viewer's clock for an ISO instant, or null when it can't be read. */
 @OptIn(ExperimentalTime::class)

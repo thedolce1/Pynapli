@@ -40,4 +40,6 @@ internal val TONIGHT_START_NOW_TOLERANCE: Duration = Duration.ofMinutes(1)
 internal val TONIGHT_START_PAST_TOLERANCE: Duration = Duration.ofMinutes(5)
 
 // Tonight T2 "looking for": the member kinds (TonightMemberKinds); empty = anyone.
-internal val TONIGHT_VALID_LOOKING_FOR: Set<String> = com.pynapli.shared.network.dto.TonightMemberKinds.all.toSet()
+internal val TONIGHT_VALID_LOOKING_FOR: Set<String> =
+    com.pynapli.shared.network.dto.TonightMemberKinds.all
+        .toSet()

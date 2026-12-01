@@ -344,7 +344,11 @@ class PlayingTonightStateHolderTest {
             holder.setShowEveryone(true)
             assertEquals(true, repository.lastShowEveryone)
             assertTrue(holder.state.value.showEveryone)
-            assertEquals(listOf("a"), holder.state.value.feedItems.map { it.sessionId })
+            assertEquals(
+                listOf("a"),
+                holder.state.value.feedItems
+                    .map { it.sessionId },
+            )
             assertEquals(false, holder.state.value.everyoneWouldShowMore)
 
             // Later refreshes keep the viewer's choice.
@@ -353,7 +357,10 @@ class PlayingTonightStateHolderTest {
 
             holder.setShowEveryone(false)
             assertEquals(false, repository.lastShowEveryone)
-            assertTrue(holder.state.value.feedItems.isEmpty())
+            assertTrue(
+                holder.state.value.feedItems
+                    .isEmpty(),
+            )
         }
 
     @Test
@@ -366,7 +373,11 @@ class PlayingTonightStateHolderTest {
 
             repository.current = session(status = "scheduled", startsAt = "2026-11-30T22:00:00Z")
             holder.refreshSession()
-            assertEquals(true, holder.state.value.currentSession?.isScheduled)
+            assertEquals(
+                true,
+                holder.state.value.currentSession
+                    ?.isScheduled,
+            )
             assertEquals("Your partner joined. You're set for later tonight.", holder.state.value.notice)
             assertTrue(holder.shouldWatchPartner(viewerUserId = "owner"))
 

@@ -129,7 +129,12 @@ internal class TonightProposalCoordinator(
             } ?: now
 
         // T2 "Looking for": only the known kinds; empty = anyone.
-        val lookingFor = lookingFor.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct().sorted()
+        val lookingFor =
+            lookingFor
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
         if (lookingFor.any { it !in TONIGHT_VALID_LOOKING_FOR }) throw TonightSessionException("INVALID_TONIGHT_LOOKING_FOR")
 
         // T2 "Verified only": the owner must be photo-verified to ask it of others.
