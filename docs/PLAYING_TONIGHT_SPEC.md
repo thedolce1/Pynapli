@@ -428,7 +428,62 @@ Threat model (summary; mitigations above):
 | Side channels | Pushes never name the venue; the crowd is viewer-independent, bucketed, never below 3 and a 10-20 minute snapshot; check-in waits until the session is already city-placed near the venue (public point within 3 km, no Travel) and changes neither placement nor verified-only; city placement stays after check-out | Crowd changes across buckets over a night hint at arrivals; each server instance keeps its own snapshot schedule, so a poller hitting several instances sees a little finer timing; a session that is still city-placed after leaving a club area (sticky) looks like one that checked in or chose "Just my city"; the linked partner's safety view shows the city instead of the area from check-in (a trusted party) |
 | Admin insider | No admin route reads check-ins; venue close deletes them | A database operator can read live rows |
 
-Next: **T4c** client UI.
+### T4c venue check-in client (2026-12-01, written, not yet built or run)
+
+Compose in `:composeApp` (`tonight/VenuePickerSheet.kt`, `CheckInConfirmSheet.kt`, `VenueHereSheet.kt`),
+state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides every rule.
+
+- **Entry:** under the session floater, "Check in at a venue" while the viewer's session is `active`.
+  A viewer who isn't photo-verified (`viewerPhotoVerified` on the feed) goes to the existing photo
+  verification instead. The session DTO has no pause flag, so a paused session still shows the row and
+  the server answers `TONIGHT_CHECK_IN_NO_LIVE_SESSION`.
+- **Picker:** nearby venues with name, kind ("Lifestyle club", "Lifestyle bar", "Sauna club",
+  "Nightclub", "Party venue"), city, the coarse distance in the viewer's unit (`distanceBucketMeters`
+  through `formatDistanceForUnit`, else `distanceLabel`) and the crowd ("3+ here"); a local text filter
+  (no server search); "Report closed" per venue (overflow, no confirmation, neutral thanks); "Suggest a
+  venue" (name, city through `/v1/places/search` with its licence line, kinds without nightclub,
+  optional website and note, "Public venues only. Private homes and house parties can't be added.";
+  never coordinates or an OSM link); the response's `attribution` at the bottom.
+- **Confirmation:** "Only verified members who are checked in here too will see you, from about 15
+  minutes after you check in. Nobody else sees the venue: not on the Grid, your profile, the map or any
+  notification. Checking out removes it straight away, and we don't keep a record." (the minutes follow
+  the chosen delay); "About 15 min" (default) / "About 30 min"; together sessions add "Your partner has
+  to approve this first."; a session at zone precision adds "While you're here, others see your session
+  at city level only, and it stays that way for the rest of tonight." Refusals are the client's own
+  copy, never the server's message: location stale ("We're still updating your location. Try again in
+  a few minutes.", plus "Check-in isn't available while Travel is on." when Travel is on), too far,
+  verification (with a way to verify), rate limited, unavailable/restricted, and neutral copy plus a
+  session refetch for no live session, already checked in, venue gone and nothing to approve.
+- **Floater:** "Checked in · visible here from 22:40" (local time of `visibleFrom`), then "Checked in ·
+  Here now"; "Waiting for your partner" for the proposer; "Your partner suggested a check-in" with
+  Decline / Approve for the partner (`needsYourApproval`). Never the venue name (shoulder-surfing): it
+  appears only in the sheets. Check out is one tap, no confirmation; a failed check-out puts the
+  check-in back with an error. Notices and errors never name the venue.
+- **Here now:** opened from the floater; the venue name, then once the viewer's own delay has passed the
+  roster through the feed's own row composable (no distance; the server sends none) or "Nobody else
+  visible here yet." Read on open and on Refresh only (60 an hour). Rows open profiles like feed rows.
+  Approve / Decline and check-out are here too.
+- **Safety panel:** "Share the venue with my partner" (default off, `PATCH`), only while checked in and
+  only with a linked partner; the partner's view shows whatever area line the server sends.
+- **Screen protection:** `ScreenSecurity` (`security/ScreenSecurity.kt`, a CompositionLocal provided by
+  `MainActivity`, reference-counted): the picker, the confirmation and Here now hold it, so Android sets
+  `FLAG_SECURE` while any is open. iOS, web and the desktop dev shell are no-ops: an iOS blur while
+  `UIScreen.isCaptured` needs a Mac, and a browser can't block screenshots.
+- **Location heartbeat:** the holder turns `LocationStateHolder.setCheckInHeartbeat` on whenever the
+  session holds a check-in (pending or live) and off on check-out, decline, session end, quick exit and
+  sign-out (one state choke point). While on, a fix the usual rules would skip (same cell, under 250 m)
+  is still sent once 5 minutes have passed since the last send, never sooner, without moving the
+  movement anchor or refreshing the Grid; `ForegroundLocationFollower` re-queues the running watch's last
+  fix on a 60 s tick (a failed send is retried on the next tick). Only while the foreground watch runs
+  (Android while started, the web while the tab is visible and the permission already granted, iOS once
+  the Swift watch exists): no new permission prompts, no background location. A backgrounded app or a
+  hidden tab sends nothing, so the member goes stale after 10 minutes and is checked out after 30;
+  that is accepted (failing toward stale, never re-asserting an old place).
+- **Pushes:** `tonight_check_in_proposed` / `tonight_check_in_declined` open Playing Tonight on Android
+  (deep-link map); iOS and the web have no per-kind routing in shared code (the server's `target`
+  decides).
+- **Clearing:** quick exit, session end and sign-out drop the check-in, the roster and the venue list;
+  the roster is dropped whenever the check-in is gone.
 
 ## Implementation Checklist
 
@@ -439,6 +494,7 @@ Next: **T4c** client UI.
 - [x] Feed uses session context without creating couple accounts. (PT-3 backend: `GET /v1/tonight/feed` — one row per live session anchored on the owner with the linked partner as a mini-avatar, never a couple card. Grid-style PostGIS discovery with the same owner eligibility gates + block/hidden split; map-only opt-out via `map_visible`; zone-only location. Client list UI lands in PT-4.)
 - [x] Advanced Tonight filters: `POST /v1/tonight/feed/query` filters the feed by the session owner's own orientation, swap / room / experience and boundaries (same `LifestyleFilterSql` as Grid and Swipe). Lifestyle filters need age verification (`AGE_VERIFICATION_REQUIRED`); since founder decision 2 (2026-11-26) no plan is needed for any filter. Orientation and boundaries are not age-gated. The client Filters sheet drops a gated lifestyle filter and says why. Covered by `TonightFeedServiceIntegrationTest`, `PlayingTonightStateHolderTest`.
 - [x] Real map with zone bubbles (T1, 2026-11-30, written, not yet built or run): V137 per-session `location_precision` (`zone` | `city`), `bubbles` + per-row `bubbleKey` on the feed (zone centres or city points, grouped from the feed's own rows, thumbnails capped at 3, owners hiding distance list-only); client MapLibre bubble map through the G3-F seam (`BubbleMapRenderer`: Android, web DOM markers, iOS optional `IosBubbleMapFactory`), tap narrows the list, Map/List toggle, precision choice in the start sheet, canvas fallback. Tests: `TonightFeedServiceIntegrationTest` (bubble cases), `TonightMapBubblesTest`, `TonightSessionServiceIntegrationTest` (precision), `TonightMapModelTest`, `StartTonightSheetTest`, `PlayingTonightScreenTest`. Privacy fix (review 2026-11-30): city rows measured from the city point (distance, order, membership), couples list-only if either partner hides distance or is incognito; ITs for both.
+- [~] Venue check-in (T4). T4a directory and T4b check-in backend written (T4b server ITs green); T4c client written 2026-12-01, not yet built or run: entry row, venue picker with suggest and report closed, confirmation sheet, floater status and partner approval, "Here now" roster, venue share toggle, `ScreenSecurity` (Android `FLAG_SECURE`), 5-minute location heartbeat. Tests: `PlayingTonightCheckInStateHolderTest`, `LocationHeartbeatTest`, `VenueCheckInSheetsTest`, `CountingScreenSecurityTest`, `TonightTimeTest`. Open: gates, emulator and browser walk, iOS capture blur (Mac).
 - [x] Zone map has no precise pins. (PT-4: Compose `PlayingTonightScreen` — abstract Canvas zone map with halos sized by session count and dots jittered within their coarse `zoneKey` bucket (never precise/street-level), a draggable bottom sheet with intent pills + session rows, and a live-session floater. Opened from a Grid-header moon button as a full-screen overlay; row/message taps open the individual's profile.)
 - [~] Session interactions respect individual vs together context. (PT-5 shipped the client **start-session + linked-approval flow**: `StartTonightSheet` builds a solo/together proposal — solo goes live immediately, together starts `proposed`; the map floater shows the right state per viewer — owner "waiting", pending partner "Approve/Decline", or live "End". Row/message taps open the individual's profile. Remaining for PT-6: routing a "message session" thread to both partners only in the together/session context + not auto-sharing every interaction.)
 - [x] Activity labels "via Playing Tonight" where appropriate. (PT-5/PT-6 — flirts sent from the Playing Tonight surface carry `metadata.source = "playing_tonight"` on the `activity_events` row (server-normalized: only `playing_tonight` is honored, anything else → null); the recipient's Activity feed renders a "via Playing Tonight" accent chip. Client threads the source via `ProfileDetailStateHolder.openFromTonight(...)`; normal grid/swipe opens stay null.)
