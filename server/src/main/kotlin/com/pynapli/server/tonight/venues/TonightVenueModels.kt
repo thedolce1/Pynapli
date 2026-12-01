@@ -41,6 +41,41 @@ internal object TonightVenueRules {
 
     /** Two OSM coordinates differing by less than this (about 1 cm) are the same point. */
     const val COORDINATE_EPSILON = 1e-7
+
+    /** An OSM move beyond this (geography distance) sends an active venue back to review. */
+    const val OSM_REVIEW_MOVE_METERS = 75.0
+
+    /** Closure report tokens are kept this long (stored by the day). */
+    const val CLOSURE_REPORT_RETENTION_DAYS = 90L
+
+    /** Database backstop behind the suggest rate limit: suggestions still naming the member, per 24 h. */
+    const val SUGGESTIONS_PER_DAY = 5
+
+    /** The actor recorded on audit rows for changes the OSM loader makes. */
+    const val LOADER_ACTOR = "system:tonight-venue-loader"
+
+    /**
+     * Two decimal coordinates (3+ decimal places) separated by a comma or space: a map point typed into
+     * free text. Refused in a suggestion's name, website and note (no private-address paths).
+     */
+    val LAT_LON_PATTERN = Regex("-?\\d{1,3}\\.\\d{3,}\\s*[,\\s]\\s*-?\\d{1,3}\\.\\d{3,}")
+
+    // Map services: a link there is a pin, not a business website.
+    private val MAP_HOSTS = setOf("maps.app.goo.gl", "openstreetmap.org", "osm.org", "maps.apple.com", "waze.com")
+    private val MAP_PATH_HOSTS = setOf("goo.gl", "bing.com")
+    private val GOOGLE_HOST = Regex("google(\\.[a-z]{2,3}){1,2}")
+
+    /** Whether a website is on a map service. [host] lower-case, [path] as sent. */
+    fun isMapLink(
+        host: String,
+        path: String,
+    ): Boolean {
+        val bare = host.removePrefix("www.")
+        if (bare.startsWith("maps.")) return true
+        if (MAP_HOSTS.any { bare == it || bare.endsWith(".$it") }) return true
+        val mapPath = path.startsWith("/maps")
+        return mapPath && (bare in MAP_PATH_HOSTS || GOOGLE_HOST.matches(bare))
+    }
 }
 
 data class TonightVenueRecord(
@@ -59,10 +94,24 @@ data class TonightVenueRecord(
     val closureFlaggedAt: Instant?,
     val osmChangedAt: Instant?,
     val osmMissingAt: Instant?,
+    // The latest OSM values (may differ from the live name/point until an admin applies them by edit).
+    val osmName: String?,
+    val osmLatitude: Double?,
+    val osmLongitude: Double?,
     val reviewedByActor: String?,
     val reviewedAt: Instant?,
     val createdAt: Instant,
     val updatedAt: Instant,
+) {
+    /** When it was last flagged for an admin (the latest marker), or null when it is not flagged. */
+    val flaggedAt: Instant?
+        get() = listOfNotNull(closureFlaggedAt, osmChangedAt, osmMissingAt).maxOrNull()
+}
+
+/** Keyset position in the admin list: (flag time, or created_at when not listing flags; id). */
+data class TonightVenueListCursor(
+    val at: Instant,
+    val id: UUID,
 )
 
 /** One active venue in the viewer's radius; [cellDistanceMeters] is cell to cell, never shown raw. */
@@ -85,7 +134,10 @@ data class TonightVenueDatasetRow(
 
 data class TonightVenueUpsertSummary(
     val inserted: Int,
+    // OSM renamed it or moved it more than 75 m: flagged (an active venue goes back to review).
     val changed: Int,
+    // OSM moved it a little: only the stored OSM point is updated.
+    val nudged: Int,
     val missing: Int,
     val reappeared: Int,
 )

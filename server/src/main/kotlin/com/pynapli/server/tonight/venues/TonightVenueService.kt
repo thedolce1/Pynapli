@@ -21,7 +21,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import java.net.URI
 import java.time.Clock
+import java.time.Duration
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -41,7 +45,7 @@ class TonightVenueService internal constructor(
         userId: UUID,
         request: TonightVenueNearbyRequestDto,
     ): TonightVenueNearbyResponseDto {
-        spend(userId, RateLimitedAction.TONIGHT_VENUE_LIST)
+        spendFailOpen(userId, RateLimitedAction.TONIGHT_VENUE_LIST)
         val radius = snapRadius(request.radiusMeters)
         val items =
             repository
@@ -55,6 +59,7 @@ class TonightVenueService internal constructor(
                         kind = row.kind,
                         cityName = row.cityName,
                         distanceLabel = row.cellDistanceMeters.toPublicDistanceLabel().ifEmpty { null },
+                        distanceBucketMeters = row.cellDistanceMeters.toPublicDistanceMeters(),
                     )
                 }
         return TonightVenueNearbyResponseDto(items = items, radiusMeters = radius, attribution = LegalLinks.OSM_ATTRIBUTION)
@@ -75,7 +80,7 @@ class TonightVenueService internal constructor(
                 null
             } catch (_: IllegalArgumentException) {
                 null
-            } ?: throw TonightSessionException(INVALID_SUGGESTION)
+            } ?: invalid()
         return suggest(userId, request)
     }
 
@@ -83,21 +88,27 @@ class TonightVenueService internal constructor(
         userId: UUID,
         request: SuggestTonightVenueRequestDto,
     ): SuggestTonightVenueResponseDto {
+        // The whole body is validated before anything is spent.
         val name = request.name.trim()
         if (name.length !in TonightVenueRules.MIN_SUGGESTION_NAME_LENGTH..TonightVenueRules.MAX_SUGGESTION_NAME_LENGTH) invalid()
+        if (name.hasMapPoint()) invalid()
         val kind = request.kind.trim()
         if (kind !in TonightVenueKinds.MEMBER_SUGGESTIBLE) invalid()
         val placeId = request.cityPlaceId.trim()
         if (placeId.isEmpty() || placeId.length > TonightVenueRules.MAX_PLACE_ID_LENGTH) invalid()
-        val website = request.website.cleanOptional()
-        if (website != null && (website.length > TonightVenueRules.MAX_WEBSITE_LENGTH || !TonightVenueRules.WEBSITE_PATTERN.matches(website))) invalid()
-        val osmUrl = request.osmUrl.cleanOptional()
-        if (osmUrl != null && !TonightVenueRules.OSM_URL_PATTERN.matches(osmUrl)) invalid()
-        val note = request.note.cleanOptional()
-        if (note != null && note.length > TonightVenueRules.MAX_NOTE_LENGTH) invalid()
-        spend(userId, RateLimitedAction.TONIGHT_VENUE_SUGGEST)
-        // The city must be a real directory place; its label is resolved here, never taken from the client.
-        val city = runCatching { placeSearchProvider.resolve(placeId, null) }.getOrNull() ?: invalid()
+        val website = request.website.cleanOptional()?.also { if (!isAcceptableWebsite(it)) invalid() }
+        val osmUrl = request.osmUrl.cleanOptional()?.also { if (!TonightVenueRules.OSM_URL_PATTERN.matches(it)) invalid() }
+        val note = request.note.cleanOptional()?.also { if (it.length > TonightVenueRules.MAX_NOTE_LENGTH || it.hasMapPoint()) invalid() }
+        // The city must be a real directory place; its id and label come from the directory, never the
+        // client. Only an unknown id is the member's error: a failing lookup propagates (5xx).
+        val city = placeSearchProvider.resolve(placeId, null) ?: invalid()
+
+        // Fail closed, then the database backstop (suggestions still naming the member in 24 h).
+        spendFailClosed(userId, RateLimitedAction.TONIGHT_VENUE_SUGGEST)
+        val now = clock.instant()
+        if (repository.countSuggestionsSince(userId, now.minus(Duration.ofHours(24))) >= TonightVenueRules.SUGGESTIONS_PER_DAY) {
+            throw TonightSessionException(RATE_LIMITED)
+        }
         val suggestion =
             repository.insertSuggestion(
                 NewTonightVenueSuggestion(
@@ -112,7 +123,7 @@ class TonightVenueService internal constructor(
                     website = website,
                     osmUrl = osmUrl,
                     note = note,
-                    now = clock.instant(),
+                    now = now,
                 ),
             )
         return SuggestTonightVenueResponseDto(suggestionId = suggestion.id.toString(), status = suggestion.status)
@@ -127,7 +138,7 @@ class TonightVenueService internal constructor(
         request: ReportTonightVenueClosedRequestDto,
     ): ReportTonightVenueClosedResponseDto {
         val venueId = runCatching { UUID.fromString(request.venueId.trim()) }.getOrNull() ?: throw TonightSessionException(NOT_FOUND)
-        spend(userId, RateLimitedAction.TONIGHT_VENUE_REPORT_CLOSED)
+        spendFailClosed(userId, RateLimitedAction.TONIGHT_VENUE_REPORT_CLOSED)
         val outcome =
             repository.recordClosureReport(
                 venueId = venueId,
@@ -139,8 +150,12 @@ class TonightVenueService internal constructor(
         return ReportTonightVenueClosedResponseDto(received = true)
     }
 
-    /** Abuse limits fail open on a Redis outage, as the request limits do. */
-    private suspend fun spend(
+    /** Maintenance tick: closure report tokens older than 90 days go (counts decremented). */
+    suspend fun purgeStaleClosureReports(): Int =
+        repository.purgeClosureReports(clock.instant().minus(TonightVenueRules.CLOSURE_REPORT_RETENTION_DAYS, ChronoUnit.DAYS))
+
+    /** Listing is a read: a Redis outage must not take it down (as the request limits do). */
+    private suspend fun spendFailOpen(
         userId: UUID,
         action: String,
     ) {
@@ -155,16 +170,38 @@ class TonightVenueService internal constructor(
             } catch (_: Exception) {
                 return
             }
-        if (!decision.allowed) throw TonightSessionException("RATE_LIMITED")
+        if (!decision.allowed) throw TonightSessionException(RATE_LIMITED)
+    }
+
+    /** Mutations: a limiter failure propagates, as the other mutation callers do. */
+    private suspend fun spendFailClosed(
+        userId: UUID,
+        action: String,
+    ) {
+        val service = rateLimitService ?: return
+        if (!service.check(userId, action).allowed) throw TonightSessionException(RATE_LIMITED)
     }
 
     private fun invalid(): Nothing = throw TonightSessionException(INVALID_SUGGESTION)
 
     private fun String?.cleanOptional(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 
+    private fun String.hasMapPoint(): Boolean = TonightVenueRules.LAT_LON_PATTERN.containsMatchIn(this)
+
+    /** A business website: http(s), no map service, no typed map point. */
+    private fun isAcceptableWebsite(website: String): Boolean {
+        if (website.length > TonightVenueRules.MAX_WEBSITE_LENGTH) return false
+        if (!TonightVenueRules.WEBSITE_PATTERN.matches(website)) return false
+        if (website.hasMapPoint()) return false
+        val uri = runCatching { URI(website) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        return !TonightVenueRules.isMapLink(host, uri.rawPath.orEmpty())
+    }
+
     companion object {
         private const val INVALID_SUGGESTION = "INVALID_TONIGHT_VENUE_SUGGESTION"
         private const val NOT_FOUND = "TONIGHT_VENUE_NOT_FOUND"
+        private const val RATE_LIMITED = "RATE_LIMITED"
 
         private val STRICT_JSON = Json { ignoreUnknownKeys = false }
 

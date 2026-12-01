@@ -340,6 +340,7 @@ internal fun moderationStatusFor(code: String): HttpStatusCode =
         -> HttpStatusCode.Conflict
         "INVALID_TONIGHT_VENUE",
         "INVALID_TONIGHT_VENUE_STATUS",
+        "TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED",
         -> HttpStatusCode.BadRequest
         "MET_IN_PERSON_CONFIRMATION_NOT_FOUND" -> HttpStatusCode.NotFound
         "MET_IN_PERSON_VOIDED_WITH_VOUCHER" -> HttpStatusCode.Conflict

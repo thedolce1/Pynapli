@@ -8,6 +8,7 @@ import com.pynapli.server.tonight.venues.TonightVenueDatasetLoader
 import com.pynapli.server.tonight.venues.TonightVenueModerationService
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
 import com.pynapli.server.tonight.venues.TonightVenueService
+import org.slf4j.LoggerFactory
 import javax.sql.DataSource
 
 internal class TonightVenueDependencies(
@@ -27,7 +28,15 @@ internal fun buildTonightVenueDependencies(
     reportTokenSecret: String,
 ): TonightVenueDependencies {
     val repository = JdbcTonightVenueRepository(dataSource)
-    TonightVenueDatasetLoader(repository).loadIfStale()
+    // The OSM dataset is optional: a broken resource or a failed load must never block boot. The next
+    // start retries (the version is recorded only when a load commits).
+    try {
+        TonightVenueDatasetLoader(repository).loadIfStale()
+    } catch (error: Exception) {
+        LoggerFactory
+            .getLogger("TonightVenueDependencies")
+            .error("Tonight venue dataset load failed; starting without it ({}).", error.javaClass.simpleName, error)
+    }
     return TonightVenueDependencies(
         service =
             TonightVenueService(

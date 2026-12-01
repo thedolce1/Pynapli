@@ -14,11 +14,12 @@ import javax.crypto.spec.SecretKeySpec
 class TonightVenueReportTokens(
     secret: String,
 ) {
-    private val key = SecretKeySpec(secret.toByteArray(Charsets.UTF_8), ALGORITHM)
-
-    init {
-        require(secret.isNotEmpty()) { "The venue report key must not be empty" }
-    }
+    // Checked before the key is built (SecretKeySpec itself throws on an empty key).
+    private val key =
+        run {
+            require(secret.isNotEmpty()) { "The venue report key must not be empty" }
+            SecretKeySpec(secret.toByteArray(Charsets.UTF_8), ALGORITHM)
+        }
 
     fun reporterToken(
         userId: UUID,

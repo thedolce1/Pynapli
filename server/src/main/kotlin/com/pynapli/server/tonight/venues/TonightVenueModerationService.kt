@@ -4,6 +4,8 @@ import com.pynapli.server.moderation.ModerationException
 import com.pynapli.shared.network.dto.TonightVenueKinds
 import kotlinx.serialization.Serializable
 import java.time.Clock
+import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -16,24 +18,42 @@ class TonightVenueModerationService internal constructor(
     private val repository: TonightVenueRepository,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    /**
+     * One page of venues. `flagged=true`: venues flagged for review (closure reports, OSM change or
+     * absence), most recently flagged first; otherwise oldest first. `after` is the previous page's
+     * `nextCursor`.
+     */
     suspend fun list(
         statusText: String?,
         flaggedText: String?,
         limitText: String?,
+        afterText: String? = null,
     ): AdminTonightVenueListDto {
         val status = statusText?.trim()?.takeIf { it.isNotEmpty() }
         if (status != null && status !in TonightVenueRules.STATUSES) throw ModerationException("INVALID_TONIGHT_VENUE_STATUS")
         val flagged = flaggedText?.trim()?.equals("true", ignoreCase = true) == true
-        val items = repository.list(status, flagged, limit(limitText)).map { it.toAdminDto() }
-        return AdminTonightVenueListDto(items = items)
+        val limit = limit(limitText)
+        val after = afterText?.trim()?.takeIf { it.isNotEmpty() }?.let(::decodeCursor)
+        val rows = repository.list(status, flagged, after, limit + 1)
+        val page = rows.take(limit)
+        val next =
+            if (rows.size > limit) {
+                page.last().let { last -> encodeCursor(if (flagged) last.flaggedAt ?: last.createdAt else last.createdAt, last.id) }
+            } else {
+                null
+            }
+        return AdminTonightVenueListDto(items = page.map { it.toAdminDto() }, nextCursor = next)
     }
 
+    /** Approving makes a venue visible to members: the admin must confirm it is a public business. */
     suspend fun approve(
         idText: String?,
+        request: AdminTonightVenueApproveRequestDto?,
         actorId: String,
         reason: String?,
-    ): AdminTonightVenueDto =
-        transition(
+    ): AdminTonightVenueDto {
+        if (request?.confirmedPublicBusiness != true) throw ModerationException(PUBLIC_BUSINESS_REQUIRED)
+        return transition(
             idText,
             from = setOf(TonightVenueRules.STATUS_PENDING_REVIEW, TonightVenueRules.STATUS_ACTIVE),
             to = TonightVenueRules.STATUS_ACTIVE,
@@ -41,6 +61,7 @@ class TonightVenueModerationService internal constructor(
             actorId = actorId,
             reason = reason,
         )
+    }
 
     suspend fun reject(
         idText: String?,
@@ -124,6 +145,8 @@ class TonightVenueModerationService internal constructor(
     ): AdminTonightVenueSuggestionDecisionDto {
         val id = suggestionId(idText)
         val body = request ?: throw ModerationException("INVALID_TONIGHT_VENUE")
+        // A public business only, never a private home or a house party (founder 2026-11-30).
+        if (!body.confirmedPublicBusiness) throw ModerationException(PUBLIC_BUSINESS_REQUIRED)
         if (body.latitude !in -90.0..90.0 || body.longitude !in -180.0..180.0) throw ModerationException("INVALID_TONIGHT_VENUE")
         val decision = decision(actorId, reason)
         val pending = repository.suggestionById(id) ?: throw ModerationException("TONIGHT_VENUE_SUGGESTION_NOT_FOUND")
@@ -214,9 +237,21 @@ class TonightVenueModerationService internal constructor(
         return limit
     }
 
+    private fun encodeCursor(
+        at: Instant,
+        id: UUID,
+    ): String = Base64.getUrlEncoder().withoutPadding().encodeToString("$at|$id".toByteArray(Charsets.UTF_8))
+
+    private fun decodeCursor(cursor: String): TonightVenueListCursor =
+        runCatching {
+            val (at, id) = String(Base64.getUrlDecoder().decode(cursor), Charsets.UTF_8).split('|', limit = 2)
+            TonightVenueListCursor(Instant.parse(at), UUID.fromString(id))
+        }.getOrElse { throw ModerationException("INVALID_REVIEW_CURSOR") }
+
     private companion object {
         const val DEFAULT_LIMIT = 50
         const val MAX_LIMIT = 200
+        const val PUBLIC_BUSINESS_REQUIRED = "TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED"
         val COUNTRY_CODE = Regex("[A-Z]{2}")
     }
 }
@@ -238,6 +273,10 @@ internal fun TonightVenueRecord.toAdminDto(): AdminTonightVenueDto =
         closureFlaggedAt = closureFlaggedAt?.toString(),
         osmChangedAt = osmChangedAt?.toString(),
         osmMissingAt = osmMissingAt?.toString(),
+        flaggedAt = flaggedAt?.toString(),
+        osmName = osmName,
+        osmLatitude = osmLatitude,
+        osmLongitude = osmLongitude,
         reviewedByActor = reviewedByActor,
         reviewedAt = reviewedAt?.toString(),
         createdAt = createdAt.toString(),
@@ -279,6 +318,12 @@ data class AdminTonightVenueDto(
     val closureFlaggedAt: String? = null,
     val osmChangedAt: String? = null,
     val osmMissingAt: String? = null,
+    // The latest flag time (closure reports, OSM change or absence); null when not flagged.
+    val flaggedAt: String? = null,
+    // What OSM now says, beside the live values above: apply a change by editing the venue.
+    val osmName: String? = null,
+    val osmLatitude: Double? = null,
+    val osmLongitude: Double? = null,
     val reviewedByActor: String? = null,
     val reviewedAt: String? = null,
     val createdAt: String,
@@ -288,6 +333,14 @@ data class AdminTonightVenueDto(
 @Serializable
 data class AdminTonightVenueListDto(
     val items: List<AdminTonightVenueDto>,
+    // Pass as `after` for the next page; null on the last page.
+    val nextCursor: String? = null,
+)
+
+/** Approving makes a venue visible to members: the admin confirms it is a public business. */
+@Serializable
+data class AdminTonightVenueApproveRequestDto(
+    val confirmedPublicBusiness: Boolean = false,
 )
 
 @Serializable
@@ -327,6 +380,8 @@ data class AdminTonightVenueSuggestionListDto(
 data class AdminTonightVenueSuggestionApproveRequestDto(
     val latitude: Double,
     val longitude: Double,
+    // Required true: a public business, never a private home or a house party.
+    val confirmedPublicBusiness: Boolean = false,
     val name: String? = null,
     val kind: String? = null,
     val cityName: String? = null,

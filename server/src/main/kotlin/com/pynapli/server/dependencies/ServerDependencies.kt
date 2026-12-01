@@ -442,6 +442,8 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    // T4a: closure report tokens older than 90 days go on the same tick.
+                    extraMaintenance = { tonightVenues.service.purgeStaleClosureReports() },
                 )
             val safetyCheckIn =
                 buildSafetyCheckInDependencies(

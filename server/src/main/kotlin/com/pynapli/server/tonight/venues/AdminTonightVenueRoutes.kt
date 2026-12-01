@@ -29,7 +29,7 @@ fun Application.configureAdminTonightVenueRoutes(
             get {
                 call.requireAdminActor(adminApiToken)
                 val query = call.request.queryParameters
-                call.respond(service.list(query["status"], query["flagged"], query["limit"]))
+                call.respond(service.list(query["status"], query["flagged"], query["limit"], query["after"]))
             }
 
             get("/suggestions") {
@@ -53,7 +53,9 @@ fun Application.configureAdminTonightVenueRoutes(
 
             post("/{venueId}/approve") {
                 val actor = call.requireAdminActor(adminApiToken)
-                call.respond(service.approve(call.parameters["venueId"], actor.actorId, call.requiredAdminReason()))
+                val reason = call.requiredAdminReason()
+                val body = call.receiveNullable<AdminTonightVenueApproveRequestDto>()
+                call.respond(service.approve(call.parameters["venueId"], body, actor.actorId, reason))
             }
 
             post("/{venueId}/reject") {

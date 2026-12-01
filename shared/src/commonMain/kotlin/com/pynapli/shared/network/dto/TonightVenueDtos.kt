@@ -33,8 +33,10 @@ data class TonightVenueDto(
     val name: String,
     val kind: String,
     val cityName: String? = null,
-    // Coarse public distance from the viewer's own cell ("3 km"), never an exact figure.
+    // Coarse public distance from the viewer's own cell ("3.0 km", metric), never an exact figure.
     val distanceLabel: String? = null,
+    // The same public bucket in metres, so the client can format it in the viewer's unit.
+    val distanceBucketMeters: Int? = null,
 )
 
 @Serializable
@@ -48,7 +50,9 @@ data class TonightVenueNearbyResponseDto(
 
 /**
  * Body of POST /v1/tonight/venues/suggest. No coordinates: [cityPlaceId] is a place search id
- * (POST /v1/places/search) of the venue's city. The server rejects any field not listed here.
+ * (POST /v1/places/search) of the venue's city. The server decodes this body strictly and rejects
+ * any field not listed here, so a field added later needs a server that knows it first (servers ship
+ * before clients send it).
  */
 @Serializable
 data class SuggestTonightVenueRequestDto(

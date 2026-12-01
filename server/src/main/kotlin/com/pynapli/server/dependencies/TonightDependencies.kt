@@ -38,6 +38,8 @@ internal fun buildTonightDependencies(
     hiddenProfileRepository: HiddenProfileRepository,
     riskPolicyService: RiskPolicyService,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // Runs on the expiry worker's tick (T4a: the venue closure report sweep).
+    extraMaintenance: (suspend () -> Unit)? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -62,7 +64,12 @@ internal fun buildTonightDependencies(
     // expires_at, so this is not load-bearing for correctness). Default every 5 minutes.
     // One replica per tick (PostgresJobLock).
     val tonightSessionExpiryWorker =
-        TonightSessionExpiryWorker(tonightSessionService, intervalMillis = 5 * 60 * 1000L, jobLock = PostgresJobLock(dataSource))
+        TonightSessionExpiryWorker(
+            tonightSessionService,
+            intervalMillis = 5 * 60 * 1000L,
+            jobLock = PostgresJobLock(dataSource),
+            extraMaintenance = extraMaintenance,
+        )
     return TonightDependencies(
         tonightSessionService = tonightSessionService,
         tonightFeedService = tonightFeedService,

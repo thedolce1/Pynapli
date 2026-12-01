@@ -1,6 +1,7 @@
 package com.pynapli.server.tonight.venues
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.distance.CoarseLocation
 import com.pynapli.server.moderation.insertAdminAuditLog
@@ -11,6 +12,7 @@ import java.sql.ResultSet
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.math.abs
@@ -49,51 +51,64 @@ internal class JdbcTonightVenueRepository(
 
     override suspend fun byId(id: UUID): TonightVenueRecord? = dataSource.withConnection { connection -> connection.venueById(id, forUpdate = false) }
 
-    override suspend fun loadedDatasetVersion(): String? =
-        dataSource.withConnection { connection ->
-            connection.prepareStatement("SELECT version FROM tonight_venues_dataset WHERE singleton").use { statement ->
-                statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
-            }
-        }
+    override suspend fun loadedDatasetVersion(): String? = dataSource.withConnection { connection -> connection.datasetState()?.version }
 
     override suspend fun upsertOsmDataset(
         version: String,
         rows: List<TonightVenueDatasetRow>,
         now: Instant,
-    ): TonightVenueUpsertSummary =
+    ): TonightVenueUpsertSummary? =
         dataSource.withConnection { connection ->
             connection.inTransaction {
+                // Two instances booting together: the second waits here, then sees the version loaded.
+                connection.lockForTransaction(LOAD_LOCK_NAMESPACE, LOAD_LOCK_KEY)
+                val previous = connection.datasetState()
+                if (previous?.version == version) return@inTransaction null
                 val existing = existingOsmVenues(connection)
                 // Last row wins for a repeated element.
                 val dataset = LinkedHashMap<Pair<String, Long>, TonightVenueDatasetRow>()
                 rows.forEach { dataset[it.osmType to it.osmId] = it }
                 var inserted = 0
                 var changed = 0
+                var nudged = 0
                 var reappeared = 0
+                val seen = mutableListOf<UUID>()
                 dataset.values.forEach { row ->
                     val current = existing[row.osmType to row.osmId]
-                    when {
-                        current == null -> {
-                            insertOsmVenue(connection, row, now)
-                            inserted++
-                        }
-                        current.differsFrom(row) -> {
-                            updateChangedOsmVenue(connection, current.id, row, now)
-                            changed++
-                        }
-                        current.osmMissingAt != null -> {
-                            clearMissing(connection, current.id, now)
-                            reappeared++
-                        }
+                    if (current == null) {
+                        inserted += insertOsmVenue(connection, row, now)
+                        return@forEach
+                    }
+                    seen += current.id
+                    if (current.osmMissingAt != null) reappeared++
+                    if (current.differsFrom(row)) {
+                        val significant =
+                            current.osmName != row.name ||
+                                current.osmLatitude == null ||
+                                current.osmLongitude == null ||
+                                connection.distanceMeters(current.osmLatitude, current.osmLongitude, row.latitude, row.longitude) >
+                                TonightVenueRules.OSM_REVIEW_MOVE_METERS
+                        updateOsmValues(connection, current, row, significant, now)
+                        if (significant) changed++ else nudged++
+                    } else if (current.osmMissingAt != null) {
+                        setMissing(connection, current.id, null, now)
                     }
                 }
-                // An empty dataset is a failed export, not "every club closed": nothing is marked missing.
+                markSeen(connection, seen, now)
+                // Flagged missing only on the load it first drops out of (it was in the previous load).
+                // An admin decision clears the flag; it is not raised again until the venue reappears
+                // and drops out once more. An empty dataset is a failed export: nothing is flagged.
                 var missing = 0
-                if (dataset.isNotEmpty()) {
+                val previousLoadedAt = previous?.loadedAt
+                if (dataset.isNotEmpty() && previousLoadedAt != null) {
                     existing.values
-                        .filter { it.osmMissingAt == null && (it.osmType to it.osmId) !in dataset }
-                        .forEach { venue ->
-                            markMissing(connection, venue.id, now)
+                        .filter { venue ->
+                            (venue.osmType to venue.osmId) !in dataset &&
+                                venue.osmMissingAt == null &&
+                                venue.osmLastSeenAt != null &&
+                                !venue.osmLastSeenAt.isBefore(previousLoadedAt)
+                        }.forEach { venue ->
+                            setMissing(connection, venue.id, now, now)
                             missing++
                         }
                 }
@@ -109,27 +124,34 @@ internal class JdbcTonightVenueRepository(
                         statement.setTimestamp(2, Timestamp.from(now))
                         statement.executeUpdate()
                     }
-                TonightVenueUpsertSummary(inserted = inserted, changed = changed, missing = missing, reappeared = reappeared)
+                TonightVenueUpsertSummary(inserted = inserted, changed = changed, nudged = nudged, missing = missing, reappeared = reappeared)
             }
         }
 
     override suspend fun list(
         status: String?,
         flaggedOnly: Boolean,
+        after: TonightVenueListCursor?,
         limit: Int,
     ): List<TonightVenueRecord> =
         dataSource.withConnection { connection ->
             val conditions =
                 buildList {
                     if (status != null) add("status = ?")
-                    if (flaggedOnly) add("(closure_flagged_at IS NOT NULL OR osm_changed_at IS NOT NULL OR osm_missing_at IS NOT NULL)")
+                    if (flaggedOnly) add("$FLAG_TIME_SQL IS NOT NULL")
+                    if (after != null) add(if (flaggedOnly) "($FLAG_TIME_SQL, id) < (?, ?)" else "(created_at, id) > (?, ?)")
                 }
             val where = if (conditions.isEmpty()) "" else "WHERE " + conditions.joinToString(" AND ")
+            val order = if (flaggedOnly) "ORDER BY $FLAG_TIME_SQL DESC, id DESC" else "ORDER BY created_at ASC, id ASC"
             connection
-                .prepareStatement("SELECT $VENUE_COLUMNS FROM tonight_venues $where ORDER BY created_at ASC, id ASC LIMIT ?")
+                .prepareStatement("SELECT $VENUE_COLUMNS FROM tonight_venues $where $order LIMIT ?")
                 .use { statement ->
                     var index = 1
                     if (status != null) statement.setString(index++, status)
+                    if (after != null) {
+                        statement.setTimestamp(index++, Timestamp.from(after.at))
+                        statement.setObject(index++, after.id)
+                    }
                     statement.setInt(index, limit)
                     statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toVenue()) } }
                 }
@@ -146,33 +168,12 @@ internal class JdbcTonightVenueRepository(
             connection.inTransaction {
                 val venue = connection.venueById(id, forUpdate = true) ?: return@inTransaction TonightVenueTransition.NotFound
                 if (venue.status !in from) return@inTransaction TonightVenueTransition.Conflict(venue.status)
-                connection
-                    .prepareStatement(
-                        """
-                        UPDATE tonight_venues
-                        SET status = ?,
-                            closed_report_count = 0,
-                            closure_flagged_at = NULL,
-                            -- An approval acknowledges the OSM change or absence it was reviewing.
-                            osm_changed_at = CASE WHEN ? = 'active' THEN NULL ELSE osm_changed_at END,
-                            osm_missing_at = CASE WHEN ? = 'active' THEN NULL ELSE osm_missing_at END,
-                            reviewed_by_actor = ?,
-                            reviewed_at = ?,
-                            updated_at = ?
-                        WHERE id = ?
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setString(1, to)
-                        statement.setString(2, to)
-                        statement.setString(3, to)
-                        statement.setString(4, decision.actorId)
-                        statement.setTimestamp(5, Timestamp.from(decision.now))
-                        statement.setTimestamp(6, Timestamp.from(decision.now))
-                        statement.setObject(7, id)
-                        statement.executeUpdate()
-                    }
-                // A decision answers the reports, so their tokens are not kept any longer.
-                deleteClosureReports(connection, id)
+                connection.prepareStatement("UPDATE tonight_venues SET status = ? WHERE id = ?").use { statement ->
+                    statement.setString(1, to)
+                    statement.setObject(2, id)
+                    statement.executeUpdate()
+                }
+                answerFlags(connection, id, decision)
                 connection.insertAdminAuditLog(
                     actorId = decision.actorId,
                     action = auditAction,
@@ -205,8 +206,7 @@ internal class JdbcTonightVenueRepository(
                         UPDATE tonight_venues
                         SET name = ?, kind = ?, latitude = ?, longitude = ?,
                             geom = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-                            city_name = ?, country_code = ?,
-                            reviewed_by_actor = ?, reviewed_at = ?, updated_at = ?
+                            city_name = ?, country_code = ?
                         WHERE id = ?
                         """.trimIndent(),
                     ).use { statement ->
@@ -218,12 +218,10 @@ internal class JdbcTonightVenueRepository(
                         statement.setDouble(6, latitude)
                         statement.setNullableString(7, cityName)
                         statement.setNullableString(8, countryCode)
-                        statement.setString(9, decision.actorId)
-                        statement.setTimestamp(10, Timestamp.from(decision.now))
-                        statement.setTimestamp(11, Timestamp.from(decision.now))
-                        statement.setObject(12, id)
+                        statement.setObject(9, id)
                         statement.executeUpdate()
                     }
+                answerFlags(connection, id, decision)
                 val fields =
                     listOfNotNull(
                         "name".takeIf { edit.name != null },
@@ -273,6 +271,20 @@ internal class JdbcTonightVenueRepository(
 
     override suspend fun suggestionById(id: UUID): TonightVenueSuggestionRecord? =
         dataSource.withConnection { connection -> connection.suggestionById(id, forUpdate = false) }
+
+    override suspend fun countSuggestionsSince(
+        userId: UUID,
+        since: Instant,
+    ): Int =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement("SELECT count(*) FROM tonight_venue_suggestions WHERE suggested_by_user_id = ? AND created_at >= ?")
+                .use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setTimestamp(2, Timestamp.from(since))
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+                }
+        }
 
     override suspend fun listSuggestions(
         status: String,
@@ -333,7 +345,7 @@ internal class JdbcTonightVenueRepository(
                     targetId = id,
                     reason = decision.reason,
                     // Never the suggester: only what was created.
-                    metadataJson = """{"venueId":"${venue.id}"}""",
+                    metadataJson = """{"venueId":"${venue.id}","confirmedPublicBusiness":true}""",
                 )
                 TonightVenueSuggestionTransition.Done(
                     suggestion = connection.suggestionById(id, forUpdate = false) ?: error("suggestion vanished"),
@@ -389,7 +401,8 @@ internal class JdbcTonightVenueRepository(
                         ).use { statement ->
                             statement.setObject(1, venueId)
                             statement.setString(2, reporterToken)
-                            statement.setTimestamp(3, Timestamp.from(now))
+                            // By the day only: a report's exact time says nothing useful and could place someone.
+                            statement.setTimestamp(3, Timestamp.from(now.truncatedTo(ChronoUnit.DAYS)))
                             statement.executeUpdate()
                         }
                 if (inserted == 0) return@inTransaction TonightVenueClosureOutcome.DUPLICATE
@@ -416,16 +429,56 @@ internal class JdbcTonightVenueRepository(
             }
         }
 
+    override suspend fun purgeClosureReports(before: Instant): Int =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    WITH deleted AS (
+                        DELETE FROM tonight_venue_closure_reports WHERE created_at < ? RETURNING venue_id
+                    ),
+                    counts AS (
+                        SELECT venue_id, count(*)::int AS n FROM deleted GROUP BY venue_id
+                    ),
+                    updated AS (
+                        UPDATE tonight_venues v
+                        SET closed_report_count = GREATEST(0, v.closed_report_count - counts.n)
+                        FROM counts
+                        WHERE v.id = counts.venue_id
+                        RETURNING counts.n
+                    )
+                    SELECT COALESCE(sum(n), 0)::int FROM updated
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setTimestamp(1, Timestamp.from(before))
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+                }
+        }
+
     // --- OSM upsert helpers ---------------------------------------------------------------------
+
+    private data class DatasetState(
+        val version: String,
+        val loadedAt: Instant,
+    )
+
+    private fun Connection.datasetState(): DatasetState? =
+        prepareStatement("SELECT version, loaded_at FROM tonight_venues_dataset WHERE singleton").use { statement ->
+            statement.executeQuery().use { rs ->
+                if (rs.next()) DatasetState(rs.getString("version"), rs.getTimestamp("loaded_at").toInstant()) else null
+            }
+        }
 
     private data class ExistingOsmVenue(
         val id: UUID,
         val osmType: String,
         val osmId: Long,
+        val status: String,
         val osmName: String?,
         val osmLatitude: Double?,
         val osmLongitude: Double?,
         val osmMissingAt: Instant?,
+        val osmLastSeenAt: Instant?,
     ) {
         fun differsFrom(row: TonightVenueDatasetRow): Boolean =
             osmName != row.name ||
@@ -439,7 +492,7 @@ internal class JdbcTonightVenueRepository(
         connection
             .prepareStatement(
                 """
-                SELECT id, osm_type, osm_id, osm_name, osm_latitude, osm_longitude, osm_missing_at
+                SELECT id, osm_type, osm_id, status, osm_name, osm_latitude, osm_longitude, osm_missing_at, osm_last_seen_at
                 FROM tonight_venues
                 WHERE source = 'osm'
                 FOR UPDATE
@@ -453,10 +506,12 @@ internal class JdbcTonightVenueRepository(
                                     id = rs.getObject("id", UUID::class.java),
                                     osmType = rs.getString("osm_type"),
                                     osmId = rs.getLong("osm_id"),
+                                    status = rs.getString("status"),
                                     osmName = rs.getString("osm_name"),
                                     osmLatitude = rs.getNullableDouble("osm_latitude"),
                                     osmLongitude = rs.getNullableDouble("osm_longitude"),
                                     osmMissingAt = rs.getTimestamp("osm_missing_at")?.toInstant(),
+                                    osmLastSeenAt = rs.getTimestamp("osm_last_seen_at")?.toInstant(),
                                 )
                             put(venue.osmType to venue.osmId, venue)
                         }
@@ -464,22 +519,24 @@ internal class JdbcTonightVenueRepository(
                 }
             }
 
+    /** Inserts a new OSM venue (pending review); 0 when another loader got there first. */
     private fun insertOsmVenue(
         connection: Connection,
         row: TonightVenueDatasetRow,
         now: Instant,
-    ) {
+    ): Int {
         val city = connection.nearestCity(row.latitude, row.longitude)
-        connection
+        return connection
             .prepareStatement(
                 """
                 INSERT INTO tonight_venues (
                     id, source, osm_type, osm_id, name, kind, city_name, country_code,
-                    latitude, longitude, geom, status, osm_name, osm_latitude, osm_longitude,
+                    latitude, longitude, geom, status, osm_name, osm_latitude, osm_longitude, osm_last_seen_at,
                     created_at, updated_at
                 )
                 VALUES (?, 'osm', ?, ?, ?, 'swinger_club', ?, ?, ?, ?, ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-                        'pending_review', ?, ?, ?, ?, ?)
+                        'pending_review', ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (osm_type, osm_id) WHERE source = 'osm' DO NOTHING
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, UUID.randomUUID())
@@ -497,28 +554,32 @@ internal class JdbcTonightVenueRepository(
                 statement.setDouble(13, row.longitude)
                 statement.setTimestamp(14, Timestamp.from(now))
                 statement.setTimestamp(15, Timestamp.from(now))
+                statement.setTimestamp(16, Timestamp.from(now))
                 statement.executeUpdate()
             }
     }
 
-    private fun updateChangedOsmVenue(
+    /**
+     * Records OSM's new values in the osm_* columns only: the live name, point and city stay as they
+     * are (an admin may have edited them) until an admin applies the change by editing. A [significant]
+     * change (renamed, or moved more than 75 m) flags the venue and sends an active one back to review,
+     * with a loader audit row; a small nudge changes nothing else.
+     */
+    private fun updateOsmValues(
         connection: Connection,
-        id: UUID,
+        current: ExistingOsmVenue,
         row: TonightVenueDatasetRow,
+        significant: Boolean,
         now: Instant,
     ) {
-        val city = connection.nearestCity(row.latitude, row.longitude)
         connection
             .prepareStatement(
                 """
                 UPDATE tonight_venues
-                SET name = ?, latitude = ?, longitude = ?,
-                    geom = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-                    city_name = ?, country_code = ?,
-                    osm_name = ?, osm_latitude = ?, osm_longitude = ?,
-                    osm_changed_at = ?, osm_missing_at = NULL,
-                    -- A live venue that OSM changed goes back to review; closed/rejected stay decided.
-                    status = CASE WHEN status = 'active' THEN 'pending_review' ELSE status END,
+                SET osm_name = ?, osm_latitude = ?, osm_longitude = ?, osm_last_seen_at = ?,
+                    osm_missing_at = NULL,
+                    osm_changed_at = CASE WHEN ? THEN ? ELSE osm_changed_at END,
+                    status = CASE WHEN ? AND status = 'active' THEN 'pending_review' ELSE status END,
                     updated_at = ?
                 WHERE id = ?
                 """.trimIndent(),
@@ -526,31 +587,38 @@ internal class JdbcTonightVenueRepository(
                 statement.setString(1, row.name)
                 statement.setDouble(2, row.latitude)
                 statement.setDouble(3, row.longitude)
-                statement.setDouble(4, row.longitude)
-                statement.setDouble(5, row.latitude)
-                statement.setNullableString(6, city?.name)
-                statement.setNullableString(7, city?.countryCode)
-                statement.setString(8, row.name)
-                statement.setDouble(9, row.latitude)
-                statement.setDouble(10, row.longitude)
-                statement.setTimestamp(11, Timestamp.from(now))
-                statement.setTimestamp(12, Timestamp.from(now))
-                statement.setObject(13, id)
+                statement.setTimestamp(4, Timestamp.from(now))
+                statement.setBoolean(5, significant)
+                statement.setTimestamp(6, Timestamp.from(now))
+                statement.setBoolean(7, significant)
+                statement.setTimestamp(8, Timestamp.from(now))
+                statement.setObject(9, current.id)
                 statement.executeUpdate()
             }
+        if (significant && current.status == TonightVenueRules.STATUS_ACTIVE) {
+            connection.insertAdminAuditLog(
+                actorId = TonightVenueRules.LOADER_ACTOR,
+                action = "tonight_venue.osm_changed_review",
+                targetType = AUDIT_TARGET_VENUE,
+                targetId = current.id,
+                reason = "OpenStreetMap renamed or moved the venue",
+                metadataJson = """{"from":"active","to":"pending_review"}""",
+            )
+        }
     }
 
-    private fun clearMissing(
+    private fun markSeen(
         connection: Connection,
-        id: UUID,
+        ids: List<UUID>,
         now: Instant,
-    ) = setMissing(connection, id, null, now)
-
-    private fun markMissing(
-        connection: Connection,
-        id: UUID,
-        now: Instant,
-    ) = setMissing(connection, id, now, now)
+    ) {
+        if (ids.isEmpty()) return
+        connection.prepareStatement("UPDATE tonight_venues SET osm_last_seen_at = ? WHERE id = ANY(?)").use { statement ->
+            statement.setTimestamp(1, Timestamp.from(now))
+            statement.setArray(2, connection.createArrayOf("uuid", ids.toTypedArray()))
+            statement.executeUpdate()
+        }
+    }
 
     private fun setMissing(
         connection: Connection,
@@ -566,16 +634,68 @@ internal class JdbcTonightVenueRepository(
         }
     }
 
-    private fun deleteClosureReports(
+    private fun Connection.distanceMeters(
+        latitudeA: Double,
+        longitudeA: Double,
+        latitudeB: Double,
+        longitudeB: Double,
+    ): Double =
+        prepareStatement(
+            """
+            SELECT ST_Distance(
+                ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
+                ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography
+            )
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setDouble(1, longitudeA)
+            statement.setDouble(2, latitudeA)
+            statement.setDouble(3, longitudeB)
+            statement.setDouble(4, latitudeB)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getDouble(1)
+            }
+        }
+
+    // --- Decisions -------------------------------------------------------------------------------
+
+    /**
+     * Every admin decision answers whatever flagged the venue: the markers clear, the closure count
+     * resets and the report tokens are deleted (not kept any longer than needed).
+     */
+    private fun answerFlags(
         connection: Connection,
-        venueId: UUID,
+        id: UUID,
+        decision: TonightVenueDecision,
     ) {
+        connection
+            .prepareStatement(
+                """
+                UPDATE tonight_venues
+                SET closed_report_count = 0,
+                    closure_flagged_at = NULL,
+                    osm_changed_at = NULL,
+                    osm_missing_at = NULL,
+                    reviewed_by_actor = ?,
+                    reviewed_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, decision.actorId)
+                statement.setTimestamp(2, Timestamp.from(decision.now))
+                statement.setTimestamp(3, Timestamp.from(decision.now))
+                statement.setObject(4, id)
+                statement.executeUpdate()
+            }
         connection.prepareStatement("DELETE FROM tonight_venue_closure_reports WHERE venue_id = ?").use { statement ->
-            statement.setObject(1, venueId)
+            statement.setObject(1, id)
             statement.executeUpdate()
         }
     }
 
+    /** A decided suggestion keeps only the business facts: author and free text are dropped. */
     private fun decideSuggestion(
         connection: Connection,
         id: UUID,
@@ -587,7 +707,8 @@ internal class JdbcTonightVenueRepository(
             .prepareStatement(
                 """
                 UPDATE tonight_venue_suggestions
-                SET status = ?, decided_at = ?, resulting_venue_id = ?, suggested_by_user_id = NULL
+                SET status = ?, decided_at = ?, resulting_venue_id = ?,
+                    suggested_by_user_id = NULL, note = NULL, website = NULL, osm_url = NULL
                 WHERE id = ?
                 """.trimIndent(),
             ).use { statement ->
@@ -672,6 +793,9 @@ internal class JdbcTonightVenueRepository(
             closureFlaggedAt = getTimestamp("closure_flagged_at")?.toInstant(),
             osmChangedAt = getTimestamp("osm_changed_at")?.toInstant(),
             osmMissingAt = getTimestamp("osm_missing_at")?.toInstant(),
+            osmName = getString("osm_name"),
+            osmLatitude = getNullableDouble("osm_latitude"),
+            osmLongitude = getNullableDouble("osm_longitude"),
             reviewedByActor = getString("reviewed_by_actor"),
             reviewedAt = getTimestamp("reviewed_at")?.toInstant(),
             createdAt = getTimestamp("created_at").toInstant(),
@@ -708,11 +832,16 @@ internal class JdbcTonightVenueRepository(
     private companion object {
         const val AUDIT_TARGET_VENUE = "tonight_venue"
         const val AUDIT_TARGET_SUGGESTION = "tonight_venue_suggestion"
+        const val LOAD_LOCK_NAMESPACE = "tonight_venues_dataset"
+        const val LOAD_LOCK_KEY = "load"
+
+        /** When a venue was last flagged (GREATEST skips NULLs); NULL when it is not flagged. */
+        const val FLAG_TIME_SQL = "GREATEST(closure_flagged_at, osm_changed_at, osm_missing_at)"
 
         const val VENUE_COLUMNS =
             "id, source, osm_type, osm_id, name, kind, city_name, country_code, latitude, longitude, status, " +
-                "closed_report_count, closure_flagged_at, osm_changed_at, osm_missing_at, reviewed_by_actor, reviewed_at, " +
-                "created_at, updated_at"
+                "closed_report_count, closure_flagged_at, osm_changed_at, osm_missing_at, osm_name, osm_latitude, " +
+                "osm_longitude, reviewed_by_actor, reviewed_at, created_at, updated_at"
 
         const val SUGGESTION_COLUMNS =
             "id, suggested_by_user_id, name, city_place_id, city_name, country_code, kind, website, osm_url, note, " +

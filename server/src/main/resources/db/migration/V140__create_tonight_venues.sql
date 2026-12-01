@@ -34,12 +34,17 @@ CREATE TABLE tonight_venues (
     -- for an admin, never hidden automatically (three accounts must not be able to hide a venue).
     closed_report_count INT NOT NULL DEFAULT 0 CHECK (closed_report_count >= 0),
     closure_flagged_at TIMESTAMPTZ NULL,
-    -- The values the last OSM dataset carried, so a dataset change is told apart from an admin edit.
+    -- The values the latest OSM dataset carries. A dataset never overwrites the live name/point/city
+    -- (an admin may have edited them): the admin applies OSM changes by editing.
     osm_name TEXT NULL,
     osm_latitude DOUBLE PRECISION NULL,
     osm_longitude DOUBLE PRECISION NULL,
-    -- Set when OSM changed the name or point (an active venue goes back to review), and when the venue
-    -- dropped out of the dataset (an admin decides; cleared if it comes back).
+    -- When the venue was last in a loaded dataset.
+    osm_last_seen_at TIMESTAMPTZ NULL,
+    -- Flags for an admin, cleared by every admin decision:
+    --   osm_changed_at  OSM renamed it or moved it more than 75 m (an active venue goes back to review);
+    --   osm_missing_at  it dropped out of the dataset. Set only if no admin decided the venue after it
+    --                   was last seen in OSM (a decision made while it was missing already answered it).
     osm_changed_at TIMESTAMPTZ NULL,
     osm_missing_at TIMESTAMPTZ NULL,
     reviewed_by_actor TEXT NULL,
@@ -91,10 +96,15 @@ CREATE INDEX idx_tonight_venue_suggestions_author
     WHERE suggested_by_user_id IS NOT NULL;
 
 -- "This venue has closed". reporter_token is HMAC(K3, member + venue): one report per member per venue,
--- and the member id is never stored. A venue's reports are deleted when an admin closes or reopens it.
+-- and the member id is never stored. A venue's reports are deleted on any admin decision, after 90 days,
+-- and (recomputed per venue) when the member deletes their account.
 CREATE TABLE tonight_venue_closure_reports (
     venue_id UUID NOT NULL REFERENCES tonight_venues(id) ON DELETE CASCADE,
     reporter_token TEXT NOT NULL CHECK (char_length(reporter_token) BETWEEN 16 AND 128),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (venue_id, reporter_token)
 );
+
+-- created_at is stored truncated to the day; reports older than 90 days are swept (and the venue's
+-- count decremented) by the Tonight maintenance tick.
+CREATE INDEX idx_tonight_venue_closure_reports_created ON tonight_venue_closure_reports (created_at);

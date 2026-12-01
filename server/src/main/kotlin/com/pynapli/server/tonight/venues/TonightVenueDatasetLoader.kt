@@ -53,13 +53,15 @@ class TonightVenueDatasetLoader internal constructor(
                     return@runBlocking null
                 }
                 val rows = reader.lineSequence().mapNotNull { line -> parseRow(line) }.toList()
-                val summary = repository.upsertOsmDataset(version, rows, clock.instant())
+                // Null when another instance loaded this version while we waited for the lock.
+                val summary = repository.upsertOsmDataset(version, rows, clock.instant()) ?: return@runBlocking null
                 logger.info(
-                    "Loaded Tonight venue dataset {}: {} rows, {} new, {} changed, {} missing, {} back.",
+                    "Loaded Tonight venue dataset {}: {} rows, {} new, {} changed, {} nudged, {} missing, {} back.",
                     version,
                     rows.size,
                     summary.inserted,
                     summary.changed,
+                    summary.nudged,
                     summary.missing,
                     summary.reappeared,
                 )
@@ -81,13 +83,35 @@ class TonightVenueDatasetLoader internal constructor(
             val osmType = fields[0].trim().takeIf { it in OSM_TYPES } ?: return null
             val osmId = fields[1].trim().toLongOrNull()?.takeIf { it > 0 } ?: return null
             val name =
-                fields[2]
+                unescapeTsv(fields[2])
                     .trim()
                     .take(TonightVenueRules.MAX_VENUE_NAME_LENGTH)
                     .takeIf { it.isNotEmpty() } ?: return null
             val latitude = fields[3].trim().toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return null
             val longitude = fields[4].trim().toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return null
             return TonightVenueDatasetRow(osmType, osmId, name, latitude, longitude)
+        }
+
+        /** Undoes jq's `@tsv` escapes (`\\`, `\t`, `\n`, `\r`); a control character becomes a space. */
+        internal fun unescapeTsv(field: String): String {
+            if ('\\' !in field) return field
+            val out = StringBuilder(field.length)
+            var index = 0
+            while (index < field.length) {
+                val c = field[index]
+                if (c == '\\' && index + 1 < field.length) {
+                    when (field[index + 1]) {
+                        '\\' -> out.append('\\')
+                        't', 'n', 'r' -> out.append(' ')
+                        else -> out.append(c).append(field[index + 1])
+                    }
+                    index += 2
+                } else {
+                    out.append(c)
+                    index++
+                }
+            }
+            return out.toString()
         }
     }
 }
