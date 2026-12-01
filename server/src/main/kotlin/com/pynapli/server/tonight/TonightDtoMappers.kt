@@ -12,6 +12,7 @@ internal fun TonightSession.toDto(): TonightSessionDto =
         note = note,
         photoMediaAssetId = photoMediaAssetId?.toString(),
         mapVisible = mapVisible,
+        locationPrecision = locationPrecision,
         status = status,
         createdAt = createdAt.toString(),
         startedAt = startedAt?.toString(),

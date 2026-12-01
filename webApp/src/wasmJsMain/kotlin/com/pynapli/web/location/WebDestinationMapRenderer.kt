@@ -13,9 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import com.pynapli.app.location.BubbleMapRenderer
 import com.pynapli.app.location.DestinationMapRenderer
+import com.pynapli.app.location.MapBubbleMarker
 import com.pynapli.app.location.MapCamera
 import com.pynapli.app.location.MapPoint
+import com.pynapli.app.location.MapRecentreRequest
 
 /**
  * G3-F destination map on the web: MapLibre GL JS (vendored, first-party) in a DOM element kept over
@@ -26,8 +29,14 @@ import com.pynapli.app.location.MapPoint
  * and scrolls, and stacking under Compose dialogs (the sheet hides the map while the date picker is
  * open for that reason). Covered by the web QA checklist item for the destination map.
  */
-class WebDestinationMapRenderer : DestinationMapRenderer {
+class WebDestinationMapRenderer :
+    DestinationMapRenderer,
+    BubbleMapRenderer {
     override val drawsCenterPin: Boolean = true
+
+    // Tonight T1: the DOM layer draws the bubble markers itself and floats over the canvas.
+    override val drawsBubbles: Boolean = true
+    override val floatsOverCompose: Boolean = true
 
     @Composable
     override fun Map(
@@ -98,10 +107,129 @@ class WebDestinationMapRenderer : DestinationMapRenderer {
         )
     }
 
+    /**
+     * Tonight T1 browse map: the same DOM map without the centre pin, with bubble markers drawn by
+     * `/pynapli-map.js` (gold pills with up to three thumbnails and the count). Marker taps come back
+     * through [onBubbleTap]; the camera moves only when the member moves it or [recentre] changes.
+     */
+    @Composable
+    override fun BubbleMap(
+        styleJson: String,
+        initialCamera: MapCamera,
+        bubbles: List<MapBubbleMarker>,
+        recentre: MapRecentreRequest?,
+        onCameraMove: (MapCamera) -> Unit,
+        onBubbleTap: (String) -> Unit,
+        modifier: Modifier,
+    ) {
+        val latestOnMove by rememberUpdatedState(onCameraMove)
+        val latestOnTap by rememberUpdatedState(onBubbleTap)
+        val density = LocalDensity.current.density
+        var mapId by remember { mutableStateOf("") }
+        val placement = remember { PlacementHolder() }
+
+        DisposableEffect(styleJson) {
+            var id = ""
+            var disposed = false
+            loadMapHelper(
+                onReady = {
+                    if (!disposed) {
+                        id =
+                            mapOpenBubbles(
+                                styleJson = styleJson,
+                                latitude = initialCamera.center.latitude,
+                                longitude = initialCamera.center.longitude,
+                                zoom = initialCamera.zoom,
+                                onMove = { latitude, longitude, zoom -> latestOnMove(MapCamera(MapPoint(latitude, longitude), zoom)) },
+                                onTap = { key -> latestOnTap(key) },
+                                onFailed = { },
+                            )
+                        mapId = id
+                    }
+                },
+                onFailed = { },
+            )
+            onDispose {
+                disposed = true
+                if (id.isNotEmpty()) mapClose(id)
+                mapId = ""
+            }
+        }
+
+        LaunchedEffect(mapId) {
+            val bounds = placement.bounds
+            if (mapId.isNotEmpty() && bounds != null) mapPlace(mapId, bounds[0], bounds[1], bounds[2], bounds[3])
+        }
+
+        // Live bubbles swap in place; the camera stays where the member left it.
+        LaunchedEffect(mapId, bubbles) {
+            if (mapId.isNotEmpty()) mapSetBubbles(mapId, bubblesJson(bubbles))
+        }
+
+        LaunchedEffect(mapId, recentre) {
+            val request = recentre
+            if (mapId.isNotEmpty() && request != null) mapRecentre(mapId, request.point.latitude, request.point.longitude)
+        }
+
+        Box(
+            modifier =
+                modifier.onGloballyPositioned { coordinates ->
+                    val rect = coordinates.boundsInWindow()
+                    val bounds =
+                        doubleArrayOf(
+                            (rect.left / density).toDouble(),
+                            (rect.top / density).toDouble(),
+                            (rect.width / density).toDouble(),
+                            (rect.height / density).toDouble(),
+                        )
+                    placement.bounds = bounds
+                    val id = mapId
+                    if (id.isNotEmpty()) mapPlace(id, bounds[0], bounds[1], bounds[2], bounds[3])
+                },
+        )
+    }
+
     private class PlacementHolder {
         var bounds: DoubleArray? = null
     }
 }
+
+/**
+ * The markers as JSON for `/pynapli-map.js`. Hand-built (keys, labels and media URLs only), every
+ * string escaped, so no serialization plugin is needed in this module.
+ */
+internal fun bubblesJson(bubbles: List<MapBubbleMarker>): String =
+    bubbles.joinToString(prefix = "[", postfix = "]", separator = ",") { marker ->
+        buildString {
+            append("{\"key\":").append(jsonString(marker.key))
+            append(",\"lat\":").append(marker.point.latitude)
+            append(",\"lon\":").append(marker.point.longitude)
+            append(",\"count\":").append(marker.count)
+            append(",\"label\":").append(jsonString(marker.label))
+            append(",\"selected\":").append(marker.selected)
+            append(",\"viewer\":").append(marker.isViewer)
+            append(",\"thumbs\":")
+            append(marker.thumbnailUrls.joinToString(prefix = "[", postfix = "]", separator = ",") { jsonString(it) })
+            append("}")
+        }
+    }
+
+private fun jsonString(value: String): String =
+    buildString {
+        append('"')
+        value.forEach { c ->
+            when {
+                c == '"' -> append("\\\"")
+                c == '\\' -> append("\\\\")
+                c == '\n' -> append("\\n")
+                c == '\r' -> append("\\r")
+                c == '\t' -> append("\\t")
+                c < ' ' || c == '\u2028' || c == '\u2029' -> append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                else -> append(c)
+            }
+        }
+        append('"')
+    }
 
 // Kotlin/Wasm JS interop requires js() to be the whole body of a top-level function.
 
@@ -129,6 +257,21 @@ private fun mapOpen(
     onIdle: (Double, Double, Double) -> Unit,
     onFailed: () -> Unit,
 ): String = js("window.__pynapliMap.open(styleJson, latitude, longitude, onIdle, onFailed)")
+
+private fun mapOpenBubbles(
+    styleJson: String,
+    latitude: Double,
+    longitude: Double,
+    zoom: Double,
+    onMove: (Double, Double, Double) -> Unit,
+    onTap: (String) -> Unit,
+    onFailed: () -> Unit,
+): String = js("window.__pynapliMap.openBubbles(styleJson, latitude, longitude, zoom, onMove, onTap, onFailed)")
+
+private fun mapSetBubbles(
+    id: String,
+    json: String,
+): Unit = js("window.__pynapliMap.setBubbles(id, json)")
 
 private fun mapPlace(
     id: String,

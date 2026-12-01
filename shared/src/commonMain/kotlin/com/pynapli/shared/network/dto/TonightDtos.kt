@@ -17,7 +17,14 @@ data class ProposeTonightSessionRequestDto(
     val durationHours: Int? = null, // defaults to the 2-hour window
     val mapVisible: Boolean = true,
     val photoMediaAssetId: String? = null,
+    // Tonight T1: "zone" (About 2 km, the default) | "city" (Just my city). Only ever coarser than the
+    // zone; the server refuses anything else.
+    val locationPrecision: String = TONIGHT_PRECISION_ZONE,
 )
+
+/** Map placement precision of a Playing Tonight session (Tonight T1). */
+const val TONIGHT_PRECISION_ZONE = "zone"
+const val TONIGHT_PRECISION_CITY = "city"
 
 @Serializable
 data class TonightSessionDto(
@@ -28,6 +35,7 @@ data class TonightSessionDto(
     val note: String? = null,
     val photoMediaAssetId: String? = null,
     val mapVisible: Boolean,
+    val locationPrecision: String = TONIGHT_PRECISION_ZONE,
     val status: String, // proposed | active | ended | expired | declined
     val createdAt: String,
     val startedAt: String? = null,
@@ -84,6 +92,36 @@ data class TonightFeedQueryRequestDto(
 @Serializable
 data class TonightFeedResponseDto(
     val items: List<TonightFeedItemDto> = emptyList(),
+    /**
+     * Tonight T1 map: one bubble per ~2 km zone (or per city for "Just my city" sessions), grouped
+     * from exactly the [items] above, so a bubble never says more than the list does. Owners who hide
+     * their distance are list-only and in no bubble.
+     */
+    val bubbles: List<TonightMapBubbleDto> = emptyList(),
+)
+
+/**
+ * A Tonight map bubble (T1). [latitude]/[longitude] are the zone CENTRE, or the city point for
+ * city-precision sessions; never anything finer. [count] is how many of the feed's sessions it holds
+ * (shown even at 1), [thumbnails] up to three of their owners' approved profile photos, and
+ * [sessionIds] the feed rows it groups (tapping the bubble lists those rows).
+ */
+@Serializable
+data class TonightMapBubbleDto(
+    val bubbleKey: String,
+    val latitude: Double,
+    val longitude: Double,
+    val count: Int,
+    val thumbnails: List<TonightBubbleThumbnailDto> = emptyList(),
+    val sessionIds: List<String> = emptyList(),
+    // City bubbles only: the directory city's name ("Lyon"); null for zones and coarse-cell fallbacks.
+    val placeLabel: String? = null,
+)
+
+@Serializable
+data class TonightBubbleThumbnailDto(
+    val url: String,
+    val cacheKey: String? = null,
 )
 
 @Serializable
@@ -96,6 +134,9 @@ data class TonightFeedItemDto(
     val photoUrl: String? = null,
     val person: TonightFeedPersonDto,
     val linkedPartner: LinkedPartnerMiniDto? = null,
+    // T1: the map bubble this row sits in (see [TonightMapBubbleDto]); null when the owner hides
+    // distance (list-only).
+    val bubbleKey: String? = null,
 )
 
 @Serializable

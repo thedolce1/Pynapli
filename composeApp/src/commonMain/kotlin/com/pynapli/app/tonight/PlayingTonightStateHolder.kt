@@ -4,6 +4,7 @@ import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.TonightFeedItemDto
+import com.pynapli.shared.network.dto.TonightMapBubbleDto
 import com.pynapli.shared.network.dto.TonightSessionDto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -31,7 +32,7 @@ class PlayingTonightStateHolder(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         val intent = _state.value.intentFilter
         coroutineScope {
-            val feedDeferred = async { repository.loadFeed(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
+            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
             val sessionDeferred = async { repository.loadCurrentSession() }
             val photosDeferred = async { repository.loadProfilePhotos() }
             val feedResult = feedDeferred.await()
@@ -39,13 +40,9 @@ class PlayingTonightStateHolder(
             val photosResult = photosDeferred.await()
 
             _state.update { current ->
-                current.copy(
+                val withFeed = if (feedResult is AppResult.Success) current.withPage(feedResult.value) else current
+                withFeed.copy(
                     isLoading = false,
-                    feedItems =
-                        when (feedResult) {
-                            is AppResult.Success -> feedResult.value
-                            is AppResult.Failure -> current.feedItems
-                        },
                     currentSession =
                         when (sessionResult) {
                             is AppResult.Success -> sessionResult.value
@@ -67,9 +64,9 @@ class PlayingTonightStateHolder(
     suspend fun setIntentFilter(intent: TonightIntent?) {
         if (_state.value.intentFilter == intent) return
         _state.update { it.copy(intentFilter = intent, isLoading = true, errorMessage = null) }
-        when (val result = repository.loadFeed(radiusMeters, intent?.serverValue, _state.value.feedFilters)) {
+        when (val result = repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters)) {
             is AppResult.Success ->
-                _state.update { it.copy(isLoading = false, feedItems = result.value, errorMessage = null) }
+                _state.update { it.withPage(result.value).copy(isLoading = false, errorMessage = null) }
 
             is AppResult.Failure ->
                 _state.update { it.copy(isLoading = false, errorMessage = result.error.message) }
@@ -82,9 +79,9 @@ class PlayingTonightStateHolder(
         if (previous == filters) return
         _state.update { it.copy(feedFilters = filters, isLoading = true, errorMessage = null) }
         val intent = _state.value.intentFilter?.serverValue
-        when (val result = repository.loadFeed(radiusMeters, intent, filters)) {
+        when (val result = repository.loadFeedPage(radiusMeters, intent, filters)) {
             is AppResult.Success ->
-                _state.update { it.copy(isLoading = false, feedItems = result.value) }
+                _state.update { it.withPage(result.value).copy(isLoading = false) }
             is AppResult.Failure -> {
                 // Lifestyle filters are age-gated like the Grid's (every filter is free since founder
                 // decision 2, so there is no plan gate). Keep the rest of the filters but drop the gated part, so later
@@ -115,17 +112,15 @@ class PlayingTonightStateHolder(
     suspend fun refreshSilently() {
         val intent = _state.value.intentFilter
         coroutineScope {
-            val feedDeferred = async { repository.loadFeed(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
+            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
             val sessionDeferred = async { repository.loadCurrentSession() }
             val feedResult = feedDeferred.await()
             val sessionResult = sessionDeferred.await()
             // A filter change while this was in flight wins: its own load already set the feed.
             if (_state.value.intentFilter != intent) return@coroutineScope
             _state.update { current ->
-                current.copy(
-                    feedItems = (feedResult as? AppResult.Success)?.value ?: current.feedItems,
-                    currentSession = (sessionResult as? AppResult.Success)?.value ?: current.currentSession,
-                )
+                val withFeed = if (feedResult is AppResult.Success) current.withPage(feedResult.value) else current
+                withFeed.copy(currentSession = (sessionResult as? AppResult.Success)?.value ?: current.currentSession)
             }
         }
     }
@@ -202,6 +197,21 @@ class PlayingTonightStateHolder(
         }
     }
 
+    /** T1: the list/map toggle. Kept on this holder, so it is remembered while the app runs. */
+    fun setViewMode(mode: TonightViewMode) {
+        _state.update { it.copy(viewMode = mode) }
+    }
+
+    /** T1: a bubble (or a merged marker's bubbles) was tapped: the list shows only their sessions. */
+    fun selectBubbles(keys: Set<String>) {
+        val known = _state.value.bubbles.mapTo(mutableSetOf()) { it.key }
+        _state.update { it.copy(selectedBubbleKeys = keys intersect known) }
+    }
+
+    fun clearBubbleSelection() {
+        _state.update { it.copy(selectedBubbleKeys = emptySet()) }
+    }
+
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
     }
@@ -242,6 +252,15 @@ class PlayingTonightStateHolder(
     }
 }
 
+/**
+ * A fresh feed page in place: rows and bubbles swap together, and a tapped bubble that is gone (its
+ * sessions ended, or a filter dropped them) stops narrowing the list.
+ */
+private fun PlayingTonightUiState.withPage(page: TonightFeedPageUi): PlayingTonightUiState {
+    val keys = page.bubbles.mapTo(mutableSetOf()) { it.key }
+    return copy(feedItems = page.items, bubbles = page.bubbles, selectedBubbleKeys = selectedBubbleKeys intersect keys)
+}
+
 /** Repository seam so tests can use a fake without the Ktor client. */
 interface TonightRepository {
     suspend fun loadFeed(
@@ -255,6 +274,17 @@ interface TonightRepository {
         intent: String?,
         filters: TonightFeedFilters,
     ): AppResult<List<TonightFeedItemUi>> = loadFeed(radiusMeters, intent)
+
+    /** T1: the filtered feed with its map bubbles; defaults to the rows alone (no bubbles) for fakes. */
+    suspend fun loadFeedPage(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFilters,
+    ): AppResult<TonightFeedPageUi> =
+        when (val result = loadFeed(radiusMeters, intent, filters)) {
+            is AppResult.Success -> AppResult.Success(TonightFeedPageUi(items = result.value))
+            is AppResult.Failure -> AppResult.Failure(result.error)
+        }
 
     suspend fun loadCurrentSession(): AppResult<TonightSessionUi?>
 
@@ -287,6 +317,22 @@ class ApiTonightRepository(
     ): AppResult<List<TonightFeedItemUi>> =
         when (val result = apiClient.getTonightFeed(radiusMeters, intent, filters.toDto())) {
             is AppResult.Success -> AppResult.Success(result.value.items.map { it.toUi() })
+            is AppResult.Failure -> AppResult.Failure(result.error)
+        }
+
+    override suspend fun loadFeedPage(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFilters,
+    ): AppResult<TonightFeedPageUi> =
+        when (val result = apiClient.getTonightFeed(radiusMeters, intent, filters.toDto())) {
+            is AppResult.Success ->
+                AppResult.Success(
+                    TonightFeedPageUi(
+                        items = result.value.items.map { it.toUi() },
+                        bubbles = result.value.bubbles.map { it.toUi() },
+                    ),
+                )
             is AppResult.Failure -> AppResult.Failure(result.error)
         }
 
@@ -362,6 +408,18 @@ internal fun TonightFeedItemDto.toUi(): TonightFeedItemUi =
                     online = it.online,
                 )
             },
+        bubbleKey = bubbleKey,
+    )
+
+internal fun TonightMapBubbleDto.toUi(): TonightBubbleUi =
+    TonightBubbleUi(
+        key = bubbleKey,
+        latitude = latitude,
+        longitude = longitude,
+        count = count,
+        thumbnailUrls = thumbnails.map { it.url },
+        sessionIds = sessionIds,
+        placeLabel = placeLabel,
     )
 
 internal fun TonightSessionDto.toUi(): TonightSessionUi =
@@ -382,4 +440,5 @@ internal fun TonightSessionDto.toUi(): TonightSessionUi =
                     approvalStatus = it.approvalStatus,
                 )
             },
+        locationPrecision = locationPrecision,
     )

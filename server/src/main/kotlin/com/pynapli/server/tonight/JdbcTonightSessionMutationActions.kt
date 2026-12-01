@@ -44,9 +44,9 @@ internal suspend fun DataSource.insertTonightSessionIfAllowed(
                         INSERT INTO tonight_sessions (
                             id, created_by_user_id, mode, intent, host_mode, note,
                             photo_media_asset_id, map_visible, status,
-                            created_at, started_at, expires_at, ended_at
+                            created_at, started_at, expires_at, ended_at, location_precision
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, session.id)
@@ -62,6 +62,7 @@ internal suspend fun DataSource.insertTonightSessionIfAllowed(
                         statement.setTimestamp(11, session.startedAt?.let(Timestamp::from))
                         statement.setTimestamp(12, Timestamp.from(session.expiresAt))
                         statement.setTimestamp(13, session.endedAt?.let(Timestamp::from))
+                        statement.setString(14, session.locationPrecision)
                         statement.executeUpdate()
                     }
 

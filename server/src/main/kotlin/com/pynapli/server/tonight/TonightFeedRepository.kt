@@ -54,4 +54,19 @@ data class TonightFeedRow(
     val partnerUserId: UUID?,
     val partnerDisplayName: String?,
     val partnerThumbnailMediaAssetId: UUID?,
+    // T1: `zone` (default) or `city`; for `city`, where the session is placed (null for `zone`).
+    val locationPrecision: String = "zone",
+    val cityPoint: TonightCityPoint? = null,
+    // T1: the linked partner of a together session hides distance or is incognito: list-only.
+    val partnerHidesLocation: Boolean = false,
+)
+
+/**
+ * T1 "Just my city" placement: a directory city's own point (with its [name]), or a coarse
+ * 0.05-degree cell of the owner's public point (no name). Public reference points, never the owner's.
+ */
+data class TonightCityPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val name: String?,
 )

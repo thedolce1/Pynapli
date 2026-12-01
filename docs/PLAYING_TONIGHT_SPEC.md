@@ -1,6 +1,6 @@
 # Pynapli Playing Tonight Spec
 
-Last updated: 2026-04-24
+Last updated: 2026-11-30
 
 ## Purpose
 
@@ -96,6 +96,58 @@ Map:
 - Markers are placed only in the part of the map nothing covers (below the top floater, above the
   sheet, beside the side panel), so the viewer's own marker is always visible.
 
+### Real map and zone bubbles (Tonight T1, 2026-11-30)
+
+Blueprint: Grindr's Right Now map view (grindr.com/blog/introducing-map-view-a-new-way-to-see-whos-on-right-now;
+help.grindr.com/hc/en-us/articles/27411680066323 and /52846752470803-Right-Now). Grindr's map shows only
+people in a Right Now session who opted into the map, at an approximate location with a user-chosen
+precision, with a list/map toggle, map filters (hosting, age, position) and live updates. Pynapli
+keeps all of that except where privacy for swingers needs more (founder decisions 2026-11-30):
+
+- **Zone bubbles, never pins.** One marker per ~2 km zone with its count ("3 tonight", shown even at 1)
+  and up to three small thumbnails. Tapping a bubble narrows the sheet (phone) or side panel
+  (tablet/desktop) to that bubble's sessions; "Show all" clears it. Bubbles that would overlap at the
+  current zoom merge into one marker that sits on its biggest member's point (never an average) and
+  lists all their sessions. Grindr deviation: Grindr shows offset individual pins; a pin per couple
+  would out who is where even with an offset, so Pynapli only ever shows areas.
+- **No discreet mode.** The per-session map switch (`mapVisible`) is the opt-in, as before.
+- **Precision per session, only ever coarser than the zone** (server-enforced, `location_precision`,
+  V137): "About 2 km" (`zone`, default; the bubble is the zone CENTRE, `(2n + 0.5)` hundredths of a
+  degree on each axis) or "Just my city" (`city`; the nearest directory city, within ~50 km, to the
+  owner's PUBLIC point, which is the travel public point when travelling; else the coarse
+  0.05-degree cell of that point, the G3-F public-point rule). A city session joins that city's
+  bubble, and its row's `zoneKey` is the city point's zone, never its own. Anything else is refused
+  (`INVALID_TONIGHT_PRECISION`). No finer choice exists.
+- **What "Just my city" hides, and what it does not** (privacy review 2026-11-30). On the Tonight
+  map AND list a city session is measured only from where it is placed: its distance ("Paris area ·
+  1 km"), its place in the order and whether it is inside the viewer's radius all come from the city
+  point's cell, so a viewer who moves their own cell learns nothing about the owner's part of town.
+  A city session can therefore be in a viewer's Tonight radius while the owner's own cell is outside
+  it, and the reverse. It does NOT hide the person elsewhere: their Grid tile and profile still show
+  their usual ~1 km cell distance (the start sheet says so).
+- **Couples are on the map only if both partners would be.** A together session is list-only (no
+  bubble, no `zoneKey`) and shows no distance (ordered like a hidden-distance row, since the owner's
+  distance would place the co-located partner) when either partner hides distance, browses
+  incognito, or the partner can't be resolved (fail closed).
+- **Bubbles are the feed, grouped.** `bubbles` on the feed response are built from exactly the rows
+  that passed every feed rule (blocks both ways, hides, "Hide from people you know", owner
+  eligibility, risk, incognito, travel opt-out, intent/orientation/lifestyle/boundary filters and the
+  lifestyle age gate), so a count or thumbnail never says anything the list does not. Thumbnails are
+  the rows' own owner photos. Owners who hide distance are in the list only, never on the map.
+- **Camera.** Opens on the viewer's effective location as the client already knows it (the travel
+  point when travelling, else the cell it last sent; the server echoes nothing), else the nearest
+  bubble. Refetches (every minute, on resume and after a filter) swap markers in place and never
+  move the camera; only the member does, or "Back to my area" on native maps.
+- **List/Map toggle** at the top of the feed, remembered for the app session.
+- **Filters** are the feed's filters (intent pills plus the Filters sheet: orientation, lifestyle
+  with the age gate, boundaries): one request returns rows and bubbles, so nothing is duplicated.
+  Grindr's hosting and age map filters have no Tonight feed filter yet (open item).
+- **Fallback.** Without a map (no `PYNAPLI_MAP_TILES_URL`, the desktop dev shell, an iOS shell
+  without `IosBubbleMapFactory`) the abstract zone canvas stays.
+- **Web.** The MapLibre GL JS map is a DOM layer over the Compose canvas, so it covers only the strip
+  between the floater and the sheet (phone width) or beside the panel, draws its own bubble markers,
+  and hides while a Tonight sheet is open.
+
 Layout by window width (all clients, including the web companion at `/tonight`):
 
 - Phone: full-bleed map, top floater, draggable bottom sheet.
@@ -160,6 +212,7 @@ Do not paywall:
 - [x] Grid indicator on individual tiles. (PT-2: `GridCardDto.tonightActive` hydrated per page from active sessions; subtle gold moon badge at the tile top-start — never a couple card. `tonightAvailableOnly` filter unified onto active sessions.)
 - [x] Feed uses session context without creating couple accounts. (PT-3 backend: `GET /v1/tonight/feed` — one row per live session anchored on the owner with the linked partner as a mini-avatar, never a couple card. Grid-style PostGIS discovery with the same owner eligibility gates + block/hidden split; map-only opt-out via `map_visible`; zone-only location. Client list UI lands in PT-4.)
 - [x] Advanced Tonight filters: `POST /v1/tonight/feed/query` filters the feed by the session owner's own orientation, swap / room / experience and boundaries (same `LifestyleFilterSql` as Grid and Swipe). Lifestyle filters need age verification (`AGE_VERIFICATION_REQUIRED`); since founder decision 2 (2026-11-26) no plan is needed for any filter. Orientation and boundaries are not age-gated. The client Filters sheet drops a gated lifestyle filter and says why. Covered by `TonightFeedServiceIntegrationTest`, `PlayingTonightStateHolderTest`.
+- [x] Real map with zone bubbles (T1, 2026-11-30, written, not yet built or run): V137 per-session `location_precision` (`zone` | `city`), `bubbles` + per-row `bubbleKey` on the feed (zone centres or city points, grouped from the feed's own rows, thumbnails capped at 3, owners hiding distance list-only); client MapLibre bubble map through the G3-F seam (`BubbleMapRenderer`: Android, web DOM markers, iOS optional `IosBubbleMapFactory`), tap narrows the list, Map/List toggle, precision choice in the start sheet, canvas fallback. Tests: `TonightFeedServiceIntegrationTest` (bubble cases), `TonightMapBubblesTest`, `TonightSessionServiceIntegrationTest` (precision), `TonightMapModelTest`, `StartTonightSheetTest`, `PlayingTonightScreenTest`. Privacy fix (review 2026-11-30): city rows measured from the city point (distance, order, membership), couples list-only if either partner hides distance or is incognito; ITs for both.
 - [x] Zone map has no precise pins. (PT-4: Compose `PlayingTonightScreen` — abstract Canvas zone map with halos sized by session count and dots jittered within their coarse `zoneKey` bucket (never precise/street-level), a draggable bottom sheet with intent pills + session rows, and a live-session floater. Opened from a Grid-header moon button as a full-screen overlay; row/message taps open the individual's profile.)
 - [~] Session interactions respect individual vs together context. (PT-5 shipped the client **start-session + linked-approval flow**: `StartTonightSheet` builds a solo/together proposal — solo goes live immediately, together starts `proposed`; the map floater shows the right state per viewer — owner "waiting", pending partner "Approve/Decline", or live "End". Row/message taps open the individual's profile. Remaining for PT-6: routing a "message session" thread to both partners only in the together/session context + not auto-sharing every interaction.)
 - [x] Activity labels "via Playing Tonight" where appropriate. (PT-5/PT-6 — flirts sent from the Playing Tonight surface carry `metadata.source = "playing_tonight"` on the `activity_events` row (server-normalized: only `playing_tonight` is honored, anything else → null); the recipient's Activity feed renders a "via Playing Tonight" accent chip. Client threads the source via `ProfileDetailStateHolder.openFromTonight(...)`; normal grid/swipe opens stay null.)

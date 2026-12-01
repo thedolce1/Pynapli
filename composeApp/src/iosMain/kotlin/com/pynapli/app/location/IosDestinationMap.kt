@@ -54,10 +54,87 @@ interface IosDestinationMapListener {
     )
 }
 
-/** Hosts the Swift map; the pin and circle are drawn by [DestinationMapPicker] above it. */
+/**
+ * Tonight T1, optional: a Swift factory that also conforms to this gives the Playing Tonight map. A
+ * separate protocol so a shell built before T1 keeps compiling (and Tonight keeps its zone canvas).
+ */
+interface IosBubbleMapFactory {
+    /**
+     * A browse map at [latitude]/[longitude] and [zoom]: north-up, no tilt, no tap-to-recentre, no
+     * device location. Swift reports every camera change while it moves and when it rests
+     * (regionIsChangingWith + regionDidChangeAnimated) to [listener]; Kotlin draws the bubbles over it.
+     */
+    fun createBubbleMap(
+        styleJson: String,
+        latitude: Double,
+        longitude: Double,
+        zoom: Double,
+        listener: IosBubbleMapListener,
+    ): IosDestinationMapView
+}
+
+/** Called by Swift on every camera change of a bubble map. */
+interface IosBubbleMapListener {
+    fun onCameraMove(
+        latitude: Double,
+        longitude: Double,
+        zoom: Double,
+    )
+}
+
+/**
+ * Hosts the Swift map; the pin and circle are drawn by [DestinationMapPicker] above it, and (T1) the
+ * Tonight bubbles by the Tonight screen.
+ */
 class IosDestinationMapRenderer(
     private val factory: IosDestinationMapFactory,
-) : DestinationMapRenderer {
+) : DestinationMapRenderer,
+    BubbleMapRenderer {
+    override val supportsBubbleMap: Boolean get() = factory is IosBubbleMapFactory
+
+    @Composable
+    override fun BubbleMap(
+        styleJson: String,
+        initialCamera: MapCamera,
+        bubbles: List<MapBubbleMarker>,
+        recentre: MapRecentreRequest?,
+        onCameraMove: (MapCamera) -> Unit,
+        onBubbleTap: (String) -> Unit,
+        modifier: Modifier,
+    ) {
+        val bubbleFactory = factory as? IosBubbleMapFactory ?: return
+        val latestOnMove by rememberUpdatedState(onCameraMove)
+        val map =
+            remember(styleJson) {
+                bubbleFactory.createBubbleMap(
+                    styleJson = styleJson,
+                    latitude = initialCamera.center.latitude,
+                    longitude = initialCamera.center.longitude,
+                    zoom = initialCamera.zoom,
+                    listener =
+                        object : IosBubbleMapListener {
+                            override fun onCameraMove(
+                                latitude: Double,
+                                longitude: Double,
+                                zoom: Double,
+                            ) {
+                                latestOnMove(MapCamera(MapPoint(latitude, longitude), zoom))
+                            }
+                        },
+                )
+            }
+        // Only an explicit request moves the camera; refetched bubbles never do.
+        LaunchedEffect(map, recentre) {
+            val request = recentre ?: return@LaunchedEffect
+            map.recentre(request.point.latitude, request.point.longitude)
+        }
+        UIKitView(
+            factory = { map.view },
+            modifier = modifier,
+            onRelease = { map.close() },
+        )
+    }
+
     @Composable
     override fun Map(
         styleJson: String,
