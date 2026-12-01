@@ -40,5 +40,8 @@ interface TonightApi {
      * check-in"). Defaults to a failure so test fakes need not implement it.
      */
     suspend fun quickExitTonight(): AppResult<CurrentTonightSessionDto> =
-        AppResult.Failure(com.pynapli.shared.core.result.AppError(code = "UNSUPPORTED", message = "Quick exit isn't available here."))
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "UNSUPPORTED", message = "Quick exit isn't available here."),
+        )
 }

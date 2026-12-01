@@ -50,7 +50,11 @@ class SafetyCheckInIntegrationTest :
                 assertTrue(share.partnerIncluded)
                 assertEquals("Sam", share.displayName)
                 assertEquals(listOf(NotificationKind.SAFETY_PARTNER_SHARED), fixture.publisher.kinds(partner))
-                val watched = fixture.service.overview(partner).watching.single()
+                val watched =
+                    fixture.service
+                        .overview(partner)
+                        .watching
+                        .single()
                 assertEquals("Bunny", watched.displayName)
                 assertNull(watched.areaLabel)
                 assertTrue(fixture.service.overview(member).hasLinkedPartner)
@@ -120,8 +124,21 @@ class SafetyCheckInIntegrationTest :
                 fixture.alerts.tick()
                 assertEquals(1, fixture.publisher.kinds(member).count { it == NotificationKind.SAFETY_OVERDUE_SELF })
                 assertEquals(1, fixture.publisher.kinds(partner).count { it == NotificationKind.SAFETY_PARTNER_OVERDUE })
-                assertEquals("overdue", fixture.service.overview(member).share?.status)
-                assertEquals("overdue", fixture.service.overview(partner).watching.single().status)
+                assertEquals(
+                    "overdue",
+                    fixture.service
+                        .overview(member)
+                        .share
+                        ?.status,
+                )
+                assertEquals(
+                    "overdue",
+                    fixture.service
+                        .overview(partner)
+                        .watching
+                        .single()
+                        .status,
+                )
 
                 val after = fixture.service.checkIn(member, SafetyCheckInRequestDto(nextCheckInMinutes = 60))
                 assertEquals("ok", after.status)
@@ -171,11 +188,23 @@ class SafetyCheckInIntegrationTest :
                 dataSource.placeSafetyUser(member, latitude = 43.6712, longitude = -79.4123)
                 fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 60, shareArea = true))
 
-                val area = assertNotNull(fixture.service.overview(partner).watching.single().areaLabel)
+                val area =
+                    assertNotNull(
+                        fixture.service
+                            .overview(partner)
+                            .watching
+                            .single()
+                            .areaLabel,
+                    )
                 assertTrue(area.startsWith("Within about 2 km of 43.6"), area)
                 assertFalse("updated" in area, area)
                 // The member's own view never carries a location.
-                assertTrue(fixture.service.overview(member).share!!.shareArea)
+                assertTrue(
+                    fixture.service
+                        .overview(member)
+                        .share!!
+                        .shareArea,
+                )
             }
         }
 
@@ -218,7 +247,12 @@ class SafetyCheckInIntegrationTest :
                 fixture.service.start(member, StartSafetyShareRequestDto(checkInMinutes = 60))
                 dataSource.connection.use { it.deleteSafetyCheckInDataOf(member) }
                 assertEquals(0, dataSource.countSafetyShares())
-                assertTrue(fixture.service.overview(partner).watching.isEmpty())
+                assertTrue(
+                    fixture.service
+                        .overview(partner)
+                        .watching
+                        .isEmpty(),
+                )
             }
         }
     })

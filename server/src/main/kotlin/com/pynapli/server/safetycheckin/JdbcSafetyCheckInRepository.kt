@@ -97,7 +97,15 @@ internal class JdbcSafetyCheckInRepository(
             connection.prepareStatement("SELECT display_name FROM profiles WHERE user_id = ?").use { statement ->
                 statement.setObject(1, userId)
                 statement.executeQuery().use { rs ->
-                    if (!rs.next()) null else rs.getString("display_name")?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
+                    if (!rs.next()) {
+                        null
+                    } else {
+                        rs
+                            .getString("display_name")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?.take(80)
+                    }
                 }
             }
         }

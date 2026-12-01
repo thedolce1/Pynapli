@@ -70,7 +70,11 @@ class SafetyCheckInStateHolderTest {
             assertEquals(60, sent.checkInMinutes)
             assertEquals("Sammy", sent.nickname)
             assertTrue(sent.shareArea)
-            assertEquals(SafetyStatusUi.Ok, holder.state.value.share?.status)
+            assertEquals(
+                SafetyStatusUi.Ok,
+                holder.state.value.share
+                    ?.status,
+            )
         }
 
     @Test
@@ -95,7 +99,11 @@ class SafetyCheckInStateHolderTest {
 
             repository.soloShare = true
             assertTrue(holder.start(SafetyShareDraft(checkInMinutes = 30)))
-            assertEquals(false, holder.state.value.share?.partnerIncluded)
+            assertEquals(
+                false,
+                holder.state.value.share
+                    ?.partnerIncluded,
+            )
             assertEquals("Your check-in timer is on.", holder.state.value.notice)
         }
 
@@ -105,12 +113,20 @@ class SafetyCheckInStateHolderTest {
             val repository = FakeSafetyCheckInRepository().apply { share = safetyShareDto(status = "overdue") }
             val holder = SafetyCheckInStateHolder(repository)
             holder.load()
-            assertEquals(SafetyStatusUi.Overdue, holder.state.value.share?.status)
+            assertEquals(
+                SafetyStatusUi.Overdue,
+                holder.state.value.share
+                    ?.status,
+            )
 
             holder.imOk(nextMinutes = 120)
 
             assertEquals(120, repository.lastCheckIn?.nextCheckInMinutes)
-            assertEquals(SafetyStatusUi.Ok, holder.state.value.share?.status)
+            assertEquals(
+                SafetyStatusUi.Ok,
+                holder.state.value.share
+                    ?.status,
+            )
         }
 
     @Test
@@ -149,8 +165,17 @@ class SafetyCheckInStateHolderTest {
                 }
             val holder = SafetyCheckInStateHolder(repository)
             holder.load()
-            assertEquals(listOf(SafetyStatusUi.Overdue), holder.state.value.watching.map { it.status })
-            assertEquals("In Toronto", holder.state.value.watching.single().areaLabel)
+            assertEquals(
+                listOf(SafetyStatusUi.Overdue),
+                holder.state.value.watching
+                    .map { it.status },
+            )
+            assertEquals(
+                "In Toronto",
+                holder.state.value.watching
+                    .single()
+                    .areaLabel,
+            )
 
             holder.endNight()
             assertNull(holder.state.value.share)
