@@ -492,11 +492,17 @@ class PlayingTonightStateHolder(
      * when the sheet opens or the member refreshes it (the server allows 60 an hour; never polled).
      */
     suspend fun loadRoster() {
-        val venueId = _state.value.currentSession?.checkIn?.venueId ?: return
+        val venueId =
+            _state.value.currentSession
+                ?.checkIn
+                ?.venueId ?: return
         updateState { it.copy(venue = it.venue.copy(rosterLoading = true, rosterMessage = null)) }
         val result = repository.venueRoster(venueId)
         // Checked out (or moved on) while this was in flight: the answer is for a check-in that is gone.
-        if (_state.value.currentSession?.checkIn?.venueId != venueId) {
+        if (_state.value.currentSession
+                ?.checkIn
+                ?.venueId != venueId
+        ) {
             updateState { it.copy(venue = it.venue.copy(rosterLoading = false)) }
             return
         }
@@ -653,7 +659,6 @@ internal fun tonightCheckInErrorCopy(
 private val TONIGHT_CHECK_IN_REFETCH_CODES =
     setOf("TONIGHT_CHECK_IN_NO_LIVE_SESSION", "TONIGHT_CHECK_IN_ALREADY_ACTIVE", "TONIGHT_CHECK_IN_NOT_FOUND", "TONIGHT_VENUE_NOT_FOUND")
 
-
 /**
  * A fresh feed page in place: rows and bubbles swap together, and a tapped bubble that is gone (its
  * sessions ended, or a filter dropped them) stops narrowing the list.
@@ -757,7 +762,6 @@ data class TonightPlaceSearchUi(
 )
 
 private fun venuesUnsupported(): AppResult.Failure = AppResult.Failure(AppError(code = "UNSUPPORTED", message = "Venues aren't available here."))
-
 
 private val TONIGHT_GATED_FILTER_CODES = setOf("AGE_VERIFICATION_REQUIRED")
 
@@ -930,7 +934,6 @@ class ApiTonightRepository(
         }
 }
 
-
 internal fun TonightFeedItemDto.toUi(): TonightFeedItemUi =
     TonightFeedItemUi(
         sessionId = sessionId,
@@ -1017,4 +1020,3 @@ internal fun TonightVenueDto.toUi(): TonightVenueUi =
         distanceBucketMeters = distanceBucketMeters,
         crowd = crowd,
     )
-

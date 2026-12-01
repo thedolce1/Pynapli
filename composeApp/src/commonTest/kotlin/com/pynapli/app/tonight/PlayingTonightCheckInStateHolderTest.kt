@@ -79,7 +79,12 @@ class PlayingTonightCheckInStateHolderTest {
 
             assertTrue(accepted)
             assertEquals("v1" to "30", rig.repository.checkedIn)
-            assertEquals("v1", rig.holder.state.value.currentSession?.checkIn?.venueId)
+            assertEquals(
+                "v1",
+                rig.holder.state.value.currentSession
+                    ?.checkIn
+                    ?.venueId,
+            )
             assertTrue(rig.heartbeat.last(), "heartbeat on while checked in")
             assertNull(rig.holder.state.value.venue.message)
         }
@@ -163,8 +168,15 @@ class PlayingTonightCheckInStateHolderTest {
             rig.holder.checkOut()
 
             assertTrue(rig.repository.checkedOut)
-            assertNull(rig.holder.state.value.currentSession?.checkIn)
-            assertTrue(rig.holder.state.value.venue.roster.isEmpty(), "the roster goes with the check-in")
+            assertNull(
+                rig.holder.state.value.currentSession
+                    ?.checkIn,
+            )
+            assertTrue(
+                rig.holder.state.value.venue.roster
+                    .isEmpty(),
+                "the roster goes with the check-in",
+            )
             assertFalse(rig.heartbeat.last())
         }
 
@@ -175,7 +187,10 @@ class PlayingTonightCheckInStateHolderTest {
             rig.holder.load()
             rig.repository.checkOutError = AppError("NETWORK", "offline")
             rig.holder.checkOut()
-            assertNotNull(rig.holder.state.value.currentSession?.checkIn)
+            assertNotNull(
+                rig.holder.state.value.currentSession
+                    ?.checkIn,
+            )
             assertEquals("Couldn't check out. Check your connection and try again.", rig.holder.state.value.errorMessage)
             assertTrue(rig.heartbeat.last())
         }
@@ -188,7 +203,10 @@ class PlayingTonightCheckInStateHolderTest {
             rig.repository.quickExitClears = true
             rig.holder.quickExit()
             assertNull(rig.holder.state.value.currentSession)
-            assertTrue(rig.holder.state.value.venue.roster.isEmpty())
+            assertTrue(
+                rig.holder.state.value.venue.roster
+                    .isEmpty(),
+            )
             assertFalse(rig.heartbeat.last())
         }
 
@@ -222,7 +240,12 @@ class PlayingTonightCheckInStateHolderTest {
             assertTrue(rig.holder.approveCheckIn())
 
             assertTrue(rig.repository.approved)
-            assertEquals("live", rig.holder.state.value.currentSession?.checkIn?.status)
+            assertEquals(
+                "live",
+                rig.holder.state.value.currentSession
+                    ?.checkIn
+                    ?.status,
+            )
             assertTrue(rig.heartbeat.last())
         }
 
@@ -246,7 +269,10 @@ class PlayingTonightCheckInStateHolderTest {
             rig.holder.declineCheckIn()
 
             assertTrue(rig.repository.declined)
-            assertNull(rig.holder.state.value.currentSession?.checkIn)
+            assertNull(
+                rig.holder.state.value.currentSession
+                    ?.checkIn,
+            )
             assertFalse(rig.heartbeat.last())
         }
 
@@ -270,7 +296,12 @@ class PlayingTonightCheckInStateHolderTest {
             rig.repository.shareResult = session(checkIn = checkIn().copy(shareVenueWithPartner = true))
             rig.holder.setShareVenueWithPartner(true)
             assertEquals(true, rig.repository.sharedVenue)
-            assertEquals(true, rig.holder.state.value.currentSession?.checkIn?.shareVenueWithPartner)
+            assertEquals(
+                true,
+                rig.holder.state.value.currentSession
+                    ?.checkIn
+                    ?.shareVenueWithPartner,
+            )
         }
 
     @Test
@@ -281,7 +312,11 @@ class PlayingTonightCheckInStateHolderTest {
             rig.repository.roster = listOf(rosterItem("r1"), rosterItem("r2"))
             rig.holder.loadRoster()
             assertEquals("v1", rig.repository.rosterVenueId)
-            assertEquals(listOf("r1", "r2"), rig.holder.state.value.venue.roster.map { it.sessionId })
+            assertEquals(
+                listOf("r1", "r2"),
+                rig.holder.state.value.venue.roster
+                    .map { it.sessionId },
+            )
         }
 
     @Test
@@ -314,7 +349,11 @@ class PlayingTonightCheckInStateHolderTest {
             val rig = rig(session())
             rig.holder.searchSuggestCities("Lyo")
             assertEquals("token-1", rig.repository.placeToken)
-            assertEquals(listOf("p1"), rig.holder.state.value.venue.placeOptions.map { it.placeId })
+            assertEquals(
+                listOf("p1"),
+                rig.holder.state.value.venue.placeOptions
+                    .map { it.placeId },
+            )
 
             val sent = rig.holder.suggestVenue(" Le Club ", "p1", "lifestyle_bar", " ", "Opens at 22")
             assertTrue(sent)
