@@ -112,7 +112,17 @@ data class TonightSessionUi(
     val startsAt: String? = null,
     val lookingFor: List<String> = emptyList(),
     val verifiedOnly: Boolean = false,
+    // T4b/T4c: the session's venue check-in, sent only to its own participants. Its venue name is
+    // shown only inside the Tonight sheets, never on the floater, a notice or an error chip.
+    val checkIn: TonightCheckInUi? = null,
 ) {
+    /**
+     * Live now (`active`). The server also refuses a paused session; the session DTO carries no pause
+     * flag, so a paused session still shows the check-in row and the server answers
+     * `TONIGHT_CHECK_IN_NO_LIVE_SESSION`.
+     */
+    val isLive: Boolean get() = status == "active"
+
     /** True while a linked-together session is waiting for the other partner to approve. */
     val isProposed: Boolean get() = status == "proposed"
 
@@ -127,6 +137,79 @@ data class TonightSessionUi(
 
     fun ownerDisplayName(): String? = participants.firstOrNull { it.role == "owner" }?.displayName
 }
+
+/**
+ * Tonight T4c: the viewer's own venue check-in, mapped from
+ * [com.pynapli.shared.network.dto.TonightCheckInDto]. Times are raw ISO instants.
+ */
+@Immutable
+data class TonightCheckInUi(
+    val venueId: String,
+    val venueName: String,
+    val venueCityName: String?,
+    // pending_partner | live
+    val status: String,
+    val visibleFrom: String,
+    val hardExpiresAt: String,
+    val shareVenueWithPartner: Boolean = false,
+    val needsYourApproval: Boolean = false,
+) {
+    val isPendingPartner: Boolean get() = status == "pending_partner"
+}
+
+/** Tonight T4c: one venue in the picker, mapped from [com.pynapli.shared.network.dto.TonightVenueDto]. */
+@Immutable
+data class TonightVenueUi(
+    val venueId: String,
+    val name: String,
+    val kind: String,
+    val cityName: String?,
+    val distanceLabel: String?,
+    val distanceBucketMeters: Int?,
+    // "3+", "10+", "25+" or null (below 3, or the viewer isn't verified).
+    val crowd: String?,
+)
+
+/** The nearby venue list and the licence line that must be shown with it. */
+@Immutable
+data class TonightVenueListUi(
+    val items: List<TonightVenueUi>,
+    val attribution: String,
+)
+
+/** A city suggestion for "Suggest a venue" (a `/v1/places/search` id; no coordinates are kept). */
+@Immutable
+data class TonightPlaceOptionUi(
+    val placeId: String,
+    val primaryText: String,
+    val secondaryText: String?,
+)
+
+/**
+ * Tonight T4c venue check-in state: the picker list, the "Here now" roster, the suggest form's city
+ * search, and the sheet-local messages. Nothing here is shown outside the venue sheets.
+ */
+@Immutable
+data class TonightVenueState(
+    val venues: List<TonightVenueUi> = emptyList(),
+    val attribution: String? = null,
+    val venuesLoading: Boolean = false,
+    val venuesLoaded: Boolean = false,
+    // Shown inside the picker or confirm sheet only (may name nothing about a venue).
+    val message: String? = null,
+    // The last check-in or approval was refused because the viewer isn't photo-verified.
+    val verificationRequired: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val roster: List<TonightFeedItemUi> = emptyList(),
+    val rosterLoading: Boolean = false,
+    val rosterLoaded: Boolean = false,
+    val rosterMessage: String? = null,
+    val placeOptions: List<TonightPlaceOptionUi> = emptyList(),
+    val placeAttribution: String? = null,
+    val placeSearching: Boolean = false,
+    // The venue ids the viewer reported closed this time the picker was open.
+    val reportedClosed: Set<String> = emptySet(),
+)
 
 @Immutable
 data class TonightParticipantUi(
@@ -196,6 +279,8 @@ data class PlayingTonightUiState(
     val showEveryone: Boolean = false,
     val viewerPhotoVerified: Boolean = false,
     val everyoneWouldShowMore: Boolean = false,
+    // T4c: venue check-in (picker, roster, suggest).
+    val venue: TonightVenueState = TonightVenueState(),
 ) {
     /** The rows the feed list shows: every row, or only the tapped bubble's. */
     val listedItems: List<TonightFeedItemUi>
