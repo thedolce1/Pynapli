@@ -63,6 +63,7 @@ class JdbcTonightFeedRepository(
         now: Instant,
         match: TonightFeedMatch,
         presenceRadiusMeters: Double,
+        locationFreshSince: Instant,
     ): List<TonightFeedRow> {
         if (venueIds.isEmpty()) return emptyList()
         return dataSource.withConnection { connection ->
@@ -76,7 +77,9 @@ class JdbcTonightFeedRepository(
                 statement.setArray(index++, connection.createArrayOf("uuid", venueIds.toTypedArray()))
                 statement.setTimestamp(index++, Timestamp.from(now)) // ci.visible_from <= ?
                 statement.setTimestamp(index++, Timestamp.from(now)) // ci.hard_expires_at > ?
-                statement.setDouble(index++, presenceRadiusMeters) // the member who checked in is still there
+                // Every participant is still there, by a fresh own cell.
+                statement.setTimestamp(index++, Timestamp.from(locationFreshSince))
+                statement.setDouble(index++, presenceRadiusMeters)
                 index = bindFiltersAndMatch(statement, connection, index, viewerUserId, null, DiscoveryFilters(), match)
                 statement.setInt(index++, limit)
                 statement.executeQuery().use { rs -> rs.toRows(now) }
@@ -316,11 +319,19 @@ class JdbcTonightFeedRepository(
         private const val VENUE_ORDER_SPAN_METERS = 1_000
 
         /**
-         * T4b: while a check-in row exists for a session (from check-in time, pending included) the
-         * session is placed as "Just my city" on the Tonight map and list, whatever its own precision.
-         * Used in the city-point lateral, both coarse-cell CASEs, the placed CASE and the precision.
+         * T4b: a session whose owner's PUBLIC point is within this distance of an active venue is always
+         * placed as "Just my city", whether or not anyone checks in (privacy review 2026-11-30), so the
+         * placement near a club never marks a check-in.
          */
-        private const val CITY_PLACED = "(ts.location_precision = 'city' OR ci.session_id IS NOT NULL)"
+        const val VENUE_CITY_PLACEMENT_METERS: Double = 3_000.0
+
+        /**
+         * Whether the row is placed as "Just my city" (the `placement` lateral): its own precision, a
+         * check-in row (check-in also writes `city` for the rest of the session), or an active venue
+         * near the owner's public point. Used in the city-point lateral, both coarse-cell CASEs, the
+         * placed CASE and the returned precision.
+         */
+        private const val CITY_PLACED = "placement.city_placed"
 
         /** The feed: within the viewer's radius. Placeholders: padded radius twice, exact radius. */
         private val RADIUS_WHERE_SQL =
@@ -336,10 +347,11 @@ class JdbcTonightFeedRepository(
             """.trimIndent()
 
         /**
-         * T4b roster and crowd: instead of the radius, a LIVE check-in at one of the venues, past its own
-         * visibility delay and cap, on a live unpaused session whose owner is photo-verified, made by a
-         * member whose own cell (never a travel point) is still near the venue. Every other owner gate
-         * of the feed stays. Placeholders: venue ids, now, now, presence radius.
+         * T4b roster: instead of the radius, a LIVE check-in at one of the venues, past its own
+         * visibility delay and cap, on a live unpaused session whose owner is photo-verified, and every
+         * participant still there ([TonightVenuePresenceSql.everyParticipantPresent]: a fresh own cell,
+         * never a travel point, near the venue). Every other owner gate of the feed stays.
+         * Placeholders: venue ids, now, now, fresh-since, presence radius.
          */
         private val VENUE_WHERE_SQL =
             """
@@ -353,11 +365,9 @@ class JdbcTonightFeedRepository(
             AND EXISTS (
                 SELECT 1
                 FROM tonight_venues tv
-                JOIN user_locations ci_ul ON ci_ul.user_id = ci.owner_user_id
                 WHERE tv.id = ci.venue_id
                   AND tv.status = 'active'
-                  AND ci_ul.location_source NOT IN ('travel', 'manual_city')
-                  AND ST_DWithin(ci_ul.own_geom, tv.geom, ?)
+                  AND ${TonightVenuePresenceSql.everyParticipantPresent(checkIn = "ci", venue = "tv")}
             )
             """.trimIndent()
 
@@ -419,8 +429,9 @@ class JdbcTonightFeedRepository(
                    partner.partner_display_name,
                    partner.partner_thumbnail_media_asset_id,
                    couple.partner_hides_location,
-                   -- T4b: a checked-in session is placed as "Just my city"; nothing else about the venue.
-                   CASE WHEN ci.session_id IS NOT NULL THEN 'city' ELSE ts.location_precision END AS location_precision,
+                   -- T4b: a session near a venue or checked in is placed as "Just my city"; nothing else
+                   -- about the venue.
+                   CASE WHEN $CITY_PLACED THEN 'city' ELSE ts.location_precision END AS location_precision,
                    -- T4b: the venue id leaves only the roster/crowd mode (never mapped to any DTO).
                    ${if (venueMode) "ci.venue_id" else "NULL::uuid"} AS check_in_venue_id,
                    -- T2: a 'scheduled' row whose start is still ahead is a list-only "Later" row.
@@ -459,6 +470,21 @@ class JdbcTonightFeedRepository(
             CROSS JOIN LATERAL (
                 SELECT COALESCE(owner_travel.geom, owner_ul.geom)::geometry AS g
             ) owner_point
+            -- T4b: "Just my city" by choice, by a check-in, or because the owner's public point (the same
+            -- one as above, as geography, so the partial GiST index on active venues serves it) is
+            -- within $VENUE_CITY_PLACEMENT_METERS m of an active venue, check-in or not.
+            CROSS JOIN LATERAL (
+                SELECT (
+                    ts.location_precision = 'city'
+                    OR ci.session_id IS NOT NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM tonight_venues tv
+                        WHERE tv.status = 'active'
+                          AND ST_DWithin(tv.geom, COALESCE(owner_travel.geom, owner_ul.geom), $VENUE_CITY_PLACEMENT_METERS)
+                    )
+                ) AS city_placed
+            ) placement
             LEFT JOIN LATERAL (
                 SELECT tp.latitude AS city_latitude,
                        tp.longitude AS city_longitude,
