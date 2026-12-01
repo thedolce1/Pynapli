@@ -301,7 +301,7 @@ internal class JdbcSafetyCheckInRepository(
                         SELECT ts.location_precision
                         FROM tonight_sessions ts
                         JOIN tonight_session_participants p ON p.session_id = ts.id
-                        WHERE p.user_id = ? AND ts.status IN ('proposed', 'active')
+                        WHERE p.user_id = ? AND ts.status IN ('proposed', 'scheduled', 'active')
                         ORDER BY ts.created_at DESC
                         LIMIT 1
                         """.trimIndent(),

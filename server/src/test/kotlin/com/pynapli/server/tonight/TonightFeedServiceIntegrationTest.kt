@@ -847,7 +847,324 @@ class TonightFeedServiceIntegrationTest :
                 assertNull(byOwner[pendingOwner.toString()]?.photoUrl)
             }
         }
+
+        // ---- Tonight T2: looking-for match, verified only, plan later tonight ----
+
+        "T2 default feed shows sessions looking for anyone or for someone like the viewer; Everyone shows all" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val anyone = UUID.randomUUID()
+                val wantsWomen = UUID.randomUUID()
+                val wantsCouples = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.setTonightTestGender(viewer, "woman")
+                dataSource.seedDiscoverableUser(anyone, "Anyone Ann", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(wantsWomen, "Wants Women", viewerLon + 0.002, viewerLat)
+                dataSource.seedDiscoverableUser(wantsCouples, "Wants Couples", viewerLon + 0.003, viewerLat)
+                dataSource.insertT2Session(anyone)
+                dataSource.insertT2Session(wantsWomen, lookingFor = listOf("single_woman"))
+                dataSource.insertT2Session(wantsCouples, lookingFor = listOf("couple"))
+
+                val matches = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertEquals(
+                    setOf(anyone.toString(), wantsWomen.toString()),
+                    matches.items.map { it.person.userId }.toSet(),
+                )
+                // Bubbles are grouped from exactly the matching rows.
+                assertEquals(
+                    matches.items.map { it.sessionId }.toSet(),
+                    matches.bubbles.flatMap { it.sessionIds }.toSet(),
+                )
+
+                val everyone = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100, showEveryone = true)
+                assertEquals(
+                    setOf(anyone.toString(), wantsWomen.toString(), wantsCouples.toString()),
+                    everyone.items.map { it.person.userId }.toSet(),
+                )
+                assertEquals(3, everyone.bubbles.sumOf { it.count })
+            }
+        }
+
+        "T2 a viewer with no declared gender only matches sessions looking for anyone" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val anyone = UUID.randomUUID()
+                val wantsOther = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(anyone, "Anyone", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(wantsOther, "Wants Other", viewerLon + 0.002, viewerLat)
+                dataSource.insertT2Session(anyone)
+                dataSource.insertT2Session(wantsOther, lookingFor = listOf("single_other"))
+
+                val items = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100).items
+                assertEquals(listOf(anyone.toString()), items.map { it.person.userId })
+            }
+        }
+
+        "T2 mutual: the viewer's own session's looking-for narrows the owners; trans women count as women and trans" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val woman = UUID.randomUUID()
+                val man = UUID.randomUUID()
+                val transWoman = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.setTonightTestGender(viewer, "man")
+                dataSource.seedDiscoverableUser(woman, "Woman", viewerLon + 0.001, viewerLat)
+                dataSource.setTonightTestGender(woman, "woman")
+                dataSource.seedDiscoverableUser(man, "Man", viewerLon + 0.002, viewerLat)
+                dataSource.setTonightTestGender(man, "man")
+                dataSource.seedDiscoverableUser(transWoman, "Trans Woman", viewerLon + 0.003, viewerLat)
+                dataSource.setTonightTestGender(transWoman, "trans_woman")
+                dataSource.insertT2Session(woman)
+                dataSource.insertT2Session(man)
+                dataSource.insertT2Session(transWoman, lookingFor = listOf("single_man"))
+                // The viewer's own live session is looking for single women.
+                dataSource.insertT2Session(viewer, lookingFor = listOf("single_woman"))
+
+                val matches = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertEquals(
+                    setOf(woman.toString(), transWoman.toString()),
+                    matches.items.map { it.person.userId }.toSet(),
+                )
+
+                val everyone = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100, showEveryone = true)
+                assertEquals(
+                    setOf(woman.toString(), man.toString(), transWoman.toString()),
+                    everyone.items.map { it.person.userId }.toSet(),
+                )
+            }
+        }
+
+        "T2 a together session is a couple; a solo owner is a couple only through a partner the viewer can see" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val togetherOwner = UUID.randomUUID()
+                val togetherPartner = UUID.randomUUID()
+                val linkedOwner = UUID.randomUUID()
+                val linkedPartner = UUID.randomUUID()
+                val hiddenLinkOwner = UUID.randomUUID()
+                val hiddenPartner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.setTonightTestGender(viewer, "woman")
+                listOf(togetherOwner, togetherPartner, linkedOwner, linkedPartner, hiddenLinkOwner, hiddenPartner)
+                    .forEachIndexed { index, id ->
+                        dataSource.seedDiscoverableUser(id, "Member $index", viewerLon + 0.001 * (index + 1), viewerLat)
+                        dataSource.setTonightTestGender(id, "man")
+                    }
+                dataSource.insertActiveTogetherSession(togetherOwner, togetherPartner, intent = "together")
+                dataSource.insertTonightTestLink(linkedOwner, linkedPartner)
+                dataSource.insertT2Session(linkedOwner)
+                dataSource.insertTonightTestLink(hiddenLinkOwner, hiddenPartner)
+                dataSource.setTonightTestPartnerVisibility(hiddenLinkOwner, "hidden")
+                dataSource.insertT2Session(hiddenLinkOwner)
+                // The viewer is looking for couples tonight.
+                dataSource.insertT2Session(viewer, lookingFor = listOf("couple"))
+
+                val items = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100).items
+                assertEquals(
+                    setOf(togetherOwner.toString(), linkedOwner.toString()),
+                    items.map { it.person.userId }.toSet(),
+                    "a hidden partner must never make the owner a couple to this viewer",
+                )
+            }
+        }
+
+        "T2 a linked viewer is a couple to sessions looking for couples" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val viewerPartner = UUID.randomUUID()
+                val wantsCouples = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.setTonightTestGender(viewer, "woman")
+                dataSource.seedDiscoverableUser(viewerPartner, "Viewer Partner", viewerLon, viewerLat + 0.001)
+                dataSource.seedDiscoverableUser(wantsCouples, "Wants Couples", viewerLon + 0.001, viewerLat)
+                dataSource.insertT2Session(wantsCouples, lookingFor = listOf("couple"))
+
+                assertTrue(service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100).items.isEmpty())
+
+                // Linked in either direction: the viewer is now a couple.
+                dataSource.insertTonightTestLink(viewerPartner, viewer)
+                val items = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100).items
+                assertEquals(listOf(wantsCouples.toString()), items.map { it.person.userId })
+            }
+        }
+
+        "T2 verified-only sessions are invisible to unverified viewers, in the list and the bubbles, either mode" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val owner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(owner, "Verified Vic", viewerLon + 0.001, viewerLat)
+                dataSource.markTonightTestPhotoVerified(owner)
+                dataSource.insertT2Session(owner, verifiedOnly = true)
+
+                listOf(false, true).forEach { showEveryone ->
+                    val hidden = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100, showEveryone = showEveryone)
+                    assertTrue(hidden.items.isEmpty(), "showEveryone=$showEveryone")
+                    assertTrue(hidden.bubbles.isEmpty(), "showEveryone=$showEveryone")
+                    // No "hidden session" hint either.
+                    assertEquals(false, hidden.everyoneWouldShowMore)
+                    assertEquals(false, hidden.viewerPhotoVerified)
+                }
+
+                dataSource.markTonightTestPhotoVerified(viewer)
+                val shown = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertEquals(listOf(owner.toString()), shown.items.map { it.person.userId })
+                assertEquals(1, shown.bubbles.sumOf { it.count })
+                assertTrue(shown.viewerPhotoVerified)
+            }
+        }
+
+        "T2 a session planned for later is a list-only Later row after the live ones" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val later = UUID.randomUUID()
+                val live = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                // The later owner is nearer, so only the live-first rule puts the live row first.
+                dataSource.seedDiscoverableUser(later, "Later Lee", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(live, "Live Liv", viewerLon + 0.2, viewerLat)
+                val startsAt = Instant.now().plus(Duration.ofHours(3))
+                dataSource.insertT2Session(later, status = "scheduled", startsAt = startsAt)
+                dataSource.insertT2Session(live)
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertEquals(listOf(live.toString(), later.toString()), response.items.map { it.person.userId })
+                val laterRow = response.items.last()
+                assertNotNull(laterRow.startsAt)
+                assertNull(laterRow.person.zoneKey, "a Later row is never on the map")
+                assertNull(laterRow.bubbleKey)
+                assertNull(response.items.first().startsAt)
+                assertEquals(listOf(response.items.first().sessionId), response.bubbles.flatMap { it.sessionIds })
+            }
+        }
+
+        "T2 a scheduled session whose start has come is live before the worker flips it" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val owner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(owner, "Due Dee", viewerLon + 0.001, viewerLat)
+                dataSource.insertT2Session(owner, status = "scheduled", startsAt = Instant.now().minus(Duration.ofMinutes(2)))
+
+                val response = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                val row = response.items.single()
+                assertNull(row.startsAt)
+                assertNotNull(row.bubbleKey)
+            }
+        }
+
+        "T2 the empty state offers Everyone only when Everyone would list someone" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val owner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.setTonightTestGender(viewer, "woman")
+
+                val nobody = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertTrue(nobody.items.isEmpty())
+                assertEquals(false, nobody.everyoneWouldShowMore)
+
+                dataSource.seedDiscoverableUser(owner, "Couples Only", viewerLon + 0.001, viewerLat)
+                dataSource.insertT2Session(owner, lookingFor = listOf("couple"))
+                val noMatch = service().feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                assertTrue(noMatch.items.isEmpty())
+                assertTrue(noMatch.everyoneWouldShowMore)
+            }
+        }
     })
+
+private fun DataSource.setTonightTestGender(
+    userId: UUID,
+    gender: String,
+) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE profiles SET gender = ? WHERE user_id = ?").use { statement ->
+            statement.setString(1, gender)
+            statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+    }
+}
+
+private fun DataSource.markTonightTestPhotoVerified(userId: UUID) {
+    connection.use { connection ->
+        connection
+            .prepareStatement("UPDATE profiles SET face_photo_verified_at = now(), verified_at = now() WHERE user_id = ?")
+            .use { statement ->
+                statement.setObject(1, userId)
+                statement.executeUpdate()
+            }
+    }
+}
+
+private fun DataSource.setTonightTestPartnerVisibility(
+    userId: UUID,
+    visibility: String,
+) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE discovery_settings SET partner_visibility = ? WHERE user_id = ?").use { statement ->
+            statement.setString(1, visibility)
+            statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+    }
+}
+
+/** An active link from [userId] to [linkedUserId] (the direction the partner gate reads). */
+private fun DataSource.insertTonightTestLink(
+    userId: UUID,
+    linkedUserId: UUID,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+            ).use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, userId)
+                statement.setObject(3, linkedUserId)
+                statement.executeUpdate()
+            }
+    }
+}
+
+/** A solo session with the T2 columns: live now by default, or `scheduled` from [startsAt]. */
+private fun DataSource.insertT2Session(
+    ownerUserId: UUID,
+    status: String = "active",
+    lookingFor: List<String> = emptyList(),
+    verifiedOnly: Boolean = false,
+    startsAt: Instant = Instant.now(),
+): UUID {
+    val sessionId = UUID.randomUUID()
+    val now = Instant.now()
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO tonight_sessions (
+                    id, created_by_user_id, mode, intent, host_mode, map_visible, status,
+                    created_at, started_at, starts_at, expires_at, looking_for, verified_only
+                )
+                VALUES (?, ?, 'solo', 'solo', 'public_meet_first', true, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, ownerUserId)
+                statement.setString(3, status)
+                statement.setTimestamp(4, Timestamp.from(now))
+                statement.setTimestamp(5, if (status == "active") Timestamp.from(startsAt) else null)
+                statement.setTimestamp(6, Timestamp.from(startsAt))
+                statement.setTimestamp(7, Timestamp.from(startsAt.plus(Duration.ofHours(2))))
+                statement.setArray(8, connection.createArrayOf("text", lookingFor.toTypedArray()))
+                statement.setBoolean(9, verifiedOnly)
+                statement.executeUpdate()
+            }
+        connection.insertParticipant(sessionId, ownerUserId, role = "owner", approval = "approved")
+    }
+    return sessionId
+}
 
 private fun DataSource.insertMediaAsset(
     ownerUserId: UUID,

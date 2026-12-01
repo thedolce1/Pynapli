@@ -107,6 +107,8 @@ fun PlayingTonightScreen(
     lifestyleFiltersAllowed: Boolean = true,
     // T1: where the map opens: the travel point when travelling, else the cell the app last sent.
     viewerMapCentre: MapPoint? = null,
+    // T2: the existing photo verification, for "Verify your photo to use this" in the start sheet.
+    onOpenPhotoVerification: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by stateHolder.state.collectAsState()
@@ -186,6 +188,7 @@ fun PlayingTonightScreen(
             onMessage = onMessage,
             onViewModeSelected = stateHolder::setViewMode,
             onShowAll = stateHolder::clearBubbleSelection,
+            onShowEveryone = { everyone -> scope.launch { stateHolder.setShowEveryone(everyone) } },
             modifier = feedModifier,
         )
     }
@@ -254,6 +257,14 @@ fun PlayingTonightScreen(
                     showStartSheet = false
                 }
             },
+            viewerPhotoVerified = state.viewerPhotoVerified,
+            onOpenPhotoVerification =
+                onOpenPhotoVerification?.let { open ->
+                    {
+                        showStartSheet = false
+                        open()
+                    }
+                },
         )
     }
 }
@@ -656,6 +667,22 @@ private fun TonightTopFloater(
                     PynapliButton("Cancel", onEnd, Modifier.testTag(PlayingTonightTags.END), style = PynapliButtonStyle.Secondary, size = PynapliButtonSize.Compact)
                 }
 
+            // T2: approved and planned for later tonight; "Cancel" ends it before it starts.
+            session.isScheduled ->
+                FloaterCard(modifier = Modifier.weight(1f).testTag(PlayingTonightTags.SCHEDULED_FLOATER)) {
+                    Icon(Icons.Filled.DarkMode, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = session.startsAt?.let { tonightClockLabel(it) }?.let { "You're on at $it" } ?: "Planned for later tonight",
+                            color = PynapliColors.TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text("In the Tonight list as \"Later\" until then", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                    }
+                    PynapliButton("Cancel", onEnd, Modifier.testTag(PlayingTonightTags.END), style = PynapliButtonStyle.Secondary, size = PynapliButtonSize.Compact)
+                }
+
             else ->
                 FloaterCard(modifier = Modifier.weight(1f).testTag(PlayingTonightTags.LIVE_FLOATER)) {
                     Icon(Icons.Filled.DarkMode, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(18.dp))
@@ -800,6 +827,7 @@ private fun TonightFeed(
     onMessage: (String) -> Unit,
     onViewModeSelected: (TonightViewMode) -> Unit,
     onShowAll: () -> Unit,
+    onShowEveryone: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val listed = state.listedItems
@@ -837,6 +865,27 @@ private fun TonightFeed(
             )
         }
 
+        // T2: "Matches you" (sessions looking for someone like you, and, if your own session is looking
+        // for someone, only them) or "Everyone". The server decides who matches.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PynapliPill(
+                text = "Matches you",
+                selected = !state.showEveryone,
+                onClick = { onShowEveryone(false) },
+                modifier = Modifier.wideChipHeight().testTag(PlayingTonightTags.MATCHES_YOU),
+            )
+            PynapliPill(
+                text = "Everyone",
+                selected = state.showEveryone,
+                onClick = { onShowEveryone(true) },
+                modifier = Modifier.wideChipHeight().testTag(PlayingTonightTags.EVERYONE),
+            )
+        }
+
         if (state.selectedBubbleKeys.isNotEmpty()) {
             // A tapped bubble narrows the list to its sessions until "Show all".
             Row(
@@ -870,6 +919,16 @@ private fun TonightFeed(
             Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             }
+        } else if (listed.isEmpty() && !state.showEveryone && state.everyoneWouldShowMore) {
+            // T2 honest empty state: people are out tonight, just not looking for someone like you.
+            PynapliEmptyState(
+                icon = Icons.Filled.DarkMode,
+                title = "Nobody tonight is looking for someone like you yet",
+                subtitle = "Others are out tonight. See everyone instead.",
+                actionLabel = "Show everyone",
+                onAction = { onShowEveryone(true) },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag(PlayingTonightTags.NO_MATCHES),
+            )
         } else if (listed.isEmpty()) {
             PynapliEmptyState(
                 icon = Icons.Filled.DarkMode,
@@ -985,6 +1044,16 @@ private fun TonightSessionRow(
             }
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // T2: a session planned for later tonight, at the viewer's local time.
+                item.startsAt?.let { startsAt ->
+                    Text(
+                        text = tonightLaterLabel(startsAt),
+                        color = PynapliColors.Accent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag(PlayingTonightTags.later(item.sessionId)),
+                    )
+                }
                 IntentBadge(item.intent, item.intentRaw)
                 HostModePill(item.hostMode)
             }
@@ -1091,6 +1160,12 @@ internal object PlayingTonightTags {
     const val VIEW_LIST = "tonight-view-list"
     const val SHOW_ALL = "tonight-show-all"
     const val BUBBLE_SELECTION = "tonight-bubble-selection"
+    const val MATCHES_YOU = "tonight-matches-you"
+    const val EVERYONE = "tonight-everyone"
+    const val NO_MATCHES = "tonight-no-matches"
+    const val SCHEDULED_FLOATER = "tonight-scheduled-floater"
+
+    fun later(sessionId: String): String = "tonight-later-$sessionId"
 
     fun bubble(key: String): String = "tonight-bubble-$key"
 

@@ -28,11 +28,18 @@ internal class KtorTonightApi(
         radiusMeters: Int,
         intent: String?,
         filters: TonightFeedFiltersDto,
+    ): AppResult<TonightFeedResponseDto> = getTonightFeed(radiusMeters, intent, filters, showEveryone = false)
+
+    override suspend fun getTonightFeed(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFiltersDto,
+        showEveryone: Boolean,
     ): AppResult<TonightFeedResponseDto> =
         support.authSend(
             HttpMethod.Post,
             "/v1/tonight/feed/query",
-            TonightFeedQueryRequestDto(radiusMeters = radiusMeters, intent = intent, filters = filters),
+            TonightFeedQueryRequestDto(radiusMeters = radiusMeters, intent = intent, filters = filters, showEveryone = showEveryone),
         )
 
     override suspend fun getCurrentTonightSession(): AppResult<CurrentTonightSessionDto> = support.authGet("/v1/me/tonight/session")

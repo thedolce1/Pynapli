@@ -52,9 +52,21 @@ internal object GridFilterSql {
                 FROM tonight_session_participants tsp
                 JOIN tonight_sessions ts ON ts.id = tsp.session_id
                 WHERE tsp.user_id = $user.id
-                  AND ts.status = 'active'
-                  AND ts.paused_at IS NULL
+                  -- T2: exactly the tile's moon badge (JdbcGridHydrationSql): a planned session from
+                  -- its start, a verified-only one only for a photo-verified viewer, so the filter
+                  -- never returns someone whose badge the viewer can't see.
+                  AND (
+                      (ts.status = 'active' AND ts.paused_at IS NULL)
+                      OR (ts.status = 'scheduled' AND ts.starts_at <= now())
+                  )
                   AND ts.expires_at > now()
+                  AND (
+                      ts.verified_only = false
+                      OR EXISTS (
+                          SELECT 1 FROM profiles tonight_viewer
+                          WHERE tonight_viewer.user_id = ?::uuid AND tonight_viewer.face_photo_verified_at IS NOT NULL
+                      )
+                  )
             )
         )
         AND (cardinality(?::text[]) = 0 OR ($profile.intents IS NOT NULL AND $profile.intents && ?::text[]))
@@ -169,6 +181,7 @@ internal object GridFilterSql {
         statement.setArray(index++, logisticsTags)
         statement.setArray(index++, logisticsTags)
         statement.setBoolean(index++, filters.tonightAvailableOnly)
+        statement.setObject(index++, viewerUserId) // T2: Tonight verified-only gate
         statement.setArray(index++, intents)
         statement.setArray(index++, intents)
         statement.setArray(index++, genders)

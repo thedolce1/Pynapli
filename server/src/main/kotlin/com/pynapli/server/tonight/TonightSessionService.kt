@@ -56,7 +56,10 @@ class TonightSessionService(
             is TonightSessionRepository.ApproveOutcome.Updated ->
                 outcome.session.toDto().also { session ->
                     // The proposer was left on "Waiting for your partner" with no way to know.
-                    if (session.status == "active") tellOthers(session, userId, NotificationKind.TONIGHT_ACCEPTED)
+                    // T2: approving a session planned for later makes it 'scheduled': accepted all the same.
+                    if (session.status == TONIGHT_STATUS_ACTIVE || session.status == TONIGHT_STATUS_SCHEDULED) {
+                        tellOthers(session, userId, NotificationKind.TONIGHT_ACCEPTED)
+                    }
                 }
             TonightSessionRepository.ApproveOutcome.SessionNotFound ->
                 throw TonightSessionException("TONIGHT_SESSION_NOT_FOUND")
@@ -151,11 +154,26 @@ class TonightSessionService(
     suspend fun current(userId: UUID): CurrentTonightSessionDto {
         val now = clock.instant()
         val session = repository.findCurrentForUser(userId, now) ?: return CurrentTonightSessionDto(session = null)
+        // T2: the worker ticks every few minutes; a member looking at their own session at its start
+        // time sees it live at once (the same idempotent flip the worker makes).
+        if (session.status == TONIGHT_STATUS_SCHEDULED && !session.effectiveStart.isAfter(now)) {
+            repository.activateDueScheduled(now, onlySessionId = session.id)
+            val live = repository.findCurrentForUser(userId, now) ?: return CurrentTonightSessionDto(session = null)
+            return CurrentTonightSessionDto(session = live.toDto())
+        }
         return CurrentTonightSessionDto(session = session.toDto())
     }
 
     /** For a future expiry-sweep worker. Returns rows swept to 'expired'. */
     suspend fun expireStale(): Int = repository.expireStale(clock.instant())
+
+    /**
+     * T2 "Plan later tonight": flip every scheduled session whose start has come to 'active'.
+     * Idempotent (the repository only flips `status = 'scheduled' AND starts_at <= now`). There is no
+     * "you're live" push kind today (the existing kinds are invite / accepted / declined / ended /
+     * reminder), so activation sends none; the owner sees it live in the app. Returns sessions flipped.
+     */
+    suspend fun activateScheduled(): Int = repository.activateDueScheduled(clock.instant()).size
 
     /**
      * Atomically claim active sessions expiring within the 15-minute lead window (each at most

@@ -32,6 +32,8 @@ internal object TonightMapBubbles {
      * falling back to the finer zone.
      */
     fun placementFor(row: TonightFeedRow): TonightPlacement? {
+        // T2: a session planned for later tonight is a list-only "Later" row until it goes live.
+        if (row.startsLaterAt != null) return null
         if (!row.ownerShowDistance) return null
         // A couple is on the map only if BOTH partners would be: either one hiding distance or
         // browsing incognito keeps the together session in the list only.

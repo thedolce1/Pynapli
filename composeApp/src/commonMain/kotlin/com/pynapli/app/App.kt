@@ -479,6 +479,16 @@ fun PynapliApp(
                     ?.profile
                     ?.ageVerified == true,
             onTonightDismiss = { tonightVisible = false },
+            // T2: "Verify your photo to use this" (verified-only sessions): the Hub's verification sheet.
+            onTonightOpenPhotoVerification =
+                graph.photoVerificationStateHolder?.let { holder ->
+                    {
+                        tonightVisible = false
+                        profileSurface = ProfileSurface.Hub
+                        holder.open()
+                        scope.launch { holder.load() }
+                    }
+                },
             // T1: the Tonight map opens where the member is matched: the travel point when travelling,
             // else the cell this device last sent. Both are already on this device; nothing is echoed.
             tonightViewerCentre =

@@ -20,7 +20,50 @@ data class ProposeTonightSessionRequestDto(
     // Tonight T1: "zone" (About 2 km, the default) | "city" (Just my city). Only ever coarser than the
     // zone; the server refuses anything else.
     val locationPrecision: String = TONIGHT_PRECISION_ZONE,
+    // Tonight T2: when the session goes live, an ISO-8601 instant at most 12 hours ahead. Null (or a
+    // time within the next minute) = live now. Anything in the past or further ahead is refused
+    // (`INVALID_TONIGHT_START_TIME`).
+    val startsAt: String? = null,
+    // Tonight T2: the member kinds the owner wants to meet ([TonightMemberKinds]); empty = anyone.
+    val lookingFor: List<String> = emptyList(),
+    // Tonight T2: only photo-verified members see the session. The owner must be photo-verified
+    // (`TONIGHT_PHOTO_VERIFICATION_REQUIRED`).
+    val verifiedOnly: Boolean = false,
 )
+
+/**
+ * Tonight T2 member kinds: who a session is "looking for", and who a viewer is. Always derived by the
+ * server from the member's own profile and partner link, never sent by a client about itself.
+ *
+ * - [COUPLE]: someone with an active linked partner (for a session owner: a partner this viewer can
+ *   see, or any together session).
+ * - Otherwise from `profiles.gender` ([singleKindsFor]): `woman` is [SINGLE_WOMAN], `man` is
+ *   [SINGLE_MAN], `non_binary` is [SINGLE_OTHER]. Trans members follow their gender identity AND count
+ *   as trans: `trans_woman` is [SINGLE_WOMAN] and [SINGLE_OTHER], `trans_man` is [SINGLE_MAN] and
+ *   [SINGLE_OTHER] (the "No single men" founder decision 2026-11-27 already counts a trans man as a
+ *   man). `self_describe` and no declared gender have no kind (they never match a structured filter):
+ *   they match only sessions looking for anyone.
+ */
+object TonightMemberKinds {
+    const val COUPLE = "couple"
+    const val SINGLE_WOMAN = "single_woman"
+    const val SINGLE_MAN = "single_man"
+    const val SINGLE_OTHER = "single_other"
+
+    val all: List<String> = listOf(COUPLE, SINGLE_WOMAN, SINGLE_MAN, SINGLE_OTHER)
+
+    /** `profiles.gender` key to the single kinds it belongs to. Keys not listed have none. */
+    val singleKindsByGender: Map<String, List<String>> =
+        mapOf(
+            "woman" to listOf(SINGLE_WOMAN),
+            "trans_woman" to listOf(SINGLE_WOMAN, SINGLE_OTHER),
+            "man" to listOf(SINGLE_MAN),
+            "trans_man" to listOf(SINGLE_MAN, SINGLE_OTHER),
+            "non_binary" to listOf(SINGLE_OTHER),
+        )
+
+    fun singleKindsFor(gender: String?): List<String> = gender?.let { singleKindsByGender[it] }.orEmpty()
+}
 
 /** Map placement precision of a Playing Tonight session (Tonight T1). */
 const val TONIGHT_PRECISION_ZONE = "zone"
@@ -36,11 +79,16 @@ data class TonightSessionDto(
     val photoMediaAssetId: String? = null,
     val mapVisible: Boolean,
     val locationPrecision: String = TONIGHT_PRECISION_ZONE,
-    val status: String, // proposed | active | ended | expired | declined
+    // proposed | scheduled (T2: approved, goes live at startsAt) | active | ended | expired | declined
+    val status: String,
     val createdAt: String,
     val startedAt: String? = null,
     val expiresAt: String,
     val participants: List<TonightSessionParticipantDto> = emptyList(),
+    // Tonight T2: when it goes (or went) live; the looking-for kinds; verified-only visibility.
+    val startsAt: String? = null,
+    val lookingFor: List<String> = emptyList(),
+    val verifiedOnly: Boolean = false,
 )
 
 @Serializable
@@ -81,6 +129,10 @@ data class TonightFeedQueryRequestDto(
     val intent: String? = null,
     val limit: Int = 100,
     val filters: TonightFeedFiltersDto = TonightFeedFiltersDto(),
+    // Tonight T2: false (default, "Matches you") shows only sessions looking for someone like the
+    // viewer and, when the viewer's own live or scheduled session is looking for someone, only owners
+    // who are. true ("Everyone") drops that match; every other feed rule still applies.
+    val showEveryone: Boolean = false,
 )
 
 /**
@@ -98,6 +150,11 @@ data class TonightFeedResponseDto(
      * their distance are list-only and in no bubble.
      */
     val bubbles: List<TonightMapBubbleDto> = emptyList(),
+    // Tonight T2: whether the viewer is photo-verified (may set "verified only" on their own session).
+    val viewerPhotoVerified: Boolean = false,
+    // Tonight T2: true only when the match ("Matches you") left [items] empty while "Everyone" would
+    // list someone, so the client can offer "show everyone" honestly.
+    val everyoneWouldShowMore: Boolean = false,
 )
 
 /**
@@ -137,6 +194,9 @@ data class TonightFeedItemDto(
     // T1: the map bubble this row sits in (see [TonightMapBubbleDto]); null when the owner hides
     // distance (list-only).
     val bubbleKey: String? = null,
+    // Tonight T2: set only while the session is planned for later tonight (ISO-8601 instant). Such a
+    // row is list-only (no bubble, no zoneKey). Null = live now.
+    val startsAt: String? = null,
 )
 
 @Serializable
