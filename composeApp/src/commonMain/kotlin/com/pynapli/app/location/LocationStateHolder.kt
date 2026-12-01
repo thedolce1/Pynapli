@@ -10,13 +10,47 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
+@OptIn(ExperimentalTime::class)
 class LocationStateHolder(
     private val repository: LocationUpdateRepository,
+    /** The device clock, for the check-in heartbeat's 5-minute floor; a parameter so tests can move it. */
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val _state = MutableStateFlow(LocationUiState())
     val state: StateFlow<LocationUiState> = _state.asStateFlow()
     private var lastSubmittedDeviceLocation: DeviceLocation? = null
+
+    /** When a send last succeeded (any kind), for the heartbeat's floor. Memory only. */
+    private var lastSentAtMillis: Long? = null
+
+    private val _checkInHeartbeat = MutableStateFlow(false)
+
+    /**
+     * Tonight T4c (PLAYING_TONIGHT_SPEC "Location heartbeat (client, T4c)"): true while the member
+     * holds a venue check-in (pending or live). The server drops a check-in whose own location is
+     * older than 10 minutes from the roster and the crowd, and checks it out after 30, so while this
+     * is on a fix is sent at least every [CHECK_IN_HEARTBEAT_MILLIS] even when the member has not
+     * moved: the 250 m movement floor and the same-cell skip don't apply to that send. Turned on and
+     * off by the Playing Tonight holder only; [reset] (sign-out) turns it off.
+     */
+    val checkInHeartbeat: StateFlow<Boolean> = _checkInHeartbeat.asStateFlow()
+
+    fun setCheckInHeartbeat(enabled: Boolean) {
+        _checkInHeartbeat.value = enabled
+    }
+
+    /**
+     * Whether a heartbeat send is due now: the heartbeat is on and nothing was sent in the last
+     * [CHECK_IN_HEARTBEAT_MILLIS]. Never more often than that, whatever asks.
+     */
+    fun heartbeatDue(): Boolean {
+        if (!_checkInHeartbeat.value) return false
+        val last = lastSentAtMillis ?: return true
+        return nowMillis() - last >= CHECK_IN_HEARTBEAT_MILLIS
+    }
 
     /**
      * T1: the cell this device last sent (what the server already holds for this member), for
@@ -40,6 +74,8 @@ class LocationStateHolder(
     fun reset() {
         epoch += 1
         lastSubmittedDeviceLocation = null
+        lastSentAtMillis = null
+        _checkInHeartbeat.value = false
         _state.value = LocationUiState()
     }
 
@@ -103,7 +139,11 @@ class LocationStateHolder(
         val previous = lastSubmittedDeviceLocation
         val sameCell = previous != null && previous.toCell() == location.toCell()
         val gridRefresh = if (silent && sameCell) GridLocationRefresh.None else gridRefreshFor(location)
-        if (gridRefresh == GridLocationRefresh.None) {
+        // T4c heartbeat: while a venue check-in is held, a fix that would otherwise be skipped (same
+        // cell, under 250 m) is still sent once the 5-minute floor has passed, so the server keeps
+        // seeing a fresh own location. It refreshes nothing on screen and keeps the movement anchor.
+        val heartbeat = gridRefresh == GridLocationRefresh.None && heartbeatDue()
+        if (gridRefresh == GridLocationRefresh.None && !heartbeat) {
             if (!silent) {
                 _state.update { current ->
                     current.copy(isUpdating = false, errorMessage = null)
@@ -123,7 +163,8 @@ class LocationStateHolder(
         }
         return when (result) {
             is AppResult.Success -> {
-                lastSubmittedDeviceLocation = location
+                if (!heartbeat) lastSubmittedDeviceLocation = location
+                lastSentAtMillis = nowMillis()
                 _state.update { current ->
                     current.copy(
                         // A silent send never ends a share the member started meanwhile.
@@ -164,6 +205,9 @@ class LocationStateHolder(
     companion object {
         private const val SMALL_MOVEMENT_THRESHOLD_METERS = 250.0
         private const val LARGE_MOVEMENT_THRESHOLD_METERS = 1_000.0
+
+        /** T4c: the heartbeat's floor and target, at least one send every 5 minutes while checked in. */
+        const val CHECK_IN_HEARTBEAT_MILLIS = 5L * 60_000L
     }
 }
 
