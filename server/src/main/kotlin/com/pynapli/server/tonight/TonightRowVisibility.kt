@@ -42,6 +42,19 @@ internal class TonightRowVisibility(
     }
 
     /**
+     * The union of several viewers' exclusions: the venue roster uses every participant of the caller's
+     * own session, so a couple reading "Here now" together never sees someone who blocked or hides from
+     * EITHER of them (else one partner's phone would show the other who is there).
+     */
+    suspend fun exclusionsForAll(viewerUserIds: Collection<UUID>): TonightViewerExclusions {
+        val each = viewerUserIds.distinct().map { exclusionsFor(it) }
+        return TonightViewerExclusions(
+            excludedIds = each.flatMapTo(mutableSetOf()) { it.excludedIds },
+            hiddenFromViewerIds = each.flatMapTo(mutableSetOf()) { it.hiddenFromViewerIds },
+        )
+    }
+
+    /**
      * Rows whose owner the viewer may see (the repository already applied every owner gate). With
      * [dropOnExcludedPartner] (the venue roster) a row also drops when its PARTNER is excluded: there
      * the row says "these two are at this club now", so the partner must be invisible as a whole, not

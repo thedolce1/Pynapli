@@ -1236,7 +1236,9 @@ PLAYING_TONIGHT_SPEC "T4b venue check-in". In short:
   listed venue is city-placed on the Tonight map and list whether or not it checks in, and a check-in
   keeps it city-placed for the rest of the session, so the check-in itself changes nothing anyone sees.
 - A fresh own location (reported in the last 10 minutes) is needed to check in, read "Here now", or be
-  listed or counted; mock-location apps remain a residual risk (no device attestation yet).
+  listed or counted, and check-in waits until the public cell already places the session near the
+  venue; members flagged for impossible travel drop out at once. The crowd is a 10-20 minute snapshot.
+  Mock-location apps remain a residual risk (no device attestation yet).
 - The venue never reaches the Grid, a profile, Activity, Messages, pushes, logs or the map; the row is
   hard-deleted on every end (no history table, ever); the export shows only the current check-in.
 - Not gated by plan; check-in needs photo verification and is refused to restricted tiers. Check-out and

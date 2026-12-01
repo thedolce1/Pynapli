@@ -31,6 +31,18 @@ internal interface TonightCheckInRepository {
     ): TonightVenueReach
 
     /**
+     * Whether every participant of [sessionId] is ALREADY placed near [venueId] for everyone else: no
+     * active Travel point, and a PUBLIC point (the lagging public cell the feed places by) within
+     * [placementMeters]. Until it is, a check-in would flip the session to city placement at the old
+     * spot and mark the moment, so check-in and approval wait (review 2026-12-01).
+     */
+    suspend fun publiclyPlacedNear(
+        sessionId: UUID,
+        venueId: UUID,
+        placementMeters: Double,
+    ): Boolean
+
+    /**
      * Inserts [checkIn] under the session row's lock, re-checking that the session is still live, has no
      * check-in and that the venue is listed and in reach; sets the session's precision to `city` for
      * the rest of the session (never set back).

@@ -140,21 +140,23 @@ class TonightSessionService(
      * the same "no session". A safety check-in the member armed keeps running.
      */
     suspend fun quickExit(userId: UUID): CurrentTonightSessionDto {
-        val now = clock.instant()
-        val session = repository.findCurrentForUser(userId, now)
-        if (session != null) {
-            // T4b: ending the session first drops its venue check-in in the same transaction (V141).
-            runCatching { end(session.id, userId) }
-                .onFailure { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    // Already ended by the partner or the expiry sweep in the meantime: same outcome.
-                    if (error !is TonightSessionException) throw error
-                }
+        try {
+            val now = clock.instant()
+            val session = repository.findCurrentForUser(userId, now)
+            if (session != null) {
+                // T4b: ending the session first drops its venue check-in in the same transaction (V141).
+                runCatching { end(session.id, userId) }
+                    .onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        // Already ended by the partner or the expiry sweep in the meantime: same outcome.
+                        if (error !is TonightSessionException) throw error
+                    }
+            }
+        } finally {
+            // T4b backstop: off any venue whatever happened above (no session, a failed end, an error).
+            // Best effort, and never masks the original error.
+            runCatching { checkInHooks?.checkOutAll(userId) }
         }
-        // T4b backstop: off any venue even if there was no session to end or ending it failed. Best
-        // effort: the exit itself must still answer.
-        runCatching { checkInHooks?.checkOutAll(userId) }
-            .onFailure { error -> if (error is kotlinx.coroutines.CancellationException) throw error }
         return CurrentTonightSessionDto(session = null)
     }
 

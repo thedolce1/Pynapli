@@ -901,8 +901,13 @@ class TonightVenueCheckInIntegrationTest :
                 // M3's phone went quiet 11 minutes ago: not listed, not counted, and can't read the roster.
                 world.setLocationAge(members[2], Duration.ofMinutes(11))
                 assertFalse(members[2].toString() in roster(members[0]))
-                assertNull(crowd(), "two left: below 3")
+                // The crowd is a snapshot held 10-20 minutes, so an exit never moves it at once.
+                assertEquals("3+", crowd(), "an exit is not visible in the crowd straight away")
                 assertTrue(roster(members[2]).isEmpty())
+                // Once the snapshot is due (advance() re-stamps every location, so M3 goes quiet again).
+                world.advance(TonightCrowdSnapshot.MAX_HOLD.plusMinutes(1))
+                world.setLocationAge(members[2], Duration.ofMinutes(11))
+                assertNull(crowd(), "two left: below 3")
                 assertEquals(0, world.checkIns.sweep(), "the sweep waits 30 minutes")
 
                 world.setLocationAge(members[2], Duration.ofMinutes(31))
@@ -925,6 +930,136 @@ class TonightVenueCheckInIntegrationTest :
                 assertNull(world.sessions.current(owner).session)
                 // Nothing left to end: still answers the same, with nothing to check out.
                 assertNull(world.sessions.quickExit(owner).session)
+            }
+        }
+
+        "check-in waits until the public point already places the session near the venue (review 2026-12-01)" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val arriving = dataSource.member("Ari")
+                val session = dataSource.liveSession(arriving)
+                // Was ~7 km away (a direct placement moves both cells), then the device reports the club: per
+                // V134 the public cell stays behind for 5 minutes, exactly as when someone has just arrived.
+                dataSource.exec(
+                    "UPDATE user_locations SET geom = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography WHERE user_id = ?",
+                    VENUE_LON + 0.1,
+                    VENUE_LAT,
+                    arriving,
+                )
+                dataSource.exec(
+                    "UPDATE user_locations SET own_geom = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography, updated_at = ? WHERE user_id = ?",
+                    VENUE_LON + 0.001,
+                    VENUE_LAT,
+                    Timestamp.from(world.clock.instant()),
+                    arriving,
+                )
+                world.assertCode("TONIGHT_CHECK_IN_LOCATION_STALE") {
+                    world.checkIns.checkIn(arriving, TonightCheckInRequestDto(venue.toString(), "15"))
+                }
+                assertEquals(0, dataSource.checkInRows(session))
+
+                // Once the public cell has caught up, the session is already city-placed: check-in changes nothing.
+                dataSource.exec(
+                    "UPDATE user_locations SET geom = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography WHERE user_id = ?",
+                    VENUE_LON + 0.001,
+                    VENUE_LAT,
+                    arriving,
+                )
+                world.checkIns.checkIn(arriving, TonightCheckInRequestDto(venue.toString(), "15"))
+                assertEquals(1, dataSource.checkInRows(session))
+            }
+        }
+
+        "a member flagged for impossible travel while checked in leaves the roster and the sweep checks them out" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val viewer = dataSource.member("Vic")
+                val flagged = dataSource.member("Fay")
+                dataSource.liveSession(viewer)
+                val flaggedSession = dataSource.liveSession(flagged)
+                world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.checkIn(flagged, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.advance(Duration.ofMinutes(36))
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .any { it.person.userId == flagged.toString() },
+                )
+
+                dataSource.setRiskTier(flagged, "friction")
+                assertFalse(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .any { it.person.userId == flagged.toString() },
+                )
+                assertTrue(
+                    world.checkIns
+                        .roster(flagged, venue.toString())
+                        .items
+                        .isEmpty(),
+                    "and can't read it",
+                )
+                assertEquals(1, world.checkIns.sweep())
+                assertEquals(0, dataSource.checkInRows(flaggedSession))
+            }
+        }
+
+        "a couple reading Here now never sees someone hidden from either partner" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val owner = dataSource.member("Ola")
+                val partner = dataSource.member("Pia")
+                val other = dataSource.member("Xan")
+                dataSource.insertActiveProfileLink(owner, partner)
+                dataSource.liveSession(owner, partner = partner)
+                dataSource.liveSession(other)
+                world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.approve(partner)
+                world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.advance(Duration.ofMinutes(36))
+
+                suspend fun ownerSees() =
+                    world.checkIns
+                        .roster(owner, venue.toString())
+                        .items
+                        .any { it.person.userId == other.toString() }
+                assertTrue(ownerSees())
+                // X blocked the PARTNER only: the owner's phone (beside the partner) must not show X either.
+                dataSource.exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), other, partner)
+                assertFalse(ownerSees())
+            }
+        }
+
+        "the crowd is withheld from incognito and restricted viewers" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val members = (1..3).map { dataSource.member("C$it") }
+                members.forEach {
+                    dataSource.liveSession(it)
+                    world.checkIns.checkIn(it, TonightCheckInRequestDto(venue.toString(), "15"))
+                }
+                world.advance(Duration.ofMinutes(36))
+                val incognito = dataSource.member("Inc", lonOffset = 0.004)
+                val restricted = dataSource.member("Res", lonOffset = 0.004)
+                val clean = dataSource.member("Cle", lonOffset = 0.004)
+                dataSource.exec("UPDATE discovery_settings SET incognito = true WHERE user_id = ?", incognito)
+                world.restricted += restricted
+
+                suspend fun crowdFor(viewer: UUID) =
+                    world.venues
+                        .nearby(viewer, TonightVenueNearbyRequestDto())
+                        .items
+                        .single { it.venueId == venue.toString() }
+                        .crowd
+                assertEquals("3+", crowdFor(clean))
+                assertNull(crowdFor(incognito))
+                assertNull(crowdFor(restricted))
             }
         }
     })

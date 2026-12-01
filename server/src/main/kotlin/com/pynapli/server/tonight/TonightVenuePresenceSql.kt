@@ -31,7 +31,7 @@ internal object TonightVenuePresenceSql {
               AND listed_profile.face_photo_verified_at IS NOT NULL
               AND listed_ds.grid_visible = true
               AND listed_ds.incognito = false
-              AND COALESCE(listed_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+              AND COALESCE(listed_risk.tier, 'clean') NOT IN ('friction', 'quarantine', 'terminate')
               AND (
                   listed_ds.visible_while_traveling = true
                   OR NOT EXISTS (
@@ -74,7 +74,7 @@ internal object TonightVenuePresenceSql {
                   OR NOT ST_DWithin(present_ul.own_geom, $venue.geom, ?)
                   OR present_profile.face_photo_verified_at IS NULL
                   OR COALESCE(present_ds.incognito, false)
-                  OR COALESCE(present_risk.tier, 'clean') IN ('quarantine', 'terminate')
+                  OR COALESCE(present_risk.tier, 'clean') IN ('friction', 'quarantine', 'terminate')
               )
         )
         """.trimIndent()

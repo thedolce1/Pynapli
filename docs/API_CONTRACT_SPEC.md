@@ -272,7 +272,8 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
   needsYourApproval}`. `checkIn` is sent ONLY to the session's own participants (this route, the other
   check-in routes and `GET /v1/me/tonight/session`). Errors: `403 TONIGHT_CHECK_IN_VERIFICATION_REQUIRED`,
   `403 RISK_RESTRICTED`, `409 TONIGHT_CHECK_IN_UNAVAILABLE` (incognito), `409
-  TONIGHT_CHECK_IN_LOCATION_STALE` (no own location reported in the last 10 minutes), `409
+  TONIGHT_CHECK_IN_LOCATION_STALE` (no own location reported in the last 10 minutes, or the public
+  location has not caught up yet / Travel is on: try again in a few minutes), `409
   TONIGHT_CHECK_IN_NO_LIVE_SESSION`, `409 TONIGHT_CHECK_IN_ALREADY_ACTIVE`, `400 TONIGHT_VENUE_TOO_FAR`,
   `400 INVALID_TONIGHT_CHECK_IN_DELAY`, `404 TONIGHT_VENUE_NOT_FOUND`, `429 RATE_LIMITED` (6/day and a
   30-minute cooldown).
@@ -287,7 +288,9 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
   The same empty body for anyone not checked in (live, past their own delay, within 3 km) at that venue,
   and for any malformed or unknown body. `429 RATE_LIMITED` at 60/h.
 - `TonightVenueDto` (nearby) gains `crowd?`: `"3+" | "10+" | "25+"`, photo-verified viewers only, never
-  below 3, and the same for every viewer (no viewer exclusions or match feed into it).
+  below 3, and the same for every viewer (no viewer exclusions or match feed into it); held per venue
+  for a jittered 10-20 minutes; none for incognito or restricted viewers.
+- Clients holding a check-in report their location at least every 5 minutes, moved or not.
 - Checking in sets the session's `locationPrecision` to `city` for the rest of the session and never
   changes `verifiedOnly`. Every session within 3 km of an active venue is city-placed in the feed.
 - Push kinds `tonight_check_in_proposed`, `tonight_check_in_declined` (partner only, payload `{target:

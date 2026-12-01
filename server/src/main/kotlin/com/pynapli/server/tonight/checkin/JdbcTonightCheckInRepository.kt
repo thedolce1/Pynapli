@@ -93,6 +93,41 @@ internal class JdbcTonightCheckInRepository(
         locationFreshSince: Instant,
     ): TonightVenueReach = dataSource.withConnection { connection -> connection.reach(userId, venueId, radiusMeters, locationFreshSince) }
 
+    override suspend fun publiclyPlacedNear(
+        sessionId: UUID,
+        venueId: UUID,
+        placementMeters: Double,
+    ): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT NOT EXISTS (
+                        SELECT 1
+                        FROM tonight_session_participants p
+                        JOIN tonight_venues v ON v.id = ?
+                        LEFT JOIN user_locations ul ON ul.user_id = p.user_id
+                        WHERE p.session_id = ?
+                          AND (
+                              ul.user_id IS NULL
+                              OR NOT ST_DWithin(ul.geom, v.geom, ?)
+                              OR EXISTS (
+                                  SELECT 1 FROM travel_locations tl
+                                  WHERE tl.user_id = p.user_id
+                                    AND tl.status = 'active'
+                                    AND tl.active_until IS NULL
+                              )
+                          )
+                    ) AS ready
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, venueId)
+                    statement.setObject(2, sessionId)
+                    statement.setDouble(3, placementMeters)
+                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean("ready") }
+                }
+        }
+
     override suspend fun insert(checkIn: NewTonightCheckIn): TonightCheckInInsertOutcome =
         dataSource.withConnection { connection ->
             connection.inTransaction {
@@ -317,7 +352,7 @@ internal class JdbcTonightCheckInRepository(
                       AND ST_DWithin(ul.own_geom, v.geom, ?)
                       AND pr.face_photo_verified_at IS NOT NULL
                       AND COALESCE(ds.incognito, false) = false
-                      AND COALESCE(risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                      AND COALESCE(risk.tier, 'clean') NOT IN ('friction', 'quarantine', 'terminate')
                       -- Reciprocal: only someone whose session the roster itself would list may read
                       -- it. The roster lists a session by its OWNER, so the caller's session must pass
                       -- the very same owner and presence SQL (map opt-in, the owner's visible profile,
@@ -431,7 +466,7 @@ internal class JdbcTonightCheckInRepository(
                                      OR NOT ST_DWithin(ul.own_geom, v.geom, ?)
                                      OR pr.face_photo_verified_at IS NULL
                                      OR COALESCE(ds.incognito, false)
-                                     OR COALESCE(risk.tier, 'clean') IN ('quarantine', 'terminate')
+                                     OR COALESCE(risk.tier, 'clean') IN ('friction', 'quarantine', 'terminate')
                                  )
                            )
                     ),

@@ -6,6 +6,7 @@ import com.pynapli.server.notifications.NotificationPublisher
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.safety.RiskPolicyService
+import com.pynapli.server.tonight.JdbcTonightFeedRepository
 import com.pynapli.server.tonight.TONIGHT_MODE_TOGETHER
 import com.pynapli.server.tonight.TonightCheckInHooks
 import com.pynapli.server.tonight.TonightFeedMatch
@@ -56,6 +57,7 @@ class TonightCheckInService internal constructor(
 ) : TonightCheckInHooks,
     TonightVenueCrowd {
     private val logger = LoggerFactory.getLogger(TonightCheckInService::class.java)
+    private val crowdSnapshot = TonightCrowdSnapshot(random)
 
     suspend fun checkIn(
         userId: UUID,
@@ -70,6 +72,7 @@ class TonightCheckInService internal constructor(
         if (repository.findForSession(session.sessionId) != null) throw TonightSessionException(ALREADY_ACTIVE)
         val freshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS)
         requireReach(repository.venueReach(userId, venueId, TonightCheckInRules.CHECK_IN_RADIUS_METERS, freshSince))
+        requirePubliclyPlaced(session.sessionId, venueId)
         // Spent only once everything else passed; keyed by member, never by venue. The cooldown first,
         // so an attempt it refuses never costs one of the day's check-ins.
         spend(userId, RateLimitedAction.TONIGHT_CHECK_IN_COOLDOWN)
@@ -127,6 +130,7 @@ class TonightCheckInService internal constructor(
                 now.minus(TonightCheckInRules.LOCATION_FRESHNESS),
             ),
         )
+        requirePubliclyPlaced(pending.sessionId, pending.venueId)
         if (!repository.approve(pending.sessionId, userId, now)) throw TonightSessionException(CHECK_IN_NOT_FOUND)
         return current(userId)
     }
@@ -166,7 +170,9 @@ class TonightCheckInService internal constructor(
                 ?: return EMPTY_ROSTER
         val viewerMatch = feedRepository.viewerMatchContext(userId, now)
         if (!viewerMatch.viewerPhotoVerified) return EMPTY_ROSTER
-        val exclusions = rowVisibility.exclusionsFor(userId)
+        // Both partners' exclusions: neither partner's phone may show someone hidden from the other.
+        val ownParticipants = repository.liveSessionFor(userId, now)?.participantUserIds ?: listOf(userId)
+        val exclusions = rowVisibility.exclusionsForAll(ownParticipants + userId)
         val rows =
             rowVisibility
                 .visible(
@@ -192,24 +198,31 @@ class TonightCheckInService internal constructor(
      * delay, every participant there by a fresh report, photo-verified, not incognito or restricted, the
      * owner passing the roster's listing gates), bucketed, never below 3. ANONYMOUS and the same for
      * every viewer: no viewer exclusions, no viewer match, the viewer's own session counted like any
-     * other, so hiding, blocking or comparing accounts can never move it. Photo-verified viewers only;
-     * everyone else gets none.
+     * other, so hiding, blocking or comparing accounts can never move it. Served from a per-venue
+     * snapshot refreshed at a jittered 10-20 minutes ([TonightCrowdSnapshot]), so a member leaving (or
+     * pausing, going incognito...) never moves it at once: arrivals already wait for their delay, and
+     * now exits wait too. Photo-verified, non-incognito, unrestricted viewers only; everyone else gets
+     * none.
      */
     override suspend fun crowdFor(
         viewerUserId: UUID,
         venueIds: List<UUID>,
     ): Map<UUID, String> {
         if (venueIds.isEmpty()) return emptyMap()
-        if (!repository.memberState(viewerUserId).photoVerified) return emptyMap()
+        val viewer = repository.memberState(viewerUserId)
+        if (!viewer.photoVerified || viewer.incognito) return emptyMap()
+        if (riskPolicyService?.isSocialActionRestricted(viewerUserId) == true) return emptyMap()
         val now = clock.instant()
-        return repository
-            .crowdCounts(
-                venueIds = venueIds,
-                now = now,
-                radiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
-                locationFreshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS),
-            ).mapNotNull { (venueId, count) -> TonightVenueCrowdBuckets.of(count)?.let { venueId to it } }
-            .toMap()
+        return crowdSnapshot.read(venueIds, now) { stale ->
+            repository
+                .crowdCounts(
+                    venueIds = stale,
+                    now = now,
+                    radiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
+                    locationFreshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS),
+                ).mapNotNull { (venueId, count) -> TonightVenueCrowdBuckets.of(count)?.let { venueId to it } }
+                .toMap()
+        }
     }
 
     /**
@@ -269,6 +282,20 @@ class TonightCheckInService internal constructor(
         // TRUST_AND_SAFETY_SPEC "Location Spoofing": the tier an impossible-travel signal raises (friction
         // and up) also turns Travel mode off; a check-in rests on the same location, so it is off too.
         if (riskPolicyService?.isTravelRestricted(userId) == true) throw TonightSessionException(UNAVAILABLE)
+    }
+
+    /**
+     * The session must already be placed by city near the venue for everyone else (public point within
+     * the feed's venue placement distance, no Travel point), so the check-in changes nothing anyone sees.
+     * The public cell trails the device by a few minutes after arriving: "try again in a few minutes".
+     */
+    private suspend fun requirePubliclyPlaced(
+        sessionId: UUID,
+        venueId: UUID,
+    ) {
+        if (!repository.publiclyPlacedNear(sessionId, venueId, JdbcTonightFeedRepository.VENUE_CITY_PLACEMENT_METERS)) {
+            throw TonightSessionException(LOCATION_STALE)
+        }
     }
 
     private fun requireReach(reach: TonightVenueReach) {
