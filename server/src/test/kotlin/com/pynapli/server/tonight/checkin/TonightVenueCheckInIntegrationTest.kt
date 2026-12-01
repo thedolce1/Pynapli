@@ -65,7 +65,9 @@ import kotlin.test.assertTrue
  * Tonight T4b venue check-in (PLAYING_TONIGHT_SPEC "Venue check-in (T4)") over the real schema: the
  * check-in gates, the "Here now" roster and its identical empty answer, the crowd buckets, city
  * placement on the feed, no venue on any other surface, every end path deleting the row, the export,
- * the together-session approval flow and its neutral pushes, and the rate limits.
+ * the together-session approval flow and its neutral pushes, the rate limits, and the 2026-11-30
+ * privacy review fixes (a viewer-independent crowd, the whole-row partner drop, the reciprocal owner
+ * gate, sticky and proactive city placement, fresh-location gates).
  */
 class TonightVenueCheckInIntegrationTest :
     StringSpec({
@@ -75,7 +77,7 @@ class TonightVenueCheckInIntegrationTest :
             PynapliTestDatabase.reset()
         }
 
-        "a solo check-in is live after a jittered delay, forces verified-only, and check-out restores it" {
+        "a solo check-in is live after a jittered delay, leaves verified-only alone, and stays city-placed after check-out" {
             runBlocking {
                 val world = CheckInWorld(dataSource)
                 val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
@@ -93,8 +95,9 @@ class TonightVenueCheckInIntegrationTest :
                 val delay = Duration.between(start, Instant.parse(checkIn.visibleFrom))
                 assertTrue(delay >= Duration.ofMinutes(10) && delay <= Duration.ofMinutes(20), "delay $delay")
                 assertTrue(!Instant.parse(checkIn.hardExpiresAt).isAfter(start.plus(Duration.ofHours(6))))
-                assertTrue(current.session!!.verifiedOnly, "checking in forces verified-only")
-                assertTrue(dataSource.verifiedOnly(session))
+                assertFalse(current.session!!.verifiedOnly, "checking in never touches verified-only")
+                assertFalse(dataSource.verifiedOnly(session))
+                assertEquals("city", dataSource.precision(session), "placed by city from check-in")
                 // The owner's own current session carries it too (participants only).
                 assertNotNull(
                     world.sessions
@@ -105,7 +108,8 @@ class TonightVenueCheckInIntegrationTest :
 
                 val after = world.checkIns.checkOut(owner)
                 assertNull(after.session?.checkIn)
-                assertFalse(dataSource.verifiedOnly(session), "the owner's own choice comes back")
+                assertFalse(dataSource.verifiedOnly(session))
+                assertEquals("city", dataSource.precision(session), "check-out never flips the placement back")
                 assertEquals(0, dataSource.checkInRows())
                 // Idempotent.
                 world.checkIns.checkOut(owner)
@@ -146,6 +150,12 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.liveSession(restricted)
                 world.restricted += restricted
                 world.assertCode("RISK_RESTRICTED") { world.checkIns.checkIn(restricted, request()) }
+
+                // Flagged for location spoofing (the travel-restricted tier): no check-in.
+                val spoofer = dataSource.member("Spo")
+                dataSource.liveSession(spoofer)
+                world.friction += spoofer
+                world.assertCode("TONIGHT_CHECK_IN_UNAVAILABLE") { world.checkIns.checkIn(spoofer, request()) }
 
                 val incognito = dataSource.member("Ivy")
                 dataSource.liveSession(incognito)
@@ -192,7 +202,7 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
 
-                world.clock.advance(Duration.ofMinutes(5))
+                world.advance(Duration.ofMinutes(5))
                 assertTrue(
                     world.checkIns
                         .roster(viewer, venue.toString())
@@ -200,7 +210,7 @@ class TonightVenueCheckInIntegrationTest :
                         .isEmpty(),
                 )
 
-                world.clock.advance(Duration.ofMinutes(16))
+                world.advance(Duration.ofMinutes(16))
                 val roster = world.checkIns.roster(viewer, venue.toString())
                 val row = roster.items.single()
                 assertEquals(otherSession.toString(), row.sessionId)
@@ -228,7 +238,7 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.liveSession(atOther)
                 world.checkIns.checkIn(alone, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.checkIns.checkIn(atOther, TonightCheckInRequestDto(elsewhere.toString(), "15"))
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
 
                 fun encode(response: TonightFeedResponseDto) = world.json.encodeToString(TonightFeedResponseDto.serializer(), response)
                 val realEmpty = encode(world.checkIns.roster(alone, venue.toString()))
@@ -269,7 +279,7 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.exec("UPDATE profiles SET face_photo_verified_at = NULL WHERE user_id = ?", goesUnverified)
                 dataSource.exec("UPDATE discovery_settings SET incognito = true WHERE user_id = ?", goesIncognito)
                 dataSource.setRiskTier(goesRestricted, "quarantine")
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
 
                 val ids =
                     world.checkIns
@@ -299,7 +309,7 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.liveSession(other)
                 world.checkIns.checkIn(hiddenFromMap, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
 
                 assertTrue(
                     world.checkIns
@@ -340,7 +350,7 @@ class TonightVenueCheckInIntegrationTest :
                 dataSource.liveSession(other)
                 world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
                 assertEquals(
                     1,
                     world.checkIns
@@ -368,48 +378,60 @@ class TonightVenueCheckInIntegrationTest :
                 assertEquals(0, dataSource.checkInRows(viewerSession))
                 assertEquals(1, dataSource.checkInRows())
                 assertFalse(dataSource.verifiedOnly(viewerSession))
+                assertEquals("city", dataSource.precision(viewerSession), "the sweep never flips the placement back")
             }
         }
 
-        "the feed places a checked-in session by city (even at zone precision), and puts it back after" {
+        "the feed places every session near a listed venue by city, check-in or not, and a check-in keeps it there" {
             runBlocking {
                 val world = CheckInWorld(dataSource)
                 dataSource.insertCity("Paris", "FR", VENUE_LAT, VENUE_LON)
                 val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
                 val owner = dataSource.member("Olive")
+                val bystander = dataSource.member("Bram", lonOffset = 0.002)
+                // ~4.4 km east: past the 3 km venue placement distance.
+                val farAway = dataSource.member("Fern", lonOffset = 0.06)
                 val viewer = dataSource.member("Wes", lonOffset = 0.004)
                 val unverifiedViewer = dataSource.member("Uma", lonOffset = 0.004, verified = false)
-                dataSource.liveSession(owner, precision = "zone")
+                val ownerSession = dataSource.liveSession(owner, precision = "zone")
+                val bystanderSession = dataSource.liveSession(bystander, precision = "zone")
+                dataSource.liveSession(farAway, precision = "zone")
 
-                fun row(feed: TonightFeedResponseDto) = feed.items.single { it.person.userId == owner.toString() }
-                val before = row(world.feed.feed(viewer, 50_000, null, 100))
-                assertTrue(before.bubbleKey!!.startsWith("z:"), before.bubbleKey)
+                suspend fun row(
+                    of: UUID,
+                    viewerId: UUID = viewer,
+                ) = world.feed
+                    .feed(viewerId, 50_000, null, 100)
+                    .items
+                    .single { it.person.userId == of.toString() }
+
+                // Nobody has checked in: near the venue is city-placed already, far from it is not.
+                val near = row(bystander)
+                assertTrue(near.bubbleKey!!.startsWith("c:"), near.bubbleKey)
+                assertTrue(near.person.distanceLabel!!.startsWith("Paris area"), near.person.distanceLabel)
+                assertTrue(row(owner).bubbleKey!!.startsWith("c:"), "the same before checking in")
+                assertTrue(row(farAway).bubbleKey!!.startsWith("z:"), row(farAway).bubbleKey)
+                assertEquals("zone", dataSource.precision(bystanderSession), "placement only, nothing stored")
 
                 world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "30"))
                 val during = world.feed.feed(viewer, 50_000, null, 100)
-                val placed = row(during)
+                val placed = during.items.single { it.person.userId == owner.toString() }
                 assertTrue(placed.bubbleKey!!.startsWith("c:"), placed.bubbleKey)
                 assertTrue(placed.person.distanceLabel!!.startsWith("Paris area"), placed.person.distanceLabel)
                 val duringJson = world.json.encodeToString(TonightFeedResponseDto.serializer(), during)
                 assertFalse(duringJson.contains(VENUE_NAME), duringJson)
                 assertFalse(duringJson.contains(venue.toString()), duringJson)
-                // Verified-only while checked in: an unverified viewer doesn't see the session at all.
-                assertTrue(
-                    world.feed
-                        .feed(unverifiedViewer, 50_000, null, 100)
-                        .items
-                        .none { it.person.userId == owner.toString() },
-                )
+                // Verified-only is never forced: an unverified viewer still sees the session.
+                assertFalse(dataSource.verifiedOnly(ownerSession))
+                assertNotNull(row(owner, viewerId = unverifiedViewer))
 
+                // After check-out, and even once the venue is no longer listed, the session that checked
+                // in stays city-placed for the rest of the session; one that never checked in goes back.
                 world.checkIns.checkOut(owner)
-                val after = row(world.feed.feed(viewer, 50_000, null, 100))
-                assertTrue(after.bubbleKey!!.startsWith("z:"), after.bubbleKey)
-                assertTrue(
-                    world.feed
-                        .feed(unverifiedViewer, 50_000, null, 100)
-                        .items
-                        .any { it.person.userId == owner.toString() },
-                )
+                TonightVenueModerationService(JdbcTonightVenueRepository(dataSource)).close(venue.toString(), "ops-1", "closed for good")
+                assertTrue(row(owner).bubbleKey!!.startsWith("c:"), row(owner).bubbleKey)
+                assertEquals("city", dataSource.precision(ownerSession))
+                assertTrue(row(bystander).bubbleKey!!.startsWith("z:"), row(bystander).bubbleKey)
             }
         }
 
@@ -422,7 +444,7 @@ class TonightVenueCheckInIntegrationTest :
                 val viewer = dataSource.member("Wes", lonOffset = 0.004)
                 dataSource.liveSession(owner)
                 world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
                 graph.activity.sendFlirt(owner, viewer)
 
                 val seen =
@@ -453,7 +475,7 @@ class TonightVenueCheckInIntegrationTest :
             }
         }
 
-        "the crowd is per viewer, bucketed, and never shown below 3 or to unverified viewers" {
+        "the crowd is the same for every viewer, bucketed, and never shown below 3 or to unverified viewers" {
             assertNull(TonightVenueCrowdBuckets.of(0))
             assertNull(TonightVenueCrowdBuckets.of(2))
             assertEquals("3+", TonightVenueCrowdBuckets.of(3))
@@ -475,6 +497,7 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(lone, TonightCheckInRequestDto(quiet.toString(), "15"))
                 val viewer = dataSource.member("Vic", lonOffset = 0.004)
                 val blockedViewer = dataSource.member("Bob", lonOffset = 0.004)
+                val hidingViewer = dataSource.member("Hal", lonOffset = 0.004)
                 val unverifiedViewer = dataSource.member("Una", lonOffset = 0.004, verified = false)
                 dataSource.exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), owners.first(), blockedViewer)
 
@@ -486,10 +509,21 @@ class TonightVenueCheckInIntegrationTest :
 
                 // Before anyone's delay has passed: nothing.
                 assertNull(crowds(viewer)[venue.toString()])
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
                 assertEquals("3+", crowds(viewer)[venue.toString()])
                 assertNull(crowds(viewer)[quiet.toString()], "below 3 shows nothing")
-                assertNull(crowds(blockedViewer)[venue.toString()], "a viewer blocked by one of them counts one fewer")
+                // No viewer input at all: a block either way, a hide (and taking it back), or being one of
+                // the people counted never moves it, so it can't confirm that one person is there.
+                assertEquals("3+", crowds(blockedViewer)[venue.toString()], "blocked by one of them: the same count")
+                dataSource.exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), viewer, owners.last())
+                assertEquals("3+", crowds(viewer)[venue.toString()], "blocking one of them: the same count")
+                assertEquals("3+", crowds(hidingViewer)[venue.toString()])
+                dataSource.exec("INSERT INTO user_hidden_profiles (id, hider_user_id, hidden_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), hidingViewer, owners[1])
+                assertEquals("3+", crowds(hidingViewer)[venue.toString()], "hiding one of them: the same count")
+                dataSource.exec("DELETE FROM user_hidden_profiles WHERE hider_user_id = ?", hidingViewer)
+                assertEquals("3+", crowds(hidingViewer)[venue.toString()], "unhiding: the same count")
+                assertEquals("3+", crowds(owners.first())[venue.toString()], "one of the three counts themselves too")
+                assertEquals(crowds(viewer), crowds(blockedViewer), "two viewers see the same crowds")
                 assertNull(crowds(unverifiedViewer)[venue.toString()], "unverified viewers never get a crowd")
                 assertTrue(crowds(unverifiedViewer).containsKey(venue.toString()), "the venue itself is still listed")
             }
@@ -537,10 +571,10 @@ class TonightVenueCheckInIntegrationTest :
                 checkedIn().let { (_, session) ->
                     // The hard cap: a session that outlives 6 hours still loses its check-in.
                     dataSource.exec("UPDATE tonight_sessions SET expires_at = ? WHERE id = ?", Timestamp.from(world.clock.instant().plus(Duration.ofHours(8))), session)
-                    world.clock.advance(Duration.ofHours(6).plusMinutes(1))
+                    world.advance(Duration.ofHours(6).plusMinutes(1))
                     world.checkIns.sweep()
                     assertEquals(0, dataSource.checkInRows(session), "6-hour cap")
-                    world.clock.advance(Duration.ofHours(-6).minusMinutes(1))
+                    world.advance(Duration.ofHours(-6).minusMinutes(1))
                 }
 
                 // Unlink: a together session ends, and its check-in with it.
@@ -554,11 +588,12 @@ class TonightVenueCheckInIntegrationTest :
                 JdbcProfileLinkRepository(dataSource).unlinkCurrent(owner)
                 assertEquals(0, dataSource.checkInRows(together), "unlink")
 
-                // The venue closed by an admin: every check-in there goes, and verified-only comes back.
+                // The venue closed by an admin: every check-in there goes, and nothing is restored.
                 val (_, atClosing) = checkedIn()
                 TonightVenueModerationService(JdbcTonightVenueRepository(dataSource)).close(venue.toString(), "ops-1", "closed for good")
                 assertEquals(0, dataSource.checkInRows(atClosing), "venue closed")
                 assertFalse(dataSource.verifiedOnly(atClosing))
+                assertEquals("city", dataSource.precision(atClosing))
                 assertEquals(0, dataSource.checkInRows())
             }
         }
@@ -615,7 +650,7 @@ class TonightVenueCheckInIntegrationTest :
                 // The proposer can't approve their own proposal.
                 world.assertCode("TONIGHT_CHECK_IN_NOT_FOUND") { world.checkIns.approve(owner) }
 
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
                 assertTrue(
                     world.checkIns
                         .roster(viewer, venue.toString())
@@ -632,7 +667,7 @@ class TonightVenueCheckInIntegrationTest :
                         .isEmpty(),
                     "the delay counts again from approval",
                 )
-                world.clock.advance(Duration.ofMinutes(36))
+                world.advance(Duration.ofMinutes(36))
                 assertEquals(
                     listOf(together.toString()),
                     world.checkIns
@@ -661,10 +696,10 @@ class TonightVenueCheckInIntegrationTest :
 
                 // A stale proposal is dropped by the sweep after 15 minutes, neutrally. (A minute later, so
                 // its pushes are a new proposal's, not the declined one's.)
-                world.clock.advance(Duration.ofMinutes(1))
+                world.advance(Duration.ofMinutes(1))
                 world.clearCooldown(owner)
                 world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
-                world.clock.advance(Duration.ofMinutes(16))
+                world.advance(Duration.ofMinutes(16))
                 world.checkIns.sweep()
                 assertEquals(0, dataSource.checkInRows(together))
 
@@ -723,8 +758,8 @@ class TonightVenueCheckInIntegrationTest :
                 world.checkIns.checkIn(owner, request)
                 world.checkIns.checkOut(owner)
                 world.assertCode("RATE_LIMITED") { world.checkIns.checkIn(owner, request) }
-                // The refused attempt spent a daily unit too; four more fit after cooldowns.
-                repeat(4) {
+                // The cooldown refused it before the daily unit was spent: five more fit after cooldowns.
+                repeat(5) {
                     world.clearCooldown(owner)
                     world.checkIns.checkIn(owner, request)
                     world.checkIns.checkOut(owner)
@@ -747,6 +782,151 @@ class TonightVenueCheckInIntegrationTest :
                 world.assertCode("RATE_LIMITED") { world.checkIns.roster(reader, venue.toString()) }
             }
         }
+
+        "a partner the viewer may not see drops the couple's whole row from the roster" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val owner = dataSource.member("Ola")
+                val partner = dataSource.member("Pia")
+                val viewer = dataSource.member("Vic")
+                dataSource.insertActiveProfileLink(owner, partner)
+                val together = dataSource.liveSession(owner, partner = partner)
+                dataSource.liveSession(viewer)
+                world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.approve(partner)
+                world.advance(Duration.ofMinutes(36))
+
+                suspend fun seen() =
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .map { it.sessionId }
+                assertEquals(listOf(together.toString()), seen(), "without the block the couple is listed")
+
+                dataSource.exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), partner, viewer)
+                assertTrue(seen().isEmpty(), "the partner blocked the viewer: the whole row goes, owner included")
+            }
+        }
+
+        "the roster gate is reciprocal through the session owner: a together partner whose owner is off the Grid reads nothing" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val owner = dataSource.member("Ola")
+                val partner = dataSource.member("Pia")
+                val other = dataSource.member("Bea")
+                dataSource.insertActiveProfileLink(owner, partner)
+                dataSource.liveSession(owner, partner = partner)
+                val otherSession = dataSource.liveSession(other)
+                world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.approve(partner)
+                world.advance(Duration.ofMinutes(36))
+
+                suspend fun partnerSees() =
+                    world.checkIns
+                        .roster(partner, venue.toString())
+                        .items
+                        .map { it.sessionId }
+                assertEquals(listOf(otherSession.toString()), partnerSees(), "while the owner is listable")
+
+                // The partner's own gates all still pass; only the session's owner left the Grid.
+                dataSource.exec("UPDATE discovery_settings SET grid_visible = false WHERE user_id = ?", owner)
+                assertTrue(partnerSees().isEmpty(), "the couple can't be listed, so the partner can't read it")
+                assertTrue(
+                    world.checkIns
+                        .roster(other, venue.toString())
+                        .items
+                        .isEmpty(),
+                    "and the couple is never listed",
+                )
+            }
+        }
+
+        "checking in and approving need a location reported in the last 10 minutes" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val owner = dataSource.member("Olive")
+                dataSource.liveSession(owner)
+                val request = TonightCheckInRequestDto(venue.toString(), "15")
+
+                world.setLocationAge(owner, Duration.ofMinutes(11))
+                world.assertCode("TONIGHT_CHECK_IN_LOCATION_STALE") { world.checkIns.checkIn(owner, request) }
+                assertEquals(0, dataSource.checkInRows())
+                world.setLocationAge(owner, Duration.ofMinutes(9))
+                world.checkIns.checkIn(owner, request)
+                assertEquals(1, dataSource.checkInRows())
+
+                val lead = dataSource.member("Lin")
+                val partner = dataSource.member("Kai")
+                dataSource.insertActiveProfileLink(lead, partner)
+                val together = dataSource.liveSession(lead, partner = partner)
+                world.checkIns.checkIn(lead, request)
+                world.setLocationAge(partner, Duration.ofMinutes(11))
+                world.assertCode("TONIGHT_CHECK_IN_LOCATION_STALE") { world.checkIns.approve(partner) }
+                world.setLocationAge(partner, Duration.ZERO)
+                world.checkIns.approve(partner)
+                assertEquals(1, dataSource.checkInRows(together))
+            }
+        }
+
+        "a stale location takes a member off the roster and the crowd, closes their roster, and the sweep checks them out after 30 minutes" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val members = (1..3).map { dataSource.member("M$it") }
+                val sessions = members.map { dataSource.liveSession(it) }
+                members.forEach { world.checkIns.checkIn(it, TonightCheckInRequestDto(venue.toString(), "15")) }
+                val viewer = dataSource.member("Vic", lonOffset = 0.004)
+                world.advance(Duration.ofMinutes(36))
+
+                suspend fun crowd() =
+                    world.venues
+                        .nearby(viewer, TonightVenueNearbyRequestDto())
+                        .items
+                        .single { it.venueId == venue.toString() }
+                        .crowd
+
+                suspend fun roster(of: UUID) =
+                    world.checkIns
+                        .roster(of, venue.toString())
+                        .items
+                        .map { it.person.userId }
+                assertEquals("3+", crowd())
+                assertTrue(members[2].toString() in roster(members[0]))
+
+                // M3's phone went quiet 11 minutes ago: not listed, not counted, and can't read the roster.
+                world.setLocationAge(members[2], Duration.ofMinutes(11))
+                assertFalse(members[2].toString() in roster(members[0]))
+                assertNull(crowd(), "two left: below 3")
+                assertTrue(roster(members[2]).isEmpty())
+                assertEquals(0, world.checkIns.sweep(), "the sweep waits 30 minutes")
+
+                world.setLocationAge(members[2], Duration.ofMinutes(31))
+                assertEquals(1, world.checkIns.sweep())
+                assertEquals(0, dataSource.checkInRows(sessions[2]))
+                assertEquals(2, dataSource.checkInRows())
+            }
+        }
+
+        "quick exit ends the session and its check-in, and still checks out when there is no session to end" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val owner = dataSource.member("Olive")
+                val session = dataSource.liveSession(owner)
+                world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
+
+                assertNull(world.sessions.quickExit(owner).session)
+                assertEquals(0, dataSource.checkInRows(session))
+                assertNull(world.sessions.current(owner).session)
+                // Nothing left to end: still answers the same, with nothing to check out.
+                assertNull(world.sessions.quickExit(owner).session)
+            }
+        }
     })
 
 private const val VENUE_NAME = "Club Nyx Velvet"
@@ -756,12 +936,15 @@ private const val HIDDEN_ADDRESS = "riley.hidden@example.com"
 
 /** The services a checked-in member touches, wired as ServerDependencies wires them, on a test clock. */
 private class CheckInWorld(
-    dataSource: DataSource,
+    private val dataSource: DataSource,
 ) {
     val graph = ContactBlockTestGraph(dataSource)
     val clock = CheckInTestClock(Instant.now())
     val rateLimits = CountingRateLimitRepository()
     val restricted = mutableSetOf<UUID>()
+
+    // Members at the travel-restricted ("friction") tier, the one an impossible-travel signal raises.
+    val friction = mutableSetOf<UUID>()
     val json = Json { encodeDefaults = true }
     val sessionRepository = JdbcTonightSessionRepository(dataSource)
     private val feedRepository = JdbcTonightFeedRepository(dataSource)
@@ -784,7 +967,11 @@ private class CheckInWorld(
             notificationPublisher = graph.notifications,
             riskPolicyService =
                 RiskPolicyService(loadRiskState = { id ->
-                    if (id in restricted) AccountRiskStateRecord(id, 90, "quarantine", null, null, Instant.now()) else null
+                    when (id) {
+                        in restricted -> AccountRiskStateRecord(id, 90, "quarantine", null, null, Instant.now())
+                        in friction -> AccountRiskStateRecord(id, 40, "friction", null, null, Instant.now())
+                        else -> null
+                    }
                 }),
             clock = clock,
             random = java.util.Random(7),
@@ -812,6 +999,23 @@ private class CheckInWorld(
             rateLimitService = null,
             crowd = checkIns,
         )
+
+    /**
+     * Moves the test clock and, as members' phones would meanwhile, stamps every stored location as
+     * reported at the new time (the freshness gates compare `updated_at` with the service clock).
+     */
+    fun advance(duration: Duration) {
+        clock.advance(duration)
+        dataSource.exec("UPDATE user_locations SET updated_at = ?", Timestamp.from(clock.instant()))
+    }
+
+    /** [userId]'s own location was last reported [age] before the test clock's now. */
+    fun setLocationAge(
+        userId: UUID,
+        age: Duration,
+    ) {
+        dataSource.exec("UPDATE user_locations SET updated_at = ? WHERE user_id = ?", Timestamp.from(clock.instant().minus(age)), userId)
+    }
 
     /** The 30-minute cooldown has passed (counters never expire in tests). */
     fun clearCooldown(userId: UUID) {
@@ -866,7 +1070,7 @@ private suspend fun hideFromWorld(
     dataSource.liveSession(target)
     world.checkIns.checkIn(blocker, TonightCheckInRequestDto(venue.toString(), "15"))
     world.checkIns.checkIn(target, TonightCheckInRequestDto(venue.toString(), "15"))
-    world.clock.advance(Duration.ofMinutes(36))
+    world.advance(Duration.ofMinutes(36))
     val targetSees =
         world.checkIns
             .roster(target, venue.toString())
@@ -993,6 +1197,17 @@ private fun DataSource.verifiedOnly(sessionId: UUID): Boolean =
             statement.executeQuery().use { rs ->
                 rs.next()
                 rs.getBoolean(1)
+            }
+        }
+    }
+
+private fun DataSource.precision(sessionId: UUID): String =
+    connection.use { connection ->
+        connection.prepareStatement("SELECT location_precision FROM tonight_sessions WHERE id = ?").use { statement ->
+            statement.setObject(1, sessionId)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getString(1)
             }
         }
     }
