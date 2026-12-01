@@ -241,19 +241,31 @@ check-ins, counts or rosters, and no client UI.
   OSM change/missing markers, closure report count and flag), `tonight_venue_suggestions` (no
   coordinates; the author is dropped once an admin decides) and `tonight_venue_closure_reports` (keyed
   HMAC token of member + venue, never the member id).
-- OSM import: `scripts/generate-tonight-venues.sh` writes a versioned TSV; `TonightVenueDatasetLoader`
-  UPSERTS it at startup (new elements wait for review; a renamed or moved venue goes back to review; a
-  venue gone from OSM is flagged, never deleted; admin decisions and edits otherwise survive; an empty
-  dataset flags nothing). No dataset is committed yet, so the loader skips and only admin-added venues
-  exist until the founder runs the script.
+- OSM import: `scripts/generate-tonight-venues.sh` writes a versioned TSV (refuses an Overpass remark
+  or fewer than 100 venues; drops `access=private` and lifecycle-tagged elements);
+  `TonightVenueDatasetLoader` UPSERTS it at startup under a transaction lock, once per version, and a
+  failed load never blocks boot. A dataset never overwrites the live name, point or city: OSM's values
+  are kept beside them (`osm_*`) for the admin to apply by editing. New elements wait for review; an OSM
+  rename or a move over 75 m flags the venue and sends an active one back to review (a loader audit
+  row); a smaller nudge changes nothing visible; a venue gone from OSM is flagged once per drop-out,
+  never deleted, and not raised again after an admin decides; an empty dataset flags nothing. No
+  dataset is committed yet, so the loader skips and only admin-added venues exist until the founder
+  runs the script.
 - Member routes (`POST /v1/tonight/venues/nearby | suggest | report-closed`): nearby lists active
   venues within a Grid radius step (at most 50 km) of the member's own cell, with a coarse distance
   bucket and never anyone's coordinates; members may suggest any kind except a plain nightclub, naming
-  the city through place search; three distinct closure reports flag a venue for an admin, never hide
-  it. Limits: 120 lists/h, 5 suggestions/day, 10 closure reports/day.
+  the city through place search, with no map links or typed coordinates anywhere in the text; three
+  distinct closure reports flag a venue for an admin, never hide it. Limits: 120 lists/h (fails open),
+  5 suggestions/day and 10 closure reports/day (fail closed; suggestions also capped at 5 per 24 h in
+  the database).
 - Admin routes (`/v1/admin/tonight-venues`): review, approve, reject, edit, close, reopen; suggestions
-  approve (the admin places the venue) or reject. Operator-level, reason required, audited.
-- Account deletion removes the member's still-pending suggestions; the data export lists them.
+  approve (the admin places the venue) or reject. Approving needs `confirmedPublicBusiness: true`
+  (never a private home or a house party). Operator-level, reason required, audited. Every decision,
+  edits included, clears the venue's flags and closure reports; the flagged list is newest flag first
+  with a cursor. Deciding a suggestion drops its author, note, website and OSM link.
+- Closure report tokens are stored by the day and swept after 90 days (the Tonight maintenance tick).
+- Account deletion removes the member's still-pending suggestions and, recomputing their token per
+  venue, their closure reports; the data export lists their pending suggestions.
 - The check-in table (T4b) must never get a history table: a check-in says where a member is now.
 
 Next: **T4b** check-in backend (free for photo-verified members) and **T4c** client UI.

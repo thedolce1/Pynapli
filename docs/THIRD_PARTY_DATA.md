@@ -30,10 +30,13 @@ Datasets bundled into the product, with their licenses and attribution obligatio
   (or the changes) must be offered under ODbL. Counsel to confirm the share-alike scope before launch.
 - **Attribution:** "© OpenStreetMap contributors (ODbL)" (`LegalLinks.OSM_ATTRIBUTION`), linking to
   https://www.openstreetmap.org/copyright (`LegalLinks.OSM`).
-- **Regeneration:** `scripts/generate-tonight-venues.sh [overpass.json]` (Overpass query in the header;
-  needs curl, jq, gzip). The TSV header carries a version, generation date, source and licence line. A
-  new version is UPSERTED, never replaced: new venues wait for review, a venue OSM renamed or moved goes
-  back to review, a venue gone from OSM is flagged for an admin, and admin decisions otherwise survive.
+- **Regeneration:** `scripts/generate-tonight-venues.sh [--allow-small] [overpass.json]` (Overpass query
+  in the header; needs curl, jq, gzip). It refuses an Overpass `remark` (incomplete result) and fewer
+  than 100 venues, and drops `access=private` and lifecycle-tagged elements. The TSV header carries a
+  UTC timestamp version, generation time, source and licence line. A new version is UPSERTED, never
+  replaced, and never overwrites the live name or point: OSM's values sit beside them for an admin to
+  apply; a rename or a move over 75 m sends the venue back to review, a venue gone from OSM is flagged,
+  and admin decisions and edits survive.
 - **Not yet shipped:** no dataset resource is committed (T4a). Without it the loader skips quietly and
   only admin-added venues exist. Committing the generated `.gz` is the step that imports OSM data.
 - **In the app:** every nearby-venue answer carries the attribution line for the client to show with
