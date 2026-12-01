@@ -4,6 +4,7 @@ import com.pynapli.app.PynapliAppGraph
 import com.pynapli.app.grid.GridStateHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -35,7 +36,7 @@ import kotlin.time.Duration.Companion.seconds
  *   movement still updates the home cell silently but never refetches the Grid.
  *
  * - Tonight T4c heartbeat: while [LocationStateHolder.checkInHeartbeat] is on (a venue check-in is
- *   held), the last fix this watch delivered is sent again once [LocationStateHolder.heartbeatDue]
+ *   held, or the member has the venue picker or check-in confirmation open), the last fix this watch delivered is sent again once [LocationStateHolder.heartbeatDue]
  *   says 5 minutes have passed, even though the member has not moved (the OS watch only reports
  *   after 200 m, so a member standing in a club gets no new fix). Only while the watch is running:
  *   [stop] forgets the fix, so a backgrounded app or a hidden tab never re-asserts an old place; the
@@ -84,16 +85,27 @@ class ForegroundLocationFollower(
     }
 
     /**
-     * Checks once per [heartbeatTick] whether a check-in heartbeat is due and, if so, queues the
-     * watch's last fix through the usual drain (same throttle, same [allowed] gate). A failed send
-     * leaves the heartbeat due, so it is tried again on the next tick rather than 5 minutes later.
+     * Checks whether a check-in heartbeat is due when it is switched on (so a member opening the
+     * venue picker gets a fresh location to the server at once) and then once per [heartbeatTick];
+     * if due, queues the watch's last fix through the usual drain (same throttle, same [allowed]
+     * gate). A failed send leaves the heartbeat due, so it is tried again on the next tick rather
+     * than 5 minutes later.
      */
     private suspend fun heartbeat() {
-        while (true) {
-            delay(heartbeatTick)
-            val fix = lastWatchedFix ?: return
-            if (locationStateHolder.heartbeatDue() && latest == null && worker?.isActive != true) queue(fix)
+        coroutineScope {
+            launch {
+                locationStateHolder.checkInHeartbeat.collect { on -> if (on) queueHeartbeatIfDue() }
+            }
+            while (true) {
+                delay(heartbeatTick)
+                queueHeartbeatIfDue()
+            }
         }
+    }
+
+    private fun queueHeartbeatIfDue() {
+        val fix = lastWatchedFix ?: return
+        if (locationStateHolder.heartbeatDue() && latest == null && worker?.isActive != true) queue(fix)
     }
 
     private suspend fun drain() {

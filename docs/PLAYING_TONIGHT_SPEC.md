@@ -470,8 +470,11 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
   `FLAG_SECURE` while any is open. iOS, web and the desktop dev shell are no-ops: an iOS blur while
   `UIScreen.isCaptured` needs a Mac, and a browser can't block screenshots.
 - **Location heartbeat:** the holder turns `LocationStateHolder.setCheckInHeartbeat` on whenever the
-  session holds a check-in (pending or live) and off on check-out, decline, session end, quick exit and
-  sign-out (one state choke point). While on, a fix the usual rules would skip (same cell, under 250 m)
+  session holds a check-in (pending or live) or the venue picker / confirmation is open (checking in
+  needs a location from the last 10 minutes, which a member sitting still would never send), and off
+  on check-out, decline, session end, quick exit and sign-out (one state choke point). The screen
+  re-reads the session every 15 s while a check-in is held (solo too), so a server-side end clears
+  the floater and the heartbeat. Switching it on sends at once when due. While on, a fix the usual rules would skip (same cell, under 250 m)
   is still sent once 5 minutes have passed since the last send, never sooner, without moving the
   movement anchor or refreshing the Grid; `ForegroundLocationFollower` re-queues the running watch's last
   fix on a 60 s tick (a failed send is retried on the next tick). Only while the foreground watch runs

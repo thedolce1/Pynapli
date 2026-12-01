@@ -163,7 +163,10 @@ fun PlayingTonightScreen(
 
     // No realtime channel for Playing Tonight: while a together session depends on the partner,
     // re-check it on a slow timer so an approval, decline or end shows up without leaving.
-    val watchPartner = stateHolder.shouldWatchPartner(viewerUserId) && state.currentSession != null
+    // T4c: a held check-in is watched too (solo included), so a session that ended or expired on the
+    // server, or a check-in the sweep removed, clears the floater and stops the location heartbeat.
+    val watchPartner =
+        (stateHolder.shouldWatchPartner(viewerUserId) || state.currentSession?.checkIn != null) && state.currentSession != null
     LaunchedEffect(watchPartner, state.currentSession?.id) {
         while (watchPartner) {
             delay(TONIGHT_PARTNER_REFETCH_MILLIS)
@@ -235,6 +238,13 @@ fun PlayingTonightScreen(
     }
     // A sheet over the screen: the web map (a DOM layer above the canvas) must step aside for it.
     val sheetOpen = showStartSheet || showFiltersSheet || showSafetySheet || showVenuePicker || confirmVenue != null || showVenueHere
+    // T4c: while the member is choosing a venue or confirming, keep their location fresh for the
+    // check-in's 10-minute rule (the heartbeat; off again when both close or the screen goes).
+    val venueFlowOpen = showVenuePicker || confirmVenue != null
+    DisposableEffect(stateHolder, venueFlowOpen) {
+        stateHolder.setVenueFlowOpen(venueFlowOpen)
+        onDispose { stateHolder.setVenueFlowOpen(false) }
+    }
     val map: @Composable (Dp, Dp, Modifier) -> Unit = { topInset, bottomInset, mapModifier ->
         TonightMapArea(
             bubbles = state.bubbles,
@@ -279,7 +289,7 @@ fun PlayingTonightScreen(
                     stateHolder = safetyHolder,
                     tonightSessionId = state.currentSession?.id,
                     // T4c: only while checked in; the partner's safety view then names the venue.
-                    shareVenueWithPartner = checkIn?.shareVenueWithPartner,
+                    shareVenueWithPartner = checkIn?.takeIf { !it.isPendingPartner }?.shareVenueWithPartner,
                     onShareVenueWithPartnerChange = { share -> scope.launch { stateHolder.setShareVenueWithPartner(share) } },
                 )
             }
@@ -321,15 +331,13 @@ fun PlayingTonightScreen(
             onReportClosed = { venueId -> scope.launch { stateHolder.reportVenueClosed(venueId) } },
             onSearchCities = { query -> scope.launch { stateHolder.searchSuggestCities(query) } },
             onSuggest = { draft ->
-                scope.launch {
-                    stateHolder.suggestVenue(
-                        name = draft.name,
-                        cityPlaceId = draft.cityPlaceId,
-                        kind = draft.kind,
-                        website = draft.website,
-                        note = draft.note,
-                    )
-                }
+                stateHolder.suggestVenue(
+                    name = draft.name,
+                    cityPlaceId = draft.cityPlaceId,
+                    kind = draft.kind,
+                    website = draft.website,
+                    note = draft.note,
+                )
             },
             onDismissMessage = stateHolder::clearVenueMessage,
         )

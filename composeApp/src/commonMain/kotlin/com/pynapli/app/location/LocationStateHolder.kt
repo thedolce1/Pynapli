@@ -30,7 +30,9 @@ class LocationStateHolder(
 
     /**
      * Tonight T4c (PLAYING_TONIGHT_SPEC "Location heartbeat (client, T4c)"): true while the member
-     * holds a venue check-in (pending or live). The server drops a check-in whose own location is
+     * holds a venue check-in (pending or live), and while the venue picker or the check-in
+     * confirmation is open (checking in needs a location reported in the last 10 minutes, which a
+     * member sitting still would otherwise never send). The server drops a check-in whose own location is
      * older than 10 minutes from the roster and the crowd, and checks it out after 30, so while this
      * is on a fix is sent at least every [CHECK_IN_HEARTBEAT_MILLIS] even when the member has not
      * moved: the 250 m movement floor and the same-cell skip don't apply to that send. Turned on and

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import com.pynapli.app.security.SecureWhileShown
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.TonightVenueKinds
 import com.pynapli.shared.settings.AppSettings
+import kotlinx.coroutines.launch
 
 /**
  * Tonight T4c venue picker (PLAYING_TONIGHT_SPEC "Venue check-in (T4)"): the active venues near the
@@ -66,10 +68,12 @@ fun VenuePickerSheet(
     onPick: (TonightVenueUi) -> Unit,
     onReportClosed: (String) -> Unit,
     onSearchCities: (String) -> Unit,
-    onSuggest: (VenueSuggestionDraft) -> Unit,
+    // True when the suggestion was received; the sheet then goes back to the list with the thanks.
+    onSuggest: suspend (VenueSuggestionDraft) -> Boolean,
     onDismissMessage: () -> Unit,
 ) {
     SecureWhileShown()
+    val scope = rememberCoroutineScope()
     PynapliBottomSheet(
         onDismiss = onDismiss,
         modifier = Modifier.testTag(VenueSheetTags.PICKER),
@@ -79,11 +83,14 @@ fun VenuePickerSheet(
             VenueSuggestBody(
                 venueState = venueState,
                 onSearchCities = onSearchCities,
-                onSubmit = onSuggest,
+                onSubmit = { draft ->
+                    scope.launch { if (onSuggest(draft)) suggesting = false }
+                },
                 onBack = {
                     onDismissMessage()
                     suggesting = false
                 },
+                onDismissMessage = onDismissMessage,
             )
         } else {
             VenuePickerBody(
@@ -277,6 +284,7 @@ internal fun VenueSuggestBody(
     onSearchCities: (String) -> Unit,
     onSubmit: (VenueSuggestionDraft) -> Unit,
     onBack: () -> Unit,
+    onDismissMessage: () -> Unit = {},
 ) {
     var name by remember { mutableStateOf("") }
     var cityQuery by remember { mutableStateOf("") }
@@ -295,7 +303,7 @@ internal fun VenueSuggestBody(
             modifier = Modifier.testTag(VenueSheetTags.SUGGEST_COPY),
         )
 
-        venueState.message?.let { message -> VenueMessage(message, onDismiss = {}) }
+        venueState.message?.let { message -> VenueMessage(message, onDismissMessage) }
 
         OutlinedTextField(
             value = name,

@@ -115,16 +115,17 @@ class LocationHeartbeatTest {
             runCurrent()
             assertEquals(1, repository.sent.size)
 
+            // Switching it on sends at once (the last send was over 5 minutes ago): the member who
+            // opens the venue picker while sitting still gets a fresh location to the server.
             holder.setCheckInHeartbeat(true)
-            advanceTimeBy(61.seconds)
             runCurrent()
-            assertEquals(2, repository.sent.size, "due at once (last send was over 5 minutes ago)")
+            assertEquals(2, repository.sent.size, "sent as soon as the heartbeat is switched on")
 
             advanceTimeBy(4.minutes)
             runCurrent()
             assertEquals(2, repository.sent.size, "not again within 5 minutes")
 
-            advanceTimeBy(61.seconds + 1.seconds)
+            advanceTimeBy(61.seconds)
             runCurrent()
             assertEquals(3, repository.sent.size, "every 5 minutes while checked in")
 

@@ -85,6 +85,19 @@ class PlayingTonightCheckInStateHolderTest {
         }
 
     @Test
+    fun theHeartbeatAlsoRunsWhileThePickerOrConfirmationIsOpen() =
+        runTest {
+            val rig = rig(session())
+            rig.holder.load()
+            rig.holder.setVenueFlowOpen(true)
+            assertTrue(rig.heartbeat.last(), "checking in needs a fresh location")
+            rig.holder.loadVenues()
+            assertTrue(rig.heartbeat.last(), "a state write while open keeps it on")
+            rig.holder.setVenueFlowOpen(false)
+            assertFalse(rig.heartbeat.last())
+        }
+
+    @Test
     fun aPendingPartnerCheckInAlsoKeepsTheHeartbeatOn() =
         runTest {
             val rig = rig(session(mode = "together", checkIn = checkIn(status = "pending_partner")))

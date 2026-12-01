@@ -62,12 +62,28 @@ class PlayingTonightStateHolder(
                 next
             }
         }
-        locationHeartbeat(_state.value.currentSession?.checkIn != null)
+        locationHeartbeat(heartbeatWanted())
+    }
+
+    // The venue picker or the check-in confirmation is on screen (set by the screen).
+    private var venueFlowOpen = false
+
+    private fun heartbeatWanted(): Boolean = venueFlowOpen || _state.value.currentSession?.checkIn != null
+
+    /**
+     * The screen opened or closed the venue picker / check-in confirmation. While either is open the
+     * location heartbeat runs too: checking in needs a location reported in the last 10 minutes, and a
+     * member sitting still in the venue would otherwise never send one (the usual 250 m gate).
+     */
+    fun setVenueFlowOpen(open: Boolean) {
+        venueFlowOpen = open
+        locationHeartbeat(heartbeatWanted())
     }
 
     /** Signed out: forget the previous account's session, check-in, venues and roster. */
     fun clearForSignOut() {
         placeSession = null
+        venueFlowOpen = false
         _state.value = PlayingTonightUiState()
         locationHeartbeat(false)
     }
@@ -333,7 +349,7 @@ class PlayingTonightStateHolder(
                 after == null && before.isProposed -> "Your partner can't join tonight."
                 after == null && before.status == "active" && before.mode == "together" -> "Tonight's session has ended."
                 // T4c: the partner answered a check-in this viewer proposed. Never names the venue.
-                before.checkIn?.isPendingPartner == true && !before.checkIn.needsYourApproval && after?.checkIn?.status == "live" ->
+                before.checkIn?.isPendingPartner == true && before.checkIn?.needsYourApproval == false && after?.checkIn?.status == "live" ->
                     "Your partner approved. You're checked in."
                 before.checkIn?.isPendingPartner == true && after != null && after.checkIn == null ->
                     "Tonight's session is staying as it was."
