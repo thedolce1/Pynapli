@@ -249,9 +249,18 @@ private const val BODY_COPY_BUFFER_BYTES = 8_192
 const val DEFAULT_MAX_BODY_BYTES: Long = 1_048_576L
 
 // Infrastructure probes, the metrics scrape, and server-to-server callbacks (authenticated by their
-// own tokens/signatures) never count toward the global ceilings.
+// own tokens/signatures) never count toward the global ceilings. Nor do the two Tonight safety exits
+// (T3 quick exit, T4b venue check-out): leaving must never be refused.
 private val GLOBAL_CEILING_EXEMPT_PREFIXES =
-    listOf("/health", "/metrics", "/v1/webhooks", "/v1/verification/callback", LOCAL_MEDIA_UPLOAD_PREFIX)
+    listOf(
+        "/health",
+        "/metrics",
+        "/v1/webhooks",
+        "/v1/verification/callback",
+        LOCAL_MEDIA_UPLOAD_PREFIX,
+        "/v1/me/tonight/quick-exit",
+        "/v1/me/tonight/check-out",
+    )
 
 internal val REQUEST_LIMIT_RULES =
     listOf(

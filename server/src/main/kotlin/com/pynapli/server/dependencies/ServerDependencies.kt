@@ -186,6 +186,8 @@ class ServerDependencies(
     // report-closed and the admin review routes. No member data is exposed.
     val tonightVenueService: com.pynapli.server.tonight.venues.TonightVenueService? = null,
     val tonightVenueModerationService: com.pynapli.server.tonight.venues.TonightVenueModerationService? = null,
+    // Tonight T4b venue check-in: check-in/out, partner approval, safety toggle and the "Here now" roster.
+    val tonightCheckInService: com.pynapli.server.tonight.checkin.TonightCheckInService? = null,
     private val profileActivityScope: CoroutineScope,
     private val probes: List<DependencyProbe>,
 ) : AutoCloseable {
@@ -280,12 +282,27 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     contactBlockVisibility = core.contactBlockVisibility,
                 )
+            // Tonight T4b venue check-in: before the venue directory (crowd counts) and the session
+            // service (hooks), from the feed's own repository and exclusions.
+            val tonightCheckIns =
+                buildTonightCheckInService(
+                    dataSource = database.dataSource,
+                    rateLimitService = core.rateLimitService,
+                    notificationPublisher = core.notificationService,
+                    riskPolicyService = core.riskPolicyService,
+                    presenceService = core.presenceService,
+                    mediaAssetUrlResolver = media.mediaAssetUrlResolver,
+                    blockRepository = core.blockRepository,
+                    hiddenProfileRepository = core.hiddenProfileRepository,
+                    contactBlockVisibility = core.contactBlockVisibility,
+                )
             // After the travel directory has loaded (commerceTravel): venue city labels come from it.
             val tonightVenues =
                 buildTonightVenueDependencies(
                     dataSource = database.dataSource,
                     rateLimitService = core.rateLimitService,
                     reportTokenSecret = config.metInPersonTokenSecret,
+                    crowd = tonightCheckIns,
                 )
             val activityService =
                 ActivityService(
@@ -442,8 +459,16 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
-                    // T4a: closure report tokens older than 90 days go on the same tick.
-                    extraMaintenance = { tonightVenues.service.purgeStaleClosureReports() },
+                    // T4a: closure report tokens older than 90 days go on the same tick; T4b: so do
+                    // check-ins that must end (the sweep first, so a failing purge never skips it).
+                    extraMaintenance = {
+                        try {
+                            tonightCheckIns.sweep()
+                        } finally {
+                            tonightVenues.service.purgeStaleClosureReports()
+                        }
+                    },
+                    checkInHooks = tonightCheckIns,
                 )
             val safetyCheckIn =
                 buildSafetyCheckInDependencies(
@@ -663,6 +688,7 @@ class ServerDependencies(
                 safetyCheckInWorker = safetyCheckIn.worker,
                 tonightVenueService = tonightVenues.service,
                 tonightVenueModerationService = tonightVenues.moderationService,
+                tonightCheckInService = tonightCheckIns,
                 profileActivityScope = profileActivityScope,
                 probes = listOf(postgres, redis),
             )

@@ -192,6 +192,8 @@ class NotificationDispatchService(
                 NotificationKind.TONIGHT_ACCEPTED,
                 NotificationKind.TONIGHT_DECLINED,
                 NotificationKind.TONIGHT_ENDED,
+                NotificationKind.TONIGHT_CHECK_IN_PROPOSED,
+                NotificationKind.TONIGHT_CHECK_IN_DECLINED,
                 NotificationKind.PSYNC_INVITE,
             )
     }

@@ -261,6 +261,12 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_LIST, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_SUGGEST, limit = 5, windowSeconds = ONE_DAY_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_REPORT_CLOSED, limit = 10, windowSeconds = ONE_DAY_SECONDS),
+                // Tonight venue check-in (T4b): 6 check-ins a day, one per 30 minutes (the cooldown
+                // between venue switches), and the "Here now" roster 60 times an hour. Keyed by member
+                // only, never by venue. Check-out and quick exit are never limited.
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_CHECK_IN, limit = 6, windowSeconds = ONE_DAY_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_CHECK_IN_COOLDOWN, limit = 1, windowSeconds = TONIGHT_CHECK_IN_COOLDOWN_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_ROSTER, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
                 // Admin per-person lookups per client IP: a moderator works a queue, not a crawl.
                 RateLimitPolicy(action = RateLimitedAction.ADMIN_PERSON_LOOKUP, limit = 300, windowSeconds = ONE_HOUR_SECONDS),
                 // Global abuse ceilings (RequestRateLimitPlugin), per minute so a burst is caught fast.
@@ -276,6 +282,7 @@ class RateLimitService(
         private const val ONE_HOUR_SECONDS = 3_600L
         private const val ONE_DAY_SECONDS = 86_400L
         private const val NUDGE_COOLDOWN_SECONDS = 60L
+        private const val TONIGHT_CHECK_IN_COOLDOWN_SECONDS = 30L * 60L
     }
 }
 
@@ -334,6 +341,9 @@ object RateLimitedAction {
     const val TONIGHT_VENUE_LIST = "tonight_venue_list"
     const val TONIGHT_VENUE_SUGGEST = "tonight_venue_suggest"
     const val TONIGHT_VENUE_REPORT_CLOSED = "tonight_venue_report_closed"
+    const val TONIGHT_CHECK_IN = "tonight_check_in"
+    const val TONIGHT_CHECK_IN_COOLDOWN = "tonight_check_in_cooldown"
+    const val TONIGHT_VENUE_ROSTER = "tonight_venue_roster"
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
     const val PROFILE_LINK_INVITE = "profile_link_invite"

@@ -21,6 +21,8 @@ internal fun NotificationPreferencesRecord.allows(kind: String): Boolean =
         NotificationKind.TONIGHT_ACCEPTED,
         NotificationKind.TONIGHT_DECLINED,
         NotificationKind.TONIGHT_ENDED,
+        NotificationKind.TONIGHT_CHECK_IN_PROPOSED,
+        NotificationKind.TONIGHT_CHECK_IN_DECLINED,
         NotificationKind.PSYNC_INVITE,
         -> partnerInvitesEnabled
         NotificationKind.TONIGHT_REMINDER -> activityEnabled
@@ -105,6 +107,17 @@ internal fun notificationCopy(
             NotificationCopy(
                 "Playing Tonight ended",
                 "Your partner ended tonight's session.",
+            )
+        // T4b: neutral on purpose; never the venue (lock screens, shared devices).
+        NotificationKind.TONIGHT_CHECK_IN_PROPOSED ->
+            NotificationCopy(
+                "Playing Tonight",
+                "Your partner suggested a change to tonight's session.",
+            )
+        NotificationKind.TONIGHT_CHECK_IN_DECLINED ->
+            NotificationCopy(
+                "Playing Tonight",
+                "Tonight's session is staying as it was.",
             )
         NotificationKind.TONIGHT_REMINDER ->
             NotificationCopy(

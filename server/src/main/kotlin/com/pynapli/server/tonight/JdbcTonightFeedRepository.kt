@@ -37,7 +37,7 @@ class JdbcTonightFeedRepository(
         match: TonightFeedMatch,
     ): List<TonightFeedRow> =
         dataSource.withConnection { connection ->
-            connection.prepareStatement(SQL).use { statement ->
+            connection.prepareStatement(FEED_SQL).use { statement ->
                 // The pre-filter is widened by how far a "Just my city" placement can sit from the
                 // owner's own point; exact membership (by the placed point) runs after it.
                 val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS + CITY_PREFILTER_PAD_METERS
@@ -46,65 +46,113 @@ class JdbcTonightFeedRepository(
                 statement.setInt(index++, radiusMeters) // order bucket: hidden placement span
                 statement.setTimestamp(index++, Timestamp.from(now)) // ts.expires_at > ?
                 statement.setObject(index++, viewerUserId) // owner.id <> ?
+                // RADIUS_WHERE_SQL, in order.
                 statement.setDouble(index++, paddedRadius) // index pre-filter, home
                 statement.setDouble(index++, paddedRadius) // index pre-filter, travel point
                 statement.setDouble(index++, radiusMeters.toDouble()) // exact cell-to-cell radius
-                statement.setString(index++, intent) // intent filter sentinel
-                statement.setString(index++, intent) // intent filter value
-                val orientations = connection.createArrayOf("text", filters.orientations.toTypedArray())
-                statement.setArray(index++, orientations)
-                statement.setArray(index++, orientations)
-                index = LifestyleFilterSql.bind(statement, connection, index, filters.lifestyleTags, filters.boundaryItems)
-                // T2: verified only, then the looking-for match (MATCH_SQL, in order).
-                statement.setBoolean(index++, match.viewer.viewerPhotoVerified)
-                statement.setBoolean(index++, match.apply)
-                statement.setArray(index++, connection.createArrayOf("text", match.viewer.viewerKinds.toTypedArray()))
-                val ownLookingFor = connection.createArrayOf("text", match.viewer.ownLookingFor.toTypedArray())
-                statement.setArray(index++, ownLookingFor)
-                index =
-                    LinkedPartnerFilterSql.bindVisiblePartner(
-                        statement,
-                        connection,
-                        index,
-                        listOf(viewerUserId),
-                        match.hiddenFromViewerIds,
-                    )
-                statement.setArray(index++, ownLookingFor)
+                index = bindFiltersAndMatch(statement, connection, index, viewerUserId, intent, filters, match)
                 statement.setInt(index++, limit)
-                statement.executeQuery().use { rs ->
-                    buildList {
-                        while (rs.next()) {
-                            add(
-                                TonightFeedRow(
-                                    sessionId = rs.getObject("session_id", UUID::class.java),
-                                    mode = rs.getString("mode"),
-                                    intent = rs.getString("intent"),
-                                    hostMode = rs.getString("host_mode"),
-                                    note = rs.getString("note"),
-                                    photoMediaAssetId = rs.getObject("photo_media_asset_id", UUID::class.java),
-                                    ownerUserId = rs.getObject("owner_user_id", UUID::class.java),
-                                    ownerDisplayName = rs.getString("owner_display_name"),
-                                    ownerShowDistance = rs.getBoolean("owner_show_distance"),
-                                    ownerDistanceMeters = rs.getDouble("owner_distance_meters"),
-                                    ownerThumbnailMediaAssetId =
-                                        rs.getObject("owner_thumbnail_media_asset_id", UUID::class.java),
-                                    ownerZoneX = rs.getInt("owner_zone_x"),
-                                    ownerZoneY = rs.getInt("owner_zone_y"),
-                                    partnerUserId = rs.getObject("partner_user_id", UUID::class.java),
-                                    partnerDisplayName = rs.getString("partner_display_name"),
-                                    partnerThumbnailMediaAssetId =
-                                        rs.getObject("partner_thumbnail_media_asset_id", UUID::class.java),
-                                    locationPrecision = rs.getString("location_precision"),
-                                    cityPoint = rs.cityPointOrNull(),
-                                    partnerHidesLocation = rs.getBoolean("partner_hides_location"),
-                                    startsLaterAt = rs.startsLaterAt(now),
-                                ),
-                            )
-                        }
-                    }
-                }
+                statement.executeQuery().use { rs -> rs.toRows(now) }
             }
         }
+
+    override suspend fun feedAtVenues(
+        viewerUserId: UUID,
+        venueIds: List<UUID>,
+        limit: Int,
+        now: Instant,
+        match: TonightFeedMatch,
+        presenceRadiusMeters: Double,
+    ): List<TonightFeedRow> {
+        if (venueIds.isEmpty()) return emptyList()
+        return dataSource.withConnection { connection ->
+            connection.prepareStatement(VENUE_SQL).use { statement ->
+                var index = 1
+                statement.setObject(index++, viewerUserId) // viewer_location CTE (distances are never mapped)
+                statement.setInt(index++, VENUE_ORDER_SPAN_METERS) // order bucket span (order only)
+                statement.setTimestamp(index++, Timestamp.from(now)) // ts.expires_at > ?
+                statement.setObject(index++, viewerUserId) // owner.id <> ?
+                // VENUE_WHERE_SQL, in order.
+                statement.setArray(index++, connection.createArrayOf("uuid", venueIds.toTypedArray()))
+                statement.setTimestamp(index++, Timestamp.from(now)) // ci.visible_from <= ?
+                statement.setTimestamp(index++, Timestamp.from(now)) // ci.hard_expires_at > ?
+                statement.setDouble(index++, presenceRadiusMeters) // the member who checked in is still there
+                index = bindFiltersAndMatch(statement, connection, index, viewerUserId, null, DiscoveryFilters(), match)
+                statement.setInt(index++, limit)
+                statement.executeQuery().use { rs -> rs.toRows(now) }
+            }
+        }
+    }
+
+    /** Intent, orientation, lifestyle and the T2 match: identical binds for the feed and venue modes. */
+    private fun bindFiltersAndMatch(
+        statement: java.sql.PreparedStatement,
+        connection: java.sql.Connection,
+        startIndex: Int,
+        viewerUserId: UUID,
+        intent: String?,
+        filters: DiscoveryFilters,
+        match: TonightFeedMatch,
+    ): Int {
+        var index = startIndex
+        statement.setString(index++, intent) // intent filter sentinel
+        statement.setString(index++, intent) // intent filter value
+        val orientations = connection.createArrayOf("text", filters.orientations.toTypedArray())
+        statement.setArray(index++, orientations)
+        statement.setArray(index++, orientations)
+        index = LifestyleFilterSql.bind(statement, connection, index, filters.lifestyleTags, filters.boundaryItems)
+        // T2: verified only, then the looking-for match (MATCH_SQL, in order).
+        statement.setBoolean(index++, match.viewer.viewerPhotoVerified)
+        statement.setBoolean(index++, match.apply)
+        statement.setArray(index++, connection.createArrayOf("text", match.viewer.viewerKinds.toTypedArray()))
+        val ownLookingFor = connection.createArrayOf("text", match.viewer.ownLookingFor.toTypedArray())
+        statement.setArray(index++, ownLookingFor)
+        index =
+            LinkedPartnerFilterSql.bindVisiblePartner(
+                statement,
+                connection,
+                index,
+                listOf(viewerUserId),
+                match.hiddenFromViewerIds,
+            )
+        statement.setArray(index++, ownLookingFor)
+        return index
+    }
+
+    private fun java.sql.ResultSet.toRows(now: Instant): List<TonightFeedRow> {
+        val rs = this
+        return buildList {
+            while (rs.next()) {
+                add(
+                    TonightFeedRow(
+                        sessionId = rs.getObject("session_id", UUID::class.java),
+                        mode = rs.getString("mode"),
+                        intent = rs.getString("intent"),
+                        hostMode = rs.getString("host_mode"),
+                        note = rs.getString("note"),
+                        photoMediaAssetId = rs.getObject("photo_media_asset_id", UUID::class.java),
+                        ownerUserId = rs.getObject("owner_user_id", UUID::class.java),
+                        ownerDisplayName = rs.getString("owner_display_name"),
+                        ownerShowDistance = rs.getBoolean("owner_show_distance"),
+                        ownerDistanceMeters = rs.getDouble("owner_distance_meters"),
+                        ownerThumbnailMediaAssetId =
+                            rs.getObject("owner_thumbnail_media_asset_id", UUID::class.java),
+                        ownerZoneX = rs.getInt("owner_zone_x"),
+                        ownerZoneY = rs.getInt("owner_zone_y"),
+                        partnerUserId = rs.getObject("partner_user_id", UUID::class.java),
+                        partnerDisplayName = rs.getString("partner_display_name"),
+                        partnerThumbnailMediaAssetId =
+                            rs.getObject("partner_thumbnail_media_asset_id", UUID::class.java),
+                        locationPrecision = rs.getString("location_precision"),
+                        cityPoint = rs.cityPointOrNull(),
+                        partnerHidesLocation = rs.getBoolean("partner_hides_location"),
+                        startsLaterAt = rs.startsLaterAt(now),
+                        checkInVenueId = rs.getObject("check_in_venue_id", UUID::class.java),
+                    ),
+                )
+            }
+        }
+    }
 
     override suspend fun viewerMatchContext(
         viewerUserId: UUID,
@@ -264,7 +312,56 @@ class JdbcTonightFeedRepository(
             LEFT JOIN profiles vp ON vp.user_id = me.id
             """.trimIndent()
 
-        private val SQL =
+        /** T4b: the roster/crowd query's order-bucket span; rows there carry no distance at all. */
+        private const val VENUE_ORDER_SPAN_METERS = 1_000
+
+        /**
+         * T4b: while a check-in row exists for a session (from check-in time, pending included) the
+         * session is placed as "Just my city" on the Tonight map and list, whatever its own precision.
+         * Used in the city-point lateral, both coarse-cell CASEs, the placed CASE and the precision.
+         */
+        private const val CITY_PLACED = "(ts.location_precision = 'city' OR ci.session_id IS NOT NULL)"
+
+        /** The feed: within the viewer's radius. Placeholders: padded radius twice, exact radius. */
+        private val RADIUS_WHERE_SQL =
+            """
+              -- Index-friendly padded pre-filter, then exact cell-to-cell membership of where the
+              -- session is PLACED (a traveller is never matched by their home; a "Just my city"
+              -- session only by its city point).
+              AND (
+                  ST_DWithin(v.geom, owner_ul.geom, ?)
+                  OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
+              )
+              AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
+            """.trimIndent()
+
+        /**
+         * T4b roster and crowd: instead of the radius, a LIVE check-in at one of the venues, past its own
+         * visibility delay and cap, on a live unpaused session whose owner is photo-verified, made by a
+         * member whose own cell (never a travel point) is still near the venue. Every other owner gate
+         * of the feed stays. Placeholders: venue ids, now, now, presence radius.
+         */
+        private val VENUE_WHERE_SQL =
+            """
+              AND ci.venue_id = ANY(?::uuid[])
+              AND ci.status = 'live'
+              AND ci.visible_from <= ?
+              AND ci.hard_expires_at > ?
+              AND ts.status = 'active'
+              AND ts.paused_at IS NULL
+              AND owner_profile.face_photo_verified_at IS NOT NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM tonight_venues tv
+                  JOIN user_locations ci_ul ON ci_ul.user_id = ci.owner_user_id
+                  WHERE tv.id = ci.venue_id
+                    AND tv.status = 'active'
+                    AND ci_ul.location_source NOT IN ('travel', 'manual_city')
+                    AND ST_DWithin(ci_ul.own_geom, tv.geom, ?)
+              )
+            """.trimIndent()
+
+        private fun feedSql(venueMode: Boolean): String =
             """
             WITH viewer_location AS (
                 -- Passport/travel mode: an active travel_locations row overrides the
@@ -322,7 +419,10 @@ class JdbcTonightFeedRepository(
                    partner.partner_display_name,
                    partner.partner_thumbnail_media_asset_id,
                    couple.partner_hides_location,
-                   ts.location_precision,
+                   -- T4b: a checked-in session is placed as "Just my city"; nothing else about the venue.
+                   CASE WHEN ci.session_id IS NOT NULL THEN 'city' ELSE ts.location_precision END AS location_precision,
+                   -- T4b: the venue id leaves only the roster/crowd mode (never mapped to any DTO).
+                   ${if (venueMode) "ci.venue_id" else "NULL::uuid"} AS check_in_venue_id,
                    -- T2: a 'scheduled' row whose start is still ahead is a list-only "Later" row.
                    ts.status AS session_status,
                    COALESCE(ts.starts_at, ts.created_at) AS session_starts_at,
@@ -331,10 +431,10 @@ class JdbcTonightFeedRepository(
                    city_point.city_latitude,
                    city_point.city_longitude,
                    city_point.city_name,
-                   CASE WHEN ts.location_precision = 'city'
+                   CASE WHEN $CITY_PLACED
                         THEN round(ST_Y(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
                    END AS coarse_latitude,
-                   CASE WHEN ts.location_precision = 'city'
+                   CASE WHEN $CITY_PLACED
                         THEN round(ST_X(owner_point.g) / $CITY_FALLBACK_CELL_DEGREES) * $CITY_FALLBACK_CELL_DEGREES + 0.0
                    END AS coarse_longitude
             FROM tonight_sessions ts
@@ -351,6 +451,9 @@ class JdbcTonightFeedRepository(
              AND owner_travel.status = 'active'
              AND owner_travel.active_until IS NULL
             LEFT JOIN account_risk_states owner_risk ON owner_risk.user_id = owner_user.id
+            -- T4b: the session's venue check-in, if any (at most one: session_id is its key). Before the
+            -- city-point lateral, whose condition reads it.
+            LEFT JOIN tonight_venue_check_ins ci ON ci.session_id = ts.id
             -- The owner's PUBLIC effective point (travel public point, else the public cell): the only
             -- point any Tonight placement is derived from.
             CROSS JOIN LATERAL (
@@ -369,12 +472,12 @@ class JdbcTonightFeedRepository(
                        * ((tp.longitude - ST_X(owner_point.g)) * cos(radians(ST_Y(owner_point.g)))),
                          tp.name ASC
                 LIMIT 1
-            ) city_point ON ts.location_precision = 'city'
+            ) city_point ON $CITY_PLACED
             -- Where the session is placed: the city point's cell for "Just my city", else the owner's
             -- public effective point. Everything others observe about the row is measured from it.
             CROSS JOIN LATERAL (
                 SELECT CASE
-                           WHEN ts.location_precision = 'city' THEN pynapli_location_cell(
+                           WHEN $CITY_PLACED THEN pynapli_location_cell(
                                ST_SetSRID(
                                    ST_MakePoint(
                                        COALESCE(
@@ -446,14 +549,7 @@ class JdbcTonightFeedRepository(
               AND COALESCE(owner_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
               -- Same travel opt-out the Grid honours.
               AND (owner_travel.id IS NULL OR owner_ds.visible_while_traveling = true)
-              -- Index-friendly padded pre-filter, then exact cell-to-cell membership of where the
-              -- session is PLACED (a traveller is never matched by their home; a "Just my city"
-              -- session only by its city point).
-              AND (
-                  ST_DWithin(v.geom, owner_ul.geom, ?)
-                  OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
-              )
-              AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
+              ${if (venueMode) VENUE_WHERE_SQL else RADIUS_WHERE_SQL}
               AND (?::text IS NULL OR ts.intent = ?::text)
               -- The session OWNER's own orientation, lifestyle and boundaries (same predicates as
               -- Grid and Swipe); a linked partner's values never stand in for the owner's.
@@ -467,5 +563,9 @@ class JdbcTonightFeedRepository(
             ORDER BY (ts.status = 'scheduled') ASC, order_bucket ASC, order_tiebreak ASC, ts.id ASC
             LIMIT ?
             """.trimIndent()
+
+        // After every fragment above (companion vals initialise in order).
+        private val FEED_SQL = feedSql(venueMode = false)
+        private val VENUE_SQL = feedSql(venueMode = true)
     }
 }

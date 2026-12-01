@@ -11,6 +11,7 @@ import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.tonight.JdbcTonightFeedRepository
 import com.pynapli.server.tonight.JdbcTonightSessionRepository
+import com.pynapli.server.tonight.TonightCheckInHooks
 import com.pynapli.server.tonight.TonightFeedService
 import com.pynapli.server.tonight.TonightSessionExpiryWorker
 import com.pynapli.server.tonight.TonightSessionService
@@ -40,6 +41,8 @@ internal fun buildTonightDependencies(
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // Runs on the expiry worker's tick (T4a: the venue closure report sweep).
     extraMaintenance: (suspend () -> Unit)? = null,
+    // T4b venue check-in: the participant's own session shows it, quick exit drops it.
+    checkInHooks: TonightCheckInHooks? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -48,6 +51,7 @@ internal fun buildTonightDependencies(
             notificationPublisher = notificationService,
             presenceService = presenceService,
             riskPolicyService = riskPolicyService,
+            checkInHooks = checkInHooks,
         )
     val tonightFeedService =
         TonightFeedService(

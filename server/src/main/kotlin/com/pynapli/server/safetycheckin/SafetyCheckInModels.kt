@@ -145,6 +145,15 @@ internal data class SafetyArea(
     val city: String? = null,
 )
 
+/** Tonight T4b: the venue a member checked in at and chose to show their partner. */
+internal data class SafetyVenue(
+    val name: String,
+    val city: String?,
+)
+
+/** The partner's line for a shared venue: "At <venue>, <city>". No time. */
+internal fun venueLabel(venue: SafetyVenue): String = if (venue.city != null) "At ${venue.name}, ${venue.city}" else "At ${venue.name}"
+
 /** The area line: the city at city precision, else the 2 km zone centre. No time, no exact point. */
 internal fun areaLabel(area: SafetyArea): String =
     when {

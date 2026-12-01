@@ -32,6 +32,24 @@ interface TonightFeedRepository {
     ): List<TonightFeedRow>
 
     /**
+     * T4b venue roster and crowd: sessions with a LIVE check-in at one of [venueIds], past their own
+     * `visible_from` and under their 6-hour cap, whose member who checked in is still within
+     * [presenceRadiusMeters] of the venue (own cell, never a travel point), and whose owner is
+     * photo-verified. Every other owner gate of [feedNear] (eligibility, risk, incognito, travel
+     * opt-out, map opt-in, verified-only, the looking-for [match]) is the same SQL. Rows carry
+     * [TonightFeedRow.checkInVenueId]; callers must never map location from them. The default answers
+     * nothing (fails closed).
+     */
+    suspend fun feedAtVenues(
+        viewerUserId: UUID,
+        venueIds: List<UUID>,
+        limit: Int,
+        now: Instant,
+        match: TonightFeedMatch,
+        presenceRadiusMeters: Double,
+    ): List<TonightFeedRow> = emptyList()
+
+    /**
      * T2: who [viewerUserId] is for the "looking for" match (their kinds, from their own profile and
      * partner link, never from the client), whether they are photo-verified, and what their own live
      * or scheduled session is looking for.
@@ -93,6 +111,9 @@ data class TonightFeedRow(
     // T2: when a session planned for later tonight goes live; null once it is live. Such a row is
     // list-only (no bubble, no zone) until then.
     val startsLaterAt: Instant? = null,
+    // T4b: set only by [TonightFeedRepository.feedAtVenues] (roster and crowd): the venue this row is
+    // checked in at. Server-internal; never mapped to any DTO.
+    val checkInVenueId: UUID? = null,
 )
 
 /**

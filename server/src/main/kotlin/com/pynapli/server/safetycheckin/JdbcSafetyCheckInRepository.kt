@@ -171,6 +171,45 @@ internal class JdbcSafetyCheckInRepository(
         }
     }
 
+    override suspend fun findSharedVenue(
+        userId: UUID,
+        now: Instant,
+    ): SafetyVenue? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT v.name, v.city_name
+                    FROM tonight_venue_check_ins ci
+                    JOIN tonight_session_participants p ON p.session_id = ci.session_id AND p.user_id = ?
+                    JOIN tonight_sessions ts ON ts.id = ci.session_id
+                    JOIN tonight_venues v ON v.id = ci.venue_id
+                    WHERE ci.status = 'live'
+                      AND ci.share_venue_with_partner = true
+                      AND ci.hard_expires_at > ?
+                      AND ts.status = 'active'
+                      AND ts.expires_at > ?
+                      AND v.status = 'active'
+                    ORDER BY ci.checked_in_at DESC
+                    LIMIT 1
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setTimestamp(2, Timestamp.from(now))
+                    statement.setTimestamp(3, Timestamp.from(now))
+                    statement.executeQuery().use { rs ->
+                        if (!rs.next()) {
+                            null
+                        } else {
+                            SafetyVenue(
+                                name = rs.getString("name"),
+                                city = rs.getString("city_name")?.trim()?.takeIf { it.isNotEmpty() },
+                            )
+                        }
+                    }
+                }
+        }
+
     override suspend fun claimReminders(
         now: Instant,
         lead: Duration,

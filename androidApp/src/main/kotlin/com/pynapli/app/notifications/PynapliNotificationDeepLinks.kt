@@ -86,6 +86,8 @@ object PynapliNotificationDeepLinks {
             "tonight_accepted",
             "tonight_declined",
             "tonight_ended",
+            "tonight_check_in_proposed",
+            "tonight_check_in_declined",
             -> AppDeepLinkStateHolder.TARGET_TONIGHT
             "psync_invite" -> AppDeepLinkStateHolder.TARGET_PSYNC
             // Safety check-in: Playing Tonight with the safety sheet open.

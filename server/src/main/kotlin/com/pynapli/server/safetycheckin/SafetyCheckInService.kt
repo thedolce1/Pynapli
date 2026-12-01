@@ -39,7 +39,10 @@ class SafetyCheckInService internal constructor(
             hasLinkedPartner = partner != null,
             watching =
                 repository.findSharesWatchedBy(userId, now).map { watched ->
-                    val area = if (watched.shareArea) repository.findArea(watched.userId)?.let(::areaLabel) else null
+                    // T4b: while their live venue check-in shares it with the partner, the venue
+                    // replaces the area line (read live from the check-in; gone when it ends).
+                    val venue = repository.findSharedVenue(watched.userId, now)?.let(::venueLabel)
+                    val area = venue ?: if (watched.shareArea) repository.findArea(watched.userId)?.let(::areaLabel) else null
                     watched.toWatchedDto(now, area)
                 },
         )
