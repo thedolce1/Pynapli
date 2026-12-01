@@ -146,6 +146,7 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "INVALID_TONIGHT_CHECK_IN_DELAY",
         -> HttpStatusCode.BadRequest
         "TONIGHT_CHECK_IN_UNAVAILABLE",
+        "TONIGHT_CHECK_IN_LOCATION_STALE",
         "TONIGHT_CHECK_IN_ALREADY_ACTIVE",
         "TONIGHT_CHECK_IN_NO_LIVE_SESSION",
         -> HttpStatusCode.Conflict

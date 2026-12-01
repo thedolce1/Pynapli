@@ -19,11 +19,15 @@ internal interface TonightCheckInRepository {
         now: Instant,
     ): TonightLiveSession?
 
-    /** Whether [venueId] is listed and [userId]'s own cell (never a travel point) is within [radiusMeters]. */
+    /**
+     * Whether [venueId] is listed and [userId]'s own cell (never a travel point), reported at or after
+     * [locationFreshSince], is within [radiusMeters].
+     */
     suspend fun venueReach(
         userId: UUID,
         venueId: UUID,
         radiusMeters: Double,
+        locationFreshSince: Instant,
     ): TonightVenueReach
 
     /**
@@ -63,26 +67,45 @@ internal interface TonightCheckInRepository {
 
     /**
      * The session id of [userId]'s LIVE check-in at [venueId] when it is past its own visibility delay
-     * and cap at [now], on a live session, and [userId] is photo-verified, not incognito, not
-     * risk-restricted, and within [radiusMeters] of the venue by their own cell. Else null.
+     * and cap at [now], on a live session the roster itself would list (its owner passes the roster's
+     * listing gates and every participant is there), and [userId] is photo-verified, not incognito, not
+     * risk-restricted, listable themselves, and within [radiusMeters] of the venue by an own cell
+     * reported at or after [locationFreshSince]. Else null.
      */
     suspend fun rosterGate(
         userId: UUID,
         venueId: UUID,
         now: Instant,
         radiusMeters: Double,
+        locationFreshSince: Instant,
     ): UUID?
 
     /**
+     * The anonymous crowd: per venue in [venueIds], how many sessions have a LIVE check-in there past
+     * their delay and cap at [now], whose owner passes the roster's listing gates and whose every
+     * participant is there (photo-verified, not incognito or restricted, an own cell reported at or
+     * after [locationFreshSince] within [radiusMeters]). The same for every viewer: no viewer input.
+     * Venues with none are absent.
+     */
+    suspend fun crowdCounts(
+        venueIds: List<UUID>,
+        now: Instant,
+        radiusMeters: Double,
+        locationFreshSince: Instant,
+    ): Map<UUID, Int>
+
+    /**
      * Deletes every check-in that must end: session not live, cap or session end passed, venue not
-     * listed, a participant who has to be there (the proposer; both once live) gone past [radiusMeters]
-     * or without a usable own cell, no longer photo-verified, incognito or risk-restricted, and pending
-     * proposals older than [pendingTtl]. Returns what was deleted.
+     * listed, a participant who has to be there (the proposer; both once live) gone past [radiusMeters],
+     * without a usable own cell or with none reported since [locationStaleBefore], no longer
+     * photo-verified, incognito or risk-restricted, and pending proposals older than [pendingTtl].
+     * Returns what was deleted.
      */
     suspend fun sweep(
         now: Instant,
         radiusMeters: Double,
         pendingTtl: Duration,
+        locationStaleBefore: Instant,
     ): List<TonightEndedCheckIn>
 }
 
@@ -101,6 +124,9 @@ internal data class TonightLiveSession(
 internal enum class TonightVenueReach {
     NOT_FOUND,
     TOO_FAR,
+
+    // The member's own location report is too old to stand for "here now".
+    LOCATION_STALE,
     IN_REACH,
 }
 
@@ -113,6 +139,8 @@ internal data class NewTonightCheckIn(
     val visibleFrom: Instant,
     val hardExpiresAt: Instant,
     val radiusMeters: Double,
+    // The member's own location must have been reported at or after this.
+    val locationFreshSince: Instant,
 )
 
 internal sealed interface TonightCheckInInsertOutcome {
@@ -125,6 +153,8 @@ internal sealed interface TonightCheckInInsertOutcome {
     data object VenueNotFound : TonightCheckInInsertOutcome
 
     data object TooFar : TonightCheckInInsertOutcome
+
+    data object LocationStale : TonightCheckInInsertOutcome
 }
 
 internal data class TonightCheckInRecord(

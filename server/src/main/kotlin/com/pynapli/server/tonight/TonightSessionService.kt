@@ -141,10 +141,9 @@ class TonightSessionService(
      */
     suspend fun quickExit(userId: UUID): CurrentTonightSessionDto {
         val now = clock.instant()
-        // T4b: off any venue first (ending the session drops it too, in the same transaction).
-        checkInHooks?.checkOutAll(userId)
         val session = repository.findCurrentForUser(userId, now)
         if (session != null) {
+            // T4b: ending the session first drops its venue check-in in the same transaction (V141).
             runCatching { end(session.id, userId) }
                 .onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
@@ -152,6 +151,10 @@ class TonightSessionService(
                     if (error !is TonightSessionException) throw error
                 }
         }
+        // T4b backstop: off any venue even if there was no session to end or ending it failed. Best
+        // effort: the exit itself must still answer.
+        runCatching { checkInHooks?.checkOutAll(userId) }
+            .onFailure { error -> if (error is kotlinx.coroutines.CancellationException) throw error }
         return CurrentTonightSessionDto(session = null)
     }
 

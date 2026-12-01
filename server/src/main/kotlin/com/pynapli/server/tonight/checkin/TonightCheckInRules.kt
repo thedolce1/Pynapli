@@ -25,8 +25,14 @@ internal object TonightCheckInRules {
     /** Rows the "Here now" roster returns at most. */
     const val ROSTER_LIMIT = 200
 
-    /** Rows the crowd count reads at most per request (well past the top "25+" bucket per venue). */
-    const val CROWD_ROW_LIMIT = 2_000
+    /**
+     * Checking in, approving, reading the roster, and being listed or counted at a venue need an own
+     * location the device reported within this long (`user_locations.updated_at`).
+     */
+    val LOCATION_FRESHNESS: Duration = Duration.ofMinutes(10)
+
+    /** The sweep checks out a member who has to be there and hasn't reported a location for this long. */
+    val LOCATION_STALE_AFTER: Duration = Duration.ofMinutes(30)
 
     /**
      * The visibility delay: a jitter of +/- 5 minutes around "about 15" (10-20 min) or "about 30"

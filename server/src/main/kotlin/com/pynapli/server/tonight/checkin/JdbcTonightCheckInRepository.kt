@@ -2,6 +2,7 @@ package com.pynapli.server.tonight.checkin
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.tonight.TonightVenuePresenceSql
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
@@ -14,7 +15,8 @@ import javax.sql.DataSource
  * JDBC storage for Tonight venue check-ins (T4b). Every time comparison binds the service clock's
  * `now` (never SQL `now()`). Distances are measured from the member's OWN cell
  * (`user_locations.own_geom`), never the public cell or a travel point, and only for a location the
- * device reported (not `travel` or `manual_city`). Nothing here logs.
+ * device reported (not `travel` or `manual_city`) recently enough (`user_locations.updated_at`, against
+ * a bound computed from the service clock). Nothing here logs.
  */
 internal class JdbcTonightCheckInRepository(
     private val dataSource: DataSource,
@@ -88,7 +90,8 @@ internal class JdbcTonightCheckInRepository(
         userId: UUID,
         venueId: UUID,
         radiusMeters: Double,
-    ): TonightVenueReach = dataSource.withConnection { connection -> connection.reach(userId, venueId, radiusMeters) }
+        locationFreshSince: Instant,
+    ): TonightVenueReach = dataSource.withConnection { connection -> connection.reach(userId, venueId, radiusMeters, locationFreshSince) }
 
     override suspend fun insert(checkIn: NewTonightCheckIn): TonightCheckInInsertOutcome =
         dataSource.withConnection { connection ->
@@ -113,9 +116,10 @@ internal class JdbcTonightCheckInRepository(
                         statement.executeQuery().use { rs -> rs.next() }
                     }
                 if (existing) return@inTransaction TonightCheckInInsertOutcome.AlreadyActive
-                when (reach(checkIn.ownerUserId, checkIn.venueId, checkIn.radiusMeters)) {
+                when (reach(checkIn.ownerUserId, checkIn.venueId, checkIn.radiusMeters, checkIn.locationFreshSince)) {
                     TonightVenueReach.NOT_FOUND -> return@inTransaction TonightCheckInInsertOutcome.VenueNotFound
                     TonightVenueReach.TOO_FAR -> return@inTransaction TonightCheckInInsertOutcome.TooFar
+                    TonightVenueReach.LOCATION_STALE -> return@inTransaction TonightCheckInInsertOutcome.LocationStale
                     TonightVenueReach.IN_REACH -> Unit
                 }
                 prepareStatement(
@@ -285,6 +289,7 @@ internal class JdbcTonightCheckInRepository(
         venueId: UUID,
         now: Instant,
         radiusMeters: Double,
+        locationFreshSince: Instant,
     ): UUID? =
         dataSource.withConnection { connection ->
             connection
@@ -308,14 +313,18 @@ internal class JdbcTonightCheckInRepository(
                       AND ts.expires_at > ?
                       AND v.status = 'active'
                       AND $OWN_CELL_SOURCE
+                      AND ul.updated_at >= ?
                       AND ST_DWithin(ul.own_geom, v.geom, ?)
                       AND pr.face_photo_verified_at IS NOT NULL
                       AND COALESCE(ds.incognito, false) = false
                       AND COALESCE(risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
-                      -- Reciprocal: only someone the roster itself could list may read it (the feed's
-                      -- own session and owner gates: map opt-in, visible profile, grid-visible, the
-                      -- travel opt-out).
-                      AND ts.map_visible = true
+                      -- Reciprocal: only someone whose session the roster itself would list may read
+                      -- it. The roster lists a session by its OWNER, so the caller's session must pass
+                      -- the very same owner and presence SQL (map opt-in, the owner's visible profile,
+                      -- grid-visible and travel opt-out; every participant there by a fresh own cell),
+                      -- and the caller passes the listing gates personally too.
+                      AND ${TonightVenuePresenceSql.ownerListable("ts")}
+                      AND ${TonightVenuePresenceSql.everyParticipantPresent(checkIn = "ci", venue = "v")}
                       AND pr.visibility_status = 'visible'
                       AND COALESCE(ds.grid_visible, false) = true
                       AND (
@@ -333,15 +342,61 @@ internal class JdbcTonightCheckInRepository(
                     statement.setTimestamp(3, Timestamp.from(now))
                     statement.setTimestamp(4, Timestamp.from(now))
                     statement.setTimestamp(5, Timestamp.from(now))
-                    statement.setDouble(6, radiusMeters)
+                    statement.setTimestamp(6, Timestamp.from(locationFreshSince)) // the caller's own report
+                    statement.setDouble(7, radiusMeters)
+                    statement.setTimestamp(8, Timestamp.from(locationFreshSince)) // every participant present
+                    statement.setDouble(9, radiusMeters)
                     statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("session_id", UUID::class.java) else null }
                 }
         }
+
+    override suspend fun crowdCounts(
+        venueIds: List<UUID>,
+        now: Instant,
+        radiusMeters: Double,
+        locationFreshSince: Instant,
+    ): Map<UUID, Int> {
+        if (venueIds.isEmpty()) return emptyMap()
+        return dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT ci.venue_id, count(*) AS sessions
+                    FROM tonight_venue_check_ins ci
+                    JOIN tonight_sessions ts ON ts.id = ci.session_id
+                    JOIN tonight_venues v ON v.id = ci.venue_id
+                    WHERE ci.venue_id = ANY(?::uuid[])
+                      AND ci.status = 'live'
+                      AND ci.visible_from <= ?
+                      AND ci.hard_expires_at > ?
+                      AND ts.status = 'active'
+                      AND ts.paused_at IS NULL
+                      AND ts.expires_at > ?
+                      AND v.status = 'active'
+                      -- Exactly the sessions a roster could list there, with no viewer in it at all.
+                      AND ${TonightVenuePresenceSql.ownerListable("ts")}
+                      AND ${TonightVenuePresenceSql.everyParticipantPresent(checkIn = "ci", venue = "v")}
+                    GROUP BY ci.venue_id
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setArray(1, connection.createArrayOf("uuid", venueIds.toTypedArray()))
+                    statement.setTimestamp(2, Timestamp.from(now))
+                    statement.setTimestamp(3, Timestamp.from(now))
+                    statement.setTimestamp(4, Timestamp.from(now))
+                    statement.setTimestamp(5, Timestamp.from(locationFreshSince))
+                    statement.setDouble(6, radiusMeters)
+                    statement.executeQuery().use { rs ->
+                        buildMap { while (rs.next()) put(rs.getObject("venue_id", UUID::class.java), rs.getInt("sessions")) }
+                    }
+                }
+        }
+    }
 
     override suspend fun sweep(
         now: Instant,
         radiusMeters: Double,
         pendingTtl: Duration,
+        locationStaleBefore: Instant,
     ): List<TonightEndedCheckIn> =
         dataSource.withConnection { connection ->
             connection
@@ -358,8 +413,8 @@ internal class JdbcTonightCheckInRepository(
                            OR v.status <> 'active'
                            OR (ci.status = 'pending_partner' AND ci.checked_in_at <= ?)
                            -- Whoever has to be there (the proposer; every participant once live) must
-                           -- still be: reported own cell near the venue, photo-verified, not incognito,
-                           -- not risk-restricted.
+                           -- still be: a reported own cell near the venue, reported recently, photo-
+                           -- verified, not incognito, not risk-restricted.
                            OR EXISTS (
                                SELECT 1
                                FROM tonight_session_participants sp
@@ -372,6 +427,7 @@ internal class JdbcTonightCheckInRepository(
                                  AND (
                                      ul.user_id IS NULL
                                      OR NOT ($OWN_CELL_SOURCE)
+                                     OR ul.updated_at < ?
                                      OR NOT ST_DWithin(ul.own_geom, v.geom, ?)
                                      OR pr.face_photo_verified_at IS NULL
                                      OR COALESCE(ds.incognito, false)
@@ -391,7 +447,8 @@ internal class JdbcTonightCheckInRepository(
                     statement.setTimestamp(1, Timestamp.from(now))
                     statement.setTimestamp(2, Timestamp.from(now))
                     statement.setTimestamp(3, Timestamp.from(now.minus(pendingTtl)))
-                    statement.setDouble(4, radiusMeters)
+                    statement.setTimestamp(4, Timestamp.from(locationStaleBefore))
+                    statement.setDouble(5, radiusMeters)
                     statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toEnded()) } }
                 }
         }
@@ -400,11 +457,14 @@ internal class JdbcTonightCheckInRepository(
         userId: UUID,
         venueId: UUID,
         radiusMeters: Double,
+        locationFreshSince: Instant,
     ): TonightVenueReach =
         prepareStatement(
             """
             SELECT v.status = 'active' AS listed,
-                   COALESCE(ST_DWithin(ul.own_geom, v.geom, ?), false) AS near
+                   COALESCE(ST_DWithin(ul.own_geom, v.geom, ?), false) AS near,
+                   ul.user_id IS NOT NULL AS located,
+                   COALESCE(ul.updated_at >= ?, false) AS fresh
             FROM tonight_venues v
             LEFT JOIN user_locations ul
               ON ul.user_id = ?
@@ -413,11 +473,14 @@ internal class JdbcTonightCheckInRepository(
             """.trimIndent(),
         ).use { statement ->
             statement.setDouble(1, radiusMeters)
-            statement.setObject(2, userId)
-            statement.setObject(3, venueId)
+            statement.setTimestamp(2, Timestamp.from(locationFreshSince))
+            statement.setObject(3, userId)
+            statement.setObject(4, venueId)
             statement.executeQuery().use { rs ->
                 when {
                     !rs.next() || !rs.getBoolean("listed") -> TonightVenueReach.NOT_FOUND
+                    // A report too old to stand for "here now" (it could predate leaving, or be replayed).
+                    rs.getBoolean("located") && !rs.getBoolean("fresh") -> TonightVenueReach.LOCATION_STALE
                     !rs.getBoolean("near") -> TonightVenueReach.TOO_FAR
                     else -> TonightVenueReach.IN_REACH
                 }

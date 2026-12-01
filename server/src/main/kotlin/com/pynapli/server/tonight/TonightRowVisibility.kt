@@ -19,7 +19,8 @@ import java.util.UUID
  * exclusions, the same partner-mini rule, the same presence and thumbnail resolution.
  *
  * - A blocked, hidden or hiding-from-viewer OWNER drops the row.
- * - A blocked, hidden or hiding-from-viewer PARTNER only suppresses the partner mini.
+ * - A blocked, hidden or hiding-from-viewer PARTNER only suppresses the partner mini on the feed; on the
+ *   venue roster it drops the whole row.
  * - Location (distance, zone, bubble) is mapped only when the caller asks for it: the roster never
  *   carries any.
  */
@@ -40,11 +41,21 @@ internal class TonightRowVisibility(
         return TonightViewerExclusions(excludedIds = excludedIds, hiddenFromViewerIds = hiddenFromViewer)
     }
 
-    /** Rows whose owner the viewer may see (the repository already applied every owner gate). */
+    /**
+     * Rows whose owner the viewer may see (the repository already applied every owner gate). With
+     * [dropOnExcludedPartner] (the venue roster) a row also drops when its PARTNER is excluded: there
+     * the row says "these two are at this club now", so the partner must be invisible as a whole, not
+     * just lose the mini.
+     */
     fun visible(
         rows: List<TonightFeedRow>,
         exclusions: TonightViewerExclusions,
-    ): List<TonightFeedRow> = rows.filterNot { it.ownerUserId in exclusions.excludedIds }
+        dropOnExcludedPartner: Boolean = false,
+    ): List<TonightFeedRow> =
+        rows.filterNot { row ->
+            row.ownerUserId in exclusions.excludedIds ||
+                (dropOnExcludedPartner && row.partnerUserId != null && row.partnerUserId in exclusions.excludedIds)
+        }
 
     /**
      * Maps rows that already passed [visible] to DTOs. [placements] (session id to placement) is used

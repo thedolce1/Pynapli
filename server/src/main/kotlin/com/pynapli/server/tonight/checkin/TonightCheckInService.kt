@@ -30,13 +30,16 @@ import java.util.UUID
 /**
  * Tonight venue check-in authority (T4b, PLAYING_TONIGHT_SPEC "Venue check-in (T4)", founder decisions
  * 2026-11-30). A check-in is a short-lived attachment to a LIVE session, never a public signal:
- *  - only photo-verified, unrestricted, non-incognito members whose own cell is within 1.5 km of an
- *    active venue can check in; a together session's partner approves (under the same gates);
- *  - others checked in at the same venue (photo-verified, past their own delay, still nearby) see each
- *    other in "Here now", through the very same exclusions as the feed ([TonightRowVisibility]); rows
- *    carry no distance, zone or bubble, and anyone else gets the same empty answer;
- *  - a verified viewer sees at most an anonymous bucketed crowd per venue, from their own rows;
- *  - while checked in, the session is verified-only and placed by city on the map and list;
+ *  - only photo-verified, unrestricted, non-incognito members, not flagged for location spoofing, whose
+ *    own cell (reported within the last 10 minutes) is within 1.5 km of an active venue can check in;
+ *    a together session's partner approves (under the same gates);
+ *  - others checked in at the same venue (photo-verified, past their own delay, still nearby by a fresh
+ *    report) see each other in "Here now", through the feed's exclusions ([TonightRowVisibility]), a
+ *    partner the viewer may not see dropping the whole row; rows carry no distance, zone or bubble,
+ *    and anyone else gets the same empty answer;
+ *  - a verified viewer sees at most an anonymous bucketed crowd per venue, the same for every viewer;
+ *  - checking in places the session by city for the rest of the session (never set back), and never
+ *    touches its verified-only choice;
  *  - the row is deleted (no history) on every end; the venue is never logged, pushed or exported
  *    beyond the member's own current check-in.
  */
@@ -65,14 +68,12 @@ class TonightCheckInService internal constructor(
         val session = repository.liveSessionFor(userId, now) ?: throw TonightSessionException(NO_LIVE_SESSION)
         // Fast path; the insert re-checks under the session lock.
         if (repository.findForSession(session.sessionId) != null) throw TonightSessionException(ALREADY_ACTIVE)
-        when (repository.venueReach(userId, venueId, TonightCheckInRules.CHECK_IN_RADIUS_METERS)) {
-            TonightVenueReach.NOT_FOUND -> throw TonightSessionException(VENUE_NOT_FOUND)
-            TonightVenueReach.TOO_FAR -> throw TonightSessionException(TOO_FAR)
-            TonightVenueReach.IN_REACH -> Unit
-        }
-        // Spent only once everything else passed; keyed by member, never by venue.
-        spend(userId, RateLimitedAction.TONIGHT_CHECK_IN)
+        val freshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS)
+        requireReach(repository.venueReach(userId, venueId, TonightCheckInRules.CHECK_IN_RADIUS_METERS, freshSince))
+        // Spent only once everything else passed; keyed by member, never by venue. The cooldown first,
+        // so an attempt it refuses never costs one of the day's check-ins.
         spend(userId, RateLimitedAction.TONIGHT_CHECK_IN_COOLDOWN)
+        spend(userId, RateLimitedAction.TONIGHT_CHECK_IN)
 
         val together = session.mode == TONIGHT_MODE_TOGETHER && session.participantUserIds.size > 1
         val outcome =
@@ -86,6 +87,7 @@ class TonightCheckInService internal constructor(
                     visibleFrom = now.plus(delay),
                     hardExpiresAt = TonightCheckInRules.hardExpiresAt(now),
                     radiusMeters = TonightCheckInRules.CHECK_IN_RADIUS_METERS,
+                    locationFreshSince = freshSince,
                 ),
             )
         when (outcome) {
@@ -94,6 +96,7 @@ class TonightCheckInService internal constructor(
             TonightCheckInInsertOutcome.AlreadyActive -> throw TonightSessionException(ALREADY_ACTIVE)
             TonightCheckInInsertOutcome.VenueNotFound -> throw TonightSessionException(VENUE_NOT_FOUND)
             TonightCheckInInsertOutcome.TooFar -> throw TonightSessionException(TOO_FAR)
+            TonightCheckInInsertOutcome.LocationStale -> throw TonightSessionException(LOCATION_STALE)
         }
         if (together) {
             session.participantUserIds
@@ -116,11 +119,14 @@ class TonightCheckInService internal constructor(
         val now = clock.instant()
         val pending = repository.findPendingForPartner(userId, now) ?: throw TonightSessionException(CHECK_IN_NOT_FOUND)
         requireEligible(userId)
-        when (repository.venueReach(userId, pending.venueId, TonightCheckInRules.CHECK_IN_RADIUS_METERS)) {
-            TonightVenueReach.NOT_FOUND -> throw TonightSessionException(VENUE_NOT_FOUND)
-            TonightVenueReach.TOO_FAR -> throw TonightSessionException(TOO_FAR)
-            TonightVenueReach.IN_REACH -> Unit
-        }
+        requireReach(
+            repository.venueReach(
+                userId,
+                pending.venueId,
+                TonightCheckInRules.CHECK_IN_RADIUS_METERS,
+                now.minus(TonightCheckInRules.LOCATION_FRESHNESS),
+            ),
+        )
         if (!repository.approve(pending.sessionId, userId, now)) throw TonightSessionException(CHECK_IN_NOT_FOUND)
         return current(userId)
     }
@@ -143,8 +149,9 @@ class TonightCheckInService internal constructor(
 
     /**
      * "Here now". The limit is spent first, so it never depends on co-presence; after that, anyone who
-     * is not checked in (live, past their own delay, still nearby, photo-verified) at that venue gets
-     * exactly the same empty response, whatever the venue id or body.
+     * is not checked in (live, past their own delay, still nearby by a fresh report, photo-verified, on a
+     * session the roster would list) at that venue gets exactly the same empty response, whatever the
+     * venue id or body. A row whose owner OR partner the viewer may not see is dropped whole.
      */
     suspend fun roster(
         userId: UUID,
@@ -153,8 +160,9 @@ class TonightCheckInService internal constructor(
         spend(userId, RateLimitedAction.TONIGHT_VENUE_ROSTER)
         val venueId = rawVenueId?.let(::parseId) ?: return EMPTY_ROSTER
         val now = clock.instant()
+        val freshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS)
         val ownSessionId =
-            repository.rosterGate(userId, venueId, now, TonightCheckInRules.PRESENCE_RADIUS_METERS)
+            repository.rosterGate(userId, venueId, now, TonightCheckInRules.PRESENCE_RADIUS_METERS, freshSince)
                 ?: return EMPTY_ROSTER
         val viewerMatch = feedRepository.viewerMatchContext(userId, now)
         if (!viewerMatch.viewerPhotoVerified) return EMPTY_ROSTER
@@ -169,8 +177,10 @@ class TonightCheckInService internal constructor(
                         now = now,
                         match = TonightFeedMatch(apply = true, viewer = viewerMatch, hiddenFromViewerIds = exclusions.hiddenFromViewerIds),
                         presenceRadiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
+                        locationFreshSince = freshSince,
                     ),
                     exclusions,
+                    dropOnExcludedPartner = true,
                 ).filter { it.sessionId != ownSessionId }
         if (rows.isEmpty()) return EMPTY_ROSTER
         // No location at all: no distance, zone or bubble key, and no bubbles.
@@ -178,38 +188,27 @@ class TonightCheckInService internal constructor(
     }
 
     /**
-     * T4a nearby list's crowd: per venue, how many sessions this viewer could see checked in there (the
-     * roster's exact rows: same exclusions, past their delay), bucketed, never below 3. Photo-verified
-     * viewers only; everyone else gets none.
+     * T4a nearby list's crowd: per venue, how many sessions are checked in there and listable (past their
+     * delay, every participant there by a fresh report, photo-verified, not incognito or restricted, the
+     * owner passing the roster's listing gates), bucketed, never below 3. ANONYMOUS and the same for
+     * every viewer: no viewer exclusions, no viewer match, the viewer's own session counted like any
+     * other, so hiding, blocking or comparing accounts can never move it. Photo-verified viewers only;
+     * everyone else gets none.
      */
     override suspend fun crowdFor(
         viewerUserId: UUID,
         venueIds: List<UUID>,
     ): Map<UUID, String> {
         if (venueIds.isEmpty()) return emptyMap()
+        if (!repository.memberState(viewerUserId).photoVerified) return emptyMap()
         val now = clock.instant()
-        val viewerMatch = feedRepository.viewerMatchContext(viewerUserId, now)
-        if (!viewerMatch.viewerPhotoVerified) return emptyMap()
-        val exclusions = rowVisibility.exclusionsFor(viewerUserId)
-        val ownSessionId = sessionRepository.findCurrentForUser(viewerUserId, now)?.id
-        val rows =
-            rowVisibility
-                .visible(
-                    feedRepository.feedAtVenues(
-                        viewerUserId = viewerUserId,
-                        venueIds = venueIds,
-                        limit = TonightCheckInRules.CROWD_ROW_LIMIT,
-                        now = now,
-                        match = TonightFeedMatch(apply = true, viewer = viewerMatch, hiddenFromViewerIds = exclusions.hiddenFromViewerIds),
-                        presenceRadiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
-                    ),
-                    exclusions,
-                ).filter { it.sessionId != ownSessionId }
-        return rows
-            .mapNotNull { it.checkInVenueId }
-            .groupingBy { it }
-            .eachCount()
-            .mapNotNull { (venueId, count) -> TonightVenueCrowdBuckets.of(count)?.let { venueId to it } }
+        return repository
+            .crowdCounts(
+                venueIds = venueIds,
+                now = now,
+                radiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
+                locationFreshSince = now.minus(TonightCheckInRules.LOCATION_FRESHNESS),
+            ).mapNotNull { (venueId, count) -> TonightVenueCrowdBuckets.of(count)?.let { venueId to it } }
             .toMap()
     }
 
@@ -219,7 +218,13 @@ class TonightCheckInService internal constructor(
      */
     suspend fun sweep(): Int {
         val now = clock.instant()
-        val gone = repository.sweep(now, TonightCheckInRules.PRESENCE_RADIUS_METERS, TonightCheckInRules.PENDING_PARTNER_TTL)
+        val gone =
+            repository.sweep(
+                now = now,
+                radiusMeters = TonightCheckInRules.PRESENCE_RADIUS_METERS,
+                pendingTtl = TonightCheckInRules.PENDING_PARTNER_TTL,
+                locationStaleBefore = now.minus(TonightCheckInRules.LOCATION_STALE_AFTER),
+            )
         gone
             .filter { it.status == TonightCheckInRules.STATUS_PENDING_PARTNER }
             .forEach { ended ->
@@ -261,6 +266,18 @@ class TonightCheckInService internal constructor(
         if (!member.photoVerified) throw TonightSessionException(VERIFICATION_REQUIRED)
         if (riskPolicyService?.isSocialActionRestricted(userId) == true) throw TonightSessionException(RISK_RESTRICTED)
         if (member.incognito) throw TonightSessionException(UNAVAILABLE)
+        // TRUST_AND_SAFETY_SPEC "Location Spoofing": the tier an impossible-travel signal raises (friction
+        // and up) also turns Travel mode off; a check-in rests on the same location, so it is off too.
+        if (riskPolicyService?.isTravelRestricted(userId) == true) throw TonightSessionException(UNAVAILABLE)
+    }
+
+    private fun requireReach(reach: TonightVenueReach) {
+        when (reach) {
+            TonightVenueReach.NOT_FOUND -> throw TonightSessionException(VENUE_NOT_FOUND)
+            TonightVenueReach.LOCATION_STALE -> throw TonightSessionException(LOCATION_STALE)
+            TonightVenueReach.TOO_FAR -> throw TonightSessionException(TOO_FAR)
+            TonightVenueReach.IN_REACH -> Unit
+        }
     }
 
     /** Fail closed: a limiter failure propagates (the mutation callers' rule). Never used to leave. */
@@ -301,6 +318,7 @@ class TonightCheckInService internal constructor(
         const val VERIFICATION_REQUIRED = "TONIGHT_CHECK_IN_VERIFICATION_REQUIRED"
         const val UNAVAILABLE = "TONIGHT_CHECK_IN_UNAVAILABLE"
         const val TOO_FAR = "TONIGHT_VENUE_TOO_FAR"
+        const val LOCATION_STALE = "TONIGHT_CHECK_IN_LOCATION_STALE"
         const val ALREADY_ACTIVE = "TONIGHT_CHECK_IN_ALREADY_ACTIVE"
         const val NO_LIVE_SESSION = "TONIGHT_CHECK_IN_NO_LIVE_SESSION"
         const val CHECK_IN_NOT_FOUND = "TONIGHT_CHECK_IN_NOT_FOUND"
