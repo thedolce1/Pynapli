@@ -1,6 +1,7 @@
 package com.pynapli.server.presence
 
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.grid.GridActivitySql
 import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
@@ -25,7 +26,9 @@ interface LastActiveRepository {
 
 /**
  * [hidden] is true when the person browses incognito: they show no last seen at all. Otherwise
- * [lastActiveAt] is the later of the presence heartbeat and their newest live session's activity.
+ * [lastActiveAt] is the Grid card's own last activity (`GridActivitySql.lastActiveAt`: the later of
+ * `user_last_active` and account creation), so the profile's "last seen" and the card's `activeAgo`
+ * always read the same instant (privacy review F4). Session `last_seen_at` is no longer a source.
  */
 data class LastActiveLookup(
     val hidden: Boolean,
@@ -63,12 +66,9 @@ class JdbcLastActiveRepository(
                 .prepareStatement(
                     """
                     SELECT ds.incognito,
-                           GREATEST(
-                               (SELECT ula.last_active_at FROM user_last_active ula WHERE ula.user_id = ds.user_id),
-                               (SELECT max(us.last_seen_at) FROM user_sessions us
-                                WHERE us.user_id = ds.user_id AND us.revoked_at IS NULL)
-                           ) AS last_active_at
+                           ${GridActivitySql.lastActiveAt(user = "la_u", tag = "la")} AS last_active_at
                     FROM discovery_settings ds
+                    JOIN users la_u ON la_u.id = ds.user_id
                     WHERE ds.user_id = ?
                     """.trimIndent(),
                 ).use { statement ->
@@ -88,7 +88,7 @@ class JdbcLastActiveRepository(
 /**
  * Writes the heartbeat through to [repository] at most once per [minInterval] per user, so a busy
  * Grid session costs one small upsert a minute, not one per query. Best-effort: a failed write is
- * dropped (the session timestamp still backs the bucket).
+ * dropped (the next request a minute later writes again).
  */
 class LastActiveRecorder(
     private val repository: LastActiveRepository,

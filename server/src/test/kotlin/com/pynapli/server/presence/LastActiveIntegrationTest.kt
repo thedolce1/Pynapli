@@ -2,6 +2,7 @@ package com.pynapli.server.presence
 
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertSession
+import com.pynapli.server.grid.setUserCreatedDaysAgo
 import com.pynapli.server.profile.JdbcProfileRepository
 import com.pynapli.server.profile.ProfileService
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -32,7 +33,12 @@ class LastActiveIntegrationTest {
         PynapliTestDatabase.reset()
     }
 
-    private fun user(name: String): UUID = UUID.randomUUID().also { dataSource.insertDiscoverableUser(it, name, age = 30, longitude = -122.08, latitude = 37.42) }
+    // An old account, so account creation (which counts as activity, as on the Grid card) is not recent.
+    private fun user(name: String): UUID =
+        UUID.randomUUID().also {
+            dataSource.insertDiscoverableUser(it, name, age = 30, longitude = -122.08, latitude = 37.42)
+            dataSource.setUserCreatedDaysAgo(it, days = 60)
+        }
 
     private fun service(online: Set<UUID> = emptySet()) =
         ProfileService(
@@ -43,7 +49,7 @@ class LastActiveIntegrationTest {
         )
 
     @Test
-    fun bucketsFollowTheLatestHeartbeatOrSession() =
+    fun bucketsFollowTheDurableLastActiveRowLikeTheGridCard() =
         runBlocking {
             val viewer = user("Viewer")
             val target = user("Target")
@@ -51,7 +57,12 @@ class LastActiveIntegrationTest {
 
             assertNull(service().getPublicProfile(viewer, target).lastActive, "Never seen: no label")
 
-            dataSource.insertSession(target, lastSeenAt = now.minus(Duration.ofDays(3)))
+            // Privacy review F4: a session's last_seen_at alone no longer moves the profile; the card
+            // never read it, so the two would disagree.
+            dataSource.insertSession(target, lastSeenAt = now.minus(Duration.ofMinutes(5)))
+            assertNull(service().getPublicProfile(viewer, target).lastActive, "a session alone is not a source")
+
+            repository.record(target, now.minus(Duration.ofDays(3)))
             assertEquals(LastActiveBucket.ThisWeek.key, service().getPublicProfile(viewer, target).lastActive)
 
             repository.record(target, now.minus(Duration.ofHours(5)))
