@@ -95,6 +95,26 @@ class PartnerFiltersClientTest {
         assertNull(partnerMiniCaption(null))
         assertEquals("Linked partner, 34, woman", partnerMiniDescription(GridLinkedPartnerUi("p", age = 34, gender = "woman")))
         assertEquals("Linked partner", partnerMiniDescription(GridLinkedPartnerUi("p", gender = "self_describe")))
+        // Swipe, Psync and Tonight minis use the same rule from the bare values.
+        assertEquals("34 · W", partnerMiniCaption(age = 34, gender = "woman"))
+        assertEquals("29 · M", partnerMiniCaption(age = 29, gender = "man"))
+        assertNull(partnerMiniCaption(age = null, gender = "self_describe"))
+        assertEquals("Linked partner, 29, man", partnerMiniDescription(age = 29, gender = "man"))
+    }
+
+    @Test
+    fun swipeAndPsyncCardsCarryThePartnerMarksIntoTheirMini() {
+        val card =
+            com.pynapli.shared.network.dto.SwipeCardDto(
+                userId = "owner",
+                displayName = "Owner",
+                linkedPartner =
+                    com.pynapli.shared.network.dto
+                        .LinkedPartnerMiniDto(userId = "p", age = 34, gender = "woman"),
+                rankToken = "t",
+            )
+        val mini = card.linkedPartner?.toUi()
+        assertEquals("34 · W", partnerMiniCaption(mini))
     }
 
     @Test

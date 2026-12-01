@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.CheckCircle
 import com.pynapli.app.design.icons.filled.Person
+import com.pynapli.app.grid.PartnerMarkCaption
 import com.pynapli.app.media.rememberCachedImageModel
 
 @Composable
@@ -118,22 +120,40 @@ internal fun SwipeLinkedPartnerBadge(
     enabled: Boolean = true,
     coupleVerified: Boolean = false,
     onClick: (() -> Unit)? = null,
+    // The partner's own age and gender mark, "34 · W" (partnerMiniCaption), the Grid tile's look.
+    caption: String? = null,
+    description: String = "Linked partner",
 ) {
-    // The couple badge rides on the partner mini, as on the Grid: both partners photo-verified.
-    Box(modifier = modifier) {
-        SwipeLinkedPartnerCircle(thumbnailUrl = thumbnailUrl, thumbnailCacheKey = thumbnailCacheKey, enabled = enabled, onClick = onClick)
-        if (coupleVerified) {
-            VerifiedBadge(
-                size = 14.dp,
-                contentDescription = "Verified couple",
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 3.dp, y = 3.dp)
-                        .testTag(SwipeTestTags.COUPLE_VERIFIED_BADGE)
-                        .clip(CircleShape)
-                        .background(PynapliColors.OnPhotoBadgeFill),
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        // The couple badge rides on the partner mini, as on the Grid: both partners photo-verified.
+        Box {
+            SwipeLinkedPartnerCircle(
+                thumbnailUrl = thumbnailUrl,
+                thumbnailCacheKey = thumbnailCacheKey,
+                enabled = enabled,
+                onClick = onClick,
+                description = description,
             )
+            if (coupleVerified) {
+                VerifiedBadge(
+                    size = 14.dp,
+                    contentDescription = "Verified couple",
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 3.dp, y = 3.dp)
+                            .testTag(SwipeTestTags.COUPLE_VERIFIED_BADGE)
+                            .clip(CircleShape)
+                            .background(PynapliColors.OnPhotoBadgeFill),
+                )
+            }
+        }
+        if (caption != null) {
+            PartnerMarkCaption(caption = caption, tag = SwipeTestTags.LINKED_PARTNER_CAPTION)
         }
     }
 }
@@ -144,6 +164,7 @@ private fun SwipeLinkedPartnerCircle(
     thumbnailCacheKey: String?,
     enabled: Boolean,
     onClick: (() -> Unit)?,
+    description: String,
 ) {
     val baseModifier =
         Modifier
@@ -166,14 +187,14 @@ private fun SwipeLinkedPartnerCircle(
         if (thumbnailUrl != null) {
             AsyncImage(
                 model = rememberCachedImageModel(thumbnailUrl, thumbnailCacheKey),
-                contentDescription = "Linked partner",
+                contentDescription = description,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             Icon(
                 imageVector = Icons.Filled.Person,
-                contentDescription = "Linked partner",
+                contentDescription = description,
                 tint = PynapliColors.OnPhotoPrimary,
                 modifier = Modifier.size(19.dp),
             )
