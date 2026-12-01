@@ -121,6 +121,7 @@ fun Application.configurePresenceStreamRoutes(
                                 runCatching {
                                     send(streamJson.encodeToString(PresenceDeltaDto.serializer(), frame))
                                 }.onFailure { error ->
+                                    if (error is kotlinx.coroutines.CancellationException) throw error
                                     logger.debug("Failed to send presence snapshot to viewer={}: {}", viewerId, error.message)
                                 }
                             }

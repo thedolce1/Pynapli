@@ -32,6 +32,10 @@ class PresenceSnapshotService(
         viewerId: UUID,
         userIds: Collection<UUID>,
     ): List<PresenceDeltaDto> {
+        // Re-reading is harmless: the online key's lapse is jittered at its source
+        // (RedisPresenceRepository, 0-60 s per refresh), so no reader, this one included, can time a
+        // member going offline to the second (review 2026-12-01).
+        val now = clock.instant()
         val asked = userIds.distinct().take(MAX_PRESENCE_SUBSCRIPTION)
         if (asked.isEmpty()) return emptyList()
         val online =
@@ -48,13 +52,9 @@ class PresenceSnapshotService(
             } catch (_: Exception) {
                 return emptyList()
             }
-        val answeredAt =
-            clock
-                .instant()
-                .truncatedTo(ChronoUnit.MINUTES)
-                .toString()
+        val answeredMinute = now.truncatedTo(ChronoUnit.MINUTES).toString()
         return asked.map { userId ->
-            PresenceDeltaDto(userId = userId.toString(), online = userId in online, lastActiveAt = answeredAt)
+            PresenceDeltaDto(userId = userId.toString(), online = userId in online, lastActiveAt = answeredMinute)
         }
     }
 }

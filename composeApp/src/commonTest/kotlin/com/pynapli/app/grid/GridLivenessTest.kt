@@ -397,7 +397,9 @@ class GridLivenessTest {
                 holder.applyPresenceDelta(PresenceDeltaDto(userId = id, online = online, lastActiveAt = "2026-12-01T21:14:00Z"))
             }
 
-            val byId = holder.state.value.cards.associateBy { it.id }
+            val byId =
+                holder.state.value.cards
+                    .associateBy { it.id }
             assertEquals(false, byId.getValue("stale").online, "went offline before it scrolled into view")
             assertEquals(GridActiveAgo.MINUTES_15, byId.getValue("stale").activeAgo)
             assertEquals(GridActiveAgo.HOURS_3, byId.getValue("asleep").activeAgo, "unchanged: keeps the page's own bucket")

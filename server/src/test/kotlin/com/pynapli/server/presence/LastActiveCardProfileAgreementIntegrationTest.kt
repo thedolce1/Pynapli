@@ -39,8 +39,7 @@ class LastActiveCardProfileAgreementIntegrationTest {
         PynapliTestDatabase.reset()
     }
 
-    private fun member(name: String): UUID =
-        UUID.randomUUID().also { dataSource.insertDiscoverableUser(it, name, age = 30, longitude = -122.081, latitude = 37.421) }
+    private fun member(name: String): UUID = UUID.randomUUID().also { dataSource.insertDiscoverableUser(it, name, age = 30, longitude = -122.081, latitude = 37.421) }
 
     @Test
     fun theCardAndTheProfileShowTheSameLastActivityForEveryone() =
