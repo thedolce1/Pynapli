@@ -558,4 +558,103 @@ class GridFilterDiscoveryTest :
                 assertEquals(listOf(playingTonight), cards.map { it.userId })
             }
         }
+
+        "T2 grid moon badge and filter: no badge for a session planned for later, verified-only only for verified viewers" {
+            runBlocking {
+                val viewer = UUID.fromString("00000000-0000-0000-0000-0000000042c1")
+                val verifiedOnlyOwner = UUID.fromString("00000000-0000-0000-0000-0000000042c2")
+                val laterOwner = UUID.fromString("00000000-0000-0000-0000-0000000042c3")
+                val publicOwner = UUID.fromString("00000000-0000-0000-0000-0000000042c4")
+                dataSource.insertDiscoverableUser(viewer, "Viewer", age = 38, longitude = -122.0841, latitude = 37.4220)
+                dataSource.insertDiscoverableUser(verifiedOnlyOwner, "Vera", age = 31, longitude = -122.0836, latitude = 37.4226)
+                dataSource.insertDiscoverableUser(laterOwner, "Lars", age = 33, longitude = -122.0838, latitude = 37.4228)
+                dataSource.insertDiscoverableUser(publicOwner, "Pat", age = 34, longitude = -122.0837, latitude = 37.4225)
+                dataSource.insertT2GridTonightSession(verifiedOnlyOwner, status = "active", startsAt = Instant.now(), verifiedOnly = true)
+                dataSource.insertT2GridTonightSession(
+                    laterOwner,
+                    status = "scheduled",
+                    startsAt = Instant.now().plus(Duration.ofHours(3)),
+                    verifiedOnly = false,
+                )
+                dataSource.insertActiveTonightSession(publicOwner)
+
+                val repository = JdbcGridRepository(dataSource, rankCacheTtl = Duration.ZERO)
+
+                val unverifiedCards = repository.queryNearby(viewer, radiusMeters = 100_000, limit = 10).cards.associateBy { it.userId }
+                assertEquals(false, unverifiedCards[verifiedOnlyOwner]?.tonightActive, "verified-only: no badge for an unverified viewer")
+                assertEquals(false, unverifiedCards[laterOwner]?.tonightActive, "planned for later: no badge until it starts")
+                assertEquals(true, unverifiedCards[publicOwner]?.tonightActive)
+                val unverifiedTonight =
+                    repository
+                        .queryNearby(viewer, radiusMeters = 100_000, limit = 10, filters = DiscoveryFilters(tonightAvailableOnly = true))
+                        .cards
+                        .map { it.userId }
+                assertEquals(listOf(publicOwner), unverifiedTonight)
+
+                dataSource.markGridTestPhotoVerified(viewer)
+                val verifiedCards = repository.queryNearby(viewer, radiusMeters = 100_000, limit = 10).cards.associateBy { it.userId }
+                assertEquals(true, verifiedCards[verifiedOnlyOwner]?.tonightActive)
+                assertEquals(false, verifiedCards[laterOwner]?.tonightActive)
+                val verifiedTonight =
+                    repository
+                        .queryNearby(viewer, radiusMeters = 100_000, limit = 10, filters = DiscoveryFilters(tonightAvailableOnly = true))
+                        .cards
+                        .map { it.userId }
+                        .toSet()
+                assertEquals(setOf(verifiedOnlyOwner, publicOwner), verifiedTonight)
+            }
+        }
     })
+
+private fun javax.sql.DataSource.markGridTestPhotoVerified(userId: UUID) {
+    connection.use { connection ->
+        connection
+            .prepareStatement("UPDATE profiles SET face_photo_verified_at = now(), verified_at = now() WHERE user_id = ?")
+            .use { statement ->
+                statement.setObject(1, userId)
+                statement.executeUpdate()
+            }
+    }
+}
+
+/** A solo Tonight session with the T2 columns (V139). */
+private fun javax.sql.DataSource.insertT2GridTonightSession(
+    userId: UUID,
+    status: String,
+    startsAt: Instant,
+    verifiedOnly: Boolean,
+) {
+    val sessionId = UUID.randomUUID()
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO tonight_sessions (
+                    id, created_by_user_id, mode, intent, host_mode, map_visible,
+                    status, created_at, started_at, starts_at, expires_at, verified_only
+                )
+                VALUES (?, ?, 'solo', 'solo', 'public_meet_first', true, ?, now(), ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, userId)
+                statement.setString(3, status)
+                statement.setTimestamp(4, if (status == "active") java.sql.Timestamp.from(startsAt) else null)
+                statement.setTimestamp(5, java.sql.Timestamp.from(startsAt))
+                statement.setTimestamp(6, java.sql.Timestamp.from(startsAt.plus(Duration.ofHours(2))))
+                statement.setBoolean(7, verifiedOnly)
+                statement.executeUpdate()
+            }
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO tonight_session_participants (session_id, user_id, role, approval_status, approved_at)
+                VALUES (?, ?, 'owner', 'approved', now())
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, sessionId)
+                statement.setObject(2, userId)
+                statement.executeUpdate()
+            }
+    }
+}

@@ -12,7 +12,9 @@ import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 
 /**
- * Periodic Playing Tonight maintenance (PLAYING_TONIGHT_SPEC). Each tick does three things:
+ * Periodic Playing Tonight maintenance (PLAYING_TONIGHT_SPEC). Each tick first activates scheduled
+ * sessions whose start has come (Tonight T2 "Plan later tonight"; reads already treat a due scheduled
+ * session as live, so a tick's lag never hides it), then does three things:
  *  1. Sweeps elapsed sessions to `expired` ("Session duration and expiry"). Reads already filter
  *     `expires_at > now`, so this is a hygiene pass that keeps the `proposed`/`active` working set
  *     small and makes status accurate for analytics — it is not the source of correctness.
@@ -44,6 +46,11 @@ class TonightSessionExpiryWorker(
                     runCatching {
                         // One replica per tick; the others skip it (see JobLock).
                         jobLock.runExclusive("tonight-session-expiry") {
+                            // T2: planned sessions whose start has come go live first (idempotent).
+                            val activated = service.activateScheduled()
+                            if (activated > 0) {
+                                logger.info("Playing Tonight activated {} scheduled session(s)", activated)
+                            }
                             val expired = service.expireStale()
                             if (expired > 0) {
                                 logger.info("Playing Tonight expiry swept {} session(s) to 'expired'", expired)

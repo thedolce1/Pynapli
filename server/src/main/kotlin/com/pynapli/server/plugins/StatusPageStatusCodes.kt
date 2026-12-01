@@ -123,6 +123,8 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "INVALID_TONIGHT_HOST_MODE",
         "INVALID_TONIGHT_DURATION",
         "INVALID_TONIGHT_PRECISION",
+        "INVALID_TONIGHT_START_TIME",
+        "INVALID_TONIGHT_LOOKING_FOR",
         "TONIGHT_NOTE_TOO_LONG",
         "TONIGHT_INVALID_PHOTO",
         "TONIGHT_NO_LINKED_PARTNER",
@@ -131,6 +133,7 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "TONIGHT_NOT_PENDING",
         -> HttpStatusCode.Conflict
         "TONIGHT_WEEKLY_LIMIT_REACHED",
+        "TONIGHT_PHOTO_VERIFICATION_REQUIRED",
         "TONIGHT_NOT_PARTICIPANT",
         -> HttpStatusCode.Forbidden
         "TONIGHT_SESSION_NOT_FOUND" -> HttpStatusCode.NotFound

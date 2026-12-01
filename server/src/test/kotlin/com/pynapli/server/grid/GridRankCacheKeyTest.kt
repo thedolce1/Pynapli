@@ -28,6 +28,13 @@ class GridRankCacheKeyTest {
     }
 
     @Test
+    fun tonightAvailableOnlyIsNeverCachedAcrossViewers() {
+        // Tonight T2: a verified-only session counts for "Playing tonight" only for a verified viewer.
+        kotlin.test.assertFalse(DiscoveryFilters(tonightAvailableOnly = true).isGridRankCacheEligible())
+        kotlin.test.assertTrue(DiscoveryFilters().isGridRankCacheEligible())
+    }
+
+    @Test
     fun experienceLevelAndBoundariesChangeTheRankCacheKey() {
         assertNotEquals(
             DiscoveryFilters().gridRankCacheKey(),

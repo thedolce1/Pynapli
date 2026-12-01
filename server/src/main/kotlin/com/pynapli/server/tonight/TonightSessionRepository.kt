@@ -126,6 +126,25 @@ interface TonightSessionRepository {
     /** Sweep stale sessions to 'expired'. Returns rows updated. */
     suspend fun expireStale(now: Instant): Int
 
+    /** T2: true when [userId] is photo-verified (`profiles.face_photo_verified_at IS NOT NULL`). */
+    suspend fun isPhotoVerified(userId: UUID): Boolean
+
+    /**
+     * T2: flip 'scheduled' sessions whose `starts_at <= [now]` (and not yet expired) to 'active' and
+     * return them with their participants. Idempotent: a session is returned by at most one call.
+     * [onlySessionId] narrows the sweep to one session.
+     */
+    suspend fun activateDueScheduled(
+        now: Instant,
+        onlySessionId: UUID? = null,
+    ): List<TonightActivatedSession>
+
+    /** A scheduled session that just went live, with its participants. */
+    data class TonightActivatedSession(
+        val sessionId: UUID,
+        val participantUserIds: List<UUID>,
+    )
+
     /**
      * Atomically claim active sessions whose expiry falls within [leadWindow] of [now] and that
      * have not yet been reminded (status='active' AND reminder_sent_at IS NULL AND

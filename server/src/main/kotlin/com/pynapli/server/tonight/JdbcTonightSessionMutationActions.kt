@@ -44,9 +44,10 @@ internal suspend fun DataSource.insertTonightSessionIfAllowed(
                         INSERT INTO tonight_sessions (
                             id, created_by_user_id, mode, intent, host_mode, note,
                             photo_media_asset_id, map_visible, status,
-                            created_at, started_at, expires_at, ended_at, location_precision
+                            created_at, started_at, expires_at, ended_at, location_precision,
+                            starts_at, looking_for, verified_only
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, session.id)
@@ -63,6 +64,9 @@ internal suspend fun DataSource.insertTonightSessionIfAllowed(
                         statement.setTimestamp(12, Timestamp.from(session.expiresAt))
                         statement.setTimestamp(13, session.endedAt?.let(Timestamp::from))
                         statement.setString(14, session.locationPrecision)
+                        statement.setTimestamp(15, Timestamp.from(session.effectiveStart))
+                        statement.setArray(16, connection.createArrayOf("text", session.lookingFor.toTypedArray()))
+                        statement.setBoolean(17, session.verifiedOnly)
                         statement.executeUpdate()
                     }
 
@@ -101,9 +105,15 @@ internal suspend fun DataSource.approveTonightParticipant(
                         existing.userId == userId || existing.approvalStatus == TONIGHT_APPROVAL_APPROVED
                     }
                 if (allApproved) {
-                    // Honor the originally-requested window length from activation.
-                    val originalWindow = java.time.Duration.between(session.createdAt, session.expiresAt)
-                    connection.activateTonightSession(sessionId, startedAt = now, expiresAt = now.plus(originalWindow))
+                    // Honor the originally-requested window length, counted from when it goes live.
+                    val originalWindow = java.time.Duration.between(session.effectiveStart, session.expiresAt)
+                    if (session.effectiveStart.isAfter(now)) {
+                        // T2: approved before the planned start: it waits as 'scheduled' and the window
+                        // counts from starts_at.
+                        connection.scheduleTonightSession(sessionId, expiresAt = session.effectiveStart.plus(originalWindow))
+                    } else {
+                        connection.activateTonightSession(sessionId, startedAt = now, expiresAt = now.plus(originalWindow))
+                    }
                 }
 
                 val updated =
@@ -157,7 +167,8 @@ internal suspend fun DataSource.endTonightSession(
                 if (session.participants.none { it.userId == userId }) {
                     return@inTransaction MutateOutcome.NotParticipant
                 }
-                if (session.status != TONIGHT_STATUS_PROPOSED && session.status != TONIGHT_STATUS_ACTIVE) {
+                // T2: a scheduled session can be cancelled before it starts (same endpoint).
+                if (session.status !in setOf(TONIGHT_STATUS_PROPOSED, TONIGHT_STATUS_SCHEDULED, TONIGHT_STATUS_ACTIVE)) {
                     return@inTransaction MutateOutcome.SessionNotFound
                 }
 

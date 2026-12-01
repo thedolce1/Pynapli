@@ -28,8 +28,39 @@ interface TonightFeedRepository {
         limit: Int,
         now: Instant,
         filters: DiscoveryFilters = DiscoveryFilters(),
+        match: TonightFeedMatch = TonightFeedMatch(),
     ): List<TonightFeedRow>
+
+    /**
+     * T2: who [viewerUserId] is for the "looking for" match (their kinds, from their own profile and
+     * partner link, never from the client), whether they are photo-verified, and what their own live
+     * or scheduled session is looking for.
+     */
+    suspend fun viewerMatchContext(
+        viewerUserId: UUID,
+        now: Instant,
+    ): TonightViewerMatch
 }
+
+/** T2: the viewer side of the match, all derived server-side. */
+data class TonightViewerMatch(
+    val viewerKinds: List<String> = emptyList(),
+    val viewerPhotoVerified: Boolean = false,
+    val ownLookingFor: List<String> = emptyList(),
+)
+
+/**
+ * T2 feed match for [TonightFeedRepository.feedNear]. [apply] false ("Everyone") drops the looking-for
+ * match; verified-only sessions are shown only when [viewer] is photo-verified either way. The default
+ * is "Everyone" seen by an unverified viewer, so it fails closed on verified-only sessions.
+ * [hiddenFromViewerIds] are the people hiding from the viewer ("Hide from people you know"): an owner's
+ * partner among them never makes the owner a couple to this viewer.
+ */
+data class TonightFeedMatch(
+    val apply: Boolean = false,
+    val viewer: TonightViewerMatch = TonightViewerMatch(),
+    val hiddenFromViewerIds: Set<UUID> = emptySet(),
+)
 
 /**
  * Server-internal feed row. Carries the OWNER identity, the cell-to-cell distance and the
@@ -59,6 +90,9 @@ data class TonightFeedRow(
     val cityPoint: TonightCityPoint? = null,
     // T1: the linked partner of a together session hides distance or is incognito: list-only.
     val partnerHidesLocation: Boolean = false,
+    // T2: when a session planned for later tonight goes live; null once it is live. Such a row is
+    // list-only (no bubble, no zone) until then.
+    val startsLaterAt: Instant? = null,
 )
 
 /**

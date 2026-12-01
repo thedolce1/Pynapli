@@ -201,7 +201,7 @@ internal class JdbcProfileLinkMutationActions(
                         SET status = 'ended', ended_at = now()
                         WHERE EXISTS (SELECT 1 FROM unlinked)
                           AND ts.mode = 'together'
-                          AND ts.status IN ('proposed', 'active')
+                          AND ts.status IN ('proposed', 'scheduled', 'active')
                           AND EXISTS (
                               SELECT 1 FROM tonight_session_participants p
                               WHERE p.session_id = ts.id AND p.user_id = ?

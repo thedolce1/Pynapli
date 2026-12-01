@@ -33,14 +33,25 @@ internal fun Connection.hydrateGridCards(
                    WHERE vp.user_id = pc.user_id AND vp.verified_at IS NOT NULL
                ) AS verified,
                -- PLAYING_TONIGHT_SPEC: a live session is the only Tonight signal. Per-tile signal only.
+               -- T2: a session planned for later counts only from its start (never a "later" badge),
+               -- and a verified-only session only for a photo-verified viewer (no hint otherwise).
                EXISTS (
                    SELECT 1
                    FROM tonight_session_participants tsp
                    JOIN tonight_sessions ts ON ts.id = tsp.session_id
                    WHERE tsp.user_id = pc.user_id
-                     AND ts.status = 'active'
-                     AND ts.paused_at IS NULL
+                     AND (
+                         (ts.status = 'active' AND ts.paused_at IS NULL)
+                         OR (ts.status = 'scheduled' AND ts.starts_at <= now())
+                     )
                      AND ts.expires_at > now()
+                     AND (
+                         ts.verified_only = false
+                         OR EXISTS (
+                             SELECT 1 FROM profiles tv
+                             WHERE tv.user_id = ?::uuid AND tv.face_photo_verified_at IS NOT NULL
+                         )
+                     )
                ) AS tonight_active,
                -- Plan G4 "New" marker: the same Fresh rule as the freshOnly filter.
                COALESCE(${GridActivitySql.fresh(user = "hu", tag = "hfresh")}, false) AS fresh,
@@ -155,12 +166,13 @@ internal fun Connection.hydrateGridCards(
 
     return prepareStatement(sql).use { statement ->
         val ids = createArrayOf("uuid", userIds.toTypedArray())
-        statement.setArray(1, ids)
-        statement.setObject(2, viewerUserId) // partner block check (blocker side)
-        statement.setObject(3, viewerUserId) // partner block check (blocked side)
-        statement.setObject(4, viewerUserId) // verified_only gate
-        statement.setObject(5, viewerUserId) // matches_only gate (LEAST)
-        statement.setObject(6, viewerUserId) // matches_only gate (GREATEST)
+        statement.setObject(1, viewerUserId) // T2 Tonight verified-only gate (in the SELECT list)
+        statement.setArray(2, ids)
+        statement.setObject(3, viewerUserId) // partner block check (blocker side)
+        statement.setObject(4, viewerUserId) // partner block check (blocked side)
+        statement.setObject(5, viewerUserId) // verified_only gate
+        statement.setObject(6, viewerUserId) // matches_only gate (LEAST)
+        statement.setObject(7, viewerUserId) // matches_only gate (GREATEST)
         statement.executeQuery().use { rs ->
             buildMap {
                 while (rs.next()) {

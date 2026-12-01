@@ -29,3 +29,15 @@ internal val TONIGHT_TOGETHER_INTENTS = setOf("together", "social", "event")
 internal const val TONIGHT_PRECISION_ZONE = "zone"
 internal const val TONIGHT_PRECISION_CITY = "city"
 internal val TONIGHT_VALID_PRECISIONS = setOf(TONIGHT_PRECISION_ZONE, TONIGHT_PRECISION_CITY)
+
+// Tonight T2 "Plan later tonight": a session may start at most this far ahead (server-enforced).
+internal val TONIGHT_MAX_START_AHEAD: Duration = Duration.ofHours(12)
+
+// A start this close to now is "now" (live at once): the client's clock and the request take a moment.
+internal val TONIGHT_START_NOW_TOLERANCE: Duration = Duration.ofMinutes(1)
+
+// A start this far in the past is still read as "now" (clock skew); anything earlier is refused.
+internal val TONIGHT_START_PAST_TOLERANCE: Duration = Duration.ofMinutes(5)
+
+// Tonight T2 "looking for": the member kinds (TonightMemberKinds); empty = anyone.
+internal val TONIGHT_VALID_LOOKING_FOR: Set<String> = com.pynapli.shared.network.dto.TonightMemberKinds.all.toSet()

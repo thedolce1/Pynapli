@@ -8,6 +8,10 @@ import java.util.UUID
 
 internal const val TONIGHT_STATUS_PROPOSED = "proposed"
 internal const val TONIGHT_STATUS_ACTIVE = "active"
+
+// T2: approved (solo at once, together once the partner approves) but starts_at is still ahead. The
+// worker (or a read of the owner's own session) flips it to active at starts_at.
+internal const val TONIGHT_STATUS_SCHEDULED = "scheduled"
 internal const val TONIGHT_STATUS_DECLINED = "declined"
 internal const val TONIGHT_APPROVAL_PENDING = "pending"
 internal const val TONIGHT_APPROVAL_APPROVED = "approved"
@@ -99,6 +103,25 @@ internal fun Connection.activateTonightSession(
     }
 }
 
+/** T2: every participant approved before starts_at: the session waits as 'scheduled' until then. */
+internal fun Connection.scheduleTonightSession(
+    sessionId: UUID,
+    expiresAt: Instant,
+) {
+    prepareStatement(
+        """
+        UPDATE tonight_sessions
+        SET status = 'scheduled',
+            expires_at = ?
+        WHERE id = ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(expiresAt))
+        statement.setObject(2, sessionId)
+        statement.executeUpdate()
+    }
+}
+
 internal fun Connection.loadTonightSession(
     sessionId: UUID,
     withDisplayNames: Boolean = false,
@@ -108,7 +131,8 @@ internal fun Connection.loadTonightSession(
             """
             SELECT id, created_by_user_id, mode, intent, host_mode, note,
                    photo_media_asset_id, map_visible, status,
-                   created_at, started_at, expires_at, ended_at, location_precision
+                   created_at, started_at, expires_at, ended_at, location_precision,
+                   starts_at, looking_for, verified_only
             FROM tonight_sessions
             WHERE id = ?
             """.trimIndent(),
@@ -194,7 +218,12 @@ private fun ResultSet.toTonightSession(): TonightSession =
         endedAt = getTimestamp("ended_at")?.toInstant(),
         participants = emptyList(),
         locationPrecision = getString("location_precision"),
+        startsAt = getTimestamp("starts_at")?.toInstant(),
+        lookingFor = tonightTextList("looking_for"),
+        verifiedOnly = getBoolean("verified_only"),
     )
+
+internal fun ResultSet.tonightTextList(column: String): List<String> = (getArray(column)?.array as? Array<*>)?.mapNotNull { it as? String }.orEmpty()
 
 private fun ResultSet.toTonightParticipant(): TonightSessionParticipant =
     TonightSessionParticipant(

@@ -18,6 +18,9 @@ internal fun TonightSession.toDto(): TonightSessionDto =
         startedAt = startedAt?.toString(),
         expiresAt = expiresAt.toString(),
         participants = participants.map { it.toDto() },
+        startsAt = effectiveStart.toString(),
+        lookingFor = lookingFor,
+        verifiedOnly = verifiedOnly,
     )
 
 private fun TonightSessionParticipant.toDto(): TonightSessionParticipantDto =
