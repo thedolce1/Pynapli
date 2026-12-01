@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
         if (isStarted) startRealtimeStreams(graph)
         val follower = graph.pynapliAppGraph.foregroundLocationFollower(activityScope, ::hasLocationPermission)
         locationFollower = follower
-        locationWatch = AndroidForegroundLocationWatch(applicationContext, follower::onFix)
+        locationWatch = AndroidForegroundLocationWatch(applicationContext, follower::onFix, onLost = follower::stop)
         // Sign-in, sign-out, the sign-up stepper and the first live Grid answer flip eligibility while
         // the app is in front; each flip starts or stops the watch.
         activityScope.launch {

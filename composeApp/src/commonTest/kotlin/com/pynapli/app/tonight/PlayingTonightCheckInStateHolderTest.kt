@@ -196,6 +196,39 @@ class PlayingTonightCheckInStateHolderTest {
         }
 
     @Test
+    fun aCheckOutWithNoConnectionAtAllPutsTheCheckInBackToRetry() =
+        runTest {
+            val rig = rig(session(checkIn = checkIn()))
+            rig.holder.load()
+            // Both the check-out and the refetch fail (no signal in the club).
+            rig.repository.checkOutError = AppError("NETWORK", "offline")
+            rig.repository.loadCurrentError = AppError("NETWORK", "offline")
+            rig.holder.checkOut()
+            assertNotNull(
+                rig.holder.state.value.currentSession
+                    ?.checkIn,
+                "never shown as checked out when it may not be",
+            )
+            assertEquals("Couldn't check out. Check your connection and try again.", rig.holder.state.value.errorMessage)
+        }
+
+    @Test
+    fun theShareSwitchIsPutBackWhenNothingCanBeReached() =
+        runTest {
+            val rig = rig(session(checkIn = checkIn().copy(shareVenueWithPartner = true)))
+            rig.holder.load()
+            rig.repository.shareError = AppError("NETWORK", "offline")
+            rig.repository.loadCurrentError = AppError("NETWORK", "offline")
+            rig.holder.setShareVenueWithPartner(false)
+            assertEquals(
+                true,
+                rig.holder.state.value.currentSession
+                    ?.checkIn
+                    ?.shareVenueWithPartner,
+            )
+        }
+
+    @Test
     fun quickExitClearsTheCheckInAndStopsTheHeartbeat() =
         runTest {
             val rig = rig(session(checkIn = checkIn()))
@@ -400,6 +433,8 @@ private class CheckInTonightRepository(
     var declineResult: TonightSessionUi? = null
     var sharedVenue: Boolean? = null
     var shareResult: TonightSessionUi? = null
+    var shareError: AppError? = null
+    var loadCurrentError: AppError? = null
     var roster: List<TonightFeedItemUi> = emptyList()
     var rosterVenueId: String? = null
     var quickExitClears = false
@@ -411,7 +446,7 @@ private class CheckInTonightRepository(
         intent: String?,
     ): AppResult<List<TonightFeedItemUi>> = AppResult.Success(emptyList())
 
-    override suspend fun loadCurrentSession(): AppResult<TonightSessionUi?> = AppResult.Success(current)
+    override suspend fun loadCurrentSession(): AppResult<TonightSessionUi?> = loadCurrentError?.let { AppResult.Failure(it) } ?: AppResult.Success(current)
 
     override suspend fun loadProfilePhotos(): AppResult<List<TonightPhotoOptionUi>> = AppResult.Success(emptyList())
 
@@ -483,6 +518,7 @@ private class CheckInTonightRepository(
 
     override suspend fun updateCheckInShare(shareVenueWithPartner: Boolean): AppResult<TonightSessionUi?> {
         sharedVenue = shareVenueWithPartner
+        shareError?.let { return AppResult.Failure(it) }
         current = shareResult
         return AppResult.Success(shareResult)
     }

@@ -52,6 +52,7 @@ fun VenueHereSheet(
     onCheckOut: () -> Unit,
     onApprove: () -> Unit,
     onDecline: () -> Unit,
+    onDismissMessage: () -> Unit = {},
 ) {
     SecureWhileShown()
     val now by produceState(initialValue = currentMillis()) {
@@ -78,6 +79,7 @@ fun VenueHereSheet(
             onCheckOut = onCheckOut,
             onApprove = onApprove,
             onDecline = onDecline,
+            onDismissMessage = onDismissMessage,
         )
     }
 }
@@ -93,6 +95,7 @@ internal fun VenueHereBody(
     onCheckOut: () -> Unit = {},
     onApprove: () -> Unit = {},
     onDecline: () -> Unit = {},
+    onDismissMessage: () -> Unit = {},
 ) {
     PynapliSheetColumn {
         PynapliSheetTitle(text = checkIn.venueName)
@@ -118,11 +121,11 @@ internal fun VenueHereBody(
                         Modifier.weight(1f).testTag(VenueSheetTags.HERE_APPROVE),
                     )
                 }
-                venueState.message?.let { VenueMessage(it, onDismiss = {}) }
+                venueState.message?.let { VenueMessage(it, onDismiss = onDismissMessage) }
             }
             checkIn.isPendingPartner ->
                 Text(
-                    "Waiting for your partner to approve. Nobody sees this check-in until they do.",
+                    "Waiting for your partner to approve. Others here can't see this check-in until they do.",
                     color = PynapliColors.TextPrimary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -145,7 +148,7 @@ internal fun VenueHereBody(
             style = PynapliButtonStyle.Secondary,
         )
         Text(
-            "Checking out removes it straight away. Nobody else ever sees the venue.",
+            "Checking out removes it straight away. Nobody else sees the venue unless you share it with your partner.",
             color = PynapliColors.TextTertiary,
             style = MaterialTheme.typography.labelSmall,
         )
@@ -201,6 +204,6 @@ private fun currentMillis(): Long = Clock.System.now().toEpochMilliseconds()
 internal const val HERE_EMPTY_COPY = "Nobody else visible here yet."
 
 private const val CHECK_IN_APPROVAL_COPY =
-    "Only verified members checked in here too will see you, after a delay. Nobody else sees the venue."
+    "Only verified members checked in here too will see you, after a delay. Nobody else sees the venue unless you share it with your partner."
 
 private const val HERE_CLOCK_TICK_MILLIS = 30_000L

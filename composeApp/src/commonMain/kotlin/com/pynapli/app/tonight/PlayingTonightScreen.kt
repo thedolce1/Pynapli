@@ -282,6 +282,8 @@ fun PlayingTonightScreen(
         PynapliBottomSheet(
             onDismiss = { showSafetySheet = false },
             modifier = Modifier.testTag(PlayingTonightTags.SAFETY_SHEET),
+            // The partner's night can name a venue here (T4c "share the venue with my partner").
+            secure = true,
         ) {
             PynapliSheetColumn {
                 PynapliSheetTitle(text = "Safety")
@@ -371,6 +373,7 @@ fun PlayingTonightScreen(
             checkIn = checkIn,
             venueState = state.venue,
             onDismiss = { showVenueHere = false },
+            onDismissMessage = stateHolder::clearVenueMessage,
             onLoadRoster = { scope.launch { stateHolder.loadRoster() } },
             onOpenProfile = { userId ->
                 showVenueHere = false

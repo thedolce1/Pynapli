@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.pynapli.app.security.SecureWhileShown
 
 /*
  * The single bottom-sheet system every Pynapli modal consumes. Before this, each sheet
@@ -88,8 +89,13 @@ fun PynapliBottomSheet(
     // Phones only: the sheet fills the screen edge to edge with no drag handle (the Grid's profile
     // pager, DESIGN_SPEC "Full-screen profile"). Back and a downward drag still close it.
     compactFullScreen: Boolean = false,
+    // Screen protection (T4c): requested here, BEFORE the sheet's window exists, so the bottom sheet or
+    // dialog window copies the Activity's FLAG_SECURE when it is created (Android `SecureFlagPolicy.
+    // Inherit`). Requested from inside [content] instead, a window that already exists might not.
+    secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (secure) SecureWhileShown()
     val sizeClass = currentPynapliWindowSizeClass()
     if (sizeClass == PynapliWindowSizeClass.Compact) {
         ModalBottomSheet(

@@ -40,6 +40,7 @@ import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
+import com.pynapli.app.security.SecureWhileShown
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -324,6 +325,9 @@ private fun LiveNightCard(
 
 @Composable
 private fun WatchedNightRow(night: WatchedNightUi) {
+    // The partner's area line may name a venue (T4c): no screenshots while it is on screen. Hosts that
+    // are sheets also request it before their window exists (PynapliBottomSheet `secure`).
+    if (night.areaLabel != null) SecureWhileShown()
     val (statusLabel, statusColor) = statusPresentation(night.status)
     Row(
         modifier =

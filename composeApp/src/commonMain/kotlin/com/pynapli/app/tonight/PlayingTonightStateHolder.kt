@@ -203,10 +203,14 @@ class PlayingTonightStateHolder(
         }
     }
 
-    /** Quietly refetch only the viewer's own session (the Grid's Tonight entry shows Start vs View). */
-    suspend fun refreshCurrentSession() {
+    /**
+     * Quietly refetch only the viewer's own session (the Grid's Tonight entry shows Start vs View).
+     * True when the server answered, so a caller knows whether the state now reflects the server.
+     */
+    suspend fun refreshCurrentSession(): Boolean {
         val result = repository.loadCurrentSession()
         if (result is AppResult.Success) updateState { it.copy(currentSession = result.value) }
+        return result is AppResult.Success
     }
 
     suspend fun refreshIfOnScreen() {
@@ -406,6 +410,8 @@ class PlayingTonightStateHolder(
         venueId: String,
         delay: String,
     ): Boolean {
+        // A synchronous guard: a second tap in the same frame never sends a second request.
+        if (_state.value.venue.isSubmitting) return false
         updateState { it.copy(venue = it.venue.copy(isSubmitting = true, message = null, verificationRequired = false)) }
         return when (val result = repository.checkIn(venueId, delay)) {
             is AppResult.Success -> {
@@ -421,6 +427,7 @@ class PlayingTonightStateHolder(
 
     /** The partner approves a check-in the other partner proposed (same gates, judged on them). */
     suspend fun approveCheckIn(): Boolean {
+        if (_state.value.venue.isSubmitting) return false
         updateState { it.copy(venue = it.venue.copy(isSubmitting = true, message = null, verificationRequired = false)) }
         return when (val result = repository.approveCheckIn()) {
             is AppResult.Success -> {
@@ -438,6 +445,7 @@ class PlayingTonightStateHolder(
 
     /** The partner declines a proposed check-in; it is deleted and the session stays as it was. */
     suspend fun declineCheckIn() {
+        if (_state.value.venue.isSubmitting) return
         updateState { it.copy(venue = it.venue.copy(isSubmitting = true, message = null)) }
         when (val result = repository.declineCheckIn()) {
             is AppResult.Success ->
@@ -457,12 +465,15 @@ class PlayingTonightStateHolder(
      * Either partner may do it. If the server can't be reached, the truth is put back.
      */
     suspend fun checkOut() {
-        if (_state.value.currentSession?.checkIn == null) return
+        val before = _state.value.currentSession ?: return
+        if (before.checkIn == null) return
         updateState { state -> state.copy(currentSession = state.currentSession?.copy(checkIn = null)) }
         when (val result = repository.checkOut()) {
             is AppResult.Success -> updateState { it.copy(currentSession = result.value) }
             is AppResult.Failure -> {
-                refreshCurrentSession()
+                // Unreachable server: unless a refetch proves otherwise, they are still checked in, so put
+                // the check-in back (with its Check out button) rather than pretend it ended.
+                if (!refreshCurrentSession()) updateState { it.copy(currentSession = before) }
                 if (_state.value.currentSession?.checkIn != null) {
                     updateState { it.copy(errorMessage = "Couldn't check out. Check your connection and try again.") }
                 }
@@ -472,7 +483,8 @@ class PlayingTonightStateHolder(
 
     /** The safety sheet's "Share the venue with my partner" switch (off by default). */
     suspend fun setShareVenueWithPartner(share: Boolean) {
-        val before = _state.value.currentSession?.checkIn ?: return
+        val beforeSession = _state.value.currentSession ?: return
+        val before = beforeSession.checkIn ?: return
         if (before.shareVenueWithPartner == share) return
         updateState { state ->
             val session = state.currentSession
@@ -481,7 +493,8 @@ class PlayingTonightStateHolder(
         when (val result = repository.updateCheckInShare(share)) {
             is AppResult.Success -> updateState { it.copy(currentSession = result.value) }
             is AppResult.Failure -> {
-                refreshCurrentSession()
+                // The switch must never show "off" while the server still shares the venue.
+                if (!refreshCurrentSession()) updateState { it.copy(currentSession = beforeSession) }
                 updateState { it.copy(errorMessage = "Couldn't change that. Check your connection and try again.") }
             }
         }

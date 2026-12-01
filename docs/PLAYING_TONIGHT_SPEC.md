@@ -448,7 +448,7 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
   minutes after you check in. Nobody else sees the venue: not on the Grid, your profile, the map or any
   notification. Checking out removes it straight away, and we don't keep a record." (the minutes follow
   the chosen delay); "About 15 min" (default) / "About 30 min"; together sessions add "Your partner has
-  to approve this first."; a session at zone precision adds "While you're here, others see your session
+  to approve this first, and the delay counts from their approval."; a session at zone precision adds "While you're here, others see your session
   at city level only, and it stays that way for the rest of tonight." Refusals are the client's own
   copy, never the server's message: location stale ("We're still updating your location. Try again in
   a few minutes.", plus "Check-in isn't available while Travel is on." when Travel is on), too far,
@@ -458,17 +458,26 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
   Here now"; "Waiting for your partner" for the proposer; "Your partner suggested a check-in" with
   Decline / Approve for the partner (`needsYourApproval`). Never the venue name (shoulder-surfing): it
   appears only in the sheets. Check out is one tap, no confirmation; a failed check-out puts the
-  check-in back with an error. Notices and errors never name the venue.
+  check-in back with an error, even when the session can't be re-read either (it is never shown as
+  checked out while it may not be). A second tap while a check-in, approval or decline is in flight
+  sends nothing. Notices and errors never name the venue.
 - **Here now:** opened from the floater; the venue name, then once the viewer's own delay has passed the
   roster through the feed's own row composable (no distance; the server sends none) or "Nobody else
   visible here yet." Read on open and on Refresh only (60 an hour). Rows open profiles like feed rows.
   Approve / Decline and check-out are here too.
 - **Safety panel:** "Share the venue with my partner" (default off, `PATCH`), only while checked in and
-  only with a linked partner; the partner's view shows whatever area line the server sends.
+  only with a linked partner; if the change can't reach the server, the switch goes back to what the server
+  still has. The partner's view shows whatever area line the server sends, and holds screen
+  protection while it names a place.
 - **Screen protection:** `ScreenSecurity` (`security/ScreenSecurity.kt`, a CompositionLocal provided by
-  `MainActivity`, reference-counted): the picker, the confirmation and Here now hold it, so Android sets
-  `FLAG_SECURE` while any is open. iOS, web and the desktop dev shell are no-ops: an iOS blur while
-  `UIScreen.isCaptured` needs a Mac, and a browser can't block screenshots.
+  `MainActivity`, reference-counted): the picker, the confirmation, Here now, the Tonight safety sheet and a partner's
+  night that names a place hold it, so Android sets `FLAG_SECURE` while any is open. Sheets request it
+  through `PynapliBottomSheet(secure = true)` BEFORE their window exists, so the bottom-sheet or dialog
+  window inherits the flag. iOS, web and the desktop dev shell are no-ops. Open (needs a Mac): an iOS
+  privacy cover on `sceneWillResignActive` while protection is held, so the app-switcher snapshot never
+  shows a venue or the roster, and a blur while `UIScreen.isCaptured`; a browser can't block
+  screenshots. Venue text fields turn autocorrect off, so club names don't enter the keyboard's learned
+  suggestions.
 - **Location heartbeat:** the holder turns `LocationStateHolder.setCheckInHeartbeat` on whenever the
   session holds a check-in (pending or live) or the venue picker / confirmation is open (checking in
   needs a location from the last 10 minutes, which a member sitting still would never send), and off
@@ -481,7 +490,12 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
   (Android while started, the web while the tab is visible and the permission already granted, iOS once
   the Swift watch exists): no new permission prompts, no background location. A backgrounded app or a
   hidden tab sends nothing, so the member goes stale after 10 minutes and is checked out after 30;
-  that is accepted (failing toward stale, never re-asserting an old place).
+  that is accepted (failing toward stale, never re-asserting an old place). On Android, switching Location
+  off while the app is in front stops the watch and forgets the last fix (`onProviderDisabled`), so the
+  heartbeat never keeps asserting the club. Known small gaps: a refresh started before a check-out can
+  briefly bring the check-in back until the next 15 s read; with Tonight closed the session isn't
+  re-read, so the heartbeat runs until it is; sign-out doesn't check out on the server (the member goes
+  stale within 10 minutes).
 - **Pushes:** `tonight_check_in_proposed` / `tonight_check_in_declined` open Playing Tonight on Android
   (deep-link map); iOS and the web have no per-kind routing in shared code (the server's `target`
   decides).

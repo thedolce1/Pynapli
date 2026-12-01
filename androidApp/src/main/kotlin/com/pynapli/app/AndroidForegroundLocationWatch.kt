@@ -29,6 +29,10 @@ import com.pynapli.app.location.DeviceLocation
 internal class AndroidForegroundLocationWatch(
     private val context: Context,
     private val onFix: (DeviceLocation) -> Unit,
+    // The provider was switched off (e.g. Location off in quick settings) while the app is in front:
+    // the follower must forget its last fix, or the Tonight check-in heartbeat would keep asserting an
+    // old place (T4c review). The watch restarts on the next onStart or eligibility flip.
+    private val onLost: () -> Unit = {},
 ) {
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private var listener: LocationListenerCompat? = null
@@ -48,6 +52,12 @@ internal class AndroidForegroundLocationWatch(
                             accuracyMeters = if (location.hasAccuracy()) location.accuracy.toInt() else null,
                         ),
                     )
+                }
+
+                override fun onProviderDisabled(disabled: String) {
+                    if (disabled != provider) return
+                    stop()
+                    onLost()
                 }
             }
         val request =

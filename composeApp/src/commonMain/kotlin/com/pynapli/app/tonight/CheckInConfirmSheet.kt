@@ -157,7 +157,7 @@ internal fun checkInPrivacyCopy(delay: String): String =
         "Nobody else sees the venue: not on the Grid, your profile, the map or any notification. " +
         "Checking out removes it straight away, and we don't keep a record."
 
-internal const val CHECK_IN_TOGETHER_COPY = "Your partner has to approve this first."
+internal const val CHECK_IN_TOGETHER_COPY = "Your partner has to approve this first, and the delay counts from their approval."
 
 internal const val CHECK_IN_CITY_PRECISION_COPY =
     "While you're here, others see your session at city level only, and it stays that way for the rest of tonight."

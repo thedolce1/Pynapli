@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -144,6 +145,8 @@ internal fun VenuePickerBody(
                 onValueChange = { filter = it.take(VENUE_FILTER_MAX) },
                 label = { Text("Filter venues") },
                 singleLine = true,
+                // Club names never go into the keyboard's learned suggestions.
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth().testTag(VenueSheetTags.FILTER),
             )
         }
@@ -310,6 +313,7 @@ internal fun VenueSuggestBody(
             onValueChange = { name = it.take(SUGGEST_NAME_MAX) },
             label = { Text("Venue name") },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().testTag(VenueSheetTags.SUGGEST_NAME),
         )
 
