@@ -38,4 +38,6 @@ internal class KtorTonightApi(
     override suspend fun declineTonightSession(sessionId: String): AppResult<TonightSessionDto> = support.authPost("/v1/tonight/sessions/$sessionId/decline")
 
     override suspend fun endTonightSession(sessionId: String): AppResult<TonightSessionDto> = support.authDelete("/v1/tonight/sessions/$sessionId")
+
+    override suspend fun quickExitTonight(): AppResult<CurrentTonightSessionDto> = support.authPost("/v1/me/tonight/quick-exit")
 }

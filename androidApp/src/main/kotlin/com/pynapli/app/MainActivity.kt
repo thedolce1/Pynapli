@@ -311,6 +311,10 @@ class MainActivity : ComponentActivity() {
 
             AppDeepLinkStateHolder.TARGET_PSYNC -> graph.deepLinkStateHolder.openPsync()
 
+            AppDeepLinkStateHolder.TARGET_SAFETY -> graph.deepLinkStateHolder.openSafety()
+
+            AppDeepLinkStateHolder.TARGET_SAFETY_OK -> graph.deepLinkStateHolder.openSafetyOk()
+
             AppDeepLinkStateHolder.TARGET_PARTNER -> graph.deepLinkStateHolder.openPartner()
         }
     }

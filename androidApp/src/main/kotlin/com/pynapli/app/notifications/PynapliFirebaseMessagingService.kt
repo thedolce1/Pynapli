@@ -38,16 +38,30 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-        val notification =
+        val kind = message.data["kind"]
+        val builder =
             notificationBuilder()
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(message.notification?.title ?: titleForKind(message.data["kind"]))
-                .setContentText(message.notification?.body ?: bodyForKind(message.data["kind"]))
+                .setContentTitle(message.notification?.title ?: titleForKind(kind))
+                .setContentText(message.notification?.body ?: bodyForKind(kind))
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .setShowWhen(true)
                 .setCategory(Notification.CATEGORY_SOCIAL)
-                .build()
+        // Safety check-in reminder: a one-tap "I'm OK" that opens the app and checks in. (A push that
+        // arrives while the app is in the background is drawn by the system from its notification
+        // block, without this action; tapping it still opens the safety sheet.)
+        if (PynapliNotificationDeepLinks.offersImOk(kind)) {
+            val imOk =
+                PendingIntent.getActivity(
+                    this,
+                    requestCode + 1,
+                    PynapliNotificationDeepLinks.imOkIntent(this),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            builder.addAction(Notification.Action.Builder(null, "I'm OK", imOk).build())
+        }
+        val notification = builder.build()
 
         notificationManager.notify(requestCode, notification)
     }
@@ -88,6 +102,8 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
             "profile_view" -> "New activity"
             "album_request" -> "Album request"
             "partner_chat_invite" -> "Chat invite"
+            "safety_check_in_due" -> "Time to check in"
+            "safety_overdue_self" -> "Your check-in is overdue"
             else -> "Pynapli"
         }
 

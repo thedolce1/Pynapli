@@ -152,6 +152,8 @@ data class PlayingTonightUiState(
     val errorMessage: String? = null,
     // A passing, non-error line ("Your partner can't join tonight.").
     val notice: String? = null,
+    // A check-in notification asked for the safety sheet (opened once, then consumed).
+    val safetySheetRequested: Boolean = false,
     // T1 map: bubbles grouped by the server from exactly [feedItems], the list/map toggle, and the
     // bubble(s) the member tapped (the list then shows only their sessions).
     val bubbles: List<TonightBubbleUi> = emptyList(),

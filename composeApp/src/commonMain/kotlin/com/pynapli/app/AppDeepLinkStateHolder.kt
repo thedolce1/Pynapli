@@ -59,6 +59,12 @@ class AppDeepLinkStateHolder {
 
     fun openPsync() = openSimpleTarget(TARGET_PSYNC)
 
+    /** A safety check-in push: Playing Tonight with the safety sheet open. */
+    fun openSafety() = openSimpleTarget(TARGET_SAFETY)
+
+    /** The "I'm OK" action on a check-in reminder: opens the safety sheet and checks in. */
+    fun openSafetyOk() = openSimpleTarget(TARGET_SAFETY_OK)
+
     /** The linked-partner panel in the profile hub (link invites and the current link). */
     fun openPartner() = openSimpleTarget(TARGET_PARTNER)
 
@@ -83,6 +89,8 @@ class AppDeepLinkStateHolder {
         const val TARGET_PROFILE = "profile"
         const val TARGET_TONIGHT = "tonight"
         const val TARGET_PSYNC = "psync"
+        const val TARGET_SAFETY = "safety"
+        const val TARGET_SAFETY_OK = "safety_ok"
         const val TARGET_PARTNER = "partner"
     }
 }

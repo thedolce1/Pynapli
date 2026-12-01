@@ -31,6 +31,12 @@ fun Application.configureTonightSessionRoutes(
             call.respond(service.current(user.id))
         }
 
+        // Quick exit: off the feed and map at once, no session id, never gated.
+        post("/v1/me/tonight/quick-exit") {
+            val user = call.authenticatedUser(authService)
+            call.respond(service.quickExit(user.id))
+        }
+
         post("/v1/tonight/sessions/{id}/approve") {
             val user = call.authenticatedUser(authService)
             val sessionId = call.requiredSessionId()

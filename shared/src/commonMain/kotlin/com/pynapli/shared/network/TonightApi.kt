@@ -34,4 +34,14 @@ interface TonightApi {
     suspend fun declineTonightSession(sessionId: String): AppResult<TonightSessionDto>
 
     suspend fun endTonightSession(sessionId: String): AppResult<TonightSessionDto>
+
+    /**
+     * Quick exit: ends whatever session the caller is in, at once (TRUST_AND_SAFETY_SPEC "Safety
+     * check-in"). Defaults to a failure so test fakes need not implement it.
+     */
+    suspend fun quickExitTonight(): AppResult<CurrentTonightSessionDto> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "UNSUPPORTED", message = "Quick exit isn't available here."),
+        )
 }

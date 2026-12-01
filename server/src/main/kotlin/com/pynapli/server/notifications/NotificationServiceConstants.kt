@@ -37,4 +37,9 @@ internal val NOTIFICATION_KINDS =
         NotificationKind.TONIGHT_ENDED,
         NotificationKind.PSYNC_INVITE,
         NotificationKind.SYSTEM_SAFETY,
+        NotificationKind.SAFETY_CHECK_IN_DUE,
+        NotificationKind.SAFETY_OVERDUE_SELF,
+        NotificationKind.SAFETY_PARTNER_SHARED,
+        NotificationKind.SAFETY_PARTNER_OVERDUE,
+        NotificationKind.SAFETY_PARTNER_OK,
     )

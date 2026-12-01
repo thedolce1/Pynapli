@@ -282,6 +282,7 @@ internal val REQUEST_LIMIT_RULES =
         RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/threads/$ID/typing"), RateLimitedAction.TYPING),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/profile-links/invitations"), RateLimitedAction.PROFILE_LINK_INVITE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/tonight/sessions"), RateLimitedAction.SESSION_CREATE),
+        RequestLimitRule(HttpMethod.Post, Regex("/v1/me/safety/share/check-in"), RateLimitedAction.SAFETY_CHECK_IN),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/psync/sessions"), RateLimitedAction.SESSION_CREATE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/blocks/$ID"), RateLimitedAction.BLOCK_OR_HIDE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/hidden-profiles/$ID"), RateLimitedAction.BLOCK_OR_HIDE),

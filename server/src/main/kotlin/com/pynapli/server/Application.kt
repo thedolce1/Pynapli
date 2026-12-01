@@ -55,6 +55,7 @@ import com.pynapli.server.routing.configureHealthRoutes
 import com.pynapli.server.safety.configureAppealRoutes
 import com.pynapli.server.safety.configureRequestLimits
 import com.pynapli.server.safety.configureSafetyRoutes
+import com.pynapli.server.safetycheckin.configureSafetyCheckInRoutes
 import com.pynapli.server.subscriptions.configurePlayStoreRtdnRoutes
 import com.pynapli.server.subscriptions.configureSubscriptionAdminRoutes
 import com.pynapli.server.subscriptions.configureSubscriptionRoutes
@@ -105,6 +106,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.photoVerificationRetentionWorker?.start()
     dependencies.metInPersonBadgeWorker.start()
     dependencies.tonightSessionExpiryWorker.start()
+    dependencies.safetyCheckInWorker?.start()
     dependencies.psyncSessionExpiryWorker?.start()
     dependencies.matchSideEffectDrainWorker?.start()
     dependencies.psyncPresenceWatcher?.start()
@@ -214,6 +216,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     configureSavedGridFilterRoutes(dependencies.authService, dependencies.savedGridFilterService)
     configureTonightSessionRoutes(dependencies.authService, dependencies.tonightSessionService)
     configureTonightFeedRoutes(dependencies.authService, dependencies.tonightFeedService)
+    dependencies.safetyCheckInService?.let { configureSafetyCheckInRoutes(dependencies.authService, it) }
     configurePsyncRoutes(dependencies.authService, dependencies.psyncSessionService)
     configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster, dependencies.psyncPresenceWatcher)
     configureActivityRoutes(dependencies.authService, dependencies.activityService)

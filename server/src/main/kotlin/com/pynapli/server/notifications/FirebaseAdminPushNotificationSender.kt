@@ -164,6 +164,9 @@ internal data class PushDeliveryConfig(
         private val highUrgencyKinds =
             setOf(
                 NotificationKind.SYSTEM_SAFETY,
+                NotificationKind.SAFETY_CHECK_IN_DUE,
+                NotificationKind.SAFETY_OVERDUE_SELF,
+                NotificationKind.SAFETY_PARTNER_OVERDUE,
                 NotificationKind.MESSAGE,
                 NotificationKind.MATCH,
                 NotificationKind.PARTNER_CHAT_INVITE,

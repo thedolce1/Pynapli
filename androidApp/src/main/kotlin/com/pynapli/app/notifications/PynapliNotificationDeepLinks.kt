@@ -41,6 +41,18 @@ object PynapliNotificationDeepLinks {
         }
     }
 
+    /**
+     * The "I'm OK" action on the member's own check-in reminder: opens the app on the safety sheet and
+     * checks in. Only these two kinds carry it (a partner's notification is about someone else).
+     */
+    fun imOkIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_TARGET, AppDeepLinkStateHolder.TARGET_SAFETY_OK)
+        }
+
+    fun offersImOk(kind: String?): Boolean = kind == "safety_check_in_due" || kind == "safety_overdue_self"
+
     fun actorProfileToOpen(intent: Intent): String? = intent.getStringExtra(EXTRA_OPEN_ACTOR_PROFILE)
 
     fun targetFromIntent(intent: Intent): String? = intent.getStringExtra(EXTRA_TARGET)
@@ -76,6 +88,13 @@ object PynapliNotificationDeepLinks {
             "tonight_ended",
             -> AppDeepLinkStateHolder.TARGET_TONIGHT
             "psync_invite" -> AppDeepLinkStateHolder.TARGET_PSYNC
+            // Safety check-in: Playing Tonight with the safety sheet open.
+            "safety_check_in_due",
+            "safety_overdue_self",
+            "safety_partner_shared",
+            "safety_partner_overdue",
+            "safety_partner_ok",
+            -> AppDeepLinkStateHolder.TARGET_SAFETY
             // Link invites are answered in the linked-partner panel; they never appear in Activity.
             "profile_link_invite",
             "profile_link_accepted",

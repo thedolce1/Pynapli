@@ -449,6 +449,25 @@ separately.
 
 ### Safety, reports, appeals
 
+Safety check-in (T3, TRUST_AND_SAFETY_SPEC "Safety check-in"), bearer-authed, never gated, in-app
+only (nothing is sent outside the app):
+
+- `GET /v1/me/safety` -> `SafetyOverviewDto {share?, hasLinkedPartner, watching[]}`: the caller's own
+  night and any night their linked partner shared with them (`WatchedSafetyShareDto` carries
+  `areaLabel` only when the member shared their area: "Within about 2 km of ..." or "In <city>").
+- `POST /v1/me/safety/share` `StartSafetyShareRequestDto {checkInMinutes 15..240, nickname?, shareArea,
+  tonightSessionId?}` -> `SafetyShareDto`. Without a linked partner the night is a personal timer
+  (`partnerIncluded = false`; `nickname` and `shareArea` are ignored; only the member is pushed).
+  Errors: `INVALID_SAFETY_NAME`, `INVALID_SAFETY_CHECK_IN_TIME`, `SAFETY_PROFILE_REQUIRED` (400);
+  `SAFETY_SHARE_ALREADY_ACTIVE` (409); `RATE_LIMITED` (429).
+- `POST /v1/me/safety/share/check-in` `{nextCheckInMinutes?}` -> `SafetyShareDto` ("I'm OK").
+- `DELETE /v1/me/safety/share` -> `SafetyOverviewDto` (end the night; idempotent).
+- `SafetyShareDto.status` is `ok | due | overdue`, computed at read time; `alertAt` = due + 10 min;
+  `alertCovered` is false in a night's last minutes, when a missed check-in can no longer alert the
+  partner before the 12 h end. The member's own DTO never carries a location.
+- `POST /v1/me/tonight/quick-exit` -> `CurrentTonightSessionDto {session: null}`: ends the caller's
+  current Playing Tonight session (live or proposed) at once; idempotent.
+
 - Block, report, hide, appeals and support contact are **never premium**.
 - Blocks apply across Grid, Swipe, Activity and Messages. Hiding removes a profile from the viewer's
   discovery without treating it as blocked.

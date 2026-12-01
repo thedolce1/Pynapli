@@ -36,6 +36,8 @@ interface PynapliApiClient :
     AccountApi,
     LocationApi,
     TonightApi,
+    // Safety check-in ("Share my night", I'm OK timer). Defaults keep test fakes compiling.
+    SafetyCheckInApi,
     // Psync (synchronized partner swipe). Server is the product authority; the client just
     // negotiates, swipes the shared deck privately, and reads the recap.
     PsyncApi
@@ -61,6 +63,7 @@ class KtorPynapliApiClient(
     AccountApi by KtorAccountApi(KtorApiSupport(httpClient, config, json, accessTokenProvider)),
     LocationApi by KtorLocationApi(KtorApiSupport(httpClient, config, json, accessTokenProvider)),
     TonightApi by KtorTonightApi(KtorApiSupport(httpClient, config, json, accessTokenProvider)),
+    SafetyCheckInApi by KtorSafetyCheckInApi(KtorApiSupport(httpClient, config, json, accessTokenProvider)),
     PsyncApi by KtorPsyncApi(KtorApiSupport(httpClient, config, json, accessTokenProvider)) {
     constructor(
         config: PynapliConfig,

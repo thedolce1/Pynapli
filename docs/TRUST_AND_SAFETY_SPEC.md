@@ -1132,6 +1132,89 @@ parameter of the deletion and export classes is required, so neither can be buil
   acts in the 5–30 s before a bind reach X and then vanish.
 - **Contacts picker:** not built (needs platform code per shell). Typing is the only way in.
 
+## Safety check-in ("Share my night", Tonight T3)
+
+Founder decisions 2026-11-30: make Playing Tonight better than Grindr's Right Now with a safety
+check-in, and keep it **in-app only: nothing is ever sent to anyone outside the app** (no email, no
+SMS, no public page). Built 2026-11-30 (V138, `server/.../safetycheckin/`,
+`composeApp/.../safetycheckin/`); not yet built or run (no Gradle in the slice). An earlier draft
+emailed trusted contacts; it was removed, not disabled, by the second decision. Sharing with other
+Pynapli members is on hold until the founder confirms scope.
+
+### What a member can do
+
+- **Share my night** (Playing Tonight safety sheet, or the Safety center at any time) with their
+  **linked partner**: a check-in interval (15 min–4 h; the client offers 30 min, 1, 2, 3, 4 h), an
+  optional per-night nickname for the partner's view, and optional **"Share my area with my partner
+  (about 2 km)"** for that night only. The partner gets a push ("Your partner shared their night") and
+  sees the night in the same panel.
+- **Without a linked partner** (founder 2026-11-30) the same night is a **personal check-in timer**:
+  the reminder and overdue pushes go to the member only, nothing goes to anyone else, and the
+  partner-only options (nickname, area) are ignored. Panel copy: "A personal check-in timer: we'll
+  remind you. Link your partner to share your night with them."
+- **I'm OK**: one tap moves the next check-in (same interval, or a new preset). Ten minutes before it
+  is due the member gets a push ("Time to check in"); if it is still not confirmed 10 minutes after the
+  due time (the grace), the status is **overdue**: the member gets "Your check-in is overdue" and the
+  partner "Your partner missed a check-in". A later "I'm OK" (or ending the night) pushes the partner
+  "Your partner checked in". On Android the member's reminder carries an "I'm OK" action that opens the
+  app and checks in (foreground delivery; see gaps); tapping any safety push opens the safety sheet.
+- **The last stretch:** a night ends hard 12 hours after it started (never extended). A check-in whose
+  alert (due + 10 min grace + 5 min worker slack) would fall after that is pulled earlier to the last
+  time whose alert still fits. Only in the final ~25 minutes, when even that is too close, is it left
+  uncovered: `alertCovered = false` and the app tells the member a missed check-in won't alert anyone.
+- **End my night** stops the timer. Ending a Playing Tonight session does **not** end the night: the
+  check-in is independent of the session (sessions end after 2 hours, on partner-offline and on
+  unlink).
+- **Quick exit** (Playing Tonight, under the floater): ends whatever session the member is in at once,
+  with no confirmation, which takes them off the feed and the map (`POST /v1/me/tonight/quick-exit`,
+  idempotent, never gated). A shared night keeps running.
+
+Status (ok / due / overdue) is computed from timestamps at read time, never stored, so it is right even
+when a push never arrived; the app also counts down and refetches every minute (web and desktop get no
+pushes).
+
+### What the partner sees
+
+The member's nickname (else their profile display name), the status, the last check-in and next due
+times, and, only when the member turned it on, an area line: "Within about 2 km of 43.67, -79.41" (the
+centre of the member's 2 km Tonight zone, from their **public** cell `user_locations.geom`, never
+`own_geom`, never a travel point), or only "In Toronto" when the member's Playing Tonight session is
+at city precision ("Just my city", T1's `tonight_sessions.location_precision`; a database without that
+column falls back to the zone). Read when the partner looks, never stored, and never with a time (that
+would reveal when the member last reported a location). The partner is resolved from the active link
+each time, so an unlinked partner sees nothing and gets no more pushes. The member's own view never
+carries a location.
+
+### Storage, pushes and limits
+
+- One table, `safety_shares` (one live night per member; profile name, optional nickname, area flag,
+  check-in times, the reminder/overdue latches and the pushes-owed marker). Finished nights are deleted
+  24 hours after they end; account deletion deletes them at once (`deleteSafetyCheckInDataOf`).
+- Pushes: five kinds (`safety_check_in_due`, `safety_overdue_self`, `safety_partner_shared`,
+  `safety_partner_overdue`, `safety_partner_ok`), never held or dropped by quiet hours; the member's
+  own always go through, the partner's follow their safety-notification switch.
+- Worker: `SafetyCheckInWorker` every 30 s under `PostgresJobLock`; reminder and overdue are latches per
+  due time (`reminder_sent_for`, `overdue_notified_for`) claimed with `FOR UPDATE SKIP LOCKED`. The two
+  overdue pushes live in the notification outbox (another store), so the claim leaves a durable
+  "pushes owed" marker (`overdue_notified_for` ahead of `overdue_pushed_for`) that every tick works off
+  with `enqueueOrThrow` and clears only after both writes succeed. A crash loses nothing; a repeat is a
+  no-op (idempotency keys).
+- Limits: `SAFETY_SHARE_START` 12/day per member (a start pushes the partner; a Redis outage never
+  blocks it), `SAFETY_CHECK_IN` 120/h. Never gated by plan or risk tier ("Do not block safety actions
+  due to risk tier"). Nothing logs nicknames or areas; the worker logs counts only.
+
+### Gaps
+
+- One-tap "I'm OK" from a notification works on Android when the push is drawn by the app (foreground);
+  a background push is drawn by the system without the action (tap still opens the safety sheet).
+  Making it always available needs data-only pushes for that kind. iOS needs a
+  `UNNotificationCategory` for `safety_check_in_due` (Mac).
+- A member without a linked partner gets a personal timer only (founder to decide whether other
+  Pynapli members may be chosen; not built).
+- City precision depends on T1's column name and value (`location_precision = 'city'`); re-check when
+  T1 merges.
+- Not in the account data export (a night lives at most ~36 hours).
+
 ## Transparency Policy
 
 Use selective transparency.
@@ -1236,6 +1319,7 @@ Important:
 - [x] False-positive metrics exist.
 - [x] Severe hard-ban triggers exist.
 - [x] Fake/deceptive degradation is not implemented.
+- [~] Safety check-in ("Share my night", T3, 2026-11-30, V138), in-app only: share the night with the linked partner, I'm OK timer with reminder, 10-minute grace and overdue pushes (member + partner), partner-only coarse area, last-stretch handling, quick exit; written, not yet built or run. Open: gates, emulator/browser walk, background "I'm OK" action, iOS category.
 - [x] "Met in person": private confirmations stored only as K3 tokens, a weekly randomised batch with per-subject hysteresis, independence and subject-proof exclusions, opt-in person and couple badges, admin view and actions with undo (see "Met in person").
 
 ## Do Not Implement

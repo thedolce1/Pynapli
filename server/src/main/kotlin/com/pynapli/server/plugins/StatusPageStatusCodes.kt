@@ -227,6 +227,9 @@ internal fun safetyStatusFor(code: String): HttpStatusCode =
         -> HttpStatusCode.NotFound
         "APPEAL_ALREADY_OPEN" -> HttpStatusCode.Conflict
         "CONTACT_BLOCK_LIMIT_REACHED" -> HttpStatusCode.Conflict
+        // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in").
+        "SAFETY_SHARE_NOT_FOUND" -> HttpStatusCode.NotFound
+        "SAFETY_SHARE_ALREADY_ACTIVE" -> HttpStatusCode.Conflict
         "APPEAL_TARGET_NOT_APPEALABLE" -> HttpStatusCode.Forbidden
         "BLOCK_SELF_FORBIDDEN",
         "REPORT_SELF_FORBIDDEN",

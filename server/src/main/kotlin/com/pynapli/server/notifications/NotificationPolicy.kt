@@ -25,6 +25,15 @@ internal fun NotificationPreferencesRecord.allows(kind: String): Boolean =
         -> partnerInvitesEnabled
         NotificationKind.TONIGHT_REMINDER -> activityEnabled
         NotificationKind.SYSTEM_SAFETY -> systemSafetyEnabled
+        // The member armed this timer tonight: their own reminders always go through.
+        NotificationKind.SAFETY_CHECK_IN_DUE,
+        NotificationKind.SAFETY_OVERDUE_SELF,
+        -> true
+        // The partner's side follows their safety-notification switch (on by default).
+        NotificationKind.SAFETY_PARTNER_SHARED,
+        NotificationKind.SAFETY_PARTNER_OVERDUE,
+        NotificationKind.SAFETY_PARTNER_OK,
+        -> systemSafetyEnabled
         else -> false
     }
 
@@ -101,6 +110,17 @@ internal fun notificationCopy(
                 "Your session ends in about 15 minutes.",
             )
         NotificationKind.SYSTEM_SAFETY -> NotificationCopy("Pynapli safety", "You have a safety update.")
+        // Calm and short: these can show on a lock screen.
+        NotificationKind.SAFETY_CHECK_IN_DUE ->
+            NotificationCopy("Time to check in", "Tap to let the people you chose know you're OK.")
+        NotificationKind.SAFETY_OVERDUE_SELF ->
+            NotificationCopy("Your check-in is overdue", "We've let the people you chose know. Tap if you're OK.")
+        NotificationKind.SAFETY_PARTNER_SHARED ->
+            NotificationCopy("Your partner shared their night", "You'll see their check-ins in Pynapli tonight.")
+        NotificationKind.SAFETY_PARTNER_OVERDUE ->
+            NotificationCopy("Your partner missed a check-in", "They haven't checked in yet. You may want to reach them.")
+        NotificationKind.SAFETY_PARTNER_OK ->
+            NotificationCopy("Your partner checked in", "They've let you know they're OK.")
         else -> NotificationCopy("Pynapli", "You have a new update.")
     }
 }

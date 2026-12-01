@@ -43,6 +43,8 @@ import com.pynapli.app.design.icons.filled.Security
 import com.pynapli.app.design.icons.filled.VerifiedUser
 import com.pynapli.app.design.icons.filled.VisibilityOff
 import com.pynapli.app.media.rememberCachedImageModel
+import com.pynapli.app.safetycheckin.SafetyCheckInPanel
+import com.pynapli.app.safetycheckin.SafetyCheckInStateHolder
 import com.pynapli.shared.network.dto.BlockSummaryDto
 import com.pynapli.shared.network.dto.HiddenProfileSummaryDto
 import com.pynapli.shared.network.dto.SupportContactDto
@@ -58,6 +60,8 @@ internal fun ProfileHubSafetyCenterContent(
     modifier: Modifier = Modifier,
     onAppealRestriction: (String) -> Unit = {},
     onWithdrawAppeal: (String) -> Unit = {},
+    // "Share my night" safety check-in; null hides the section.
+    safetyCheckIn: SafetyCheckInStateHolder? = null,
 ) {
     LazyColumn(
         modifier =
@@ -126,6 +130,17 @@ internal fun ProfileHubSafetyCenterContent(
                     label = "Support",
                     value = state.supportContact?.email ?: "Support contact is loading.",
                 )
+            }
+        }
+
+        safetyCheckIn?.let { holder ->
+            item(key = "share-my-night") {
+                ProfileHubSection("Share my night") {
+                    SafetyCheckInPanel(
+                        stateHolder = holder,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
             }
         }
 

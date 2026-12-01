@@ -252,6 +252,10 @@ class RateLimitService(
                 // "Met in person" menu fetches and confirm/take back, per user: a menu opens a few times
                 // an hour; a script walking conversation or person ids is a crawl.
                 RateLimitPolicy(action = RateLimitedAction.MET_IN_PERSON, limit = 240, windowSeconds = ONE_HOUR_SECONDS),
+                // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"): starting a night pushes the
+                // partner, so starts are capped per day; check-ins per hour.
+                RateLimitPolicy(action = RateLimitedAction.SAFETY_SHARE_START, limit = 12, windowSeconds = ONE_DAY_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.SAFETY_CHECK_IN, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Admin per-person lookups per client IP: a moderator works a queue, not a crawl.
                 RateLimitPolicy(action = RateLimitedAction.ADMIN_PERSON_LOOKUP, limit = 300, windowSeconds = ONE_HOUR_SECONDS),
                 // Global abuse ceilings (RequestRateLimitPlugin), per minute so a burst is caught fast.
@@ -320,6 +324,8 @@ object RateLimitedAction {
     const val MESSAGE_SEND_CONVERSATION = "message_send_conversation"
     const val PROFILE_FETCH = "profile_fetch"
     const val MET_IN_PERSON = "met_in_person"
+    const val SAFETY_SHARE_START = "safety_share_start"
+    const val SAFETY_CHECK_IN = "safety_check_in"
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
     const val PROFILE_LINK_INVITE = "profile_link_invite"
