@@ -211,7 +211,12 @@ class TonightVenueIntegrationTest :
                 // A radius below 2 km snaps up to the 2 km step; a member with no location gets nothing.
                 assertEquals(2_000, fixture.service.nearby(viewer, TonightVenueNearbyRequestDto(radiusMeters = 10)).radiusMeters)
                 val nowhere = dataSource.insertVenueUser()
-                assertTrue(fixture.service.nearby(nowhere, TonightVenueNearbyRequestDto()).items.isEmpty())
+                assertTrue(
+                    fixture.service
+                        .nearby(nowhere, TonightVenueNearbyRequestDto())
+                        .items
+                        .isEmpty(),
+                )
             }
         }
 
@@ -266,7 +271,10 @@ class TonightVenueIntegrationTest :
                     }.code,
                 )
                 // Refused bodies spent nothing: the member still has all five suggestions.
-                assertTrue(fixture.rateLimits.counts.values.all { it == 0L })
+                assertTrue(
+                    fixture.rateLimits.counts.values
+                        .all { it == 0L },
+                )
 
                 val accepted = fixture.service.suggest(member, valid)
                 assertEquals("pending", accepted.status)
@@ -499,8 +507,7 @@ class TonightVenueIntegrationTest :
         }
     })
 
-private fun approveBody(confirmed: Boolean = true): AdminTonightVenueSuggestionApproveRequestDto =
-    AdminTonightVenueSuggestionApproveRequestDto(latitude = 43.66, longitude = -79.39, confirmedPublicBusiness = confirmed)
+private fun approveBody(confirmed: Boolean = true): AdminTonightVenueSuggestionApproveRequestDto = AdminTonightVenueSuggestionApproveRequestDto(latitude = 43.66, longitude = -79.39, confirmedPublicBusiness = confirmed)
 
 internal class VenueFixture(
     dataSource: DataSource,

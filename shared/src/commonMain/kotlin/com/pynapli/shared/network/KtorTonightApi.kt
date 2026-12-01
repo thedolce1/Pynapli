@@ -54,12 +54,9 @@ internal class KtorTonightApi(
 
     override suspend fun quickExitTonight(): AppResult<CurrentTonightSessionDto> = support.authPost("/v1/me/tonight/quick-exit")
 
-    override suspend fun nearbyTonightVenues(radiusMeters: Int?): AppResult<TonightVenueNearbyResponseDto> =
-        support.authSend(HttpMethod.Post, "/v1/tonight/venues/nearby", TonightVenueNearbyRequestDto(radiusMeters = radiusMeters))
+    override suspend fun nearbyTonightVenues(radiusMeters: Int?): AppResult<TonightVenueNearbyResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/nearby", TonightVenueNearbyRequestDto(radiusMeters = radiusMeters))
 
-    override suspend fun suggestTonightVenue(request: SuggestTonightVenueRequestDto): AppResult<SuggestTonightVenueResponseDto> =
-        support.authSend(HttpMethod.Post, "/v1/tonight/venues/suggest", request)
+    override suspend fun suggestTonightVenue(request: SuggestTonightVenueRequestDto): AppResult<SuggestTonightVenueResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/suggest", request)
 
-    override suspend fun reportTonightVenueClosed(venueId: String): AppResult<ReportTonightVenueClosedResponseDto> =
-        support.authSend(HttpMethod.Post, "/v1/tonight/venues/report-closed", ReportTonightVenueClosedRequestDto(venueId = venueId))
+    override suspend fun reportTonightVenueClosed(venueId: String): AppResult<ReportTonightVenueClosedResponseDto> = support.authSend(HttpMethod.Post, "/v1/tonight/venues/report-closed", ReportTonightVenueClosedRequestDto(venueId = venueId))
 }

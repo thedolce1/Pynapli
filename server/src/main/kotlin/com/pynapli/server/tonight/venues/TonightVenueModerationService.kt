@@ -119,7 +119,11 @@ class TonightVenueModerationService internal constructor(
                 kind = body.kind?.let(::venueKind),
                 latitude = body.latitude?.also { if (it !in -90.0..90.0) throw ModerationException("INVALID_TONIGHT_VENUE") },
                 longitude = body.longitude?.also { if (it !in -180.0..180.0) throw ModerationException("INVALID_TONIGHT_VENUE") },
-                cityName = body.cityName?.trim()?.takeIf { it.isNotEmpty() }?.take(TonightVenueRules.MAX_VENUE_NAME_LENGTH),
+                cityName =
+                    body.cityName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.take(TonightVenueRules.MAX_VENUE_NAME_LENGTH),
                 countryCode = body.countryCode?.let(::countryCode),
             )
         if ((edit.latitude == null) != (edit.longitude == null)) throw ModerationException("INVALID_TONIGHT_VENUE")
@@ -157,7 +161,11 @@ class TonightVenueModerationService internal constructor(
                 kind = venueKind(body.kind ?: pending.kind),
                 latitude = body.latitude,
                 longitude = body.longitude,
-                cityName = body.cityName?.trim()?.takeIf { it.isNotEmpty() }?.take(TonightVenueRules.MAX_VENUE_NAME_LENGTH),
+                cityName =
+                    body.cityName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.take(TonightVenueRules.MAX_VENUE_NAME_LENGTH),
                 countryCode = body.countryCode?.let(::countryCode),
             )
         return when (val outcome = repository.approveSuggestion(id, venue, decision)) {

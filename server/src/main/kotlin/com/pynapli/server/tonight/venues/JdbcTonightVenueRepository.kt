@@ -281,8 +281,7 @@ internal class JdbcTonightVenueRepository(
             connection.suggestionById(suggestion.id, forUpdate = false) ?: error("suggestion vanished")
         }
 
-    override suspend fun suggestionById(id: UUID): TonightVenueSuggestionRecord? =
-        dataSource.withConnection { connection -> connection.suggestionById(id, forUpdate = false) }
+    override suspend fun suggestionById(id: UUID): TonightVenueSuggestionRecord? = dataSource.withConnection { connection -> connection.suggestionById(id, forUpdate = false) }
 
     override suspend fun countSuggestionsSince(
         userId: UUID,

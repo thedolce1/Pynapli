@@ -151,8 +151,7 @@ class TonightVenueService internal constructor(
     }
 
     /** Maintenance tick: closure report tokens older than 90 days go (counts decremented). */
-    suspend fun purgeStaleClosureReports(): Int =
-        repository.purgeClosureReports(clock.instant().minus(TonightVenueRules.CLOSURE_REPORT_RETENTION_DAYS, ChronoUnit.DAYS))
+    suspend fun purgeStaleClosureReports(): Int = repository.purgeClosureReports(clock.instant().minus(TonightVenueRules.CLOSURE_REPORT_RETENTION_DAYS, ChronoUnit.DAYS))
 
     /** Listing is a read: a Redis outage must not take it down (as the request limits do). */
     private suspend fun spendFailOpen(
