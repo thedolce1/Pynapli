@@ -23,6 +23,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,12 +104,22 @@ fun StartTonightSheet(
     photoOptions: List<TonightPhotoOptionUi>,
     onDismiss: () -> Unit,
     onSubmit: (ProposeTonightSessionRequestDto) -> Unit,
+    // T2: the viewer may set "verified only" only once photo-verified (the server checks it too), and
+    // the hint links to the existing photo verification when the shell offers it.
+    viewerPhotoVerified: Boolean = false,
+    onOpenPhotoVerification: (() -> Unit)? = null,
 ) {
     PynapliBottomSheet(
         onDismiss = onDismiss,
         modifier = Modifier.testTag(StartTonightTags.SHEET),
     ) {
-        StartTonightSheetBody(isSubmitting = isSubmitting, photoOptions = photoOptions, onSubmit = onSubmit)
+        StartTonightSheetBody(
+            isSubmitting = isSubmitting,
+            photoOptions = photoOptions,
+            onSubmit = onSubmit,
+            viewerPhotoVerified = viewerPhotoVerified,
+            onOpenPhotoVerification = onOpenPhotoVerification,
+        )
     }
 }
 
@@ -118,7 +129,17 @@ internal fun StartTonightSheetBody(
     isSubmitting: Boolean,
     photoOptions: List<TonightPhotoOptionUi>,
     onSubmit: (ProposeTonightSessionRequestDto) -> Unit,
+    viewerPhotoVerified: Boolean = false,
+    onOpenPhotoVerification: (() -> Unit)? = null,
+    // T2 "When" choices; null = "Now" and the next full hours on this device's clock.
+    startChoices: List<TonightStartChoice>? = null,
 ) {
+    val whenChoices = remember(startChoices) { startChoices ?: tonightStartChoices() }
+    var startChoice by remember { mutableStateOf(0) }
+    var lookingFor by remember { mutableStateOf(emptySet<TonightLookingFor>()) }
+    var verifiedOnly by remember { mutableStateOf(false) }
+    // Never send a switch the server would refuse.
+    if (!viewerPhotoVerified && verifiedOnly) verifiedOnly = false
     var mode by remember { mutableStateOf(TonightMode.Solo) }
     var intent by remember { mutableStateOf(TonightIntent.Solo) }
     var hostMode by remember { mutableStateOf(TonightHostMode.PublicMeetFirst) }
@@ -166,6 +187,74 @@ internal fun StartTonightSheetBody(
             listOf(1, 2, 4).forEach { hrs ->
                 SelectableChip(label = "${hrs}h", selected = durationHours == hrs, tag = StartTonightTags.duration(hrs)) { durationHours = hrs }
             }
+        }
+
+        // T2 "Plan later tonight": now, or a full hour up to six hours ahead (server limit: 12 hours).
+        SectionLabel("When")
+        ChipRow {
+            whenChoices.forEachIndexed { index, choice ->
+                SelectableChip(label = choice.label, selected = startChoice == index, tag = StartTonightTags.start(index)) { startChoice = index }
+            }
+        }
+        if (whenChoices.getOrNull(startChoice)?.isoInstant != null) {
+            Text(
+                text = "You'll show as \"Later\" in the Tonight list, not on the map, until it starts. The window counts from then.",
+                color = PynapliColors.TextTertiary,
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag(StartTonightTags.LATER_COPY),
+            )
+        }
+
+        // T2 "Looking for": none picked = anyone. The server decides who is who, from each profile.
+        SectionLabel("Looking for")
+        ChipRow {
+            TonightLookingFor.entries.forEach { kind ->
+                SelectableChip(label = kind.label, selected = kind in lookingFor, tag = StartTonightTags.lookingFor(kind.serverValue)) {
+                    lookingFor = if (kind in lookingFor) lookingFor - kind else lookingFor + kind
+                }
+            }
+        }
+        Text(
+            text =
+                if (lookingFor.isEmpty()) {
+                    "Anyone. Pick who you're looking for and only they see your session."
+                } else {
+                    "Only ${lookingFor.sortedBy { it.ordinal }.joinToString(", ") { it.label.lowercase() }} see your session."
+                },
+            color = PynapliColors.TextTertiary,
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+            modifier = Modifier.testTag(StartTonightTags.LOOKING_FOR_COPY),
+        )
+
+        // T2 "Verified only": free; the owner must be photo-verified themselves.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Only photo-verified members can see this",
+                    color = if (viewerPhotoVerified) PynapliColors.TextPrimary else PynapliColors.TextTertiary,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                )
+                if (!viewerPhotoVerified) {
+                    Text(
+                        "Verify your photo to use this",
+                        color = PynapliColors.TextTertiary,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.testTag(StartTonightTags.VERIFY_HINT),
+                    )
+                }
+            }
+            if (!viewerPhotoVerified && onOpenPhotoVerification != null) {
+                TextButton(
+                    onClick = onOpenPhotoVerification,
+                    modifier = Modifier.testTag(StartTonightTags.VERIFY_LINK).handCursor(),
+                ) { Text("Verify") }
+            }
+            Switch(
+                checked = verifiedOnly,
+                onCheckedChange = { verifiedOnly = it },
+                enabled = viewerPhotoVerified,
+                modifier = Modifier.testTag(StartTonightTags.VERIFIED_ONLY).handCursor(enabled = viewerPhotoVerified),
+            )
         }
 
         OutlinedTextField(
@@ -258,13 +347,23 @@ internal fun StartTonightSheetBody(
                         mapVisible = mapVisible,
                         photoMediaAssetId = selectedPhotoId,
                         locationPrecision = precision.server,
+                        startsAt = whenChoices.getOrNull(startChoice)?.isoInstant,
+                        lookingFor = lookingFor.sortedBy { it.ordinal }.map { it.serverValue },
+                        verifiedOnly = verifiedOnly && viewerPhotoVerified,
                     ),
                 )
             },
             enabled = !isSubmitting,
             modifier = Modifier.fillMaxWidth().testTag(StartTonightTags.SUBMIT).handCursor(enabled = !isSubmitting),
         ) {
-            Text(if (mode == TonightMode.Together) "Propose to partner" else "Go live")
+            val later = whenChoices.getOrNull(startChoice)?.takeIf { it.isoInstant != null }
+            Text(
+                when {
+                    mode == TonightMode.Together -> "Propose to partner"
+                    later != null -> "Plan for ${later.label}"
+                    else -> "Go live"
+                },
+            )
         }
     }
 }
@@ -304,6 +403,15 @@ internal object StartTonightTags {
     const val SUBMIT = "tonight-start-submit"
     const val PHOTO_ROW = "tonight-start-photo-row"
     const val PRECISION_COPY = "tonight-start-precision-copy"
+    const val LATER_COPY = "tonight-start-later-copy"
+    const val LOOKING_FOR_COPY = "tonight-start-looking-for-copy"
+    const val VERIFIED_ONLY = "tonight-start-verified-only"
+    const val VERIFY_HINT = "tonight-start-verify-hint"
+    const val VERIFY_LINK = "tonight-start-verify-link"
+
+    fun start(index: Int): String = "tonight-start-when-$index"
+
+    fun lookingFor(value: String): String = "tonight-start-looking-for-$value"
 
     fun precision(value: String): String = "tonight-start-precision-$value"
 

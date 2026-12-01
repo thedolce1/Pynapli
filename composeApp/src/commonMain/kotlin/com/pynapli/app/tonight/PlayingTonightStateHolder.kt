@@ -36,7 +36,7 @@ class PlayingTonightStateHolder(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         val intent = _state.value.intentFilter
         coroutineScope {
-            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
+            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters, _state.value.showEveryone) }
             val sessionDeferred = async { repository.loadCurrentSession() }
             val photosDeferred = async { repository.loadProfilePhotos() }
             val feedResult = feedDeferred.await()
@@ -68,7 +68,7 @@ class PlayingTonightStateHolder(
     suspend fun setIntentFilter(intent: TonightIntent?) {
         if (_state.value.intentFilter == intent) return
         _state.update { it.copy(intentFilter = intent, isLoading = true, errorMessage = null) }
-        when (val result = repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters)) {
+        when (val result = repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters, _state.value.showEveryone)) {
             is AppResult.Success ->
                 _state.update { it.withPage(result.value).copy(isLoading = false, errorMessage = null) }
 
@@ -83,7 +83,7 @@ class PlayingTonightStateHolder(
         if (previous == filters) return
         _state.update { it.copy(feedFilters = filters, isLoading = true, errorMessage = null) }
         val intent = _state.value.intentFilter?.serverValue
-        when (val result = repository.loadFeedPage(radiusMeters, intent, filters)) {
+        when (val result = repository.loadFeedPage(radiusMeters, intent, filters, _state.value.showEveryone)) {
             is AppResult.Success ->
                 _state.update { it.withPage(result.value).copy(isLoading = false) }
             is AppResult.Failure -> {
@@ -107,6 +107,22 @@ class PlayingTonightStateHolder(
         }
     }
 
+    /**
+     * T2: the "Matches you" / "Everyone" toggle. The server derives who the viewer is and does the
+     * matching; this only says which of the two lists to show.
+     */
+    suspend fun setShowEveryone(showEveryone: Boolean) {
+        if (_state.value.showEveryone == showEveryone) return
+        _state.update { it.copy(showEveryone = showEveryone, isLoading = true, errorMessage = null) }
+        val intent = _state.value.intentFilter?.serverValue
+        when (val result = repository.loadFeedPage(radiusMeters, intent, _state.value.feedFilters, showEveryone)) {
+            is AppResult.Success ->
+                _state.update { it.withPage(result.value).copy(isLoading = false) }
+            is AppResult.Failure ->
+                _state.update { it.copy(isLoading = false, errorMessage = result.error.message) }
+        }
+    }
+
     suspend fun refresh() = load()
 
     /** Set by the screen while it is showing, so a resume refetch only runs when someone is looking. */
@@ -115,13 +131,14 @@ class PlayingTonightStateHolder(
     /** A quiet refetch of the feed and the viewer's own session: no spinner, keeps content on failure. */
     suspend fun refreshSilently() {
         val intent = _state.value.intentFilter
+        val showEveryone = _state.value.showEveryone
         coroutineScope {
-            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters) }
+            val feedDeferred = async { repository.loadFeedPage(radiusMeters, intent?.serverValue, _state.value.feedFilters, showEveryone) }
             val sessionDeferred = async { repository.loadCurrentSession() }
             val feedResult = feedDeferred.await()
             val sessionResult = sessionDeferred.await()
             // A filter change while this was in flight wins: its own load already set the feed.
-            if (_state.value.intentFilter != intent) return@coroutineScope
+            if (_state.value.intentFilter != intent || _state.value.showEveryone != showEveryone) return@coroutineScope
             _state.update { current ->
                 val withFeed = if (feedResult is AppResult.Success) current.withPage(feedResult.value) else current
                 withFeed.copy(currentSession = (sessionResult as? AppResult.Success)?.value ?: current.currentSession)
@@ -268,6 +285,9 @@ class PlayingTonightStateHolder(
         val notice =
             when {
                 after != null && before.isProposed && after.status == "active" -> "Your partner joined. You're live together."
+                // T2: approved before the planned start.
+                after != null && before.isProposed && after.isScheduled -> "Your partner joined. You're set for later tonight."
+                after != null && before.isScheduled && after.status == "active" -> "You're live on Playing Tonight."
                 after == null && before.isProposed -> "Your partner can't join tonight."
                 after == null && before.status == "active" && before.mode == "together" -> "Tonight's session has ended."
                 else -> null
@@ -279,7 +299,7 @@ class PlayingTonightStateHolder(
     fun shouldWatchPartner(viewerUserId: String?): Boolean {
         val session = _state.value.currentSession ?: return false
         if (session.mode != "together") return false
-        return (session.isProposed && !session.pendingApprovalFor(viewerUserId)) || session.status == "active"
+        return (session.isProposed && !session.pendingApprovalFor(viewerUserId)) || session.status == "active" || session.isScheduled
     }
 
     companion object {
@@ -293,7 +313,13 @@ class PlayingTonightStateHolder(
  */
 private fun PlayingTonightUiState.withPage(page: TonightFeedPageUi): PlayingTonightUiState {
     val keys = page.bubbles.mapTo(mutableSetOf()) { it.key }
-    return copy(feedItems = page.items, bubbles = page.bubbles, selectedBubbleKeys = selectedBubbleKeys intersect keys)
+    return copy(
+        feedItems = page.items,
+        bubbles = page.bubbles,
+        selectedBubbleKeys = selectedBubbleKeys intersect keys,
+        viewerPhotoVerified = page.viewerPhotoVerified,
+        everyoneWouldShowMore = page.everyoneWouldShowMore,
+    )
 }
 
 /** Repository seam so tests can use a fake without the Ktor client. */
@@ -320,6 +346,14 @@ interface TonightRepository {
             is AppResult.Success -> AppResult.Success(TonightFeedPageUi(items = result.value))
             is AppResult.Failure -> AppResult.Failure(result.error)
         }
+
+    /** T2: "Matches you" ([showEveryone] false) or "Everyone"; defaults to the call above for fakes. */
+    suspend fun loadFeedPage(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFilters,
+        showEveryone: Boolean,
+    ): AppResult<TonightFeedPageUi> = loadFeedPage(radiusMeters, intent, filters)
 
     suspend fun loadCurrentSession(): AppResult<TonightSessionUi?>
 
@@ -362,13 +396,22 @@ class ApiTonightRepository(
         radiusMeters: Int,
         intent: String?,
         filters: TonightFeedFilters,
+    ): AppResult<TonightFeedPageUi> = loadFeedPage(radiusMeters, intent, filters, showEveryone = false)
+
+    override suspend fun loadFeedPage(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFilters,
+        showEveryone: Boolean,
     ): AppResult<TonightFeedPageUi> =
-        when (val result = apiClient.getTonightFeed(radiusMeters, intent, filters.toDto())) {
+        when (val result = apiClient.getTonightFeed(radiusMeters, intent, filters.toDto(), showEveryone)) {
             is AppResult.Success ->
                 AppResult.Success(
                     TonightFeedPageUi(
                         items = result.value.items.map { it.toUi() },
                         bubbles = result.value.bubbles.map { it.toUi() },
+                        viewerPhotoVerified = result.value.viewerPhotoVerified,
+                        everyoneWouldShowMore = result.value.everyoneWouldShowMore,
                     ),
                 )
             is AppResult.Failure -> AppResult.Failure(result.error)
@@ -453,6 +496,7 @@ internal fun TonightFeedItemDto.toUi(): TonightFeedItemUi =
                 )
             },
         bubbleKey = bubbleKey,
+        startsAt = startsAt,
     )
 
 internal fun TonightMapBubbleDto.toUi(): TonightBubbleUi =
@@ -485,4 +529,7 @@ internal fun TonightSessionDto.toUi(): TonightSessionUi =
                 )
             },
         locationPrecision = locationPrecision,
+        startsAt = startsAt,
+        lookingFor = lookingFor,
+        verifiedOnly = verifiedOnly,
     )

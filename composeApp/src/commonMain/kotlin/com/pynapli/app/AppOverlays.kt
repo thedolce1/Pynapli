@@ -57,6 +57,8 @@ internal fun PynapliOverlays(
     lifestyleFiltersAllowed: Boolean = true,
     // T1: where the Tonight map opens (travel point, else the last sent cell); null lets it pick.
     tonightViewerCentre: com.pynapli.app.location.MapPoint? = null,
+    // T2: opens the existing photo verification (null when this shell has none).
+    onTonightOpenPhotoVerification: (() -> Unit)? = null,
     selectedTab: PynapliTab,
     playingTonightStateHolder: PlayingTonightStateHolder?,
     psyncStateHolder: PsyncStateHolder?,
@@ -112,6 +114,7 @@ internal fun PynapliOverlays(
             viewerUserId = authState.session?.userId,
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
             viewerMapCentre = tonightViewerCentre,
+            onOpenPhotoVerification = onTonightOpenPhotoVerification,
             onBack = onTonightDismiss,
             onOpenProfile = { userId ->
                 onTonightDismiss()

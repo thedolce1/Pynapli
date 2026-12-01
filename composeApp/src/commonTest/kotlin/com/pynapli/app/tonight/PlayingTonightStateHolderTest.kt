@@ -324,4 +324,146 @@ class PlayingTonightStateHolderTest {
             holder.refreshSilently()
             assertEquals(boundaries, repository.lastFilters)
         }
+
+    // ---- Tonight T2 ----
+
+    @Test
+    fun matchesYouIsTheDefaultAndEveryoneIsSentAndShown() =
+        runTest {
+            val repository = MatchTonightRepository()
+            repository.pages[false] = TonightFeedPageUi(items = emptyList(), viewerPhotoVerified = true, everyoneWouldShowMore = true)
+            repository.pages[true] = TonightFeedPageUi(items = listOf(item("a", "solo")))
+            val holder = PlayingTonightStateHolder(repository)
+
+            holder.load()
+            assertEquals(false, repository.lastShowEveryone)
+            assertEquals(false, holder.state.value.showEveryone)
+            assertTrue(holder.state.value.everyoneWouldShowMore, "the honest empty state can offer Everyone")
+            assertTrue(holder.state.value.viewerPhotoVerified)
+
+            holder.setShowEveryone(true)
+            assertEquals(true, repository.lastShowEveryone)
+            assertTrue(holder.state.value.showEveryone)
+            assertEquals(listOf("a"), holder.state.value.feedItems.map { it.sessionId })
+            assertEquals(false, holder.state.value.everyoneWouldShowMore)
+
+            // Later refreshes keep the viewer's choice.
+            holder.refreshSilently()
+            assertEquals(true, repository.lastShowEveryone)
+
+            holder.setShowEveryone(false)
+            assertEquals(false, repository.lastShowEveryone)
+            assertTrue(holder.state.value.feedItems.isEmpty())
+        }
+
+    @Test
+    fun aPartnerApprovingAPlannedSessionSaysItIsSetForLater() =
+        runTest {
+            val repository = MatchTonightRepository()
+            repository.current = session(status = "proposed")
+            val holder = PlayingTonightStateHolder(repository)
+            holder.load()
+
+            repository.current = session(status = "scheduled", startsAt = "2026-11-30T22:00:00Z")
+            holder.refreshSession()
+            assertEquals(true, holder.state.value.currentSession?.isScheduled)
+            assertEquals("Your partner joined. You're set for later tonight.", holder.state.value.notice)
+            assertTrue(holder.shouldWatchPartner(viewerUserId = "owner"))
+
+            repository.current = session(status = "active", startsAt = "2026-11-30T22:00:00Z")
+            holder.refreshSession()
+            assertEquals("You're live on Playing Tonight.", holder.state.value.notice)
+        }
+
+    @Test
+    fun aLaterRowCarriesItsStartAndIsLabelledInTheViewersZone() {
+        val dto =
+            com.pynapli.shared.network.dto.TonightFeedItemDto(
+                sessionId = "s1",
+                mode = "solo",
+                intent = "solo",
+                hostMode = "hosting",
+                person =
+                    com.pynapli.shared.network.dto
+                        .TonightFeedPersonDto(userId = "u1", displayName = "Lou"),
+                startsAt = "2026-11-30T21:00:00Z",
+            )
+        val row = dto.toUi()
+        assertTrue(row.isLater)
+        assertEquals("Later · 21:00", tonightLaterLabel(row.startsAt!!, kotlinx.datetime.TimeZone.UTC))
+        assertEquals("Later · 23:30", tonightLaterLabel(row.startsAt!!, kotlinx.datetime.FixedOffsetTimeZone(kotlinx.datetime.UtcOffset(hours = 2, minutes = 30))))
+        assertEquals(false, dto.copy(startsAt = null).toUi().isLater)
+    }
+
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    @Test
+    fun startChoicesAreNowThenTheNextFullHours() {
+        val now =
+            kotlin.time.Instant
+                .parse("2026-11-30T20:17:42Z")
+                .toEpochMilliseconds()
+        val choices = tonightStartChoices(nowMillis = now, zone = kotlinx.datetime.TimeZone.UTC, count = 3)
+        assertEquals(listOf("Now", "21:00", "22:00", "23:00"), choices.map { it.label })
+        assertNull(choices.first().isoInstant)
+        assertEquals("2026-11-30T21:00:00Z", choices[1].isoInstant)
+    }
+}
+
+private fun session(
+    status: String,
+    startsAt: String? = null,
+): TonightSessionUi =
+    TonightSessionUi(
+        id = "s-t2",
+        mode = "together",
+        intent = TonightIntent.Together,
+        intentRaw = "together",
+        hostMode = "hosting",
+        status = status,
+        expiresAt = "2026-12-01T02:00:00Z",
+        participants =
+            listOf(
+                TonightParticipantUi(userId = "owner", displayName = "Owner", role = "owner", approvalStatus = "approved"),
+                TonightParticipantUi(
+                    userId = "partner",
+                    displayName = "Partner",
+                    role = "partner",
+                    approvalStatus = if (status == "proposed") "pending" else "approved",
+                ),
+            ),
+        startsAt = startsAt,
+    )
+
+/** T2 fake: answers "Matches you" and "Everyone" with their own pages and records which was asked. */
+private class MatchTonightRepository : TonightRepository {
+    val pages = mutableMapOf<Boolean, TonightFeedPageUi>()
+    var lastShowEveryone: Boolean? = null
+    var current: TonightSessionUi? = null
+
+    override suspend fun loadFeed(
+        radiusMeters: Int,
+        intent: String?,
+    ): AppResult<List<TonightFeedItemUi>> = AppResult.Success(pages[false]?.items.orEmpty())
+
+    override suspend fun loadFeedPage(
+        radiusMeters: Int,
+        intent: String?,
+        filters: TonightFeedFilters,
+        showEveryone: Boolean,
+    ): AppResult<TonightFeedPageUi> {
+        lastShowEveryone = showEveryone
+        return AppResult.Success(pages[showEveryone] ?: TonightFeedPageUi(items = emptyList()))
+    }
+
+    override suspend fun loadCurrentSession(): AppResult<TonightSessionUi?> = AppResult.Success(current)
+
+    override suspend fun loadProfilePhotos(): AppResult<List<TonightPhotoOptionUi>> = AppResult.Success(emptyList())
+
+    override suspend fun propose(request: com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto): AppResult<TonightSessionUi> = AppResult.Success(current!!)
+
+    override suspend fun approve(sessionId: String): AppResult<TonightSessionUi> = AppResult.Success(current!!)
+
+    override suspend fun decline(sessionId: String): AppResult<TonightSessionUi> = AppResult.Success(current!!)
+
+    override suspend fun endSession(sessionId: String): AppResult<TonightSessionUi> = AppResult.Success(current!!)
 }
