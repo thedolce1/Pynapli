@@ -339,8 +339,9 @@ A check-in is a short-lived attachment to a LIVE session, never a new public sig
   (`RISK_RESTRICTED`), not incognito (`TONIGHT_CHECK_IN_UNAVAILABLE` 409), whose OWN cell
   (`user_locations.own_geom`, from a device-reported location, never `travel` or `manual_city`, never
   the travel point) is within 1.5 km of an `active` venue (`TONIGHT_VENUE_TOO_FAR` 400,
-  `TONIGHT_VENUE_NOT_FOUND` 404). One per session (`TONIGHT_CHECK_IN_ALREADY_ACTIVE` 409); no live
-  session is `TONIGHT_CHECK_IN_NO_LIVE_SESSION` 409.
+  `TONIGHT_VENUE_NOT_FOUND` 404), reported in the last 10 minutes (`TONIGHT_CHECK_IN_LOCATION_STALE`
+  409), and not at the travel-restricted risk tier the impossible-travel signal raises. One per session
+  (`TONIGHT_CHECK_IN_ALREADY_ACTIVE` 409); no live session is `TONIGHT_CHECK_IN_NO_LIVE_SESSION` 409.
 - **Together sessions:** the check-in starts `pending_partner`; the partner approves (same gates as
   checking in, judged on the partner personally) or declines (deleted; neutral push). Approving counts
   the visibility delay again from the approval. A pending proposal older than 15 minutes is dropped by
@@ -349,35 +350,46 @@ A check-in is a short-lived attachment to a LIVE session, never a new public sig
   immediate option (`INVALID_TONIGHT_CHECK_IN_DELAY`). Check-out is immediate.
 - **Duration:** until the session ends, capped at 6 hours from checking in; extending a session never
   extends the cap.
-- **Verified only:** checking in forces the session's T2 `verified_only` on; the owner's previous value
-  is stored on the check-in row and restored when the check-in ends while the session lives on.
-- **Placement:** from check-in (not from `visible_from`) the feed treats the session as "Just my city"
-  (`JdbcTonightFeedRepository` joins the check-in into the city-point lateral, both coarse-cell CASEs,
-  the placed CASE and the returned precision), so the map bubble, zone and distance label are the
-  city's. Nothing else about the venue enters a feed row.
+- **Verified only is left alone:** checking in never changes the session's T2 `verified_only` (review
+  2026-12-01: forcing it made the Grid moon badge vanish and return for unverified viewers, which
+  bracketed the check-in window). The roster and the crowd are photo-verified on both sides anyway.
+- **Placement:** every session whose owner's PUBLIC point is within 3 km of an `active` venue is placed
+  as "Just my city" on the Tonight map and list, checked in or not, so city placement near a club says
+  nothing about a check-in. Checking in also sets the session's `location_precision` to `city` for the
+  rest of the session (nothing restores it), so neither the check-in nor the check-out changes how the
+  session is placed. Nothing else about the venue enters a feed row.
 - **"Here now"** (`POST /v1/tonight/venues/here`): the caller must hold a live check-in at that venue,
   past its own `visible_from`, be photo-verified, not incognito or restricted, have their own cell
-  within 3 km, and pass the feed's own gates themselves (map opt-in, visible profile, grid-visible,
-  travel opt-out), so only someone the roster could list may read it. Rows are the other sessions checked in there past their own delay, through the feed's
-  own SQL (a venue mode of the same query, every owner gate identical, plus photo-verified owner) and
-  the feed's own exclusions (`TonightRowVisibility`: blocks both ways, the viewer's hides, "Hide from
-  people you know", the T2 mutual match). No distance, zone, bubble key or bubbles. Anyone else, and
-  any malformed or unknown venue id, gets the same empty body (no distinct error to probe with).
+  within 3 km by an own location reported in the last 10 minutes, and their own SESSION must pass the
+  roster's own owner and presence SQL (`TonightVenuePresenceSql`: map opt-in, visible profile,
+  grid-visible, travel opt-out, every participant there), so only a session the roster could list may
+  read it. Rows are the other sessions checked in there past their own delay, through the feed's own SQL
+  (a venue mode of the same query, every owner gate identical, plus photo-verified owner, every
+  participant there by a fresh own cell) and the feed's own exclusions (`TonightRowVisibility`: blocks
+  both ways, the viewer's hides, "Hide from people you know", the T2 mutual match); a couple's whole row
+  drops if EITHER partner is excluded. No distance, zone, bubble key or bubbles. Anyone else, and any
+  malformed or unknown venue id, gets the same empty body (no distinct error to probe with).
 - **Crowd:** `POST /v1/tonight/venues/nearby` items gain `crowd` (`"3+"`, `"10+"`, `"25+"`), only for
-  photo-verified viewers, counted (sessions, not people) from that viewer's own roster rows at each
-  venue; nothing below 3.
+  photo-verified viewers, nothing below 3. It is anonymous and the SAME for every viewer: sessions
+  checked in past their delay that the roster could list to someone (owner gates, every participant
+  verified and there by a fresh own cell), with no viewer exclusions and no viewer match (review
+  2026-12-01: a per-viewer count let a viewer hide or block a suspect and watch the bucket move).
 - **Safety (T3):** `shareVenueWithPartner` (default off, `PATCH /v1/me/tonight/check-in`) makes the
   partner's safety view say "At <venue>, <city>" instead of the area line, read live from the check-in
   row, gone the moment it ends.
 - **Every end deletes the row** in the same transaction: check-out, quick exit, session end, expiry,
   decline, partner-offline end and unlink (V141 trigger on the session's status), venue closed,
-  rejected or sent back to review (trigger on the venue's status, which also restores verified-only),
-  account deletion (`deleteTonightCheckInsOf`), and the sweep (session not live, cap passed, venue not
-  listed, a participant who must be there gone past 3 km or without a usable own cell, unverified,
-  incognito or restricted, stale pending). The sweep runs on the Tonight maintenance tick under its job
-  lock and logs counts only.
+  rejected or sent back to review (trigger on the venue's status), account deletion
+  (`deleteTonightCheckInsOf`), and the sweep (session not live, cap passed, venue not listed, a
+  participant who must be there gone past 3 km, without a usable own cell or silent for 30 minutes,
+  unverified, incognito or restricted, stale pending). The sweep runs on the Tonight maintenance tick
+  under its job lock and logs counts only. A venue hard delete cascades the rows away (nothing deletes
+  venues today); a pending proposal dropped by a venue change sends no push (UX only).
+- **Quick exit** ends the session first (the trigger drops the check-in in the same transaction), then
+  checks out as a backstop, so a check-out error can never stop the exit.
 - **Limits:** `TONIGHT_CHECK_IN` 6/day plus a 30-minute cooldown between check-ins (any check-in,
-  same venue included), `TONIGHT_VENUE_ROSTER` 60/h, all keyed by member only and fail closed.
+  same venue included; the cooldown is checked before a daily unit is spent), `TONIGHT_VENUE_ROSTER`
+  60/h, all keyed by member only and fail closed.
   Check-out and quick exit are never limited, skip the global request ceilings and need no Redis.
 - **Pushes:** `tonight_check_in_proposed` and `tonight_check_in_declined`, partner only, gated like
   other partner invites, payload `{target: "tonight"}` with no venue; copy "Your partner suggested a
@@ -391,15 +403,16 @@ Threat model (summary; mitigations above):
 | Threat | Mitigation | Residual risk |
 | --- | --- | --- |
 | Screenshots of "Here now" | Only verified members physically there (1.5 km to check in, 3 km to read) see it, after their own delay | A co-present verified member can still screenshot who was there |
-| People who know you | Blocks both ways, hides and "Hide from people you know" apply exactly as on the feed; verified-only forced | Someone you know who is not on your lists and is at the same venue sees you |
-| Distance cross-referencing | Roster rows carry no distance or zone; the feed places a checked-in session by city only | The Grid tile still shows the usual ~1 km cell distance (as for "Just my city") |
+| People who know you | Blocks both ways, hides and "Hide from people you know" apply exactly as on the feed, to either partner of a couple; the crowd is the same for every viewer, so hiding or blocking someone can't test whether they are counted | Someone you know who is not on your lists and is at the same venue sees you |
+| Distance cross-referencing | Roster rows carry no distance or zone; every session within 3 km of a listed venue is city-placed on the Tonight map and list, checked in or not | The Grid tile still shows the usual ~1 km cell distance (as for "Just my city") |
+| Spoofed or stale location | Check-in, approval, reading and being listed or counted need an own location reported in the last 10 minutes; the sweep checks out after 30 silent minutes; the impossible-travel risk tier can't check in | A mock-location app that keeps reporting a plausible fake point can still check in from elsewhere (no device attestation yet) |
 | Timing (arrival correlation) | 10-20 or 25-35 minute jittered delay; approval restarts it; no "visible now" | Long stays are still observable by co-present members |
 | Hostile verified viewer | Must be there by own cell (no travel point, no typed city), 60 rosters/h, 6 check-ins/day with a 30-minute cooldown, same exclusions as the feed | A determined verified member who goes to the venue sees who is there |
 | Partner | The venue reaches the partner only through the explicit safety toggle, read live | A partner who is shown it knows the venue while it lasts |
 | Venue staff | The venue gets nothing: no counts below 3, no roster unless a member is checked in there | Staff with an app account at the venue are ordinary co-present members |
 | Scraping | Same empty body for every non-co-present caller, venue ids only in POST bodies, limits fail closed | A ring of verified accounts at many venues could sample rosters |
 | Data at rest | One row per live check-in, hard-deleted on every end, no history or audit table, no venue on sessions | A database snapshot or backup taken during a check-in shows it until rotated |
-| Side channels | Pushes never name the venue; crowd only from the viewer's own rows, bucketed, never below 3; a session vanishing for unverified viewers is the same as any verified-only session | Crowd changes across buckets over time hint at arrivals; the zone-to-city flip and forced verified-only happen at check-in (not after the delay), so a feed viewer can see that a session just turned city-placed near its last zone |
+| Side channels | Pushes never name the venue; the crowd is viewer-independent, bucketed and never below 3; check-in changes neither the session's placement near a club (already city) nor its verified-only setting, and city placement stays after check-out | Crowd changes across buckets over time hint at arrivals; a session started zone-placed more than 3 km from any venue that later moves next to one changes placement as it moves, as any session does |
 | Admin insider | No admin route reads check-ins; venue close deletes them | A database operator can read live rows |
 
 Next: **T4c** client UI.
