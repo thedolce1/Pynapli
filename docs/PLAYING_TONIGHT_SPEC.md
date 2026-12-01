@@ -229,7 +229,7 @@ Founder decisions 2026-11-30:
 - Venues are OpenStreetMap `amenity=swingerclub` places, shown only after an admin reviews them, plus
   lifestyle bars, sauna clubs and party venues an admin adds (from member suggestions or directly). No
   bulk `amenity=nightclub` import. Never private homes or house parties.
-- The venue table is accepted as an ODbL derivative database: "(c) OpenStreetMap contributors (ODbL)"
+- The venue table is accepted as an ODbL derivative database: "© OpenStreetMap contributors (ODbL)"
   in the app and in Legal (docs/THIRD_PARTY_DATA.md). Counsel to confirm.
 - Checking in will be free for photo-verified members (T4b).
 
@@ -256,9 +256,7 @@ check-ins, counts or rosters, and no client UI.
 - Account deletion removes the member's still-pending suggestions; the data export lists them.
 - The check-in table (T4b) must never get a history table: a check-in says where a member is now.
 
-Next: **T4b** check-in backend (photo-verified, free; who can see a check-in, expiry, counts with a
-floor so small numbers never identify anyone) and **T4c** client UI (venue list on the Tonight map,
-check-in, suggest and report-closed, attribution line).
+Next: **T4b** check-in backend (free for photo-verified members) and **T4c** client UI.
 
 ## Implementation Checklist
 

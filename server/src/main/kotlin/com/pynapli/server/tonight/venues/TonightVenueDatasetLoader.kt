@@ -52,7 +52,7 @@ class TonightVenueDatasetLoader internal constructor(
                     logger.info("Tonight venue dataset {} already loaded; skipping.", version)
                     return@runBlocking null
                 }
-                val rows = reader.lineSequence().mapNotNull(::parseRow).toList()
+                val rows = reader.lineSequence().mapNotNull { line -> parseRow(line) }.toList()
                 val summary = repository.upsertOsmDataset(version, rows, clock.instant())
                 logger.info(
                     "Loaded Tonight venue dataset {}: {} rows, {} new, {} changed, {} missing, {} back.",

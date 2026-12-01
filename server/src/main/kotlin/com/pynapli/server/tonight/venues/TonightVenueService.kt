@@ -104,7 +104,8 @@ class TonightVenueService internal constructor(
                     id = UUID.randomUUID(),
                     userId = userId,
                     name = name,
-                    cityPlaceId = placeId,
+                    // The directory's own id for the city (its stored point), never the string as sent.
+                    cityPlaceId = city.placeId.take(TonightVenueRules.MAX_PLACE_ID_LENGTH),
                     cityName = (city.locality ?: city.name).take(TonightVenueRules.MAX_SUGGESTION_NAME_LENGTH),
                     countryCode = city.countryCode,
                     kind = kind,

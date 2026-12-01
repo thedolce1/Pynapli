@@ -223,7 +223,7 @@ counts or rosters (T4b/T4c). Bearer-authed, any plan; JSON bodies only, so nothi
   [TonightVenueDto {venueId, name, kind, cityName?, distanceLabel?}], radiusMeters, attribution}`. Only
   `active` venues. The distance is the coarse public bucket, cell to cell from the viewer's own
   discovery cell (the Travel point while travelling); neither the viewer's nor the venue's coordinates
-  are returned. No location → empty list. Show `attribution` ("(c) OpenStreetMap contributors (ODbL)")
+  are returned. No location → empty list. Show `attribution` ("© OpenStreetMap contributors (ODbL)")
   with the list. `kind`: `swinger_club | lifestyle_bar | sauna_club | nightclub | party_venue`.
 - `POST /v1/tonight/venues/suggest` body `SuggestTonightVenueRequestDto {name (2..80), cityPlaceId,
   kind, website?, osmUrl?, note? (<=200)}` → `SuggestTonightVenueResponseDto {suggestionId, status:

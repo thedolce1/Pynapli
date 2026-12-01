@@ -67,6 +67,9 @@ class AppSettingsLegalLinksTest {
             onNodeWithText("Privacy Policy").performClick()
             onNodeWithText("Community Guidelines").performClick()
             onNodeWithText("Place data: GeoNames (CC BY 4.0)").performClick()
+            val osmRow = "Venue data: © OpenStreetMap contributors (ODbL)"
+            onNodeWithTag(AppSettingsTestTags.LIST).performScrollToNode(hasText(osmRow))
+            onNodeWithText(osmRow).performClick()
 
             assertEquals(
                 listOf(
@@ -74,6 +77,7 @@ class AppSettingsLegalLinksTest {
                     LegalLinks.PRIVACY_POLICY,
                     LegalLinks.COMMUNITY_GUIDELINES,
                     LegalLinks.GEONAMES,
+                    LegalLinks.OSM,
                 ),
                 openedUris,
             )

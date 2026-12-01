@@ -126,12 +126,12 @@ class TonightVenueModerationService internal constructor(
         val body = request ?: throw ModerationException("INVALID_TONIGHT_VENUE")
         if (body.latitude !in -90.0..90.0 || body.longitude !in -180.0..180.0) throw ModerationException("INVALID_TONIGHT_VENUE")
         val decision = decision(actorId, reason)
-        val pending = repository.suggestionById(id)
+        val pending = repository.suggestionById(id) ?: throw ModerationException("TONIGHT_VENUE_SUGGESTION_NOT_FOUND")
         val venue =
             NewAdminTonightVenue(
                 id = UUID.randomUUID(),
-                name = venueName(body.name ?: pending?.name ?: throw ModerationException("INVALID_TONIGHT_VENUE")),
-                kind = venueKind(body.kind ?: pending?.kind ?: throw ModerationException("INVALID_TONIGHT_VENUE")),
+                name = venueName(body.name ?: pending.name),
+                kind = venueKind(body.kind ?: pending.kind),
                 latitude = body.latitude,
                 longitude = body.longitude,
                 cityName = body.cityName?.trim()?.takeIf { it.isNotEmpty() }?.take(TonightVenueRules.MAX_VENUE_NAME_LENGTH),
