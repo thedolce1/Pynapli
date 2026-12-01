@@ -33,6 +33,8 @@ class TonightSessionExpiryWorker(
     private val service: TonightSessionService,
     private val intervalMillis: Long,
     private val jobLock: JobLock = UnlockedJobs,
+    // Other Tonight hygiene on the same tick: T4a sweeps venue closure report tokens past 90 days.
+    private val extraMaintenance: (suspend () -> Unit)? = null,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(TonightSessionExpiryWorker::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -58,6 +60,10 @@ class TonightSessionExpiryWorker(
                             val reminded = service.sendExpiryReminders()
                             if (reminded > 0) {
                                 logger.info("Playing Tonight reminded {} session(s) nearing expiry", reminded)
+                            }
+                            extraMaintenance?.let { maintenance ->
+                                runCatching { maintenance() }
+                                    .onFailure { error -> logger.warn("Playing Tonight extra maintenance failed", error) }
                             }
                             val reconciled = service.reconcilePresence()
                             if (reconciled.changed) {

@@ -256,6 +256,11 @@ class RateLimitService(
                 // partner, so starts are capped per day; check-ins per hour.
                 RateLimitPolicy(action = RateLimitedAction.SAFETY_SHARE_START, limit = 12, windowSeconds = ONE_DAY_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.SAFETY_CHECK_IN, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
+                // Tonight venues (T4a): listing nearby venues per hour; suggestions and closure reports
+                // are rare, deliberate acts, so per day.
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_LIST, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_SUGGEST, limit = 5, windowSeconds = ONE_DAY_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_REPORT_CLOSED, limit = 10, windowSeconds = ONE_DAY_SECONDS),
                 // Admin per-person lookups per client IP: a moderator works a queue, not a crawl.
                 RateLimitPolicy(action = RateLimitedAction.ADMIN_PERSON_LOOKUP, limit = 300, windowSeconds = ONE_HOUR_SECONDS),
                 // Global abuse ceilings (RequestRateLimitPlugin), per minute so a burst is caught fast.
@@ -326,6 +331,9 @@ object RateLimitedAction {
     const val MET_IN_PERSON = "met_in_person"
     const val SAFETY_SHARE_START = "safety_share_start"
     const val SAFETY_CHECK_IN = "safety_check_in"
+    const val TONIGHT_VENUE_LIST = "tonight_venue_list"
+    const val TONIGHT_VENUE_SUGGEST = "tonight_venue_suggest"
+    const val TONIGHT_VENUE_REPORT_CLOSED = "tonight_venue_report_closed"
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
     const val PROFILE_LINK_INVITE = "profile_link_invite"

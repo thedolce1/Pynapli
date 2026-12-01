@@ -137,6 +137,10 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "TONIGHT_NOT_PARTICIPANT",
         -> HttpStatusCode.Forbidden
         "TONIGHT_SESSION_NOT_FOUND" -> HttpStatusCode.NotFound
+        // Tonight venues (T4a).
+        "TONIGHT_VENUE_NOT_FOUND" -> HttpStatusCode.NotFound
+        "INVALID_TONIGHT_VENUE_SUGGESTION" -> HttpStatusCode.BadRequest
+        "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         else -> HttpStatusCode.BadRequest
     }
 
@@ -330,6 +334,17 @@ internal fun moderationStatusFor(code: String): HttpStatusCode =
         "USER_NOT_FOUND",
         -> HttpStatusCode.NotFound
         "MEDIA_REVIEW_NOT_FOUND" -> HttpStatusCode.NotFound
+        // Tonight venue review (T4a).
+        "TONIGHT_VENUE_NOT_FOUND",
+        "TONIGHT_VENUE_SUGGESTION_NOT_FOUND",
+        -> HttpStatusCode.NotFound
+        "TONIGHT_VENUE_STATE_CONFLICT",
+        "TONIGHT_VENUE_SUGGESTION_NOT_PENDING",
+        -> HttpStatusCode.Conflict
+        "INVALID_TONIGHT_VENUE",
+        "INVALID_TONIGHT_VENUE_STATUS",
+        "TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED",
+        -> HttpStatusCode.BadRequest
         "MET_IN_PERSON_CONFIRMATION_NOT_FOUND" -> HttpStatusCode.NotFound
         "MET_IN_PERSON_VOIDED_WITH_VOUCHER" -> HttpStatusCode.Conflict
         "MET_IN_PERSON_KEY_MISMATCH" -> HttpStatusCode.ServiceUnavailable

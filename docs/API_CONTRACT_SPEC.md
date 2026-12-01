@@ -222,7 +222,7 @@ id, key id and key are all set (deletion must be able to revoke).
   must be photo-verified, else `403 TONIGHT_PHOTO_VERIFICATION_REQUIRED`). `TonightSessionDto` echoes
   `startsAt`, `lookingFor` and `verifiedOnly`, and `status` gains `scheduled` (approved, goes live at
   `startsAt`; the window counts from it). `DELETE /v1/tonight/sessions/{id}` and quick exit cancel a
-  scheduled session; cancelled before its start, it is not charged to the free weekly cap.
+  scheduled session; it counts against the free weekly cap when created, even if cancelled.
 - Feed: `TonightFeedQueryRequestDto.showEveryone` (default false = "Matches you"; `GET` takes
   `?showEveryone=true`). Matches you keeps sessions whose `lookingFor` is empty or contains the
   viewer's kind and, when the viewer's own live or scheduled session has a `lookingFor`, only owners of
@@ -232,6 +232,37 @@ id, key id and key are all set (deletion must be able to revoke).
 - `TonightFeedResponseDto` gains `viewerPhotoVerified` and `everyoneWouldShowMore` (true only when
   Matches you is empty and Everyone would list someone). `TonightFeedItemDto.startsAt?` is set on a
   session planned for later: list only (`bubbleKey` and `zoneKey` null), after the live rows.
+
+### Tonight venues (`POST /v1/tonight/venues/*`, T4a)
+
+Written 2026-11-30, not yet built or run. Public business data only: no member data, no check-ins,
+counts or rosters (T4b/T4c). Bearer-authed, any plan; JSON bodies only, so nothing lands in URLs or logs.
+
+- `POST /v1/tonight/venues/nearby` body `TonightVenueNearbyRequestDto {radiusMeters?}` (default 25 km;
+  snapped up to a Grid radius step, then capped at 50 km) → `TonightVenueNearbyResponseDto {items:
+  [TonightVenueDto {venueId, name, kind, cityName?, distanceLabel?, distanceBucketMeters?}],
+  radiusMeters, attribution}` (`distanceLabel` is metric; format `distanceBucketMeters` for the
+  viewer's unit). Only
+  `active` venues. The distance is the coarse public bucket, cell to cell from the viewer's own
+  discovery cell (the Travel point while travelling); neither the viewer's nor the venue's coordinates
+  are returned. No location → empty list. Show `attribution` ("© OpenStreetMap contributors (ODbL)")
+  with the list. `kind`: `swinger_club | lifestyle_bar | sauna_club | nightclub | party_venue`.
+- `POST /v1/tonight/venues/suggest` body `SuggestTonightVenueRequestDto {name (2..80), cityPlaceId,
+  kind, website?, osmUrl?, note? (<=200)}` → `SuggestTonightVenueResponseDto {suggestionId, status:
+  "pending"}`. `cityPlaceId` is a `/v1/places/search` id; the server resolves the city label. Decoded
+  strictly: any other field (coordinates included) is `400 INVALID_TONIGHT_VENUE_SUGGESTION`, as are a
+  `nightclub` kind, an unknown city id, a non-http(s) website, a website on a map service (Google
+  Maps, goo.gl/maps, maps.app.goo.gl, OpenStreetMap, osm.org, Apple Maps, Bing Maps, Waze, any
+  `maps.*` host), a typed coordinate pair (two decimals with 3+ places) in the name, website or note,
+  and an `osmUrl` that is not `https://www.openstreetmap.org/{node|way|relation}/<id>`. Compatibility
+  rule: because unknown fields are refused, a new optional field ships on the server before any client
+  sends it. A failing place lookup is a server error, never this 400.
+- `POST /v1/tonight/venues/report-closed` body `{venueId}` → `{received: true}`, the same for a repeat.
+  `404 TONIGHT_VENUE_NOT_FOUND` for an unknown or non-active venue. One report per member per venue; the
+  third distinct report flags the venue for an admin (it stays listed).
+- `429 RATE_LIMITED`: nearby 120/h (fails open on a limiter outage), suggest 5/day and report-closed
+  10/day (fail closed), plus at most 5 suggestions still pending under the account per 24 h. Bodies are
+  validated before a unit is spent.
 
 ### Grid (`POST /v1/grid/query`)
 
@@ -553,6 +584,23 @@ partner-link review, metrics) are frozen. "Met in person" moderation (added 2026
 under the same gate, built minimally: one read view and three actions (each with its undo) under
 `/v1/admin/met-in-person`, each senior + step-up MFA + `X-Admin-Reason` and audited (TRUST_AND_SAFETY_SPEC "Met in person"). See
 [ADMIN_MODERATION_CONSOLE_SPEC.md](ADMIN_MODERATION_CONSOLE_SPEC.md).
+
+Tonight venue review (T4a, 2026-11-30, written, not yet built or run), operator-level (no senior role or
+MFA; venues are public business data), every decision with `X-Admin-Reason` and a `tonight_venue.*` /
+`tonight_venue_suggestion.*` audit row: `GET /v1/admin/tonight-venues?status=&flagged=true&limit=&after=` (`{items, nextCursor}`; flagged
+venues newest flag first, others oldest first; items carry the live values and OSM's latest
+`osmName/osmLatitude/osmLongitude` beside them, plus `flaggedAt`),
+`POST /v1/admin/tonight-venues/{id}/approve` (body `{confirmedPublicBusiness: true}` required),
+`POST /{id}/reject|close|reopen`, `POST /{id}/edit` (name, kind,
+latitude+longitude, cityName, countryCode), `GET /v1/admin/tonight-venues/suggestions?status=`,
+`POST /suggestions/{id}/approve` (body: latitude, longitude, `confirmedPublicBusiness: true`, optional
+name/kind/city: the admin places the venue) and `POST /suggestions/{id}/reject`. Every decision clears
+the venue's flags and closure reports; deciding a suggestion drops its author, note, website and OSM
+link. Codes:
+`404 TONIGHT_VENUE_NOT_FOUND | TONIGHT_VENUE_SUGGESTION_NOT_FOUND`, `409 TONIGHT_VENUE_STATE_CONFLICT |
+TONIGHT_VENUE_SUGGESTION_NOT_PENDING`, `400 INVALID_TONIGHT_VENUE | INVALID_TONIGHT_VENUE_STATUS |
+TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED | INVALID_REVIEW_CURSOR`. OSM-driven moves back to review are
+audited as `tonight_venue.osm_changed_review` by `system:tonight-venue-loader`.
 
 ## Open items
 

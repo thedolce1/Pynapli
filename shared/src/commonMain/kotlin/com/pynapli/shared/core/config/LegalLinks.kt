@@ -15,4 +15,9 @@ object LegalLinks {
     // where people see the data (docs/THIRD_PARTY_DATA.md).
     const val GEONAMES: String = "https://www.geonames.org"
     const val GEONAMES_ATTRIBUTION: String = "Place data from GeoNames, licensed under CC BY 4.0."
+
+    // Playing Tonight venues include OpenStreetMap data; the venue table is treated as an ODbL
+    // derivative database, which requires this attribution where people see it (THIRD_PARTY_DATA.md).
+    const val OSM: String = "https://www.openstreetmap.org/copyright"
+    const val OSM_ATTRIBUTION: String = "© OpenStreetMap contributors (ODbL)"
 }

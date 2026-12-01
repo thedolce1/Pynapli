@@ -13,9 +13,12 @@ class JdbcAccountLifecycleRepository(
     contactBlockTokens: com.pynapli.server.contactblocks.ContactBlockTokens,
     // K3-dependent: required for the same reason.
     metInPersonAccountData: MetInPersonAccountData,
+    // K3: erases the member's Tonight venue closure reports on deletion (eraseTonightVenueDataOf).
+    tonightVenueReportTokens: com.pynapli.server.tonight.venues.TonightVenueReportTokens? = null,
 ) : AccountLifecycleRepository {
     private val exportActions = JdbcAccountDataExportActions(dataSource)
-    private val deletionActions = JdbcAccountDeletionActions(dataSource, contactBlockTokens, metInPersonAccountData)
+    private val deletionActions =
+        JdbcAccountDeletionActions(dataSource, contactBlockTokens, metInPersonAccountData, tonightVenueReportTokens)
 
     override suspend fun latestDataExportRequest(userId: UUID): AccountDataExportRecord? = exportActions.latestDataExportRequest(userId)
 

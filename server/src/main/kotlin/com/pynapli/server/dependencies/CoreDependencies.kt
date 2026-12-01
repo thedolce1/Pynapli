@@ -136,6 +136,9 @@ internal fun buildCoreDependencies(
             database.dataSource,
             contactBlockTokens,
             metInPersonAccountData = metInPersonAccountData(config),
+            tonightVenueReportTokens =
+                com.pynapli.server.tonight.venues
+                    .TonightVenueReportTokens(config.metInPersonTokenSecret),
         )
     val accountExportStorage = buildAccountExportStorage(config)
     // Sign in with Apple: revocation on deletion works whenever the Apple key is configured, even if

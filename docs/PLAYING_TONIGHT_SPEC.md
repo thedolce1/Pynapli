@@ -278,6 +278,54 @@ and it stays in-app only (nothing is sent outside the app). Full rules in TRUST_
   together session's partner gets the usual "ended" push.
 - Safety pushes open Playing Tonight with the safety sheet (`target = safety`).
 
+## Venue check-in (T4)
+
+Founder decisions 2026-11-30:
+
+- Venues are OpenStreetMap `amenity=swingerclub` places, shown only after an admin reviews them, plus
+  lifestyle bars, sauna clubs and party venues an admin adds (from member suggestions or directly). No
+  bulk `amenity=nightclub` import. Never private homes or house parties.
+- The venue table is accepted as an ODbL derivative database: "© OpenStreetMap contributors (ODbL)"
+  in the app and in Legal (docs/THIRD_PARTY_DATA.md). Counsel to confirm.
+- Checking in will be free for photo-verified members (T4b).
+
+T4a (2026-11-30, written, not yet built or run) is the directory only and exposes NO member data: no
+check-ins, counts or rosters, and no client UI.
+
+- V140: `tonight_venues` (source `osm` | `pynapli`, kind, status `pending_review | active | closed |
+  rejected`, the venue's own point, city label from the nearest directory city as "Just my city" uses,
+  OSM change/missing markers, closure report count and flag), `tonight_venue_suggestions` (no
+  coordinates; the author is dropped once an admin decides) and `tonight_venue_closure_reports` (keyed
+  HMAC token of member + venue, never the member id).
+- OSM import: `scripts/generate-tonight-venues.sh` writes a versioned TSV (refuses an Overpass remark
+  or fewer than 100 venues; drops `access=private` and lifecycle-tagged elements);
+  `TonightVenueDatasetLoader` UPSERTS it at startup under a transaction lock, once per version, and a
+  failed load never blocks boot. A dataset never overwrites the live name, point or city: OSM's values
+  are kept beside them (`osm_*`) for the admin to apply by editing. New elements wait for review; an OSM
+  rename or a move over 75 m flags the venue and sends an active one back to review (a loader audit
+  row); a smaller nudge changes nothing visible; a venue gone from OSM is flagged once per drop-out,
+  never deleted, and not raised again after an admin decides; an empty dataset flags nothing. No
+  dataset is committed yet, so the loader skips and only admin-added venues exist until the founder
+  runs the script.
+- Member routes (`POST /v1/tonight/venues/nearby | suggest | report-closed`): nearby lists active
+  venues within a Grid radius step (at most 50 km) of the member's own cell, with a coarse distance
+  bucket and never anyone's coordinates; members may suggest any kind except a plain nightclub, naming
+  the city through place search, with no map links or typed coordinates anywhere in the text; three
+  distinct closure reports flag a venue for an admin, never hide it. Limits: 120 lists/h (fails open),
+  5 suggestions/day and 10 closure reports/day (fail closed; suggestions also capped at 5 per 24 h in
+  the database).
+- Admin routes (`/v1/admin/tonight-venues`): review, approve, reject, edit, close, reopen; suggestions
+  approve (the admin places the venue) or reject. Approving needs `confirmedPublicBusiness: true`
+  (never a private home or a house party). Operator-level, reason required, audited. Every decision,
+  edits included, clears the venue's flags and closure reports; the flagged list is newest flag first
+  with a cursor. Deciding a suggestion drops its author, note, website and OSM link.
+- Closure report tokens are stored by the day and swept after 90 days (the Tonight maintenance tick).
+- Account deletion removes the member's still-pending suggestions and, recomputing their token per
+  venue, their closure reports; the data export lists their pending suggestions.
+- The check-in table (T4b) must never get a history table: a check-in says where a member is now.
+
+Next: **T4b** check-in backend (free for photo-verified members) and **T4c** client UI.
+
 ## Implementation Checklist
 
 - [x] Solo and linked-together Tonight modes are distinct. (PT-1: `tonight_sessions.mode` solo|together; solo goes live immediately, together starts `proposed`.)
@@ -357,6 +405,8 @@ map derive zone live in later slices). Covered by `TonightSessionServiceIntegrat
 
 - [~] Safety check-in + quick exit (T3, 2026-11-30): written, not yet built or run; see above.
 - [~] Looking for, plan later tonight, verified only (T2, 2026-11-30, V139): written, not yet built or run; see "T2" above. Tests: `TonightFeedServiceIntegrationTest` (match default, Everyone, mutual, together = couple, hidden partner, linked viewer, verified-only incl. bubbles, Later rows, due scheduled, empty state), `TonightSessionServiceIntegrationTest` (startsAt validation, idempotent activation, together approval before start, no refund on cancel, quick exit, lookingFor, verified owner), `GridFilterDiscoveryTest` + `GridRankCacheKeyTest` (badge and filter), `PlayingTonightStateHolderTest`, `StartTonightSheetTest`.
+
+- [~] Venue directory (T4a, 2026-11-30, V140): written, not yet built or run; see "Venue check-in (T4)". T4b check-in and T4c client UI next.
 
 ## Do Not Implement
 

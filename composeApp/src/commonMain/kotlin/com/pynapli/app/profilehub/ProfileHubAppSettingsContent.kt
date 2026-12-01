@@ -202,6 +202,8 @@ internal fun AppSettingsContent(
                     LegalLinkRow("Community Guidelines") { uriHandler.openUri(LegalLinks.COMMUNITY_GUIDELINES) }
                     // CC BY 4.0 attribution for the Travel mode place data.
                     LegalLinkRow("Place data: GeoNames (CC BY 4.0)") { uriHandler.openUri(LegalLinks.GEONAMES) }
+                    // ODbL attribution for the Playing Tonight venue directory.
+                    LegalLinkRow("Venue data: © OpenStreetMap contributors (ODbL)") { uriHandler.openUri(LegalLinks.OSM) }
                 }
             }
         }

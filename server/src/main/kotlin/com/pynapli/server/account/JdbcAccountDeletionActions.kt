@@ -7,6 +7,8 @@ import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
+import com.pynapli.server.tonight.venues.TonightVenueReportTokens
+import com.pynapli.server.tonight.venues.eraseTonightVenueDataOf
 import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
@@ -16,6 +18,9 @@ internal class JdbcAccountDeletionActions(
     private val contactBlockTokens: ContactBlockTokens,
     // K3-dependent: required, so a dropped wiring fails the build instead of erasing nothing.
     private val metInPersonAccountData: MetInPersonAccountData,
+    // K3 too: recomputes the member's closure report tokens so their reports are erased. Null (tools,
+    // older tests) leaves them to the 90-day sweep.
+    private val tonightVenueReportTokens: TonightVenueReportTokens? = null,
 ) {
     suspend fun deleteAccount(userId: UUID): AccountDeletionResult? =
         dataSource.withConnection { connection ->
@@ -123,6 +128,8 @@ internal class JdbcAccountDeletionActions(
                 statement.executeUpdate()
             }
         connection.deleteSafetyCheckInDataOf(userId)
+        // Tonight venue suggestions still pending under their name (T4a).
+        connection.eraseTonightVenueDataOf(userId, tonightVenueReportTokens)
     }
 
     private fun dropPendingNotifications(
