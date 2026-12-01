@@ -38,6 +38,8 @@ internal fun Connection.findLatestRewindableAction(
                linked_partner.linked_partner_user_id,
                linked_partner.linked_partner_display_name,
                linked_partner.linked_partner_thumbnail_media_asset_id,
+               linked_partner.linked_partner_age,
+               linked_partner.linked_partner_gender,
                COALESCE(linked_partner.linked_partner_verified, false) AS linked_partner_verified,
                ds.show_distance,
                -- Cell-to-cell distance from the target's effective location, as on the dealt card;
@@ -92,7 +94,10 @@ internal fun Connection.findLatestRewindableAction(
             SELECT upl.linked_user_id AS linked_partner_user_id,
                    COALESCE(NULLIF(linked_profile.display_name, ''), 'New member') AS linked_partner_display_name,
                    linked_partner_photo.media_asset_id AS linked_partner_thumbnail_media_asset_id,
-                   (linked_profile.verified_at IS NOT NULL) AS linked_partner_verified
+                   (linked_profile.verified_at IS NOT NULL) AS linked_partner_verified,
+                   -- As on the dealt card: the partner's own age and gender, only with this gated row.
+                   linked_profile.display_age AS linked_partner_age,
+                   linked_profile.gender AS linked_partner_gender
             FROM user_profile_links upl
             JOIN users linked_user
               ON linked_user.id = upl.linked_user_id
@@ -240,6 +245,8 @@ internal fun Connection.findLatestRewindableAction(
                             tags = rs.readStringArray("profile_tags"),
                             verified = rs.getBoolean("verified"),
                             linkedPartnerVerified = rs.getBoolean("linked_partner_verified"),
+                            linkedPartnerAge = rs.getObject("linked_partner_age") as? Int,
+                            linkedPartnerGender = rs.getString("linked_partner_gender"),
                             visiting = rs.getBoolean("visiting"),
                         ),
                 )

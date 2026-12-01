@@ -105,6 +105,10 @@ data class TonightFeedRow(
     val partnerUserId: UUID?,
     val partnerDisplayName: String?,
     val partnerThumbnailMediaAssetId: UUID?,
+    // The partner's own declared age and gender for the mini's marks; the repository fills them only
+    // under the Grid's partner rule for a public partner (JdbcTonightFeedRepository.PARTNER_MARKS_SHOWN).
+    val partnerAge: Int? = null,
+    val partnerGender: String? = null,
     // T1: `zone` (default) or `city`; for `city`, where the session is placed (null for `zone`).
     val locationPrecision: String = "zone",
     val cityPoint: TonightCityPoint? = null,

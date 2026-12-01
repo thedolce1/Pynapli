@@ -164,10 +164,10 @@ data class LinkedPartnerMiniDto(
     val orientationDetail: String? = null,
     val experienceLevel: String? = null,
     val lifestyleTags: List<String> = emptyList(),
-    // The partner's own declared age and gender key (plan G2-3), for the tile's partner mini and the
-    // partner preview. Filled only where this mini is shown at all (the same partner gate), on Grid
-    // cards and the public profile; null on Swipe cards, Psync and the Tonight feed. A self-describe
-    // gender comes back as "self_describe" and shows no mark.
+    // The partner's own declared age and gender key (plan G2-3), for the partner mini's marks and the
+    // partner preview. Filled only where this mini is shown at all (the same partner gate): Grid cards,
+    // the public profile, Swipe and Psync cards; on the Tonight feed only for an active linked partner
+    // the owner shows publicly. A self-describe gender comes back as "self_describe" and shows no mark.
     val age: Int? = null,
     val gender: String? = null,
 )

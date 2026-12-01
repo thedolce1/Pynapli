@@ -146,6 +146,8 @@ class JdbcTonightFeedRepository(
                         partnerDisplayName = rs.getString("partner_display_name"),
                         partnerThumbnailMediaAssetId =
                             rs.getObject("partner_thumbnail_media_asset_id", UUID::class.java),
+                        partnerAge = rs.getObject("partner_age") as? Int,
+                        partnerGender = rs.getString("partner_gender"),
                         locationPrecision = rs.getString("location_precision"),
                         cityPoint = rs.cityPointOrNull(),
                         partnerHidesLocation = rs.getBoolean("partner_hides_location"),
@@ -333,6 +335,31 @@ class JdbcTonightFeedRepository(
          */
         private const val CITY_PLACED = "placement.city_placed"
 
+        /**
+         * Inside the partner lateral: the partner's age and gender marks may show (GRID_IMPLEMENTATION_SPEC
+         * "Partner marks"). No placeholders, so the feed's positional binds are unchanged; fails closed on
+         * a missing settings row (NULL is not true).
+         */
+        private val PARTNER_MARKS_SHOWN =
+            """
+            (
+                partner_user.status = 'active'
+                AND partner_user.deleted_at IS NULL
+                AND partner_profile.visibility_status = 'visible'
+                AND partner_ds.incognito = false
+                AND COALESCE(partner_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                AND owner_ds.partner_visibility = 'public'
+                AND EXISTS (
+                    SELECT 1
+                    FROM user_profile_links marks_upl
+                    WHERE marks_upl.user_id = owner_user.id
+                      AND marks_upl.linked_user_id = partner_user.id
+                      AND marks_upl.status = 'active'
+                      AND marks_upl.unlinked_at IS NULL
+                )
+            )
+            """.trimIndent()
+
         /** The feed: within the viewer's radius. Placeholders: padded radius twice, exact radius. */
         private val RADIUS_WHERE_SQL =
             """
@@ -428,6 +455,8 @@ class JdbcTonightFeedRepository(
                    partner.partner_user_id,
                    partner.partner_display_name,
                    partner.partner_thumbnail_media_asset_id,
+                   partner.partner_age,
+                   partner.partner_gender,
                    couple.partner_hides_location,
                    -- T4b: a session near a venue or checked in is placed as "Just my city"; nothing else
                    -- about the venue.
@@ -534,11 +563,21 @@ class JdbcTonightFeedRepository(
                        partner_photo.media_asset_id AS partner_thumbnail_media_asset_id,
                        -- T1: a together session is list-only when EITHER partner hides distance or is
                        -- incognito (no settings row counts as hiding: fail closed).
-                       COALESCE((NOT partner_ds.show_distance) OR partner_ds.incognito, true) AS partner_hides_location
+                       COALESCE((NOT partner_ds.show_distance) OR partner_ds.incognito, true) AS partner_hides_location,
+                       -- The partner's own declared age and gender for the mini's marks (as on the Grid),
+                       -- only where the Grid itself would show this partner on the owner's card to
+                       -- anyone: the owner's active linked partner, profile visible, not incognito,
+                       -- not quarantined, and the owner shows their partner publicly. Verified-only and
+                       -- matches-only owners show no marks here (that viewer check needs binds this
+                       -- query does not carry). Blocks, hides and contact blocks drop the whole mini in
+                       -- TonightRowVisibility.
+                       CASE WHEN $PARTNER_MARKS_SHOWN THEN partner_profile.display_age END AS partner_age,
+                       CASE WHEN $PARTNER_MARKS_SHOWN THEN partner_profile.gender END AS partner_gender
                 FROM tonight_session_participants partner_tsp
                 JOIN users partner_user ON partner_user.id = partner_tsp.user_id
                 JOIN profiles partner_profile ON partner_profile.user_id = partner_user.id
                 LEFT JOIN discovery_settings partner_ds ON partner_ds.user_id = partner_user.id
+                LEFT JOIN account_risk_states partner_risk ON partner_risk.user_id = partner_user.id
                 LEFT JOIN LATERAL (
                     ${profilePhotoLateral("partner_user.id")}
                 ) partner_photo ON true

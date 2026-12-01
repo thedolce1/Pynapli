@@ -13,6 +13,8 @@ internal fun SwipeCardRecord.withoutPartnerIn(hiddenUserIds: Set<UUID>): SwipeCa
             linkedPartnerDisplayName = null,
             linkedPartnerThumbnailMediaAssetId = null,
             linkedPartnerVerified = false,
+            linkedPartnerAge = null,
+            linkedPartnerGender = null,
         )
     } else {
         this
