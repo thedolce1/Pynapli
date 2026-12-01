@@ -34,7 +34,7 @@ class PartnerMarksRenderTest {
                 }
             }
 
-            onNodeWithTag(SwipeTestTags.LINKED_PARTNER_CAPTION).assertIsDisplayed()
+            onNodeWithTag(SwipeTestTags.LINKED_PARTNER_CAPTION, useUnmergedTree = true).assertIsDisplayed()
             onNodeWithContentDescription("Linked partner, 34, woman").assertExists()
         }
 
@@ -51,7 +51,7 @@ class PartnerMarksRenderTest {
                 }
             }
 
-            onNodeWithTag(SwipeTestTags.LINKED_PARTNER_CAPTION).assertDoesNotExist()
+            onNodeWithTag(SwipeTestTags.LINKED_PARTNER_CAPTION, useUnmergedTree = true).assertDoesNotExist()
             onNodeWithContentDescription("Linked partner").assertExists()
         }
 
@@ -68,8 +68,8 @@ class PartnerMarksRenderTest {
                 }
             }
 
-            onNodeWithTag(PlayingTonightTags.partnerCaption("marked")).assertIsDisplayed()
-            onNodeWithTag(PlayingTonightTags.partnerCaption("plain")).assertDoesNotExist()
+            onNodeWithTag(PlayingTonightTags.partnerCaption("marked"), useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithTag(PlayingTonightTags.partnerCaption("plain"), useUnmergedTree = true).assertDoesNotExist()
         }
 
     private fun tonightItem(

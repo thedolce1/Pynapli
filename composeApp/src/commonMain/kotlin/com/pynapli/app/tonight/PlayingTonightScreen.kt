@@ -53,6 +53,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -83,6 +85,7 @@ import com.pynapli.app.design.pynapliIconButtonSize
 import com.pynapli.app.design.wideChipHeight
 import com.pynapli.app.grid.PartnerMarkCaption
 import com.pynapli.app.grid.partnerMiniCaption
+import com.pynapli.app.grid.partnerMiniDescription
 import com.pynapli.app.location.MapPoint
 import com.pynapli.app.safetycheckin.SafetyCheckInPanel
 import com.pynapli.app.safetycheckin.SafetyCheckInUiState
@@ -1243,7 +1246,9 @@ internal fun TonightSessionRow(
                             .size(20.dp)
                             .clip(PynapliShape.SmallShape)
                             .background(PynapliColors.Surface)
-                            .border(1.5.dp, PynapliColors.Accent, PynapliShape.SmallShape),
+                            .border(1.5.dp, PynapliColors.Accent, PynapliShape.SmallShape)
+                            // The mark beside the name is hidden from screen readers; the mini says it.
+                            .semantics { contentDescription = partnerMiniDescription(age = partner.age, gender = partner.gender) },
                 ) {
                     partner.thumbnailUrl?.let {
                         AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

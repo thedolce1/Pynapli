@@ -92,7 +92,7 @@ every change must keep.
   (plan G2); read only server-side, never returned. V127 backfills it from each account's newest live
   `user_sessions.last_seen_at` (only where later), so the Grid's rank tier, Fresh rule and card
   `activeAgo` (GRID_IMPLEMENTATION_SPEC "Presence States") read this one primary-key row instead of
-  scanning sessions. No schema change.
+  scanning sessions; the profile's `lastActive` reads the same row too (2026-12-01). No schema change.
 - **Account deletion** soft-deletes `users` (`status='deleted'`, `deleted_at`) and keeps the row for
   the integrity of retained safety/legal records. In the same transaction, GDPR/CCPA erasure nulls
   identity hashes (`email_hash`, `phone_hash`, `firebase_uid`), clears `auth_identities` credentials

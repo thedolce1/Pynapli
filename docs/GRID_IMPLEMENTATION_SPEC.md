@@ -415,15 +415,21 @@ What ships (plan G2/G4/G11, 2026-11-24):
   top of the client's 300 ms settle. A reconnect resubscribes, so every watched card is refreshed then
   too. A failure answers nothing (the card keeps what the page said). Known race: a transition sent
   between the snapshot's read and its frames can be overwritten by the older answer until the next
-  transition (milliseconds wide). Tests: `PresenceSnapshotTest`, `PresenceVisibilityIntegrationTest`,
-  `GridLivenessTest`.
+  transition (milliseconds wide). A failed snapshot leaves its ids unanswered, so the next frame
+  retries them. **Open for the privacy review:** an id that leaves and re-enters is answered again, so a
+  client alternating two subscriptions can read up to 200 members' Redis state about once a second and
+  so learn when a key lapsed to within a second, which the offline jitter above is meant to blur (as
+  profile polling already can, more slowly). Proposed fix, not built: a per-id re-answer cooldown on
+  the socket (for example 60 s, the Grid's refresh cadence), or offline answers that wait out the same
+  jitter. Tests: `PresenceSnapshotTest`, `PresenceVisibilityIntegrationTest`, `GridLivenessTest`.
 - **Came online / went offline:** a refresh whose `SET … GET` finds no previous key emits "came online"
   in real time (a product choice). `PresenceOfflineScanner` finds lapsed keys every 30 s and sends each
   "went offline" after its own random 0–60 s delay, dropped if the person is back by then. What the delay
   protects: a subscriber can't read off, to the second, when the key lapsed and so when the app was last
   used (last use + 15 minutes). What it doesn't: "came online" is exact, so a watcher still learns when
   someone opens the app; last use is still known to within roughly 15–17 minutes; and a determined
-  watcher who polls profiles learns the same coarse facts. The `lastActiveAt` field is the emission time
+  watcher who polls profiles learns the same coarse facts; and the subscribe snapshot (below) can be
+  polled faster than profiles (open for the privacy review). The `lastActiveAt` field is the emission time
   cut to the minute, so it says nothing the arrival time doesn't.
 - **Last activity** (`GridActivitySql.lastActiveAt`): the later of `user_last_active` (V106, backfilled
   from sessions in V127) and account creation. Server-side only, never returned. The one definition:

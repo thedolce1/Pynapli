@@ -114,7 +114,9 @@ fun Application.configurePresenceStreamRoutes(
                             val entering = presenceIdsEntering(subscription.get(), answered)
                             if (entering.isEmpty()) continue
                             val frames = service.snapshot(viewerId, entering)
-                            answered += entering
+                            // A failed snapshot answers nothing; leave its ids unanswered so the next
+                            // subscription frame tries them again.
+                            if (frames.isNotEmpty()) answered += entering
                             for (frame in frames) {
                                 runCatching {
                                     send(streamJson.encodeToString(PresenceDeltaDto.serializer(), frame))
