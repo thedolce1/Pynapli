@@ -269,6 +269,23 @@ class TonightVenueCheckInIntegrationTest :
             }
         }
 
+        "the roster is reciprocal: a session hidden from the map can't read it either" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val hiddenFromMap = dataSource.member("Hal")
+                val other = dataSource.member("Bea")
+                dataSource.liveSession(hiddenFromMap, mapVisible = false)
+                dataSource.liveSession(other)
+                world.checkIns.checkIn(hiddenFromMap, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.clock.advance(Duration.ofMinutes(36))
+
+                assertTrue(world.checkIns.roster(hiddenFromMap, venue.toString()).items.isEmpty())
+                assertTrue(world.checkIns.roster(other, venue.toString()).items.isEmpty(), "and it is never listed")
+            }
+        }
+
         "Hide from people you know: the member the blocker hides from never sees them there" {
             runBlocking {
                 val member = hideFromWorld(dataSource, targetEmail = HIDDEN_ADDRESS)
@@ -550,7 +567,9 @@ class TonightVenueCheckInIntegrationTest :
                 assertEquals(0, dataSource.checkInRows(together))
                 world.assertCode("TONIGHT_CHECK_IN_NOT_FOUND") { world.checkIns.decline(partner) }
 
-                // A stale proposal is dropped by the sweep after 15 minutes, neutrally.
+                // A stale proposal is dropped by the sweep after 15 minutes, neutrally. (A minute later, so
+                // its pushes are a new proposal's, not the declined one's.)
+                world.clock.advance(Duration.ofMinutes(1))
                 world.clearCooldown(owner)
                 world.checkIns.checkIn(owner, TonightCheckInRequestDto(venue.toString(), "15"))
                 world.clock.advance(Duration.ofMinutes(16))
@@ -766,6 +785,7 @@ private fun DataSource.liveSession(
     lookingFor: List<String> = emptyList(),
     status: String = "active",
     startsIn: Duration = Duration.ZERO,
+    mapVisible: Boolean = true,
 ): UUID {
     val id = UUID.randomUUID()
     val now = Instant.now()
@@ -778,20 +798,21 @@ private fun DataSource.liveSession(
                     id, created_by_user_id, mode, intent, host_mode, map_visible, status,
                     created_at, started_at, starts_at, expires_at, location_precision, looking_for, verified_only
                 )
-                VALUES (?, ?, ?, ?, 'public_meet_first', true, ?, ?, ?, ?, ?, ?, ?, false)
+                VALUES (?, ?, ?, ?, 'public_meet_first', ?, ?, ?, ?, ?, ?, ?, ?, false)
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, id)
                 statement.setObject(2, owner)
                 statement.setString(3, if (partner == null) "solo" else "together")
                 statement.setString(4, if (partner == null) "solo" else "together")
-                statement.setString(5, status)
-                statement.setTimestamp(6, Timestamp.from(now))
-                statement.setTimestamp(7, if (status == "active") Timestamp.from(startsAt) else null)
-                statement.setTimestamp(8, Timestamp.from(startsAt))
-                statement.setTimestamp(9, Timestamp.from(startsAt.plus(Duration.ofHours(2))))
-                statement.setString(10, precision)
-                statement.setArray(11, connection.createArrayOf("text", lookingFor.toTypedArray()))
+                statement.setBoolean(5, mapVisible)
+                statement.setString(6, status)
+                statement.setTimestamp(7, Timestamp.from(now))
+                statement.setTimestamp(8, if (status == "active") Timestamp.from(startsAt) else null)
+                statement.setTimestamp(9, Timestamp.from(startsAt))
+                statement.setTimestamp(10, Timestamp.from(startsAt.plus(Duration.ofHours(2))))
+                statement.setString(11, precision)
+                statement.setArray(12, connection.createArrayOf("text", lookingFor.toTypedArray()))
                 statement.executeUpdate()
             }
         val participants = listOfNotNull(owner to "owner", partner?.let { it to "partner" })

@@ -356,8 +356,9 @@ A check-in is a short-lived attachment to a LIVE session, never a new public sig
   the placed CASE and the returned precision), so the map bubble, zone and distance label are the
   city's. Nothing else about the venue enters a feed row.
 - **"Here now"** (`POST /v1/tonight/venues/here`): the caller must hold a live check-in at that venue,
-  past its own `visible_from`, be photo-verified, not incognito or restricted, and have their own cell
-  within 3 km. Rows are the other sessions checked in there past their own delay, through the feed's
+  past its own `visible_from`, be photo-verified, not incognito or restricted, have their own cell
+  within 3 km, and pass the feed's own gates themselves (map opt-in, visible profile, grid-visible,
+  travel opt-out), so only someone the roster could list may read it. Rows are the other sessions checked in there past their own delay, through the feed's
   own SQL (a venue mode of the same query, every owner gate identical, plus photo-verified owner) and
   the feed's own exclusions (`TonightRowVisibility`: blocks both ways, the viewer's hides, "Hide from
   people you know", the T2 mutual match). No distance, zone, bubble key or bubbles. Anyone else, and
@@ -398,7 +399,7 @@ Threat model (summary; mitigations above):
 | Venue staff | The venue gets nothing: no counts below 3, no roster unless a member is checked in there | Staff with an app account at the venue are ordinary co-present members |
 | Scraping | Same empty body for every non-co-present caller, venue ids only in POST bodies, limits fail closed | A ring of verified accounts at many venues could sample rosters |
 | Data at rest | One row per live check-in, hard-deleted on every end, no history or audit table, no venue on sessions | A database snapshot or backup taken during a check-in shows it until rotated |
-| Side channels | Pushes never name the venue; crowd only from the viewer's own rows, bucketed, never below 3; a session vanishing for unverified viewers is the same as any verified-only session | Crowd changes across buckets over time hint at arrivals |
+| Side channels | Pushes never name the venue; crowd only from the viewer's own rows, bucketed, never below 3; a session vanishing for unverified viewers is the same as any verified-only session | Crowd changes across buckets over time hint at arrivals; the zone-to-city flip and forced verified-only happen at check-in (not after the delay), so a feed viewer can see that a session just turned city-placed near its last zone |
 | Admin insider | No admin route reads check-ins; venue close deletes them | A database operator can read live rows |
 
 Next: **T4c** client UI.

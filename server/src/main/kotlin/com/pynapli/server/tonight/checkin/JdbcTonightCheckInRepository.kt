@@ -318,6 +318,19 @@ internal class JdbcTonightCheckInRepository(
                       AND pr.face_photo_verified_at IS NOT NULL
                       AND COALESCE(ds.incognito, false) = false
                       AND COALESCE(risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                      -- Reciprocal: only someone the roster itself could list may read it (the feed's
+                      -- own session and owner gates: map opt-in, visible profile, grid-visible, the
+                      -- travel opt-out).
+                      AND ts.map_visible = true
+                      AND pr.visibility_status = 'visible'
+                      AND COALESCE(ds.grid_visible, false) = true
+                      AND (
+                          COALESCE(ds.visible_while_traveling, false) = true
+                          OR NOT EXISTS (
+                              SELECT 1 FROM travel_locations tl
+                              WHERE tl.user_id = sp.user_id AND tl.status = 'active' AND tl.active_until IS NULL
+                          )
+                      )
                     LIMIT 1
                     """.trimIndent(),
                 ).use { statement ->
