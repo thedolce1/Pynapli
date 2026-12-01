@@ -8,32 +8,46 @@
 #
 # Founder decisions 2026-11-30: ONLY `amenity=swingerclub` is imported (nodes, ways and relations,
 # ways/relations at their centre). Never a bulk `amenity=nightclub` import, never private homes or
-# house parties. Every imported venue starts `pending_review`: members see it only after an admin
-# approves it (/v1/admin/tonight-venues).
+# house parties: `access=private` elements and elements carrying lifecycle-prefixed tags (disused:,
+# abandoned:, was:, demolished:, removed:, razed:, destroyed:, closed:, construction:, proposed:) are
+# dropped. Every imported venue starts `pending_review`: members see it only after an admin approves
+# it (/v1/admin/tonight-venues).
 #
 # Usage:
-#   ./scripts/generate-tonight-venues.sh                 # queries the public Overpass API
-#   ./scripts/generate-tonight-venues.sh <overpass.json> # uses an Overpass JSON export you saved
-# Needs curl (online mode), jq and gzip. Set OVERPASS_URL to use another Overpass instance.
+#   ./scripts/generate-tonight-venues.sh [--allow-small] [<overpass.json>]
+# Without a file it queries the public Overpass API (set OVERPASS_URL for another instance). Needs
+# curl (online mode), jq and gzip.
 #
-# Output TSV columns: osm_type, osm_id, name, latitude, longitude. Unnamed elements are dropped.
-# First line is a #pynapli-tonight-venues header with a version the server's startup loader
-# (TonightVenueDatasetLoader) compares with the loaded one; a new version is UPSERTED (admin decisions
-# survive; changed venues go back to review; vanished ones are flagged, never deleted).
-# Commit the .gz to ship it; with no resource the server skips the import.
+# Safety checks (a bad export must never reach the loader, which flags venues missing from it):
+#   - an Overpass `remark` (timeout, out of memory: a truncated result) fails the run;
+#   - fewer than MIN_ROWS (100) venues fails the run unless --allow-small.
+#
+# Output TSV columns: osm_type, osm_id, name, latitude, longitude (jq @tsv escapes, which the loader
+# undoes). Unnamed elements are dropped. The first line is a #pynapli-tonight-venues header whose
+# version (osm-YYYYMMDDTHHMMSSZ, UTC) the server's TonightVenueDatasetLoader compares with the loaded
+# one; a new version is UPSERTED (admin decisions and edits survive; OSM changes are flagged for an
+# admin; vanished venues are flagged, never deleted). Commit the .gz to ship it; with no resource the
+# server skips the import.
 set -euo pipefail
+
+MIN_ROWS=100
+allow_small=false
+if [[ "${1:-}" == "--allow-small" ]]; then
+  allow_small=true
+  shift
+fi
 
 out_dir="$(dirname "$0")/../server/src/main/resources/tonight"
 mkdir -p "$out_dir"
 out="$out_dir/tonight_venues.tsv"
-generated="$(date -u +%Y-%m-%d)"
-version="osm-$(date -u +%Y%m%d)"
+generated="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+version="osm-$(date -u +%Y%m%dT%H%M%SZ)"
 
 query='[out:json][timeout:300];
 (
-  node["amenity"="swingerclub"];
-  way["amenity"="swingerclub"];
-  relation["amenity"="swingerclub"];
+  node["amenity"="swingerclub"]["access"!="private"];
+  way["amenity"="swingerclub"]["access"!="private"];
+  relation["amenity"="swingerclub"]["access"!="private"];
 );
 out center tags;'
 
@@ -47,20 +61,38 @@ else
     "${OVERPASS_URL:-https://overpass-api.de/api/interpreter}" > "$json"
 fi
 
+if ! jq -e '.remark == null' "$json" > /dev/null; then
+  echo "Overpass returned a remark (incomplete result): $(jq -r '.remark' "$json")" >&2
+  exit 1
+fi
+
+rows="$(jq -r '
+  .elements[]
+  | select((.tags.name // "") != "")
+  | select((.tags.access // "") != "private")
+  | select([(.tags // {}) | keys[] | test("^(disused|abandoned|was|demolished|removed|razed|destroyed|closed|construction|proposed):")] | any | not)
+  | [ .type,
+      (.id | tostring),
+      .tags.name,
+      ((.lat // .center.lat) | tostring),
+      ((.lon // .center.lon) | tostring) ]
+  | select(.[3] != "null" and .[4] != "null")
+  | @tsv
+' "$json")"
+
+count=0
+if [[ -n "$rows" ]]; then
+  count="$(printf '%s\n' "$rows" | wc -l | tr -d ' ')"
+fi
+if [[ "$count" -lt "$MIN_ROWS" && "$allow_small" != true ]]; then
+  echo "Only $count venues (minimum $MIN_ROWS); refusing to write. Re-run with --allow-small if that is expected." >&2
+  exit 1
+fi
+
 {
   echo "#pynapli-tonight-venues version=$version generated=$generated source=OpenStreetMap(amenity=swingerclub) licence=ODbL-1.0 attribution=\"(c) OpenStreetMap contributors\""
-  jq -r '
-    .elements[]
-    | select((.tags.name // "") != "")
-    | [ .type,
-        (.id | tostring),
-        (.tags.name | gsub("[\t\r\n]+"; " ")),
-        ((.lat // .center.lat) | tostring),
-        ((.lon // .center.lon) | tostring) ]
-    | select(.[3] != "null" and .[4] != "null")
-    | @tsv
-  ' "$json"
+  if [[ -n "$rows" ]]; then printf '%s\n' "$rows"; fi
 } > "$out"
 
 gzip -nf9 "$out"
-echo "Wrote $out.gz ($(gzip -dc "$out.gz" | tail -n +2 | wc -l) venues, version $version)"
+echo "Wrote $out.gz ($count venues, version $version)"
