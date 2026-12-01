@@ -75,7 +75,8 @@ class TonightCheckInService internal constructor(
         requirePubliclyPlaced(session.sessionId, venueId)
         // Spent only once everything else passed; keyed by member, never by venue. The cooldown first,
         // so an attempt it refuses never costs one of the day's check-ins.
-        spend(userId, RateLimitedAction.TONIGHT_CHECK_IN_COOLDOWN)
+        // Its own code, so the app can say "recently" rather than "a lot today" (emulator walk 2026-12-01).
+        spend(userId, RateLimitedAction.TONIGHT_CHECK_IN_COOLDOWN, refusal = COOLDOWN)
         spend(userId, RateLimitedAction.TONIGHT_CHECK_IN)
 
         val together = session.mode == TONIGHT_MODE_TOGETHER && session.participantUserIds.size > 1
@@ -311,9 +312,10 @@ class TonightCheckInService internal constructor(
     private suspend fun spend(
         userId: UUID,
         action: String,
+        refusal: String = RATE_LIMITED,
     ) {
         val service = rateLimitService ?: return
-        if (!service.check(userId, action).allowed) throw TonightSessionException(RATE_LIMITED)
+        if (!service.check(userId, action).allowed) throw TonightSessionException(refusal)
     }
 
     /** A partner-only, neutral push: opens Playing Tonight; never the venue, never anyone at it. */
@@ -351,6 +353,7 @@ class TonightCheckInService internal constructor(
         const val CHECK_IN_NOT_FOUND = "TONIGHT_CHECK_IN_NOT_FOUND"
         const val RISK_RESTRICTED = "RISK_RESTRICTED"
         const val RATE_LIMITED = "RATE_LIMITED"
+        const val COOLDOWN = "TONIGHT_CHECK_IN_COOLDOWN"
 
         /** The one empty roster: identical whether nobody is there or the caller may not look. */
         val EMPTY_ROSTER = TonightFeedResponseDto()

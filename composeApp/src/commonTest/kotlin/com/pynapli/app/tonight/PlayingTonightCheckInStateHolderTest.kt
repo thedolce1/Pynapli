@@ -117,7 +117,8 @@ class PlayingTonightCheckInStateHolderTest {
                 mapOf(
                     "TONIGHT_CHECK_IN_LOCATION_STALE" to "We're still updating your location. Try again in a few minutes.",
                     "TONIGHT_VENUE_TOO_FAR" to "You need to be at the venue to check in.",
-                    "RATE_LIMITED" to "You've checked in a lot today. Try again later.",
+                    "TONIGHT_CHECK_IN_COOLDOWN" to "You checked in recently. Try again a little later.",
+                    "RATE_LIMITED" to "You've checked in a lot today. Try again tomorrow.",
                     "TONIGHT_CHECK_IN_UNAVAILABLE" to "Check-in isn't available right now (incognito or account limits).",
                 )
             cases.forEach { (code, copy) ->

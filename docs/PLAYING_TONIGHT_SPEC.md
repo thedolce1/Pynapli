@@ -452,7 +452,7 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
   at city level only, and it stays that way for the rest of tonight." Refusals are the client's own
   copy, never the server's message: location stale ("We're still updating your location. Try again in
   a few minutes.", plus "Check-in isn't available while Travel is on." when Travel is on), too far,
-  verification (with a way to verify), rate limited, unavailable/restricted, and neutral copy plus a
+  verification (with a way to verify), the 30-minute gap ("You checked in recently. Try again a little later.", `TONIGHT_CHECK_IN_COOLDOWN`), the daily limit ("...Try again tomorrow."), unavailable/restricted, and neutral copy plus a
   session refetch for no live session, already checked in, venue gone and nothing to approve.
 - **Floater:** "Checked in · visible here from 22:40" (local time of `visibleFrom`), then "Checked in ·
   Here now"; "Waiting for your partner" for the proposer; "Your partner suggested a check-in" with

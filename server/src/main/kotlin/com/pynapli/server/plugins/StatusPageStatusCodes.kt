@@ -151,7 +151,9 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "TONIGHT_CHECK_IN_NO_LIVE_SESSION",
         -> HttpStatusCode.Conflict
         "TONIGHT_CHECK_IN_NOT_FOUND" -> HttpStatusCode.NotFound
-        "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
+        "RATE_LIMITED",
+        "TONIGHT_CHECK_IN_COOLDOWN",
+        -> HttpStatusCode.TooManyRequests
         else -> HttpStatusCode.BadRequest
     }
 
