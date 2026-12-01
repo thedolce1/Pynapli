@@ -122,6 +122,7 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "INVALID_TONIGHT_INTENT",
         "INVALID_TONIGHT_HOST_MODE",
         "INVALID_TONIGHT_DURATION",
+        "INVALID_TONIGHT_PRECISION",
         "TONIGHT_NOTE_TOO_LONG",
         "TONIGHT_INVALID_PHOTO",
         "TONIGHT_NO_LINKED_PARTNER",

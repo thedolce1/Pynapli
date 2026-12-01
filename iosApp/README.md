@@ -88,6 +88,66 @@ final class PynapliDestinationMap: NSObject, IosDestinationMapView, MLNMapViewDe
 }
 ```
 
+### Playing Tonight map (Tonight T1)
+
+The same factory gives Playing Tonight its real map when it also conforms to `IosBubbleMapFactory`
+(optional: without it Tonight keeps the abstract zone canvas). Kotlin draws the gold bubbles in
+Compose over the map from the camera Swift reports, so Swift only needs a plain, north-up map that
+reports every camera change and never moves by itself:
+
+```swift
+extension PynapliDestinationMapFactory: IosBubbleMapFactory {
+    func createBubbleMap(styleJson: String, latitude: Double, longitude: Double, zoom: Double,
+                         listener: IosBubbleMapListener) -> IosDestinationMapView {
+        PynapliBubbleMap(styleJson: styleJson, latitude: latitude, longitude: longitude, zoom: zoom, listener: listener)
+    }
+}
+
+final class PynapliBubbleMap: NSObject, IosDestinationMapView, MLNMapViewDelegate {
+    private let mapView: MLNMapView
+    private let listener: IosBubbleMapListener
+    private let styleFile: URL
+    var view: UIView { mapView }
+
+    init(styleJson: String, latitude: Double, longitude: Double, zoom: Double, listener: IosBubbleMapListener) {
+        self.listener = listener
+        styleFile = FileManager.default.temporaryDirectory.appendingPathComponent("pynapli-tonight-style.json")
+        try? styleJson.data(using: .utf8)?.write(to: styleFile, options: .completeFileProtection)
+        mapView = MLNMapView(frame: .zero, styleURL: styleFile)
+        super.init()
+        mapView.delegate = self
+        mapView.showsUserLocation = false // never: bubbles are areas, and "you" is drawn by Kotlin
+        mapView.isRotateEnabled = false
+        mapView.isPitchEnabled = false
+        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), zoomLevel: zoom, animated: false)
+        // No tap recogniser: a tap on the empty map does nothing; bubble taps are handled in Compose.
+    }
+
+    func recentre(latitude: Double, longitude: Double) { // only on "Back to my area"
+        mapView.setCenter(CLLocationCoordinate2D(latitude: latitude, longitude: longitude), animated: true)
+    }
+
+    func close() {
+        mapView.delegate = nil
+        try? FileManager.default.removeItem(at: styleFile)
+    }
+
+    private func report() {
+        listener.onCameraMove(latitude: mapView.centerCoordinate.latitude,
+                              longitude: mapView.centerCoordinate.longitude,
+                              zoom: mapView.zoomLevel)
+    }
+
+    func mapViewRegionIsChanging(_ mapView: MLNMapView) { report() }
+
+    func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) { report() }
+}
+```
+
+Device check for Tonight (needs a Mac): bubbles stay glued to their areas while panning and pinching;
+tapping a bubble narrows the sheet's list; a refetch (every minute) never moves the map; the Compose
+bubbles receive taps over the native view (interop touch routing).
+
 Device check before testers (needs a Mac): the map draws with labels; dragging moves the map, not the
 sheet; the pin settles on its ~1 km cell after each drag or tap; the OSM/Protomaps credit and
 MapLibre's attribution button are visible; Settings > Privacy shows no location use from the map.

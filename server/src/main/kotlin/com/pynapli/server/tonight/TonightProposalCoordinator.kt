@@ -82,6 +82,10 @@ internal class TonightProposalCoordinator(
         val allowedIntentsForMode = if (mode == TONIGHT_MODE_SOLO) TONIGHT_SOLO_INTENTS else TONIGHT_TOGETHER_INTENTS
         if (intent !in allowedIntentsForMode) throw TonightSessionException("INVALID_TONIGHT_INTENT")
 
+        // T1: only ever coarser than the zone; anything else is refused, never widened or narrowed.
+        val locationPrecision = locationPrecision.trim().lowercase()
+        if (locationPrecision !in TONIGHT_VALID_PRECISIONS) throw TonightSessionException("INVALID_TONIGHT_PRECISION")
+
         val note = note?.trim()?.takeIf { it.isNotEmpty() }
         if (note != null && note.length > TONIGHT_MAX_NOTE_LENGTH) {
             throw TonightSessionException("TONIGHT_NOTE_TOO_LONG")
@@ -111,6 +115,7 @@ internal class TonightProposalCoordinator(
             durationHours = durationHours,
             photoAssetId = photoAssetId,
             mapVisible = mapVisible,
+            locationPrecision = locationPrecision,
         )
     }
 
@@ -134,6 +139,7 @@ internal class TonightProposalCoordinator(
                             note = proposal.note,
                             photoMediaAssetId = proposal.photoAssetId,
                             mapVisible = proposal.mapVisible,
+                            locationPrecision = proposal.locationPrecision,
                             status = TONIGHT_STATUS_ACTIVE,
                             createdAt = now,
                             startedAt = now,
@@ -167,6 +173,7 @@ internal class TonightProposalCoordinator(
                             note = proposal.note,
                             photoMediaAssetId = proposal.photoAssetId,
                             mapVisible = proposal.mapVisible,
+                            locationPrecision = proposal.locationPrecision,
                             status = TONIGHT_STATUS_PROPOSED,
                             createdAt = now,
                             startedAt = null,
@@ -217,4 +224,5 @@ private data class ValidatedTonightProposal(
     val durationHours: Int,
     val photoAssetId: UUID?,
     val mapVisible: Boolean,
+    val locationPrecision: String,
 )

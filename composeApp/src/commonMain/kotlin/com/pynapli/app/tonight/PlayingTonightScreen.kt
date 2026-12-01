@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -77,6 +78,8 @@ import com.pynapli.app.design.icons.filled.Add
 import com.pynapli.app.design.icons.filled.DarkMode
 import com.pynapli.app.design.icons.filled.Security
 import com.pynapli.app.design.pynapliIconButtonSize
+import com.pynapli.app.design.wideChipHeight
+import com.pynapli.app.location.MapPoint
 import com.pynapli.app.safetycheckin.SafetyCheckInPanel
 import com.pynapli.app.safetycheckin.SafetyCheckInUiState
 import com.pynapli.app.safetycheckin.SafetyStatusUi
@@ -86,10 +89,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Playing Tonight map-first surface (PT-4, PLAYING_TONIGHT_SPEC + Claude handoff
- * `PlayingTonight.jsx`). A zone-only map (deliberately approximate — never street-level) under a
- * draggable bottom sheet that lists live sessions, with a top floater for the viewer's own session.
- * All location is coarse: dots are jittered within their `zoneKey` bucket from the session id.
+ * Playing Tonight map-first surface (PT-4, T1, PLAYING_TONIGHT_SPEC + Claude handoff
+ * `PlayingTonight.jsx`). The real map (T1: MapLibre through the shell's map seam) with one bubble per
+ * ~2 km zone or city, never individual pins, under a draggable bottom sheet that lists live sessions,
+ * with a top floater for the viewer's own session. A Map/List toggle tops the feed. Without a map
+ * (no tiles URL, desktop dev shell) the abstract zone canvas stands in.
  * Screens never call the network — everything flows through [PlayingTonightStateHolder].
  */
 @Composable
@@ -101,6 +105,8 @@ fun PlayingTonightScreen(
     viewerUserId: String? = null,
     // Lifestyle filters need age verification (server-enforced, mirrored here like the Grid sheet).
     lifestyleFiltersAllowed: Boolean = true,
+    // T1: where the map opens: the travel point when travelling, else the cell the app last sent.
+    viewerMapCentre: MapPoint? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by stateHolder.state.collectAsState()
@@ -178,6 +184,8 @@ fun PlayingTonightScreen(
             onOpenFilters = { showFiltersSheet = true },
             onOpenProfile = onOpenProfile,
             onMessage = onMessage,
+            onViewModeSelected = stateHolder::setViewMode,
+            onShowAll = stateHolder::clearBubbleSelection,
             modifier = feedModifier,
         )
     }
@@ -185,11 +193,27 @@ fun PlayingTonightScreen(
         state.errorMessage?.let { message -> TonightError(message, stateHolder::clearError, errorModifier) }
         state.notice?.let { message -> TonightError(message, stateHolder::clearNotice, errorModifier, isError = false) }
     }
+    // A sheet over the screen: the web map (a DOM layer above the canvas) must step aside for it.
+    val sheetOpen = showStartSheet || showFiltersSheet
+    val map: @Composable (Dp, Dp, Modifier) -> Unit = { topInset, bottomInset, mapModifier ->
+        TonightMapArea(
+            bubbles = state.bubbles,
+            selectedKeys = state.selectedBubbleKeys,
+            viewerCentre = viewerMapCentre,
+            topInset = topInset,
+            bottomInset = bottomInset,
+            hidden = sheetOpen,
+            onBubblesTapped = stateHolder::selectBubbles,
+            canvasFallback = { ZoneMap(items = state.feedItems, topInset = topInset, bottomInset = bottomInset, modifier = Modifier.fillMaxSize()) },
+            modifier = mapModifier,
+        )
+    }
 
-    if (currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Compact) {
-        CompactTonightLayout(state.feedItems, floater, feed, error, modifier)
-    } else {
-        WideTonightLayout(state.feedItems, floater, feed, error, modifier)
+    when {
+        state.viewMode == TonightViewMode.List -> ListTonightLayout(floater, feed, error, modifier)
+        currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Compact ->
+            CompactTonightLayout(state.selectedBubbleKeys, map, floater, feed, error, modifier)
+        else -> WideTonightLayout(map, floater, feed, error, modifier)
     }
 
     if (showFiltersSheet) {
@@ -241,7 +265,8 @@ fun PlayingTonightScreen(
  */
 @Composable
 private fun CompactTonightLayout(
-    items: List<TonightFeedItemUi>,
+    selectedBubbleKeys: Set<String>,
+    map: @Composable (Dp, Dp, Modifier) -> Unit,
     floater: @Composable (Modifier) -> Unit,
     feed: @Composable (Modifier) -> Unit,
     error: @Composable (Modifier) -> Unit,
@@ -251,6 +276,10 @@ private fun CompactTonightLayout(
     var snapIndex by remember { mutableStateOf(1) }
     val sheetFraction by animateFloatAsState(TonightSheetSnaps[snapIndex], label = "tonight-sheet")
     val density = LocalDensity.current
+    // A tapped bubble lists its sessions in the sheet: lift a collapsed sheet so they show.
+    LaunchedEffect(selectedBubbleKeys) {
+        if (selectedBubbleKeys.isNotEmpty() && snapIndex == 0) snapIndex = 1
+    }
 
     BoxWithConstraints(
         modifier =
@@ -261,12 +290,7 @@ private fun CompactTonightLayout(
     ) {
         val sheetHeight = maxHeight * sheetFraction
         val floaterHeight = with(density) { floaterHeightPx.toDp() }
-        ZoneMap(
-            items = items,
-            topInset = floaterHeight,
-            bottomInset = sheetHeight,
-            modifier = Modifier.fillMaxSize(),
-        )
+        map(floaterHeight, sheetHeight, Modifier.fillMaxSize())
 
         floater(
             Modifier
@@ -305,7 +329,7 @@ private fun CompactTonightLayout(
  */
 @Composable
 private fun WideTonightLayout(
-    items: List<TonightFeedItemUi>,
+    map: @Composable (Dp, Dp, Modifier) -> Unit,
     floater: @Composable (Modifier) -> Unit,
     feed: @Composable (Modifier) -> Unit,
     error: @Composable (Modifier) -> Unit,
@@ -331,11 +355,47 @@ private fun WideTonightLayout(
         }
         VerticalDivider(thickness = 1.dp, color = PynapliColors.BorderSoft)
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            ZoneMap(items = items, topInset = 0.dp, bottomInset = 0.dp, modifier = Modifier.fillMaxSize())
+            map(0.dp, 0.dp, Modifier.fillMaxSize())
             error(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp))
         }
     }
 }
+
+/**
+ * T1 list view (the toggle's "List"): the floater and the full feed, no map. On wide windows the
+ * column keeps a readable width instead of stretching rows across the screen.
+ */
+@Composable
+private fun ListTonightLayout(
+    floater: @Composable (Modifier) -> Unit,
+    feed: @Composable (Modifier) -> Unit,
+    error: @Composable (Modifier) -> Unit,
+    modifier: Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(PynapliColors.Black)
+                .testTag(PlayingTonightTags.SCREEN),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .widthIn(max = TonightListMaxWidth)
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+        ) {
+            floater(Modifier.fillMaxWidth().padding(12.dp))
+            feed(Modifier.fillMaxWidth().weight(1f))
+        }
+        error(Modifier.align(Alignment.BottomCenter).padding(12.dp))
+    }
+}
+
+private val TonightListMaxWidth = 640.dp
 
 @Composable
 private fun TonightError(
@@ -601,7 +661,11 @@ private fun TonightTopFloater(
                     Icon(Icons.Filled.DarkMode, contentDescription = null, tint = PynapliColors.Accent, modifier = Modifier.size(18.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("You're live · ${intentLabel(session.intent, session.intentRaw)}", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text(humanizeHostMode(session.hostMode), color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "${humanizeHostMode(session.hostMode)} · ${precisionLabel(session.locationPrecision)}",
+                            color = PynapliColors.TextTertiary,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                     PynapliButton("End", onEnd, Modifier.testTag(PlayingTonightTags.END), style = PynapliButtonStyle.Secondary, size = PynapliButtonSize.Compact)
                 }
@@ -734,8 +798,11 @@ private fun TonightFeed(
     onOpenFilters: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onMessage: (String) -> Unit,
+    onViewModeSelected: (TonightViewMode) -> Unit,
+    onShowAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listed = state.listedItems
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
@@ -744,7 +811,7 @@ private fun TonightFeed(
         ) {
             Text("Playing Tonight", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                text = "${state.feedItems.size}",
+                text = "${listed.size}",
                 color = PynapliColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
@@ -754,6 +821,42 @@ private fun TonightFeed(
                         .background(PynapliColors.SurfaceRaised)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
             )
+            Spacer(Modifier.weight(1f))
+            // T1: Grindr's Right Now list/map toggle, remembered while the app runs.
+            PynapliPill(
+                text = "Map",
+                selected = state.viewMode == TonightViewMode.Map,
+                onClick = { onViewModeSelected(TonightViewMode.Map) },
+                modifier = Modifier.wideChipHeight().testTag(PlayingTonightTags.VIEW_MAP),
+            )
+            PynapliPill(
+                text = "List",
+                selected = state.viewMode == TonightViewMode.List,
+                onClick = { onViewModeSelected(TonightViewMode.List) },
+                modifier = Modifier.wideChipHeight().testTag(PlayingTonightTags.VIEW_LIST),
+            )
+        }
+
+        if (state.selectedBubbleKeys.isNotEmpty()) {
+            // A tapped bubble narrows the list to its sessions until "Show all".
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = state.selectedPlaceLabel?.let { "${bubbleLabel(listed.size)} in $it" } ?: "${bubbleLabel(listed.size)} in this area",
+                    color = PynapliColors.Accent,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).testTag(PlayingTonightTags.BUBBLE_SELECTION),
+                )
+                PynapliPill(
+                    text = "Show all",
+                    onClick = onShowAll,
+                    modifier = Modifier.wideChipHeight().testTag(PlayingTonightTags.SHOW_ALL),
+                )
+            }
         }
 
         IntentFilterRow(
@@ -763,11 +866,11 @@ private fun TonightFeed(
             onOpenFilters = onOpenFilters,
         )
 
-        if (state.feedItems.isEmpty() && state.isLoading) {
+        if (listed.isEmpty() && state.isLoading) {
             Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             }
-        } else if (state.feedItems.isEmpty()) {
+        } else if (listed.isEmpty()) {
             PynapliEmptyState(
                 icon = Icons.Filled.DarkMode,
                 title = "Nobody here yet",
@@ -776,7 +879,7 @@ private fun TonightFeed(
             )
         } else {
             LazyColumn(modifier = Modifier.fillMaxWidth().testTag(PlayingTonightTags.LIST)) {
-                items(state.feedItems, key = { it.sessionId }) { item ->
+                items(listed, key = { it.sessionId }) { item ->
                     TonightSessionRow(item = item, onOpenProfile = onOpenProfile, onMessage = onMessage)
                 }
             }
@@ -982,6 +1085,14 @@ internal object PlayingTonightTags {
     const val WAITING = "tonight-waiting"
     const val NOTICE = "tonight-notice"
     const val ERROR = "tonight-error"
+    const val MAP = "tonight-map"
+    const val MAP_RECENTRE = "tonight-map-recentre"
+    const val VIEW_MAP = "tonight-view-map"
+    const val VIEW_LIST = "tonight-view-list"
+    const val SHOW_ALL = "tonight-show-all"
+    const val BUBBLE_SELECTION = "tonight-bubble-selection"
+
+    fun bubble(key: String): String = "tonight-bubble-$key"
 
     fun row(sessionId: String): String = "tonight-row-$sessionId"
 

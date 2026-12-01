@@ -55,6 +55,8 @@ data class TonightFeedItemUi(
     val distanceMeters: Int?,
     val zoneKey: String?,
     val linkedPartner: TonightLinkedPartnerUi?,
+    // T1: the map bubble listing this row; null when the person hides distance (list-only).
+    val bubbleKey: String? = null,
 )
 
 @Immutable
@@ -80,6 +82,8 @@ data class TonightSessionUi(
     val status: String,
     val expiresAt: String,
     val participants: List<TonightParticipantUi> = emptyList(),
+    // T1: "zone" (About 2 km) or "city" (Just my city).
+    val locationPrecision: String = "zone",
 ) {
     /** True while a linked-together session is waiting for the other partner to approve. */
     val isProposed: Boolean get() = status == "proposed"
@@ -150,4 +154,24 @@ data class PlayingTonightUiState(
     val notice: String? = null,
     // A check-in notification asked for the safety sheet (opened once, then consumed).
     val safetySheetRequested: Boolean = false,
+    // T1 map: bubbles grouped by the server from exactly [feedItems], the list/map toggle, and the
+    // bubble(s) the member tapped (the list then shows only their sessions).
+    val bubbles: List<TonightBubbleUi> = emptyList(),
+    val viewMode: TonightViewMode = TonightViewMode.Map,
+    val selectedBubbleKeys: Set<String> = emptySet(),
+) {
+    /** The rows the feed list shows: every row, or only the tapped bubble's. */
+    val listedItems: List<TonightFeedItemUi>
+        get() = if (selectedBubbleKeys.isEmpty()) feedItems else feedItems.filter { it.bubbleKey in selectedBubbleKeys }
+
+    /** A label for the tapped bubble(s): the city's name for a lone city bubble, else null. */
+    val selectedPlaceLabel: String?
+        get() = selectedBubbleKeys.singleOrNull()?.let { key -> bubbles.firstOrNull { it.key == key }?.placeLabel }
+}
+
+/** One feed fetch: the rows and the map bubbles grouped from them. */
+@Immutable
+data class TonightFeedPageUi(
+    val items: List<TonightFeedItemUi>,
+    val bubbles: List<TonightBubbleUi> = emptyList(),
 )
