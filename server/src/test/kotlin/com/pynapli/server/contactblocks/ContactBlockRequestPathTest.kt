@@ -138,7 +138,8 @@ class ContactBlockRequestPathTest {
         listOf(
             "onEmailSignIn = contactBlockSettling::atSignIn",
             "NotificationService(notificationRepository, contactBlockVisibility = contactBlockVisibility)",
-            "JdbcAccountLifecycleRepository(database.dataSource, contactBlockTokens, metInPersonAccountData = metInPersonAccountData(config))",
+            // T4a: deletion also erases the member's venue closure reports with the venue token key.
+            "JdbcAccountLifecycleRepository(database.dataSource, contactBlockTokens, metInPersonAccountData = metInPersonAccountData(config), tonightVenueReportTokens =",
             "JdbcAccountDataExportArchiver(database.dataSource, contactBlockTokens = contactBlockTokens, metInPersonAccountData = metInPersonAccountData(config))",
         ).forEach { wiring -> assertTrue(wiring.compact() in core, "CoreDependencies must pass: $wiring") }
         listOf("GridDependencies.kt", "SwipeDependencies.kt", "TonightDependencies.kt", "MessagingDependencies.kt", "MediaDependencies.kt").forEach { file ->
