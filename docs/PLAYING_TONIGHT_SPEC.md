@@ -154,13 +154,15 @@ Do not paywall:
 
 ## Safety check-in and quick exit (T3, 2026-11-30)
 
-Founder decision 2026-11-30: a safety check-in makes Playing Tonight better than Grindr's Right Now.
-Full rules in TRUST_AND_SAFETY_SPEC "Safety check-in".
+Founder decisions 2026-11-30: a safety check-in makes Playing Tonight better than Grindr's Right Now,
+and it stays in-app only (nothing is sent outside the app). Full rules in TRUST_AND_SAFETY_SPEC
+"Safety check-in".
 
 - A **Share my night** pill under the floater opens the safety sheet (`SafetyCheckInPanel` in
-  `PynapliBottomSheet`): set an "I'm OK" interval, share with the linked partner and/or up to 3 email
-  contacts, optional ~2 km area for contacts. Once shared, the pill shows the status ("Sharing · due
-  00:30", "Check in now", "Check-in overdue"). The same panel is in the Safety center.
+  `PynapliBottomSheet`): share the night with the linked partner, set an "I'm OK" interval, an
+  optional nickname for the partner, and optionally the area (about 2 km, or only the city at city
+  precision) for the partner. Once shared, the pill shows the status ("Sharing · due 00:30", "Check in
+  now", "Check-in overdue"). The same panel is in the Safety center; the partner sees the night there.
 - The night is independent of the session: ending, expiring or quick-exiting a session never stops
   the check-in, and a night lasts until the member ends it (12 hours at most).
 - **Quick exit** (shown while the viewer has a live or proposed session): one tap, no confirmation,
