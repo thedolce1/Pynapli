@@ -180,7 +180,9 @@ class SwipeService(
         return when (repository.unmatch(viewerUserId, targetUserId, clock.instant())) {
             UnmatchOutcome.UNMATCHED,
             UnmatchOutcome.ALREADY_UNMATCHED,
-            -> com.pynapli.shared.network.dto.UnmatchResponseDto(unmatched = true)
+            ->
+                com.pynapli.shared.network.dto
+                    .UnmatchResponseDto(unmatched = true)
             UnmatchOutcome.NO_MATCH -> throw SwipeException("MATCH_NOT_FOUND")
         }
     }

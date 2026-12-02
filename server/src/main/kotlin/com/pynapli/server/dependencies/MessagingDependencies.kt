@@ -65,7 +65,9 @@ internal fun buildMessagingDependencies(
             productMetrics = productMetrics,
             contactBlockVisibility = contactBlockVisibility,
             destinationReachPolicy = destinationReachPolicy,
-            unmatchLookup = com.pynapli.server.swipe.JdbcUnmatchLookup(dataSource),
+            unmatchLookup =
+                com.pynapli.server.swipe
+                    .JdbcUnmatchLookup(dataSource),
         )
     val messageModerationService =
         MessageModerationService(

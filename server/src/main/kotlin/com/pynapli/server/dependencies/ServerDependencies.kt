@@ -397,8 +397,12 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     hiddenProfileRepository = core.hiddenProfileRepository,
-                    recentlyDealtLookup = com.pynapli.server.swipe.JdbcRecentlyDealtLookup(database.dataSource),
-                    unmatchLookup = com.pynapli.server.swipe.JdbcUnmatchLookup(database.dataSource),
+                    recentlyDealtLookup =
+                        com.pynapli.server.swipe
+                            .JdbcRecentlyDealtLookup(database.dataSource),
+                    unmatchLookup =
+                        com.pynapli.server.swipe
+                            .JdbcUnmatchLookup(database.dataSource),
                 )
             val profileLinkService =
                 ProfileLinkService(

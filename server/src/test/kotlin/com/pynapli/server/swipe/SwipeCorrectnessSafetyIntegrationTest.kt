@@ -140,8 +140,20 @@ class SwipeCorrectnessSafetyIntegrationTest :
                 match(swipe, a, b)
                 val messaging = messagingService()
                 messaging.openMatchConversation(a, b)
-                val conversationId = messaging.listConversations(a).items.single().conversationId
-                assertEquals(b.toString(), messaging.listConversations(a).items.single().matchedUserId)
+                val conversationId =
+                    messaging
+                        .listConversations(a)
+                        .items
+                        .single()
+                        .conversationId
+                assertEquals(
+                    b.toString(),
+                    messaging
+                        .listConversations(a)
+                        .items
+                        .single()
+                        .matchedUserId,
+                )
                 messaging.sendMessage(b, conversationId, SendMessageRequestDto(body = "Hi"))
                 val outboxBefore = dataSource.count("SELECT count(*) FROM match_side_effect_outbox")
                 val notificationsBefore = dataSource.count("SELECT count(*) FROM notification_outbox")
