@@ -70,8 +70,8 @@ internal object SwipePassRecycling {
 
 /**
  * Retires [actorUserId]'s expired pass on [targetUserId] (if any) so a new decision can be recorded:
- * the row is kept as history with `rewound_at` set, as like-back already does for any pass it
- * replaces. Call under the pair lock, in the transaction that inserts the new decision.
+ * the row is kept as history with `rewound_at` set and `retired_reason = 'pass_expired'` (V146), so the
+ * data export says "expired after 30 days", not "rewound". Call under the pair lock, in the transaction that inserts the new decision.
  */
 internal fun Connection.retireExpiredPass(
     actorUserId: UUID,
@@ -79,7 +79,7 @@ internal fun Connection.retireExpiredPass(
 ) {
     prepareStatement(
         """
-        UPDATE swipe_actions sa SET rewound_at = now()
+        UPDATE swipe_actions sa SET rewound_at = now(), retired_reason = 'pass_expired'
         WHERE sa.actor_user_id = ?
           AND sa.target_user_id = ?
           AND sa.rewound_at IS NULL

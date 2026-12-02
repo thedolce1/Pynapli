@@ -125,8 +125,10 @@ class JdbcAccountDataExportArchiver(
                     "SELECT album_id, grantee_user_id, granted_at, revoked_at FROM media_album_access_grants WHERE owner_user_id = ? ORDER BY granted_at",
                 "albumRequestsYouSent" to
                     "SELECT id, owner_user_id, status, requested_at, decided_at FROM media_album_access_requests WHERE requester_user_id = ? ORDER BY requested_at",
+                // `rewound_at` only for a real Rewind; an expired pass (30 days, S2-3) or a pass replaced by a
+                // like-back says so in `ended` with the time in `ended_at` (V146 retired_reason).
                 "likesAndPasses" to
-                    "SELECT id, target_user_id, action, note_text, created_at, rewound_at, psync_session_id FROM swipe_actions WHERE actor_user_id = ? ORDER BY created_at",
+                    "SELECT id, target_user_id, action, note_text, created_at, CASE WHEN retired_reason IS NULL THEN rewound_at END AS rewound_at, CASE retired_reason WHEN 'pass_expired' THEN 'expired after 30 days' WHEN 'replaced_by_like_back' THEN 'replaced by a like' END AS ended, CASE WHEN retired_reason IS NOT NULL THEN rewound_at END AS ended_at, psync_session_id FROM swipe_actions WHERE actor_user_id = ? ORDER BY created_at",
                 "blocks" to
                     "SELECT blocked_user_id, reason, created_at FROM user_blocks WHERE blocker_user_id = ? ORDER BY created_at",
                 // Unmatch (S2-1): the people this person unmatched and when, as for blocks. Unmatches

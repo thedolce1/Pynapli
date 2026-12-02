@@ -108,7 +108,7 @@ internal fun Connection.likeBackTransaction(
         }
         prepareStatement(
             """
-            UPDATE swipe_actions SET rewound_at = now()
+            UPDATE swipe_actions SET rewound_at = now(), retired_reason = 'replaced_by_like_back'
             WHERE actor_user_id = ? AND target_user_id = ? AND rewound_at IS NULL AND action = 'pass'
             """.trimIndent(),
         ).use { statement ->
