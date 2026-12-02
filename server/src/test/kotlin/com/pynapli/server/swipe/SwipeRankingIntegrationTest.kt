@@ -20,7 +20,6 @@ import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
@@ -31,13 +30,13 @@ import kotlin.test.assertTrue
 
 /**
  * S2-3 Swipe ranking (SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"): Grid tiers, the per-viewer daily
- * rotation, the bounded "they liked you" mix (only within the liker's own visible group, at most once a
- * day, never after a recycled pass), couple-verified in "Prefer verified", pass recycling after 30 days,
- * and the relaxation ladder with its `outsideYourFilters` marks and the Boost cap across it.
+ * rotation, likes never touching the order (founder decision 2026-12-02: Likes You is a paid list, so
+ * the deck must not tell a Free member who liked them), the pairwise invariance of the order within a
+ * day, couple-verified in "Prefer verified", pass recycling after 30 days, and the relaxation ladder with
+ * its `outsideYourFilters` marks and the Boost cap across it.
  *
  * There is no rank cache any more (each deck ranks for its viewer; later pages of a session re-rank its
- * stored natural order), so every case runs once. Deck sessions are deleted between deals that must
- * both lift a liker: a liker dealt to the viewer earlier the same UTC day is not lifted again.
+ * stored natural order), so every case runs once.
  */
 class SwipeRankingIntegrationTest :
     StringSpec({
@@ -103,6 +102,50 @@ class SwipeRankingIntegrationTest :
             return dealt
         }
 
+        // A mixed deck: two tiers (photo or not), three public bands plus hidden-distance members, a
+        // "Prefer verified" score split, likes and Pineapple Likes spread across every group (only when
+        // [withLikes]) and two boosted members. Fixed ids, so two seedings are the same data.
+        fun seedMixedDeck(withLikes: Boolean): MixedDeck {
+            seed(viewer)
+            val boosted = mutableSetOf<String>()
+            val likers = mutableSetOf<String>()
+            val members = mutableListOf<UUID>()
+            var n = 2_000
+            listOf(0.001, 0.035, 0.07).forEach { offset ->
+                listOf(true, false).forEach { photo ->
+                    repeat(8) { i ->
+                        val member = id(n++)
+                        members += member
+                        seed(member, latitudeOffset = offset + (i % 3) * 0.0002)
+                        if (photo) dataSource.insertApprovedProfilePhoto(member)
+                        if (i % 3 == 0) dataSource.markProfileVerified(member)
+                        // Hides their distance: ordered in a keyed pseudo-band, shown no distance.
+                        if (i % 4 == 2) dataSource.exec("UPDATE discovery_settings SET show_distance = false WHERE user_id = ?", member)
+                        if (withLikes && i % 3 == 1) {
+                            dataSource.insertSwipeAction(member, viewer, if (i % 2 == 0) SwipeAction.LIKE else SwipeAction.PINEAPPLE_LIKE)
+                            likers += member.toString()
+                        }
+                    }
+                }
+            }
+            listOf(members[5], members[30]).forEach {
+                dataSource.insertBoostActivation(it)
+                boosted += it.toString()
+            }
+            return MixedDeck(members.map { it.toString() }, boosted, likers)
+        }
+
+        fun assertSameRelativeOrder(
+            a: List<String>,
+            b: List<String>,
+            boosted: Set<String>,
+            label: String,
+        ) {
+            val common = a.toSet().intersect(b.toSet()) - boosted
+            assertTrue(common.size >= 10, "too little overlap to compare ($label)")
+            assertEquals(a.filter { it in common }, b.filter { it in common }, "two cards swapped order between deals: $label")
+        }
+
         "tiers: boosted, then active with a photo, then dormant or photo-less" {
             runBlocking {
                 seed(viewer)
@@ -159,27 +202,77 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "likers are lifted only within their visible group, at most one in five, Pineapple first, with nothing on the card" {
+        "pairwise invariance: two cards keep one relative order in every deal of the day" {
+            runBlocking {
+                val deck = seedMixedDeck(withLikes = true)
+                val members = deck.members.toSet()
+                val base = request(verifiedPreferred = true)
+
+                // Page sizes 5, 7 and 10 (each a fresh session, later pages from the stored order), a
+                // second fresh session, and one fresh rank of the whole deck on a single page.
+                val deals =
+                    mutableListOf(
+                        "page 5" to service().dealAll(viewer, base.copy(limit = 5)).map { it.userId },
+                        "page 7" to service().dealAll(viewer, base.copy(limit = 7)).map { it.userId },
+                        "page 10" to service().dealAll(viewer, base.copy(limit = 10)).map { it.userId },
+                        "fresh session" to service().dealAll(viewer, base.copy(limit = 10)).map { it.userId },
+                        "one page" to service().queryDeck(viewer, base.copy(limit = 60)).items.map { it.userId },
+                    )
+                deals.forEach { (label, dealt) ->
+                    assertEquals(members, dealt.toSet(), "every member dealt ($label)")
+                    assertEquals(dealt.size, dealt.toSet().size, "a member dealt twice ($label)")
+                }
+
+                // Swipe a subset that includes the front of the deck, then deal again.
+                val front = deals.first().second
+                val swiped = (front.take(3) + front.filterIndexed { index, _ -> index % 5 == 4 }).toSet()
+                swiped.forEach { dataSource.insertSwipeAction(viewer, UUID.fromString(it), SwipeAction.PASS) }
+                val afterSwipes = service().dealAll(viewer, base.copy(limit = 7)).map { it.userId }
+                assertEquals(members - swiped, afterSwipes.toSet(), "after swipes")
+                deals += "after swipes" to afterSwipes
+
+                deals.forEachIndexed { x, (labelA, a) ->
+                    deals.drop(x + 1).forEach { (labelB, b) ->
+                        assertSameRelativeOrder(a, b, deck.boosted, "$labelA vs $labelB")
+                    }
+                }
+            }
+        }
+
+        "no signal: likes and Pineapple Likes leave the deck order exactly as it is without them" {
+            runBlocking {
+                val base = request(verifiedPreferred = true)
+                val withLikes = seedMixedDeck(withLikes = true)
+                assertTrue(withLikes.likers.size >= 12, "test data: too few likers")
+                val likedPaged = service().dealAll(viewer, base.copy(limit = 7)).map { it.userId }
+                val likedOnePage = service().queryDeck(viewer, base.copy(limit = 60)).items.map { it.userId }
+
+                // The same data again, on a fresh database, without a single like.
+                PynapliTestDatabase.reset()
+                val withoutLikes = seedMixedDeck(withLikes = false)
+                assertTrue(withoutLikes.likers.isEmpty())
+                val plainPaged = service().dealAll(viewer, base.copy(limit = 7)).map { it.userId }
+                val plainOnePage = service().queryDeck(viewer, base.copy(limit = 60)).items.map { it.userId }
+
+                assertEquals(withoutLikes.members.toSet(), plainOnePage.toSet(), "control deck")
+                assertEquals(plainPaged, likedPaged, "likes changed the paged deck")
+                assertEquals(plainOnePage, likedOnePage, "likes changed the one-page deck")
+            }
+        }
+
+        "a liker's card is exactly a non-liker's card; blocked and unmatched likers never come" {
             runBlocking {
                 seed(viewer)
-                // Everyone in the "1 km" band, photo-less: one visible group, ordered only by the tiebreak.
-                val locals = (0 until 60).map { id(200 + it) }
-                locals.forEachIndexed { i, local -> seed(local, latitudeOffset = (i % 8) * 0.0005, longitudeOffset = (i / 8) * 0.0005) }
-                val likers = (0 until 4).map { id(300 + it) }
-                val pineappleLikers = (0 until 2).map { id(310 + it) }
+                // Everyone in the "1 km" band, photo-less: one visible group.
+                val locals = (0 until 20).map { id(200 + it) }
+                locals.forEach { seed(it, latitudeOffset = 0.001) }
+                val liker = id(300)
+                val pineappleLiker = id(301)
                 val blockedLiker = id(320)
                 val unmatchedLiker = id(321)
-                (likers + pineappleLikers + blockedLiker + unmatchedLiker).forEach { seed(it, latitudeOffset = 0.0015) }
-                val allLikers = (likers + pineappleLikers).map { it.toString() }.toSet()
-
-                // Natural order first (no likes yet); then forget those deals, or "already dealt today"
-                // would keep every liker from being lifted.
-                val natural = service().dealAll(viewer, request(limit = 20)).map { it.userId }
-                dataSource.clearDeckSessions()
-                assertEquals(68, natural.size, "control deck")
-
-                (likers + blockedLiker + unmatchedLiker).forEach { dataSource.insertSwipeAction(it, viewer, SwipeAction.LIKE) }
-                pineappleLikers.forEach { dataSource.insertSwipeAction(it, viewer, SwipeAction.PINEAPPLE_LIKE) }
+                listOf(liker, pineappleLiker, blockedLiker, unmatchedLiker).forEach { seed(it, latitudeOffset = 0.001) }
+                listOf(liker, blockedLiker, unmatchedLiker).forEach { dataSource.insertSwipeAction(it, viewer, SwipeAction.LIKE) }
+                dataSource.insertSwipeAction(pineappleLiker, viewer, SwipeAction.PINEAPPLE_LIKE)
                 dataSource.insertBlock(viewer, blockedLiker)
                 dataSource.exec(
                     "INSERT INTO swipe_unmatches (user_a, user_b, unmatched_by_user_id) VALUES (LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), ?)",
@@ -189,48 +282,25 @@ class SwipeRankingIntegrationTest :
                     unmatchedLiker,
                     viewer,
                 )
-                val naturalWithLikes = natural.filterNot { it == blockedLiker.toString() || it == unmatchedLiker.toString() }
-                // The page window is limit + 1 = 21: a liker past it in natural order can only be lifted.
-                val beyondWindow = allLikers.filter { naturalWithLikes.indexOf(it) >= 21 }.toSet()
-                assertTrue(beyondWindow.isNotEmpty(), "test data: every liker is inside the first page window")
 
-                val page = service().queryDeck(viewer, request(limit = 20)).items
-                val slots = SwipeLikerSlots(viewer, LocalDate.of(2026, 12, 2))
-                val lifted = page.indices.filter { page[it].userId in beyondWindow }
-                assertTrue(lifted.isNotEmpty(), "no liker lifted onto the first page")
-                lifted.forEach { assertTrue(slots.isSlot(it), "a lifted liker off a liker slot: $it") }
-                lifted.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "two lifted likers within five cards: $lifted") }
-                if (beyondWindow.any { it in pineappleLikers.map(UUID::toString) }) {
-                    assertTrue(page[lifted.first()].userId in pineappleLikers.map { it.toString() }, "a Pineapple Like sender is not lifted first")
-                }
-
-                // Across pages too: likers stay five apart (a fresh day of lifts: forget the deal above).
-                dataSource.clearDeckSessions()
-                val paging = service()
-                val first = paging.queryDeck(viewer, request(limit = 10))
-                val second = paging.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
-                val third = paging.queryDeck(viewer, request(limit = 10, cursor = second.nextCursor))
-                val threePages = first.items + second.items + third.items
-                val pagedLifted = threePages.indices.filter { i -> threePages[i].userId in allLikers && naturalWithLikes.indexOf(threePages[i].userId) > i }
-                pagedLifted.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "lifted likers within five cards across pages: $pagedLifted") }
-
-                // A lifted liker looks exactly like anyone else in their group; blocked and unmatched never come.
-                dataSource.clearDeckSessions()
-                val dealt = service().dealAll(viewer, request(limit = 20))
-                val liker = dealt.first { it.userId in allLikers }
+                val dealt = service().dealAll(viewer, request(limit = 10))
                 val other = dealt.first { it.userId == locals.last().toString() }
-                assertEquals(
-                    other.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
-                    liker.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
-                    "a liker card differs",
-                )
-                assertEquals(other.distanceMeters, liker.distanceMeters, "a liker is not in the same band")
+                listOf(liker, pineappleLiker).forEach { sender ->
+                    val card = dealt.first { it.userId == sender.toString() }
+                    assertEquals(
+                        other.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                        card.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                        "a liker card differs",
+                    )
+                    assertEquals(other.distanceMeters, card.distanceMeters, "a liker is not in the same band")
+                }
+                assertEquals(22, dealt.size)
                 assertFalse(dealt.any { it.userId == blockedLiker.toString() }, "a blocked liker was dealt")
                 assertFalse(dealt.any { it.userId == unmatchedLiker.toString() }, "an unmatched liker was dealt")
             }
         }
 
-        "B1: on every page of a mixed deck the visible keys never go backwards (likers never lifted across groups)" {
+        "B1: on every page of a mixed deck the visible keys never go backwards, likers included" {
             runBlocking {
                 seed(viewer)
                 // Groups by tier (photo or not) and public band; likers in every group, including far ones a
@@ -263,7 +333,6 @@ class SwipeRankingIntegrationTest :
 
                 // Page by page: tier (photo first), then the public band, never decreasing.
                 listOf(5, 7, 10).forEach { pageSize ->
-                    dataSource.clearDeckSessions()
                     val deck = service()
                     var cursor: String? = null
                     val dealt = mutableListOf<SwipeCardDto>()
@@ -406,62 +475,6 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a liker whose pass recycled, or who was already dealt today, is not a lift candidate" {
-            runBlocking {
-                seed(viewer)
-                // Locals fill the page window in the "1 km" band; the likers sit 20 km out, past it.
-                (0 until 6).forEach { seed(id(600 + it), latitudeOffset = 0.001) }
-                val liker = id(610)
-                val recycledLiker = id(611)
-                val dealtToday = id(612)
-                listOf(liker, recycledLiker, dealtToday).forEach {
-                    seed(it, latitudeOffset = 0.18)
-                    dataSource.insertSwipeAction(it, viewer, SwipeAction.LIKE)
-                }
-                dataSource.insertSwipeAction(viewer, recycledLiker, SwipeAction.PASS)
-                dataSource.backdateDecision(viewer, recycledLiker, days = 31)
-
-                val repository = JdbcSwipeRepository(dataSource)
-                val now = Instant.now()
-                val day = LocalDate.ofInstant(now, ZoneOffset.UTC)
-                // Dealt to the viewer earlier today in another deck session.
-                val sessionId = UUID.randomUUID()
-                repository.upsertDeckSession(
-                    SwipeDeckSessionRecord(
-                        sessionId = sessionId,
-                        deckSessionToken = "token-$sessionId",
-                        deckSessionTokenHash = "hash-$sessionId",
-                        viewerUserId = viewer,
-                        scopeHash = "scope",
-                        radiusMeters = 25_000,
-                        pageLimit = 10,
-                        filterPayload = "{}",
-                        generatedAt = now,
-                        expiresAt = now.plus(Duration.ofMinutes(30)),
-                    ),
-                    listOf(
-                        SwipeDeckSessionCardRecord(
-                            cardId = UUID.randomUUID(),
-                            sessionId = sessionId,
-                            viewerUserId = viewer,
-                            targetUserId = dealtToday,
-                            cardTokenHash = "card-$sessionId",
-                            position = 0,
-                            dealtAt = now,
-                        ),
-                    ),
-                )
-
-                val result = repository.queryDeck(viewer, radiusMeters = 25_000, limit = 3, rotationDay = day, orderWindow = 50)
-                val candidates = result.cards.filter { it.beyondWindow }.map { it.userId }
-                assertEquals(listOf(liker), candidates, "lift candidates")
-                assertTrue(result.cards.first { it.userId == liker }.likerLift > 0)
-                assertEquals(3, result.cards.count { !it.beyondWindow && !it.boosted })
-                // All three are still in the natural order (dealt there, not lifted).
-                assertTrue(result.naturalOrder.map { it.userId }.containsAll(listOf(liker, recycledLiker, dealtToday)))
-            }
-        }
-
         "relaxation widens age one rung at a time and marks every relaxed card" {
             runBlocking {
                 seed(viewer)
@@ -480,11 +493,11 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a liker from a later rung is never lifted above an earlier rung" {
+        "a Pineapple Like sender from a later rung still comes after every earlier rung" {
             runBlocking {
                 seed(viewer)
-                // Two in-filter people (age 33): a thin deck that relaxes; a second-rung liker (age 40) liked
-                // the viewer and sits past the first page window.
+                // Two in-filter people (age 33): a thin deck that relaxes; a second-rung member (age 40)
+                // Pineapple-liked the viewer, which changes nothing about where they come.
                 val inFilter = (0 until 2).map { id(720 + it) }
                 inFilter.forEach { seed(it, age = 33, latitudeOffset = 0.001) }
                 val rungOne = (0 until 6).map { id(730 + it) }
@@ -523,6 +536,12 @@ class SwipeRankingIntegrationTest :
         }
     })
 
+private class MixedDeck(
+    val members: List<String>,
+    val boosted: Set<String>,
+    val likers: Set<String>,
+)
+
 private fun DataSource.exec(
     sql: String,
     vararg args: Any,
@@ -549,7 +568,7 @@ private fun DataSource.countWhere(
         }
     }
 
-// Deck sessions (and their dealt cards) gone: a fresh day of liker lifts for the viewer.
+// Deck sessions (and their dealt cards) gone: the next deal starts a fresh session.
 private fun DataSource.clearDeckSessions() = exec("DELETE FROM swipe_deck_sessions WHERE id IS NOT NULL")
 
 private fun DataSource.backdateDecision(
