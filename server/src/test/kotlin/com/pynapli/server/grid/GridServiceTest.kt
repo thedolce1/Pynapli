@@ -701,6 +701,7 @@ class GridServiceTest {
                                 targetUserId: UUID,
                                 reachMeters: Int,
                                 actorWithoutLocationIsBeyond: Boolean,
+                                allowMutualLike: Boolean,
                             ) = com.pynapli.server.location.DestinationReachAnswer.REACHABLE
 
                             override suspend fun beyondAmong(

@@ -118,6 +118,7 @@ internal class JdbcSwipeActionPersistenceActions(
         spendInventory: SwipeInventorySpend?,
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
+        requireMatch: Boolean,
     ): SwipeActionResult =
         dataSource.withConnection { connection ->
             connection.recordSwipeActionTransaction(
@@ -132,6 +133,7 @@ internal class JdbcSwipeActionPersistenceActions(
                 spendInventory = spendInventory,
                 includedAllowance = includedAllowance,
                 now = now,
+                requireMatch = requireMatch,
             ) {
                 markDeckCardActionRecorded(
                     sessionId = sessionId,

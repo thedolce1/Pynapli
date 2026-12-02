@@ -22,6 +22,11 @@ internal fun Connection.recordSwipeActionTransaction(
     spendInventory: SwipeInventorySpend? = null,
     includedAllowance: IncludedAllowance? = null,
     now: Instant = Instant.now(),
+    // Reach (DestinationReachPolicy, DestinationReachDecision.ALLOWED_IF_MATCH): the like was allowed
+    // toward someone beyond the actor's reach only because the target's like on them is live, so it
+    // must match here, under the pair lock. If it no longer does (rewound, travel tail lapsed, an
+    // unmatch since the check), nothing is recorded or spent and the result says so.
+    requireMatch: Boolean = false,
     afterInsert: Connection.() -> Unit = {},
 ): SwipeActionResult {
     inTransaction {
@@ -68,6 +73,11 @@ internal fun Connection.recordSwipeActionTransaction(
         }
 
         val match = createMatchForMutualPositiveSwipe(actorUserId, targetUserId, action, matchIdFactory)
+        if (requireMatch && match == null) {
+            // Undoes the insert and any spend: a far like is never recorded without its match.
+            rollback()
+            return SwipeActionResult(recorded = false, match = null, newlyRecorded = false, sideEffects = emptyList(), requiredMatchMissing = true)
+        }
         // Crash-safe side effects: what this like or match owes is written in this same
         // transaction, so it can't be lost between the commit and its delivery.
         val sideEffects = MatchSideEffectPlans.forSwipe(actorUserId, targetUserId, action, match)
@@ -343,24 +353,7 @@ private fun Connection.targetHasActivePositiveSwipe(
 ): Boolean =
     prepareStatement(
         """
-        -- 24h Like tail (SWIPE_IMPLEMENTATION_SPEC L353): a Like
-        -- sent in travel mode only counts for matching while the
-        -- session is active OR within 24h after it ended. Likes
-        -- without a travel_location_id are always valid.
-        SELECT EXISTS (
-            SELECT 1 FROM swipe_actions sa
-            LEFT JOIN travel_locations tl
-              ON tl.id = sa.travel_location_id
-            WHERE sa.actor_user_id = ?
-              AND sa.target_user_id = ?
-              AND sa.action IN ('like', 'pineapple_like')
-              AND sa.rewound_at IS NULL
-              AND (
-                  sa.travel_location_id IS NULL
-                  OR tl.active_until IS NULL
-                  OR tl.active_until > now() - INTERVAL '24 hours'
-              )
-        )
+        SELECT ${SwipeLiveLikeSql.liveLikeExists(likerExpr = "?", likedExpr = "?")}
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, actorUserId)
@@ -399,6 +392,39 @@ private fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
     }
 
 private val POSITIVE_SWIPE_ACTIONS = setOf("like", "pineapple_like")
+
+/**
+ * The like that makes a match: [likerExpr]'s live like or Pineapple Like on [likedExpr] (two SQL
+ * expressions naming user ids). Shared by the match check above and the reach rule's mutual-like
+ * exception (DestinationReachPolicy), so a far like is only allowed by a like that really matches.
+ */
+internal object SwipeLiveLikeSql {
+    /**
+     * `EXISTS (...)`: not rewound, and within the 24h Like tail (SWIPE_IMPLEMENTATION_SPEC L353): a
+     * like sent in Travel mode only counts for matching while the session is active or within 24h
+     * after it ended. Likes without a travel_location_id always count.
+     */
+    fun liveLikeExists(
+        likerExpr: String,
+        likedExpr: String,
+    ): String =
+        """
+        EXISTS (
+            SELECT 1 FROM swipe_actions live_like
+            LEFT JOIN travel_locations live_like_tl
+              ON live_like_tl.id = live_like.travel_location_id
+            WHERE live_like.actor_user_id = $likerExpr
+              AND live_like.target_user_id = $likedExpr
+              AND live_like.action IN ('like', 'pineapple_like')
+              AND live_like.rewound_at IS NULL
+              AND (
+                  live_like.travel_location_id IS NULL
+                  OR live_like_tl.active_until IS NULL
+                  OR live_like_tl.active_until > now() - INTERVAL '24 hours'
+              )
+        )
+        """.trimIndent()
+}
 
 /**
  * Advisory-lock namespace for a pair of users' swipe decisions on each other. Every transaction

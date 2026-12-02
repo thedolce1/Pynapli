@@ -194,10 +194,14 @@ interface SwipeRepository {
         // or withheld in the same transaction, just before the spend, so included units go first.
         includedAllowance: IncludedAllowance? = null,
         matchIdFactory: () -> UUID = UUID::randomUUID,
+        // Reach: record only if this like matches, in the same transaction (recordSwipeActionTransaction).
+        requireMatch: Boolean = false,
     ): SwipeActionResult {
         // This default has no inventory to spend from; a repository that sells paid swipes must
         // override it and spend inside its own transaction.
         require(spendInventory == null) { "This SwipeRepository can't spend paid inventory" }
+        // Nor a transaction to undo a like that did not match.
+        require(!requireMatch) { "This SwipeRepository can't record a like on condition that it matches" }
         val result =
             recordSwipeAction(
                 actionId = actionId,
@@ -376,6 +380,11 @@ data class SwipeActionResult(
      * test fakes): the service then plans the same effects itself and delivers them in-process.
      */
     val sideEffects: List<MatchSideEffect>? = null,
+    /**
+     * Reach: the swipe was to be recorded only if it matched (`requireMatch`), and it did not (the
+     * target's like went in the meantime), so nothing was recorded or spent.
+     */
+    val requiredMatchMissing: Boolean = false,
 )
 
 /** Paid inventory a swipe spends inside its own record transaction. */

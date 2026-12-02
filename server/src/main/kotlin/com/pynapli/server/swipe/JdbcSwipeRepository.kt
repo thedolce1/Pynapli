@@ -206,6 +206,7 @@ class JdbcSwipeRepository(
         spendInventory: SwipeInventorySpend?,
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
+        requireMatch: Boolean,
     ): SwipeActionResult =
         actionActions.recordSwipeActionAndMarkCard(
             actionId = actionId,
@@ -220,6 +221,7 @@ class JdbcSwipeRepository(
             spendInventory = spendInventory,
             includedAllowance = includedAllowance,
             matchIdFactory = matchIdFactory,
+            requireMatch = requireMatch,
         )
 
     override suspend fun rewindSwipeAction(

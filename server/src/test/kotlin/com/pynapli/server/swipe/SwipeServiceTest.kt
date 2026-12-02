@@ -1942,7 +1942,10 @@ private class InMemorySwipeRepository(
         spendInventory: SwipeInventorySpend?,
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
+        requireMatch: Boolean,
     ): SwipeActionResult {
+        // No reach policy is wired over this fake, so nothing asks for a like that must match.
+        require(!requireMatch) { "This fake can't record a like on condition that it matches" }
         var spentInventoryId: UUID? = null
         if (spendInventory != null) {
             actionRecords[actionId]?.takeIf { it.actorUserId == actorUserId }?.let { existing ->

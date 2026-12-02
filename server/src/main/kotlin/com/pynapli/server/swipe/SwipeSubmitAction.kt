@@ -105,19 +105,22 @@ internal class SwipeSubmitAction(
         }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
-        // S2-2: the deck marks such cards (`beyondReach`, a hint that ignores the paid "they liked me"
-        // ties), but the app still sends the like (founder decision 2026-12-02, "try it, match if
-        // mutual"): this is the authority, and a tie makes it a normal like or match. One code at home
-        // and in a browse (shipped apps and the Grid's profile surfaces key on it); the app picks the
-        // copy from whether it is browsing. Far attempts past 30 an hour answer RATE_LIMITED; a like
-        // within reach is never refused by that cap. Decided before the Pineapple Like spend below, so
-        // a refused Pineapple Like never costs a unit.
-        if (action != SwipeAction.PASS) {
-            when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
-                com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
-                com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
-                else -> Unit
-            }
+        // S2-2: the deck marks such cards (`beyondReach`, the same rule: only ties the viewer can see),
+        // but the app still sends the like (founder decision 2026-12-02, "try it, match if mutual"):
+        // this is the authority. A visible tie makes it a normal like; otherwise the far like goes
+        // through only when the target's live like makes it a match on the spot (ALLOWED_IF_MATCH),
+        // and it is then recorded only with that match (requireMatch below), so an allowed far like
+        // never reveals a like the match doesn't. One code at home and in a browse (shipped apps and
+        // the Grid's profile surfaces key on it); the app picks the copy from whether it is browsing.
+        // Far attempts past 30 an hour answer RATE_LIMITED; a like within reach is never refused by
+        // that cap. Decided before the Pineapple Like spend below, so a refused Pineapple Like never
+        // costs a unit.
+        val reach =
+            if (action != SwipeAction.PASS) destinationReachPolicy?.decide(viewerUserId, targetUserId, allowMutualLike = true) else null
+        when (reach) {
+            com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
+            com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
+            else -> Unit
         }
 
         // "Allow notes with Pineapple Likes" off: refuse the note, not the like. Nothing is spent, so
@@ -141,7 +144,7 @@ internal class SwipeSubmitAction(
         val includedAllowance =
             spendInventory?.let { spend -> subscriptionService?.includedAllowance(viewerUserId, spend.inventoryType) }
 
-        val result =
+        suspend fun record(requireMatch: Boolean): SwipeActionResult =
             profile("swipe.action.record") {
                 repository.recordSwipeActionAndMarkCard(
                     actionId = actionId,
@@ -155,8 +158,20 @@ internal class SwipeSubmitAction(
                     travelLocationId = preconditions.viewerTravelLocationId,
                     spendInventory = spendInventory,
                     includedAllowance = includedAllowance,
+                    requireMatch = requireMatch,
                 )
             }
+        var result = record(requireMatch = reach == com.pynapli.server.location.DestinationReachDecision.ALLOWED_IF_MATCH)
+        if (result.requiredMatchMissing) {
+            // The target's like went between the check and the record (rewound, its Travel tail
+            // lapsed, an unmatch): nothing was recorded or spent. Answer as for any far like, counted
+            // against the cap; if a visible tie or reach appeared meanwhile, record it normally.
+            when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
+                com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
+                com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
+                else -> result = record(requireMatch = false)
+            }
+        }
         if (result.inventoryUnavailable) {
             throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
         }

@@ -32,9 +32,23 @@ import javax.sql.DataSource
  *   it moves only on people the actor already sees, never on someone who blocked or hid from them
  *   (privacy review 2026-11-30). It never depends on the target; the target is still judged only by
  *   the same cell-to-cell membership test at that step. The "Visiting soon" trip tie stays 100 km.
- * - It never applies to an existing tie: a direct conversation between the two, a match, anything
- *   the target sent the actor (activity_events), a like from the target, an active profile link, or a
- *   "Visiting soon" trip the target announced into the actor's area.
+ * - It never applies to a tie the actor can already see ([DestinationReachSql.visibleTie]): a direct
+ *   conversation in the actor's inbox (one they opened, or one holding a message visible to them), a
+ *   match, an active profile link, or a "Visiting soon" trip the target announced into the actor's
+ *   area. **Privacy rule (2026-12-02):** a far action is never allowed because of something the actor
+ *   can't see. "They viewed, flirted with, Sparked or liked me" (activity_events, swipe_actions) is the
+ *   paid Likes You / Viewed Me / Activity reveal, so it is never a tie: before, a Free member who could
+ *   message or Spark a far person learned that person had viewed or liked them. An empty conversation
+ *   the target opened, or one whose only messages moderation holds back, is invisible to the actor and
+ *   is not a tie either.
+ * - The one exception is a mutual like that matches on the spot ([DestinationReachAnswer.MUTUAL_LIKE],
+ *   only when the caller passes `allowMutualLike`, which only the Swipe like and Pineapple Like do):
+ *   the target's live like on the actor (not rewound, inside the 24h Travel tail, the pair not
+ *   unmatched: exactly the match rule, [com.pynapli.server.swipe.SwipeLiveLikeSql]) lets the like
+ *   through as [DestinationReachDecision.ALLOWED_IF_MATCH], and the swipe records it only if it matches
+ *   in the same transaction ("try it, match if mutual", founder decision 2026-12-02). The match itself
+ *   reveals that like, so this says nothing the actor won't see. Chat, Sparks, album requests and
+ *   profile views never get it.
  * - **Not a location oracle** (privacy review 2026-11-27). The answer may only ever say what the
  *   Grid already says about someone: whether they are inside the largest radius step. So it is only
  *   computed for a target discoverable the way the Grid shows people (live account, visible profile,
@@ -67,8 +81,13 @@ class DestinationReachPolicy(
     /**
      * The decision for an outbound action. Call it after the action's own block, hide and rate checks.
      *
-     * - A tie (thread, match, something they sent, a like from them, a profile link, their announced
-     *   trip here) is always [DestinationReachDecision.ALLOWED]: it never consults distance.
+     * - A tie the actor can see (a thread in their inbox, a match, a profile link, the target's
+     *   announced trip here) is always [DestinationReachDecision.ALLOWED]: it never consults distance.
+     *   Nothing the target sent the actor (a view, flirt, Spark or like) is a tie.
+     * - With [allowMutualLike] (the Swipe like and Pineapple Like only), a target beyond reach whose
+     *   live like on the actor would match this like is [DestinationReachDecision.ALLOWED_IF_MATCH]: the
+     *   caller must record the like only if it matches in the same transaction, and otherwise treat it
+     *   as beyond reach. It is not counted against the cap (it is not a refusal).
      * - A target within reach (or not judged: hidden, no location) is always
      *   [DestinationReachDecision.ALLOWED], whatever the actor's far attempts (S2-2): the cap never
      *   blocks a near like, chat, Spark or album request.
@@ -79,8 +98,10 @@ class DestinationReachPolicy(
     suspend fun decide(
         actorUserId: UUID,
         targetUserId: UUID,
+        allowMutualLike: Boolean = false,
     ): DestinationReachDecision {
-        val answer = metered(actorUserId, targetUserId) ?: return DestinationReachDecision.ALLOWED
+        val answer = metered(actorUserId, targetUserId, allowMutualLike) ?: return DestinationReachDecision.ALLOWED
+        if (answer == DestinationReachAnswer.MUTUAL_LIKE) return DestinationReachDecision.ALLOWED_IF_MATCH
         if (answer != DestinationReachAnswer.BEYOND) return DestinationReachDecision.ALLOWED
         if (rateLimitService?.peek(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false) {
             return DestinationReachDecision.RATE_LIMITED
@@ -93,10 +114,10 @@ class DestinationReachPolicy(
     suspend fun requiresSelect(
         actorUserId: UUID,
         targetUserId: UUID,
-    ): Boolean = metered(actorUserId, targetUserId) == DestinationReachAnswer.BEYOND
+    ): Boolean = metered(actorUserId, targetUserId, allowMutualLike = false) == DestinationReachAnswer.BEYOND
 
     /**
-     * True when [targetUserId] is beyond [actorUserId]'s real reach with no tie between them (any
+     * True when [targetUserId] is beyond [actorUserId]'s real reach with no tie the actor can see (any
      * plan). For profile views: an actor with no location is never treated as beyond reach here.
      */
     suspend fun isBeyondRealReach(
@@ -110,12 +131,19 @@ class DestinationReachPolicy(
     private suspend fun metered(
         actorUserId: UUID,
         targetUserId: UUID,
+        allowMutualLike: Boolean,
     ): DestinationReachAnswer? {
         if (actorUserId == targetUserId) return null
         // Without a subscription service nothing is metered (tests, local wiring), as elsewhere.
         val policy = subscriptionService?.getPolicy(actorUserId) ?: return null
         if (policy.tier == SubscriptionTier.SELECT) return null
-        return repository.reachOf(actorUserId, targetUserId, reachMetersFor(actorUserId), actorWithoutLocationIsBeyond = true)
+        return repository.reachOf(
+            actorUserId,
+            targetUserId,
+            reachMetersFor(actorUserId),
+            actorWithoutLocationIsBeyond = true,
+            allowMutualLike = allowMutualLike,
+        )
     }
 
     /**
@@ -137,13 +165,12 @@ class DestinationReachPolicy(
 
     /**
      * S2-2: which of [targetUserIds] the Swipe deck shows [actorUserId] as needing Select to like (the
-     * per-card `beyondReach` hint), in one query. The distance rule is [requiresSelect]'s (discoverable
-     * targets only, effective locations, the actor's real centre), but only the ties the actor can
-     * already see count (a conversation visible in their inbox, a match, a profile link, an announced
-     * trip). NOT "they liked, viewed or flirted with me", and not a conversation the target opened that
-     * the actor can't see yet: unlocking a far card for those would reveal them (the paid Likes You).
-     * So for such a target the hint says "needs Select" while the like itself ([decide]) is allowed;
-     * the app sends the like anyway (founder decision 2026-12-02, "try it, match if mutual").
+     * per-card `beyondReach` hint), in one query. Exactly [requiresSelect]'s rule (discoverable targets
+     * only, effective locations, the actor's real centre, the same visible ties from
+     * [DestinationReachSql.visibleTie]), so the hint and the refusal can't drift. A far card whose
+     * person liked the viewer is still marked: the like itself ([decide] with `allowMutualLike`) is
+     * allowed only because it matches on the spot, and the app sends it anyway (founder decision
+     * 2026-12-02, "try it, match if mutual").
      * [reachMeters] is the actor's own [contactReachMetersFor]; the caller passes it so a deck page
      * reads the plan and sparse radius once. No side effects: nothing counts against the refusal cap.
      */
@@ -170,6 +197,13 @@ class DestinationReachPolicy(
 
 enum class DestinationReachDecision {
     ALLOWED,
+
+    /**
+     * Beyond reach, but the target's live like on the actor makes this like a match: allowed only if
+     * the caller records it with its match in one transaction (the Swipe like, `requireMatch`). Only
+     * ever returned when the caller passed `allowMutualLike`.
+     */
+    ALLOWED_IF_MATCH,
     SELECT_REQUIRED,
     RATE_LIMITED,
 }
@@ -179,22 +213,28 @@ enum class DestinationReachAnswer {
     TIED,
     REACHABLE,
     BEYOND,
+
+    /** Beyond reach with no visible tie, but a like now would match the target's live like (`allowMutualLike` only). */
+    MUTUAL_LIKE,
 }
 
 interface DestinationReachRepository {
+    /**
+     * TIED only for a tie the actor can see ([DestinationReachSql.visibleTie]). [allowMutualLike]: a
+     * target that would otherwise be BEYOND answers MUTUAL_LIKE when their live like on the actor would
+     * match a like now ([com.pynapli.server.swipe.SwipeLiveLikeSql], the pair not unmatched).
+     */
     suspend fun reachOf(
         actorUserId: UUID,
         targetUserId: UUID,
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
+        allowMutualLike: Boolean = false,
     ): DestinationReachAnswer
 
     /**
-     * S2-2: the Swipe deck's `beyondReach` hint for a page of targets: [reachOf]'s distance rule, but
-     * counting only the ties the actor can already see (see [DestinationReachPolicy.beyondReachAmong]).
-     * So a target [reachOf] answers TIED for because they liked, viewed or flirted with the actor (or
-     * opened a conversation the actor can't see yet) is still in this set. No default built on
-     * [reachOf]: its TIED does not say which tie, so it would disagree with the JDBC answer.
+     * S2-2: the Swipe deck's `beyondReach` hint for a page of targets: [reachOf]'s answer is BEYOND
+     * (without `allowMutualLike`), in one statement. Same visible ties, same distance rule.
      */
     suspend fun beyondAmong(
         actorUserId: UUID,
@@ -212,36 +252,25 @@ class JdbcDestinationReachRepository(
         targetUserId: UUID,
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
+        allowMutualLike: Boolean,
     ): DestinationReachAnswer =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
                     """
-                    WITH actor_center AS (
-                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
-                        FROM user_locations ul
-                        LEFT JOIN travel_locations tl
-                          ON tl.user_id = ul.user_id
-                         AND tl.status = 'active'
-                         AND tl.active_until IS NULL
-                        WHERE ul.user_id = ?
+                    WITH actor AS (
+                        SELECT ?::uuid AS id
                     ),
+                    peer AS (
+                        SELECT ?::uuid AS id
+                    ),
+                    ${DestinationReachSql.ACTOR_CENTER_CTE},
                     -- The target as the Grid would show them: only a discoverable target's distance is
                     -- ever judged, so the answer never says more than the Grid's radius membership.
                     target AS (
                         SELECT ul.geom AS home_geom,
                                tl.geom AS travel_geom,
-                               (
-                                   -- The Grid inner-joins the home location, so no home row means not shown.
-                                   ul.geom IS NOT NULL
-                                   AND u.status = 'active'
-                                   AND u.deleted_at IS NULL
-                                   AND p.visibility_status = 'visible'
-                                   AND ds.incognito = false
-                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
-                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
-                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-                               ) AS discoverable
+                               ${DestinationReachSql.TARGET_DISCOVERABLE} AS discoverable
                         FROM users u
                         JOIN profiles p ON p.user_id = u.id
                         JOIN discovery_settings ds ON ds.user_id = u.id
@@ -251,52 +280,24 @@ class JdbcDestinationReachRepository(
                          AND tl.status = 'active'
                          AND tl.active_until IS NULL
                         LEFT JOIN account_risk_states ars ON ars.user_id = u.id
-                        WHERE u.id = ?
+                        WHERE u.id = (SELECT id FROM peer)
                     ),
+                    -- Only ties the actor can already see (the privacy rule in DestinationReachPolicy).
                     tie AS (
+                        SELECT ${DestinationReachSql.visibleTie(actorExpr = "a.id", targetExpr = "pr.id")} AS tied
+                        FROM actor a
+                        CROSS JOIN peer pr
+                    ),
+                    -- The one exception, for a Swipe like only: the target's like on the actor that this
+                    -- like would match on the spot (the match rule itself, so the match reveals it anyway).
+                    mutual_like AS (
                         SELECT (
-                            EXISTS (
-                                SELECT 1 FROM direct_conversations dc
-                                WHERE (dc.user_a_id = ? AND dc.user_b_id = ?)
-                                   OR (dc.user_a_id = ? AND dc.user_b_id = ?)
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM matches m
-                                WHERE (m.user_a = ? AND m.user_b = ?)
-                                   OR (m.user_a = ? AND m.user_b = ?)
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM activity_events ae
-                                WHERE ae.actor_user_id = ?
-                                  AND ae.recipient_user_id = ?
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM swipe_actions sa
-                                WHERE sa.actor_user_id = ?
-                                  AND sa.target_user_id = ?
-                                  AND sa.action <> 'pass'
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM user_profile_links upl
-                                WHERE upl.status = 'active'
-                                  AND ((upl.user_id = ? AND upl.linked_user_id = ?)
-                                    OR (upl.user_id = ? AND upl.linked_user_id = ?))
-                            )
-                            OR EXISTS (
-                                SELECT 1
-                                FROM travel_trips trip
-                                CROSS JOIN actor_center a
-                                WHERE trip.user_id = ?
-                                  AND trip.status = 'planned'
-                                  AND trip.announce_to_locals = true
-                                  AND trip.ends_on >= current_date
-                                  AND trip.starts_on <= current_date + 14
-                                  AND pynapli_coarse_distance_m(
-                                      a.geom,
-                                      ST_SetSRID(ST_MakePoint(trip.longitude, trip.latitude), 4326)::geography
-                                  ) <= ?
-                            )
-                        ) AS tied
+                            ?::boolean
+                            AND ${com.pynapli.server.swipe.SwipeLiveLikeSql.liveLikeExists(likerExpr = "pr.id", likedExpr = "a.id")}
+                            ${com.pynapli.server.swipe.SwipeUnmatchSql.notUnmatchedClause("a.id", "pr.id")}
+                        ) AS liked
+                        FROM actor a
+                        CROSS JOIN peer pr
                     )
                     SELECT CASE
                         WHEN (SELECT tied FROM tie) THEN 'tied'
@@ -304,48 +305,21 @@ class JdbcDestinationReachRepository(
                         WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.discoverable) THEN 'reachable'
                         -- No location to judge.
                         WHEN NOT EXISTS (SELECT 1 FROM target t WHERE t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL) THEN 'reachable'
-                        -- The actor has no location of their own.
-                        WHEN NOT EXISTS (SELECT 1 FROM actor_center) THEN CASE WHEN ?::boolean THEN 'beyond' ELSE 'reachable' END
-                        -- The target's EFFECTIVE location only (Travel point, else home), as on the Grid: a
-                        -- traveller's home is never judged, so these answers can't locate it.
-                        WHEN EXISTS (
-                            SELECT 1
-                            FROM actor_center a
-                            CROSS JOIN target t
-                            WHERE pynapli_coarse_distance_m(a.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
-                        ) THEN 'beyond'
-                        ELSE 'reachable'
+                        -- Within reach. The actor without a location of their own is beyond everyone when
+                        -- the flag says so. Otherwise the target's EFFECTIVE location only (Travel point,
+                        -- else home), as on the Grid: a traveller's home is never judged, so these answers
+                        -- can't locate it.
+                        WHEN NOT EXISTS (SELECT 1 FROM target t WHERE ${DestinationReachSql.BEYOND_DISTANCE}) THEN 'reachable'
+                        WHEN (SELECT liked FROM mutual_like) THEN 'mutual_like'
+                        ELSE 'beyond'
                     END
                     """.trimIndent(),
                 ).use { statement ->
                     var index = 1
                     statement.setObject(index++, actorUserId)
                     statement.setObject(index++, targetUserId)
-                    // Direct conversation, either order.
-                    statement.setObject(index++, actorUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, actorUserId)
-                    // Match, either order.
-                    statement.setObject(index++, actorUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, actorUserId)
-                    // Anything the target sent the actor.
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, actorUserId)
-                    // A like from the target.
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, actorUserId)
-                    // Linked partners.
-                    statement.setObject(index++, actorUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, targetUserId)
-                    statement.setObject(index++, actorUserId)
-                    // The target's announced trip into the actor's area: always 100 km (G3-G widens only
-                    // the distance test below, never what counts as a trip into the actor's area).
-                    statement.setObject(index++, targetUserId)
-                    statement.setDouble(index++, DestinationReachPolicy.REACH_METERS.toDouble())
+                    // The mutual-like exception (Swipe likes only).
+                    statement.setBoolean(index++, allowMutualLike)
                     // Actor without a location.
                     statement.setBoolean(index++, actorWithoutLocationIsBeyond)
                     // The effective-location distance.
@@ -354,6 +328,7 @@ class JdbcDestinationReachRepository(
                         when (if (rs.next()) rs.getString(1) else null) {
                             "tied" -> DestinationReachAnswer.TIED
                             "beyond" -> DestinationReachAnswer.BEYOND
+                            "mutual_like" -> DestinationReachAnswer.MUTUAL_LIKE
                             else -> DestinationReachAnswer.REACHABLE
                         }
                     }
@@ -361,15 +336,12 @@ class JdbcDestinationReachRepository(
         }
 
     /**
-     * S2-2: the Swipe deck's `beyondReach` for a whole page in one statement. [reachOf]'s distance
-     * rules, in the same order: a target that is not discoverable the way the Grid shows people (or has
-     * no location) is never beyond; an actor without a location is beyond everyone else when
-     * [actorWithoutLocationIsBeyond]; otherwise the target's EFFECTIVE point (Travel, else home) is
-     * judged cell to cell against [reachMeters] from the actor's effective point. Only ties the actor
-     * can already see exempt a target: a conversation visible in their inbox, a match, a profile link,
-     * an announced trip. Never "they liked, viewed or flirted with me" (the paid Likes You), and never a
-     * conversation the actor can't see yet (empty and opened by the target, or holding only messages
-     * moderation holds back).
+     * S2-2: the Swipe deck's `beyondReach` for a whole page in one statement: [reachOf]'s rule, in the
+     * same order, from the same fragments ([DestinationReachSql]). A target that is not discoverable the
+     * way the Grid shows people (or has no location) is never beyond; a tie the actor can see exempts a
+     * target; an actor without a location is beyond everyone else when [actorWithoutLocationIsBeyond];
+     * otherwise the target's EFFECTIVE point (Travel, else home) is judged cell to cell against
+     * [reachMeters] from the actor's effective point.
      */
     override suspend fun beyondAmong(
         actorUserId: UUID,
@@ -385,29 +357,12 @@ class JdbcDestinationReachRepository(
                     WITH actor AS (
                         SELECT ?::uuid AS id
                     ),
-                    actor_center AS (
-                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
-                        FROM user_locations ul
-                        LEFT JOIN travel_locations tl
-                          ON tl.user_id = ul.user_id
-                         AND tl.status = 'active'
-                         AND tl.active_until IS NULL
-                        WHERE ul.user_id = (SELECT id FROM actor)
-                    ),
+                    ${DestinationReachSql.ACTOR_CENTER_CTE},
                     target AS (
                         SELECT u.id AS user_id,
                                ul.geom AS home_geom,
                                tl.geom AS travel_geom,
-                               (
-                                   ul.geom IS NOT NULL
-                                   AND u.status = 'active'
-                                   AND u.deleted_at IS NULL
-                                   AND p.visibility_status = 'visible'
-                                   AND ds.incognito = false
-                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
-                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
-                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-                               ) AS discoverable
+                               ${DestinationReachSql.TARGET_DISCOVERABLE} AS discoverable
                         FROM unnest(?::uuid[]) AS requested(user_id)
                         JOIN users u ON u.id = requested.user_id
                         JOIN profiles p ON p.user_id = u.id
@@ -425,80 +380,13 @@ class JdbcDestinationReachRepository(
                     WHERE t.discoverable
                       AND (t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL)
                       -- Ties the actor can already see: never beyond reach, whatever the distance.
-                      -- A conversation counts only when the actor's inbox shows it (the inbox rule,
-                      -- JdbcMessagingConversationLookupSql: they opened it, or it holds a message
-                      -- visible to them; a match is its own tie below). An empty conversation the
-                      -- target opened, or one whose only message moderation holds, is invisible to
-                      -- the actor: unlocking the card for it would say "this person opened a chat".
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM direct_conversations dc
-                          JOIN conversations c ON c.id = dc.conversation_id
-                          WHERE ((dc.user_a_id = a.id AND dc.user_b_id = t.user_id)
-                              OR (dc.user_a_id = t.user_id AND dc.user_b_id = a.id))
-                            AND (
-                                c.created_by_user_id = a.id
-                                OR EXISTS (
-                                    SELECT 1
-                                    FROM messages hm
-                                    WHERE hm.conversation_id = c.id
-                                      AND (
-                                          (hm.deleted_at IS NOT NULL AND hm.moderation_status = 'visible')
-                                          OR (
-                                              hm.deleted_at IS NULL
-                                              AND (
-                                                  hm.moderation_status = 'visible'
-                                                  OR (hm.moderation_status = 'held' AND hm.sender_user_id = a.id)
-                                              )
-                                          )
-                                      )
-                                )
-                            )
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM matches m
-                          WHERE (m.user_a = a.id AND m.user_b = t.user_id)
-                             OR (m.user_a = t.user_id AND m.user_b = a.id)
-                      )
-                      -- Deliberately NOT ties here: "they liked, viewed or flirted with me". A far card
-                      -- shown unlocked for that reason would reveal who liked or viewed a Free member,
-                      -- which is the paid Likes You reveal (S2-2 review). The like itself still honours
-                      -- those ties (reachOf), and liking back from Activity is never refused for distance.
-                      AND NOT EXISTS (
-                          SELECT 1 FROM user_profile_links upl
-                          WHERE upl.status = 'active'
-                            AND ((upl.user_id = a.id AND upl.linked_user_id = t.user_id)
-                              OR (upl.user_id = t.user_id AND upl.linked_user_id = a.id))
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM travel_trips trip
-                          CROSS JOIN actor_center c
-                          WHERE trip.user_id = t.user_id
-                            AND trip.status = 'planned'
-                            AND trip.announce_to_locals = true
-                            AND trip.ends_on >= current_date
-                            AND trip.starts_on <= current_date + 14
-                            AND pynapli_coarse_distance_m(
-                                c.geom,
-                                ST_SetSRID(ST_MakePoint(trip.longitude, trip.latitude), 4326)::geography
-                            ) <= ?
-                      )
-                      AND (
-                          (NOT EXISTS (SELECT 1 FROM actor_center) AND ?::boolean)
-                          OR EXISTS (
-                              SELECT 1
-                              FROM actor_center c
-                              WHERE pynapli_coarse_distance_m(c.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
-                          )
-                      )
+                      AND NOT ${DestinationReachSql.visibleTie(actorExpr = "a.id", targetExpr = "t.user_id")}
+                      AND ${DestinationReachSql.BEYOND_DISTANCE}
                     """.trimIndent(),
                 ).use { statement ->
                     var index = 1
                     statement.setObject(index++, actorUserId)
                     statement.setArray(index++, connection.createArrayOf("uuid", targetUserIds.toTypedArray()))
-                    // The announced-trip tie: always 100 km, as in reachOf.
-                    statement.setDouble(index++, DestinationReachPolicy.REACH_METERS.toDouble())
                     statement.setBoolean(index++, actorWithoutLocationIsBeyond)
                     statement.setDouble(index, reachMeters.toDouble())
                     statement.executeQuery().use { rs ->
@@ -509,4 +397,130 @@ class JdbcDestinationReachRepository(
                 }
         }
     }
+}
+
+/**
+ * The SQL [JdbcDestinationReachRepository.reachOf] and [JdbcDestinationReachRepository.beyondAmong]
+ * share, so the like/chat/Spark rule and the Swipe deck's `beyondReach` hint can't drift. Each query
+ * has an `actor` CTE (`SELECT ?::uuid AS id`), [ACTOR_CENTER_CTE], and a `target t` row with
+ * `home_geom` / `travel_geom`. No fragment adds a positional bind except [BEYOND_DISTANCE] (two, in
+ * order: actorWithoutLocationIsBeyond, then the reach in metres).
+ */
+internal object DestinationReachSql {
+    /** The actor's effective centre (their Travel point while travelling, else home), as a cell. */
+    const val ACTOR_CENTER_CTE: String =
+        """actor_center AS (
+                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
+                        FROM user_locations ul
+                        LEFT JOIN travel_locations tl
+                          ON tl.user_id = ul.user_id
+                         AND tl.status = 'active'
+                         AND tl.active_until IS NULL
+                        WHERE ul.user_id = (SELECT id FROM actor)
+                    )"""
+
+    /**
+     * Whether the target is shown the way the Grid shows people (aliases `u` users, `p` profiles, `ds`
+     * discovery_settings, `ul` user_locations, `tl` active travel_locations, `ars` account_risk_states).
+     * The Grid inner-joins the home location, so no home row means not shown.
+     */
+    const val TARGET_DISCOVERABLE: String =
+        """(
+                                   ul.geom IS NOT NULL
+                                   AND u.status = 'active'
+                                   AND u.deleted_at IS NULL
+                                   AND p.visibility_status = 'visible'
+                                   AND ds.incognito = false
+                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
+                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
+                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                               )"""
+
+    /**
+     * True when the target `t` is beyond reach: the actor has no location and the first bind
+     * (actorWithoutLocationIsBeyond) is true, or the target's EFFECTIVE point (Travel, else home) is
+     * more than the second bind (metres) cell to cell from the actor's centre.
+     */
+    const val BEYOND_DISTANCE: String =
+        """(
+                          (NOT EXISTS (SELECT 1 FROM actor_center) AND ?::boolean)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM actor_center beyond_ac
+                              WHERE pynapli_coarse_distance_m(beyond_ac.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
+                          )
+                      )"""
+
+    /**
+     * A tie the actor can already see between [actorExpr] and [targetExpr] (SQL expressions naming user
+     * ids), as one parenthesised boolean. Needs the query's `actor_center` CTE for the trip tie.
+     *
+     * - A direct conversation the actor's inbox shows (the inbox rule,
+     *   JdbcMessagingConversationLookupSql: they opened it, or it holds a message visible to them). An
+     *   empty conversation the target opened, or one whose only message moderation holds, is invisible
+     *   to the actor: counting it would say "this person opened a chat with you".
+     * - A match, an active profile link, or a "Visiting soon" trip the target announced within
+     *   [DestinationReachPolicy.REACH_METERS] of the actor's centre (always 100 km: G3-G widens only the
+     *   distance test, never what counts as a trip into the actor's area).
+     *
+     * Deliberately NOT ties: anything the target sent the actor (activity_events: views, flirts,
+     * Sparks, album requests) and their likes (swipe_actions). Those are the paid Likes You / Viewed Me
+     * / Activity reveal; a far action allowed because of them would reveal them to a Free member.
+     */
+    fun visibleTie(
+        actorExpr: String,
+        targetExpr: String,
+    ): String =
+        """(
+                        EXISTS (
+                            SELECT 1
+                            FROM direct_conversations tie_dc
+                            JOIN conversations tie_c ON tie_c.id = tie_dc.conversation_id
+                            WHERE ((tie_dc.user_a_id = $actorExpr AND tie_dc.user_b_id = $targetExpr)
+                                OR (tie_dc.user_a_id = $targetExpr AND tie_dc.user_b_id = $actorExpr))
+                              AND (
+                                  tie_c.created_by_user_id = $actorExpr
+                                  OR EXISTS (
+                                      SELECT 1
+                                      FROM messages tie_msg
+                                      WHERE tie_msg.conversation_id = tie_c.id
+                                        AND (
+                                            (tie_msg.deleted_at IS NOT NULL AND tie_msg.moderation_status = 'visible')
+                                            OR (
+                                                tie_msg.deleted_at IS NULL
+                                                AND (
+                                                    tie_msg.moderation_status = 'visible'
+                                                    OR (tie_msg.moderation_status = 'held' AND tie_msg.sender_user_id = $actorExpr)
+                                                )
+                                            )
+                                        )
+                                  )
+                              )
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM matches tie_m
+                            WHERE (tie_m.user_a = $actorExpr AND tie_m.user_b = $targetExpr)
+                               OR (tie_m.user_a = $targetExpr AND tie_m.user_b = $actorExpr)
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM user_profile_links tie_upl
+                            WHERE tie_upl.status = 'active'
+                              AND ((tie_upl.user_id = $actorExpr AND tie_upl.linked_user_id = $targetExpr)
+                                OR (tie_upl.user_id = $targetExpr AND tie_upl.linked_user_id = $actorExpr))
+                        )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM travel_trips tie_trip
+                            CROSS JOIN actor_center tie_ac
+                            WHERE tie_trip.user_id = $targetExpr
+                              AND tie_trip.status = 'planned'
+                              AND tie_trip.announce_to_locals = true
+                              AND tie_trip.ends_on >= current_date
+                              AND tie_trip.starts_on <= current_date + 14
+                              AND pynapli_coarse_distance_m(
+                                  tie_ac.geom,
+                                  ST_SetSRID(ST_MakePoint(tie_trip.longitude, tie_trip.latitude), 4326)::geography
+                              ) <= ${DestinationReachPolicy.REACH_METERS}
+                        )
+                    )"""
 }

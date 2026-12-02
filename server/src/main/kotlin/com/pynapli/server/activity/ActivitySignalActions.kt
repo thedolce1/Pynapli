@@ -48,7 +48,11 @@ internal class ActivitySignalActions(
         activityBroadcaster.publishActivityDelta(recipientUserId, eventType)
     }
 
-    /** G3-C: someone in another city needs Select (DestinationReachPolicy); refusals are capped. */
+    /**
+     * G3-C: someone in another city needs Select (DestinationReachPolicy); refusals are capped. Only
+     * ties the actor can see count: a Spark or view they received is not one (it would reveal the paid
+     * Activity list), so replying to a far Spark with a Spark needs Select too.
+     */
     private suspend fun requireWithinReach(
         actorUserId: UUID,
         targetUserId: UUID,

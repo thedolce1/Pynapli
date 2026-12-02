@@ -133,8 +133,11 @@ class SwipeService(
      * only become a match if that person happened to come up in the viewer's Swipe deck, so likes
      * (including ones delivered from Psync) often went nowhere. Same rules as a Swipe like: blocks,
      * risk, rate limit, the 24h travel like tail, activity, match push and match conversation.
-     * Reach (S2-2): a like from the target is a tie (DestinationReachPolicy), so liking back is never
-     * refused for distance, near or far, on any plan.
+     * Reach: never refused for distance, near or far, on any plan, and it never consults
+     * DestinationReachPolicy. It is the policy's mutual-like exception by construction:
+     * likeBackTransaction records the like only when the target's like is live (else
+     * LIKE_BACK_NOT_AVAILABLE, the same answer at any distance) and makes the match in the same
+     * transaction, so it never reveals more than the match itself does.
      */
     suspend fun likeBack(
         viewerUserId: UUID,
