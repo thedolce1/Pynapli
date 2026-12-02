@@ -109,6 +109,31 @@ internal class SwipeSubmitAction(
         if (noteText != null && !preconditions.targetAcceptsNotes) {
             throw SwipeException("PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED")
         }
+        // A Pineapple Like (with or without a note) spends its unit inside the record transaction, so
+        // a retry, a second request for the same person, or a failed insert can never cost the user a
+        // unit for nothing.
+        // Without a subscription service nothing is metered, as before.
+        val spendInventory =
+            when {
+                subscriptionService == null -> null
+                action == SwipeAction.PINEAPPLE_LIKE -> SwipeInventorySpend.PINEAPPLE_LIKE
+                else -> null
+            }
+        // What the plan includes this period (Social 1, Select 5 Pineapple Likes a week), from the
+        // cached entitlement. Resolved only for a Pineapple Like, so likes and passes pay nothing.
+        val includedAllowance =
+            spendInventory?.let { spend -> subscriptionService?.includedAllowance(viewerUserId, spend.inventoryType) }
+        // No Pineapple Like to spend: answered here, before the reach decision, so it is the same answer
+        // after the same work whether or not a far target liked the viewer. Without it a far liker's
+        // ALLOWED_IF_MATCH path ran a record transaction and rolled back on the empty inventory, a
+        // measurable delay a non-liker never paid (a timing Likes You oracle, privacy review
+        // 2026-12-02). It reads only the viewer's own balance, from the rows the record spends;
+        // the spend inside the record transaction stays the authority for races.
+        if (spendInventory != null &&
+            !repository.hasPremiumInventory(viewerUserId, spendInventory.inventoryType, includedAllowance, clock.instant())
+        ) {
+            throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
+        }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
         // S2-2: the deck marks such cards (`beyondReach`, the same rule: only ties the viewer can see),
@@ -128,21 +153,6 @@ internal class SwipeSubmitAction(
             com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
             else -> Unit
         }
-
-        // A Pineapple Like (with or without a note) spends its unit inside the record transaction, so
-        // a retry, a second request for the same person, or a failed insert can never cost the user a
-        // unit for nothing.
-        // Without a subscription service nothing is metered, as before.
-        val spendInventory =
-            when {
-                subscriptionService == null -> null
-                action == SwipeAction.PINEAPPLE_LIKE -> SwipeInventorySpend.PINEAPPLE_LIKE
-                else -> null
-            }
-        // What the plan includes this period (Social 1, Select 5 Pineapple Likes a week), from the
-        // cached entitlement. Resolved only for a Pineapple Like, so likes and passes pay nothing.
-        val includedAllowance =
-            spendInventory?.let { spend -> subscriptionService?.includedAllowance(viewerUserId, spend.inventoryType) }
 
         suspend fun record(requireMatch: Boolean): SwipeActionResult =
             profile("swipe.action.record") {
@@ -165,9 +175,10 @@ internal class SwipeSubmitAction(
         var result = record(requireMatch = onlyIfMatch)
         if (onlyIfMatch && result.match == null) {
             // A far like allowed only if it matched did not: the target's like went between the check
-            // and the record (rewound, its Travel tail lapsed, an unmatch: requiredMatchMissing), there
-            // was no Pineapple Like to spend, or the insert did not land. Nothing was recorded or spent. Any answer but the match must be the one a
-            // far person who never liked the viewer gets, or it would say "they liked you": so answer
+            // and the record (rewound, its Travel tail lapsed, an unmatch: requiredMatchMissing), the
+            // last Pineapple Like was spent by a racing request, or the insert did not land. Nothing was
+            // recorded or spent. Any answer but the match must be the one a far person who never liked
+            // the viewer gets, or it would say "they liked you": so answer
             // as for any far like, counted against the cap. If a visible tie or reach appeared
             // meanwhile, record it normally (and an empty inventory then answers as usual).
             when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {

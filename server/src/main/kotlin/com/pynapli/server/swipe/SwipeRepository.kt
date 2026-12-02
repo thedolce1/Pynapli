@@ -34,6 +34,19 @@ interface SwipeRepository {
         expectedCellKey: String? = null,
     ): SwipeDeckResult
 
+    /**
+     * Whether [userId] holds a unit of [inventoryType] to spend now, from the same rows the record
+     * transaction spends (this period's included allowance granted first, as the spend does). Read
+     * before the reach decision so an empty inventory is answered the same for every target (reach-tie
+     * privacy review 2026-12-02). Default: true (the record's own spend decides).
+     */
+    suspend fun hasPremiumInventory(
+        userId: UUID,
+        inventoryType: String,
+        includedAllowance: com.pynapli.server.subscriptions.IncludedAllowance?,
+        now: java.time.Instant,
+    ): Boolean = true
+
     suspend fun upsertDeckSession(
         session: SwipeDeckSessionRecord,
         cards: List<SwipeDeckSessionCardRecord>,

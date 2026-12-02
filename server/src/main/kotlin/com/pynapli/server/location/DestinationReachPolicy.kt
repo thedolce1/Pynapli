@@ -472,6 +472,11 @@ internal object DestinationReachSql {
      * Deliberately NOT ties: anything the target sent the actor (activity_events: views, flirts,
      * Sparks, album requests) and their likes (swipe_actions). Those are the paid Likes You / Viewed Me
      * / Activity reveal; a far action allowed because of them would reveal them to a Free member.
+     *
+     * Not mirrored from the inbox: its contact-block filters (messages from a sender hiding from the
+     * actor). Every caller that answers the actor (chat, Spark, album request, Swipe like) refuses a
+     * target hiding from the actor BEFORE asking for reach, and the profile-view check answers the
+     * actor nothing, so a thread visible only through such a sender is never reached here.
      */
     fun visibleTie(
         actorExpr: String,

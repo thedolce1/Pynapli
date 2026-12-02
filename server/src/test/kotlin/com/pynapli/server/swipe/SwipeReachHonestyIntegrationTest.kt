@@ -325,20 +325,26 @@ class SwipeReachHonestyIntegrationTest :
             }
         }
 
-        "a far Pineapple Like with nothing to spend answers as if they never liked the viewer" {
+        "a far Pineapple Like with nothing to spend answers the same, before reach, whether or not they liked the viewer" {
             runBlocking {
-                // The Free viewer holds no Pineapple Like. Before, the mutual-like path answered
-                // PINEAPPLE_LIKE_INVENTORY_REQUIRED for a far person who liked them and
-                // DESTINATION_SELECT_REQUIRED for anyone else: a free Likes You oracle.
+                // The Free viewer holds no Pineapple Like. The inventory is answered before the reach
+                // decision, so a far liker and a far non-liker get the same code after the same work
+                // (no record transaction, no rollback): neither a code nor a timing Likes You oracle.
+                val farNonLiker = UUID.fromString("00000000-0000-0000-0000-00000000d208")
+                dataSource.insertDiscoverableUser(farNonLiker, "Far Stranger", age = 36, longitude = -121.4945, latitude = 38.5817)
                 subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
                 val swipe = service()
                 val theirDeck = swipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
                 assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
 
                 val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
-                val refused = assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.PINEAPPLE_LIKE)) }
-                assertEquals(DestinationReachPolicy.SELECT_REQUIRED_CODE, refused.code)
+                val toLiker = assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.PINEAPPLE_LIKE)) }
+                val toStranger =
+                    assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(farNonLiker, SwipeAction.PINEAPPLE_LIKE)) }
+                assertEquals("PINEAPPLE_LIKE_INVENTORY_REQUIRED", toLiker.code)
+                assertEquals(toLiker.code, toStranger.code)
                 assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, farNonLiker))
             }
         }
 
