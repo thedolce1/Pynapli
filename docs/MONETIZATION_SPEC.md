@@ -205,7 +205,9 @@ Included:
 - Saved filter presets (every filter itself is free since founder decision 2)
 - Incognito
 - Travel mode
-- Priority Likes
+- Priority Likes (not built as a Select perk. Since S2-3 every plan's Pineapple Like is what puts the
+  sender first: Pineapple Like senders lead the bounded "they liked you" mix in the recipient's Swipe
+  deck, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)". Whether Select likes get more is a founder call.)
 - 5 Pineapple Likes every week
 - 1 Boost every month
 - Notes on Pineapple Likes (any Pineapple Like can carry one)
