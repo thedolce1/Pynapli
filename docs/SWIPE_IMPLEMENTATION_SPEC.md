@@ -637,56 +637,89 @@ Ranking should avoid:
 - Punishing free users so hard the deck feels dead
 - Rewarding spammy behavior
 
-### Ranking (S2-3, 2026-12-02; written, not yet built or run)
+### Ranking (S2-3, 2026-12-02; review fixes 2026-12-02; written, not yet built or run)
 
-What the deck does today (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRelaxation`):
+What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRelaxation`,
+`SwipeDeckQueryAction`, `SwipeDeckNaturalOrder`):
 
-- **Order.** Rank tier, then soft score, then the coarse km bucket, then a tiebreak, then the id.
+- **Order.** Relaxation rung, then rank tier, then soft score, then the public distance band, then a
+  keyed tiebreak, then the id. Every key before the tiebreak is something the card shows, so within one
+  visible group the order carries no information.
+  - Rung: 0 for the viewer's own filters, then the ladder rung a relaxed card first passes (see "Default
+    Deck / Never-Empty"). Relaxed cards say "Outside your filters".
   - Tiers are the Grid's (`GridActivitySql`, so the two surfaces agree): 0 boosted, 1 active with an
     approved public photo, 2 dormant (no activity in 30 days) or photo-less.
   - Soft score: with "Prefer verified" on, +1 for a photo-verified person and +1 more when they are
     couple-verified for this viewer (exactly the couple badge, `CoupleVerifiedFilterSql`).
-  - The km bucket is unchanged (L-08: whole km cell to cell; a person who hides distance gets a
-    pseudo-random bucket seeded by the viewer's cell).
-  - The tiebreak is seeded per viewer and UTC day (`SwipeDeckRotation`: md5 of
-    `deck:<viewer>:<day>` and the candidate id), so two viewers in one cell see different orders among
+  - Band: exactly the band the card's distance label shows (`pynapli_public_distance_m`: one "1 km"
+    band under 2 km, whole km to 10 km, then 5, 10, 25 and 50 km steps). Someone who hides distance is
+    placed by the band of a pseudo-random bucket (L-08) seeded from the viewer's cell with the
+    server-only key (`SwipeRankingKey.hmacHex("hidden:<cell>")`), so the placement can't be recomputed.
+  - The tiebreak is an HMAC (server-only key, `SwipeRankingKey`) of the viewer and UTC day
+    (`SwipeDeckRotation`) with the candidate id, so two viewers in one cell see different orders among
     equals and a returning viewer gets a fresh order each day. The day is the deck session's, so pages
     of one deck keep one order across midnight. A Psync deck seeds from the smaller partner id.
 - **Boost.** Unchanged: at most one boosted card in every four (see "Boost / Super Boost"). The slots
-  now count from the card's deck position, so the cap holds across pages and across the relaxed append.
+  count from the card's deck position, so the cap holds across pages and across the relaxed rungs.
 - **"They liked you" mix (Pineapple Like prioritizes the sender).** People with a live like or
-  Pineapple Like on the viewer (a travel like only within its 24 h tail) who sit beyond the page in
-  natural order are mixed in. They only go at liker slots: one candidate slot per block of five deck
-  positions, at an offset hashed from viewer, day and block, used only when it is at least five
-  positions after the previous block's slot. That makes at most one in any five consecutive cards, about
-  one in eight on average, at positions no fixed pattern predicts. Pineapple Like senders come first. A
-  liker already on the page in natural order keeps their place. A boost slot wins a collision. Once
-  no ordinary card is left, the remaining ones follow in order.
-  - Privacy: a lifted liker's card is exactly like any other card (no field, no badge). They must pass
-    every filter, block, hide, contact block, unmatch and radius rule like anyone else. A Psync deck never
-    lifts likers, so one partner's likers are never shown to the other.
-  - Accepted residual: someone who knows the algorithm can compute their own liker slots. A card at a
-    slot is usually an ordinary card, so this does not mark anyone as a liker.
+  Pineapple Like on the viewer (a travel like only within its 24 h tail; one scan of the viewer's
+  incoming likes per rank, `viewer_likers`) who sit past the page window in natural order may be lifted
+  onto the page:
+  - only at liker slots: one candidate slot per block of five deck positions, at an offset keyed from
+    viewer, day and block, used only when it is at least five positions after the previous block's
+    slot (at most one in any five consecutive cards, about one in eight on average);
+  - only within their own visible group: the lifted card's rung, tier, soft score and band (or "hidden")
+    must equal those of the regular card next in line or the last one placed. Natural order is sorted by
+    that key, so this is also the group of the page's last regular card, and the lifted card never sits
+    out of order against the cards around it. A candidate that fits no slot in its group is not dealt on
+    that page; it comes later in natural order;
+  - Pineapple Like senders first; a liker already inside the page window keeps their place; a boost slot
+    wins a collision;
+  - never someone whose pass by the viewer has just recycled (they keep natural order), and at most one
+    lift per liker per viewer per UTC day: someone already dealt to the viewer today (any deck session,
+    `swipe_deck_cards`) keeps natural order;
+  - never on a Psync deck, so one partner's likers are never shown to the other.
+- **Privacy of the mix (what holds).** Likes You is paid, so a Free member must not be able to tell
+  who liked them from the deck. A lifted liker's card is exactly like any other card (no field, no
+  badge), passes every filter, block, hide, contact block, unmatch and radius rule, and sits among cards
+  that show the same thing (rung, photo or not, verified badges with "Prefer verified", distance band)
+  in an order nobody outside the server can compute (keyed tiebreak, keyed liker slots, keyed hidden
+  placement). So no single card is visibly out of place. Residuals, accepted:
+  - inside its group a lifted liker is indistinguishable from a natural card, but it arrives earlier
+    than it would have; across many sessions the same top likers could tend to show up early. Bounded by
+    the one-lift-a-day rule above and the one-in-five slot cap; nothing tells which early card was lifted;
+  - a lift only happens when the liker's group continues past the page, so in a large group a liker
+    comes a little sooner than in a small one. That says "someone here may have liked you", never who.
 - **Pass recycling (founder decision 2026-12-01).** A solo pass older than 30 days no longer excludes
-  the person (`SwipePassRecycling`); they can be dealt again, ranked like anyone else.
+  the person (`SwipePassRecycling`); they can be dealt again, ranked like anyone else (never lifted as a
+  liker, see above).
   - Never recycled: likes and Pineapple Likes, Psync-delivered decisions, and any pair with an unmatch,
-    a block or a safety report either way.
+    a block either way or a safety report either way.
   - The 30 days run from the live pass, so a rewound and re-made pass starts again.
-  - The same rule is applied by the rank, the cached window's swiped check and the action eligibility
-    checks. Recording a new decision on such a person retires the expired pass (`rewound_at`, kept as
-    history) under the pair lock.
+  - The same rule is applied by the rank, the swiped check and the action eligibility checks. Recording
+    a new decision on such a person retires the expired pass under the pair lock: `rewound_at` set and
+    `retired_reason = 'pass_expired'` (V146), so the data export says "expired after 30 days", not
+    "rewound". A pass replaced by a like-back from Activity is marked `replaced_by_like_back` the same way.
   - Rewind is unchanged (24 hours, latest decision). Psync decks still exclude every live decision of
     either partner.
-- **Rank cache: bypassed.** The order and scores are per viewer and day, so a window can't be shared
-  across a cell any more. A per-viewer window is exclusion-free and a returning member has usually
-  swiped most of it, so every deck now ranks for its viewer. The cache class stays for S2-5. Cost:
-  default decks were shared cache hits under load, so the Swipe load test
-  (`scripts/swipe-api-load-test.ps1`) must be rerun before this ships. Cross-viewer sharing (for
-  example a shared candidate set with the per-viewer order applied after it) is the dense-metro work
-  (S2-5).
+- **Rank caching: the deck session's stored order.** The order and scores are per viewer and day, so
+  the shared cell-keyed rank cache stays bypassed (its class stays for S2-5). Instead, page 1 of a deck
+  session ranks the whole radius once and stores its natural order on the session
+  (`swipe_deck_sessions.natural_order`, V145: up to 200 unboosted ids plus the boosted, each with its
+  relaxation rung, the cell it was ranked from, and whether the list is complete). Later pages re-rank
+  only the ids still left (a forced-id rank: every eligibility rule and filter runs again for them, as do
+  the swiped check, blocks both ways, hides, contact blocks, unmatches, the session's dealt cards and the
+  "who liked me" lookup, and the cards carry fresh data). The whole radius is ranked again only when the
+  list runs short of a page, the viewer's cell changed, or the strict list ran thin (so the ladder can
+  relax). Per viewer only, never shared; pruned with its session (`SwipeDeckPruneWorker`). The Swipe
+  load test (`scripts/swipe-api-load-test.ps1`) must be rerun before this ships.
+- **The Grid** shares the V95 placement functions with a public seed (the cell). That is fine there:
+  the Grid lifts no likers, so its order has nothing to hide beyond what L-08 already covers.
 - **Relaxation.** See "Default Deck / Never-Empty".
-- Tests: `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest` (ladder),
-  client `SwipeOutsideFiltersTagTest`.
+- Tests: `SwipeRankingIntegrationTest` (tiers, rotation, group-bound lifts against a control deal, a
+  mixed-deck walk that visible keys never go backwards on a page or across pages, rung order, recycled
+  and dealt-today likers, pass recycling with blocks either way and reports either way, ladder marks,
+  Boost cap), `SwipeDeckPlacementTest`, `SwipeServiceTest` (ladder), client `SwipeOutsideFiltersTagTest`.
 
 ## Default Deck / Never-Empty
 
@@ -704,10 +737,13 @@ A fresh deck never feels dead because filters were left at defaults or the area 
    5. "Verified only" (and face / age verified) and Who (Linked / Singles);
    6. the radius doubled, rounded up to its step and capped (S2-2: a Free or Social viewer at home
       relaxes no farther than their contact reach; a browsed city no farther than 100 km).
-   Every card a rung deals carries `outsideYourFilters: true` and the app shows a small "Outside your
-   filters" tag on it. The merged page is laid out once from its deck position (`SwipeDeckPlacement`),
-   so the Boost and liker caps hold across the append, and a boosted or liker card from a rung never
-   jumps an in-filter card.
+   The ladder is ONE rank (S2-3 review): it filters by the widest rung, gives each person
+   `relax_level`, the first rung they pass, and orders by it first, so every card of an earlier rung
+   comes before any card of a later one. Every relaxed card carries `outsideYourFilters: true` and the
+   app shows a small "Outside your filters" tag on it. The page is laid out once from its deck position
+   (`SwipeDeckPlacement`), so the Boost and liker caps hold across the rungs; a boosted card from a rung
+   never jumps an in-filter card, and a liker is never lifted across rungs (the rung is part of its
+   visible group).
 
 A locked filter (dealbreaker) never relaxes at any rung, and neither do identity filters (gender,
 orientation): a relaxed deck must never show people the viewer explicitly excluded. Never relaxed,
@@ -1027,10 +1063,12 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Never-empty deck: `SwipeDeckRelaxation` relaxes soft filters when a deck is below low water
   (a ladder since S2-3, see the S2-3 item); dealbreakers, identity filters (gender/orientation) and
   "Verified couples only" stay hard.
-- [ ] S2-3 ranking (written 2026-12-02, not yet built or run): Grid tiers, per-viewer daily rotation,
-  the bounded "they liked you" mix with Pineapple Like senders first, couple-verified in "Prefer
-  verified", passes recycling after 30 days, the relaxation ladder with `outsideYourFilters` and the
-  Boost cap across the append; the shared rank cache is bypassed (see "Ranking (S2-3)"). Tests:
+- [ ] S2-3 ranking (written 2026-12-02, review fixes the same day, not yet built or run): Grid tiers,
+  order by visible group (rung, tier, soft score, public band) then a keyed daily tiebreak, the bounded
+  "they liked you" mix lifted only within the liker's visible group (Pineapple first, once a day, never
+  after a recycled pass), couple-verified in "Prefer verified", passes recycling after 30 days (V146
+  `retired_reason`), the relaxation ladder as one rank with `outsideYourFilters` and the Boost cap across
+  it; later pages re-rank the session's stored natural order (V145) (see "Ranking (S2-3)"). Tests:
   `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest`,
   `SwipeOutsideFiltersTagTest`.
 - [x] Compose stack renders only 2–3 cards; physics-based gestures; image preloading.
