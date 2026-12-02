@@ -109,3 +109,9 @@ internal fun newSwipeActionId(random: Random = Random.Default): String {
         append(hex.substring(20, 32))
     }
 }
+
+/** Shown while queued swipes wait for the connection; cleared as soon as the server answers again. */
+internal const val SWIPE_RETRY_NOTICE = "Swipe saved. We will retry when the connection is back."
+
+/** Drops the offline "we will retry" notice once the server has answered a queued swipe. */
+internal fun SwipeUiState.withoutStaleRetryNotice(): SwipeUiState = if (errorMessage == SWIPE_RETRY_NOTICE) copy(errorCode = null, errorMessage = null) else this

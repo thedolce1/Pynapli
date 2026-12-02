@@ -421,7 +421,7 @@ class SwipeStateHolder(
                                     isSubmitting = false,
                                     pendingActionCount = pendingActions.size,
                                     errorCode = result.error.code,
-                                    errorMessage = "Swipe saved. We will retry when the connection is back.",
+                                    errorMessage = SWIPE_RETRY_NOTICE,
                                 )
                             }
                             return dropped
@@ -436,7 +436,7 @@ class SwipeStateHolder(
                         if (code == SWIPE_CARD_ALREADY_USED) {
                             pendingActions.removeAt(0)
                             persistPendingActions()
-                            _state.update { it.copy(pendingActionCount = pendingActions.size) }
+                            _state.update { it.copy(pendingActionCount = pendingActions.size).withoutStaleRetryNotice() }
                             continue
                         }
                         if (code in STALE_DECK_CODES || code == INVALID_SWIPE_TARGET || code == INVALID_BROWSE_TOKEN) {
@@ -447,7 +447,9 @@ class SwipeStateHolder(
                                 INVALID_BROWSE_TOKEN -> dropped.browseEnded += 1
                                 else -> dropped.stale += 1
                             }
-                            _state.update { it.copy(pendingActionCount = pendingActions.size) }
+                            // The server answered, so an earlier "we will retry" notice no longer holds and
+                            // must not mask the honest drop message below.
+                            _state.update { it.copy(pendingActionCount = pendingActions.size).withoutStaleRetryNotice() }
                             continue
                         }
                         pendingActions.removeAt(0)

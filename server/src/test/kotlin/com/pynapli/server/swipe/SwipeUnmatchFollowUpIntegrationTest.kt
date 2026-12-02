@@ -11,8 +11,14 @@ import com.pynapli.server.messaging.MessagingException
 import com.pynapli.server.messaging.MessagingService
 import com.pynapli.server.psync.psyncAlreadySettledTargets
 import com.pynapli.server.safety.JdbcBlockRepository
+import com.pynapli.server.subscriptions.LinkedPartnerSubscriptionRecord
+import com.pynapli.server.subscriptions.StoredEntitlementRecord
+import com.pynapli.server.subscriptions.SubscriptionRecord
+import com.pynapli.server.subscriptions.SubscriptionRepository
+import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.SendMessageRequestDto
+import com.pynapli.shared.network.dto.SubscriptionTier
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import com.pynapli.shared.network.dto.UnmatchRequestDto
@@ -20,6 +26,7 @@ import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.sql.DataSource
@@ -64,17 +71,21 @@ class SwipeUnmatchFollowUpIntegrationTest :
                 unmatchLookup = JdbcUnmatchLookup(dataSource),
             )
 
-        fun activityService(withUnmatchLookup: Boolean = true) =
-            ActivityService(
-                JdbcActivityRepository(
-                    dataSource,
-                    contactBlockTokens =
-                        com.pynapli.server.contactblocks.ContactBlockTokens
-                            .localDevelopment(),
-                ),
-                blockRepository = JdbcBlockRepository(dataSource),
-                unmatchLookup = if (withUnmatchLookup) JdbcUnmatchLookup(dataSource) else null,
-            )
+        // [selectViewer]: a Select member sees every liker (Free reveals only the newest; the rest are gated).
+        fun activityService(
+            withUnmatchLookup: Boolean = true,
+            selectViewer: UUID? = null,
+        ) = ActivityService(
+            JdbcActivityRepository(
+                dataSource,
+                contactBlockTokens =
+                    com.pynapli.server.contactblocks.ContactBlockTokens
+                        .localDevelopment(),
+            ),
+            blockRepository = JdbcBlockRepository(dataSource),
+            unmatchLookup = if (withUnmatchLookup) JdbcUnmatchLookup(dataSource) else null,
+            subscriptionService = selectViewer?.let { SubscriptionService(SelectOnlySubscriptions(it)) },
+        )
 
         fun seed(vararg names: String): List<UUID> =
             names.mapIndexed { index, name ->
@@ -334,9 +345,11 @@ class SwipeUnmatchFollowUpIntegrationTest :
                     a.toString(),
                     session,
                 )
-                val activity = activityService()
+                val activity = activityService(selectViewer = t)
                 val before = activity.listActivity(t, tabText = "flirts").items
-                assertEquals(b.toString(), before.single { it.actorUserId == a.toString() }.pairUserId)
+                // The two likes show as ONE "liked you together" card (one of them as actor, the other as pair).
+                val together = before.single()
+                assertEquals(setOf(a.toString(), b.toString()), setOf(together.actorUserId, together.pairUserId))
 
                 swipe.unmatch(t, UnmatchRequestDto(b.toString()))
 
@@ -536,3 +549,40 @@ private fun DataSource.pushStatus(id: UUID): String =
             }
         }
     }
+
+/** [selectUser] holds an active Select subscription; nobody else has one. */
+private class SelectOnlySubscriptions(
+    private val selectUser: UUID,
+) : SubscriptionRepository {
+    override suspend fun findBestActiveOwnSubscription(
+        userId: UUID,
+        now: Instant,
+    ): SubscriptionRecord? =
+        if (userId != selectUser) {
+            null
+        } else {
+            SubscriptionRecord(
+                subscriptionId = UUID.randomUUID(),
+                userId = userId,
+                tier = SubscriptionTier.SELECT,
+                status = "active",
+                currentPeriodStart = now.minusSeconds(86_400),
+                currentPeriodEnd = now.plusSeconds(86_400 * 30L),
+            )
+        }
+
+    override suspend fun findBestActiveLinkedPartnerSubscription(
+        userId: UUID,
+        now: Instant,
+    ): LinkedPartnerSubscriptionRecord? = null
+
+    override suspend fun findBestActiveStoredEntitlement(
+        userId: UUID,
+        now: Instant,
+    ): StoredEntitlementRecord? = null
+
+    override suspend fun consumePineappleLikeInventory(
+        userId: UUID,
+        now: Instant,
+    ): Boolean = false
+}
