@@ -75,11 +75,12 @@ fun SwipeScreen(
         stateHolder.load(ownerUserId = viewerUserId)
     }
 
-    // S2-2 reach honesty: a Like or Pineapple Like on a card the server marked beyond the viewer's reach
-    // is never sent. The card stays, the upsell row says why, and the Select plans open. True when the
-    // like was stopped.
-    val upsellIfBeyondReach: (SwipeCardDto, String) -> Boolean = { card, action ->
-        val stopped = stateHolder.stopLikeBeyondReach(card, action)
+    // S2-2 reach honesty (founder decision 2026-12-02, "try it, match if mutual"): a like on a card
+    // marked beyond reach is sent; the server records it when there is a tie. Only a card the server
+    // already refused for reach in this deck is stopped here: it stays, the upsell row says why, and the
+    // Select plans open. True when the like was stopped.
+    val upsellIfReachRefused: (SwipeCardDto, String) -> Boolean = { card, action ->
+        val stopped = stateHolder.stopLikeAfterReachRefusal(card, action)
         if (stopped) onOpenStore(StorePaywallFocus.Select)
         stopped
     }
@@ -168,7 +169,7 @@ fun SwipeScreen(
         onPass = { requestedAction = SwipeAction.PASS },
         onPineappleLike = {
             state.topCard?.let { card ->
-                if (!upsellIfBeyondReach(card, SwipeAction.PINEAPPLE_LIKE)) {
+                if (!upsellIfReachRefused(card, SwipeAction.PINEAPPLE_LIKE)) {
                     pineappleSheetCard = card
                     pineappleNoteText = ""
                 }
@@ -176,9 +177,9 @@ fun SwipeScreen(
         },
         onLike = {
             val top = state.topCard
-            if (top == null || !upsellIfBeyondReach(top, SwipeAction.LIKE)) requestedAction = SwipeAction.LIKE
+            if (top == null || !upsellIfReachRefused(top, SwipeAction.LIKE)) requestedAction = SwipeAction.LIKE
         },
-        onLockedLike = { card -> upsellIfBeyondReach(card, SwipeAction.LIKE) },
+        onLockedLike = { card -> upsellIfReachRefused(card, SwipeAction.LIKE) },
         modifier = modifier,
         deckCovered =
             deckCovered ||
@@ -274,7 +275,7 @@ fun SwipeScreen(
                 val card = selectedProfileCard
                 if (card != null) {
                     dismissProfile()
-                    if (!upsellIfBeyondReach(card, SwipeAction.LIKE)) {
+                    if (!upsellIfReachRefused(card, SwipeAction.LIKE)) {
                         scope.launch { stateHolder.submitAction(card, SwipeAction.LIKE) }
                     }
                 }

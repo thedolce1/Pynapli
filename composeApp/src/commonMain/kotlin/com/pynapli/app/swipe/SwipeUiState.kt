@@ -29,6 +29,10 @@ data class SwipeUiState(
     val contactReachMeters: Int? = null,
     val browsing: Boolean = false,
     val browsePlaceLabel: String? = null,
+    // S2-2: cards whose like the server refused for reach in this deck (DESTINATION_SELECT_REQUIRED, or
+    // the far-attempt cap). The next like on one of them upsells without a request; cleared on a new
+    // deck. A `beyondReach` card not in here still sends its like (founder decision 2026-12-02).
+    val reachRefusedUserIds: Set<String> = emptySet(),
 ) {
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null

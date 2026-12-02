@@ -47,6 +47,7 @@ class SwipeCardGestureTest {
         requested: () -> String? = { null },
         onActionConsumed: () -> Unit = {},
         initialCards: List<SwipeCardDto> = cards,
+        likeLockedUserIds: Set<String> = emptySet(),
     ) {
         setContent {
             var deck by remember { mutableStateOf(initialCards) }
@@ -82,6 +83,7 @@ class SwipeCardGestureTest {
                             },
                             onPineappleGesture = { recorder.pineappleGestures += it.userId },
                             onLockedLike = { recorder.lockedLikes += it.userId },
+                            likeLockedUserIds = likeLockedUserIds,
                         )
                     }
                 }
@@ -168,12 +170,35 @@ class SwipeCardGestureTest {
         }
 
     @Test
-    fun aSwipeRightOnABeyondReachCardSnapsBackAndAsksForTheUpsell() =
+    fun aSwipeRightOnABeyondReachCardLeavesAndIsSent() =
         runComposeUiTest {
-            // S2-2: liking this person needs Select. The card springs back (no like is sent) and the
-            // screen is asked to show why; Pass stays free.
+            // S2-2, founder decision 2026-12-02 ("try it, match if mutual"): the mark is a hint only; the
+            // like leaves the deck and is sent (the server records it when there is a tie).
             val recorder = Recorder()
             setStack(recorder, initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card })
+
+            onNodeWithTag(SwipeTestTags.NEEDS_SELECT_PILL, useUnmergedTree = true).assertExists()
+            onNodeWithTag(SwipeTestTags.TOP_CARD).performTouchInput {
+                swipe(start = center, end = Offset(width * 0.95f, centerY), durationMillis = 120)
+            }
+            mainClock.advanceTimeBy(1_000)
+            waitForIdle()
+
+            assertEquals(listOf("a" to SwipeAction.LIKE), recorder.swiped)
+            assertTrue(recorder.lockedLikes.isEmpty())
+        }
+
+    @Test
+    fun aSwipeRightOnACardRefusedForReachSnapsBackAndAsksForTheUpsell() =
+        runComposeUiTest {
+            // The server already refused a like on this card in this deck: the card springs back (no
+            // second request) and the screen is asked to show why; Pass stays free.
+            val recorder = Recorder()
+            setStack(
+                recorder,
+                initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card },
+                likeLockedUserIds = setOf("a"),
+            )
 
             onNodeWithTag(SwipeTestTags.TOP_CARD).performTouchInput {
                 swipe(start = center, end = Offset(width * 0.95f, centerY), durationMillis = 120)
@@ -195,7 +220,7 @@ class SwipeCardGestureTest {
         }
 
     @Test
-    fun theLikeButtonOnABeyondReachCardKeepsTheCard() =
+    fun theLikeButtonOnABeyondReachCardSendsTheLike() =
         runComposeUiTest {
             val recorder = Recorder()
             var requested by mutableStateOf<String?>(null)
@@ -204,6 +229,27 @@ class SwipeCardGestureTest {
                 requested = { requested },
                 onActionConsumed = { requested = null },
                 initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card },
+            )
+
+            requested = SwipeAction.LIKE
+            mainClock.advanceTimeBy(600)
+            waitForIdle()
+
+            assertEquals(listOf("a" to SwipeAction.LIKE), recorder.swiped)
+            assertTrue(recorder.lockedLikes.isEmpty())
+        }
+
+    @Test
+    fun theLikeButtonOnACardRefusedForReachKeepsTheCard() =
+        runComposeUiTest {
+            val recorder = Recorder()
+            var requested by mutableStateOf<String?>(null)
+            setStack(
+                recorder,
+                requested = { requested },
+                onActionConsumed = { requested = null },
+                initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card },
+                likeLockedUserIds = setOf("a"),
             )
 
             requested = SwipeAction.LIKE

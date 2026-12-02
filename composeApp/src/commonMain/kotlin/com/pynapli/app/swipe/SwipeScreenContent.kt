@@ -65,7 +65,8 @@ internal fun SwipeScreenContent(
     onPineappleLike: () -> Unit,
     onLike: () -> Unit,
     modifier: Modifier = Modifier,
-    // S2-2: a swipe right on a card the server marked beyond reach (the card snaps back).
+    // S2-2: a swipe right on a card the server already refused for reach in this deck (the card snaps
+    // back); a card merely marked beyond reach still leaves and its like is sent.
     onLockedLike: (SwipeCardDto) -> Unit = {},
     // Something covers the deck (the match moment, a sheet): keys stay with it, and the stage takes
     // focus back when it closes so the arrow keys keep working without a click.
@@ -322,6 +323,7 @@ private fun SwipeDeckArea(
             else -> {
                 SwipeCardStack(
                     cards = state.cards,
+                    likeLockedUserIds = state.reachRefusedUserIds,
                     enabled = !state.actionQueueFull,
                     requestedAction = requestedAction,
                     distanceUnit = distanceUnit,

@@ -36,4 +36,7 @@ internal object SwipeTestTags {
 
     // S2-2: "Liking people farther than 100 km away needs Select" over the deck.
     const val CONTACT_REACH_NOTE = "swipe-contact-reach-note"
+
+    // S2-2: the "Needs Select" hint on a card marked beyond reach (its like is still sent).
+    const val NEEDS_SELECT_PILL = "swipe-card-needs-select-pill"
 }

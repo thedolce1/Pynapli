@@ -9,6 +9,7 @@ import kotlin.random.Random
 internal const val MAX_PENDING_ACTIONS = 10
 internal const val PINEAPPLE_NOTE_NOT_ACCEPTED = "PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED"
 internal const val DESTINATION_SELECT_REQUIRED = "DESTINATION_SELECT_REQUIRED"
+internal const val RATE_LIMITED = "RATE_LIMITED"
 internal const val INVALID_BROWSE_TOKEN = "INVALID_BROWSE_TOKEN"
 internal const val PINEAPPLE_NOTE_TOO_LONG_MESSAGE = "Notes with a Pineapple Like are 140 characters or less."
 
