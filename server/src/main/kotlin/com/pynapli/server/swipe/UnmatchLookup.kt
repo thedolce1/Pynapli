@@ -35,7 +35,7 @@ class JdbcUnmatchLookup(
 /**
  * Viewed Me from Swipe (founder decision 2026-12-01): a profile opened from Swipe is not a visit. The
  * client says where the open came from, and the server believes "from Swipe" only for someone actually
- * dealt to the viewer in the last 24 hours (or that person's linked partner, whose mini is on the card),
+ * dealt to the viewer in the last 24 hours (or the linked partner whose mini was on that card as dealt),
  * so the claim can't be used to browse anyone else without leaving a view.
  */
 fun interface RecentlyDealtLookup {
@@ -64,15 +64,14 @@ class JdbcRecentlyDealtLookup(
                           AND c.dealt_at > now() - INTERVAL '24 hours'
                     )
                     OR EXISTS (
+                        -- The partner mini actually shown on a dealt card (V144), after the owner's
+                        -- partner visibility, hides, blocks and contact blocks: never a partner the
+                        -- viewer wasn't shown.
                         SELECT 1
-                        FROM user_profile_links upl
-                        JOIN swipe_deck_cards c
-                          ON c.viewer_user_id = ?
-                         AND c.target_user_id = upl.user_id
-                         AND c.dealt_at > now() - INTERVAL '24 hours'
-                        WHERE upl.linked_user_id = ?
-                          AND upl.status = 'active'
-                          AND upl.unlinked_at IS NULL
+                        FROM swipe_deck_cards c
+                        WHERE c.viewer_user_id = ?
+                          AND c.shown_partner_user_id = ?
+                          AND c.dealt_at > now() - INTERVAL '24 hours'
                     )
                     """.trimIndent(),
                 ).use { statement ->

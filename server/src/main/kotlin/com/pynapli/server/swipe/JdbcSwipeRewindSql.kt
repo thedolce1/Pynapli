@@ -24,14 +24,16 @@ internal fun Connection.findLatestRewindableAction(
              AND tl.active_until IS NULL
             WHERE ul.user_id = ?
         ),
-        -- Rewind bound (S2-1): only the viewer's single most recent decision can come back, rewound
-        -- or not. Once it is rewound nothing older can be (Tinder: one step back), and if it fails any
-        -- rule below (over 24 hours old, delivered from Psync, matched, reported, unmatched, the person
+        -- Rewind bound (S2-1): only the viewer's single most recent SOLO decision can come back,
+        -- rewound or not (likes delivered from a Psync session are left out of "most recent", so a
+        -- session never blocks rewinding the last solo swipe; they are never rewindable themselves).
+        -- Once it is rewound nothing older can be (Tinder: one step back), and if it fails any rule below (over 24 hours old, delivered from Psync, matched, reported, unmatched, the person
         -- no longer eligible) there is nothing to rewind rather than an older decision.
         latest_action AS (
             SELECT la.id
             FROM swipe_actions la
             WHERE la.actor_user_id = (SELECT viewer_id FROM viewer_location LIMIT 1)
+              AND la.psync_session_id IS NULL
             ORDER BY la.created_at DESC, la.id DESC
             LIMIT 1
         )

@@ -237,6 +237,12 @@ internal suspend fun DataSource.psyncAlreadySettledTargets(
                                   WHERE sr.reporter_user_id = p.id
                                     AND sr.reported_user_id = t.id
                               )
+                           -- Unmatch (S2-1): nobody either partner unmatched (or was unmatched by).
+                           OR EXISTS (
+                                  SELECT 1 FROM swipe_unmatches su
+                                  WHERE su.user_a = LEAST(p.id, t.id)
+                                    AND su.user_b = GREATEST(p.id, t.id)
+                              )
                         """.trimIndent(),
                     ).use { statement ->
                         statement.setArray(1, connection.createArrayOf("uuid", targetUserIds.toTypedArray()))

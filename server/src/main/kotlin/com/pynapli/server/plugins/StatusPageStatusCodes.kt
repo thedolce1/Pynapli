@@ -279,6 +279,7 @@ internal fun swipeStatusFor(code: String): HttpStatusCode =
         "PINEAPPLE_LIKE_NOTE_TOO_LONG" -> HttpStatusCode.BadRequest
         "LOCATION_REQUIRED" -> HttpStatusCode.BadRequest
         "LIKE_BACK_NOT_AVAILABLE" -> HttpStatusCode.Conflict
+        "SWIPE_CARD_ALREADY_USED" -> HttpStatusCode.Conflict
         "MATCH_NOT_FOUND" -> HttpStatusCode.NotFound
         "INVALID_SWIPE_TARGET",
         "INVALID_SWIPE_ACTION",

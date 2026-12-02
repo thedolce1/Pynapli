@@ -127,8 +127,10 @@ internal fun Connection.checkSwipeActionPreconditions(
             WHERE ul.user_id = ?
         )
         SELECT
-            EXISTS (
-                SELECT 1
+            -- The dealt card: NULL when there is none (or it is past the window), true while unused,
+            -- false once a swipe was recorded on it (another device got there first: S2-1).
+            (
+                SELECT c.action_recorded_at IS NULL
                 FROM swipe_deck_sessions s
                 JOIN swipe_deck_cards c
                   ON c.deck_session_id = s.id
@@ -141,8 +143,8 @@ internal fun Connection.checkSwipeActionPreconditions(
                     -- acceptance window after its session was dealt, not just the 30-minute session.
                     -- The bind is the window's start (now - SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW).
                     AND s.generated_at > ?
-                    AND c.action_recorded_at IS NULL
-            ) AS deck_card_actionable,
+                LIMIT 1
+            ) AS deck_card_unused,
             (
                 SELECT travel_location_id
                 FROM viewer_location
@@ -223,8 +225,10 @@ internal fun Connection.checkSwipeActionPreconditions(
         statement.setObject(16, targetUserId)
         statement.executeQuery().use { rs ->
             rs.next()
+            val cardUnused = rs.getObject("deck_card_unused") as? Boolean
             SwipeActionPreconditionCheck(
-                deckCardActionable = rs.getBoolean("deck_card_actionable"),
+                deckCardActionable = cardUnused == true,
+                deckCardAlreadyUsed = cardUnused == false,
                 targetEligible = rs.getBoolean("target_eligible"),
                 viewerTravelLocationId = rs.getObject("viewer_travel_location_id", UUID::class.java),
                 targetAcceptsNotes = rs.getBoolean("target_accepts_notes"),

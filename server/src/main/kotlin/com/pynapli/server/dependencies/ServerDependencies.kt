@@ -324,6 +324,9 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    unmatchLookup =
+                        com.pynapli.server.swipe
+                            .JdbcUnmatchLookup(database.dataSource),
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {

@@ -50,9 +50,10 @@ internal fun Connection.insertDeckCards(cards: List<SwipeDeckSessionCardRecord>)
             target_user_id,
             card_token_hash,
             position,
-            dealt_at
+            dealt_at,
+            shown_partner_user_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO NOTHING
         """.trimIndent(),
     ).use { statement ->
@@ -64,6 +65,7 @@ internal fun Connection.insertDeckCards(cards: List<SwipeDeckSessionCardRecord>)
             statement.setString(5, card.cardTokenHash)
             statement.setInt(6, card.position)
             statement.setTimestamp(7, Timestamp.from(card.dealtAt))
+            statement.setObject(8, card.shownPartnerUserId)
             statement.addBatch()
         }
         statement.executeBatch()

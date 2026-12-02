@@ -130,8 +130,7 @@ class SwipeDeckTokenCodecTest {
         val afterSession = now.plus(Duration.ofHours(5))
         val validated = codec.validateAction(session.deckSessionId, card, viewer, target, afterSession)
         assertEquals(session.sessionId, validated.sessionId)
-        assertEquals(true, validated.sessionExpired)
-        assertEquals(false, codec.validateAction(session.deckSessionId, card, viewer, target, now).sessionExpired)
+        assertEquals(session.sessionId, codec.validateAction(session.deckSessionId, card, viewer, target, now).sessionId)
     }
 
     @Test

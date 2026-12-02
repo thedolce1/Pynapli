@@ -126,7 +126,6 @@ class SwipeDeckTokenCodec(
             deckSessionTokenHash = tokenHash(deckSessionId),
             cardTokenHash = tokenHash(cardToken),
             scopeHash = session.scopeHash,
-            sessionExpired = now.epochSecond >= session.expiresAtEpochSeconds,
         )
     }
 
@@ -332,8 +331,6 @@ data class ValidatedSwipeActionTokens(
     val deckSessionTokenHash: String,
     val cardTokenHash: String,
     val scopeHash: String,
-    /** The deck session's 30 minutes are over; the action is inside the acceptance window only. */
-    val sessionExpired: Boolean = false,
 )
 
 data class DecodedSwipeDeckCursor(

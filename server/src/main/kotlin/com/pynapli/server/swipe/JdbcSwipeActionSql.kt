@@ -255,6 +255,15 @@ private fun Connection.markSwipeActionRewound(
           -- unmatched pair (the candidate query applies the same rule; this re-checks under the lock).
           AND sa.created_at > now() - INTERVAL '24 hours'
           AND sa.psync_session_id IS NULL
+          -- Still the actor's most recent solo decision (rewound or not; Psync-delivered likes don't
+          -- count), re-checked here so a swipe recorded since the candidate was read wins.
+          AND NOT EXISTS (
+              SELECT 1
+              FROM swipe_actions newer
+              WHERE newer.actor_user_id = sa.actor_user_id
+                AND newer.psync_session_id IS NULL
+                AND (newer.created_at, newer.id) > (sa.created_at, sa.id)
+          )
           ${SwipeUnmatchSql.notUnmatchedClause("sa.actor_user_id", "sa.target_user_id")}
           AND NOT EXISTS (
               SELECT 1

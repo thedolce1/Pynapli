@@ -120,6 +120,7 @@ internal class SwipeRewindAction(
                             cardTokenHash = deckTokenCodec.tokenHash(cardToken),
                             position = 0,
                             dealtAt = now,
+                            shownPartnerUserId = card.linkedPartnerUserId,
                         ),
                     rewoundAt = now,
                 )

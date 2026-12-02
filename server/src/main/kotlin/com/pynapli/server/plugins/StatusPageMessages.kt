@@ -226,6 +226,7 @@ internal fun userSafeMessage(code: String): String =
         "STALE_SWIPE_DECK_SESSION",
         -> "Refresh your swipe deck and try again."
         "INVALID_SWIPE_CARD_TOKEN" -> "That swipe card is no longer valid."
+        "SWIPE_CARD_ALREADY_USED" -> "That swipe was already saved."
         "INVALID_SWIPE_CURSOR" -> "Swipe deck position is no longer valid."
         "INTRO_NOTE_EMPTY" -> "Enter an Intro Note."
         "INTRO_NOTE_TOO_LONG" -> "Intro Note is too long."
