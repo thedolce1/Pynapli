@@ -361,13 +361,14 @@ internal class SwipeDeckQueryAction(
         profile("swipe.deck.session.upsert") {
             repository.upsertDeckSession(
                 session =
-                    deckSession.toSwipeDeckSessionRecord(
-                        viewerUserId = viewerUserId,
-                        scopeHash = scopeHash,
-                        radiusMeters = radiusMeters,
-                        pageLimit = limit,
-                        filterPayload = filters.toPersistedJson(),
-                    ).copy(naturalOrder = naturalOrderToStore),
+                    deckSession
+                        .toSwipeDeckSessionRecord(
+                            viewerUserId = viewerUserId,
+                            scopeHash = scopeHash,
+                            radiusMeters = radiusMeters,
+                            pageLimit = limit,
+                            filterPayload = filters.toPersistedJson(),
+                        ).copy(naturalOrder = naturalOrderToStore),
                 cards = pageItems.map { it.persistedCard },
             )
         }
@@ -405,7 +406,6 @@ internal fun homeRelaxCapMeters(
     radiusMeters: Int,
     contactReachMeters: Int,
 ): Int = maxOf(radiusMeters, contactReachMeters).coerceAtMost(SWIPE_MAX_RADIUS_METERS)
-
 
 /** One rank's outcome for a page (S2-3 review S3): the cards in natural order and what to store. */
 private class RankedDeckPage(
