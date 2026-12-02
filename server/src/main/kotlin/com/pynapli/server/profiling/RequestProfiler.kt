@@ -63,9 +63,15 @@ class RequestProfiler(
     private val counts = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** Counts one [name] event for this request (no-op when profiling is off). */
-    fun count(name: String) {
+    fun count(name: String) = count(name, amount = 1)
+
+    /** Adds [amount] to the [name] count for this request, e.g. the size of a set (no-op when profiling is off). */
+    fun count(
+        name: String,
+        amount: Int,
+    ) {
         if (!enabled) return
-        counts.merge(name, 1) { a, b -> a + b }
+        counts.merge(name, amount) { a, b -> a + b }
     }
 
     suspend fun <T> measure(
@@ -170,6 +176,14 @@ fun <T> profileBlocking(
 /** Counts one [name] event on the current request's profiler (no-op outside a profiled request). */
 fun profileCount(name: String) {
     currentProfiler.get()?.count(name)
+}
+
+/** Adds [amount] to the [name] count on the current request's profiler (no-op outside a profiled request). */
+fun profileCount(
+    name: String,
+    amount: Int,
+) {
+    currentProfiler.get()?.count(name, amount)
 }
 
 fun profilerContextElement(profiler: RequestProfiler): ThreadContextElement<RequestProfiler?> = currentProfiler.asContextElement(profiler.takeIf { it.enabled })
