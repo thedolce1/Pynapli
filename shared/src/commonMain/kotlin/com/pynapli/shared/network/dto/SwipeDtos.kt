@@ -112,9 +112,12 @@ data class SwipeCardDto(
     // SWIPE_IMPLEMENTATION_SPEC L348: target has an active travel mode row, so
     // they're virtually in the viewer's area rather than physically there.
     val visiting: Boolean = false,
-    // S2-2 reach honesty: liking this person needs Select for this viewer (Free or Social, beyond their
-    // contact reach, no tie). Decided by the server with the same rule that refuses the like; the app
-    // shows the Select upsell instead of sending it. Pass is always free. False from an older server.
+    // S2-2 reach honesty: a hint that liking this person needs Select for this viewer (Free or Social,
+    // beyond their contact reach, no tie the viewer can already see). Not exactly the like rule: it
+    // ignores "they liked, viewed or flirted with me" (that is the paid Likes You), so the server may
+    // still accept a like on such a card. The app sends the like anyway (founder decision 2026-12-02,
+    // "try it, match if mutual") and upsells only on a refusal. Pass is always free. False from an
+    // older server.
     val beyondReach: Boolean = false,
 )
 

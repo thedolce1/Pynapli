@@ -451,9 +451,13 @@ depth".
 - S2-2 reach honesty (2026-12-02; written, not yet built or run): `SwipeDeckResponseDto.contactReachMeters`
   (Int?, the Grid's value: how far a Free or Social viewer may like without a tie, max(100 km, home
   sparse radius), 100 km in Travel mode; null on Select, on Psync decks and from older servers) and
-  `SwipeCardDto.beyondReach` (Boolean, default false: a like on this card would be refused with
-  `DESTINATION_SELECT_REQUIRED`, decided by the same rule). The rewound card carries `beyondReach` too.
-  Clients show the Select upsell instead of sending such a like; Pass is always free.
+  `SwipeCardDto.beyondReach` (Boolean, default false: a "needs Select" hint. The like rule's distance,
+  but counting only ties the viewer can already see: a conversation in their inbox, a match, a profile
+  link, an announced trip; never "they liked, viewed or flirted with me", the paid Likes You). So a like
+  on a marked card may still be accepted. The rewound card carries `beyondReach` too. Clients send the
+  like anyway (founder decision 2026-12-02, "try it, match if mutual"); on `DESTINATION_SELECT_REQUIRED`
+  (or `RATE_LIMITED` from the far-attempt cap) they show the Select upsell and don't resend a like for
+  that card in that deck. Pass is always free.
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity

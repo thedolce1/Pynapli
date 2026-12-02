@@ -491,21 +491,39 @@ being there: appearing to people at the destination, and reaching them.
     likes are not reach-gated). Each card carries `beyondReach`, decided by
     `DestinationReachPolicy.beyondReachAmong` with the like's rule (discoverable targets only, effective
     locations, the actor's real centre, never the browse cell) and the ties the viewer already knows (a
-    conversation, a match, a profile link, an announced trip), one batched query per page
-    (`JdbcDestinationReachRepository.beyondAmong`, `unnest(uuid[])`). NOT the "they liked, viewed or
-    flirted with me" ties: a far card shown unlocked for that reason would reveal who liked or viewed a
-    Free member, which is the paid Likes You reveal (review 2026-12-02). So such a far card shows
-    locked even though a like to them would be allowed; liking back from Activity is never refused for
-    distance. Nothing about distance beyond what the card already shows; no refusal is counted.
+    conversation visible in their inbox, a match, a profile link, an announced trip), one batched query
+    per page (`JdbcDestinationReachRepository.beyondAmong`, `unnest(uuid[])`). A conversation counts
+    only under the inbox's visibility rule (the viewer opened it, or it holds a message visible to
+    them): an empty one the target opened, or one whose only message moderation holds, would otherwise
+    unlock the card and say "this person opened a chat with you" (review 2026-12-02). NOT the "they
+    liked, viewed or flirted with me" ties: a far card shown unlocked for that reason would reveal who
+    liked or viewed a Free member, which is the paid Likes You reveal (review 2026-12-02). So such a far
+    card shows "needs Select" even though a like to them is allowed; liking back from Activity is never
+    refused for distance. `beyondReach` is therefore a hint, not the like rule. Nothing about distance
+    beyond what the card already shows; no refusal is counted.
   - **Before the swipe.** While the deck holds such cards the app shows "Liking people farther than
-    100 km away needs Select" (the member's unit; "Liking people in <city> needs Select" in a browse).
-    On a beyond-reach card, Like (button, → key, swipe right), Pineapple Like (button, ↑ key, swipe up)
-    and the profile sheet's Like send nothing: the card stays or springs back, the upsell row says
-    "Liking people this far away needs Select" at home or "Liking people in <city> needs Select" in a
-    browse with "Get Select", and the plans open at Select. Pass stays free.
-  - **Refusals.** The server still refuses (one code, `DESTINATION_SELECT_REQUIRED`, at home and in a
-    browse; its message is place-neutral). A refused like re-stacks the card marked `beyondReach`, so
-    the next like upsells without another request.
+    100 km away needs Select" (the member's unit; "Liking people in <city> needs Select" in a browse),
+    and each such card carries a small "Needs Select" pill.
+  - **Try it, match if mutual (founder decision 2026-12-02).** On a beyond-reach card, Like (button,
+    → key, swipe right), Pineapple Like (button, ↑ key, swipe up, the Pineapple sheet) and the profile
+    sheet's Like ARE sent. If the server has a tie (they liked, viewed or flirted with the viewer) it is
+    a normal like or match; matching is how mutual interest is learned, as on Tinder.
+  - **Refusals.** Otherwise the server refuses (one code, `DESTINATION_SELECT_REQUIRED`, at home and
+    in a browse; its message is place-neutral; `RATE_LIMITED` past the far-attempt cap). Reach is
+    decided before the Pineapple Like spend, so a refused Pineapple Like costs nothing. The app
+    re-stacks the card marked `beyondReach`, the upsell row says "Liking people this far away needs
+    Select" at home or "Liking people in <city> needs Select" in a browse with "Get Select", and the
+    card goes into `SwipeUiState.reachRefusedUserIds`: the next like on that card in this deck opens
+    the plans at Select without a request (the card springs back), so one card never hammers the
+    server. A fresh deck clears the set. `RATE_LIMITED` is read as the far cap only on a card marked
+    `beyondReach` (the general swipe cap answers the same code; on such a card the upsell is a best
+    guess). Pass stays free.
+  - **Accepted residuals.** A scripted like on a far card tells "they viewed, Sparked or liked me"
+    apart from "untied" (accepted, pre-existing: matching is how mutual interest is learned, as on
+    Tinder; views from far viewers are mostly never recorded, since a profile view from beyond reach is
+    not recorded on any plan; and far attempts are capped at 30 an hour). Known pre-existing gap: when
+    Redis is down the refusal cap's check throws, so a far attempt answers 500 instead of
+    `DESTINATION_SELECT_REQUIRED` (near likes are unaffected).
   - **Relaxation stops at reach** (engineering call, decided 2026-12-01): a thin home deck of a Free or
     Social member relaxes its radius no farther than max(requested radius, contact reach), so it never
     deals people they can't like; a radius they picked beyond it stays (those cards are marked).
@@ -514,9 +532,13 @@ being there: appearing to people at the destination, and reaching them.
     instead of a raw refusal. Like-back is never refused for reach: a like from the target is a tie.
   - Tests: `SwipeReachHonestyIntegrationTest` (Free/Social/Select at the 250 km step, rural reach,
     browse, Travel, 31 far attempts never blocking a near like, relaxation stopping at reach, a rewound
-    far card, a far liker's like-back), `DestinationReachIntegrationTest` (far-only cap, the batch
-    matching `requiresSelect`); client `SwipeReachHonestyTest`, `SwipeCardGestureTest` (snap-back),
-    `SwipeBrowseCityTest`.
+    far card, a far liker's like-back, a like on a locked far card that liked the viewer recorded and
+    matched, a refused far Pineapple Like spending nothing), `DestinationReachIntegrationTest` (far-only
+    cap, the batch agreeing with `requiresSelect` on distance and visible ties and intentionally not on
+    like/view ties, a far conversation unlocking the card only when the actor can see it); client
+    `SwipeReachHonestyTest` (a far like is sent; refusal upsells; a second like on the refused card
+    sends nothing; the far cap on a marked card upsells instead of retrying), `SwipeCardGestureTest`
+    (a marked card leaves; a refused card snaps back), `SwipeBrowseCityTest`.
 - Known gaps: rewinding a pass made on a destination card re-deals it only if it is still in reach of
   the viewer's real centre; opening Message on a destination profile lands in the conversation screen
   with the server's Select message (the profile's Spark, album request and first-message composer

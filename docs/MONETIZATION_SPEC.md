@@ -132,9 +132,11 @@ Free limits:
 - No travel mode (browsing any city's Grid and deck is free on every plan; reaching people there is Select)
 - Liking (and messaging) people beyond the member's reach, max(100 km, their home sparse radius), is
   Select. Swipe says so before the swipe (S2-2): the deck line "Liking people farther than 100 km away
-  needs Select" and, on such a card, Like and Pineapple Like open the Select plans ("Liking people this
-  far away needs Select" at home, "Liking people in <city> needs Select" in a browse); Pass stays free
-  and likes within reach are never blocked
+  needs Select" and a "Needs Select" pill on such a card. The like is still sent (founder decision
+  2026-12-02, "try it, match if mutual"): it lands when the person already liked, viewed or Sparked the
+  member, and otherwise the server refuses it and the Select plans open ("Liking people this far away
+  needs Select" at home, "Liking people in <city> needs Select" in a browse); a refused Pineapple Like
+  spends nothing. Pass stays free and likes within reach are never blocked
 - No Pineapple Like notes except possibly promo inventory
 
 ## Pynapli Social
