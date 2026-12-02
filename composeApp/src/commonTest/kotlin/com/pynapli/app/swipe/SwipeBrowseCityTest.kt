@@ -57,7 +57,7 @@ class SwipeBrowseCityTest {
                         AppResult.Failure(
                             AppError(
                                 code = "DESTINATION_SELECT_REQUIRED",
-                                message = "Messaging, Sparks and likes for people in another city are part of Pynapli Select.",
+                                message = "Messaging, Sparks and likes for people this far away are part of Pynapli Select.",
                                 recoverable = false,
                             ),
                         ),
@@ -68,7 +68,8 @@ class SwipeBrowseCityTest {
             holder.like()
 
             assertEquals("DESTINATION_SELECT_REQUIRED", holder.state.value.errorCode)
-            assertEquals("Like people in another city with Select.", holder.state.value.paywallMessage)
+            // S2-2: the browse copy (no place name wired in this test).
+            assertEquals("Liking people in another city needs Select", holder.state.value.paywallMessage)
             assertTrue(
                 holder.state.value.cards
                     .any { it.userId == "maya" },

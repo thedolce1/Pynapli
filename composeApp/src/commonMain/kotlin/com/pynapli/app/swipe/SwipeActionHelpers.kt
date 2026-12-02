@@ -1,5 +1,6 @@
 package com.pynapli.app.swipe
 
+import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeRewindResponseDto
@@ -62,11 +63,15 @@ internal class DroppedSwipeActions(
 // swipers, so the next page lands well before the deck empties on normal networks.
 internal const val LOAD_MORE_THRESHOLD = 10
 
-internal fun QueuedSwipeAction.paywallMessageFor(errorCode: String): String? =
+internal fun QueuedSwipeAction.paywallMessageFor(
+    errorCode: String,
+    browsePlaceLabel: String? = null,
+): String? =
     when (errorCode) {
         "ENTITLEMENT_REQUIRED" -> "Social or Select is required."
-        // G3-C: browsing another city is free; liking people there is Select.
-        DESTINATION_SELECT_REQUIRED -> "Like people in another city with Select."
+        // G3-C / S2-2: browsing another city is free; liking people there, or anyone beyond the viewer's
+        // reach at home, is Select. The copy says which (one server code for both).
+        DESTINATION_SELECT_REQUIRED -> swipeReachUpsellMessage(browsing = browseToken != null, placeLabel = browsePlaceLabel)
         "PINEAPPLE_LIKE_INVENTORY_REQUIRED" ->
             if (action == SwipeAction.PINEAPPLE_LIKE && noteText != null) {
                 "You're out of Pineapple Likes. Get more to send your note."
@@ -75,6 +80,40 @@ internal fun QueuedSwipeAction.paywallMessageFor(errorCode: String): String? =
             }
         else -> null
     }
+
+/**
+ * S2-2: why a like on a beyond-reach card opens the Select upsell. At home: "Liking people this far
+ * away needs Select"; in a city browse: "Liking people in Lisbon needs Select".
+ */
+internal fun swipeReachUpsellMessage(
+    browsing: Boolean,
+    placeLabel: String?,
+): String =
+    if (browsing) {
+        "Liking people in ${placeLabel ?: "another city"} needs Select"
+    } else {
+        "Liking people this far away needs Select"
+    }
+
+/**
+ * S2-2: the deck line, like the Grid's "Messaging people farther than 100 km away needs Select", shown
+ * while the deck holds cards the server marked beyond reach. Null otherwise (Select, all within reach).
+ */
+internal fun swipeContactReachNote(
+    hasBeyondReachCards: Boolean,
+    contactReachMeters: Int?,
+    browsing: Boolean,
+    browsePlaceLabel: String?,
+    distanceUnit: String,
+): String? {
+    if (!hasBeyondReachCards) return null
+    if (browsing) return swipeReachUpsellMessage(browsing = true, placeLabel = browsePlaceLabel)
+    val reach =
+        contactReachMeters?.let {
+            formatDistanceForUnit(distanceMeters = it, fallbackLabel = null, distanceUnit = distanceUnit)
+        } ?: return swipeReachUpsellMessage(browsing = false, placeLabel = null)
+    return "Liking people farther than $reach away needs Select"
+}
 
 internal fun SwipeRewindResponseDto.toUi(): SwipeRewindUi? {
     val restoredCard = card ?: return null

@@ -17,6 +17,7 @@ class ApiSwipeRepository(
                 cards = value.items,
                 nextCursor = value.nextCursor,
                 advancedFiltersApplied = value.advancedFiltersApplied,
+                contactReachMeters = value.contactReachMeters,
             )
         }
 

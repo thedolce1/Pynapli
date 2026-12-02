@@ -74,6 +74,8 @@ internal fun SwipeCardStack(
     onSwiped: (SwipeCardDto, String) -> Unit,
     onPineappleGesture: (SwipeCardDto) -> Unit = {},
     exitMemory: SwipeExitMemory = remember { SwipeExitMemory() },
+    // S2-2: a Like on a beyond-reach card snaps back and calls this instead of onSwiped.
+    onLockedLike: (SwipeCardDto) -> Unit = {},
 ) {
     val visibleStack = remember(cards) { cards.take(VISIBLE_STACK_SIZE) }
     BoxWithConstraints(
@@ -115,6 +117,7 @@ internal fun SwipeCardStack(
                         onLinkedPartnerTap = onLinkedPartnerTap,
                         onSwiped = onSwiped,
                         onPineappleGesture = onPineappleGesture,
+                        onLockedLike = onLockedLike,
                     )
                 }
             }

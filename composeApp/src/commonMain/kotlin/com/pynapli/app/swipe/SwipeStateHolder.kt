@@ -24,6 +24,8 @@ class SwipeStateHolder(
     // and kept on each queued action; and what to do when the server says it expired.
     private val browseToken: () -> String? = { null },
     private val onBrowseTokenRejected: () -> Unit = {},
+    // S2-2: the browsed city's name, for "Liking people in Lisbon needs Select" (null when unknown).
+    private val browsePlaceLabel: () -> String? = { null },
     // Wall clock (survives device sleep, unlike a monotonic mark) for the deck's age (S2-1).
     private val nowMillis: () -> Long = ::swipeNowMillis,
 ) {
@@ -71,7 +73,8 @@ class SwipeStateHolder(
                 errorMessage = null,
             )
         }
-        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = browseToken()))
+        val token = browseToken()
+        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = token))
         when (val result = deckResult) {
             is AppResult.Success -> {
                 deckDealtAtMillis = nowMillis()
@@ -84,6 +87,9 @@ class SwipeStateHolder(
                         nextCursor = result.value.nextCursor,
                         paywallMessage = null,
                         isLoading = false,
+                        contactReachMeters = result.value.contactReachMeters,
+                        browsing = token != null,
+                        browsePlaceLabel = if (token != null) browsePlaceLabel() else null,
                     )
                 }
                 noticeAfterReload?.let { notice ->
@@ -152,6 +158,7 @@ class SwipeStateHolder(
                         deckSessionId = result.value.deckSessionId ?: state.deckSessionId,
                         nextCursor = result.value.nextCursor,
                         isPaging = false,
+                        contactReachMeters = result.value.contactReachMeters ?: state.contactReachMeters,
                     )
                 }
             }
@@ -267,11 +274,34 @@ class SwipeStateHolder(
         _state.update { it.copy(noteRefusedCard = null) }
     }
 
+    /**
+     * S2-2 reach honesty: a Like or Pineapple Like on a card the server marked beyond the viewer's reach
+     * is not sent (the server would refuse it). The card stays on top, the Select upsell says why ("Liking
+     * people this far away needs Select" at home, "Liking people in Lisbon needs Select" in a browse),
+     * and Pass stays free. Returns true when the like was stopped, so the screen opens the Select plans.
+     */
+    fun stopLikeBeyondReach(
+        card: SwipeCardDto,
+        action: String,
+    ): Boolean {
+        if (action == SwipeAction.PASS || !card.beyondReach) return false
+        _state.update {
+            it.copy(
+                paywallMessage = swipeReachUpsellMessage(browsing = it.browsing, placeLabel = it.browsePlaceLabel),
+                errorCode = DESTINATION_SELECT_REQUIRED,
+                errorMessage = null,
+            )
+        }
+        return true
+    }
+
     suspend fun submitAction(
         card: SwipeCardDto,
         action: String,
         noteText: String? = null,
     ) {
+        // S2-2: never send a like the server would refuse for reach; upsell instead (no request).
+        if (stopLikeBeyondReach(card, action)) return
         if (pendingActions.size >= MAX_PENDING_ACTIONS) {
             _state.update {
                 it.copy(
@@ -457,21 +487,28 @@ class SwipeStateHolder(
                         // The card goes back with the deck session it was dealt in: a re-deal since may
                         // have mapped this person to the new session, which their old token can't use.
                         restoreCardSession(queued)
+                        // S2-2: a like refused for reach (a card dealt before the flag, an older deck) comes
+                        // back marked, so the next like on it upsells without asking the server again.
+                        val reachRefused = code == DESTINATION_SELECT_REQUIRED
+                        val returningCard = if (reachRefused) queued.card.copy(beyondReach = true) else queued.card
                         _state.update {
                             it.copy(
                                 cards =
                                     if (it.cards.any { cardInDeck -> cardInDeck.userId == queued.card.userId }) {
-                                        it.cards
+                                        it.cards.map { cardInDeck ->
+                                            if (reachRefused && cardInDeck.userId == returningCard.userId) returningCard else cardInDeck
+                                        }
                                     } else {
-                                        listOf(queued.card) + it.cards
+                                        listOf(returningCard) + it.cards
                                     },
                                 isSubmitting = false,
                                 pendingActionCount = pendingActions.size,
-                                paywallMessage = queued.paywallMessageFor(result.error.code) ?: it.paywallMessage,
-                                noteRefusedCard = queued.card.takeIf { result.error.code == PINEAPPLE_NOTE_NOT_ACCEPTED },
-                                errorCode = result.error.code,
-                                // The note-refused prompt explains itself; no inline error on top of it.
-                                errorMessage = result.error.message.takeUnless { result.error.code == PINEAPPLE_NOTE_NOT_ACCEPTED },
+                                paywallMessage = queued.paywallMessageFor(code, browsePlaceLabel = it.browsePlaceLabel) ?: it.paywallMessage,
+                                noteRefusedCard = queued.card.takeIf { code == PINEAPPLE_NOTE_NOT_ACCEPTED },
+                                errorCode = code,
+                                // The note-refused prompt and the Select upsell explain themselves; no inline
+                                // error on top of them.
+                                errorMessage = result.error.message.takeUnless { code == PINEAPPLE_NOTE_NOT_ACCEPTED || reachRefused },
                             )
                         }
                         return dropped

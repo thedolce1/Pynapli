@@ -39,15 +39,17 @@ class SwipeCardGestureTest {
         val pineappleGestures = mutableListOf<String>()
         val opened = mutableListOf<String>()
         val haptics = mutableListOf<String>()
+        val lockedLikes = mutableListOf<String>()
     }
 
     private fun ComposeUiTest.setStack(
         recorder: Recorder,
         requested: () -> String? = { null },
         onActionConsumed: () -> Unit = {},
+        initialCards: List<SwipeCardDto> = cards,
     ) {
         setContent {
-            var deck by remember { mutableStateOf(cards) }
+            var deck by remember { mutableStateOf(initialCards) }
             CompositionLocalProvider(
                 LocalPynapliHaptics provides
                     object : PynapliHaptics {
@@ -79,6 +81,7 @@ class SwipeCardGestureTest {
                                 deck = deck.filterNot { it.userId == card.userId }
                             },
                             onPineappleGesture = { recorder.pineappleGestures += it.userId },
+                            onLockedLike = { recorder.lockedLikes += it.userId },
                         )
                     }
                 }
@@ -162,5 +165,52 @@ class SwipeCardGestureTest {
             onNodeWithTag(SwipeTestTags.TOP_CARD).performTouchInput { click(Offset(width * 0.8f, height * 0.3f)) }
 
             assertEquals(listOf("a", "a"), recorder.opened)
+        }
+
+    @Test
+    fun aSwipeRightOnABeyondReachCardSnapsBackAndAsksForTheUpsell() =
+        runComposeUiTest {
+            // S2-2: liking this person needs Select. The card springs back (no like is sent) and the
+            // screen is asked to show why; Pass stays free.
+            val recorder = Recorder()
+            setStack(recorder, initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card })
+
+            onNodeWithTag(SwipeTestTags.TOP_CARD).performTouchInput {
+                swipe(start = center, end = Offset(width * 0.95f, centerY), durationMillis = 120)
+            }
+            mainClock.advanceTimeBy(1_000)
+            waitForIdle()
+
+            assertTrue(recorder.swiped.isEmpty(), "no like leaves the deck: ${recorder.swiped}")
+            assertEquals(listOf("a"), recorder.lockedLikes)
+            assertTrue(recorder.haptics.none { it == "commit" })
+
+            onNodeWithTag(SwipeTestTags.TOP_CARD).performTouchInput {
+                swipe(start = center, end = Offset(width * 0.05f, centerY), durationMillis = 120)
+            }
+            mainClock.advanceTimeBy(600)
+            waitForIdle()
+
+            assertEquals(listOf("a" to SwipeAction.PASS), recorder.swiped)
+        }
+
+    @Test
+    fun theLikeButtonOnABeyondReachCardKeepsTheCard() =
+        runComposeUiTest {
+            val recorder = Recorder()
+            var requested by mutableStateOf<String?>(null)
+            setStack(
+                recorder,
+                requested = { requested },
+                onActionConsumed = { requested = null },
+                initialCards = cards.mapIndexed { index, card -> if (index == 0) card.copy(beyondReach = true) else card },
+            )
+
+            requested = SwipeAction.LIKE
+            mainClock.advanceTimeBy(600)
+            waitForIdle()
+
+            assertTrue(recorder.swiped.isEmpty())
+            assertEquals(listOf("a"), recorder.lockedLikes)
         }
 }

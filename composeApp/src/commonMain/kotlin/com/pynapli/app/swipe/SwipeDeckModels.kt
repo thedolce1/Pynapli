@@ -9,6 +9,8 @@ data class SwipeDeckUi(
     val cards: List<SwipeCardDto>,
     val nextCursor: String? = null,
     val advancedFiltersApplied: Boolean = false,
+    // S2-2: how far the viewer may like without Select (null on Select or from an older server).
+    val contactReachMeters: Int? = null,
 )
 
 @Immutable
