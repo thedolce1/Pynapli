@@ -277,7 +277,7 @@ internal class SwipeDeckQueryAction(
             return RankedDeckPage(result, result.cards, emptyList(), stored.complete, stored.relaxed)
         }
 
-        val storedOrder = existingSession?.naturalOrder?.let(SwipeDeckNaturalOrder::decode)
+        val storedOrder = existingSession?.naturalOrder?.let { SwipeDeckNaturalOrder.decode(it) }
         val fromStored = storedOrder?.let { rankStoredOrder(it) }
         val ranked = fromStored ?: rankWholeRadius()
         if (!ranked.result.viewerHadLocation) throw SwipeException("LOCATION_REQUIRED")
