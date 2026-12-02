@@ -19,7 +19,8 @@ internal fun Connection.isSwipeActionTargetEligible(
             -- Travel-mode override for viewer side; target-side travel
             -- must mirror queryDeck so dealt visiting cards remain
             -- actionable.
-            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
+            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom,
+                   ul.user_id AS viewer_id
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
@@ -71,6 +72,15 @@ internal fun Connection.isSwipeActionTargetEligible(
                   WHERE uhp.hider_user_id = ?
                     AND uhp.hidden_user_id = target.id
               )
+              -- Blocks either way (audit #23): this standalone check used to leave them to its
+              -- callers. Read from the viewer CTE so the positional binds are unchanged.
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM user_blocks ub
+                  WHERE (ub.blocker_user_id = v.viewer_id AND ub.blocked_user_id = target.id)
+                     OR (ub.blocker_user_id = target.id AND ub.blocked_user_id = v.viewer_id)
+              )
+              ${SwipeUnmatchSql.notUnmatchedClause("v.viewer_id", "target.id")}
         )
         """.trimIndent(),
     ).use { statement ->
@@ -107,7 +117,8 @@ internal fun Connection.checkSwipeActionPreconditions(
             -- the deck was dealt from one, comes first; the travel id still says whether the viewer
             -- is in Travel mode (likes keep their travel window only from Travel mode).
             SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom,
-                   tl.id AS travel_location_id
+                   tl.id AS travel_location_id,
+                   ul.user_id AS viewer_id
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
@@ -126,7 +137,10 @@ internal fun Connection.checkSwipeActionPreconditions(
                   AND c.viewer_user_id = ?
                   AND c.target_user_id = ?
                   AND c.card_token_hash = ?
-                    AND s.expires_at > ?
+                    -- Stale deck recovery (S2-1): a card stays actionable for the token codec's
+                    -- acceptance window after its session was dealt, not just the 30-minute session.
+                    -- The bind is the window's start (now - SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW).
+                    AND s.generated_at > ?
                     AND c.action_recorded_at IS NULL
             ) AS deck_card_actionable,
             (
@@ -182,6 +196,7 @@ internal fun Connection.checkSwipeActionPreconditions(
                       WHERE uhp.hider_user_id = ?
                         AND uhp.hidden_user_id = target.id
                   )
+                  ${SwipeUnmatchSql.notUnmatchedClause("v.viewer_id", "target.id")}
             ) AS target_eligible,
             -- "Allow notes with Pineapple Likes": only decides whether a note may ride along.
             COALESCE(
@@ -196,7 +211,7 @@ internal fun Connection.checkSwipeActionPreconditions(
         statement.setObject(4, viewerUserId)
         statement.setObject(5, targetUserId)
         statement.setString(6, cardTokenHash)
-        statement.setTimestamp(7, Timestamp.from(now))
+        statement.setTimestamp(7, Timestamp.from(now.minus(SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW)))
         statement.setObject(8, targetUserId)
         statement.setObject(9, targetUserId)
         statement.setDouble(10, radiusMeters + CoarseLocation.CELL_PAD_METERS)

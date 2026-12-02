@@ -61,6 +61,12 @@ interface SwipeRepository {
         now: Instant,
     )
 
+    /**
+     * Whether [viewerUserId] may act on [targetUserId] right now. Contract (audit #23): every
+     * implementation must refuse blocks in either direction, the viewer's hides, an unmatched pair,
+     * an inactive / deleted / quarantined / terminated / undiscoverable target and a target the
+     * viewer already has a live decision on. The default [checkActionPreconditions] relies on it.
+     */
     suspend fun isActionTargetEligible(
         viewerUserId: UUID,
         targetUserId: UUID,
@@ -217,6 +223,17 @@ interface SwipeRepository {
         card: SwipeDeckSessionCardRecord,
         rewoundAt: Instant,
     ): Boolean
+
+    /**
+     * Unmatch (S2-1): ends the match between the two, silently and for good (JdbcSwipeUnmatchSql).
+     * The default changes nothing and reports no match, so a repository that can't unmatch never
+     * pretends it did.
+     */
+    suspend fun unmatch(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        now: Instant,
+    ): UnmatchOutcome = UnmatchOutcome.NO_MATCH
 
     /** Marks outbox rows delivered by the request's fast path. No-op for a repository without an outbox. */
     suspend fun markSideEffectsDelivered(

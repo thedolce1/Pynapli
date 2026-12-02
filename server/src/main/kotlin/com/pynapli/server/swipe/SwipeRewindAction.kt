@@ -52,17 +52,17 @@ internal class SwipeRewindAction(
                     viewerUserId = viewerUserId,
                     radiusMeters = SWIPE_MAX_RADIUS_METERS,
                 )
-            } ?: return SwipeRewindResponseDto(rewound = false)
+            } ?: return SwipeRewindResponseDto(rewound = false, code = NOTHING_TO_REWIND)
         if (profile("swipe.rewind.blocks") {
                 blockRepository?.isBlockedEitherWay(viewerUserId, candidate.targetUserId) == true
             }
         ) {
-            return SwipeRewindResponseDto(rewound = false)
+            return SwipeRewindResponseDto(rewound = false, code = NOTHING_TO_REWIND)
         }
         // "Hide from people you know": never deal back someone hiding from the viewer (a pass isn't an
         // interaction, so a pass from before the block can be the latest one), nor their partner mini.
         val hiddenFromViewerIds = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
-        if (candidate.targetUserId in hiddenFromViewerIds) return SwipeRewindResponseDto(rewound = false)
+        if (candidate.targetUserId in hiddenFromViewerIds) return SwipeRewindResponseDto(rewound = false, code = NOTHING_TO_REWIND)
         // The partner mini also drops a partner the viewer hid (G2-4 partner strip parity with the Grid).
         val partnerHiddenIds =
             if (candidate.card.linkedPartnerUserId == null) {
@@ -148,7 +148,10 @@ internal class SwipeRewindAction(
                     ),
             )
         } else {
-            SwipeRewindResponseDto(rewound = false)
+            SwipeRewindResponseDto(rewound = false, code = NOTHING_TO_REWIND)
         }
     }
 }
+
+/** Rewind (S2-1): the viewer's most recent decision can't come back (SwipeRewindResponseDto.code). */
+internal const val NOTHING_TO_REWIND = "NOTHING_TO_REWIND"

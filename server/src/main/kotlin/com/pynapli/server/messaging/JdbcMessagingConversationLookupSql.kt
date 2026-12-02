@@ -289,6 +289,7 @@ internal fun Connection.loadConversation(
         viewerExpirySeconds = participants.firstOrNull { it.userId == userId }?.messageExpirySeconds,
         effectiveExpirySeconds = effectiveExpirySeconds,
         newMatch = loadNewMatch(userId, conversationId, viewerContactToken),
+        matchedUserId = loadMatchedUserId(userId, conversationId),
     )
 }
 

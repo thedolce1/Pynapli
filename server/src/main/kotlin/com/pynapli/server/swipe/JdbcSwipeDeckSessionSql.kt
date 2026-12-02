@@ -146,7 +146,8 @@ internal fun Connection.isDeckCardActionable(
               AND c.viewer_user_id = ?
               AND c.target_user_id = ?
               AND c.card_token_hash = ?
-              AND s.expires_at > ?
+              -- Accepted for the codec's acceptance window after the deal (stale deck recovery, S2-1).
+              AND s.generated_at > ?
               AND c.action_recorded_at IS NULL
         )
         """.trimIndent(),
@@ -156,7 +157,7 @@ internal fun Connection.isDeckCardActionable(
         statement.setObject(3, viewerUserId)
         statement.setObject(4, targetUserId)
         statement.setString(5, cardTokenHash)
-        statement.setTimestamp(6, Timestamp.from(now))
+        statement.setTimestamp(6, Timestamp.from(now.minus(SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW)))
         statement.executeQuery().use { rs ->
             rs.next()
             rs.getBoolean(1)

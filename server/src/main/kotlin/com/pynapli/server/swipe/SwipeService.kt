@@ -154,6 +154,36 @@ class SwipeService(
         if (match != null && result.newlyRecorded) productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED)
         return SwipeActionResponseDto(recorded = true, match = match?.toDto(viewerUserId))
     }
+
+    /**
+     * Unmatch (S2-1, Tinder-like): either person ends the match. Silent: no push, no system message
+     * and no Activity row for the other person. The match and its conversation are gone for both
+     * (the conversation is hidden and closed like a block's; its messages stay server-side, so a
+     * report can still be filed), the pair is never dealt to each other or shown in each other's
+     * Likes You again, and the Grid is not affected. Idempotent: a repeat, or the other person
+     * unmatching first, answers `unmatched = true`. A Psync together match is two 1:1 matches; this
+     * ends only the viewer's own.
+     */
+    suspend fun unmatch(
+        viewerUserId: UUID,
+        request: com.pynapli.shared.network.dto.UnmatchRequestDto,
+    ): com.pynapli.shared.network.dto.UnmatchResponseDto {
+        val targetUserId =
+            runCatching { UUID.fromString(request.targetUserId.trim()) }.getOrNull()
+                ?: throw SwipeException("MATCH_NOT_FOUND")
+        if (targetUserId == viewerUserId) throw SwipeException("MATCH_NOT_FOUND")
+        // No risk gate: leaving a match is always allowed (a safety exit, like block). Rate limited
+        // only so it can't hammer the database.
+        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.UNMATCH)?.allowed == false) {
+            throw SwipeException("RATE_LIMITED")
+        }
+        return when (repository.unmatch(viewerUserId, targetUserId, clock.instant())) {
+            UnmatchOutcome.UNMATCHED,
+            UnmatchOutcome.ALREADY_UNMATCHED,
+            -> com.pynapli.shared.network.dto.UnmatchResponseDto(unmatched = true)
+            UnmatchOutcome.NO_MATCH -> throw SwipeException("MATCH_NOT_FOUND")
+        }
+    }
 }
 
 class SwipeException(

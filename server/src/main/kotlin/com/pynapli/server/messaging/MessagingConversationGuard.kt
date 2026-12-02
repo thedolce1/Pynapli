@@ -8,12 +8,17 @@ internal class MessagingConversationGuard(
     private val blockRepository: BlockRepository?,
     // "Hide from people you know" (viewer side only): see [isHiddenConversationFor].
     private val contactBlockVisibility: ContactBlockVisibility? = null,
+    // Unmatch (S2-1): a conversation with someone the viewer unmatched (or was unmatched by) is hidden
+    // and closed exactly like one with a blocked person. Messages stay server-side for reports.
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     suspend fun filterBlockedConversations(
         viewerUserId: UUID,
         conversations: List<ConversationRecord>,
     ): List<ConversationRecord> {
-        val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty()
+        val blockedRelatedIds =
+            blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty() +
+                unmatchLookup?.unmatchedWith(viewerUserId).orEmpty()
         val hiddenFromViewer = hiddenFrom(viewerUserId)
         if (blockedRelatedIds.isEmpty() && hiddenFromViewer.isEmpty()) return conversations
 
@@ -30,6 +35,10 @@ internal class MessagingConversationGuard(
         targetUserId: UUID,
     ) {
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) {
+            throw MessagingException("MESSAGING_NOT_ALLOWED")
+        }
+        // An unmatched pair can't open (or reopen) a conversation, from the Grid either.
+        if (unmatchLookup?.isUnmatched(viewerUserId, targetUserId) == true) {
             throw MessagingException("MESSAGING_NOT_ALLOWED")
         }
         // Someone hiding from the viewer can't be messaged by them (the same refusal as a block or a
@@ -86,10 +95,12 @@ internal class MessagingConversationGuard(
     }
 
     suspend fun ConversationRecord.hasBlockedParticipantFor(userId: UUID): Boolean {
-        val repository = blockRepository ?: return false
+        val repository = blockRepository
+        val unmatched = unmatchLookup?.unmatchedWith(userId).orEmpty()
+        if (repository == null && unmatched.isEmpty()) return false
         return participants.any { participant ->
             participant.userId != userId &&
-                repository.isBlockedEitherWay(userId, participant.userId)
+                (participant.userId in unmatched || repository?.isBlockedEitherWay(userId, participant.userId) == true)
         }
     }
 

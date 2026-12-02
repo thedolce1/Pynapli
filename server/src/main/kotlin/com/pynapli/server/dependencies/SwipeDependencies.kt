@@ -39,6 +39,7 @@ internal class SwipeDependencies(
     val psyncSessionExpiryWorker: PsyncSessionExpiryWorker,
     val matchCelebrationService: com.pynapli.server.swipe.MatchCelebrationService,
     val matchSideEffectDrainWorker: MatchSideEffectDrainWorker,
+    val swipeDeckPruneWorker: com.pynapli.server.swipe.SwipeDeckPruneWorker,
 )
 
 internal fun buildSwipeDependencies(
@@ -128,6 +129,15 @@ internal fun buildSwipeDependencies(
                         delivery = MatchSideEffectDelivery(activityService, notificationService, matchConversationOpener),
                     ),
                 intervalMillis = 30 * 1000L,
+                jobLock = PostgresJobLock(dataSource),
+            ),
+        // Deck sessions past the card-token acceptance window (+2 days). Hourly, one replica per tick.
+        swipeDeckPruneWorker =
+            com.pynapli.server.swipe.SwipeDeckPruneWorker(
+                pruner =
+                    com.pynapli.server.swipe
+                        .SwipeDeckPruner(dataSource),
+                intervalMillis = 60 * 60 * 1000L,
                 jobLock = PostgresJobLock(dataSource),
             ),
     )

@@ -112,6 +112,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.safetyCheckInWorker?.start()
     dependencies.psyncSessionExpiryWorker?.start()
     dependencies.matchSideEffectDrainWorker?.start()
+    dependencies.swipeDeckPruneWorker?.start()
     dependencies.psyncPresenceWatcher?.start()
     dependencies.travelTripWorker?.start()
     dependencies.accountDataExportWorker?.start()

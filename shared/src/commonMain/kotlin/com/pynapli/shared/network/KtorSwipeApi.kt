@@ -30,6 +30,14 @@ internal class KtorSwipeApi(
                 .LikeBackRequestDto(targetUserId),
         )
 
+    override suspend fun unmatch(targetUserId: String): AppResult<com.pynapli.shared.network.dto.UnmatchResponseDto> =
+        support.authSend(
+            HttpMethod.Post,
+            "/v1/swipe/unmatch",
+            com.pynapli.shared.network.dto
+                .UnmatchRequestDto(targetUserId),
+        )
+
     override suspend fun getMatchCelebrations(): AppResult<MatchCelebrationsResponseDto> = support.authGet("/v1/matches/celebrations")
 
     override suspend fun markMatchesCelebrated(matchIds: List<String>): AppResult<MarkMatchesCelebratedResponseDto> = support.authSend(HttpMethod.Post, "/v1/matches/celebrations/seen", MarkMatchesCelebratedRequestDto(matchIds))

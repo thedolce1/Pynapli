@@ -83,6 +83,10 @@ data class ConversationDto(
     // again yet (24 hours after a decline by either side), so the manual Invite button stays hidden.
     // Null elsewhere and from older servers: the button shows as before.
     val ownPartnerInviteCoolingDown: Boolean? = null,
+    // Server-decided (S2-1): the person the viewer is matched with in this direct conversation, which
+    // is who "Unmatch" ends the match with. Null when there is no match (a Grid-only chat, after an
+    // unmatch) and from older servers, where clients offer no Unmatch.
+    val matchedUserId: String? = null,
 )
 
 /**

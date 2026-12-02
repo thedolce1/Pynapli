@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
+import com.pynapli.server.swipe.isPairUnmatched
 import java.sql.Connection
 import java.util.UUID
 
@@ -51,8 +52,12 @@ internal fun Connection.resolveMatches(
                 // Blocks override all match state, and a blocked like is never delivered.
                 if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
 
-                val tLikesA = targetLikesPartner(target, initiator)
-                val tLikesB = targetLikesPartner(target, partner)
+                // Unmatch (S2-1): a pair that unmatched never matches again. Only that pair's match is
+                // skipped; the other partner's own match with the target still resolves.
+                val unmatchedA = isPairUnmatched(initiator, target)
+                val unmatchedB = isPairUnmatched(partner, target)
+                val tLikesA = targetLikesPartner(target, initiator) && !unmatchedA
+                val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
 
                 // Deliver each partner's like as a normal swipe like so the target can see it and
                 // like back later. A like the target has not answered yet goes to their Likes You.
@@ -63,7 +68,7 @@ internal fun Connection.resolveMatches(
                     delivered += PsyncDeliveredLike(partner, target, bLike.action)
                 }
 
-                if (aLiked && bLiked && togetherEnabled(target) && (tLikesA || tLikesB)) {
+                if (aLiked && bLiked && !unmatchedA && !unmatchedB && togetherEnabled(target) && (tLikesA || tLikesB)) {
                     val matchA = upsertMatch(initiator, target, matchIdFactory)
                     val matchB = upsertMatch(partner, target, matchIdFactory)
                     insertSessionMatch(session.id, target, kind = "together", ownerUserId = null, matchId = matchB)
