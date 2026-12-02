@@ -30,8 +30,9 @@ import kotlin.test.assertTrue
 
 /**
  * S2-3 Swipe ranking (SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"): Grid tiers, the per-viewer daily
- * rotation, likes never touching the order (founder decision 2026-12-02: Likes You is a paid list, so
- * the deck must not tell a Free member who liked them), the pairwise invariance of the order within a
+ * rotation, ordinary likes never touching the order (founder decision 2026-12-02: Likes You is a paid
+ * list, so the deck must not tell a Free member who liked them; a Pineapple Like is the disclosed
+ * exception, SwipePineappleFrontIntegrationTest), the pairwise invariance of the order within a
  * day, couple-verified in "Prefer verified", pass recycling after 30 days, and the relaxation ladder with
  * its `outsideYourFilters` marks and the Boost cap across it.
  *
@@ -103,8 +104,9 @@ class SwipeRankingIntegrationTest :
         }
 
         // A mixed deck: two tiers (photo or not), three public bands plus hidden-distance members, a
-        // "Prefer verified" score split, likes and Pineapple Likes spread across every group (only when
-        // [withLikes]) and two boosted members. Fixed ids, so two seedings are the same data.
+        // "Prefer verified" score split, ordinary likes spread across every group (only when [withLikes])
+        // and two boosted members. Pineapple Likes are left out: they are the disclosed exception (S2-3b)
+        // that opens the deck by design. Fixed ids, so two seedings are the same data.
         fun seedMixedDeck(withLikes: Boolean): MixedDeck {
             seed(viewer)
             val boosted = mutableSetOf<String>()
@@ -122,7 +124,7 @@ class SwipeRankingIntegrationTest :
                         // Hides their distance: ordered in a keyed pseudo-band, shown no distance.
                         if (i % 4 == 2) dataSource.exec("UPDATE discovery_settings SET show_distance = false WHERE user_id = ?", member)
                         if (withLikes && i % 3 == 1) {
-                            dataSource.insertSwipeAction(member, viewer, if (i % 2 == 0) SwipeAction.LIKE else SwipeAction.PINEAPPLE_LIKE)
+                            dataSource.insertSwipeAction(member, viewer, SwipeAction.LIKE)
                             likers += member.toString()
                         }
                     }
@@ -239,13 +241,17 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "no signal: likes and Pineapple Likes leave the deck order exactly as it is without them" {
+        "no signal: ordinary likes leave the deck order exactly as it is without them" {
             runBlocking {
                 val base = request(verifiedPreferred = true)
                 val withLikes = seedMixedDeck(withLikes = true)
                 assertTrue(withLikes.likers.size >= 12, "test data: too few likers")
-                val likedPaged = service().dealAll(viewer, base.copy(limit = 7)).map { it.userId }
-                val likedOnePage = service().queryDeck(viewer, base.copy(limit = 60)).items.map { it.userId }
+                val likedPagedCards = service().dealAll(viewer, base.copy(limit = 7))
+                val likedOnePageCards = service().queryDeck(viewer, base.copy(limit = 60)).items
+                // S2-3b: only a Pineapple Like is ever disclosed; a plain like leaves no mark on any card.
+                assertFalse((likedPagedCards + likedOnePageCards).any { it.pineappleLike || it.pineappleNote != null }, "a plain like marked a card")
+                val likedPaged = likedPagedCards.map { it.userId }
+                val likedOnePage = likedOnePageCards.map { it.userId }
 
                 // The same data again, on a fresh database, without a single like.
                 PynapliTestDatabase.reset()
@@ -260,7 +266,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a liker's card is exactly a non-liker's card; blocked and unmatched likers never come" {
+        "a liker's card is exactly a non-liker's card; a Pineapple liker is openly first; blocked and unmatched likers never come" {
             runBlocking {
                 seed(viewer)
                 // Everyone in the "1 km" band, photo-less: one visible group.
@@ -285,15 +291,16 @@ class SwipeRankingIntegrationTest :
 
                 val dealt = service().dealAll(viewer, request(limit = 10))
                 val other = dealt.first { it.userId == locals.last().toString() }
-                listOf(liker, pineappleLiker).forEach { sender ->
-                    val card = dealt.first { it.userId == sender.toString() }
-                    assertEquals(
-                        other.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
-                        card.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
-                        "a liker card differs",
-                    )
-                    assertEquals(other.distanceMeters, card.distanceMeters, "a liker is not in the same band")
-                }
+                val card = dealt.first { it.userId == liker.toString() }
+                assertEquals(
+                    other.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                    card.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                    "a liker card differs",
+                )
+                assertEquals(other.distanceMeters, card.distanceMeters, "a liker is not in the same band")
+                // S2-3b: the Pineapple liker chose to be seen: first, and badged.
+                assertEquals(pineappleLiker.toString(), dealt.first().userId)
+                assertTrue(dealt.first().pineappleLike)
                 assertEquals(22, dealt.size)
                 assertFalse(dealt.any { it.userId == blockedLiker.toString() }, "a blocked liker was dealt")
                 assertFalse(dealt.any { it.userId == unmatchedLiker.toString() }, "an unmatched liker was dealt")
@@ -325,11 +332,12 @@ class SwipeRankingIntegrationTest :
                             dataSource.insertApprovedProfilePhoto(member)
                             withPhoto += member.toString()
                         }
-                        // Roughly one in four likes the viewer; every other one a Pineapple Like.
+                        // Roughly one in four likes the viewer.
                         if (i % 4 == 1) likerIds += member
                     }
                 }
-                likerIds.forEachIndexed { i, liker -> dataSource.insertSwipeAction(liker, viewer, if (i % 2 == 0) SwipeAction.LIKE else SwipeAction.PINEAPPLE_LIKE) }
+                // Ordinary likes only: a Pineapple Like opens the page by design (S2-3b).
+                likerIds.forEach { liker -> dataSource.insertSwipeAction(liker, viewer, SwipeAction.LIKE) }
 
                 // Page by page: tier (photo first), then the public band, never decreasing.
                 listOf(5, 7, 10).forEach { pageSize ->
@@ -493,11 +501,12 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a Pineapple Like sender from a later rung still comes after every earlier rung" {
+        "a Pineapple Like sender from a later rung still comes after every earlier rung, unbadged" {
             runBlocking {
                 seed(viewer)
                 // Two in-filter people (age 33): a thin deck that relaxes; a second-rung member (age 40)
-                // Pineapple-liked the viewer, which changes nothing about where they come.
+                // Pineapple-liked the viewer, which changes nothing about where they come: the front
+                // placement and badge are for the viewer's own filters only (S2-3b).
                 val inFilter = (0 until 2).map { id(720 + it) }
                 inFilter.forEach { seed(it, age = 33, latitudeOffset = 0.001) }
                 val rungOne = (0 until 6).map { id(730 + it) }
@@ -510,6 +519,7 @@ class SwipeRankingIntegrationTest :
                 val ages = items.map { it.displayAge }
                 assertEquals(ages.sortedBy { it ?: 0 }, ages, "a rung jumped ahead: $ages")
                 assertEquals(rungTwoLiker.toString(), items.last().userId)
+                assertFalse(items.last().pineappleLike, "a relaxed card carried the Pineapple badge")
             }
         }
 
