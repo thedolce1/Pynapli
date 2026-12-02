@@ -264,6 +264,8 @@ fun SwipeScreen(
             },
             actionMode = profileActionMode,
             isSwipeSubmitting = state.isSubmitting,
+            // S2-3b: the full Pineapple Like note (the card shows three lines).
+            pineappleNote = selectedProfileCard?.pineappleNote?.takeIf { selectedProfileCard?.pineappleLike == true },
             onSwipePass = {
                 val card = selectedProfileCard
                 if (card != null) {

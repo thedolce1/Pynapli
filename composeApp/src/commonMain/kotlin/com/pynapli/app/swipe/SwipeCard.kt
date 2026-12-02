@@ -327,14 +327,21 @@ internal fun SwipeCard(
             if (isTop) {
                 SwipeStamps(dragState = dragState, physics = physics)
             }
-            if (card.beyondReach || card.outsideYourFilters) {
+            val pineappleNote = card.pineappleNote?.takeIf { card.pineappleLike && it.isNotBlank() }
+            if (card.pineappleLike || card.beyondReach || card.outsideYourFilters) {
                 Column(
                     modifier =
                         Modifier
                             .align(Alignment.TopStart)
-                            .padding(start = 18.dp, top = 22.dp),
+                            // Clear of the partner mini in the top-right corner.
+                            .padding(start = 18.dp, top = 22.dp, end = 64.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (card.pineappleLike) {
+                        // S2-3b: disclosed by the sender (the server dealt this card first for it).
+                        SwipePineappleBadge()
+                        if (pineappleNote != null) SwipePineappleNote(note = pineappleNote)
+                    }
                     if (card.beyondReach) {
                         // S2-2: liking this person may need Select (the deck line says why). A hint
                         // only: the like is still sent, and it lands when there is a tie.

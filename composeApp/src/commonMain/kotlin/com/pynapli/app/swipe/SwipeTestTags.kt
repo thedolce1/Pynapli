@@ -42,4 +42,8 @@ internal object SwipeTestTags {
 
     // S2-3: the "Outside your filters" tag on a card the server dealt by relaxing a soft filter.
     const val OUTSIDE_FILTERS_TAG = "swipe-card-outside-filters-tag"
+
+    // S2-3b: the "Pineapple Like" badge and its note on a card whose person sent the viewer one.
+    const val PINEAPPLE_BADGE = "swipe-card-pineapple-badge"
+    const val PINEAPPLE_NOTE = "swipe-card-pineapple-note"
 }
