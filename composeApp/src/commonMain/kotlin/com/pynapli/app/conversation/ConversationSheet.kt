@@ -49,10 +49,13 @@ fun ConversationSheet(
     onPickPhoto: () -> Unit = {},
     onOpenParticipantProfile: ((ConversationParticipantDto) -> Unit)? = null,
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
+    // Unmatch (S2-1): offered in the overflow menu for a matched chat, after a confirmation.
+    onUnmatch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!state.visible) return
     MetInPersonSheetHost(state, metInPersonCallbacks)
+    val unmatchAction = rememberUnmatchAction(state, onUnmatch)
 
     val title = state.conversationTitle()
 
@@ -75,6 +78,7 @@ fun ConversationSheet(
                 metInPersonMenu = state.metInPersonMenuUi().takeIf { state.detail != null && !state.isViewerInvited },
                 onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
                 onMetInPerson = metInPersonCallbacks.onOpen,
+                onUnmatch = unmatchAction,
             )
 
             ConversationContent(
@@ -122,9 +126,12 @@ fun ConversationScreen(
     onRevealMedia: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
+    // Unmatch (S2-1): offered in the overflow menu for a matched chat, after a confirmation.
+    onUnmatch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     MetInPersonSheetHost(state, metInPersonCallbacks)
+    val unmatchAction = rememberUnmatchAction(state, onUnmatch)
     PynapliMaxWidthColumn(
         maxWidth = PynapliContentWidth.Conversation,
         modifier = modifier,
@@ -136,6 +143,7 @@ fun ConversationScreen(
             onOpenParticipantProfile = onOpenParticipantProfile,
             onMetInPerson = metInPersonCallbacks.onOpen,
             onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
+            onUnmatch = unmatchAction,
         )
         ConversationContextStrip(conversation = state.detail?.conversation)
         ConversationContent(
@@ -372,10 +380,49 @@ private fun MetInPersonSheetHost(
     )
 }
 
+/**
+ * Unmatch (S2-1): the overflow menu's action for a chat the server says is a match
+ * ([com.pynapli.shared.network.dto.ConversationDto.matchedUserId]), behind a confirmation. Null (no menu
+ * item) when there is no match, the viewer is only invited, or the caller doesn't offer it.
+ */
+@Composable
+private fun rememberUnmatchAction(
+    state: ConversationUiState,
+    onUnmatch: (() -> Unit)?,
+): (() -> Unit)? {
+    var confirming by remember { mutableStateOf(false) }
+    val conversation = state.detail?.conversation ?: return null
+    val matchedUserId = conversation.matchedUserId
+    if (onUnmatch == null || matchedUserId == null || state.isViewerInvited) return null
+    if (confirming) {
+        val name =
+            conversation.participants
+                .firstOrNull { it.userId == matchedUserId }
+                ?.displayName
+                ?.takeIf { it.isNotBlank() }
+        PynapliConfirmDialog(
+            title = if (name != null) "Unmatch $name?" else "Unmatch?",
+            body =
+                "This chat closes for both of you and you won't see each other in Swipe again. " +
+                    "They won't be notified. You can still report them from their profile.",
+            confirmLabel = "Unmatch",
+            destructive = true,
+            isBusy = state.isUnmatching,
+            onConfirm = {
+                confirming = false
+                onUnmatch()
+            },
+            onDismiss = { confirming = false },
+        )
+    }
+    return { confirming = true }
+}
+
 object ConversationTestTags {
     fun deleteMessage(messageId: String): String = "conversation-delete-message-$messageId"
 
     const val typingIndicator: String = "conversation-typing-indicator"
     const val fullScreen: String = "conversation-full-screen"
     const val fullScreenHeader: String = "conversation-full-screen-header"
+    const val unmatchMenuItem: String = "conversation-unmatch"
 }

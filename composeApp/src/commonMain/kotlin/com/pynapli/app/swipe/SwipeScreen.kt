@@ -140,7 +140,8 @@ fun SwipeScreen(
             profileActionMode = ProfileDetailActionMode.SwipeUnmatched
             selectedProfileCard = card
             scope.launch {
-                profileDetailStateHolder.open(card.toProfileCardUi())
+                // Viewed Me (S2-1): an open from Swipe is not a visit.
+                profileDetailStateHolder.open(card.toProfileCardUi(), countsAsView = false)
             }
         },
         onLinkedPartnerTap = { card -> linkedPartnerPreviewCard = card },
@@ -264,7 +265,7 @@ fun SwipeScreen(
             onOpenLinkedPartner = { partner ->
                 selectedProfileCard = null
                 profileActionMode = ProfileDetailActionMode.Grid
-                scope.launch { profileDetailStateHolder.openLinkedPartner(partner) }
+                scope.launch { profileDetailStateHolder.openLinkedPartner(partner, countsAsView = false) }
             },
             // Someone may find their partner in the deck: offer the link invite here too.
             profileLinkAction =
@@ -297,7 +298,7 @@ fun SwipeScreen(
                     linkedPartnerPreviewCard = null
                     selectedProfileCard = null
                     profileActionMode = ProfileDetailActionMode.Grid
-                    scope.launch { profileDetailStateHolder.openLinkedPartner(partner.toUi()) }
+                    scope.launch { profileDetailStateHolder.openLinkedPartner(partner.toUi(), countsAsView = false) }
                 },
             )
         }

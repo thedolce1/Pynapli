@@ -247,6 +247,28 @@ class ConversationStateHolder(
 
     suspend fun leaveConversation() = partnerActions.leaveConversation()
 
+    /**
+     * Unmatch (S2-1): ends the match with the server-named counterpart ([ConversationDto.matchedUserId]).
+     * On success the chat closes (it is gone for both people; the caller refetches the inbox) and
+     * true comes back. The other person is not told. A failure stays on the open chat as an error.
+     */
+    suspend fun unmatch(): Boolean {
+        val current = _state.value
+        if (current.isUnmatching || current.isOpening) return false
+        val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
+        _state.update { it.copy(isUnmatching = true, errorMessage = null) }
+        return when (val result = repository.unmatch(targetUserId)) {
+            is AppResult.Success -> {
+                dismiss()
+                true
+            }
+            is AppResult.Failure -> {
+                _state.update { it.copy(isUnmatching = false, errorMessage = result.error.message) }
+                false
+            }
+        }
+    }
+
     suspend fun setExpiry(expirySeconds: Int?) = partnerActions.setExpiry(expirySeconds)
 
     /**

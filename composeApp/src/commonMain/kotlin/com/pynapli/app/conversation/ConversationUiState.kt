@@ -27,6 +27,8 @@ data class ConversationUiState(
     val isInvitingPartner: Boolean = false,
     val isRespondingToInvite: Boolean = false,
     val isLeaving: Boolean = false,
+    // Unmatch in flight (S2-1).
+    val isUnmatching: Boolean = false,
     val isSettingExpiry: Boolean = false,
     val isSendingPhoto: Boolean = false,
     val isLoadingOlder: Boolean = false,

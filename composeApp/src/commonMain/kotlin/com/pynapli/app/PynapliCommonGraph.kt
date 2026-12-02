@@ -268,6 +268,9 @@ class PynapliCommonGraph(
                     // reorders only once its results expired (15 min), so a quick app switch never
                     // reshuffles the cards (composeApp/CLAUDE.md). Off screen, the tab return does it.
                     launch { gridStateHolder.refreshOnResume() }
+                    // A Swipe deck older than 25 minutes is re-dealt (its session ends at 30); queued
+                    // swipes are kept and replayed (S2-1). Only marks it stale: the screen reloads.
+                    swipeStateHolder.markStaleIfDeckExpired()
                 }
             },
         )

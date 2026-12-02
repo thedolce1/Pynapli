@@ -14,6 +14,9 @@ import com.pynapli.shared.network.dto.SendFlirtResponseDto
 interface PublicProfileRepository {
     suspend fun loadProfile(userId: String): AppResult<PublicProfileDto>
 
+    /** The same profile opened from Swipe: no Viewed Me row (S2-1, founder decision 2026-12-01). */
+    suspend fun loadProfileFromSwipe(userId: String): AppResult<PublicProfileDto> = loadProfile(userId)
+
     suspend fun sendFlirt(
         userId: String,
         source: String? = null,

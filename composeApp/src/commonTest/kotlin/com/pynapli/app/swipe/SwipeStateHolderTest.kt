@@ -195,7 +195,7 @@ class SwipeStateHolderTest {
             val repository =
                 FakeSwipeRepository(
                     deck = SwipeDeckUi(cards = listOf(card), deckSessionId = "deck-1"),
-                    actionResult = AppResult.Failure(AppError("INVALID_SWIPE_CARD_TOKEN", "Card expired.", recoverable = false)),
+                    actionResult = AppResult.Failure(AppError("INVALID_SWIPE_ACTION", "Card expired.", recoverable = false)),
                 )
             val stateHolder = SwipeStateHolder(repository, actionIdFactory = { "action-1" })
 
@@ -629,6 +629,107 @@ class SwipeStateHolderTest {
             assertNull(state.errorMessage)
             assertEquals(card, state.topCard)
         }
+
+    @Test
+    fun aSwipeTheServerCanNoLongerAcceptIsDroppedTheRestReplayAndTheDeckIsReDealt() =
+        runTest {
+            // S2-1: two swipes queued offline; back online the first card's token is past the 24-hour
+            // window, the second is still accepted.
+            val first = swipeCard(userId = "target-1")
+            val second = swipeCard(userId = "target-2")
+            val third = swipeCard(userId = "target-3")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(first, second, third), deckSessionId = "deck-1"),
+                    actionResult = AppResult.Failure(AppError("NETWORK_ERROR", "Offline", recoverable = true)),
+                )
+            var actionIndex = 0
+            val stateHolder = SwipeStateHolder(repository, actionIdFactory = { "action-${++actionIndex}" })
+            stateHolder.load()
+            stateHolder.submitAction(first, SwipeAction.LIKE)
+            stateHolder.submitAction(second, SwipeAction.PASS)
+            assertEquals(2, stateHolder.state.value.pendingActionCount)
+
+            repository.actionResult = AppResult.Success(null)
+            repository.actionResultsByTarget["target-1"] =
+                AppResult.Failure(AppError("STALE_SWIPE_DECK_SESSION", "Refresh your swipe deck and try again.", recoverable = false))
+            stateHolder.retryPendingActions()
+
+            val state = stateHolder.state.value
+            // The dead swipe is gone for good, the live one was sent, and nothing is left queued.
+            assertEquals(0, state.pendingActionCount)
+            // action-1 tried twice offline and once more (refused for good); action-2 sent once.
+            assertEquals(listOf("action-1", "action-1", "action-1", "action-2"), repository.submittedActions.map { it.actionId })
+            // A fresh deck was dealt and the user is told honestly.
+            assertEquals(2, repository.deckLoadCount)
+            assertEquals(SWIPE_ACTIONS_DROPPED, state.errorCode)
+            assertEquals("One swipe was too old to save, so we refreshed your deck.", state.errorMessage)
+        }
+
+    @Test
+    fun aDeckSessionThatEndedUnderTheCursorIsReDealtNotStranded() =
+        runTest {
+            val card = swipeCard(userId = "target-1")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(card), deckSessionId = "deck-1", nextCursor = "cursor-1"),
+                    cursorFailureCode = "STALE_SWIPE_DECK_SESSION",
+                )
+            val stateHolder = SwipeStateHolder(repository)
+            stateHolder.load()
+
+            stateHolder.loadMoreIfNeeded()
+
+            val state = stateHolder.state.value
+            assertEquals(listOf<String?>(null, "cursor-1", null), repository.deckCursors)
+            assertFalse(state.isPaging)
+            assertNull(state.errorCode)
+            assertEquals(card, state.topCard)
+        }
+
+    @Test
+    fun aDeckOlderThanTwentyFiveMinutesIsMarkedStaleOnReturn() =
+        runTest {
+            var now = 1_000_000L
+            val repository = FakeSwipeRepository(deck = SwipeDeckUi(cards = listOf(swipeCard("target-1")), deckSessionId = "deck-1"))
+            val stateHolder = SwipeStateHolder(repository, nowMillis = { now })
+
+            stateHolder.markStaleIfDeckExpired()
+            assertFalse(stateHolder.deckStale.value) // nothing dealt yet
+
+            stateHolder.load()
+            now += 24L * 60L * 1000L
+            stateHolder.markStaleIfDeckExpired()
+            assertFalse(stateHolder.deckStale.value)
+
+            now += 2L * 60L * 1000L
+            stateHolder.markStaleIfDeckExpired()
+            assertTrue(stateHolder.deckStale.value)
+        }
+
+    @Test
+    fun aRewoundCardIsSwipedWithItsOwnDeckSession() =
+        runTest {
+            val deckCard = swipeCard(userId = "target-1")
+            val rewound = swipeCard(userId = "target-9")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(deckCard), deckSessionId = "deck-1"),
+                    rewindResult = AppResult.Success(SwipeRewindUi(deckSessionId = "rewind-session", card = rewound)),
+                )
+            var actionIndex = 0
+            val stateHolder = SwipeStateHolder(repository, actionIdFactory = { "action-${++actionIndex}" })
+            stateHolder.load()
+
+            stateHolder.rewind()
+            stateHolder.submitAction(rewound, SwipeAction.LIKE)
+            stateHolder.submitAction(deckCard, SwipeAction.PASS)
+
+            assertEquals(
+                listOf("rewind-session", "deck-1"),
+                repository.submittedActions.map { it.deckSessionId },
+            )
+        }
 }
 
 private class FakeSwipeRepository(
@@ -638,7 +739,12 @@ private class FakeSwipeRepository(
     private val pagesByCursor: Map<String, SwipeDeckUi> = emptyMap(),
     // Refuses lifestyle tags the way the server's age gate does for an unverified viewer.
     private val refuseLifestyle: Boolean = false,
+    // S2-1: a cursor page refused with this code (e.g. the deck session ended under it).
+    private val cursorFailureCode: String? = null,
 ) : SwipeRepository {
+    // S2-1: per-target answers, checked before [actionResult].
+    val actionResultsByTarget = mutableMapOf<String, AppResult<MatchDto?>>()
+
     var submitCount = 0
         private set
     var rewindCount = 0
@@ -659,6 +765,8 @@ private class FakeSwipeRepository(
         val payload =
             if (request.cursor == null) {
                 deck
+            } else if (cursorFailureCode != null) {
+                return AppResult.Failure(AppError(cursorFailureCode, "Refresh your swipe deck and try again.", recoverable = false))
             } else {
                 pagesByCursor[request.cursor!!]
                     ?: return AppResult.Failure(AppError("UNKNOWN_CURSOR", "no fake page for ${request.cursor}", recoverable = false))
@@ -669,7 +777,7 @@ private class FakeSwipeRepository(
     override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> {
         submitCount += 1
         submittedActions += action
-        return actionResult
+        return actionResultsByTarget[action.card.userId] ?: actionResult
     }
 
     override suspend fun rewind(): AppResult<SwipeRewindUi?> {
