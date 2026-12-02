@@ -40,8 +40,8 @@ internal object SwipeDeckBoostPlacement {
  *  - boosted: only at boost slots (deck position % [BOOST_SLOT_EVERY] == 0), in natural order;
  *  - everyone else in natural order, untouched: the unboosted cards keep exactly the relative order the
  *    rank gave them (S2-3 review: every sort key is a function of the viewer, the day and that card
- *    alone, so two cards are in the same order in every session that day). Nothing else moves a card:
- *    likes in particular never do.
+ *    alone, so two cards are in the same order in every session that day). Nothing else moves a card
+ *    but the disclosed Pineapple front below: ordinary likes never do.
  *
  * A boosted card from outside the viewer's filters ([isOutside], the relaxed rungs) waits until the
  * in-filter regular cards are gone, so a Boost never lifts a relaxed card above them. Once no regular

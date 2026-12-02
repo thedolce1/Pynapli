@@ -27,9 +27,11 @@ import java.util.UUID
  *    within one visible group (rung, tier, score, band) the order carries no information.
  *
  * Every sort key is a function of the viewer, the rotation day and that one candidate only. Likes do
- * not touch the order at all (S2-3 review, founder decision 2026-12-02): a member who liked or
- * Pineapple-liked the viewer is placed exactly as if they had not, so the deck can never tell a Free
- * member who liked them (Likes You is a paid list).
+ * not touch the order at all (S2-3 review, founder decision 2026-12-02): a member who liked the viewer
+ * is placed exactly as if they had not, so the deck can never tell a Free member who liked them (Likes
+ * You is a paid list). The one exception is disclosed by its sender (S2-3b, SwipeDeckPineapple): a live
+ * Pineapple Like comes back as `pineapple_liked_at` and its note, never as a sort key, and the page
+ * layout puts that card first with a visible badge.
  *
  * Candidates come from two GiST-backed ST_DWithin lookups (home GPS, active travel point) padded
  * by [CoarseLocation.CELL_PAD_METERS], so the exact cell-to-cell test never misses anyone; or, with

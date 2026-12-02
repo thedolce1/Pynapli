@@ -334,7 +334,11 @@ internal fun SwipeCard(
                         Modifier
                             .align(Alignment.TopStart)
                             // Clear of the partner mini in the top-right corner.
-                            .padding(start = 18.dp, top = 22.dp, end = 64.dp),
+                            .padding(start = 18.dp, top = 22.dp, end = 64.dp)
+                            // Out of the way of the LIKE stamp while a drag shows it, as the partner mini.
+                            .graphicsLayer {
+                                alpha = if (isTop) 1f - (dragState.progress(widthPx, heightPx) * 3f).coerceIn(0f, 1f) else 1f
+                            },
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (card.pineappleLike) {

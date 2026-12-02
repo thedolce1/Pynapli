@@ -18,14 +18,17 @@ class SwipeDeckPineapplePlacementTest {
         cards: List<Card>,
         start: Int = 0,
         limit: Int = cards.size,
-    ) = SwipeDeckPlacement
-        .arrange(
-            items = cards,
-            limit = limit,
-            startPosition = start,
-            isBoosted = { it.boosted },
-            pineappleLikedAt = { it.pineappleAt },
-        ).map { it.name }
+    ): List<String> {
+        val page =
+            SwipeDeckPlacement.arrange(
+                items = cards,
+                limit = limit,
+                startPosition = start,
+                isBoosted = { it.boosted },
+                pineappleLikedAt = { it.pineappleAt },
+            )
+        return page.map { it.name }
+    }
 
     @Test
     fun theNewestThreePineappleCardsOpenThePageAndTheRestKeepTheirPlace() {

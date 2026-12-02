@@ -475,7 +475,8 @@ depth".
   (never on a relaxed card, never on a Psync deck). The server deals the newest such cards first, at
   most three a page; clients show a Pineapple badge ("Sent you a Pineapple Like") and the note. The note
   is null without one and never sent without the flag. Ordinary likes set nothing. Older clients ignore
-  both fields.
+  both fields. The rewound card (`SwipeRewindResponseDto.card`) sends false and null: a Pineapple card
+  the viewer passes and rewinds comes back unbadged (it is badged again on a later deck).
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
