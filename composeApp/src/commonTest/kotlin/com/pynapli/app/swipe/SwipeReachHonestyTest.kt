@@ -50,7 +50,10 @@ class SwipeReachHonestyTest {
                     ?.userId,
             )
             assertNull(holder.state.value.paywallMessage)
-            assertTrue(holder.state.value.reachRefusedUserIds.isEmpty())
+            assertTrue(
+                holder.state.value.reachRefusedUserIds
+                    .isEmpty(),
+            )
         }
 
     @Test
@@ -197,7 +200,10 @@ class SwipeReachHonestyTest {
 
             assertEquals(1, holder.state.value.pendingActionCount)
             assertEquals(SWIPE_RETRY_NOTICE, holder.state.value.errorMessage)
-            assertTrue(holder.state.value.reachRefusedUserIds.isEmpty())
+            assertTrue(
+                holder.state.value.reachRefusedUserIds
+                    .isEmpty(),
+            )
             assertNull(holder.state.value.paywallMessage)
         }
 
@@ -211,7 +217,10 @@ class SwipeReachHonestyTest {
             assertEquals(setOf("far"), holder.state.value.reachRefusedUserIds)
 
             holder.load()
-            assertTrue(holder.state.value.reachRefusedUserIds.isEmpty())
+            assertTrue(
+                holder.state.value.reachRefusedUserIds
+                    .isEmpty(),
+            )
             holder.like()
             assertEquals(2, repository.submitted.size, "a new deck tries again (a tie may exist now)")
         }
