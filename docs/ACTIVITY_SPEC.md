@@ -178,6 +178,9 @@ Rules:
   the like, when the recipient turned off `Allow notes with Pineapple Likes`.
 - Should be rate-limited and scarce.
 - Should respect privacy, age, verification, and block settings.
+- Also disclosed in the recipient's Swipe deck (S2-3b): the sender is dealt at the front, badged with
+  the note (SWIPE_IMPLEMENTATION_SPEC "Super Like / Pineapple Like"). The Activity reveal rules are
+  unchanged; an ordinary like still shows nowhere in Swipe.
 
 ### Pineapple Like note (formerly Intro Note)
 
