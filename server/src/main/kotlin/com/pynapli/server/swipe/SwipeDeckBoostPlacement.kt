@@ -1,6 +1,5 @@
 package com.pynapli.server.swipe
 
-import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.UUID
 
@@ -79,8 +78,7 @@ internal object SwipeDeckPlacement {
         val page = ArrayList<T>(minOf(limit, items.size))
 
         // A lifted card from the relaxed append may not jump in-filter regular cards.
-        fun liftable(queue: ArrayDeque<T>): Boolean =
-            queue.isNotEmpty() && (!isOutside(queue.first()) || regular.isEmpty() || isOutside(regular.first()))
+        fun liftable(queue: ArrayDeque<T>): Boolean = queue.isNotEmpty() && (!isOutside(queue.first()) || regular.isEmpty() || isOutside(regular.first()))
 
         while (page.size < limit && (boosted.isNotEmpty() || likers.isNotEmpty() || regular.isNotEmpty())) {
             val position = startPosition + page.size
@@ -134,10 +132,8 @@ internal class SwipeLikerSlots(
     }
 
     private fun offset(block: Int): Int {
-        val digest =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest("swipe-liker-slot:$viewerUserId:$rotationDay:$block".toByteArray())
+        // Keyed (SwipeRankingKey): a client can't compute its own liker slots.
+        val digest = SwipeRankingKey.hmac("swipe-liker-slot:$viewerUserId:$rotationDay:$block")
         val value =
             ((digest[0].toInt() and 0xff) shl 24) or
                 ((digest[1].toInt() and 0xff) shl 16) or
