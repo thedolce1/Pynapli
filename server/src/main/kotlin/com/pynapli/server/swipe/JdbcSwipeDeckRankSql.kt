@@ -41,8 +41,11 @@ import java.util.UUID
  * filters) each candidate passes, and orders by it first. One rank for the whole ladder.
  *
  * Returns, in natural order: the first max([orderWindow], [limit]) unboosted rows (the first [limit] of
- * them are the page window, the rest the session's stored natural order) and up to [boostedWindow]
- * boosted rows. SwipeDeckPlacement lays out the page (boost slots only).
+ * them are the page window, the rest the session's stored natural order), up to [boostedWindow]
+ * boosted rows and, with [pineappleLikes], every strict (rung 0) candidate holding a live Pineapple Like
+ * on the viewer (bounded, [SwipeDeckPineapple.LOOKUP_LIMIT]) with `pineapple_liked_at` and its note.
+ * SwipeDeckPlacement lays out the page (Pineapple front, then boost slots). The Pineapple columns are
+ * never a sort key: the natural order is the same with or without them.
  */
 internal fun Connection.queryDeckRank(
     viewerUserId: UUID,
@@ -67,6 +70,8 @@ internal fun Connection.queryDeckRank(
     orderWindow: Int = limit,
     // S2-3 review S2: the relaxation rungs (empty = the strict pass only).
     relaxation: List<SwipeRelaxationStep> = emptyList(),
+    // S2-3b: look up live Pineapple Likes on the viewer from the candidates (false on a Psync deck).
+    pineappleLikes: Boolean = false,
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -254,6 +259,32 @@ $candidateSource
                   OR u.id <> ALL(?::uuid[])
               )
         ),
+        -- S2-3b (Tinder's Super Like model): live Pineapple Likes ON the viewer FROM these candidates, so
+        -- the page can deal them first with a visible badge and note. The sender chose to be seen, so
+        -- nothing hidden is revealed. Ordinary likes are never read here. Joined to the candidates, so a
+        -- Pineapple Like never brings in anyone the rank would not deal. Live exactly as for a match
+        -- (targetHasActivePositiveSwipe): not rewound, and one sent in Travel mode only while that trip is
+        -- active or within 24 h after it ended. Newest first, bounded. Off (a bound FALSE) on a Psync
+        -- deck. Served by idx_swipe_actions_target_likes (V45).
+        pineapple_likes AS (
+            SELECT pk.actor_user_id AS user_id,
+                   pk.created_at AS pineapple_liked_at,
+                   pk.note_text AS pineapple_note
+            FROM swipe_actions pk
+            JOIN candidates pk_c ON pk_c.user_id = pk.actor_user_id
+            LEFT JOIN travel_locations pk_tl ON pk_tl.id = pk.travel_location_id
+            WHERE ?::boolean
+              AND pk.target_user_id = ?
+              AND pk.action = 'pineapple_like'
+              AND pk.rewound_at IS NULL
+              AND (
+                  pk.travel_location_id IS NULL
+                  OR pk_tl.active_until IS NULL
+                  OR pk_tl.active_until > now() - INTERVAL '24 hours'
+              )
+            ORDER BY pk.created_at DESC, pk.actor_user_id ASC
+            LIMIT ?
+        ),
         ranked AS (
             SELECT c.*,
                    -- S2-3 rank tier, the Grid's: 0 boosted, 1 active with a photo, 2 dormant or photo-less.
@@ -270,8 +301,14 @@ $candidateSource
         banded AS (
             -- S2-3 review B1(a): order by the PUBLIC band, exactly what the card's distance label shows
             -- (a whole-km bucket always falls in the band of the distance it came from).
-            SELECT r.*, pynapli_public_distance_m(r.order_bucket::double precision) AS order_band
+            -- S2-3b: the Pineapple Like rides along on the viewer's own filters only (rung 0): a card the
+            -- ladder relaxed in is never a Pineapple card. Not a sort key: the order below ignores it.
+            SELECT r.*,
+                   pynapli_public_distance_m(r.order_bucket::double precision) AS order_band,
+                   CASE WHEN r.relax_level = 0 THEN pl.pineapple_liked_at END AS pineapple_liked_at,
+                   CASE WHEN r.relax_level = 0 THEN pl.pineapple_note END AS pineapple_note
             FROM ranked r
+            LEFT JOIN pineapple_likes pl ON pl.user_id = r.user_id
         ),
         numbered AS (
             SELECT b.*,
@@ -285,11 +322,13 @@ $candidateSource
             FROM banded b
         )
         -- The unboosted natural order (page window, then the stored list), plus the best boosted
-        -- candidates however far down they sit (MONETIZATION_SPEC "Boost"), for SwipeDeckPlacement.
+        -- candidates however far down they sit (MONETIZATION_SPEC "Boost"), plus every Pineapple card
+        -- (S2-3b, bounded by pineapple_likes), for SwipeDeckPlacement.
         SELECT n.*
         FROM numbered n
         WHERE (NOT n.is_boosted AND n.group_rank <= ?)
            OR (n.is_boosted AND n.group_rank <= ?)
+           OR n.pineapple_liked_at IS NOT NULL
         ORDER BY n.natural_rank ASC
         """.trimIndent()
 
@@ -351,6 +390,10 @@ $candidateSource
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setBoolean(index++, excludedTargetUserIds.isNotEmpty())
         statement.setArray(index++, excludedIds)
+        // pineapple_likes (S2-3b): on or off, the viewer (the Pineapple Likes' target), the bound.
+        statement.setBoolean(index++, pineappleLikes)
+        statement.setObject(index++, viewerUserId)
+        statement.setInt(index++, SwipeDeckPineapple.LOOKUP_LIMIT)
         // ranked: the hidden placement span (the viewer's own radius).
         statement.setInt(index++, radiusMeters)
         // WHERE: the natural-order window, the boosted window.

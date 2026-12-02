@@ -74,6 +74,9 @@ internal class SwipeDtoMapper(
             visiting = card.visiting,
             beyondReach = beyondReach,
             outsideYourFilters = card.outsideYourFilters,
+            // S2-3b: disclosed by the sender (SwipeDeckPineapple); the note only with the badge.
+            pineappleLike = card.pineappleLikedAt != null,
+            pineappleNote = card.pineappleNote?.takeIf { card.pineappleLikedAt != null },
         )
     }
 }

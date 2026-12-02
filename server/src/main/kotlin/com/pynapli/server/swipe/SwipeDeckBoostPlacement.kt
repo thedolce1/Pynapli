@@ -1,5 +1,7 @@
 package com.pynapli.server.swipe
 
+import java.time.Instant
+
 /**
  * Where boosted people go in a Swipe deck page (MONETIZATION_SPEC "Boost", SWIPE_IMPLEMENTATION_SPEC
  * "Boost / Super Boost"). The rank query brings every eligible boosted candidate inside the radius
@@ -44,6 +46,13 @@ internal object SwipeDeckBoostPlacement {
  * A boosted card from outside the viewer's filters ([isOutside], the relaxed rungs) waits until the
  * in-filter regular cards are gone, so a Boost never lifts a relaxed card above them. Once no regular
  * card is left, the remaining boosted follow in order rather than leaving the deck short.
+ *
+ * S2-3b, the disclosed exception ([SwipeDeckPineapple]): cards with a live Pineapple Like on the viewer
+ * ([pineappleLikedAt] non-null; only ever set on the viewer's own filters) open the page, newest
+ * Pineapple Like first (ties in natural order), at most [SwipeDeckPineapple.FRONT_MAX]. A card that is
+ * both boosted and a Pineapple card counts as a Pineapple card. The layout above then continues from
+ * the next deck position, so the boost slots keep their one-in-four rule for the rest of the page. Any
+ * other Pineapple card keeps its natural place.
  */
 internal object SwipeDeckPlacement {
     const val BOOST_SLOT_EVERY: Int = 4
@@ -54,11 +63,21 @@ internal object SwipeDeckPlacement {
         startPosition: Int,
         isBoosted: (T) -> Boolean,
         isOutside: (T) -> Boolean = { false },
+        pineappleLikedAt: (T) -> Instant? = { null },
     ): List<T> {
         if (limit <= 0 || items.isEmpty()) return emptyList()
-        val boosted = ArrayDeque(items.filter(isBoosted))
-        val regular = ArrayDeque(items.filterNot(isBoosted))
+        // S2-3b: the newest Pineapple cards open the page (ties in natural order).
+        val front =
+            items.indices
+                .filter { pineappleLikedAt(items[it]) != null }
+                .sortedWith(compareByDescending<Int> { pineappleLikedAt(items[it]) }.thenBy { it })
+                .take(minOf(SwipeDeckPineapple.FRONT_MAX, limit))
+        val frontIndexes = front.toSet()
+        val rest = items.filterIndexed { index, _ -> index !in frontIndexes }
         val page = ArrayList<T>(minOf(limit, items.size))
+        front.forEach { page += items[it] }
+        val boosted = ArrayDeque(rest.filter(isBoosted))
+        val regular = ArrayDeque(rest.filterNot(isBoosted))
 
         // A boosted card from the relaxed rungs may not jump in-filter regular cards.
         fun liftableBoosted(): Boolean = boosted.isNotEmpty() && (!isOutside(boosted.first()) || regular.isEmpty() || isOutside(regular.first()))

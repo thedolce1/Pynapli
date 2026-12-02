@@ -105,15 +105,25 @@ internal class JdbcSwipeDeckQueryActions(
                     return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList(), viewerCellKey = storedCellKey)
                 }
 
-                // The stored natural order (S3): every unboosted row of the order window, and the boosted.
-                val naturalRows = rankedRows.filter { it.isBoosted || it.groupRank <= orderWindow.coerceAtLeast(limit) }
+                // The stored natural order (S3): every unboosted row of the order window, the boosted, and
+                // (S2-3b) the Pineapple cards however far down they sit, so a later page re-ranks them too.
+                val window = orderWindow.coerceAtLeast(limit)
+                val inWindowRows = rankedRows.filter { it.isBoosted || it.groupRank <= window }
+                val naturalRows = rankedRows.filter { it.isBoosted || it.groupRank <= window || it.pineappleLikedAt != null }
                 val naturalOrder = naturalRows.map { SwipeDeckNaturalEntry(it.userId, it.isBoosted) }
                 val naturalComplete =
-                    naturalRows.count { !it.isBoosted } < orderWindow.coerceAtLeast(limit) &&
-                        naturalRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)
+                    inWindowRows.count { !it.isBoosted } < window &&
+                        inWindowRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)
 
-                // What can reach this page: the page window and the first boosted.
-                val pageRows = rankedRows.filter { row -> row.groupRank <= limit }
+                // What can reach this page: the page window, the first boosted and (S2-3b) the newest
+                // Pineapple cards, which open the page (SwipeDeckPlacement).
+                val frontPineappleIds =
+                    rankedRows
+                        .filter { it.pineappleLikedAt != null }
+                        .sortedWith(compareByDescending<DeckRankRow> { it.pineappleLikedAt }.thenBy { it.naturalRank })
+                        .take(SwipeDeckPineapple.FRONT_MAX)
+                        .mapTo(mutableSetOf()) { it.userId }
+                val pageRows = rankedRows.filter { row -> row.groupRank <= limit || row.userId in frontPineappleIds }
 
                 val hydration =
                     profile("swipe.deck.repo.hydrate") {
@@ -151,6 +161,9 @@ internal class JdbcSwipeDeckQueryActions(
                                 // Placement metadata only (SwipeDeckQueryAction lays the page out);
                                 // never on the card.
                                 boosted = row.isBoosted,
+                                // S2-3b: disclosed by the sender; placement plus the card's badge and note.
+                                pineappleLikedAt = row.pineappleLikedAt,
+                                pineappleNote = row.pineappleNote,
                             )
                         }.map { card ->
                             if (card.linkedPartnerUserId in hiddenTargetUserIds) {
@@ -229,6 +242,8 @@ internal class JdbcSwipeDeckQueryActions(
             hiddenBucketSeed = hiddenBucketSeed,
             orderWindow = orderWindow,
             relaxation = rankRelaxation,
+            // S2-3b: never on a Psync deck (the couple's shared deck): no badge, no front placement.
+            pineappleLikes = coViewerUserId == null,
         )
     }
 

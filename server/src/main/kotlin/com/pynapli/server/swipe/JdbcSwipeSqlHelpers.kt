@@ -46,6 +46,8 @@ internal fun ResultSet.readDeckRankRow(): DeckRankRow =
         rankTier = getInt("rank_tier"),
         relaxLevel = getInt("relax_level"),
         orderBand = getInt("order_band"),
+        pineappleLikedAt = getTimestamp("pineapple_liked_at")?.toInstant(),
+        pineappleNote = getString("pineapple_note"),
     )
 
 // linkedOnly and verifiedCouplesOnly test the linked partner against this viewer (blocks, partner

@@ -157,7 +157,8 @@ internal class SwipeDeckQueryAction(
         // S2-3: the order rotates per viewer and UTC day; the day is the deck session's, so the pages of
         // one deck keep one order even across midnight.
         // Likes never touch the order (S2-3 review, founder decision 2026-12-02): a Free member's deck must
-        // not tell them who liked them (Likes You is a paid list).
+        // not tell them who liked them (Likes You is a paid list). The one exception is disclosed by its
+        // sender: a Pineapple Like opens the page with a visible badge (S2-3b, SwipeDeckPineapple).
         val rotationDay = SwipeDeckRotation.day(deckSession.generatedAt)
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
@@ -239,11 +240,12 @@ internal class SwipeDeckQueryAction(
                 profile("swipe.deck.repo.queryDeckRelaxed") {
                     rank(steps, excludedTargetUserIds + strictIds, null, SwipeDeckNaturalOrder.WINDOW)
                 }
-            // Every card of the relaxed rank is outside the viewer's filters (the strict ones are excluded).
+            // Every card of the relaxed rank is outside the viewer's filters (the strict ones are excluded),
+            // so none of them is a Pineapple card (S2-3b: the viewer's own filters only).
             val relaxedCards =
                 relaxed.cards
                     .filterNot { it.userId in strictIds }
-                    .map { it.copy(outsideYourFilters = true) }
+                    .map { it.copy(outsideYourFilters = true, pineappleLikedAt = null, pineappleNote = null) }
             val relaxedOrder = relaxed.naturalOrder.filterNot { it.userId in strictIds }
             return RankedDeckPage(
                 result = strict,
@@ -307,7 +309,11 @@ internal class SwipeDeckQueryAction(
                 }.map { it.withoutPartnerIn(partnerHiddenIds) }
         // One layout for the whole page from its real deck position, so the one-in-four Boost cap holds
         // across the relaxed rungs and across pages, and a relaxed card is never lifted above an in-filter
-        // one. Unboosted cards keep the rank's order exactly.
+        // one. Unboosted cards keep the rank's order exactly, except the disclosed exception (S2-3b,
+        // SwipeDeckPineapple): the newest live Pineapple Likes on the viewer (at most three, on the
+        // viewer's own filters, never on a Psync deck) open the page, badged. Ordinary likes never move
+        // a card. Recomputed on every page; dealt cards are excluded as always, so nothing is dealt twice
+        // or skipped.
         val visible =
             SwipeDeckPlacement.arrange(
                 items = eligible,
@@ -315,6 +321,7 @@ internal class SwipeDeckQueryAction(
                 startPosition = startPosition,
                 isBoosted = { it.boosted },
                 isOutside = { it.outsideYourFilters },
+                pineappleLikedAt = { card -> card.pineappleLikedAt.takeUnless { card.outsideYourFilters } },
             )
         val pageCards = visible.take(limit)
         val presenceLookupIds =
