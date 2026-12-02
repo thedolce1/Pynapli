@@ -361,6 +361,8 @@ class GridRankPrecutEquivalenceTest :
             assertEquals(59, lastTierOne)
             assertEquals(2, all[lastTierOne + 1].boostBucket)
             assertCertified(who = probeViewer, limit = 129, perViewer = true, cursor = all[lastTierOne].anchor(), probed = true)
+            // A late tier-1 cursor whose page crosses from tier 1 into tier 2: certified by the probe.
+            assertCertified(who = probeViewer, limit = 129, perViewer = true, cursor = all[lastTierOne - 10].anchor(), probed = true)
         }
 
         "a pictured, active member just outside the cut forces a bigger cut or the full rank, still exact" {

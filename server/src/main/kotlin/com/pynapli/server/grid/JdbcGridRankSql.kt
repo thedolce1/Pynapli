@@ -79,8 +79,8 @@ internal data class GridRankResult(
 
 /**
  * Test seam for the dense pre-cut; production always runs [DEFAULT].
- *  - [globalDriverCap]: the hidden-distance set and the tier-1 probe each read the cheaper of two exact
- *    sources: the global set (Grid-visible hidden-distance members from the V142 index; visible profile
+ *  - [globalDriverCap]: the hidden-distance set and the tier-1 probe each read one of two exact sources,
+ *    global while small, otherwise local: the global set (Grid-visible hidden-distance members from the V142 index; visible profile
  *    albums) when it holds at most this many rows, else the location lookups around the viewer. A
  *    negative cap always reads the location lookups; [Int.MAX_VALUE] always reads the global set.
  *  - [afterCut]: runs on every pass between choosing the cut and ranking it, inside the rank's
@@ -480,10 +480,11 @@ private fun Connection.fitsGlobalDriverCap(
  * uncapped 100 km set plus the nearest-first pools): a superset is not safe on a wide step, where a
  * member inside the circle but outside the pools would pass the rank's own radius test.
  *
- * Two exact sources, the cheaper one read ([GridPrecutSeam.globalDriverCap]): while few members hide
+ * Two exact sources, global while small, otherwise local ([GridPrecutSeam.globalDriverCap]): while few members hide
  * distance anywhere, the V142 partial index with a membership test per member (two md5s each only for
  * those in the pre-filter); otherwise the pre-filter's own GiST lookups around the viewer, joined to
- * discovery_settings, so the cost is local to the radius whatever the database holds.
+ * discovery_settings, so the cost is local to the radius whatever the database holds (in one dense metro
+ * with many hidden members that walk can exceed the global set; the cap is a fixed size, not a comparison).
  */
 private fun Connection.selectHiddenDistanceKeys(
     args: GridRankArgs,
@@ -580,7 +581,7 @@ private fun Connection.selectHiddenDistanceKeys(
  * a "no" is exact. The candidate set may be a superset of the pre-filter (padded radius); a superset only
  * adds "yes" answers.
  *
- * Two exact drivers, the cheaper one read ([GridPrecutSeam.globalDriverCap]): while few visible profile
+ * Two exact drivers, global while small, otherwise local ([GridPrecutSeam.globalDriverCap]): while few visible profile
  * albums exist anywhere (the photo-less synthetic load seed), it walks their owners; otherwise it walks
  * the GiST radius lookups around the viewer (homes and active Travel points in the padded radius, or on a
  * wide step the 100 km set plus the nearest-first pools), streaming, so a "yes" stops at its first hit

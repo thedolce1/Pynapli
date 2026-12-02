@@ -363,13 +363,14 @@ raises serialization failures. The pre-cut runs only when the rank owns that tra
 caller's transaction the full rank runs: one statement, always complete.
 
 **Hidden-distance set.** Read once per request, keyed with each member's real key. Each pass keeps the
-members below its own B. Two exact sources; the request reads the cheaper:
+members below its own B. Two exact sources, global while small, otherwise local:
 - **Global:** while at most 2,000 Grid-visible members hide distance anywhere
   (`PRECUT_GLOBAL_DRIVER_CAP`, a capped count on the V142 partial index), it reads them all and
   tests membership per member. The two md5s are computed only for members in the pre-filter.
 - **Location:** above that, it reads the pre-filter's own GiST lookups (`CoarseLocation.nearbyIdsSql`,
   verbatim) joined to `discovery_settings`. Cost is then local to the radius, whatever the database
-  holds.
+  holds. The cap is a fixed size, not a comparison with the radius: in one dense metro with more than
+  2,000 hidden members, this walk can read more rows than the global set would.
 
 Membership must be exactly the pre-filter, never a superset. On a wide step, a member inside the
 circle but outside the pools would pass the rank's own radius test. The profiler counts
@@ -399,7 +400,7 @@ true, among the active, not-deleted members in the radius? That is the rank's ow
   pre-filter (the padded radius). So a "yes" may be false; that costs only speed. A "no" is exact.
 - Without the dormancy test, every pictured but dormant member in a real database would have answered
   "yes" and sent tier-2 tails to the full rank.
-- Two exact drivers; the probe reads the cheaper:
+- Two exact drivers, global while small, otherwise local:
   - **Album-driven:** used while at most 2,000 visible profile albums exist anywhere (capped count).
     This keeps the photo-less load seed instant.
   - **Location-driven:** otherwise. It walks homes and active Travel points in the padded radius (on a
