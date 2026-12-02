@@ -130,6 +130,17 @@ class SwipeReachHonestyTest {
         }
 
     @Test
+    fun aPlanChangeMarksTheDeckStaleSoItsLocksAreDealtAgain() {
+        val holder = SwipeStateHolder(ReachFakeRepository(deck(far)))
+        holder.onPlanTierObserved("free")
+        assertFalse(holder.deckStale.value, "the first plan seen only records it")
+        holder.onPlanTierObserved("free")
+        assertFalse(holder.deckStale.value)
+        holder.onPlanTierObserved("select")
+        assertTrue(holder.deckStale.value, "bought Select from the upsell: re-deal without the locks")
+    }
+
+    @Test
     fun theDeckLineFollowsTheGridPatternAndDiffersAtHomeAndInABrowse() {
         assertEquals(
             "Liking people farther than 100 km away needs Select",

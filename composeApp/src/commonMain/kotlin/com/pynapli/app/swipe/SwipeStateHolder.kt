@@ -57,6 +57,21 @@ class SwipeStateHolder(
         _deckStale.value = true
     }
 
+    // The last plan tier seen (S2-2), so only a real change re-deals.
+    private var observedPlanTier: String? = null
+
+    /**
+     * S2-2: the deck's `beyondReach` locks and its reach line belong to the plan it was dealt for. When
+     * the plan changes (a Select purchase from the reach upsell, a lapse), mark the deck stale so the
+     * Swipe screen deals a fresh one. The first tier seen only records it.
+     */
+    fun onPlanTierObserved(tier: String?) {
+        if (tier == null) return
+        val previous = observedPlanTier
+        observedPlanTier = tier
+        if (previous != null && previous != tier) markStale()
+    }
+
     suspend fun load(ownerUserId: String? = restoredQueueOwnerUserId) {
         // First, before any suspension, so a screen effect racing this load sees it already handled.
         _deckStale.value = false
