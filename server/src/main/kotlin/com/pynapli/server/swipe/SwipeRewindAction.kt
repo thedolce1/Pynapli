@@ -27,6 +27,8 @@ internal class SwipeRewindAction(
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // The viewer's own hides: the rewound card drops a partner the viewer hid, as Grid and Favorites do.
     private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    // S2-2: the rewound card says whether liking it needs Select, as every dealt card does.
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     suspend fun rewind(viewerUserId: UUID): SwipeRewindResponseDto {
         if (profile("swipe.rewind.risk") { riskPolicyService?.isSocialActionRestricted(viewerUserId) == true }) {
@@ -136,6 +138,16 @@ internal class SwipeRewindAction(
                 profile("swipe.rewind.presence") {
                     onlineSwipeUserIdsFor(presenceService, presenceLookupIds)
                 }
+            // S2-2: a rewound pass on someone beyond reach (a city browse, a wide step) comes back
+            // marked, so the app shows the Select upsell instead of a refused like.
+            val beyondReach =
+                profile("swipe.rewind.beyondReach") {
+                    val reachPolicy = destinationReachPolicy
+                    val reach = reachPolicy?.contactReachMetersFor(viewerUserId)
+                    reachPolicy != null &&
+                        reach != null &&
+                        candidate.targetUserId in reachPolicy.beyondReachAmong(viewerUserId, listOf(candidate.targetUserId), reach)
+                }
             SwipeRewindResponseDto(
                 rewound = true,
                 deckSessionId = deckSession.deckSessionId,
@@ -146,6 +158,7 @@ internal class SwipeRewindAction(
                         online = candidate.targetUserId in online,
                         onlineUserIds = online,
                         images = dtoMapper.imagesFor(listOf(card)),
+                        beyondReach = beyondReach,
                     ),
             )
         } else {

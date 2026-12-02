@@ -170,7 +170,9 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_PLACE_ID" -> "We couldn't find that place. Try another search."
         "INVALID_PLACES_SESSION" -> "Search again to pick a place."
         "INVALID_BROWSE_TOKEN" -> "Browsing that place ended. Showing people nearby."
-        "DESTINATION_SELECT_REQUIRED" -> "Messaging, Sparks and likes for people in another city are part of Pynapli Select."
+        // S2-2: place-neutral, since it answers far people at home (a wide step, a rural edge) as well as
+        // in a browsed city; the apps say which ("Liking people in Lisbon needs Select").
+        "DESTINATION_SELECT_REQUIRED" -> "Messaging, Sparks and likes for people this far away are part of Pynapli Select."
         "INVALID_TRIP_DATES" -> "Pick dates from today up to a year ahead, for a trip of 31 days or less."
         "TRIP_OVERLAPS" -> "You already have a trip planned for some of those dates."
         "TRIP_LIMIT_REACHED" -> "You can plan up to 5 trips ahead. Cancel one to add another."

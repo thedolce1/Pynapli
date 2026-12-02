@@ -66,6 +66,8 @@ class SwipeService(
             contactBlockVisibility = contactBlockVisibility,
             viewerTrustRepository = viewerTrustRepository,
             browseCenters = browseCenters,
+            destinationReachPolicy = destinationReachPolicy,
+            travelLocationRepository = travelLocationRepository,
         )
     private val submitAction =
         SwipeSubmitAction(
@@ -93,6 +95,7 @@ class SwipeService(
             clock = clock,
             contactBlockVisibility = contactBlockVisibility,
             hiddenProfileRepository = hiddenProfileRepository,
+            destinationReachPolicy = destinationReachPolicy,
         )
 
     suspend fun queryDeck(
@@ -130,6 +133,8 @@ class SwipeService(
      * only become a match if that person happened to come up in the viewer's Swipe deck, so likes
      * (including ones delivered from Psync) often went nowhere. Same rules as a Swipe like: blocks,
      * risk, rate limit, the 24h travel like tail, activity, match push and match conversation.
+     * Reach (S2-2): a like from the target is a tie (DestinationReachPolicy), so liking back is never
+     * refused for distance, near or far, on any plan.
      */
     suspend fun likeBack(
         viewerUserId: UUID,

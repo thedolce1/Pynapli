@@ -200,25 +200,44 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "refusals are capped per actor: past the cap every untied target answers the same, near or far" {
+        "far attempts are capped per actor; past the cap a near target is still allowed (S2-2)" {
             runBlocking {
                 val limiter = RateLimitService(ReachTestCountingRateLimitRepository())
                 val capped = policy(limiter)
                 // Before the cap: nearby is allowed and never spends it.
-                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+                repeat(40) { assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal)) }
                 repeat(30) { attempt ->
                     assertEquals(DestinationReachDecision.SELECT_REQUIRED, capped.decide(freeViewer, nycLocal), "attempt ${attempt + 1}")
                 }
-                // Past it: far, near and hidden all answer RATE_LIMITED, so the cap says nothing about distance.
+                // Past it: far answers RATE_LIMITED; near and hidden targets stay allowed (before S2-2 a
+                // Free member who swiped a city browse was locked out of every like, near ones too).
                 val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c413")
                 dataSource.insertDiscoverableUser(hidden, "Hidden", age = 30, longitude = -118.2437, latitude = 34.0522)
                 dataSource.reachTestSetIncognito(hidden)
                 assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, nycLocal))
-                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, sfLocal))
-                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, hidden))
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, hidden))
                 // A tie never consults distance, so it is still allowed.
                 dataSource.insertMatch(freeViewer, nycLocal)
                 assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, nycLocal))
+            }
+        }
+
+        "beyondReachAmong answers a page exactly as requiresSelect does, one target at a time" {
+            runBlocking {
+                val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c415")
+                val tied = UUID.fromString("00000000-0000-0000-0000-00000000c416")
+                dataSource.insertDiscoverableUser(hidden, "Hidden", age = 30, longitude = -74.0062, latitude = 40.7130)
+                dataSource.reachTestSetIncognito(hidden)
+                dataSource.insertDiscoverableUser(tied, "Tied", age = 31, longitude = -74.0063, latitude = 40.7131)
+                dataSource.insertMatch(freeViewer, tied)
+                val targets = listOf(sfLocal, nycLocal, hidden, tied, UUID.randomUUID())
+                val reach = policy().contactReachMetersFor(freeViewer) ?: error("Free is metered")
+                val batch = policy().beyondReachAmong(freeViewer, targets, reach)
+                assertEquals(setOf(nycLocal), batch)
+                targets.forEach { target -> assertEquals(policy().requiresSelect(freeViewer, target), target in batch, "target $target") }
+                // Select is never metered: no reach, nothing beyond it.
+                assertEquals(null, policy().contactReachMetersFor(selectViewer))
             }
         }
 

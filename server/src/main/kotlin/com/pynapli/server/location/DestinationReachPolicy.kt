@@ -41,8 +41,13 @@ import javax.sql.DataSource
  *   not incognito, on the Grid or Swipe, visible while travelling when travelling, not quarantined).
  *   For anyone else (and for a target with no location) it is constant: within reach, whatever the
  *   distance, and the action meets its own rules as before. Callers run their block, hide and rate
- *   checks first, and [decide] caps refusals per actor ([RateLimitedAction.DESTINATION_REFUSAL]), so
- *   moving one's own location to bisect someone's cell costs a refusal each step and stops at the cap.
+ *   checks first, and [decide] caps FAR attempts per actor ([RateLimitedAction.DESTINATION_REFUSAL]):
+ *   past 30 an hour a far target answers RATE_LIMITED instead of SELECT_REQUIRED, so scripted far
+ *   probing stays bounded. S2-2 (2026-12-02): an action within reach is never refused because of far
+ *   refusals (before, a Free member who swiped a city browse was locked out of every like, near ones
+ *   too). The answer is no more than the Grid's own radius-step membership, which the Grid and the
+ *   Swipe deck (`beyondReach`) already show up front, so the cap is defence in depth, not the
+ *   privacy boundary.
  *   Hiding distance (show_distance = false) does not change it: such people are still in the Grid's
  *   radius membership, which is the same radius step.
  * - An actor with no location of their own is beyond reach of everyone who has one (they could
@@ -64,22 +69,22 @@ class DestinationReachPolicy(
      *
      * - A tie (thread, match, something they sent, a like from them, a profile link, their announced
      *   trip here) is always [DestinationReachDecision.ALLOWED]: it never consults distance.
-     * - Once the actor has used up the hourly refusal cap, EVERY other target answers
-     *   [DestinationReachDecision.RATE_LIMITED] (near, far, hidden alike) until the window resets, so
-     *   the cap can't be read as a distance answer either.
-     * - Otherwise a target beyond reach is [DestinationReachDecision.SELECT_REQUIRED] (and counts one
-     *   refusal), anyone else [DestinationReachDecision.ALLOWED].
+     * - A target within reach (or not judged: hidden, no location) is always
+     *   [DestinationReachDecision.ALLOWED], whatever the actor's far attempts (S2-2): the cap never
+     *   blocks a near like, chat, Spark or album request.
+     * - A target beyond reach is [DestinationReachDecision.SELECT_REQUIRED] and counts one far attempt;
+     *   past the hourly cap ([RateLimitedAction.DESTINATION_REFUSAL], 30) it is
+     *   [DestinationReachDecision.RATE_LIMITED] until the window resets.
      */
     suspend fun decide(
         actorUserId: UUID,
         targetUserId: UUID,
     ): DestinationReachDecision {
         val answer = metered(actorUserId, targetUserId) ?: return DestinationReachDecision.ALLOWED
-        if (answer == DestinationReachAnswer.TIED) return DestinationReachDecision.ALLOWED
+        if (answer != DestinationReachAnswer.BEYOND) return DestinationReachDecision.ALLOWED
         if (rateLimitService?.peek(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false) {
             return DestinationReachDecision.RATE_LIMITED
         }
-        if (answer != DestinationReachAnswer.BEYOND) return DestinationReachDecision.ALLOWED
         val capped = rateLimitService?.check(actorUserId, RateLimitedAction.DESTINATION_REFUSAL)?.allowed == false
         return if (capped) DestinationReachDecision.RATE_LIMITED else DestinationReachDecision.SELECT_REQUIRED
     }
@@ -130,6 +135,23 @@ class DestinationReachPolicy(
         return reachMetersFor(actorUserId)
     }
 
+    /**
+     * S2-2: which of [targetUserIds] [actorUserId] needs Select to like (the Swipe deck's per-card
+     * `beyondReach`), judged exactly as [requiresSelect] (ties, discoverable targets only, effective
+     * locations), in one query. [reachMeters] is the actor's own [contactReachMetersFor]; the caller
+     * passes it so a deck page reads the plan and sparse radius once. No side effects: nothing counts
+     * against the refusal cap.
+     */
+    suspend fun beyondReachAmong(
+        actorUserId: UUID,
+        targetUserIds: Collection<UUID>,
+        reachMeters: Int,
+    ): Set<UUID> {
+        val targets = targetUserIds.filterNot { it == actorUserId }.distinct()
+        if (targets.isEmpty()) return emptySet()
+        return repository.beyondAmong(actorUserId, targets, reachMeters, actorWithoutLocationIsBeyond = true)
+    }
+
     companion object {
         /**
          * The reach everywhere that is not sparse, and the floor of every actor's threshold (G3-G: rural
@@ -161,6 +183,20 @@ fun interface DestinationReachRepository {
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
     ): DestinationReachAnswer
+
+    /**
+     * S2-2: the targets among [targetUserIds] that [reachOf] would answer BEYOND for. The default asks
+     * one by one (fakes in tests); the JDBC repository answers a whole deck page in one query.
+     */
+    suspend fun beyondAmong(
+        actorUserId: UUID,
+        targetUserIds: List<UUID>,
+        reachMeters: Int,
+        actorWithoutLocationIsBeyond: Boolean,
+    ): Set<UUID> =
+        targetUserIds.filterTo(mutableSetOf()) { targetUserId ->
+            reachOf(actorUserId, targetUserId, reachMeters, actorWithoutLocationIsBeyond) == DestinationReachAnswer.BEYOND
+        }
 }
 
 class JdbcDestinationReachRepository(
@@ -318,4 +354,132 @@ class JdbcDestinationReachRepository(
                     }
                 }
         }
+
+    /**
+     * S2-2: [reachOf] for a whole Swipe deck page in one statement. The same rules, in the same order:
+     * a tie is never beyond; a target that is not discoverable the way the Grid shows people (or has no
+     * location) is never beyond; an actor without a location is beyond everyone else when
+     * [actorWithoutLocationIsBeyond]; otherwise the target's EFFECTIVE point (Travel, else home) is
+     * judged cell to cell against [reachMeters] from the actor's effective point.
+     */
+    override suspend fun beyondAmong(
+        actorUserId: UUID,
+        targetUserIds: List<UUID>,
+        reachMeters: Int,
+        actorWithoutLocationIsBeyond: Boolean,
+    ): Set<UUID> {
+        if (targetUserIds.isEmpty()) return emptySet()
+        return dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    WITH actor AS (
+                        SELECT ?::uuid AS id
+                    ),
+                    actor_center AS (
+                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
+                        FROM user_locations ul
+                        LEFT JOIN travel_locations tl
+                          ON tl.user_id = ul.user_id
+                         AND tl.status = 'active'
+                         AND tl.active_until IS NULL
+                        WHERE ul.user_id = (SELECT id FROM actor)
+                    ),
+                    target AS (
+                        SELECT u.id AS user_id,
+                               ul.geom AS home_geom,
+                               tl.geom AS travel_geom,
+                               (
+                                   ul.geom IS NOT NULL
+                                   AND u.status = 'active'
+                                   AND u.deleted_at IS NULL
+                                   AND p.visibility_status = 'visible'
+                                   AND ds.incognito = false
+                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
+                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
+                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                               ) AS discoverable
+                        FROM unnest(?::uuid[]) AS requested(user_id)
+                        JOIN users u ON u.id = requested.user_id
+                        JOIN profiles p ON p.user_id = u.id
+                        JOIN discovery_settings ds ON ds.user_id = u.id
+                        LEFT JOIN user_locations ul ON ul.user_id = u.id
+                        LEFT JOIN travel_locations tl
+                          ON tl.user_id = u.id
+                         AND tl.status = 'active'
+                         AND tl.active_until IS NULL
+                        LEFT JOIN account_risk_states ars ON ars.user_id = u.id
+                    )
+                    SELECT DISTINCT t.user_id
+                    FROM target t
+                    CROSS JOIN actor a
+                    WHERE t.discoverable
+                      AND (t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL)
+                      -- Ties: never beyond reach, whatever the distance.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM direct_conversations dc
+                          WHERE (dc.user_a_id = a.id AND dc.user_b_id = t.user_id)
+                             OR (dc.user_a_id = t.user_id AND dc.user_b_id = a.id)
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM matches m
+                          WHERE (m.user_a = a.id AND m.user_b = t.user_id)
+                             OR (m.user_a = t.user_id AND m.user_b = a.id)
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM activity_events ae
+                          WHERE ae.actor_user_id = t.user_id
+                            AND ae.recipient_user_id = a.id
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM swipe_actions sa
+                          WHERE sa.actor_user_id = t.user_id
+                            AND sa.target_user_id = a.id
+                            AND sa.action <> 'pass'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_profile_links upl
+                          WHERE upl.status = 'active'
+                            AND ((upl.user_id = a.id AND upl.linked_user_id = t.user_id)
+                              OR (upl.user_id = t.user_id AND upl.linked_user_id = a.id))
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM travel_trips trip
+                          CROSS JOIN actor_center c
+                          WHERE trip.user_id = t.user_id
+                            AND trip.status = 'planned'
+                            AND trip.announce_to_locals = true
+                            AND trip.ends_on >= current_date
+                            AND trip.starts_on <= current_date + 14
+                            AND pynapli_coarse_distance_m(
+                                c.geom,
+                                ST_SetSRID(ST_MakePoint(trip.longitude, trip.latitude), 4326)::geography
+                            ) <= ?
+                      )
+                      AND (
+                          (NOT EXISTS (SELECT 1 FROM actor_center) AND ?::boolean)
+                          OR EXISTS (
+                              SELECT 1
+                              FROM actor_center c
+                              WHERE pynapli_coarse_distance_m(c.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
+                          )
+                      )
+                    """.trimIndent(),
+                ).use { statement ->
+                    var index = 1
+                    statement.setObject(index++, actorUserId)
+                    statement.setArray(index++, connection.createArrayOf("uuid", targetUserIds.toTypedArray()))
+                    // The announced-trip tie: always 100 km, as in reachOf.
+                    statement.setDouble(index++, DestinationReachPolicy.REACH_METERS.toDouble())
+                    statement.setBoolean(index++, actorWithoutLocationIsBeyond)
+                    statement.setDouble(index, reachMeters.toDouble())
+                    statement.executeQuery().use { rs ->
+                        buildSet {
+                            while (rs.next()) add(rs.getObject(1, UUID::class.java))
+                        }
+                    }
+                }
+        }
+    }
 }

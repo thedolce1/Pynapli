@@ -112,6 +112,10 @@ data class SwipeCardDto(
     // SWIPE_IMPLEMENTATION_SPEC L348: target has an active travel mode row, so
     // they're virtually in the viewer's area rather than physically there.
     val visiting: Boolean = false,
+    // S2-2 reach honesty: liking this person needs Select for this viewer (Free or Social, beyond their
+    // contact reach, no tie). Decided by the server with the same rule that refuses the like; the app
+    // shows the Select upsell instead of sending it. Pass is always free. False from an older server.
+    val beyondReach: Boolean = false,
 )
 
 @Serializable
@@ -124,6 +128,10 @@ data class SwipeDeckResponseDto(
     // without it never locks a paid user out.
     val advancedFiltersAllowed: Boolean = true,
     val advancedFiltersApplied: Boolean = false,
+    // S2-2: how far this viewer may like without a tie (Free and Social: max(100 km, their home sparse
+    // radius), 100 km in Travel mode), the Grid's `contactReachMeters` value. Null on Select, on a Psync
+    // deck, and from an older server. Only the viewer's own reach, nothing about the people dealt.
+    val contactReachMeters: Int? = null,
 )
 
 @Serializable
