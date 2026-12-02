@@ -29,6 +29,18 @@ internal data class DeckRankRow(
      * (SwipeDeckPlacement); never put on a card or a DTO.
      */
     val likerPriority: Int = 0,
+    /** S2-3 review S2: the first relaxation rung this row passes (0 = the viewer's own filters). */
+    val relaxLevel: Int = 0,
+    /**
+     * S2-3 review B1: the order band, in metres. For someone who shows distance it is exactly the public
+     * band their card shows (`pynapli_public_distance_m`); for someone who hides it, the public band of
+     * their keyed pseudo-random placement bucket (never shown).
+     */
+    val orderBand: Int = 0,
+    /** Unboosted and past the page window in natural order (a lift candidate or a stored-list row). */
+    val beyondWindow: Boolean = false,
+    /** 1-based place among the unboosted likers past the page window (Pineapple first). */
+    val likerRank: Long = 0,
 )
 
 internal data class DeckHydration(

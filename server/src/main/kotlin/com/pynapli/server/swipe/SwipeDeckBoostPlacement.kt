@@ -38,20 +38,29 @@ internal object SwipeDeckBoostPlacement {
 /**
  * The page layout of a Swipe deck (S2-3): boost slots, then the bounded "they liked you" mix, then
  * everyone else in natural order. Positions are DECK positions (the page's start position plus the
- * index), so both caps hold across pages and across the relaxed append (SwipeDeckQueryAction lays out
- * the merged strict + relaxed list once, from the page's start position).
+ * index), so both caps hold across pages and across the relaxed append.
  *
  * Three queues, each in the order given:
  *  - boosted: only at boost slots (deck position % [BOOST_SLOT_EVERY] == 0): at most one in four;
- *  - lifted likers ([likerLift] > 0: someone who liked (1) or Pineapple-liked (2) the viewer and sits
- *    beyond this page in natural order): only at [SwipeLikerSlots] (at most one in any five consecutive
- *    deck positions, seeded per viewer and day), Pineapple Likes first. A boost slot wins a collision;
- *    a row both boosted and a liker counts as boosted only;
- *  - everyone else (including likers already inside the page in natural order: they keep their place).
- * A lifted card from outside the viewer's filters ([isOutside], the relaxed append) waits until the
+ *  - lift candidates ([likerLift] > 0: someone who liked (1) or Pineapple-liked (2) the viewer and sits
+ *    past the page window in natural order): only at [SwipeLikerSlots] (at most one in any five
+ *    consecutive deck positions, seeded per viewer and day), Pineapple Likes first. A boost slot wins a
+ *    collision; a row both boosted and a liker counts as boosted only;
+ *  - everyone else (including likers inside the page window: they keep their natural place).
+ *
+ * S2-3 review B1: with [visibleKey] (relaxation rung, tier, soft score, public distance band or
+ * "hidden": everything the card shows that the order depends on), a liker is lifted only into its own
+ * visible group: its key must equal the key of the next regular card or of the last regular card already
+ * placed. Natural order is sorted by that key, so the lifted card never sits out of order against what
+ * the cards around it show (a "20 km" card among "1 km" ones, a photo-less card ahead of photo cards, an
+ * age outside one rung among another's). This is also the page's last regular card's group, since a lift
+ * candidate sits past the window. A candidate that fits nowhere is not dealt on this page (it comes in
+ * natural order later). Without [visibleKey], no group rule (the Boost-only layout, unit tests).
+ *
+ * A lifted card from outside the viewer's filters ([isOutside], the relaxed rungs) waits until the
  * in-filter regular cards are gone, so a Boost or a like never lifts a relaxed card above them. Once no
- * regular card is left, the remaining boosted then lifted likers follow in order (as the Boost rule
- * always did) rather than leaving the deck short.
+ * regular card is left, the remaining boosted (and lift candidates that still fit their group) follow in
+ * order rather than leaving the deck short.
  */
 internal object SwipeDeckPlacement {
     const val BOOST_SLOT_EVERY: Int = 4
@@ -64,51 +73,70 @@ internal object SwipeDeckPlacement {
         isBoosted: (T) -> Boolean,
         likerLift: (T) -> Int,
         isOutside: (T) -> Boolean = { false },
+        visibleKey: ((T) -> Any)? = null,
     ): List<T> {
         if (limit <= 0 || items.isEmpty()) return emptyList()
         val boosted = ArrayDeque(items.filter(isBoosted))
         val likers =
-            ArrayDeque(
-                items
-                    .filter { !isBoosted(it) && likerLift(it) > 0 }
-                    // Stable: in-filter before relaxed, then Pineapple Likes before likes, then as given.
-                    .sortedWith(compareBy<T>({ isOutside(it) }, { -likerLift(it) })),
-            )
+            items
+                .filter { !isBoosted(it) && likerLift(it) > 0 }
+                // Stable: in-filter before relaxed, then Pineapple Likes before likes, then as given.
+                .sortedWith(compareBy<T>({ isOutside(it) }, { -likerLift(it) }))
+                .toMutableList()
         val regular = ArrayDeque(items.filter { !isBoosted(it) && likerLift(it) <= 0 })
         val page = ArrayList<T>(minOf(limit, items.size))
+        // The visible key of the last regular card placed (only read once one is placed).
+        var lastRegularKey: Any? = null
+        var placedRegular = false
 
-        // A lifted card from the relaxed append may not jump in-filter regular cards.
-        fun liftable(queue: ArrayDeque<T>): Boolean = queue.isNotEmpty() && (!isOutside(queue.first()) || regular.isEmpty() || isOutside(regular.first()))
+        // A lifted card from the relaxed rungs may not jump in-filter regular cards.
+        fun outsideOk(card: T): Boolean = !isOutside(card) || regular.isEmpty() || isOutside(regular.first())
 
-        while (page.size < limit && (boosted.isNotEmpty() || likers.isNotEmpty() || regular.isNotEmpty())) {
+        fun liftableBoosted(): Boolean = boosted.isNotEmpty() && outsideOk(boosted.first())
+
+        // The first lift candidate (in queue order) that may go here, or -1.
+        fun liftableLiker(): Int =
+            likers.indexOfFirst { card ->
+                outsideOk(card) &&
+                    if (visibleKey == null) {
+                        true
+                    } else {
+                        val key = visibleKey(card)
+                        (regular.isNotEmpty() && key == visibleKey(regular.first())) ||
+                            (placedRegular && key == lastRegularKey)
+                    }
+            }
+
+        while (page.size < limit) {
             val position = startPosition + page.size
-            page +=
-                when {
-                    regular.isEmpty() -> if (boosted.isNotEmpty()) boosted.removeFirst() else likers.removeFirst()
-                    position % BOOST_SLOT_EVERY == 0 && liftable(boosted) -> boosted.removeFirst()
-                    likerSlots?.isSlot(position) == true && liftable(likers) -> likers.removeFirst()
-                    else -> regular.removeFirst()
+            if (regular.isEmpty()) {
+                if (boosted.isNotEmpty()) {
+                    page += boosted.removeFirst()
+                    continue
                 }
+                val liker = liftableLiker()
+                if (liker < 0) break
+                page += likers.removeAt(liker)
+                continue
+            }
+            if (position % BOOST_SLOT_EVERY == 0 && liftableBoosted()) {
+                page += boosted.removeFirst()
+                continue
+            }
+            if (likerSlots?.isSlot(position) == true) {
+                val liker = liftableLiker()
+                if (liker >= 0) {
+                    page += likers.removeAt(liker)
+                    continue
+                }
+            }
+            val next = regular.removeFirst()
+            if (visibleKey != null) lastRegularKey = visibleKey(next)
+            placedRegular = true
+            page += next
         }
         return page
     }
-
-    /**
-     * Which likers to lift: those (not boosted, [likerPriority] > 0) that sit beyond the first [limit]
-     * unboosted rows in natural order. A liker already inside the page keeps their natural place, so
-     * they carry no ordering tell at all; only the ones the page would not reach are mixed in.
-     */
-    fun <T> liftedLikers(
-        rows: List<T>,
-        limit: Int,
-        isBoosted: (T) -> Boolean,
-        likerPriority: (T) -> Int,
-    ): Set<T> =
-        rows
-            .filterNot(isBoosted)
-            .drop(limit.coerceAtLeast(0))
-            .filter { likerPriority(it) > 0 }
-            .toSet()
 }
 
 /**

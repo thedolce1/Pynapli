@@ -732,10 +732,11 @@ class SwipeServiceTest {
                     SwipeDeckRequestDto(limit = 12, intents = listOf("dating")),
                 )
 
-            // S2-3 ladder: firstPass, the looking-for rung, then the radius rung (the page is still
-            // not full after the looking-for rung).
-            assertEquals(3, repository.queryDeckCallCount)
-            // The looking-for rung has intents cleared.
+            // S2-3 review S2: the strict pass, then ONE rank over the whole ladder (the looking-for rung,
+            // then the radius rung).
+            assertEquals(2, repository.queryDeckCallCount)
+            assertEquals(listOf(SwipeDeckRelaxation.LOOKING_FOR, SwipeDeckRelaxation.RADIUS), repository.recordedRelaxationKeys[1])
+            // The widest rung has intents cleared.
             assertEquals(setOf("dating"), repository.recordedQueryDeckFilters[0].intents)
             assertEquals(emptySet(), repository.recordedQueryDeckFilters[1].intents)
             // First-pass card stays at head; relaxed cards append; duplicates deduped.
@@ -859,12 +860,12 @@ class SwipeServiceTest {
                 ),
             )
 
-            // S2-3 ladder: firstPass, the looking-for rung, the radius rung.
-            assertEquals(3, repository.queryDeckCallCount)
+            // S2-3 review S2: the strict pass, then one rank over the ladder (looking-for, radius).
+            assertEquals(2, repository.queryDeckCallCount)
             // First call: full filters
             assertEquals(30, repository.recordedQueryDeckFilters[0].minimumAge)
             assertEquals(setOf("dating"), repository.recordedQueryDeckFilters[0].intents)
-            // Second (relaxed) call: minimumAge preserved (dealbreaker), intents cleared.
+            // Second (relaxed) call, widest rung: minimumAge preserved (dealbreaker), intents cleared.
             assertEquals(30, repository.recordedQueryDeckFilters[1].minimumAge)
             assertEquals(emptySet(), repository.recordedQueryDeckFilters[1].intents)
         }
@@ -889,13 +890,14 @@ class SwipeServiceTest {
                 SwipeDeckRequestDto(radiusMeters = 10_000, limit = 12, intents = listOf("dating")),
             )
 
-            // S2-3 ladder: firstPass, the looking-for rung (same radius), then the radius rung.
-            assertEquals(3, repository.queryDeckCallCount)
+            // S2-3 review S2: the strict pass, then one rank over the ladder: the looking-for rung (same
+            // radius), then the radius rung.
+            assertEquals(2, repository.queryDeckCallCount)
             assertEquals(10_000, repository.recordedQueryDeckRadii[0])
-            assertEquals(10_000, repository.recordedQueryDeckRadii[1])
             // Distance is not a dealbreaker -> radius doubles (capped at SWIPE_MAX_RADIUS_METERS = 500_000)
             // and is rounded up to its radius step, as the last rung.
-            assertEquals(25_000, repository.recordedQueryDeckRadii[2])
+            assertEquals(listOf(10_000, 25_000), repository.recordedRelaxationRadii[1])
+            assertEquals(25_000, repository.recordedQueryDeckRadii[1])
         }
 
     @Test
@@ -1828,6 +1830,11 @@ private class InMemorySwipeRepository(
     private val now = Instant.parse("2026-04-28T18:00:00Z")
     val recordedQueryDeckFilters = mutableListOf<DiscoveryFilters>()
     val recordedQueryDeckRadii = mutableListOf<Int>()
+
+    // S2-3 review S2: the ladder of each call (empty for a strict pass); filters and radii above are the
+    // widest rung's.
+    val recordedRelaxationKeys = mutableListOf<List<String>>()
+    val recordedRelaxationRadii = mutableListOf<List<Int>>()
     var queryDeckCallCount = 0
         private set
 
@@ -1841,10 +1848,14 @@ private class InMemorySwipeRepository(
         coViewerUserId: UUID?,
         browseCenter: com.pynapli.server.location.BrowseCenter?,
         rotationDay: java.time.LocalDate?,
-        deckPosition: Int,
+        relaxation: List<SwipeRelaxationStep>,
+        candidateUserIds: Set<UUID>?,
+        orderWindow: Int,
     ): SwipeDeckResult {
-        recordedQueryDeckFilters += filters
-        recordedQueryDeckRadii += radiusMeters
+        recordedQueryDeckFilters += relaxation.lastOrNull()?.filters ?: filters
+        recordedQueryDeckRadii += relaxation.lastOrNull()?.radiusMeters ?: radiusMeters
+        recordedRelaxationKeys += relaxation.map { it.key }
+        recordedRelaxationRadii += relaxation.map { it.radiusMeters }
         val callIndex = queryDeckCallCount
         queryDeckCallCount += 1
         if (!viewerHasLocation) return SwipeDeckResult(viewerHadLocation = false, cards = emptyList())

@@ -22,8 +22,13 @@ interface SwipeRepository {
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
         // S2-3: the UTC day the deck order rotates on (the deck session's day); null = today.
         rotationDay: java.time.LocalDate? = null,
-        // S2-3: the deck position of the first card this call may fill (Boost / liker slots).
-        deckPosition: Int = 0,
+        // S2-3 review S2: the relaxation rungs (SwipeDeckRelaxation.steps) ranked in ONE query; each card
+        // carries the first rung it passes (`relaxLevel`, 0 = the viewer's own filters). Empty = strict.
+        relaxation: List<SwipeRelaxationStep> = emptyList(),
+        // S2-3 review S3: rank only these ids (a later page of a deck session: its stored natural order).
+        candidateUserIds: Set<UUID>? = null,
+        // S2-3 review S3: how many unboosted ids of natural order to return as the session's stored list.
+        orderWindow: Int = limit,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(
@@ -254,7 +259,24 @@ interface SwipeRepository {
 
 data class SwipeDeckResult(
     val viewerHadLocation: Boolean,
+    /**
+     * In natural order: the page window (`limit` unboosted), the boosted that may take a boost slot,
+     * and the lift candidates past the window ([SwipeCardRecord.beyondWindow], likers only).
+     */
     val cards: List<SwipeCardRecord>,
+    /** S2-3 review S3: the natural order of the first `orderWindow` unboosted ids and the boosted. */
+    val naturalOrder: List<SwipeDeckNaturalEntry> = emptyList(),
+    /** True when [naturalOrder] holds everyone this rank could deal (nothing was cut by the window). */
+    val naturalOrderComplete: Boolean = true,
+    /** The viewer's cell (or browsed cell) the order was ranked from; a stored order is for one cell. */
+    val viewerCellKey: String? = null,
+)
+
+/** S2-3 review S3: one id of a deck session's stored natural order. */
+data class SwipeDeckNaturalEntry(
+    val userId: UUID,
+    val relaxLevel: Int,
+    val boosted: Boolean,
 )
 
 data class SwipeActionPreconditionCheck(
@@ -283,6 +305,11 @@ data class SwipeDeckSessionRecord(
     val filterPayload: String,
     val generatedAt: Instant,
     val expiresAt: Instant,
+    /**
+     * S2-3 review S3: the deck's natural order as ranked for page 1 (JSON, SwipeDeckNaturalOrder), so
+     * later pages re-rank only these ids. Null = keep what is stored (an upsert never clears it).
+     */
+    val naturalOrder: String? = null,
 )
 
 data class SwipeDeckSessionCardRecord(
@@ -339,6 +366,16 @@ data class SwipeCardRecord(
      * response: a lifted liker looks exactly like any other card.
      */
     val likerLift: Int = 0,
+    /** S2-3 review S2: the first relaxation rung this person passes (0 = the viewer's own filters). */
+    val relaxLevel: Int = 0,
+    /** S2-3 rank tier (0 boosted, 1 active with a photo, 2 dormant or photo-less). Never on the card. */
+    val rankTier: Int = 1,
+    /** "Prefer verified" soft score. Never on the card (the badges it reads are). */
+    val softScore: Int = 0,
+    /** The order band (DeckRankRow.orderBand). Never on the card. */
+    val orderBand: Int = 0,
+    /** Past the page window in natural order: only a lift may bring it onto this page. */
+    val beyondWindow: Boolean = false,
 )
 
 data class SwipeActionResult(

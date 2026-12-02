@@ -10,6 +10,7 @@ import java.sql.Connection
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -21,7 +22,8 @@ internal class JdbcSwipeDeckQueryActions(
     @Suppress("unused")
     private val rankCacheWindow: Int,
 ) {
-    // Bypassed since S2-3 (see queryDeckRankCached); kept, with its config, for S2-5.
+    // Bypassed since S2-3: the deck session's stored natural order replaced it (SwipeDeckQueryAction);
+    // kept, with its config, for the cross-viewer dense-metro work (S2-5).
     @Suppress("unused")
     private val deckRankCache =
         JdbcSwipeDeckRankCache(
@@ -38,13 +40,16 @@ internal class JdbcSwipeDeckQueryActions(
         hiddenFromViewerIds: Set<UUID> = emptySet(),
         // A Psync deck's other partner: partner rules and minis must hold for both partners.
         coViewerUserId: UUID? = null,
-        // G3-C "Browse a city": deal from this destination cell (shares the window keyed by that cell).
+        // G3-C "Browse a city": deal from this destination cell.
         browseCenter: BrowseCenter? = null,
         // S2-3: the UTC day the order rotates on (the deck session's day); null = today.
         rotationDay: LocalDate? = null,
-        // S2-3: the deck position of this result's first card, so the Boost and liker slots that pick
-        // the rows are the ones the page is laid out with (SwipeDeckQueryAction).
-        deckPosition: Int = 0,
+        // S2-3 review S2: the relaxation rungs; empty = the strict pass.
+        relaxation: List<SwipeRelaxationStep> = emptyList(),
+        // S2-3 review S3: rank only these ids (a later page of a session: its stored natural order).
+        candidateUserIds: Set<UUID>? = null,
+        // S2-3 review S3: how many unboosted rows of natural order to return as the stored list.
+        orderWindow: Int = limit,
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             val day = rotationDay ?: SwipeDeckRotation.day(Instant.now())
@@ -54,8 +59,9 @@ internal class JdbcSwipeDeckQueryActions(
                     // A Psync deck is shared by two partners: one partner's likers are never lifted
                     // into it (that would tell the other partner who liked them).
                     likerViewerId = if (coViewerUserId == null) viewerUserId else null,
-                    likerSlots = if (coViewerUserId == null) SwipeLikerSlots(viewerUserId, day) else null,
-                    deckPosition = deckPosition,
+                    // One lift a day (B1(e)): a liker already dealt to the viewer this UTC day keeps
+                    // their natural place.
+                    likerSince = day.atStartOfDay(ZoneOffset.UTC).toInstant(),
                 )
             dataSource.connection.use { connection ->
                 val viewerLocationKey =
@@ -66,16 +72,16 @@ internal class JdbcSwipeDeckQueryActions(
                 if (viewerLocationKey == null) {
                     return@withContext SwipeDeckResult(viewerHadLocation = false, cards = emptyList())
                 }
+                val cellKey = "${viewerLocationKey.cellLongitude}:${viewerLocationKey.cellLatitude}"
                 val hiddenTargetUserIds = connection.listHiddenProfileIds(viewerUserId)
                 val discoveryExcludedTargetIds = excludedTargetUserIds + hiddenTargetUserIds
 
                 // Two-phase deck query (mirrors the Grid pattern from IMPLEMENTATION_AUDIT L70):
                 //   Phase 1 ranks candidates with cheap row-level filters and base profile columns only.
-                //   Phase 2 hydrates only the returned LIMIT N rows.
+                //   Phase 2 hydrates only the rows that can reach this page.
                 val rankedRows =
                     profile("swipe.deck.repo.rank") {
-                        connection.queryDeckRankCached(
-                            viewerLocationKey = viewerLocationKey,
+                        connection.rankForViewer(
                             viewerUserId = viewerUserId,
                             // Only the fixed radius steps are ever tested (L-09), whoever calls.
                             radiusMeters = CoarseLocation.snapRadiusMeters(radiusMeters),
@@ -86,12 +92,37 @@ internal class JdbcSwipeDeckQueryActions(
                             coViewerUserId = coViewerUserId,
                             browseCenter = browseCenter,
                             ranking = ranking,
+                            // Keyed (B1(c)): the hidden-distance placement can't be recomputed outside.
+                            hiddenBucketSeed = SwipeRankingKey.hmacHex("hidden:$cellKey"),
+                            relaxation =
+                                relaxation.map {
+                                    it.copy(radiusMeters = CoarseLocation.snapRadiusMeters(it.radiusMeters))
+                                },
+                            candidateUserIds = candidateUserIds,
+                            orderWindow = orderWindow,
                         )
                     }
 
                 if (rankedRows.isEmpty()) {
-                    return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList())
+                    return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList(), viewerCellKey = cellKey)
                 }
+
+                // The stored natural order (S3): every unboosted row of the order window, and the boosted.
+                val naturalRows = rankedRows.filter { it.isBoosted || it.groupRank <= orderWindow.coerceAtLeast(limit) }
+                val naturalOrder = naturalRows.map { SwipeDeckNaturalEntry(it.userId, it.relaxLevel, it.isBoosted) }
+                val naturalComplete =
+                    naturalRows.count { !it.isBoosted } < orderWindow.coerceAtLeast(limit) &&
+                        naturalRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)
+
+                // What can reach this page: the page window, the first boosted, and the lift candidates.
+                val pageRows =
+                    rankedRows.filter { row ->
+                        when {
+                            row.isBoosted -> row.groupRank <= limit
+                            !row.beyondWindow -> true
+                            else -> row.likerPriority > 0 && row.likerRank <= limit
+                        }
+                    }
 
                 val hydration =
                     profile("swipe.deck.repo.hydrate") {
@@ -99,12 +130,12 @@ internal class JdbcSwipeDeckQueryActions(
                             viewerUserId = viewerUserId,
                             coViewerUserId = coViewerUserId,
                             partnerHiddenUserIds = hiddenFromViewerIds,
-                            userIds = rankedRows.map { it.userId },
+                            userIds = pageRows.map { it.userId },
                         )
                     }
 
                 val cards =
-                    rankedRows
+                    pageRows
                         .map { row ->
                             val h = hydration[row.userId]
                             SwipeCardRecord(
@@ -125,10 +156,16 @@ internal class JdbcSwipeDeckQueryActions(
                                 linkedPartnerAge = h?.linkedPartnerAge,
                                 linkedPartnerGender = h?.linkedPartnerGender,
                                 visiting = row.visiting,
-                                // Placement metadata only (SwipeDeckQueryAction lays the merged page
-                                // out again); never on the card.
+                                outsideYourFilters = row.relaxLevel > 0,
+                                // Placement metadata only (SwipeDeckQueryAction lays the page out);
+                                // never on the card.
                                 boosted = row.isBoosted,
-                                likerLift = row.likerPriority,
+                                likerLift = if (row.beyondWindow) row.likerPriority else 0,
+                                relaxLevel = row.relaxLevel,
+                                rankTier = row.rankTier,
+                                softScore = row.softScore,
+                                orderBand = row.orderBand,
+                                beyondWindow = row.beyondWindow,
                             )
                         }.map { card ->
                             if (card.linkedPartnerUserId in hiddenTargetUserIds) {
@@ -145,80 +182,22 @@ internal class JdbcSwipeDeckQueryActions(
                             }
                         }
 
-                SwipeDeckResult(viewerHadLocation = true, cards = cards)
+                SwipeDeckResult(
+                    viewerHadLocation = true,
+                    cards = cards,
+                    naturalOrder = naturalOrder,
+                    naturalOrderComplete = naturalComplete,
+                    viewerCellKey = cellKey,
+                )
             }
         }
 
-    private fun Connection.queryDeckRankCached(
-        viewerLocationKey: DeckLocationCacheKey,
-        viewerUserId: UUID,
-        radiusMeters: Int,
-        limit: Int,
-        filters: DiscoveryFilters,
-        excludedTargetUserIds: Set<UUID>,
-        hiddenFromViewerIds: Set<UUID>,
-        coViewerUserId: UUID?,
-        browseCenter: BrowseCenter?,
-        ranking: DeckRanking,
-    ): List<DeckRankRow> {
-        if (filters.linkedOnly == true) {
-            val linkedTargetIds =
-                listLinkedCandidateUserIdsNear(viewerUserId, radiusMeters, hiddenFromViewerIds, coViewerUserId, browseCenter = browseCenter)
-            if (linkedTargetIds.isEmpty()) return emptyList()
-            val linkedRows =
-                queryDeckRank(
-                    viewerUserId = viewerUserId,
-                    radiusMeters = radiusMeters,
-                    limit = limit,
-                    filters = filters.copy(linkedOnly = null),
-                    excludedTargetUserIds = excludedTargetUserIds,
-                    userSpecificViewerId = viewerUserId,
-                    forcedTargetUserIds = linkedTargetIds,
-                    hiddenFromViewerIds = hiddenFromViewerIds,
-                    coViewerUserId = coViewerUserId,
-                    browseCenter = browseCenter,
-                    rotationSeed = ranking.rotationSeed,
-                    likerViewerId = ranking.likerViewerId,
-                )
-            return place(linkedRows, limit, ranking)
-        }
-
-        // S2-3: no rank cache. The order and the scores (couple badge, liker lift) are per viewer and
-        // day, so a window can no longer be shared across a cell; a per-viewer window is exclusion-free
-        // and a returning member has usually swiped most of it, so it would mostly cost a second rank.
-        // The cache class and key stay for the dense-metro work (S2-5); every deck ranks for its viewer.
-        return place(
-            queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId, browseCenter, ranking),
-            limit,
-            ranking,
-        )
-    }
-
     /**
-     * The page from rows in natural order: likers beyond the page are marked as lifted (the others
-     * lose their liker mark, so they keep their natural place), then [SwipeDeckPlacement] lays out the
-     * boost and liker slots from the deck position of the first card. SwipeDeckQueryAction lays the
-     * merged page out again from the same position.
+     * One rank for this viewer (no shared cache: the order, the couple badge score and the liker lift
+     * are per viewer and day). A linked-only deck ("Linked" on, at every rung: a dealbreaker or the
+     * strict pass) first narrows to people with a visible partner near the viewer.
      */
-    private fun place(
-        rows: List<DeckRankRow>,
-        limit: Int,
-        ranking: DeckRanking,
-    ): List<DeckRankRow> {
-        val lifted = SwipeDeckPlacement.liftedLikers(rows, limit, isBoosted = { it.isBoosted }, likerPriority = { it.likerPriority })
-        val marked = rows.map { if (it in lifted) it else it.copy(likerPriority = 0) }
-        return SwipeDeckPlacement.arrange(
-            items = marked,
-            limit = limit,
-            startPosition = ranking.deckPosition,
-            likerSlots = ranking.likerSlots,
-            isBoosted = { it.isBoosted },
-            likerLift = { it.likerPriority },
-        )
-    }
-
-    // Uncached rank for one viewer: self, already-swiped and session exclusions applied in SQL.
-    private fun Connection.queryDeckRankForViewer(
+    private fun Connection.rankForViewer(
         viewerUserId: UUID,
         radiusMeters: Int,
         limit: Int,
@@ -228,20 +207,48 @@ internal class JdbcSwipeDeckQueryActions(
         coViewerUserId: UUID?,
         browseCenter: BrowseCenter?,
         ranking: DeckRanking,
-    ): List<DeckRankRow> =
-        queryDeckRank(
+        hiddenBucketSeed: String,
+        relaxation: List<SwipeRelaxationStep>,
+        candidateUserIds: Set<UUID>?,
+        orderWindow: Int,
+    ): List<DeckRankRow> {
+        val widestFilters = relaxation.lastOrNull()?.filters ?: filters
+        val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
+        var rankFilters = filters
+        var rankRelaxation = relaxation
+        var forced = candidateUserIds
+        if (candidateUserIds == null && widestFilters.linkedOnly == true) {
+            // Linked at every rung (relaxation only ever clears it), so clearing it everywhere is exact
+            // once the candidates are the linked people near the viewer.
+            val linkedTargetIds =
+                listLinkedCandidateUserIdsNear(viewerUserId, widestRadius, hiddenFromViewerIds, coViewerUserId, browseCenter = browseCenter)
+            if (linkedTargetIds.isEmpty()) return emptyList()
+            forced = linkedTargetIds
+            rankFilters = filters.copy(linkedOnly = null)
+            rankRelaxation = relaxation.map { it.copy(filters = it.filters.copy(linkedOnly = null)) }
+        }
+        if (forced != null && forced.isEmpty()) return emptyList()
+        return queryDeckRank(
             viewerUserId = viewerUserId,
             radiusMeters = radiusMeters,
             limit = limit,
-            filters = filters,
+            filters = rankFilters,
             excludedTargetUserIds = excludedTargetUserIds,
             userSpecificViewerId = viewerUserId,
+            forcedTargetUserIds = forced,
+            boostedWindow = maxOf(limit, orderWindow),
             hiddenFromViewerIds = hiddenFromViewerIds,
             coViewerUserId = coViewerUserId,
             browseCenter = browseCenter,
             rotationSeed = ranking.rotationSeed,
+            hiddenBucketSeed = hiddenBucketSeed,
             likerViewerId = ranking.likerViewerId,
+            likerWindow = limit,
+            orderWindow = orderWindow,
+            relaxation = rankRelaxation,
+            likerSince = ranking.likerSince,
         )
+    }
 
     private fun Connection.listHiddenProfileIds(viewerUserId: UUID): Set<UUID> =
         prepareStatement(
@@ -266,6 +273,5 @@ internal class JdbcSwipeDeckQueryActions(
 internal data class DeckRanking(
     val rotationSeed: String,
     val likerViewerId: UUID?,
-    val likerSlots: SwipeLikerSlots?,
-    val deckPosition: Int = 0,
+    val likerSince: Instant?,
 )

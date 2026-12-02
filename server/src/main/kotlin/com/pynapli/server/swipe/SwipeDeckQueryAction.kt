@@ -1,6 +1,7 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.location.centerFor
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.profiling.profile
@@ -160,23 +161,6 @@ internal class SwipeDeckQueryAction(
         // The bounded "they liked you" mix: never on a Psync deck (one partner's likers would show the
         // other partner who liked them).
         val likerSlots = if (psyncPartnerUserId == null) SwipeLikerSlots(viewerUserId, rotationDay) else null
-
-        val firstPass =
-            profile("swipe.deck.repo.queryDeck") {
-                repository.queryDeck(
-                    viewerUserId = viewerUserId,
-                    radiusMeters = radiusMeters,
-                    limit = limit + 1,
-                    filters = filters,
-                    excludedTargetUserIds = excludedTargetUserIds,
-                    // "Linked" treats a partner hiding from the viewer as not shown, as the card does.
-                    hiddenFromViewerIds = partnerHiddenIds,
-                    coViewerUserId = psyncPartnerUserId,
-                    browseCenter = browseCenter,
-                    rotationDay = rotationDay,
-                    deckPosition = startPosition,
-                )
-            }
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
         // S2-2: how far this viewer may like without a tie (Free and Social: max(100 km, their home
@@ -189,93 +173,157 @@ internal class SwipeDeckQueryAction(
             } else {
                 null
             }
-        val needsRelaxation =
-            firstPass.viewerHadLocation &&
-                firstPass.cards.size < lowWaterMark
-        // G3-G: a thin home deck may relax its radius up to the 500 km step, as the Grid's sparse ladder
-        // widens; a browsed city (G3-C) still relaxes no farther than 100 km, as before. S2-2 (decided
-        // 2026-12-01): at home, Free and Social relax no farther than their contact reach (their home
-        // sparse radius), so relaxation never deals people they can't like. A radius the viewer picked
-        // beyond it stays (the cards carry beyondReach); Travel decks relax as before.
-        val relaxCapMeters =
-            when {
-                browseCenter != null -> SWIPE_BROWSE_RELAX_CAP_METERS
-                contactReachMeters == null || !needsRelaxation -> SWIPE_MAX_RADIUS_METERS
-                travelLocationRepository?.findActive(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
-                else -> homeRelaxCapMeters(radiusMeters = radiusMeters, contactReachMeters = contactReachMeters ?: SWIPE_MAX_RADIUS_METERS)
-            }
-        // S2-3: relax one rung at a time (SwipeDeckRelaxation.steps: age +-3, +-6, looking-for,
-        // lifestyle, verified and Who, then radius), stopping as soon as the page is full. Every card a
-        // rung deals is outside the viewer's filters and says so. Relaxation starts only when the strict
-        // pass came back thin, so it already returned everyone who matches the filters.
-        val pageTarget = limit + 1
-        val merged =
-            if (needsRelaxation) {
-                val steps =
-                    SwipeDeckRelaxation.steps(
-                        filters = filters,
-                        radiusMeters = radiusMeters,
-                        maxRadiusMeters = relaxCapMeters,
-                        dealbreakers = dealbreakerSet,
-                    )
-                val cards = firstPass.cards.toMutableList()
-                for (step in steps) {
-                    if (cards.size >= pageTarget) break
-                    val alreadySeen = excludedTargetUserIds + cards.mapTo(mutableSetOf()) { it.userId }
-                    val relaxedPass =
-                        profile("swipe.deck.repo.queryDeckRelaxed") {
-                            repository.queryDeck(
-                                viewerUserId = viewerUserId,
-                                radiusMeters = step.radiusMeters,
-                                limit = pageTarget,
-                                filters = step.filters,
-                                excludedTargetUserIds = alreadySeen,
-                                hiddenFromViewerIds = partnerHiddenIds,
-                                coViewerUserId = psyncPartnerUserId,
-                                browseCenter = browseCenter,
-                                rotationDay = rotationDay,
-                                deckPosition = startPosition + cards.size,
-                            )
-                        }
-                    cards += relaxedPass.cards.filterNot { card -> cards.any { it.userId == card.userId } }.map { it.copy(outsideYourFilters = true) }
+
+        // S2-3: the relaxation ladder (SwipeDeckRelaxation.steps: age +-3, +-6, looking-for, lifestyle,
+        // verified and Who, then radius). G3-G: a thin home deck may relax its radius up to the 500 km
+        // step; a browsed city (G3-C) no farther than 100 km. S2-2 (decided 2026-12-01): at home, Free
+        // and Social relax no farther than their contact reach, so relaxation never deals people they
+        // cannot like. A radius the viewer picked beyond it stays (the cards carry beyondReach); Travel
+        // decks relax as before. Computed only when a deck actually relaxes.
+        suspend fun relaxationSteps(): List<SwipeRelaxationStep> {
+            val relaxCapMeters =
+                when {
+                    browseCenter != null -> SWIPE_BROWSE_RELAX_CAP_METERS
+                    contactReachMeters == null -> SWIPE_MAX_RADIUS_METERS
+                    travelLocationRepository?.findActive(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
+                    else -> homeRelaxCapMeters(radiusMeters = radiusMeters, contactReachMeters = contactReachMeters)
                 }
-                cards
+            return SwipeDeckRelaxation.steps(
+                filters = filters,
+                radiusMeters = radiusMeters,
+                maxRadiusMeters = relaxCapMeters,
+                dealbreakers = dealbreakerSet,
+            )
+        }
+
+        // One page needs limit + 1 cards (the extra says whether another page follows).
+        val pageTarget = limit + 1
+
+        suspend fun rank(
+            relaxation: List<SwipeRelaxationStep>,
+            excluded: Set<UUID>,
+            candidates: Set<UUID>?,
+            orderWindow: Int,
+        ): SwipeDeckResult =
+            repository.queryDeck(
+                viewerUserId = viewerUserId,
+                radiusMeters = radiusMeters,
+                limit = pageTarget,
+                filters = filters,
+                excludedTargetUserIds = excluded,
+                // "Linked" treats a partner hiding from the viewer as not shown, as the card does.
+                hiddenFromViewerIds = partnerHiddenIds,
+                coViewerUserId = psyncPartnerUserId,
+                browseCenter = browseCenter,
+                rotationDay = rotationDay,
+                relaxation = relaxation,
+                candidateUserIds = candidates,
+                orderWindow = orderWindow,
+            )
+
+        // A whole-radius rank: the strict pass, then (when it comes back thin) ONE rank over the whole
+        // relaxation ladder (S2-3 review S2), whose cards carry the first rung they pass and come after
+        // every in-filter card. Relaxation starts only when the strict pass came back thin, so it already
+        // returned everyone who matches the filters. Its natural order is stored on the session (S3).
+        suspend fun rankWholeRadius(): RankedDeckPage {
+            val strict =
+                profile("swipe.deck.repo.queryDeck") {
+                    rank(emptyList(), excludedTargetUserIds, null, SwipeDeckNaturalOrder.WINDOW)
+                }
+            val strictIds = strict.naturalOrder.mapTo(mutableSetOf()) { it.userId } + strict.cards.map { it.userId }
+            val strictPage = RankedDeckPage(strict, strict.cards, strict.naturalOrder, strict.naturalOrderComplete, relaxed = false)
+            if (!strict.viewerHadLocation || strictIds.size >= lowWaterMark) return strictPage
+            val steps = relaxationSteps()
+            if (steps.isEmpty()) return strictPage
+            val relaxed =
+                profile("swipe.deck.repo.queryDeckRelaxed") {
+                    rank(steps, excludedTargetUserIds + strictIds, null, SwipeDeckNaturalOrder.WINDOW)
+                }
+            // Every card of the relaxed rank is outside the viewer's filters (the strict ones are excluded).
+            val relaxedCards =
+                relaxed.cards
+                    .filterNot { it.userId in strictIds }
+                    .map { it.copy(outsideYourFilters = true, relaxLevel = it.relaxLevel.coerceAtLeast(1)) }
+            val relaxedOrder =
+                relaxed.naturalOrder
+                    .filterNot { it.userId in strictIds }
+                    .map { it.copy(relaxLevel = it.relaxLevel.coerceAtLeast(1)) }
+            return RankedDeckPage(
+                result = strict,
+                cards = strict.cards + relaxedCards,
+                naturalOrder = strict.naturalOrder + relaxedOrder,
+                naturalOrderComplete = relaxed.naturalOrderComplete,
+                relaxed = true,
+            )
+        }
+
+        // S2-3 review S3: a later page of a session re-ranks only what is left of the session's stored
+        // natural order (fresh eligibility, exclusions, likes and card data for those ids), and ranks the
+        // whole radius again only when that list runs out or no longer applies (another cell). Null = rank
+        // the whole radius.
+        suspend fun rankStoredOrder(stored: SwipeDeckNaturalOrder): RankedDeckPage? {
+            val remaining = stored.entries.filter { it.userId !in excludedTargetUserIds }
+            // The end of a complete, relaxed list is the end of the deck; otherwise a short list ranks
+            // again (more people, or the ladder for a thin strict deck).
+            val isFinal = stored.complete && stored.relaxed
+            if (remaining.isEmpty() || (remaining.count { !it.boosted } < pageTarget && !isFinal)) return null
+            val steps = if (stored.relaxed) relaxationSteps() else emptyList()
+            val result =
+                profile("swipe.deck.repo.queryDeckStored") {
+                    rank(steps, excludedTargetUserIds, remaining.mapTo(mutableSetOf()) { it.userId }, remaining.size)
+                }
+            if (!result.viewerHadLocation || result.viewerCellKey != stored.cellKey) return null
+            if (result.cards.count { !it.boosted && !it.beyondWindow } < pageTarget && !isFinal) return null
+            return RankedDeckPage(result, result.cards, emptyList(), stored.complete, stored.relaxed)
+        }
+
+        val storedOrder = existingSession?.naturalOrder?.let(SwipeDeckNaturalOrder::decode)
+        val fromStored = storedOrder?.let { rankStoredOrder(it) }
+        val ranked = fromStored ?: rankWholeRadius()
+        if (!ranked.result.viewerHadLocation) throw SwipeException("LOCATION_REQUIRED")
+        // Stored only when this page ranked the whole radius (page 1, or the list ran out).
+        val naturalOrderToStore =
+            if (fromStored == null && ranked.naturalOrder.isNotEmpty()) {
+                SwipeDeckNaturalOrder(
+                    entries = ranked.naturalOrder,
+                    cellKey = ranked.result.viewerCellKey,
+                    complete = ranked.naturalOrderComplete,
+                    relaxed = ranked.relaxed,
+                ).encode()
             } else {
-                firstPass.cards
+                null
             }
-        // One layout for the whole merged page from its real deck position, so the one-in-four Boost cap
-        // and the one-in-five liker cap hold across the relaxed append and across pages; a relaxed card
-        // is never lifted above an in-filter one (SwipeDeckPlacement).
-        val arranged =
+
+        // N1: blocks, hides and partner rules apply BEFORE the layout, so a card that can't be dealt never
+        // takes (or decides) a slot. Backstop for a repository that does not apply the exclusion set.
+        val eligible =
+            ranked.cards
+                .filterNot { it.userId in blockedRelatedIds || it.userId in hiddenFromViewerIds }
+                // "Verified couples only" means the badge this viewer sees, which a stripped partner
+                // takes away.
+                .filterNot { filters.verifiedCouplesOnly && it.linkedPartnerUserId in partnerHiddenIds }
+                // Partner filters and "No single men" too (PartnerFilterSql already gates this partner out
+                // in SQL). For "No single men" the card carries no gender, so any card that loses its
+                // partner here is dropped: stricter, never a leak.
+                .filterNot {
+                    (filters.hasPartnerFilters || filters.excludeSingleMen) && it.linkedPartnerUserId in partnerHiddenIds
+                }.map { it.withoutPartnerIn(partnerHiddenIds) }
+                // Past the page window only a lift candidate may come onto this page.
+                .filter { !it.beyondWindow || it.likerLift > 0 }
+        // One layout for the whole page from its real deck position, so the one-in-four Boost cap and the
+        // one-in-five liker cap hold across the relaxed rungs and across pages; a liker is lifted only
+        // within its own visible group (B1, S1), and a relaxed card is never lifted above an in-filter one.
+        val visible =
             SwipeDeckPlacement.arrange(
-                items = merged,
-                limit = merged.size,
+                items = eligible,
+                limit = pageTarget,
                 startPosition = startPosition,
                 likerSlots = likerSlots,
                 isBoosted = { it.boosted },
-                likerLift = { it.likerLift },
+                likerLift = { if (it.beyondWindow) it.likerLift else 0 },
                 isOutside = { it.outsideYourFilters },
+                visibleKey = { it.visibleKey() },
             )
-        val result = firstPass.copy(cards = arranged)
-        if (!result.viewerHadLocation) throw SwipeException("LOCATION_REQUIRED")
-
-        // Backstop for a repository that does not apply the exclusion set.
-        val visible =
-            if (blockedRelatedIds.isEmpty() && hiddenFromViewerIds.isEmpty() && partnerHiddenIds.isEmpty()) {
-                result.cards
-            } else {
-                result.cards
-                    .filterNot { it.userId in blockedRelatedIds || it.userId in hiddenFromViewerIds }
-                    // "Verified couples only" means the badge this viewer sees, which a stripped
-                    // partner takes away.
-                    .filterNot { filters.verifiedCouplesOnly && it.linkedPartnerUserId in partnerHiddenIds }
-                    // Partner filters and "No single men" too (PartnerFilterSql already gates this
-                    // partner out in SQL). For "No single men" the card carries no gender, so any card
-                    // that loses its partner here is dropped: stricter, never a leak.
-                    .filterNot {
-                        (filters.hasPartnerFilters || filters.excludeSingleMen) && it.linkedPartnerUserId in partnerHiddenIds
-                    }.map { it.withoutPartnerIn(partnerHiddenIds) }
-            }
         val pageCards = visible.take(limit)
         val presenceLookupIds =
             buildSet {
@@ -319,7 +367,7 @@ internal class SwipeDeckQueryAction(
                         radiusMeters = radiusMeters,
                         pageLimit = limit,
                         filterPayload = filters.toPersistedJson(),
-                    ),
+                    ).copy(naturalOrder = naturalOrderToStore),
                 cards = pageItems.map { it.persistedCard },
             )
         }
@@ -357,3 +405,37 @@ internal fun homeRelaxCapMeters(
     radiusMeters: Int,
     contactReachMeters: Int,
 ): Int = maxOf(radiusMeters, contactReachMeters).coerceAtMost(SWIPE_MAX_RADIUS_METERS)
+
+
+/** One rank's outcome for a page (S2-3 review S3): the cards in natural order and what to store. */
+private class RankedDeckPage(
+    val result: SwipeDeckResult,
+    val cards: List<SwipeCardRecord>,
+    val naturalOrder: List<SwipeDeckNaturalEntry>,
+    val naturalOrderComplete: Boolean,
+    val relaxed: Boolean,
+)
+
+/** Hidden distance: one visible "band" (the card shows no distance). */
+private const val HIDDEN_DISTANCE_BAND = -1
+
+/**
+ * S2-3 review B1: everything a card shows that the deck order depends on: the relaxation rung ("Outside
+ * your filters", and the filters it is outside of), the rank tier (a photo or none), the soft score (the
+ * verified badges, with "Prefer verified") and the public distance band (or hidden). Within one key the
+ * order carries no information, so a liker is lifted only within its own key (SwipeDeckPlacement).
+ */
+internal data class SwipeVisibleKey(
+    val relaxLevel: Int,
+    val rankTier: Int,
+    val softScore: Int,
+    val distanceBand: Int,
+)
+
+internal fun SwipeCardRecord.visibleKey(): SwipeVisibleKey =
+    SwipeVisibleKey(
+        relaxLevel = relaxLevel,
+        rankTier = rankTier,
+        softScore = softScore,
+        distanceBand = if (showDistance) distanceMeters.toPublicDistanceMeters() else HIDDEN_DISTANCE_BAND,
+    )

@@ -9,7 +9,7 @@ import com.pynapli.shared.profile.DiscoveryTagTaxonomies
  * One rung of the relaxation ladder: the cumulative filters and radius to deal with, and which rung.
  * Cards dealt by any rung are outside the viewer's filters (`outsideYourFilters`).
  */
-internal data class SwipeRelaxationStep(
+data class SwipeRelaxationStep(
     val key: String,
     val filters: DiscoveryFilters,
     val radiusMeters: Int,

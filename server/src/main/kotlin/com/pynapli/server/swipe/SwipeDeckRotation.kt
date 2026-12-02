@@ -6,7 +6,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 /**
- * S2-3 rotating order. The deck's tiebreak (`pynapli_order_tiebreak`, md5 of seed and candidate id) is
+ * S2-3 rotating order. The deck's tiebreak (`pynapli_order_tiebreak` over an HMAC seed and the candidate id) is
  * seeded per viewer and UTC day instead of per cell, so two viewers in one cell see different orders
  * among equals, a returning viewer gets a fresh order each day, and the order is stable within the day
  * (paging stays consistent). The day is the deck session's `generatedAt` day, so a deck dealt before
@@ -15,8 +15,8 @@ import java.util.UUID
  * A Psync deck is one deck shared by two partners: its seed uses the smaller of the two ids, so it does
  * not depend on which partner asked.
  *
- * The hidden-distance placement bucket keeps its cell seed (L-08): nothing about location privacy
- * changes.
+ * The hidden-distance placement bucket stays seeded by the viewer's cell (L-08), keyed since the S2-3
+ * review (B1(c), `SwipeRankingKey.hmacHex("hidden:<cell>")`) so it can't be recomputed either.
  */
 internal object SwipeDeckRotation {
     fun day(at: Instant): LocalDate = LocalDate.ofInstant(at, ZoneOffset.UTC)
