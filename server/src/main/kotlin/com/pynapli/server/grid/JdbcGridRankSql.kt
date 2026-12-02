@@ -656,9 +656,9 @@ private fun Connection.hasTierOneCandidateOutsideCut(
                          AND ST_DWithin(v.geom, probe_travel.geom, $homeRadius)
                 """.trimIndent() + "\n" + widePool + "\n" +
                 """
-                    ) probe_cand
-                    JOIN users probe_u ON probe_u.id = probe_cand.user_id
-                    WHERE probe_cand.user_id NOT IN (SELECT unnest(?::uuid[]))
+                ) probe_cand
+                JOIN users probe_u ON probe_u.id = probe_cand.user_id
+                WHERE probe_cand.user_id NOT IN (SELECT unnest(?::uuid[]))
                 """.trimIndent() + "\n" + tierOne + "\n) AS tier_one_outside"
         }
     return prepareStatement(sql).use { statement ->
