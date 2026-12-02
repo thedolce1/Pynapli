@@ -105,10 +105,13 @@ internal class SwipeSubmitAction(
         }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
-        // S2-2: the deck already marked such cards (`beyondReach`) so the app upsells before sending;
-        // this is the authority. One code at home and in a browse (shipped apps and the Grid's profile
-        // surfaces key on it); the app picks the copy from whether it is browsing. Far attempts past
-        // 30 an hour answer RATE_LIMITED; a like within reach is never refused by that cap.
+        // S2-2: the deck marks such cards (`beyondReach`, a hint that ignores the paid "they liked me"
+        // ties), but the app still sends the like (founder decision 2026-12-02, "try it, match if
+        // mutual"): this is the authority, and a tie makes it a normal like or match. One code at home
+        // and in a browse (shipped apps and the Grid's profile surfaces key on it); the app picks the
+        // copy from whether it is browsing. Far attempts past 30 an hour answer RATE_LIMITED; a like
+        // within reach is never refused by that cap. Decided before the Pineapple Like spend below, so
+        // a refused Pineapple Like never costs a unit.
         if (action != SwipeAction.PASS) {
             when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
                 com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")

@@ -40,9 +40,12 @@ import kotlin.test.assertTrue
 
 /**
  * S2-2 Swipe reach honesty. The deck tells the app, before any swipe, how far the viewer may like
- * (`contactReachMeters`, the Grid's value) and which dealt cards need Select (`beyondReach`, the same
- * rule that refuses the like). Far attempts are capped without ever blocking a near like, a thin home
- * deck relaxes no farther than the viewer's reach, and a rewound far card comes back marked.
+ * (`contactReachMeters`, the Grid's value) and which dealt cards need Select (`beyondReach`: the like
+ * rule's distance, counting only the ties the viewer can already see). The app still sends a like on a
+ * marked card (founder decision 2026-12-02, "try it, match if mutual"): the server records it when a
+ * tie exists and refuses it otherwise, before any Pineapple Like is spent. Far attempts are capped
+ * without ever blocking a near like, a thin home deck relaxes no farther than the viewer's reach, and a
+ * rewound far card comes back marked.
  *
  * Geography: the viewers live in San Francisco; "near" is in Oakland (~13 km), "far" in Sacramento
  * (~120 km: inside the 250 km step, beyond a 100 km reach), and New York is a browsed city.
@@ -265,6 +268,42 @@ class SwipeReachHonestyIntegrationTest :
                 val likeBack = swipe.likeBack(freeViewer, LikeBackRequestDto(targetUserId = far.toString()))
                 assertTrue(likeBack.recorded)
                 assertNotNull(likeBack.match)
+            }
+        }
+
+        "a like sent on a locked far card that liked the viewer is recorded and matches (try it, match if mutual)" {
+            runBlocking {
+                subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
+                val swipe = service()
+                val theirDeck = swipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(deck.beyond(far), "the card still says needs Select")
+                val liked = swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.LIKE))
+                assertTrue(liked.recorded)
+                assertNotNull(liked.match)
+            }
+        }
+
+        "a refused far Pineapple Like spends nothing; a tied far one spends exactly one" {
+            runBlocking {
+                dataSource.grantInventory(freeViewer, "pineapple_like", 3)
+                val swipe = service()
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                // Reach is decided before the spend: the refusal leaves the inventory untouched.
+                val refused = assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.PINEAPPLE_LIKE)) }
+                assertEquals(DestinationReachPolicy.SELECT_REQUIRED_CODE, refused.code)
+                assertEquals(3, dataSource.inventoryQuantity(freeViewer, "pineapple_like"))
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
+
+                // Control: once far has liked the viewer (a tie), the same card's Pineapple Like lands
+                // and spends one.
+                subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
+                val theirDeck = swipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+                assertTrue(swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.PINEAPPLE_LIKE)).recorded)
+                assertEquals(2, dataSource.inventoryQuantity(freeViewer, "pineapple_like"))
             }
         }
     })
