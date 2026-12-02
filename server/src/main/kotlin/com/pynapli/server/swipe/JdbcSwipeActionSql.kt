@@ -49,6 +49,10 @@ internal fun Connection.recordSwipeActionTransaction(
                     }
             if (spendInventory.storesInventoryId) inventoryId = spentId
         }
+        // Pass recycling (S2-3): a pass over 30 days old no longer excludes the target, so a new
+        // decision on them replaces it. Retired here, under the pair lock, or the live-decision unique
+        // index would turn the new swipe into a silent conflict below.
+        retireExpiredPass(actorUserId, targetUserId)
         // On a conflict the rollback also undoes the spend above, so a swipe that did not land
         // costs nothing.
         if (!insertSwipeAction(actionId, actorUserId, targetUserId, action, noteText, inventoryId, travelLocationId)) {

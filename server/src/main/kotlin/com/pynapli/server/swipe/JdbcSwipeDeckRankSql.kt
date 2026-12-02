@@ -205,6 +205,8 @@ $candidateSource
                       WHERE sa.actor_user_id = ?::uuid
                         AND sa.target_user_id = u.id
                         AND sa.rewound_at IS NULL
+                        -- Pass recycling (S2-3): a pass over 30 days old no longer excludes.
+                        ${SwipePassRecycling.stillExcludes("sa")}
                   )
               )
               AND (

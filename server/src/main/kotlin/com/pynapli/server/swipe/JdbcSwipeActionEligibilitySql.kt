@@ -65,6 +65,8 @@ internal fun Connection.isSwipeActionTargetEligible(
                   WHERE sa.actor_user_id = ?
                     AND sa.target_user_id = target.id
                     AND sa.rewound_at IS NULL
+                    -- Pass recycling (S2-3): an expired pass no longer excludes.
+                    ${SwipePassRecycling.stillExcludes("sa")}
               )
               AND NOT EXISTS (
                   SELECT 1
@@ -185,6 +187,8 @@ internal fun Connection.checkSwipeActionPreconditions(
                       WHERE sa.actor_user_id = ?
                         AND sa.target_user_id = target.id
                         AND sa.rewound_at IS NULL
+                        -- Pass recycling (S2-3): an expired pass no longer excludes.
+                        ${SwipePassRecycling.stillExcludes("sa")}
                   )
                   AND NOT EXISTS (
                       SELECT 1
