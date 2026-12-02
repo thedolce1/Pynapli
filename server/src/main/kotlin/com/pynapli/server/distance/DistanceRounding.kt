@@ -119,29 +119,39 @@ object CoarseLocation {
              AND inner_travel.active_until IS NULL
              AND ST_DWithin($viewer.geom, inner_travel.geom, $innerPadded)
             UNION
-            SELECT near_home.user_id
-            FROM viewer_location $viewer
-            CROSS JOIN LATERAL (
-                SELECT pool_home.user_id
-                FROM user_locations pool_home
-                WHERE ST_DWithin($viewer.geom, pool_home.geom, ?)
-                ORDER BY pool_home.geom <-> $viewer.geom
-                LIMIT $WIDE_POOL_CAP
-            ) near_home
-            UNION
-            SELECT near_travel.user_id
-            FROM viewer_location $viewer
-            CROSS JOIN LATERAL (
-                SELECT pool_travel.user_id
-                FROM travel_locations pool_travel
-                WHERE pool_travel.status = 'active'
-                  AND pool_travel.active_until IS NULL
-                  AND ST_DWithin($viewer.geom, pool_travel.geom, ?)
-                ORDER BY pool_travel.geom <-> $viewer.geom
-                LIMIT $WIDE_POOL_CAP
-            ) near_travel
-            """.trimIndent()
+            """.trimIndent() + "\n" + widePoolIdsSql(viewer)
         }
+
+    /**
+     * SQL: the bounded part of a wide step's pre-filter (G3-G): the [WIDE_POOL_CAP] nearest homes and the
+     * [WIDE_POOL_CAP] nearest active Travel points within the padded radius. Binds TWO parameters, both
+     * the padded radius. [nearbyIdsSql] unions it after the uncapped 100 km set; the Grid's dense pre-cut
+     * (JdbcGridRankSql) reuses it to test whether a boosted or hidden-distance member is in that set.
+     */
+    fun widePoolIdsSql(viewer: String = "v"): String =
+        """
+        SELECT near_home.user_id
+        FROM viewer_location $viewer
+        CROSS JOIN LATERAL (
+            SELECT pool_home.user_id
+            FROM user_locations pool_home
+            WHERE ST_DWithin($viewer.geom, pool_home.geom, ?)
+            ORDER BY pool_home.geom <-> $viewer.geom
+            LIMIT $WIDE_POOL_CAP
+        ) near_home
+        UNION
+        SELECT near_travel.user_id
+        FROM viewer_location $viewer
+        CROSS JOIN LATERAL (
+            SELECT pool_travel.user_id
+            FROM travel_locations pool_travel
+            WHERE pool_travel.status = 'active'
+              AND pool_travel.active_until IS NULL
+              AND ST_DWithin($viewer.geom, pool_travel.geom, ?)
+            ORDER BY pool_travel.geom <-> $viewer.geom
+            LIMIT $WIDE_POOL_CAP
+        ) near_travel
+        """.trimIndent()
 
     /**
      * Cache / ordering key of a viewer cell: the snapped cell centre in hundredths of a degree. Built
