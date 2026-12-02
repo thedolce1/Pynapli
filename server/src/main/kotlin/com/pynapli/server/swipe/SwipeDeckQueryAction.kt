@@ -154,6 +154,12 @@ internal class SwipeDeckQueryAction(
         val excludedTargetUserIds =
             existingSessionState?.targetUserIds.orEmpty() + blockedRelatedIds + hiddenFromViewerIds + unmatchedIds
         val startPosition = cursor?.nextPosition ?: 0
+        // S2-3: the order rotates per viewer and UTC day; the day is the deck session's, so the pages of
+        // one deck keep one order even across midnight.
+        val rotationDay = SwipeDeckRotation.day(deckSession.generatedAt)
+        // The bounded "they liked you" mix: never on a Psync deck (one partner's likers would show the
+        // other partner who liked them).
+        val likerSlots = if (psyncPartnerUserId == null) SwipeLikerSlots(viewerUserId, rotationDay) else null
 
         val firstPass =
             profile("swipe.deck.repo.queryDeck") {
@@ -167,6 +173,7 @@ internal class SwipeDeckQueryAction(
                     hiddenFromViewerIds = partnerHiddenIds,
                     coViewerUserId = psyncPartnerUserId,
                     browseCenter = browseCenter,
+                    rotationDay = rotationDay,
                 )
             }
         val dealbreakerSet = deckRequest.dealbreakers
@@ -196,44 +203,58 @@ internal class SwipeDeckQueryAction(
                 travelLocationRepository?.findActive(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
                 else -> homeRelaxCapMeters(radiusMeters = radiusMeters, contactReachMeters = contactReachMeters ?: SWIPE_MAX_RADIUS_METERS)
             }
-        val result =
-            if (
-                needsRelaxation &&
-                SwipeDeckRelaxation.hasRelaxableFilters(
-                    filters = filters,
-                    radiusMeters = radiusMeters,
-                    maxRadiusMeters = relaxCapMeters,
-                    dealbreakers = dealbreakerSet,
-                )
-            ) {
-                val relaxedFilters = SwipeDeckRelaxation.relaxFilters(filters, dealbreakerSet)
-                val relaxedRadius =
-                    CoarseLocation.snapRadiusMeters(
-                        SwipeDeckRelaxation.relaxRadius(
-                            radiusMeters = radiusMeters,
-                            maxRadiusMeters = relaxCapMeters,
-                            dealbreakers = dealbreakerSet,
-                        ),
+        // S2-3: relax one rung at a time (SwipeDeckRelaxation.steps: age +-3, +-6, looking-for,
+        // lifestyle, verified and Who, then radius), stopping as soon as the page is full. Every card a
+        // rung deals is outside the viewer's filters and says so. Relaxation starts only when the strict
+        // pass came back thin, so it already returned everyone who matches the filters.
+        val pageTarget = limit + 1
+        val merged =
+            if (needsRelaxation) {
+                val steps =
+                    SwipeDeckRelaxation.steps(
+                        filters = filters,
+                        radiusMeters = radiusMeters,
+                        maxRadiusMeters = relaxCapMeters,
+                        dealbreakers = dealbreakerSet,
                     )
-                val alreadySeen = excludedTargetUserIds + firstPass.cards.mapTo(mutableSetOf()) { it.userId }
-                val secondPass =
-                    profile("swipe.deck.repo.queryDeckRelaxed") {
-                        repository.queryDeck(
-                            viewerUserId = viewerUserId,
-                            radiusMeters = relaxedRadius,
-                            limit = limit + 1,
-                            filters = relaxedFilters,
-                            excludedTargetUserIds = alreadySeen,
-                            hiddenFromViewerIds = partnerHiddenIds,
-                            coViewerUserId = psyncPartnerUserId,
-                            browseCenter = browseCenter,
-                        )
-                    }
-                val merged = (firstPass.cards + secondPass.cards).distinctBy { it.userId }
-                firstPass.copy(cards = merged)
+                val cards = firstPass.cards.toMutableList()
+                for (step in steps) {
+                    if (cards.size >= pageTarget) break
+                    val alreadySeen = excludedTargetUserIds + cards.mapTo(mutableSetOf()) { it.userId }
+                    val relaxedPass =
+                        profile("swipe.deck.repo.queryDeckRelaxed") {
+                            repository.queryDeck(
+                                viewerUserId = viewerUserId,
+                                radiusMeters = step.radiusMeters,
+                                limit = pageTarget,
+                                filters = step.filters,
+                                excludedTargetUserIds = alreadySeen,
+                                hiddenFromViewerIds = partnerHiddenIds,
+                                coViewerUserId = psyncPartnerUserId,
+                                browseCenter = browseCenter,
+                                rotationDay = rotationDay,
+                            )
+                        }
+                    cards += relaxedPass.cards.filterNot { card -> cards.any { it.userId == card.userId } }.map { it.copy(outsideYourFilters = true) }
+                }
+                cards
             } else {
-                firstPass
+                firstPass.cards
             }
+        // One layout for the whole merged page from its real deck position, so the one-in-four Boost cap
+        // and the one-in-five liker cap hold across the relaxed append and across pages; a relaxed card
+        // is never lifted above an in-filter one (SwipeDeckPlacement).
+        val arranged =
+            SwipeDeckPlacement.arrange(
+                items = merged,
+                limit = merged.size,
+                startPosition = startPosition,
+                likerSlots = likerSlots,
+                isBoosted = { it.boosted },
+                likerLift = { it.likerLift },
+                isOutside = { it.outsideYourFilters },
+            )
+        val result = firstPass.copy(cards = arranged)
         if (!result.viewerHadLocation) throw SwipeException("LOCATION_REQUIRED")
 
         // Backstop for a repository that does not apply the exclusion set.

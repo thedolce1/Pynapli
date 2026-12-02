@@ -732,9 +732,10 @@ class SwipeServiceTest {
                     SwipeDeckRequestDto(limit = 12, intents = listOf("dating")),
                 )
 
-            // Two repo calls (firstPass + relaxed).
-            assertEquals(2, repository.queryDeckCallCount)
-            // Relaxed second call has intents cleared.
+            // S2-3 ladder: firstPass, the looking-for rung, then the radius rung (the page is still
+            // not full after the looking-for rung).
+            assertEquals(3, repository.queryDeckCallCount)
+            // The looking-for rung has intents cleared.
             assertEquals(setOf("dating"), repository.recordedQueryDeckFilters[0].intents)
             assertEquals(emptySet(), repository.recordedQueryDeckFilters[1].intents)
             // First-pass card stays at head; relaxed cards append; duplicates deduped.
@@ -742,6 +743,8 @@ class SwipeServiceTest {
                 listOf(firstPassTarget, relaxedTarget1, relaxedTarget2).map { it.toString() },
                 deck.items.map { it.userId },
             )
+            // Only the relaxed cards are marked outside the viewer's filters.
+            assertEquals(listOf(false, true, true), deck.items.map { it.outsideYourFilters })
         }
 
     @Test
@@ -856,7 +859,8 @@ class SwipeServiceTest {
                 ),
             )
 
-            assertEquals(2, repository.queryDeckCallCount)
+            // S2-3 ladder: firstPass, the looking-for rung, the radius rung.
+            assertEquals(3, repository.queryDeckCallCount)
             // First call: full filters
             assertEquals(30, repository.recordedQueryDeckFilters[0].minimumAge)
             assertEquals(setOf("dating"), repository.recordedQueryDeckFilters[0].intents)
@@ -885,11 +889,13 @@ class SwipeServiceTest {
                 SwipeDeckRequestDto(radiusMeters = 10_000, limit = 12, intents = listOf("dating")),
             )
 
-            assertEquals(2, repository.queryDeckCallCount)
+            // S2-3 ladder: firstPass, the looking-for rung (same radius), then the radius rung.
+            assertEquals(3, repository.queryDeckCallCount)
             assertEquals(10_000, repository.recordedQueryDeckRadii[0])
+            assertEquals(10_000, repository.recordedQueryDeckRadii[1])
             // Distance is not a dealbreaker -> radius doubles (capped at SWIPE_MAX_RADIUS_METERS = 500_000)
-            // and is rounded up to its radius step.
-            assertEquals(25_000, repository.recordedQueryDeckRadii[1])
+            // and is rounded up to its radius step, as the last rung.
+            assertEquals(25_000, repository.recordedQueryDeckRadii[2])
         }
 
     @Test
@@ -1834,6 +1840,7 @@ private class InMemorySwipeRepository(
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
         browseCenter: com.pynapli.server.location.BrowseCenter?,
+        rotationDay: java.time.LocalDate?,
     ): SwipeDeckResult {
         recordedQueryDeckFilters += filters
         recordedQueryDeckRadii += radiusMeters

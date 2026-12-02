@@ -20,6 +20,15 @@ internal data class DeckRankRow(
     val orderTiebreak: Long = 0,
     /** 1-based place in the deck's natural order, before any Boost lift. */
     val naturalRank: Long = 0,
+    /** 1-based place among the boosted, or among the unboosted, rows (`group_rank`). */
+    val groupRank: Long = 0,
+    /** S2-3 rank tier: 0 boosted, 1 active with a photo, 2 dormant or photo-less (GridActivitySql). */
+    val rankTier: Int = 1,
+    /**
+     * S2-3: 2 = a live Pineapple Like on the viewer, 1 = a live like, 0 = none. Placement input only
+     * (SwipeDeckPlacement); never put on a card or a DTO.
+     */
+    val likerPriority: Int = 0,
 )
 
 internal data class DeckHydration(
@@ -41,7 +50,16 @@ internal data class DeckLocationCacheKey(
     val cellLatitude: Int,
 )
 
+/**
+ * S2-3: the window is ordered per viewer and day (rotation seed), and carries per-viewer scores (the
+ * couple badge, the liker lift), so it is keyed by viewer, seed and Psync partner: a short per-viewer
+ * burst cache (paging within the TTL), no longer shared across a cell. Cross-viewer sharing returns
+ * with the dense-metro work (S2-5).
+ */
 internal data class DeckRankCacheKey(
+    val viewerUserId: java.util.UUID,
+    val coViewerUserId: java.util.UUID?,
+    val rotationSeed: String,
     val location: DeckLocationCacheKey,
     val radiusMeters: Int,
     val filterKey: String,

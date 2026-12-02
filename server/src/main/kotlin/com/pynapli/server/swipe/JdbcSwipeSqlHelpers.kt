@@ -42,6 +42,9 @@ internal fun ResultSet.readDeckRankRow(): DeckRankRow =
         orderBucket = getInt("order_bucket"),
         orderTiebreak = getLong("order_tiebreak"),
         naturalRank = getLong("natural_rank"),
+        groupRank = getLong("group_rank"),
+        rankTier = getInt("rank_tier"),
+        likerPriority = getInt("liker_priority"),
     )
 
 // linkedOnly and verifiedCouplesOnly test the linked partner against this viewer (blocks, partner

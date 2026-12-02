@@ -20,6 +20,8 @@ interface SwipeRepository {
         coViewerUserId: UUID? = null,
         // G3-C "Browse a city": deal from this destination cell instead of the viewer's own centre.
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
+        // S2-3: the UTC day the deck order rotates on (the deck session's day); null = today.
+        rotationDay: java.time.LocalDate? = null,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(
@@ -322,6 +324,19 @@ data class SwipeCardRecord(
      * the person is browsing their area in passport mode, not local.
      */
     val visiting: Boolean = false,
+    /**
+     * S2-3: dealt by a relaxation step (the deck ran thin), so this person is outside at least one of
+     * the viewer's soft filters. On the card as `outsideYourFilters`.
+     */
+    val outsideYourFilters: Boolean = false,
+    /** S2-3 placement metadata (SwipeDeckPlacement): boosted. Never on the card. */
+    val boosted: Boolean = false,
+    /**
+     * S2-3 placement metadata: 2 / 1 when this card is a lifted Pineapple Like / like sender (they
+     * liked the viewer and sit beyond the page in natural order), else 0. Never on the card or in any
+     * response: a lifted liker looks exactly like any other card.
+     */
+    val likerLift: Int = 0,
 )
 
 data class SwipeActionResult(

@@ -33,6 +33,7 @@ class JdbcSwipeRepository(
         hiddenFromViewerIds: Set<UUID>,
         coViewerUserId: UUID?,
         browseCenter: com.pynapli.server.location.BrowseCenter?,
+        rotationDay: java.time.LocalDate?,
     ): SwipeDeckResult =
         deckQueryActions.queryDeck(
             viewerUserId = viewerUserId,
@@ -43,6 +44,7 @@ class JdbcSwipeRepository(
             hiddenFromViewerIds = hiddenFromViewerIds,
             coViewerUserId = coViewerUserId,
             browseCenter = browseCenter,
+            rotationDay = rotationDay,
         )
 
     override suspend fun upsertDeckSession(
