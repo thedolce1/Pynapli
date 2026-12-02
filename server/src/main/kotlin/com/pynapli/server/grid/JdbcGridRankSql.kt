@@ -123,6 +123,7 @@ private data class GridRankArgs(
     val hiddenFromViewerIds: Set<UUID>,
     val browseCenter: BrowseCenter?,
 )
+
 /**
  * The first cut holds the [PRECUT_HEADROOM] x limit smallest order keys near the viewer, so after the
  * usual eligibility and filter losses it still fills the window. Each failed pass multiplies it by
