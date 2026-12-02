@@ -15,13 +15,27 @@ internal fun Connection.findLatestRewindableAction(
             -- action recorded in travel mode is still rewindable while
             -- the user is in that travel city.
             -- Snapped to the viewer's cell, like the deck (L-10/L-14).
-            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
+            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom,
+                   ul.user_id AS viewer_id
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
             WHERE ul.user_id = ?
+        ),
+        -- Rewind bound (S2-1): only the viewer's single most recent SOLO decision can come back,
+        -- rewound or not (likes delivered from a Psync session are left out of "most recent", so a
+        -- session never blocks rewinding the last solo swipe; they are never rewindable themselves).
+        -- Once it is rewound nothing older can be (Tinder: one step back), and if it fails any rule below (over 24 hours old, delivered from Psync, matched, reported, unmatched, the person
+        -- no longer eligible) there is nothing to rewind rather than an older decision.
+        latest_action AS (
+            SELECT la.id
+            FROM swipe_actions la
+            WHERE la.actor_user_id = (SELECT viewer_id FROM viewer_location LIMIT 1)
+              AND la.psync_session_id IS NULL
+            ORDER BY la.created_at DESC, la.id DESC
+            LIMIT 1
         )
         SELECT sa.id AS action_id,
                sa.target_user_id,
@@ -166,8 +180,12 @@ internal fun Connection.findLatestRewindableAction(
             LIMIT 1
         ) linked_partner ON true
         WHERE sa.actor_user_id = ?
+          AND sa.id = (SELECT id FROM latest_action)
           AND sa.rewound_at IS NULL
           AND sa.action IN ('like', 'pass', 'pineapple_like')
+          AND sa.created_at > now() - INTERVAL '24 hours'
+          AND sa.psync_session_id IS NULL
+          ${SwipeUnmatchSql.notUnmatchedClause("sa.actor_user_id", "sa.target_user_id")}
           AND u.status = 'active'
           AND u.deleted_at IS NULL
           AND p.visibility_status = 'visible'

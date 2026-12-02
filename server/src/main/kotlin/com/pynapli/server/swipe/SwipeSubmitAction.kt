@@ -80,6 +80,9 @@ internal class SwipeSubmitAction(
                 )
             }
         if (!preconditions.deckCardActionable) {
+            // S2-1: the card was already swiped (another device, a second request): the client treats
+            // this as already saved and drops its copy quietly.
+            if (preconditions.deckCardAlreadyUsed) throw SwipeException(SWIPE_CARD_ALREADY_USED)
             throw SwipeException(SwipeDeckTokenCodec.INVALID_CARD_TOKEN)
         }
         if (profile("swipe.action.risk") { riskPolicyService?.isSocialActionRestricted(viewerUserId) == true }) {
@@ -161,3 +164,6 @@ internal class SwipeSubmitAction(
         )
     }
 }
+
+/** S2-1: the dealt card was already swiped (another device raced this one). The swipe is already saved. */
+internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"

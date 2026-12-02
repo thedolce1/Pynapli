@@ -1,0 +1,288 @@
+package com.pynapli.server.swipe
+
+import com.pynapli.server.db.inTransaction
+import com.pynapli.server.db.lockPairForTransaction
+import com.pynapli.server.messaging.leaveConversationInTransaction
+import java.sql.Connection
+import java.sql.Timestamp
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * Unmatch (S2-1, SWIPE_IMPLEMENTATION_SPEC "Unmatch"). `swipe_unmatches` (V143) remembers the pair;
+ * these helpers are shared by Swipe, like-back, rewind, Psync resolution and the messaging guard.
+ */
+internal object SwipeUnmatchSql {
+    /**
+     * `AND NOT EXISTS (...)` for two SQL expressions naming user ids, so a query can exclude an
+     * unmatched pair without adding a positional bind.
+     */
+    fun notUnmatchedClause(
+        userExpr: String,
+        otherExpr: String,
+    ): String =
+        """
+        AND NOT EXISTS (
+            SELECT 1 FROM swipe_unmatches su
+            WHERE su.user_a = LEAST($userExpr, $otherExpr)
+              AND su.user_b = GREATEST($userExpr, $otherExpr)
+        )
+        """.trimIndent()
+}
+
+/** Whether [a] and [b] have unmatched (either of them, at any time). */
+internal fun Connection.isPairUnmatched(
+    a: UUID,
+    b: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM swipe_unmatches
+            WHERE user_a = LEAST(?::uuid, ?::uuid)
+              AND user_b = GREATEST(?::uuid, ?::uuid)
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, a)
+        statement.setObject(2, b)
+        statement.setObject(3, a)
+        statement.setObject(4, b)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+
+/** Everyone [userId] unmatched or was unmatched by. */
+internal fun Connection.listUnmatchedUserIds(userId: UUID): Set<UUID> =
+    prepareStatement(
+        """
+        SELECT user_b AS other_id FROM swipe_unmatches WHERE user_a = ?
+        UNION
+        SELECT user_a AS other_id FROM swipe_unmatches WHERE user_b = ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.setObject(2, userId)
+        statement.executeQuery().use { rs ->
+            buildSet { while (rs.next()) add(rs.getObject("other_id", UUID::class.java)) }
+        }
+    }
+
+enum class UnmatchOutcome {
+    /** The match was ended by this call. */
+    UNMATCHED,
+
+    /** The pair had already unmatched (a retry, or the other person got there first): nothing changed. */
+    ALREADY_UNMATCHED,
+
+    /** There is no match between the two to end. */
+    NO_MATCH,
+}
+
+/**
+ * Ends the match between [viewerUserId] and [targetUserId] in one transaction, under the same pair
+ * lock every like and match takes (so a concurrent like-back or Psync resolve can't re-make it):
+ *  - records the pair in `swipe_unmatches` (what keeps it ended);
+ *  - deletes the match row; its inbox acknowledgements, celebrations and undelivered match side
+ *    effects cascade with it, so no push or rail item can arrive afterwards;
+ *  - keeps both people's real live decisions on each other as they are and writes none: every place
+ *    the pair must not meet again in Swipe (decks, Psync decks, Likes You, like-back, rewind, Pineapple
+ *    Like) excludes `swipe_unmatches` explicitly;
+ *  - hides the pair's like and match Activity rows both ways (Likes You) and drops their undelivered
+ *    Likes You side effects;
+ *  - skips every push still queued between the two (both directions: the match, their messages, a
+ *    flirt or album request), including one parked for quiet hours;
+ *  - makes one of the pair leave every group conversation they share with a third person (the one who
+ *    was brought in by a partner invite when only one of them was, otherwise the person unmatching),
+ *    as leaving a group does, so the third person's chat with the other stays open.
+ * The direct conversation between the two is not touched: MessagingConversationGuard hides and closes it
+ * for both, since nobody else is left in it. Nothing is written for the other person (no push, no system
+ * message, no Activity row).
+ */
+internal fun Connection.unmatchTransaction(
+    viewerUserId: UUID,
+    targetUserId: UUID,
+    now: Instant,
+): UnmatchOutcome =
+    inTransaction {
+        lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, viewerUserId, targetUserId)
+        if (isPairUnmatched(viewerUserId, targetUserId)) return@inTransaction UnmatchOutcome.ALREADY_UNMATCHED
+        val deletedMatchIds =
+            prepareStatement(
+                """
+                DELETE FROM matches
+                WHERE user_a = LEAST(?::uuid, ?::uuid)
+                  AND user_b = GREATEST(?::uuid, ?::uuid)
+                RETURNING id
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, viewerUserId)
+                statement.setObject(2, targetUserId)
+                statement.setObject(3, viewerUserId)
+                statement.setObject(4, targetUserId)
+                statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+            }
+        if (deletedMatchIds.isEmpty()) return@inTransaction UnmatchOutcome.NO_MATCH
+
+        prepareStatement(
+            """
+            INSERT INTO swipe_unmatches (user_a, user_b, unmatched_by_user_id, created_at)
+            VALUES (LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), ?, ?)
+            ON CONFLICT DO NOTHING
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, viewerUserId)
+            statement.setObject(2, targetUserId)
+            statement.setObject(3, viewerUserId)
+            statement.setObject(4, targetUserId)
+            statement.setObject(5, viewerUserId)
+            statement.setTimestamp(6, Timestamp.from(now))
+            statement.executeUpdate()
+        }
+
+        leaveSharedGroupConversations(viewerUserId, targetUserId)
+        skipQueuedPushesBetween(viewerUserId, targetUserId, deletedMatchIds, now)
+
+        prepareStatement(
+            """
+            UPDATE activity_events
+            SET visibility_status = 'hidden',
+                deleted_at = COALESCE(deleted_at, ?),
+                updated_at = ?
+            WHERE event_type IN ('swipe_like', 'pineapple_like', 'intro_note', 'match')
+              AND deleted_at IS NULL
+              AND (
+                  (actor_user_id = ? AND recipient_user_id = ?)
+                  OR (actor_user_id = ? AND recipient_user_id = ?)
+              )
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setTimestamp(1, Timestamp.from(now))
+            statement.setTimestamp(2, Timestamp.from(now))
+            statement.setObject(3, viewerUserId)
+            statement.setObject(4, targetUserId)
+            statement.setObject(5, targetUserId)
+            statement.setObject(6, viewerUserId)
+            statement.executeUpdate()
+        }
+
+        prepareStatement(
+            """
+            DELETE FROM match_side_effect_outbox
+            WHERE delivered_at IS NULL
+              AND (
+                  (actor_user_id = ? AND target_user_id = ?)
+                  OR (actor_user_id = ? AND target_user_id = ?)
+              )
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, viewerUserId)
+            statement.setObject(2, targetUserId)
+            statement.setObject(3, targetUserId)
+            statement.setObject(4, viewerUserId)
+            statement.executeUpdate()
+        }
+        UnmatchOutcome.UNMATCHED
+    }
+
+/**
+ * Unmatch (S2-1): one of the pair leaves every conversation they both still belong to that also holds
+ * someone else (a group: a partner was brought in), as leaving a group does, so the guard's "nobody
+ * left but unmatched people" rule never closes the third person's chat. Who leaves: the one of the two
+ * who was brought in by a partner invite when only one of them was (A's match with T stays A's and T's
+ * when B, A's partner, unmatches T or is unmatched by T); otherwise the person unmatching.
+ */
+private fun Connection.leaveSharedGroupConversations(
+    viewerUserId: UUID,
+    targetUserId: UUID,
+) {
+    data class Shared(
+        val conversationId: UUID,
+        val viewerWasInvited: Boolean,
+        val targetWasInvited: Boolean,
+    )
+    val shared =
+        prepareStatement(
+            """
+            SELECT viewer_cp.conversation_id,
+                   viewer_cp.invited_by_user_id IS NOT NULL AS viewer_was_invited,
+                   target_cp.invited_by_user_id IS NOT NULL AS target_was_invited
+            FROM conversation_participants viewer_cp
+            JOIN conversation_participants target_cp
+              ON target_cp.conversation_id = viewer_cp.conversation_id
+             AND target_cp.user_id = ?
+             AND target_cp.left_at IS NULL
+             AND target_cp.invitation_status IN ('active', 'invited')
+            WHERE viewer_cp.user_id = ?
+              AND viewer_cp.left_at IS NULL
+              AND viewer_cp.invitation_status IN ('active', 'invited')
+              AND EXISTS (
+                  SELECT 1
+                  FROM conversation_participants third_cp
+                  WHERE third_cp.conversation_id = viewer_cp.conversation_id
+                    AND third_cp.user_id NOT IN (viewer_cp.user_id, target_cp.user_id)
+                    AND third_cp.left_at IS NULL
+                    AND third_cp.invitation_status IN ('active', 'invited')
+              )
+            ORDER BY viewer_cp.conversation_id
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, targetUserId)
+            statement.setObject(2, viewerUserId)
+            statement.executeQuery().use { rs ->
+                buildList {
+                    while (rs.next()) {
+                        add(
+                            Shared(
+                                conversationId = rs.getObject("conversation_id", UUID::class.java),
+                                viewerWasInvited = rs.getBoolean("viewer_was_invited"),
+                                targetWasInvited = rs.getBoolean("target_was_invited"),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    for (conversation in shared) {
+        val leaver =
+            if (conversation.targetWasInvited && !conversation.viewerWasInvited) targetUserId else viewerUserId
+        leaveConversationInTransaction(leaver, conversation.conversationId)
+    }
+}
+
+/**
+ * Unmatch (S2-1): every push still queued between the two, either way (their match, messages, a flirt
+ * or album request, one parked for quiet hours), plus the match pushes of [matchIds], is skipped with
+ * the outbox's own `skipped` status. A row already claimed by the dispatcher (`processing`) can still go
+ * out: that race is a few seconds wide and is accepted.
+ */
+private fun Connection.skipQueuedPushesBetween(
+    viewerUserId: UUID,
+    targetUserId: UUID,
+    matchIds: List<UUID>,
+    now: Instant,
+) {
+    prepareStatement(
+        """
+        UPDATE notification_outbox
+        SET status = 'skipped',
+            failed_at = ?,
+            last_error = 'UNMATCHED',
+            updated_at = ?
+        WHERE status = 'pending'
+          AND (
+              (actor_user_id = ? AND recipient_user_id = ?)
+              OR (actor_user_id = ? AND recipient_user_id = ?)
+              OR (kind = 'match' AND subject_id = ANY(?::uuid[]))
+          )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(now))
+        statement.setTimestamp(2, Timestamp.from(now))
+        statement.setObject(3, viewerUserId)
+        statement.setObject(4, targetUserId)
+        statement.setObject(5, targetUserId)
+        statement.setObject(6, viewerUserId)
+        statement.setArray(7, createArrayOf("uuid", matchIds.toTypedArray()))
+        statement.executeUpdate()
+    }
+}

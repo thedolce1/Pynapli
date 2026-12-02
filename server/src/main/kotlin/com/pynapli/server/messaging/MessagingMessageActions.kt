@@ -130,6 +130,9 @@ internal class MessagingMessageActions(
         userId: UUID,
         messageId: UUID,
     ): MessageDto {
+        // A view-once reveal can't be undone: check the conversation is still open for this person (no
+        // block, no unmatch, not hidden from them) before it is written.
+        requireMessageConversationOpen(userId, messageId)
         val revealed =
             repository.recordMediaReveal(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
@@ -141,6 +144,7 @@ internal class MessagingMessageActions(
         userId: UUID,
         messageId: UUID,
     ): MessageDto {
+        requireMessageConversationOpen(userId, messageId)
         val deleted =
             repository.deleteOwnMessage(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
@@ -159,6 +163,19 @@ internal class MessagingMessageActions(
             actorUserId = userId,
         )
         return dtoMapper.toDto(deleted, userId)
+    }
+
+    /**
+     * A message action on a conversation that is closed for [userId] (a block, an unmatch, or hidden
+     * from them) is MESSAGE_NOT_FOUND, exactly like a message they can't see.
+     */
+    private suspend fun requireMessageConversationOpen(
+        userId: UUID,
+        messageId: UUID,
+    ) {
+        val conversationId = repository.findMessageConversationId(userId, messageId) ?: return
+        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation ?: return
+        conversationGuard.requireVisibleToViewer(conversation, userId, "MESSAGE_NOT_FOUND")
     }
 
     private suspend fun publishCreatedMessage(

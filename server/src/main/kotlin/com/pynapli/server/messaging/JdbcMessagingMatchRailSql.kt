@@ -80,6 +80,29 @@ private const val VIEWER_VISIBLE_MESSAGE =
     )
     """
 
+/**
+ * The viewer's match counterpart in this direct conversation (who "Unmatch" ends the match with), or
+ * null when the pair has no match or the viewer is not one of the pair.
+ */
+internal fun Connection.loadMatchedUserId(
+    userId: UUID,
+    conversationId: UUID,
+): UUID? =
+    prepareStatement(
+        """
+        SELECT CASE WHEN dc.user_a_id = ?::uuid THEN dc.user_b_id ELSE dc.user_a_id END AS other_id
+        FROM direct_conversations dc
+        $DIRECT_PAIR_MATCH_JOIN
+        WHERE dc.conversation_id = ?
+          AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.setObject(2, conversationId)
+        statement.setObject(3, userId)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("other_id", UUID::class.java) else null }
+    }
+
 internal fun Connection.loadNewMatch(
     userId: UUID,
     conversationId: UUID,

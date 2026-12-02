@@ -112,14 +112,49 @@ class SwipeDeckTokenCodecTest {
     }
 
     @Test
-    fun rejectsExpiredDeckSession() {
+    fun rejectsActionPastTheAcceptanceWindow() {
         val (session, card) = issuedSessionWithCard()
-        val afterExpiry = now.plus(Duration.ofMinutes(30)).plusSeconds(1)
+        val afterWindow = now.plus(SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW).plusSeconds(1)
         val error =
             assertFailsWith<SwipeDeckTokenException> {
-                codec.validateAction(session.deckSessionId, card, viewer, target, afterExpiry)
+                codec.validateAction(session.deckSessionId, card, viewer, target, afterWindow)
             }
         assertEquals(SwipeDeckTokenCodec.STALE_DECK_SESSION, error.code)
+    }
+
+    @Test
+    fun acceptsActionAfterTheSessionExpiredWithinTheWindow() {
+        // Stale deck recovery (S2-1): 30 minutes is the session (paging); the card token is good
+        // for the action for 24 hours after the deal, with every binding still checked.
+        val (session, card) = issuedSessionWithCard()
+        val afterSession = now.plus(Duration.ofHours(5))
+        val validated = codec.validateAction(session.deckSessionId, card, viewer, target, afterSession)
+        assertEquals(session.sessionId, validated.sessionId)
+        assertEquals(session.sessionId, codec.validateAction(session.deckSessionId, card, viewer, target, now).sessionId)
+    }
+
+    @Test
+    fun expiredSessionStillRefusesAMismatchedOrForgedCard() {
+        val (session, card) = issuedSessionWithCard()
+        val afterSession = now.plus(Duration.ofHours(5))
+        assertEquals(
+            SwipeDeckTokenCodec.INVALID_CARD_TOKEN,
+            assertFailsWith<SwipeDeckTokenException> {
+                codec.validateAction(session.deckSessionId, card, viewer, UUID.randomUUID(), afterSession)
+            }.code,
+        )
+        assertEquals(
+            SwipeDeckTokenCodec.INVALID_CARD_TOKEN,
+            assertFailsWith<SwipeDeckTokenException> {
+                codec.validateAction(session.deckSessionId, tamperPayloadSegment(card), viewer, target, afterSession)
+            }.code,
+        )
+        assertEquals(
+            SwipeDeckTokenCodec.INVALID_DECK_SESSION,
+            assertFailsWith<SwipeDeckTokenException> {
+                codec.validateAction(session.deckSessionId, card, UUID.randomUUID(), target, afterSession)
+            }.code,
+        )
     }
 
     @Test

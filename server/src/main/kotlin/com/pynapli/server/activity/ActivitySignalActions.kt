@@ -25,7 +25,15 @@ internal class ActivitySignalActions(
     // G3-C: Sparks and album requests toward another city need Select; views from a browser are not
     // recorded there (DestinationReachPolicy).
     private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // Unmatch (S2-1, founder decision 2026-12-01): an unmatched pair can't flirt with or request each
+    // other's album (the same neutral refusal as a block); they still see each other on the Grid.
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
+    private suspend fun isUnmatched(
+        a: UUID,
+        b: UUID,
+    ): Boolean = unmatchLookup?.isUnmatched(a, b) == true
+
     /**
      * The realtime refresh hint for [recipientUserId], unless [actorUserId] hides from them ("Hide from
      * people you know"). The row is written either way (the actor's own view never changes); the
@@ -102,6 +110,7 @@ internal class ActivitySignalActions(
             throw ActivityException("FLIRT_NOT_ALLOWED")
         }
         if (targetHidesFrom(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
+        if (isUnmatched(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
         if (rateLimitService?.check(senderUserId, RateLimitedAction.FLIRT)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
@@ -144,6 +153,7 @@ internal class ActivitySignalActions(
             throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         }
         if (targetHidesFrom(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
+        if (isUnmatched(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         if (rateLimitService?.check(requesterUserId, RateLimitedAction.ALBUM_REQUEST)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
@@ -190,6 +200,7 @@ internal class ActivitySignalActions(
         if (actorUserId == targetUserId) return
         if (eventType !in ACTIVITY_SWIPE_INTEREST_EVENT_TYPES) throw ActivityException("INVALID_ACTIVITY_EVENT_TYPE")
         if (blockRepository?.isBlockedEitherWay(actorUserId, targetUserId) == true) return
+        if (isUnmatched(actorUserId, targetUserId)) return
         if (riskPolicyService?.isSocialActionRestricted(actorUserId) == true) return
         if (repository.recordSwipeInterest(actorUserId, targetUserId, eventType, metadataJson)) {
             publishDelta(recipientUserId = targetUserId, actorUserId = actorUserId, eventType = eventType)
@@ -203,6 +214,8 @@ internal class ActivitySignalActions(
     ) {
         if (userA == userB) return
         if (blockRepository?.isBlockedEitherWay(userA, userB) == true) return
+        // A match side effect delivered after an unmatch never puts the match back in Activity.
+        if (isUnmatched(userA, userB)) return
         if (repository.recordMatch(recipientUserId = userA, actorUserId = userB, matchId = matchId)) {
             publishDelta(recipientUserId = userA, actorUserId = userB, eventType = "match")
         }

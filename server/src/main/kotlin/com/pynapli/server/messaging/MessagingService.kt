@@ -38,11 +38,14 @@ class MessagingService(
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // G3-C: reaching people in another city is Select (DestinationReachPolicy).
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // Unmatch (S2-1): conversations with an unmatched person are hidden and closed, as with a block.
+    unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     private val featureAccess = MessagingFeatureAccess(subscriptionService)
     private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility)
-    private val conversationGuard = MessagingConversationGuard(blockRepository, contactBlockVisibility)
-    private val realtimePublisher = MessagingRealtimePublisher(messageBroadcaster, clock, contactBlockVisibility)
+    private val conversationGuard = MessagingConversationGuard(blockRepository, contactBlockVisibility, unmatchLookup)
+    private val realtimePublisher =
+        MessagingRealtimePublisher(messageBroadcaster, clock, contactBlockVisibility, blockRepository, unmatchLookup)
     private val notificationDispatcher = MessagingNotificationDispatcher(notificationPublisher)
     private val conversationActions =
         MessagingConversationActions(

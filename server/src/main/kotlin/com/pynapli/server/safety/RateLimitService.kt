@@ -236,6 +236,8 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE, limit = 20, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.SESSION_CREATE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.BLOCK_OR_HIDE, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
+                // Unmatch (S2-1): far above real use; only stops a script hammering the pair lock.
+                RateLimitPolicy(action = RateLimitedAction.UNMATCH, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
                 // Starring and un-starring: far above real use, low enough that toggling can't hammer the DB.
                 RateLimitPolicy(action = RateLimitedAction.FAVORITE_UPDATE, limit = 300, windowSeconds = ONE_HOUR_SECONDS),
                 // "Hide from people you know": adds per member per day (ContactBlockService.MAX_ADDS_PER_DAY).
@@ -349,6 +351,7 @@ object RateLimitedAction {
     const val PROFILE_LINK_INVITE = "profile_link_invite"
     const val SESSION_CREATE = "session_create"
     const val BLOCK_OR_HIDE = "block_or_hide"
+    const val UNMATCH = "unmatch"
     const val FAVORITE_UPDATE = "favorite_update"
     const val CONTACT_BLOCK_ADD = "contact_block_add"
     const val LOCATION_UPDATE = "location_update"

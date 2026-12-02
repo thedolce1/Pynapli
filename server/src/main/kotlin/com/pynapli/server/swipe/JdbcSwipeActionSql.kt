@@ -91,7 +91,14 @@ internal fun Connection.likeBackTransaction(
 ): SwipeActionResult? {
     inTransaction {
         lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, viewerUserId, targetUserId)
-        if (!targetHasActivePositiveSwipe(targetUserId, viewerUserId)) {
+        // Same target rule as a Swipe like (audit #8): an inactive, deleted, hidden or quarantined /
+        // terminated liker can't be liked back into a match (and a push). An unmatched pair never
+        // matches again. Both answer as "nothing to like back".
+        if (
+            !targetHasActivePositiveSwipe(targetUserId, viewerUserId) ||
+            !likeBackTargetEligible(targetUserId) ||
+            isPairUnmatched(viewerUserId, targetUserId)
+        ) {
             rollback()
             return null
         }
@@ -244,6 +251,20 @@ private fun Connection.markSwipeActionRewound(
           AND sa.target_user_id = ?
           AND sa.rewound_at IS NULL
           AND sa.action IN ('like', 'pass', 'pineapple_like')
+          -- Rewind bound (S2-1): within 24 hours, never a like delivered from Psync, never an
+          -- unmatched pair (the candidate query applies the same rule; this re-checks under the lock).
+          AND sa.created_at > now() - INTERVAL '24 hours'
+          AND sa.psync_session_id IS NULL
+          -- Still the actor's most recent solo decision (rewound or not; Psync-delivered likes don't
+          -- count), re-checked here so a swipe recorded since the candidate was read wins.
+          AND NOT EXISTS (
+              SELECT 1
+              FROM swipe_actions newer
+              WHERE newer.actor_user_id = sa.actor_user_id
+                AND newer.psync_session_id IS NULL
+                AND (newer.created_at, newer.id) > (sa.created_at, sa.id)
+          )
+          ${SwipeUnmatchSql.notUnmatchedClause("sa.actor_user_id", "sa.target_user_id")}
           AND NOT EXISTS (
               SELECT 1
               FROM matches m
@@ -304,7 +325,8 @@ private fun Connection.createMatchForMutualPositiveSwipe(
     matchIdFactory: () -> UUID,
 ): MatchRecord? {
     if (action !in POSITIVE_SWIPE_ACTIONS) return null
-    return if (targetHasActivePositiveSwipe(targetUserId, actorUserId)) {
+    // An unmatched pair never matches again (their live likes stay, so this is only a backstop).
+    return if (targetHasActivePositiveSwipe(targetUserId, actorUserId) && !isPairUnmatched(actorUserId, targetUserId)) {
         upsertMatch(actorUserId, targetUserId, matchIdFactory)
     } else {
         null
@@ -343,6 +365,33 @@ private fun Connection.targetHasActivePositiveSwipe(
             rs.next()
             rs.getBoolean(1)
         }
+    }
+
+/**
+ * Like-back target rule: the person who liked the viewer is still an active, undeleted, visible member
+ * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
+ * not apply, since the like is answered from Activity).
+ */
+private fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM users target
+            JOIN profiles target_profile
+              ON target_profile.user_id = target.id
+            LEFT JOIN account_risk_states target_risk
+              ON target_risk.user_id = target.id
+            WHERE target.id = ?
+              AND target.status = 'active'
+              AND target.deleted_at IS NULL
+              AND target_profile.visibility_status = 'visible'
+              AND COALESCE(target_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, targetUserId)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
 private val POSITIVE_SWIPE_ACTIONS = setOf("like", "pineapple_like")

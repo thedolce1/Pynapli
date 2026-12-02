@@ -19,11 +19,18 @@ class MatchSideEffectDelivery(
     private val activityService: ActivityService?,
     private val notificationPublisher: NotificationPublisher?,
     private val matchConversationOpener: MatchConversationOpener?,
+    // S2-1: an effect that no longer holds (the pair unmatched, the match row gone) is skipped and
+    // counted as delivered, so a delivery racing an unmatch never brings the match back. Null: always live.
+    private val liveness: MatchSideEffectLiveness? = null,
 ) {
     private val logger = LoggerFactory.getLogger(MatchSideEffectDelivery::class.java)
 
     /** Delivers one effect; throws when a step fails, so the outbox keeps it for a retry. */
     suspend fun deliver(effect: MatchSideEffect) {
+        if (liveness?.isLive(effect) == false) {
+            logger.info("Match side effect {} ({}) skipped: no longer live", effect.id, effect.kind)
+            return
+        }
         when (effect.kind) {
             MatchSideEffectKind.SWIPE_INTEREST ->
                 profile("swipe.action.activity") {

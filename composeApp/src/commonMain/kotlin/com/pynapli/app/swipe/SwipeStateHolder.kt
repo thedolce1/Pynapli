@@ -24,12 +24,24 @@ class SwipeStateHolder(
     // and kept on each queued action; and what to do when the server says it expired.
     private val browseToken: () -> String? = { null },
     private val onBrowseTokenRejected: () -> Unit = {},
+    // Wall clock (survives device sleep, unlike a monotonic mark) for the deck's age (S2-1).
+    private val nowMillis: () -> Long = ::swipeNowMillis,
 ) {
     private val _state = MutableStateFlow(SwipeUiState())
     val state: StateFlow<SwipeUiState> = _state.asStateFlow()
     private val pendingActions = mutableListOf<QueuedSwipeAction>()
     private var isFlushingActions = false
     private var restoredQueueOwnerUserId: String? = null
+
+    // When the deck on screen was dealt (null before the first deal). A card's token is only good with
+    // the deck session it was dealt in, so each card remembers its own (a rewound card comes with a new
+    // session while the rest of the deck keeps the old one).
+    private var deckDealtAtMillis: Long? = null
+    private val cardDeckSessionIds = mutableMapOf<String, String>()
+    private var isRedealing = false
+
+    // A dropped-swipe notice to show again after the next deal (an ended city browse reloads the deck).
+    private var noticeAfterReload: String? = null
 
     private val _deckStale = MutableStateFlow(false)
 
@@ -61,7 +73,10 @@ class SwipeStateHolder(
         }
         val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = browseToken()))
         when (val result = deckResult) {
-            is AppResult.Success ->
+            is AppResult.Success -> {
+                deckDealtAtMillis = nowMillis()
+                cardDeckSessionIds.clear()
+                rememberDeckSession(result.value.cards, result.value.deckSessionId)
                 _state.update {
                     it.copy(
                         deckSessionId = result.value.deckSessionId,
@@ -71,6 +86,11 @@ class SwipeStateHolder(
                         isLoading = false,
                     )
                 }
+                noticeAfterReload?.let { notice ->
+                    noticeAfterReload = null
+                    _state.update { if (it.errorCode == null) it.copy(errorCode = SWIPE_ACTIONS_DROPPED, errorMessage = notice) else it }
+                }
+            }
             is AppResult.Failure -> {
                 if (result.error.code == INVALID_BROWSE_TOKEN) {
                     // The browse ended server-side: back to nearby, whose reload replaces this answer.
@@ -118,7 +138,8 @@ class SwipeStateHolder(
         if (current.cards.size >= LOAD_MORE_THRESHOLD) return
         _state.update { it.copy(isPaging = true) }
         when (val result = repository.loadDeck(current.swipeFilters.toSwipeDeckRequest(cursor = cursor).copy(browseToken = browseToken()))) {
-            is AppResult.Success ->
+            is AppResult.Success -> {
+                rememberDeckSession(result.value.cards, result.value.deckSessionId ?: current.deckSessionId)
                 _state.update { state ->
                     val existingIds = state.cards.mapTo(mutableSetOf()) { it.userId }
                     val pendingIds = pendingActions.mapTo(mutableSetOf()) { it.card.userId }
@@ -133,7 +154,15 @@ class SwipeStateHolder(
                         isPaging = false,
                     )
                 }
-            is AppResult.Failure ->
+            }
+            is AppResult.Failure -> {
+                // Stale deck recovery (S2-1): the deck session (30 minutes) ended under the cursor.
+                // Deal a fresh deck instead of stranding the user; queued swipes are kept and replayed.
+                if (result.error.code in STALE_DECK_CODES) {
+                    _state.update { it.copy(isPaging = false) }
+                    load()
+                    return
+                }
                 _state.update {
                     it.copy(
                         isPaging = false,
@@ -141,6 +170,35 @@ class SwipeStateHolder(
                         errorMessage = result.error.message,
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Stale deck recovery (S2-1): on return to the app, a deck dealt [DECK_REFRESH_AFTER_MILLIS] or
+     * more ago is marked stale, so the Swipe screen deals a fresh one (when it is on screen; entering
+     * the screen deals one anyway). Queued swipes are kept: their card tokens stay acceptable to the
+     * server for 24 hours. Never touches the network itself.
+     */
+    fun markStaleIfDeckExpired() {
+        val dealtAt = deckDealtAtMillis ?: return
+        if (nowMillis() - dealtAt >= DECK_REFRESH_AFTER_MILLIS) markStale()
+    }
+
+    /** A queued card back on the deck swipes again with the session it was dealt in (S2-1). */
+    private fun restoreCardSession(queued: QueuedSwipeAction) {
+        val sessionId = queued.deckSessionId?.takeIf { it.isNotBlank() } ?: return
+        cardDeckSessionIds[queued.card.userId] = sessionId
+    }
+
+    private fun rememberDeckSession(
+        cards: List<SwipeCardDto>,
+        deckSessionId: String?,
+        replace: Boolean = false,
+    ) {
+        val sessionId = deckSessionId?.takeIf { it.isNotBlank() } ?: return
+        for (card in cards) {
+            if (replace || card.userId !in cardDeckSessionIds) cardDeckSessionIds[card.userId] = sessionId
         }
     }
 
@@ -224,7 +282,8 @@ class SwipeStateHolder(
             return
         }
 
-        val deckSessionId = _state.value.deckSessionId
+        // The session this card was dealt in (a rewound card has its own); the deck's otherwise.
+        val deckSessionId = cardDeckSessionIds[card.userId] ?: _state.value.deckSessionId
         if (_state.value.topCard?.userId != card.userId) return
         val queuedAction =
             QueuedSwipeAction(
@@ -262,6 +321,7 @@ class SwipeStateHolder(
             }
         if (pendingAction != null) {
             persistPendingActions()
+            restoreCardSession(pendingAction)
             _state.update { current ->
                 current.copy(
                     cards = current.cards.withRestoredTopCard(pendingAction.card),
@@ -291,9 +351,11 @@ class SwipeStateHolder(
                         current.copy(
                             isRewinding = false,
                             errorCode = null,
-                            errorMessage = "Nothing to rewind.",
+                            // S2-1: only the last swipe, within 24 hours, can come back.
+                            errorMessage = NOTHING_TO_REWIND_MESSAGE,
                         )
                     } else {
+                        rememberDeckSession(listOf(rewind.card), rewind.deckSessionId, replace = true)
                         current.copy(
                             deckSessionId = rewind.deckSessionId.takeIf { it.isNotBlank() } ?: current.deckSessionId,
                             cards = current.cards.withRestoredTopCard(rewind.card),
@@ -326,10 +388,11 @@ class SwipeStateHolder(
         }
     }
 
-    private suspend fun flushPendingActions() {
-        if (isFlushingActions) return
+    private suspend fun flushQueue(): DroppedSwipeActions? {
+        if (isFlushingActions) return null
         isFlushingActions = true
         _state.update { it.copy(isSubmitting = pendingActions.isNotEmpty()) }
+        val dropped = DroppedSwipeActions()
         try {
             while (pendingActions.isNotEmpty()) {
                 val queued = pendingActions.first()
@@ -358,13 +421,42 @@ class SwipeStateHolder(
                                     isSubmitting = false,
                                     pendingActionCount = pendingActions.size,
                                     errorCode = result.error.code,
-                                    errorMessage = "Swipe saved. We will retry when the connection is back.",
+                                    errorMessage = SWIPE_RETRY_NOTICE,
                                 )
                             }
-                            return
+                            return dropped
+                        }
+                        // Stale deck recovery (S2-1): a swipe the server can no longer accept (its card
+                        // token is past the 24-hour window, or the person can't be swiped on any more)
+                        // is dropped for good. Its card is not put back (its token is dead); the rest of
+                        // the queue keeps going, and the user is told honestly afterwards.
+                        val code = result.error.code
+                        // S2-1: another device already swiped this card: the swipe is saved. Drop the
+                        // copy quietly (no error, no re-deal) and keep going.
+                        if (code == SWIPE_CARD_ALREADY_USED) {
+                            pendingActions.removeAt(0)
+                            persistPendingActions()
+                            _state.update { it.copy(pendingActionCount = pendingActions.size).withoutStaleRetryNotice() }
+                            continue
+                        }
+                        if (code in STALE_DECK_CODES || code == INVALID_SWIPE_TARGET || code == INVALID_BROWSE_TOKEN) {
+                            pendingActions.removeAt(0)
+                            persistPendingActions()
+                            when (code) {
+                                INVALID_SWIPE_TARGET -> dropped.unavailable += 1
+                                INVALID_BROWSE_TOKEN -> dropped.browseEnded += 1
+                                else -> dropped.stale += 1
+                            }
+                            // The server answered, so an earlier "we will retry" notice no longer holds and
+                            // must not mask the honest drop message below.
+                            _state.update { it.copy(pendingActionCount = pendingActions.size).withoutStaleRetryNotice() }
+                            continue
                         }
                         pendingActions.removeAt(0)
                         persistPendingActions()
+                        // The card goes back with the deck session it was dealt in: a re-deal since may
+                        // have mapped this person to the new session, which their old token can't use.
+                        restoreCardSession(queued)
                         _state.update {
                             it.copy(
                                 cards =
@@ -382,7 +474,7 @@ class SwipeStateHolder(
                                 errorMessage = result.error.message.takeUnless { result.error.code == PINEAPPLE_NOTE_NOT_ACCEPTED },
                             )
                         }
-                        return
+                        return dropped
                     }
                 }
             }
@@ -390,6 +482,43 @@ class SwipeStateHolder(
             isFlushingActions = false
             if (pendingActions.isEmpty()) {
                 _state.update { it.copy(isSubmitting = false, pendingActionCount = 0) }
+            }
+        }
+        return dropped
+    }
+
+    private suspend fun flushPendingActions() {
+        val dropped = flushQueue() ?: return
+        if (dropped.isEmpty()) return
+        // Honest copy for what was lost (S2-1); a later failure in the same flush keeps its own message.
+        dropped.message()?.let { message ->
+            _state.update { current ->
+                if (current.errorCode != null && current.errorCode != SWIPE_ACTIONS_DROPPED) {
+                    current
+                } else {
+                    current.copy(errorCode = SWIPE_ACTIONS_DROPPED, errorMessage = message)
+                }
+            }
+        }
+        if (dropped.browseEnded > 0) {
+            // The browse ended server-side: back to nearby, whose reload replaces the deck. That reload
+            // clears the notice, so it is shown again once the nearby deck is dealt.
+            noticeAfterReload = _state.value.errorMessage.takeIf { _state.value.errorCode == SWIPE_ACTIONS_DROPPED }
+            onBrowseTokenRejected()
+            return
+        }
+        // Dead card tokens mean the deck on screen is dead too: deal a fresh one, once (a re-deal's own
+        // flush can only drop more of the finite queue, never loop).
+        if (dropped.stale > 0 && !isRedealing) {
+            isRedealing = true
+            try {
+                val notice = _state.value.errorMessage.takeIf { _state.value.errorCode == SWIPE_ACTIONS_DROPPED }
+                load()
+                if (notice != null && _state.value.errorCode == null) {
+                    _state.update { it.copy(errorCode = SWIPE_ACTIONS_DROPPED, errorMessage = notice) }
+                }
+            } finally {
+                isRedealing = false
             }
         }
     }

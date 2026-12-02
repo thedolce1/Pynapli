@@ -98,7 +98,12 @@ class SwipeDeckTokenCodec(
         ) {
             throw SwipeDeckTokenException(INVALID_DECK_SESSION)
         }
-        if (now.epochSecond >= session.expiresAtEpochSeconds) {
+        // Stale deck recovery (S2-1): a deck session lives 30 minutes for dealing and paging, but a
+        // swipe made on one of its cards is accepted for ACTION_ACCEPTANCE_WINDOW after the deal, so a
+        // user who went idle or offline never loses a queued swipe. Every binding below (signature,
+        // viewer, target, scope, session link) still has to hold, and the caller re-runs the target's
+        // eligibility right now (blocks, hides, status, risk, already acted, unmatch).
+        if (now.epochSecond >= session.generatedAtEpochSeconds + ACTION_ACCEPTANCE_WINDOW.seconds) {
             throw SwipeDeckTokenException(STALE_DECK_SESSION)
         }
 
@@ -113,7 +118,7 @@ class SwipeDeckTokenCodec(
         ) {
             throw SwipeDeckTokenException(INVALID_CARD_TOKEN)
         }
-        if (now.epochSecond >= card.expiresAtEpochSeconds) {
+        if (now.epochSecond >= card.generatedAtEpochSeconds + ACTION_ACCEPTANCE_WINDOW.seconds) {
             throw SwipeDeckTokenException(STALE_DECK_SESSION)
         }
         return ValidatedSwipeActionTokens(
@@ -234,6 +239,13 @@ class SwipeDeckTokenCodec(
         private const val KIND_CARD = "card"
         private const val KIND_CURSOR = "cursor"
         private val DEFAULT_SESSION_TTL: Duration = Duration.ofMinutes(30)
+
+        /**
+         * How long after a deck is dealt a swipe on one of its cards is still accepted (stale deck
+         * recovery, S2-1). The deck session itself (paging with its cursor) still ends after 30
+         * minutes. SwipeDeckPruneWorker only deletes sessions well past this window.
+         */
+        val ACTION_ACCEPTANCE_WINDOW: Duration = Duration.ofHours(24)
 
         fun deckScopeHash(
             viewerUserId: UUID,

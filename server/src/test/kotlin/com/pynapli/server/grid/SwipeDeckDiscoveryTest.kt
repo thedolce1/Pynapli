@@ -136,7 +136,8 @@ class SwipeDeckDiscoveryTest :
                 assertEquals(firstPage.deckSessionId, secondPage.deckSessionId)
                 assertTrue(response.recorded)
                 assertTrue(retry.recorded)
-                assertEquals("INVALID_SWIPE_CARD_TOKEN", repeated.code)
+                // S2-1: a card already swiped (e.g. by another device) is "already saved", not a bad token.
+                assertEquals("SWIPE_CARD_ALREADY_USED", repeated.code)
             }
         }
 

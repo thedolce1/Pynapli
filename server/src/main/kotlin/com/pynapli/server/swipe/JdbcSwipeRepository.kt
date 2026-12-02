@@ -229,6 +229,14 @@ class JdbcSwipeRepository(
             rewoundAt = rewoundAt,
         )
 
+    override suspend fun unmatch(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        now: Instant,
+    ): UnmatchOutcome = dataSource.withConnection { connection -> connection.unmatchTransaction(viewerUserId, targetUserId, now) }
+
+    override suspend fun listUnmatchedUserIds(userId: UUID): Set<UUID> = dataSource.withConnection { connection -> connection.listUnmatchedUserIds(userId) }
+
     override suspend fun markSideEffectsDelivered(
         ids: List<UUID>,
         now: Instant,

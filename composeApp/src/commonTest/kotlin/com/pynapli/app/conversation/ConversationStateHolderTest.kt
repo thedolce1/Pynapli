@@ -353,6 +353,86 @@ class ConversationStateHolderTest {
                 repository.typingCalls,
             )
         }
+
+    @Test
+    fun unmatchEndsTheMatchWithTheServerNamedPersonAndClosesTheChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            val unmatched = stateHolder.unmatch()
+
+            assertTrue(unmatched)
+            assertEquals(listOf("target"), repository.unmatchedTargets)
+            assertFalse(stateHolder.state.value.visible)
+        }
+
+    @Test
+    fun unmatchDoesNothingWithoutAServerNamedMatch() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.unmatch())
+            assertEquals(emptyList(), repository.unmatchedTargets)
+            assertTrue(stateHolder.state.value.visible)
+        }
+
+    @Test
+    fun aFailedUnmatchKeepsTheChatOpenWithTheError() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            repository.unmatchResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.unmatch())
+            val state = stateHolder.state.value
+            assertTrue(state.visible)
+            assertFalse(state.isUnmatching)
+            assertEquals("Slow down.", state.errorMessage)
+        }
+
+    @Test
+    fun unmatchAndReportFilesTheReportFirstThenUnmatches() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertTrue(stateHolder.unmatchAndReport("harassment_or_threats"))
+
+            assertEquals(listOf("target" to "harassment_or_threats"), repository.reportedProfiles)
+            assertEquals(listOf("target"), repository.unmatchedTargets)
+            assertFalse(stateHolder.state.value.visible)
+        }
+
+    @Test
+    fun aFailedReportLeavesTheMatchInPlace() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            repository.reportProfileResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.unmatchAndReport("spam_or_fake_profile"))
+
+            val state = stateHolder.state.value
+            assertEquals(emptyList(), repository.unmatchedTargets)
+            assertTrue(state.visible)
+            assertFalse(state.isUnmatching)
+            assertEquals("Slow down.", state.errorMessage)
+        }
 }
 
 private class FakeConversationRepository(
@@ -374,6 +454,23 @@ private class FakeConversationRepository(
         )
     var deletedMessageId: String? = null
     val reportedMessages = mutableListOf<Triple<String, String, String>>()
+    val unmatchedTargets = mutableListOf<String>()
+    var unmatchResult: AppResult<Unit> = AppResult.Success(Unit)
+    val reportedProfiles = mutableListOf<Pair<String, String>>()
+    var reportProfileResult: AppResult<Unit> = AppResult.Success(Unit)
+
+    override suspend fun reportProfile(
+        reportedUserId: String,
+        category: String,
+    ): AppResult<Unit> {
+        reportedProfiles += reportedUserId to category
+        return reportProfileResult
+    }
+
+    override suspend fun unmatch(targetUserId: String): AppResult<Unit> {
+        unmatchedTargets += targetUserId
+        return unmatchResult
+    }
 
     override suspend fun reportMessage(
         reportedUserId: String,

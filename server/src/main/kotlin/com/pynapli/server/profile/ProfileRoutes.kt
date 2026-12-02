@@ -54,7 +54,13 @@ fun Application.configureProfileRoutes(
                                     ?: throw ProfileException("PROFILE_NOT_FOUND")
                             }
                         profiler.measure("profile.service.total") {
-                            profileService.getPublicProfile(user.id, targetUserId)
+                            profileService.getPublicProfile(
+                                viewerUserId = user.id,
+                                targetUserId = targetUserId,
+                                // Viewed Me (S2-1): only "swipe" means anything; any other value
+                                // (or none) records the view as before.
+                                fromSwipe = call.request.queryParameters["source"] == "swipe",
+                            )
                         }
                     }
                 }

@@ -307,7 +307,7 @@ class SwipeServiceTest {
         }
 
     @Test
-    fun expiredDeckSessionIsRejectedBeforeRecording() =
+    fun deckSessionPastTheAcceptanceWindowIsRejectedBeforeRecording() =
         runBlocking {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000250")
             val target = UUID.fromString("00000000-0000-0000-0000-000000000251")
@@ -318,7 +318,7 @@ class SwipeServiceTest {
                 SwipeService(
                     repository = repository,
                     deckTokenCodec = codec,
-                    clock = Clock.fixed(issuedAt.plus(Duration.ofMinutes(31)), ZoneOffset.UTC),
+                    clock = Clock.fixed(issuedAt.plus(Duration.ofHours(24)).plusSeconds(60), ZoneOffset.UTC),
                 )
 
             val error =
@@ -331,6 +331,33 @@ class SwipeServiceTest {
 
             assertEquals("STALE_SWIPE_DECK_SESSION", error.code)
             assertEquals(emptyMap(), repository.actionsSnapshot())
+        }
+
+    @Test
+    fun swipeQueuedPastTheThirtyMinuteSessionIsStillRecorded() =
+        runBlocking {
+            // Stale deck recovery (S2-1): the session's 30 minutes are over, but its card token is
+            // still accepted within the 24-hour window for a target who is still eligible.
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000252")
+            val target = UUID.fromString("00000000-0000-0000-0000-000000000253")
+            val repository = InMemorySwipeRepository()
+            val issuedAt = Instant.parse("2026-04-28T18:00:00Z")
+            val codec = SwipeDeckTokenCodec()
+            val service =
+                SwipeService(
+                    repository = repository,
+                    deckTokenCodec = codec,
+                    clock = Clock.fixed(issuedAt.plus(Duration.ofHours(3)), ZoneOffset.UTC),
+                )
+
+            val response =
+                service.submitAction(
+                    viewer,
+                    swipeActionRequest(viewer, target, SwipeAction.LIKE, issuedAt = issuedAt, deckTokenCodec = codec),
+                )
+
+            assertEquals(true, response.recorded)
+            assertEquals(mapOf((viewer to target) to SwipeAction.LIKE), repository.actionsSnapshot())
         }
 
     @Test
@@ -1857,7 +1884,7 @@ private class InMemorySwipeRepository(
         if (deckSessions.isEmpty()) return true
         val session = deckSessions[sessionId] ?: return false
         return session.viewerUserId == viewerUserId &&
-            session.expiresAt.isAfter(now) &&
+            session.generatedAt.isAfter(now.minus(SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW)) &&
             sessionId to cardTokenHash !in actionedDeckCards &&
             deckCards.any {
                 it.sessionId == sessionId &&

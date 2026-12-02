@@ -6,6 +6,7 @@ import com.pynapli.shared.network.dto.PublicProfileDto
 import com.pynapli.shared.network.dto.UpdateDiscoverySettingsRequestDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.http.HttpMethod
 
 /** Ktor implementation of [ProfileApi], composed into `KtorPynapliApiClient` via delegation. */
@@ -19,4 +20,6 @@ internal class KtorProfileApi(
     override suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto> = support.authSend(HttpMethod.Patch, "/v1/me/discovery-settings", request)
 
     override suspend fun getPublicProfile(userId: String): AppResult<PublicProfileDto> = support.authGet("/v1/profiles/$userId")
+
+    override suspend fun getPublicProfileFromSwipe(userId: String): AppResult<PublicProfileDto> = support.authGet("/v1/profiles/$userId") { parameter("source", "swipe") }
 }

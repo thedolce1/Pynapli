@@ -19,4 +19,11 @@ interface ProfileApi {
     suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto>
 
     suspend fun getPublicProfile(userId: String): AppResult<PublicProfileDto>
+
+    /**
+     * The same profile, opened from Swipe: it does not count as a visit (no Viewed Me row, founder
+     * decision 2026-12-01). The server honours it only for someone recently dealt to the viewer.
+     * Defaults to [getPublicProfile] so test fakes need nothing.
+     */
+    suspend fun getPublicProfileFromSwipe(userId: String): AppResult<PublicProfileDto> = getPublicProfile(userId)
 }

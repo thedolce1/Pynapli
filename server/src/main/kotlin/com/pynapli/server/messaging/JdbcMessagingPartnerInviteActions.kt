@@ -3,6 +3,7 @@ package com.pynapli.server.messaging
 import com.pynapli.server.db.inTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -136,16 +137,27 @@ internal suspend fun DataSource.leaveMessagingConversation(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
-                // Lock the open invites first, in the same order accept/decline do.
-                connection.loadOpenPartnerInvites(conversationId, forUpdate = true)
-                val wasActive = connection.participantStatus(conversationId, userId) == ParticipantStatus.Active
-                val updated = connection.leaveConversationParticipant(userId, conversationId)
-                if (updated > 0) {
-                    connection.touchConversation(conversationId, causedByUserId = userId)
-                    // The people a waiting invitee agreed to join changed: they must say yes again.
-                    if (wasActive) connection.resetWaitingPartnerAcceptances(conversationId)
-                }
-                updated > 0
+                connection.leaveConversationInTransaction(userId, conversationId)
             }
         }
     }
+
+/**
+ * [userId] leaves [conversationId]; the caller owns the transaction (leaving from the thread, and the
+ * unmatch transaction, which makes one of the pair leave every group they share). True when they left.
+ */
+internal fun Connection.leaveConversationInTransaction(
+    userId: UUID,
+    conversationId: UUID,
+): Boolean {
+    // Lock the open invites first, in the same order accept/decline do.
+    loadOpenPartnerInvites(conversationId, forUpdate = true)
+    val wasActive = participantStatus(conversationId, userId) == ParticipantStatus.Active
+    val updated = leaveConversationParticipant(userId, conversationId)
+    if (updated > 0) {
+        touchConversation(conversationId, causedByUserId = userId)
+        // The people a waiting invitee agreed to join changed: they must say yes again.
+        if (wasActive) resetWaitingPartnerAcceptances(conversationId)
+    }
+    return updated > 0
+}

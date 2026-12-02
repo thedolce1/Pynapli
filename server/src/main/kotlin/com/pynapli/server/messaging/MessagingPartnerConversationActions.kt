@@ -34,6 +34,8 @@ internal class MessagingPartnerConversationActions(
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
         conversationGuard.requireVisibleToViewer(detail.conversation, userId)
         conversationGuard.requireMessagingAllowed(detail.conversation, partnerUserId)
+        // Unmatch (S2-1): never bring a partner into a conversation with someone they unmatched.
+        conversationGuard.requireNoUnmatchedParticipant(detail.conversation, partnerUserId)
 
         return when (
             val result =
@@ -91,6 +93,11 @@ internal class MessagingPartnerConversationActions(
             throw MessagingException("PARTNER_INVITE_NOT_FOUND")
         }
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
+        // Unmatch (S2-1): nobody joins a conversation holding someone they unmatched (or were unmatched
+        // by), whether they accept for themselves or approve someone else's joining.
+        invites
+            .filter { invite -> inviteId == null || invite.inviteId == inviteId }
+            .forEach { invite -> conversationGuard.requireNoUnmatchedParticipant(detail.conversation, invite.invitedPartnerUserId) }
 
         val accepted =
             repository.acceptPartnerInvite(userId, conversationId, inviteId)

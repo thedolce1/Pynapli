@@ -218,6 +218,7 @@ internal fun userSafeMessage(code: String): String =
         "MEDIA_GRANT_NOT_FOUND" -> "Album access was not found."
         "INVALID_SWIPE_TARGET" -> "That profile could not be swiped."
         "LIKE_BACK_NOT_AVAILABLE" -> "That like is no longer active, so there's nothing to like back."
+        "MATCH_NOT_FOUND" -> "You're not matched with this person."
         "INVALID_SWIPE_ACTION" -> "Choose a valid swipe action."
         "INVALID_SWIPE_ACTION_ID" -> "Swipe action could not be synced."
         "INVALID_SWIPE_FILTER" -> "Swipe filters are not valid."
@@ -225,6 +226,7 @@ internal fun userSafeMessage(code: String): String =
         "STALE_SWIPE_DECK_SESSION",
         -> "Refresh your swipe deck and try again."
         "INVALID_SWIPE_CARD_TOKEN" -> "That swipe card is no longer valid."
+        "SWIPE_CARD_ALREADY_USED" -> "That swipe was already saved."
         "INVALID_SWIPE_CURSOR" -> "Swipe deck position is no longer valid."
         "INTRO_NOTE_EMPTY" -> "Enter an Intro Note."
         "INTRO_NOTE_TOO_LONG" -> "Intro Note is too long."

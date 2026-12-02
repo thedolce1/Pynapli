@@ -64,6 +64,13 @@ internal object JdbcActivityFeedSql {
           ON pair_user.id = (ae.metadata->>'pairUserId')::uuid
          AND pair_user.status = 'active'
          AND pair_user.deleted_at IS NULL
+         -- Unmatch (S2-1): a "liked you together" row never names a partner the recipient unmatched
+         -- (or was unmatched by); the other partner's like still shows, on its own.
+         AND NOT EXISTS (
+             SELECT 1 FROM swipe_unmatches pair_unmatch
+             WHERE pair_unmatch.user_a = LEAST(ae.recipient_user_id, pair_user.id)
+               AND pair_unmatch.user_b = GREATEST(ae.recipient_user_id, pair_user.id)
+         )
         LEFT JOIN profiles pair_profile
           ON pair_profile.user_id = pair_user.id
          AND pair_profile.visibility_status = 'visible'

@@ -44,6 +44,10 @@ class ProfileService(
     // The viewer's own hides: a partner the viewer hid is stripped from the profile's partner preview,
     // exactly as the Grid and Favorites strip it from the tile (G2-4 partner strip parity).
     private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    // Viewed Me from Swipe (S2-1): an open from Swipe leaves no view, for someone recently dealt.
+    private val recentlyDealtLookup: com.pynapli.server.swipe.RecentlyDealtLookup? = null,
+    // Unmatch (S2-1): an unmatched pair still see each other on the Grid, but can't message.
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     private val profileViewRecorder =
         ProfileViewActivityRecorder(
@@ -57,6 +61,9 @@ class ProfileService(
     suspend fun getPublicProfile(
         viewerUserId: UUID,
         targetUserId: UUID,
+        // The client opened it from Swipe (`?source=swipe`). Only ever removes a view, and only for
+        // someone the server dealt to the viewer recently (RecentlyDealtLookup).
+        fromSwipe: Boolean = false,
     ): PublicProfileDto {
         if (profile("profile.blockCheck") { blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) } == true) {
             throw ProfileException("PROFILE_NOT_FOUND")
@@ -96,16 +103,37 @@ class ProfileService(
             } else {
                 fetched
             }
-        profile("profile.activityRecord") {
-            profileViewRecorder.record(viewerUserId, targetUserId)
+        // Viewed Me (founder decision 2026-12-01): Grid, Activity and chat opens count; an open from
+        // Swipe does not, but only when the server confirms the person was dealt to the viewer
+        // (otherwise the claim is ignored and the view is recorded as before).
+        val skipView =
+            fromSwipe &&
+                profile("profile.swipeSource") {
+                    runCatching { recentlyDealtLookup?.wasRecentlyDealt(viewerUserId, targetUserId) }.getOrNull() == true
+                }
+        if (!skipView) {
+            profile("profile.activityRecord") {
+                profileViewRecorder.record(viewerUserId, targetUserId)
+            }
         }
+        val unmatched =
+            profile("profile.unmatch") {
+                runCatching { unmatchLookup?.isUnmatched(viewerUserId, targetUserId) }.getOrNull() == true
+            }
         val online = profile("profile.presence") { isOnline(targetUserId) }
         val lastActive = profile("profile.lastActive") { lastActiveBucket(targetUserId, online) }
         val favorite =
             profile("profile.favorite") {
                 runCatching { favoriteService?.isFavorite(viewerUserId, targetUserId) }.getOrNull() ?: false
             }
-        return profile.copy(online = online, lastActive = lastActive, favorite = favorite)
+        return profile.copy(
+            online = online,
+            lastActive = lastActive,
+            favorite = favorite,
+            // The messaging guard refuses an unmatched pair; the Message button agrees.
+            allowGridMessages = profile.allowGridMessages && !unmatched,
+            messagingUnavailableReason = if (unmatched) null else profile.messagingUnavailableReason,
+        )
     }
 
     /**

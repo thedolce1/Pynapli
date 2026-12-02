@@ -46,6 +46,8 @@ internal fun FullScreenConversationHeader(
     onOpenParticipantProfile: (ConversationParticipantDto) -> Unit,
     onMetInPerson: (String) -> Unit = {},
     onMetInPersonMenuOpened: () -> Unit = {},
+    // Unmatch (S2-1) in the overflow menu; null hides it (no match, or the caller doesn't offer it).
+    onUnmatch: (() -> Unit)? = null,
 ) {
     val participant = state.detail?.conversation?.primaryOtherParticipant(state.viewerUserId)
     val title = state.conversationTitle()
@@ -121,7 +123,7 @@ internal fun FullScreenConversationHeader(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            ConversationOverflowButton(menu = state.metInPersonMenuUi(), onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson)
+            ConversationOverflowButton(menu = state.metInPersonMenuUi(), onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson, onUnmatch = onUnmatch)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
     }
@@ -230,6 +232,8 @@ internal fun ConversationHeader(
     metInPersonMenu: MetInPersonMenuUi? = null,
     onMetInPersonMenuOpened: () -> Unit = {},
     onMetInPerson: (String) -> Unit = {},
+    // Unmatch (S2-1) in the overflow menu; null hides it.
+    onUnmatch: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -265,7 +269,7 @@ internal fun ConversationHeader(
             }
         }
         metInPersonMenu?.let { menu ->
-            ConversationOverflowButton(menu = menu, onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson)
+            ConversationOverflowButton(menu = menu, onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson, onUnmatch = onUnmatch)
         }
         IconButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
             Icon(

@@ -129,6 +129,10 @@ class JdbcAccountDataExportArchiver(
                     "SELECT id, target_user_id, action, note_text, created_at, rewound_at, psync_session_id FROM swipe_actions WHERE actor_user_id = ? ORDER BY created_at",
                 "blocks" to
                     "SELECT blocked_user_id, reason, created_at FROM user_blocks WHERE blocker_user_id = ? ORDER BY created_at",
+                // Unmatch (S2-1): the people this person unmatched and when, as for blocks. Unmatches
+                // made by the other person are theirs and are not listed.
+                "unmatchesYouMade" to
+                    "SELECT CASE WHEN user_a = unmatched_by_user_id THEN user_b ELSE user_a END AS unmatched_user_id, created_at FROM swipe_unmatches WHERE unmatched_by_user_id = ? ORDER BY created_at",
                 "hiddenProfiles" to
                     "SELECT hidden_user_id, created_at FROM user_hidden_profiles WHERE hider_user_id = ? ORDER BY created_at",
                 "favorites" to

@@ -39,6 +39,9 @@ class ProfileDetailStateHolder(
         likeBackEventId: String? = null,
         // Own preview only (openOwnPreview): the owner's photos incl. ones being reviewed.
         ownPreviewPhotos: List<OwnPreviewPhoto> = emptyList(),
+        // False for an open from Swipe: it leaves no Viewed Me row (S2-1). Grid, Activity and chat
+        // opens keep the default.
+        countsAsView: Boolean = true,
     ) {
         // A locked Grid card (Section 3) has no profile for this viewer: its token is not a user id,
         // and the server refuses it anyway. Never fetch, never select it, so block, hide, favourite
@@ -61,7 +64,7 @@ class ProfileDetailStateHolder(
         }
         reportedBefore?.let { _removedProfiles.tryEmit(it) }
 
-        val result = repository.loadProfile(card.id)
+        val result = if (countsAsView) repository.loadProfile(card.id) else repository.loadProfileFromSwipe(card.id)
         // A newer open (a fast swipe to the next profile) owns the sheet now: drop this answer so
         // one person's profile never shows under another person's card.
         if (_state.value.selectedCard?.id != card.id) return
@@ -90,6 +93,7 @@ class ProfileDetailStateHolder(
     suspend fun openLinkedPartner(
         partner: GridLinkedPartnerUi,
         flirtSource: String? = null,
+        countsAsView: Boolean = true,
     ) {
         open(
             GridProfileCardUi(
@@ -100,6 +104,7 @@ class ProfileDetailStateHolder(
                 distanceLabel = null,
             ),
             flirtSource = flirtSource,
+            countsAsView = countsAsView,
         )
     }
 

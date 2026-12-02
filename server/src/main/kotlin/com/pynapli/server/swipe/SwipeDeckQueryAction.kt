@@ -138,7 +138,15 @@ internal class SwipeDeckQueryAction(
             }
         // Blocked people are excluded before ranking, not only from the finished page: a Boost lifts
         // candidates onto the page, and a blocked one must never take a slot.
-        val excludedTargetUserIds = existingSessionState?.targetUserIds.orEmpty() + blockedRelatedIds + hiddenFromViewerIds
+        // Unmatch (S2-1): an unmatched pair is never dealt to each other again, whatever their decisions
+        // say (none is written by the unmatch). On a Psync deck, nobody either partner unmatched.
+        val unmatchedIds =
+            profile("swipe.deck.unmatches") {
+                repository.listUnmatchedUserIds(viewerUserId) +
+                    (psyncPartnerUserId?.let { repository.listUnmatchedUserIds(it) }.orEmpty())
+            }
+        val excludedTargetUserIds =
+            existingSessionState?.targetUserIds.orEmpty() + blockedRelatedIds + hiddenFromViewerIds + unmatchedIds
         val startPosition = cursor?.nextPosition ?: 0
 
         val firstPass =

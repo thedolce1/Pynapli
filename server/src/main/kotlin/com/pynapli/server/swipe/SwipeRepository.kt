@@ -61,6 +61,12 @@ interface SwipeRepository {
         now: Instant,
     )
 
+    /**
+     * Whether [viewerUserId] may act on [targetUserId] right now. Contract (audit #23): every
+     * implementation must refuse blocks in either direction, the viewer's hides, an unmatched pair,
+     * an inactive / deleted / quarantined / terminated / undiscoverable target and a target the
+     * viewer already has a live decision on. The default [checkActionPreconditions] relies on it.
+     */
     suspend fun isActionTargetEligible(
         viewerUserId: UUID,
         targetUserId: UUID,
@@ -218,6 +224,23 @@ interface SwipeRepository {
         rewoundAt: Instant,
     ): Boolean
 
+    /**
+     * Unmatch (S2-1): ends the match between the two, silently and for good (JdbcSwipeUnmatchSql).
+     * The default changes nothing and reports no match, so a repository that can't unmatch never
+     * pretends it did.
+     */
+    suspend fun unmatch(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        now: Instant,
+    ): UnmatchOutcome = UnmatchOutcome.NO_MATCH
+
+    /**
+     * Everyone [userId] unmatched or was unmatched by (S2-1): never dealt to them in Swipe or Psync again.
+     * The default (test fakes) knows of no unmatch.
+     */
+    suspend fun listUnmatchedUserIds(userId: UUID): Set<UUID> = emptySet()
+
     /** Marks outbox rows delivered by the request's fast path. No-op for a repository without an outbox. */
     suspend fun markSideEffectsDelivered(
         ids: List<UUID>,
@@ -236,6 +259,8 @@ data class SwipeActionPreconditionCheck(
     val viewerTravelLocationId: UUID? = null,
     /** The target accepts notes with Pineapple Likes. */
     val targetAcceptsNotes: Boolean,
+    /** The dealt card exists but a swipe was already recorded on it (a second device raced this one). */
+    val deckCardAlreadyUsed: Boolean = false,
 )
 
 data class SwipeDeckSessionState(
@@ -264,6 +289,8 @@ data class SwipeDeckSessionCardRecord(
     val cardTokenHash: String,
     val position: Int,
     val dealtAt: Instant,
+    // The linked partner whose mini was on the card as dealt (V144); null when none was shown.
+    val shownPartnerUserId: UUID? = null,
 )
 
 data class SwipeCardRecord(

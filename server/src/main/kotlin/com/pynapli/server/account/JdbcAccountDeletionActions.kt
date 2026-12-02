@@ -106,6 +106,15 @@ internal class JdbcAccountDeletionActions(
     ) {
         // Tonight T4b: any venue check-in goes first (no history is ever kept).
         connection.deleteTonightCheckInsOf(userId)
+        // Swipe S2-1: unmatch records in both directions (accounts are soft-deleted, so the FK cascade
+        // never fires; ids are never reused, so nothing needs them once the account is gone).
+        connection
+            .prepareStatement("DELETE FROM swipe_unmatches WHERE user_a = ? OR user_b = ?")
+            .use { statement ->
+                statement.setObject(1, userId)
+                statement.setObject(2, userId)
+                statement.executeUpdate()
+            }
         connection
             .prepareStatement(
                 """

@@ -166,6 +166,22 @@ data class SwipeRewindResponseDto(
     val rewound: Boolean,
     val deckSessionId: String = "",
     val card: SwipeCardDto? = null,
+    // Why nothing came back (rewound = false): NOTHING_TO_REWIND when the viewer's most recent
+    // decision can't be rewound (already rewound, over 24 hours old, delivered from Psync, matched,
+    // reported, unmatched, or the person is no longer available). Null from older servers.
+    val code: String? = null,
+)
+
+/** Unmatch (S2-1): end the match with [targetUserId]. Silent for the other person; idempotent. */
+@Serializable
+data class UnmatchRequestDto(
+    val targetUserId: String,
+)
+
+@Serializable
+data class UnmatchResponseDto(
+    // True when the pair is unmatched after this call (including a repeat of an earlier unmatch).
+    val unmatched: Boolean,
 )
 
 // FILTERS_SPEC L463-477: Saved filter presets, Swipe equivalent of `SavedGridFilter*`.

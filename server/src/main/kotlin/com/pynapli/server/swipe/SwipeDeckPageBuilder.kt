@@ -48,6 +48,8 @@ internal class SwipeDeckPageBuilder(
                         cardTokenHash = deckTokenCodec.tokenHash(cardToken),
                         position = position,
                         dealtAt = dealtAt,
+                        // Exactly the partner mini this viewer is shown (Viewed Me from Swipe).
+                        shownPartnerUserId = card.linkedPartnerUserId,
                     ),
             )
         }

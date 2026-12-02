@@ -163,6 +163,8 @@ class ServerDependencies(
     val psyncSessionService: PsyncSessionService,
     val psyncSessionExpiryWorker: PsyncSessionExpiryWorker? = null,
     val matchSideEffectDrainWorker: com.pynapli.server.swipe.MatchSideEffectDrainWorker? = null,
+    // Deletes Swipe deck sessions past the card-token acceptance window (S2-1).
+    val swipeDeckPruneWorker: com.pynapli.server.swipe.SwipeDeckPruneWorker? = null,
     val psyncPresenceWatcher: com.pynapli.server.psync.PsyncPresenceWatcher? = null,
     val ageVerificationService: AgeVerificationService,
     val photoVerificationService: PhotoVerificationService,
@@ -211,6 +213,7 @@ class ServerDependencies(
         runCatching { safetyCheckInWorker?.close() }
         runCatching { psyncSessionExpiryWorker?.close() }
         runCatching { matchSideEffectDrainWorker?.close() }
+        runCatching { swipeDeckPruneWorker?.close() }
         runCatching { psyncPresenceWatcher?.close() }
         runCatching { travelTripWorker?.close() }
         runCatching { notificationDispatchWorker?.close() }
@@ -321,6 +324,9 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    unmatchLookup =
+                        com.pynapli.server.swipe
+                            .JdbcUnmatchLookup(database.dataSource),
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -394,6 +400,12 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     hiddenProfileRepository = core.hiddenProfileRepository,
+                    recentlyDealtLookup =
+                        com.pynapli.server.swipe
+                            .JdbcRecentlyDealtLookup(database.dataSource),
+                    unmatchLookup =
+                        com.pynapli.server.swipe
+                            .JdbcUnmatchLookup(database.dataSource),
                 )
             val profileLinkService =
                 ProfileLinkService(
@@ -663,6 +675,7 @@ class ServerDependencies(
                 psyncSessionService = swipe.psyncSessionService,
                 psyncSessionExpiryWorker = swipe.psyncSessionExpiryWorker,
                 matchSideEffectDrainWorker = swipe.matchSideEffectDrainWorker,
+                swipeDeckPruneWorker = swipe.swipeDeckPruneWorker,
                 publicLocationPromotionWorker =
                     com.pynapli.server.location
                         .PublicLocationPromotionWorker(database.dataSource),

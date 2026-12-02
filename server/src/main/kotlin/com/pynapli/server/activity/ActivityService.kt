@@ -35,6 +35,8 @@ class ActivityService(
     mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
     // G3-C: reaching people in another city is Select (DestinationReachPolicy).
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // Unmatch (S2-1): an unmatched pair can't flirt or request albums; late side effects stay out.
+    unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     private val signalActions =
         ActivitySignalActions(
@@ -47,6 +49,7 @@ class ActivityService(
             activityBroadcaster = activityBroadcaster,
             contactBlockVisibility = contactBlockVisibility,
             destinationReachPolicy = destinationReachPolicy,
+            unmatchLookup = unmatchLookup,
         )
     private val feedActions =
         ActivityFeedActions(

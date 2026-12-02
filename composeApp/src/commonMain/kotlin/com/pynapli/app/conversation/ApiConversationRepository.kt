@@ -109,6 +109,12 @@ class ApiConversationRepository(
 
     override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> = apiClient.leaveConversation(conversationId)
 
+    override suspend fun unmatch(targetUserId: String): AppResult<Unit> =
+        when (val result = apiClient.unmatch(targetUserId)) {
+            is AppResult.Success -> AppResult.Success(Unit)
+            is AppResult.Failure -> result
+        }
+
     override suspend fun metInPersonOffers(conversationId: String): AppResult<List<com.pynapli.shared.network.dto.MetInPersonOfferDto>> =
         when (val result = apiClient.getMetInPersonOffers(conversationId)) {
             is AppResult.Success -> AppResult.Success(result.value.offers)
@@ -135,6 +141,24 @@ class ApiConversationRepository(
             com.pynapli.shared.network.dto
                 .WithdrawMetInPersonRequestDto(subjectUserId = subjectUserId),
         )
+
+    override suspend fun reportProfile(
+        reportedUserId: String,
+        category: String,
+    ): AppResult<Unit> =
+        apiClient
+            .submitReport(
+                com.pynapli.shared.network.dto.CreateReportRequestDto(
+                    reportedUserId = reportedUserId,
+                    targetType = com.pynapli.shared.network.dto.ReportTargetType.PROFILE,
+                    category = category,
+                ),
+            ).let { result ->
+                when (result) {
+                    is AppResult.Success -> AppResult.Success(Unit)
+                    is AppResult.Failure -> result
+                }
+            }
 
     override suspend fun reportMessage(
         reportedUserId: String,

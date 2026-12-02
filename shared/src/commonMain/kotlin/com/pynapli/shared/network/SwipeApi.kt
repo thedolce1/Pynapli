@@ -25,6 +25,12 @@ interface SwipeApi {
     /** Like back [targetUserId], who has liked the viewer. A match comes back when it makes one. */
     suspend fun likeBack(targetUserId: String): AppResult<SwipeActionResponseDto>
 
+    /**
+     * Unmatch [targetUserId] (S2-1): the match and its conversation go for both people, silently.
+     * Idempotent. Default for test fakes.
+     */
+    suspend fun unmatch(targetUserId: String): AppResult<com.pynapli.shared.network.dto.UnmatchResponseDto> = AppResult.Failure(AppError("UNSUPPORTED", "Not available."))
+
     /** Matches the viewer has not seen the "It's a match" moment for yet (server-owned, cross-device). */
     suspend fun getMatchCelebrations(): AppResult<MatchCelebrationsResponseDto> = AppResult.Failure(AppError("UNSUPPORTED", "Not available."))
 

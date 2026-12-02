@@ -88,5 +88,12 @@ fun Application.configureSwipeRoutes(
             val request = call.receive<com.pynapli.shared.network.dto.LikeBackRequestDto>()
             call.respond(swipeService.likeBack(user.id, request))
         }
+
+        // Unmatch (S2-1): token-derived actor; the body names only the other person.
+        post("/v1/swipe/unmatch") {
+            val user = call.authenticatedUser(authService)
+            val request = call.receive<com.pynapli.shared.network.dto.UnmatchRequestDto>()
+            call.respond(swipeService.unmatch(user.id, request))
+        }
     }
 }

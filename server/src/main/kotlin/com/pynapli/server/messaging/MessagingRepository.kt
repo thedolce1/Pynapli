@@ -69,6 +69,16 @@ interface MessagingRepository {
         messageId: UUID,
     ): MessageRecord?
 
+    /**
+     * The conversation of [messageId] when [userId] is a current participant of it, so a message action
+     * (reveal, delete) can check the conversation is open for them before writing. Null when unknown;
+     * the default (test fakes) knows nothing, and the action then skips the check.
+     */
+    suspend fun findMessageConversationId(
+        userId: UUID,
+        messageId: UUID,
+    ): UUID? = null
+
     suspend fun hasSentMessageInConversation(
         userId: UUID,
         conversationId: UUID,
@@ -164,6 +174,8 @@ data class ConversationRecord(
     val partnerOffers: ConversationPartnerOffersRecord? = null,
     // The viewer's own partner is in this thread's invite cooldown; read mark only (null elsewhere).
     val ownPartnerInviteCoolingDown: Boolean? = null,
+    // The viewer's match counterpart in this direct conversation, if the pair has a match (S2-1).
+    val matchedUserId: UUID? = null,
 )
 
 data class ConversationPartnerOffersRecord(

@@ -11,6 +11,52 @@ internal const val DESTINATION_SELECT_REQUIRED = "DESTINATION_SELECT_REQUIRED"
 internal const val INVALID_BROWSE_TOKEN = "INVALID_BROWSE_TOKEN"
 internal const val PINEAPPLE_NOTE_TOO_LONG_MESSAGE = "Notes with a Pineapple Like are 140 characters or less."
 
+// Stale deck recovery (S2-1). The deck session (30 minutes) or a card token the server no longer
+// accepts (24 hours after the deal): deal a fresh deck, keep the queue.
+internal val STALE_DECK_CODES =
+    setOf("STALE_SWIPE_DECK_SESSION", "INVALID_SWIPE_DECK_SESSION", "INVALID_SWIPE_CARD_TOKEN", "INVALID_SWIPE_CURSOR")
+internal const val INVALID_SWIPE_TARGET = "INVALID_SWIPE_TARGET"
+
+// S2-1: the card was already swiped (another device got there first): the swipe is saved, drop the copy.
+internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"
+
+/** Client-side code for the notice about queued swipes the server could no longer accept. */
+internal const val SWIPE_ACTIONS_DROPPED = "SWIPE_ACTIONS_DROPPED"
+internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the past 24 hours can be rewound."
+
+// A deck this old is replaced when the app comes back (the server's deck session lasts 30 minutes).
+internal const val DECK_REFRESH_AFTER_MILLIS: Long = 25L * 60L * 1000L
+
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun swipeNowMillis(): Long =
+    kotlin.time.Clock.System
+        .now()
+        .toEpochMilliseconds()
+
+/** Queued swipes one flush had to drop for good, for honest copy and the follow-up. */
+internal class DroppedSwipeActions(
+    var stale: Int = 0,
+    var unavailable: Int = 0,
+    // Swipes made in a city browse that ended server-side (INVALID_BROWSE_TOKEN).
+    var browseEnded: Int = 0,
+) {
+    fun isEmpty(): Boolean = stale == 0 && unavailable == 0 && browseEnded == 0
+
+    fun message(): String? {
+        val total = stale + unavailable + browseEnded
+        if (total == 0) return null
+        return when {
+            browseEnded == total && total == 1 -> "Your city browse ended, so your swipe wasn't saved."
+            browseEnded == total -> "Your city browse ended, so $total swipes weren't saved."
+            unavailable == 0 && browseEnded == 0 && total == 1 -> "One swipe was too old to save, so we refreshed your deck."
+            unavailable == 0 && browseEnded == 0 -> "$total swipes were too old to save, so we refreshed your deck."
+            stale == 0 && browseEnded == 0 && total == 1 -> "That profile isn't available any more, so your swipe wasn't saved."
+            stale == 0 && browseEnded == 0 -> "$total of those profiles aren't available any more, so those swipes weren't saved."
+            else -> "$total swipes couldn't be saved. We refreshed your deck."
+        }
+    }
+}
+
 // Prefetch the next 30-card page once this many cards remain. Tuned for "never wait for a card"
 // (SWIPE_IMPLEMENTATION_SPEC perf goal): a 10-card runway is several seconds even for very fast
 // swipers, so the next page lands well before the deck empties on normal networks.
@@ -63,3 +109,9 @@ internal fun newSwipeActionId(random: Random = Random.Default): String {
         append(hex.substring(20, 32))
     }
 }
+
+/** Shown while queued swipes wait for the connection; cleared as soon as the server answers again. */
+internal const val SWIPE_RETRY_NOTICE = "Swipe saved. We will retry when the connection is back."
+
+/** Drops the offline "we will retry" notice once the server has answered a queued swipe. */
+internal fun SwipeUiState.withoutStaleRetryNotice(): SwipeUiState = if (errorMessage == SWIPE_RETRY_NOTICE) copy(errorCode = null, errorMessage = null) else this

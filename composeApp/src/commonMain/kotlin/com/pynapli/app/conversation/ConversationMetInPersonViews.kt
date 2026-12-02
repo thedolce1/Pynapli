@@ -42,6 +42,9 @@ internal fun ConversationOverflowButton(
     menu: MetInPersonMenuUi,
     onMenuOpened: () -> Unit,
     onMetInPerson: (String) -> Unit,
+    // Unmatch (S2-1): shown only for a chat the server says is a match (ConversationDto.matchedUserId).
+    // The caller confirms before acting.
+    onUnmatch: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val items = menu.items
@@ -61,7 +64,7 @@ internal fun ConversationOverflowButton(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (items.isEmpty()) {
+            if (items.isEmpty() && onUnmatch == null) {
                 DropdownMenuItem(
                     text = { Text(if (menu.isLoading) "Loading…" else "Nothing here right now") },
                     onClick = {},
@@ -77,6 +80,16 @@ internal fun ConversationOverflowButton(
                         onMetInPerson(item.subjectUserId)
                     },
                     modifier = Modifier.handCursor().testTag(MetInPersonTestTags.menuItem(item.subjectUserId)),
+                )
+            }
+            if (onUnmatch != null) {
+                DropdownMenuItem(
+                    text = { Text("Unmatch") },
+                    onClick = {
+                        open = false
+                        onUnmatch()
+                    },
+                    modifier = Modifier.handCursor().testTag(ConversationTestTags.unmatchMenuItem),
                 )
             }
         }

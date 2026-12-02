@@ -8,20 +8,44 @@ internal class MessagingConversationGuard(
     private val blockRepository: BlockRepository?,
     // "Hide from people you know" (viewer side only): see [isHiddenConversationFor].
     private val contactBlockVisibility: ContactBlockVisibility? = null,
+    // Unmatch (S2-1): a conversation in which every other remaining participant is someone the viewer
+    // unmatched (or was unmatched by) is hidden and closed for the viewer, exactly like one held only by
+    // people hiding from them ([isHiddenConversationFor]). A group that still holds anyone else stays
+    // open: the unmatch transaction makes one of the pair leave every group they share
+    // (unmatchTransaction), so a third person's live chat is never closed by somebody else's unmatch.
+    // Messages stay server-side for reports.
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     suspend fun filterBlockedConversations(
         viewerUserId: UUID,
         conversations: List<ConversationRecord>,
     ): List<ConversationRecord> {
         val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty()
-        val hiddenFromViewer = hiddenFrom(viewerUserId)
-        if (blockedRelatedIds.isEmpty() && hiddenFromViewer.isEmpty()) return conversations
+        val closedForViewer = closedFor(viewerUserId)
+        if (blockedRelatedIds.isEmpty() && closedForViewer.isEmpty()) return conversations
 
         return conversations.filterNot { conversation ->
             conversation.participants.any { participant ->
                 participant.userId != viewerUserId && participant.userId in blockedRelatedIds
             } ||
-                conversation.isHiddenConversationFor(viewerUserId, hiddenFromViewer)
+                conversation.isHiddenConversationFor(viewerUserId, closedForViewer)
+        }
+    }
+
+    /**
+     * Joining a conversation (a partner invited in, or accepting the invite): never into one that holds
+     * someone [joiningUserId] unmatched or was unmatched by. Without this an unmatched pair could meet
+     * again in a group, since an unmatch closes a conversation only when nobody else is in it.
+     */
+    suspend fun requireNoUnmatchedParticipant(
+        conversation: ConversationRecord,
+        joiningUserId: UUID,
+        failureCode: String = "MESSAGING_NOT_ALLOWED",
+    ) {
+        val unmatched = unmatchLookup?.unmatchedWith(joiningUserId).orEmpty()
+        if (unmatched.isEmpty()) return
+        if (conversation.participants.any { it.userId != joiningUserId && it.userId in unmatched }) {
+            throw MessagingException(failureCode)
         }
     }
 
@@ -30,6 +54,10 @@ internal class MessagingConversationGuard(
         targetUserId: UUID,
     ) {
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) {
+            throw MessagingException("MESSAGING_NOT_ALLOWED")
+        }
+        // An unmatched pair can't open (or reopen) a conversation, from the Grid either.
+        if (unmatchLookup?.isUnmatched(viewerUserId, targetUserId) == true) {
             throw MessagingException("MESSAGING_NOT_ALLOWED")
         }
         // Someone hiding from the viewer can't be messaged by them (the same refusal as a block or a
@@ -47,7 +75,7 @@ internal class MessagingConversationGuard(
         if (conversation.hasBlockedParticipantFor(viewerUserId)) {
             throw MessagingException(failureCode)
         }
-        if (conversation.isHiddenConversationFor(viewerUserId, hiddenFrom(viewerUserId))) {
+        if (conversation.isHiddenConversationFor(viewerUserId, closedFor(viewerUserId))) {
             throw MessagingException(failureCode)
         }
     }
@@ -61,39 +89,43 @@ internal class MessagingConversationGuard(
             throw MessagingException(failureCode)
         }
         // The viewer can't act in a conversation that doesn't exist for them.
-        if (conversation.isHiddenConversationFor(actorUserId, hiddenFrom(actorUserId))) {
+        if (conversation.isHiddenConversationFor(actorUserId, closedFor(actorUserId))) {
             throw MessagingException("CONVERSATION_NOT_FOUND")
         }
     }
 
     /**
-     * For calls that otherwise write before loading anything (read mark, timer, leave): a viewer can't
-     * touch a conversation that is hidden from them ([isHiddenConversationFor]), so nothing they do
-     * there can reach the person hiding from them (a read mark would show as "read"). Does nothing
-     * when the feature isn't wired.
+     * For calls that otherwise write before loading anything (read mark, timer): load the conversation
+     * first and refuse it when it is closed for the viewer (a block, or nobody left in it but people
+     * hiding from them or unmatched with them), so nothing they do there can reach those people (a
+     * read mark would show as "read"). A conversation the viewer can't load is left to the write,
+     * which answers CONVERSATION_NOT_FOUND itself.
      */
-    suspend fun requireNotHiddenConversation(
+    suspend fun requireOpenConversation(
         repository: MessagingRepository,
         viewerUserId: UUID,
         conversationId: UUID,
         failureCode: String = "CONVERSATION_NOT_FOUND",
     ) {
-        if (contactBlockVisibility == null) return
-        val hidden = hiddenFrom(viewerUserId)
-        if (hidden.isEmpty()) return
         val conversation = repository.getConversationDetail(viewerUserId, conversationId, limit = 1)?.conversation ?: return
-        if (conversation.isHiddenConversationFor(viewerUserId, hidden)) throw MessagingException(failureCode)
+        requireVisibleToViewer(conversation, viewerUserId, failureCode)
     }
 
+    /** A block with anyone else in the conversation closes it for [userId] (blocks are stronger than unmatches). */
     suspend fun ConversationRecord.hasBlockedParticipantFor(userId: UUID): Boolean {
         val repository = blockRepository ?: return false
         return participants.any { participant ->
-            participant.userId != userId &&
-                repository.isBlockedEitherWay(userId, participant.userId)
+            participant.userId != userId && repository.isBlockedEitherWay(userId, participant.userId)
         }
     }
 
     suspend fun hiddenFrom(viewerUserId: UUID): Set<UUID> = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
+
+    /**
+     * Whoever closes a conversation for [viewerUserId] when they are all that is left in it: people
+     * hiding from the viewer, and people the viewer unmatched or was unmatched by.
+     */
+    suspend fun closedFor(viewerUserId: UUID): Set<UUID> = hiddenFrom(viewerUserId) + unmatchLookup?.unmatchedWith(viewerUserId).orEmpty()
 
     suspend fun noteActToward(
         actorUserId: UUID,

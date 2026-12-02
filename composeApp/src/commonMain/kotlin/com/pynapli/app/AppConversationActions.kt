@@ -31,6 +31,10 @@ internal data class ConversationActions(
     val onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     val onOpenStore: () -> Unit = {},
     val metInPerson: MetInPersonCallbacks = MetInPersonCallbacks(),
+    // Unmatch (S2-1): ends the match, closes the chat, refetches the inbox.
+    val onUnmatch: () -> Unit = {},
+    // "Unmatch and report" (S2-1): a profile report with this category, then the unmatch.
+    val onUnmatchAndReport: (category: String) -> Unit = {},
 )
 
 @Composable
@@ -101,6 +105,16 @@ internal fun rememberConversationActions(
             },
             onRevealMedia = { messageId ->
                 scope.launch { conversationStateHolder.revealMedia(messageId) }
+            },
+            onUnmatch = {
+                scope.launch {
+                    if (conversationStateHolder.unmatch()) messagesStateHolder.refreshSilently()
+                }
+            },
+            onUnmatchAndReport = { category ->
+                scope.launch {
+                    if (conversationStateHolder.unmatchAndReport(category)) messagesStateHolder.refreshSilently()
+                }
             },
             metInPerson =
                 MetInPersonCallbacks(

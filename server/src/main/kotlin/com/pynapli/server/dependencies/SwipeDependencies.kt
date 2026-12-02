@@ -39,6 +39,7 @@ internal class SwipeDependencies(
     val psyncSessionExpiryWorker: PsyncSessionExpiryWorker,
     val matchCelebrationService: com.pynapli.server.swipe.MatchCelebrationService,
     val matchSideEffectDrainWorker: MatchSideEffectDrainWorker,
+    val swipeDeckPruneWorker: com.pynapli.server.swipe.SwipeDeckPruneWorker,
 )
 
 internal fun buildSwipeDependencies(
@@ -63,6 +64,9 @@ internal fun buildSwipeDependencies(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ): SwipeDependencies {
     val swipeRepository = JdbcSwipeRepository(dataSource)
+    val matchSideEffectLiveness =
+        com.pynapli.server.swipe
+            .JdbcMatchSideEffectLiveness(dataSource)
     val swipeService =
         SwipeService(
             repository = swipeRepository,
@@ -84,6 +88,7 @@ internal fun buildSwipeDependencies(
             hiddenProfileRepository = hiddenProfileRepository,
             browseCenters = browseCenters,
             destinationReachPolicy = destinationReachPolicy,
+            matchSideEffectLiveness = matchSideEffectLiveness,
         )
     val psyncSessionService =
         PsyncSessionService(
@@ -103,6 +108,7 @@ internal fun buildSwipeDependencies(
             subscriptionService = subscriptionService,
             contactBlockVisibility = contactBlockVisibility,
             viewerTrustRepository = JdbcGridViewerTrustRepository(dataSource),
+            matchSideEffectLiveness = matchSideEffectLiveness,
         )
     return SwipeDependencies(
         swipeService = swipeService,
@@ -125,9 +131,18 @@ internal fun buildSwipeDependencies(
                 drainer =
                     MatchSideEffectDrainer(
                         dataSource = dataSource,
-                        delivery = MatchSideEffectDelivery(activityService, notificationService, matchConversationOpener),
+                        delivery = MatchSideEffectDelivery(activityService, notificationService, matchConversationOpener, matchSideEffectLiveness),
                     ),
                 intervalMillis = 30 * 1000L,
+                jobLock = PostgresJobLock(dataSource),
+            ),
+        // Deck sessions past the card-token acceptance window (+2 days). Hourly, one replica per tick.
+        swipeDeckPruneWorker =
+            com.pynapli.server.swipe.SwipeDeckPruneWorker(
+                pruner =
+                    com.pynapli.server.swipe
+                        .SwipeDeckPruner(dataSource),
+                intervalMillis = 60 * 60 * 1000L,
                 jobLock = PostgresJobLock(dataSource),
             ),
     )
