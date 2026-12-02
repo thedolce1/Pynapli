@@ -45,7 +45,7 @@ class SwipeRankingIntegrationTest :
         val ttls = listOf(Duration.ZERO, Duration.ofMinutes(5))
         val today: Instant = Instant.parse("2026-12-02T12:00:00Z")
 
-        fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-0000005%07d".format(n))
+        fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-00000%07d".format(n))
 
         val viewer = id(1)
         val otherViewer = id(2)
@@ -191,6 +191,16 @@ class SwipeRankingIntegrationTest :
                     assertTrue(positions.isNotEmpty(), "no liker lifted onto the first page (ttl=$ttl)")
                     positions.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "two likers within five cards: $positions (ttl=$ttl)") }
                     assertTrue(page[positions.first()].userId in pineappleLikers.map { it.toString() }, "a Pineapple Like sender is not first (ttl=$ttl)")
+
+                    // Across pages too: page after page while locals remain, likers stay five apart.
+                    val paging = service(ttl)
+                    val first = paging.queryDeck(viewer, request(limit = 10))
+                    val second = paging.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
+                    val third = paging.queryDeck(viewer, request(limit = 10, cursor = second.nextCursor))
+                    val threePages = first.items + second.items + third.items
+                    val pagedPositions = threePages.indices.filter { threePages[it].userId in allLikers }
+                    assertTrue(pagedPositions.size >= 2, "too few likers over three pages: $pagedPositions (ttl=$ttl)")
+                    pagedPositions.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "likers within five cards across pages: $pagedPositions (ttl=$ttl)") }
 
                     // A lifted liker looks exactly like anyone else at that distance.
                     val dealt = service(ttl).dealAll(viewer, request(limit = 20))

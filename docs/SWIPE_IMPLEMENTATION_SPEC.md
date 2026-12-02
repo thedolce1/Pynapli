@@ -677,9 +677,13 @@ What the deck does today (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDe
     history) under the pair lock.
   - Rewind is unchanged (24 hours, latest decision). Psync decks still exclude every live decision of
     either partner.
-- **Rank cache.** The order and scores are per viewer and day, so the in-process window is keyed by
-  viewer, rotation seed and Psync partner (a per-viewer burst cache for pages within the 5 s TTL). It
-  is no longer shared across a cell. Cross-viewer sharing is the dense-metro work (S2-5).
+- **Rank cache: bypassed.** The order and scores are per viewer and day, so a window can't be shared
+  across a cell any more. A per-viewer window is exclusion-free and a returning member has usually
+  swiped most of it, so every deck now ranks for its viewer. The cache class stays for S2-5. Cost:
+  default decks were shared cache hits under load, so the Swipe load test
+  (`scripts/swipe-api-load-test.ps1`) must be rerun before this ships. Cross-viewer sharing (for
+  example a shared candidate set with the per-viewer order applied after it) is the dense-metro work
+  (S2-5).
 - **Relaxation.** See "Default Deck / Never-Empty".
 - Tests: `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest` (ladder),
   client `SwipeOutsideFiltersTagTest`.
@@ -1007,7 +1011,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   the pre-filter is the bounded nearest-first pool, `CoarseLocation.nearbyIdsSql`); membership is the cell-to-cell distance of the
   candidate's effective location (travel point when travelling) from the viewer's effective cell,
   after a GiST `ST_DWithin` pre-filter padded by the cell slack, so a traveller is matched only
-  where they travel; the rank cache is keyed by the viewer's cell. The action-eligibility check and
+  where they travel; the rank cache was keyed by the viewer's cell (bypassed since S2-3). The action-eligibility check and
   rewound cards use the same cell membership and cell-to-cell distance. Proofs:
   `SwipeLocationPrivacyTest` (two hidden users 300 m apart indistinguishable, 30 m attacker steps
   change nothing, a requested radius returns exactly its step, a traveller's home never leaks,
@@ -1026,7 +1030,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [ ] S2-3 ranking (written 2026-12-02, not yet built or run): Grid tiers, per-viewer daily rotation,
   the bounded "they liked you" mix with Pineapple Like senders first, couple-verified in "Prefer
   verified", passes recycling after 30 days, the relaxation ladder with `outsideYourFilters` and the
-  Boost cap across the append; the rank cache is per viewer (see "Ranking (S2-3)"). Tests:
+  Boost cap across the append; the shared rank cache is bypassed (see "Ranking (S2-3)"). Tests:
   `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest`,
   `SwipeOutsideFiltersTagTest`.
 - [x] Compose stack renders only 2–3 cards; physics-based gestures; image preloading.

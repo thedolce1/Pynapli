@@ -1841,6 +1841,7 @@ private class InMemorySwipeRepository(
         coViewerUserId: UUID?,
         browseCenter: com.pynapli.server.location.BrowseCenter?,
         rotationDay: java.time.LocalDate?,
+        deckPosition: Int,
     ): SwipeDeckResult {
         recordedQueryDeckFilters += filters
         recordedQueryDeckRadii += radiusMeters

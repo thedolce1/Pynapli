@@ -22,6 +22,8 @@ interface SwipeRepository {
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
         // S2-3: the UTC day the deck order rotates on (the deck session's day); null = today.
         rotationDay: java.time.LocalDate? = null,
+        // S2-3: the deck position of the first card this call may fill (Boost / liker slots).
+        deckPosition: Int = 0,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(

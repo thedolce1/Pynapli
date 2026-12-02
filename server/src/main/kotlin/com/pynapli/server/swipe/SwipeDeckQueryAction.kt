@@ -174,6 +174,7 @@ internal class SwipeDeckQueryAction(
                     coViewerUserId = psyncPartnerUserId,
                     browseCenter = browseCenter,
                     rotationDay = rotationDay,
+                    deckPosition = startPosition,
                 )
             }
         val dealbreakerSet = deckRequest.dealbreakers
@@ -233,6 +234,7 @@ internal class SwipeDeckQueryAction(
                                 coViewerUserId = psyncPartnerUserId,
                                 browseCenter = browseCenter,
                                 rotationDay = rotationDay,
+                                deckPosition = startPosition + cards.size,
                             )
                         }
                     cards += relaxedPass.cards.filterNot { card -> cards.any { it.userId == card.userId } }.map { it.copy(outsideYourFilters = true) }

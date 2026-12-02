@@ -17,8 +17,12 @@ internal class JdbcSwipeDeckQueryActions(
     private val dataSource: DataSource,
     rankCacheTtl: Duration,
     rankCacheMaxEntries: Int,
+    // Bypassed since S2-3 with the rank cache; kept for S2-5.
+    @Suppress("unused")
     private val rankCacheWindow: Int,
 ) {
+    // Bypassed since S2-3 (see queryDeckRankCached); kept, with its config, for S2-5.
+    @Suppress("unused")
     private val deckRankCache =
         JdbcSwipeDeckRankCache(
             ttl = rankCacheTtl,
@@ -38,6 +42,9 @@ internal class JdbcSwipeDeckQueryActions(
         browseCenter: BrowseCenter? = null,
         // S2-3: the UTC day the order rotates on (the deck session's day); null = today.
         rotationDay: LocalDate? = null,
+        // S2-3: the deck position of this result's first card, so the Boost and liker slots that pick
+        // the rows are the ones the page is laid out with (SwipeDeckQueryAction).
+        deckPosition: Int = 0,
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             val day = rotationDay ?: SwipeDeckRotation.day(Instant.now())
@@ -48,6 +55,7 @@ internal class JdbcSwipeDeckQueryActions(
                     // into it (that would tell the other partner who liked them).
                     likerViewerId = if (coViewerUserId == null) viewerUserId else null,
                     likerSlots = if (coViewerUserId == null) SwipeLikerSlots(viewerUserId, day) else null,
+                    deckPosition = deckPosition,
                 )
             dataSource.connection.use { connection ->
                 val viewerLocationKey =
@@ -175,58 +183,10 @@ internal class JdbcSwipeDeckQueryActions(
             return place(linkedRows, limit, ranking)
         }
 
-        if (!filters.isRankCacheEligible() || !deckRankCache.isEnabled()) {
-            return place(
-                queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId, browseCenter, ranking),
-                limit,
-                ranking,
-            )
-        }
-
-        // S2-3: one ranked window per (viewer, rotation seed, Psync partner, viewer cell, radius step,
-        // filter class). The order and the scores are per viewer and day, so the window is a per-viewer
-        // burst cache (pages within the TTL), never shared across viewers. This viewer's live
-        // exclusions are applied below, so a swipe made within the TTL is never dealt again.
-        val cacheWindow = rankCacheWindow.coerceAtLeast(limit)
-        val cacheKey =
-            DeckRankCacheKey(
-                viewerUserId = viewerUserId,
-                coViewerUserId = coViewerUserId,
-                rotationSeed = ranking.rotationSeed,
-                location = viewerLocationKey,
-                radiusMeters = radiusMeters,
-                filterKey = filters.rankCacheKey(),
-                window = cacheWindow,
-            )
-        val cachedRows =
-            deckRankCache.load(cacheKey) {
-                queryDeckRank(
-                    viewerUserId = viewerUserId,
-                    radiusMeters = radiusMeters,
-                    limit = cacheWindow,
-                    filters = filters,
-                    excludedTargetUserIds = emptySet(),
-                    userSpecificViewerId = null,
-                    hiddenFromViewerIds = hiddenFromViewerIds,
-                    coViewerUserId = coViewerUserId,
-                    browseCenter = browseCenter,
-                    rotationSeed = ranking.rotationSeed,
-                    likerViewerId = ranking.likerViewerId,
-                )
-            }
-        val swipedTargetIds = listActiveSwipedTargetIds(viewerUserId, cachedRows.mapTo(mutableSetOf()) { it.userId })
-        val excluded = excludedTargetUserIds + swipedTargetIds + viewerUserId
-        val remaining = cachedRows.filterNot { it.userId in excluded }
-
-        // The unboosted window (group ranks 1..cacheWindow) plus the boosted and liker candidates
-        // beyond it. Enough of the window left for a page, or a window that holds everyone in range,
-        // serves this viewer; otherwise the next candidates lie beyond it, so rank them directly.
-        val windowRows = cachedRows.count { !it.isBoosted && it.groupRank <= cacheWindow }
-        val windowRowsLeft = remaining.count { !it.isBoosted && it.groupRank <= cacheWindow }
-        if (windowRowsLeft >= limit || windowRows < cacheWindow) {
-            return place(remaining, limit, ranking)
-        }
-
+        // S2-3: no rank cache. The order and the scores (couple badge, liker lift) are per viewer and
+        // day, so a window can no longer be shared across a cell; a per-viewer window is exclusion-free
+        // and a returning member has usually swiped most of it, so it would mostly cost a second rank.
+        // The cache class and key stay for the dense-metro work (S2-5); every deck ranks for its viewer.
         return place(
             queryDeckRankForViewer(viewerUserId, radiusMeters, limit, filters, excludedTargetUserIds, hiddenFromViewerIds, coViewerUserId, browseCenter, ranking),
             limit,
@@ -237,8 +197,8 @@ internal class JdbcSwipeDeckQueryActions(
     /**
      * The page from rows in natural order: likers beyond the page are marked as lifted (the others
      * lose their liker mark, so they keep their natural place), then [SwipeDeckPlacement] lays out the
-     * boost and liker slots from position 0. SwipeDeckQueryAction lays the merged page out again from
-     * its real deck position.
+     * boost and liker slots from the deck position of the first card. SwipeDeckQueryAction lays the
+     * merged page out again from the same position.
      */
     private fun place(
         rows: List<DeckRankRow>,
@@ -250,7 +210,7 @@ internal class JdbcSwipeDeckQueryActions(
         return SwipeDeckPlacement.arrange(
             items = marked,
             limit = limit,
-            startPosition = 0,
+            startPosition = ranking.deckPosition,
             likerSlots = ranking.likerSlots,
             isBoosted = { it.isBoosted },
             likerLift = { it.likerPriority },
@@ -307,4 +267,5 @@ internal data class DeckRanking(
     val rotationSeed: String,
     val likerViewerId: UUID?,
     val likerSlots: SwipeLikerSlots?,
+    val deckPosition: Int = 0,
 )

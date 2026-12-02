@@ -35,8 +35,8 @@ import java.util.UUID
  * step, all in natural order; [SwipeDeckPlacement] then lays out the page.
  *
  * When [userSpecificViewerId] is null the query is exclusion-free (no self or already-swiped
- * filter). The order, the couple-verified score and the liker lift are per viewer, so such a window
- * is only ever cached for this viewer and day (JdbcSwipeDeckQueryActions).
+ * filter). The order, the couple-verified score and the liker lift are per viewer, so since S2-3 the
+ * deck no longer caches a shared window (JdbcSwipeDeckQueryActions).
  */
 internal fun Connection.queryDeckRank(
     viewerUserId: UUID,

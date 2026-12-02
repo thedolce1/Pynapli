@@ -51,10 +51,10 @@ internal data class DeckLocationCacheKey(
 )
 
 /**
- * S2-3: the window is ordered per viewer and day (rotation seed), and carries per-viewer scores (the
- * couple badge, the liker lift), so it is keyed by viewer, seed and Psync partner: a short per-viewer
- * burst cache (paging within the TTL), no longer shared across a cell. Cross-viewer sharing returns
- * with the dense-metro work (S2-5).
+ * Unused since S2-3: the window is ordered per viewer and day (rotation seed) and carries per-viewer
+ * scores (the couple badge, the liker lift), so it can't be shared across a cell, and the deck ranks
+ * for each viewer (JdbcSwipeDeckQueryActions). Keyed by viewer, seed and Psync partner in case a
+ * per-viewer cache comes back; cross-viewer sharing is the dense-metro work (S2-5).
  */
 internal data class DeckRankCacheKey(
     val viewerUserId: java.util.UUID,
