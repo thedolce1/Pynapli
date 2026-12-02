@@ -297,7 +297,11 @@ cell) only:
   which the Grid never reveals either; only for people the Grid would show (constant for hidden,
   incognito or quarantined people); and far attempts are capped at 30 an hour, past which every target
   beyond reach answers RATE_LIMITED instead of SELECT_REQUIRED (S2-2: a target within reach, or tied,
-  is still allowed, so the cap is defence in depth, not the privacy boundary).
+  is still allowed, so the cap is defence in depth, not the privacy boundary). Only ties the actor can
+  see count (a thread in their inbox, a match, a profile link, an announced trip), never a view, Spark
+  or like they received, so the answer is never an oracle for the paid Viewed Me / Likes You; a far
+  Swipe like is allowed past it only when it matches on the spot (SWIPE_IMPLEMENTATION_SPEC "Privacy
+  rule").
 
 Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`,
 `GridBrowseDestinationIntegrationTest`, `DestinationReachIntegrationTest`.

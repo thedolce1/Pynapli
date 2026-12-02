@@ -63,9 +63,11 @@ internal class MessagingConversationActions(
         if (riskPolicyService?.isSocialActionRestricted(viewerUserId) == true) {
             throw MessagingException("RISK_RESTRICTED")
         }
-        // G3-C: Free and Social can browse another city but not open a chat there. An existing thread
-        // between the two (or any other tie the policy lists) is never refused, so this only ever
-        // stops a first contact. After the block, hide and risk checks; refusals are capped.
+        // G3-C: Free and Social can browse another city but not open a chat there. A tie the viewer
+        // can already see (a thread in their inbox, a match, a profile link, an announced trip) is
+        // never refused. Nothing the target sent them (a view, Spark, like) counts: allowing the chat
+        // for it would reveal the paid Viewed Me / Likes You. After the block, hide and risk checks;
+        // refusals are capped.
         when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
             DestinationReachDecision.SELECT_REQUIRED -> throw MessagingException("DESTINATION_SELECT_REQUIRED")
             DestinationReachDecision.RATE_LIMITED -> throw MessagingException("RATE_LIMITED")

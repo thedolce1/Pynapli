@@ -3,6 +3,8 @@ package com.pynapli.server.swipe
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.subscriptions.IncludedAllowance
+import com.pynapli.server.subscriptions.listPremiumInventoryBalanceRecord
+import com.pynapli.server.subscriptions.reconcileIncludedAllowances
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -54,6 +56,17 @@ class JdbcSwipeRepository(
             orderWindow = orderWindow,
             expectedCellKey = expectedCellKey,
         )
+
+    override suspend fun hasPremiumInventory(
+        userId: UUID,
+        inventoryType: String,
+        includedAllowance: IncludedAllowance?,
+        now: Instant,
+    ): Boolean =
+        dataSource.withConnection { connection ->
+            includedAllowance?.let { connection.reconcileIncludedAllowances(userId, listOf(it), now) }
+            (connection.listPremiumInventoryBalanceRecord(userId, inventoryType, now)?.quantity ?: 0) > 0
+        }
 
     override suspend fun upsertDeckSession(
         session: SwipeDeckSessionRecord,
@@ -206,6 +219,7 @@ class JdbcSwipeRepository(
         spendInventory: SwipeInventorySpend?,
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
+        requireMatch: Boolean,
     ): SwipeActionResult =
         actionActions.recordSwipeActionAndMarkCard(
             actionId = actionId,
@@ -220,6 +234,7 @@ class JdbcSwipeRepository(
             spendInventory = spendInventory,
             includedAllowance = includedAllowance,
             matchIdFactory = matchIdFactory,
+            requireMatch = requireMatch,
         )
 
     override suspend fun rewindSwipeAction(
