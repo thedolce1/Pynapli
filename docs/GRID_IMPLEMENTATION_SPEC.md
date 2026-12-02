@@ -326,6 +326,65 @@ its cache key is unchanged. `GridRankOrderPinTest` pins it (re-pinned deliberate
 Not copied from Grindr: removing offline people after an hour or two (it would empty a sparse grid) and a
 map view (precise-looking pins work against location privacy).
 
+### Dense pre-cut (2026-12-01, written, not yet measured)
+
+**Why.** EXPLAIN on 63,000 synthetic members: a viewer at the centre of a 60,000-member metro waited
+1.4 s for a cold first page (budget 800 ms p95), because every member in the radius went through the
+full rank join (users, profiles, settings, tier sets, filters; ~22 µs each) before the sort and the
+128-row LIMIT. Cost was linear in members within the radius.
+
+**What.** `queryGridRank` (`JdbcGridRankSql.rankWithPrecut`) first ranks a cut of the radius with the
+unchanged rank SQL, and keeps the answer only when it provably equals the full rank's rows. For a cut of
+K km the candidate set is:
+
+1. everyone whose home or active Travel point is within K km plus the 1.6 km cell slack (complete
+   whole-km buckets 0 to K-1, so a bucket is never cut mid-tiebreak);
+2. every boosted member in the radius (tier 0, from `boost_activations`);
+3. every member who hides distance, is in the radius, and whose location-independent bucket is under
+   K km (from the V142 partial index on Grid-visible hidden-distance members). A hidden member 20 km out
+   can sit in bucket 0, so a plain nearest-first cut would drop them.
+
+Members in 2 and 3 are kept only if the full pre-filter would hold them (padded radius; on 250 and
+500 km steps, the uncapped 100 km set or the 5,000-nearest pools), so the cut never adds anyone.
+
+**Invariants.**
+- Every key (tier, order bucket, tiebreak, id) depends only on the candidate, the viewer cell, the radius
+  step and the seed, never on who else is ranked. So a member in the cut gets exactly the key the full
+  rank gives them.
+- Anyone outside the cut is not boosted and has an order bucket of at least K km. A row is exact when
+  every outsider sorts after it: tier below m, or tier m with a bucket under K km. m is 1, or 2 when the
+  cursor is already in tier 2.
+- A tier-2 tail is exact only if nobody outside the cut can be tier 1. A conservative probe checks this:
+  "does any owner of an approved, visible public photo live in the radius outside the cut?" It ignores
+  dormancy and filters, so a yes only costs speed. The probe is instant on a photo-less seed and stops at
+  its first hit in a pictured metro.
+- A pass is accepted only when it fills the requested rows and its last row is exact. The test is
+  monotone along the order. A short pass is never accepted, because a short window means "this is
+  everyone" to the rank cache.
+- Otherwise K doubles, about four times the people. Once K would reach the radius, or pass 100 km on a
+  wide step, the full rank runs unchanged. So the answer is always the full rank's: same order, filters,
+  exclusions (self, blocks both ways, incognito, risk tier), cell-to-cell distances and privacy rules.
+
+**Knobs.** The first K is the km bucket of the (4 × limit)-th nearest stored home: a GiST nearest-first
+walk of that many index entries. That is 512 for the 128-row window and scales with the count's and the
+online over-fetch's larger limits. A deep page starts at least one bucket past its cursor. Growth is ×2
+in K. The rank window (128), the cache key and contents, cursors and `rankToken` are unchanged. Deep
+locked pages (G3-D) and the count rank through the same function, each with a cut sized to its own
+limit and cursor.
+
+**Still linear.** The heavy joins now run only over the cut. Two parts remain linear: the
+hidden-distance set (one md5 per Grid-visible hidden-distance member, read from the partial index) and,
+on a tier-2 tail, the probe. A selective filter can climb several cuts and end at the full rank, so its
+worst case is roughly 4/3 of today's cost.
+
+**Residual on wide steps.** A boosted or hidden member exactly at the 5,000th-nearest tie of a wide pool
+may be judged differently by the cut and the full rank. The two executions of the full rank can already
+disagree there.
+
+**Proof.** `GridRankPrecutEquivalenceTest` compares the cut against the reference (`precut = false`) row
+for row. Cases: first page (window and per viewer), deep pages past the window including a tier-2
+cursor, a selective filter, a count-sized window, a 250 km step, and an all-demoted photo-less cluster.
+
 The rest of this section is the longer-term ranking intent, not shipped behaviour.
 
 Base ranking:
