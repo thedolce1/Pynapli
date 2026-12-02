@@ -226,10 +226,10 @@ Possible names:
 
 Behavior:
 
-- ~~Prioritizes the sender in recipient's swipe/activity queue.~~ Superseded (founder decision
-  2026-12-02): likes and Pineapple Likes never change the recipient's deck order, for any plan; see
+- Prioritizes the sender in the recipient's Activity. (No longer in the Swipe deck: founder decision
+  2026-12-02, likes and Pineapple Likes never change the recipient's deck order, for any plan; see
   "Ranking (S2-3)". Whether a Pineapple Like should get a disclosed front-of-deck placement is an
-  open founder call (MONETIZATION_SPEC "Priority Likes").
+  open founder call, MONETIZATION_SPEC "Priority Likes".)
 - May show a distinct visual treatment.
 - May allow an attached note for premium users.
 - Can be included weekly in higher tiers.
@@ -672,8 +672,9 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   while regular cards shift as the viewer swipes, and a "once a day" rule made the next liker take the
   slot on reload). It was removed, not hardened. Now:
   - **Invariant.** Every card's sort key (rung, tier, soft score, band, keyed tiebreak, id) is a function
-    of the viewer, the rotation day and that one candidate only. It does not depend on likes, other
-    cards, deal history, page size, swipes or the session. So any two unboosted cards are in the same
+    of the viewer, the rotation day, the deck's own request (filters, "Prefer verified", the cell and the
+    radius, which sets the hidden pseudo-band span) and that one candidate only. It does not depend on
+    likes, other cards, deal history, page size, swipes or the session. So any two unboosted cards are in the same
     relative order in every session that day (page size 5 or 10, a fresh session, after swiping the
     front of the deck, a stored-order later page or a fresh rank), and a member who liked or
     Pineapple-liked the viewer is placed exactly where they would be had they not. (A candidate's own

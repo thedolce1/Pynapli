@@ -253,7 +253,7 @@ internal class SwipeDeckQueryAction(
         }
 
         // S2-3 review S3: a later page of a session re-ranks only what is left of the session's stored
-        // natural order (fresh eligibility, exclusions, likes and card data for those ids), and ranks the
+        // natural order (fresh eligibility, exclusions and card data for those ids), and ranks the
         // whole radius again only when that list runs out or no longer applies (another cell). Null = rank
         // the whole radius.
         suspend fun rankStoredOrder(stored: SwipeDeckNaturalOrder): RankedDeckPage? {

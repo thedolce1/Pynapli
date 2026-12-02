@@ -473,7 +473,9 @@ Recommended:
 
 Rules:
 
-- Prioritizes sender in recipient's Activity/Swipe.
+- Prioritizes sender in recipient's Activity. Not in the Swipe deck: likes never reorder it (founder
+  decision 2026-12-02, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"); a disclosed front-of-deck placement
+  is an open founder call (see "Priority Likes").
 - Can be dismissed.
 - Does not guarantee match.
 - Should not be unlimited.
