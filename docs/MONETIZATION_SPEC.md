@@ -207,9 +207,9 @@ Included:
 - Travel mode
 - Priority Likes (not built. Since the S2-3 review, founder decision 2026-12-02, Pineapple Likes and
   likes no longer reorder the recipient's Swipe deck on any plan: an undisclosed lift let a Free member
-  work out who liked them, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)". Open founder call: whether a
-  Pineapple Like should get a disclosed front-of-deck placement, a card that says it is a Pineapple
-  Like, so nothing is inferred.)
+  work out who liked them, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)". Decided 2026-12-02 (slice S2-3b, not built yet):
+  a Pineapple Like gets a disclosed front-of-deck placement, Tinder Super Like style: the card shows a
+  Pineapple badge and note, so nothing is inferred.)
 - 5 Pineapple Likes every week
 - 1 Boost every month
 - Notes on Pineapple Likes (any Pineapple Like can carry one)
@@ -475,7 +475,7 @@ Rules:
 
 - Prioritizes sender in recipient's Activity. Not in the Swipe deck: likes never reorder it (founder
   decision 2026-12-02, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"); a disclosed front-of-deck placement
-  is an open founder call (see "Priority Likes").
+  is decided for slice S2-3b (see "Priority Likes").
 - Can be dismissed.
 - Does not guarantee match.
 - Should not be unlimited.

@@ -228,8 +228,8 @@ Behavior:
 
 - Prioritizes the sender in the recipient's Activity. (No longer in the Swipe deck: founder decision
   2026-12-02, likes and Pineapple Likes never change the recipient's deck order, for any plan; see
-  "Ranking (S2-3)". Whether a Pineapple Like should get a disclosed front-of-deck placement is an
-  open founder call, MONETIZATION_SPEC "Priority Likes".)
+  "Ranking (S2-3)". A Pineapple Like gets a disclosed front-of-deck placement in slice S2-3b
+  (decided 2026-12-02), MONETIZATION_SPEC "Priority Likes".)
 - May show a distinct visual treatment.
 - May allow an attached note for premium users.
 - Can be included weekly in higher tiers.
@@ -686,8 +686,8 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
     hide, contact block, unmatch and radius rule. Nothing liker-related is read by the rank at all.
   - Residual: none from the order. What a Free member learns about likes is only what the app shows on
     purpose elsewhere (Activity's blurred items, a match on a mutual like).
-  - Whether a Pineapple Like should buy a disclosed front-of-deck placement (a visible "Pineapple Like"
-    card, so nothing is inferred) is an open founder call (MONETIZATION_SPEC "Priority Likes").
+  - A Pineapple Like gets a disclosed front-of-deck placement (a visible Pineapple badge and note on the
+    card, so nothing is inferred), decided 2026-12-02 for slice S2-3b (MONETIZATION_SPEC "Priority Likes").
 - **Pass recycling (founder decision 2026-12-01).** A solo pass older than 30 days no longer excludes
   the person (`SwipePassRecycling`); they can be dealt again, ranked like anyone else.
   - Never recycled: likes and Pineapple Likes, Psync-delivered decisions, and any pair with an unmatch,

@@ -61,8 +61,7 @@ internal object SwipeDeckPlacement {
         val page = ArrayList<T>(minOf(limit, items.size))
 
         // A boosted card from the relaxed rungs may not jump in-filter regular cards.
-        fun liftableBoosted(): Boolean =
-            boosted.isNotEmpty() && (!isOutside(boosted.first()) || regular.isEmpty() || isOutside(regular.first()))
+        fun liftableBoosted(): Boolean = boosted.isNotEmpty() && (!isOutside(boosted.first()) || regular.isEmpty() || isOutside(regular.first()))
 
         while (page.size < limit) {
             val position = startPosition + page.size
