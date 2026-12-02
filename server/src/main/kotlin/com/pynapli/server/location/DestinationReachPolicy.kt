@@ -408,48 +408,54 @@ class JdbcDestinationReachRepository(
  */
 internal object DestinationReachSql {
     /** The actor's effective centre (their Travel point while travelling, else home), as a cell. */
-    const val ACTOR_CENTER_CTE: String =
-        """actor_center AS (
-                        SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
-                        FROM user_locations ul
-                        LEFT JOIN travel_locations tl
-                          ON tl.user_id = ul.user_id
-                         AND tl.status = 'active'
-                         AND tl.active_until IS NULL
-                        WHERE ul.user_id = (SELECT id FROM actor)
-                    )"""
+    val ACTOR_CENTER_CTE: String =
+        """
+        actor_center AS (
+            SELECT pynapli_location_cell(COALESCE(tl.own_geom, tl.geom, ul.own_geom)) AS geom
+            FROM user_locations ul
+            LEFT JOIN travel_locations tl
+              ON tl.user_id = ul.user_id
+             AND tl.status = 'active'
+             AND tl.active_until IS NULL
+            WHERE ul.user_id = (SELECT id FROM actor)
+        )
+        """.trimIndent()
 
     /**
      * Whether the target is shown the way the Grid shows people (aliases `u` users, `p` profiles, `ds`
      * discovery_settings, `ul` user_locations, `tl` active travel_locations, `ars` account_risk_states).
      * The Grid inner-joins the home location, so no home row means not shown.
      */
-    const val TARGET_DISCOVERABLE: String =
-        """(
-                                   ul.geom IS NOT NULL
-                                   AND u.status = 'active'
-                                   AND u.deleted_at IS NULL
-                                   AND p.visibility_status = 'visible'
-                                   AND ds.incognito = false
-                                   AND (ds.grid_visible = true OR ds.swipe_visible = true)
-                                   AND (tl.id IS NULL OR ds.visible_while_traveling = true)
-                                   AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-                               )"""
+    val TARGET_DISCOVERABLE: String =
+        """
+        (
+            ul.geom IS NOT NULL
+            AND u.status = 'active'
+            AND u.deleted_at IS NULL
+            AND p.visibility_status = 'visible'
+            AND ds.incognito = false
+            AND (ds.grid_visible = true OR ds.swipe_visible = true)
+            AND (tl.id IS NULL OR ds.visible_while_traveling = true)
+            AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+        )
+        """.trimIndent()
 
     /**
      * True when the target `t` is beyond reach: the actor has no location and the first bind
      * (actorWithoutLocationIsBeyond) is true, or the target's EFFECTIVE point (Travel, else home) is
      * more than the second bind (metres) cell to cell from the actor's centre.
      */
-    const val BEYOND_DISTANCE: String =
-        """(
-                          (NOT EXISTS (SELECT 1 FROM actor_center) AND ?::boolean)
-                          OR EXISTS (
-                              SELECT 1
-                              FROM actor_center beyond_ac
-                              WHERE pynapli_coarse_distance_m(beyond_ac.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
-                          )
-                      )"""
+    val BEYOND_DISTANCE: String =
+        """
+        (
+            (NOT EXISTS (SELECT 1 FROM actor_center) AND ?::boolean)
+            OR EXISTS (
+                SELECT 1
+                FROM actor_center beyond_ac
+                WHERE pynapli_coarse_distance_m(beyond_ac.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
+            )
+        )
+        """.trimIndent()
 
     /**
      * A tie the actor can already see between [actorExpr] and [targetExpr] (SQL expressions naming user
@@ -471,56 +477,58 @@ internal object DestinationReachSql {
         actorExpr: String,
         targetExpr: String,
     ): String =
-        """(
-                        EXISTS (
-                            SELECT 1
-                            FROM direct_conversations tie_dc
-                            JOIN conversations tie_c ON tie_c.id = tie_dc.conversation_id
-                            WHERE ((tie_dc.user_a_id = $actorExpr AND tie_dc.user_b_id = $targetExpr)
-                                OR (tie_dc.user_a_id = $targetExpr AND tie_dc.user_b_id = $actorExpr))
-                              AND (
-                                  tie_c.created_by_user_id = $actorExpr
-                                  OR EXISTS (
-                                      SELECT 1
-                                      FROM messages tie_msg
-                                      WHERE tie_msg.conversation_id = tie_c.id
-                                        AND (
-                                            (tie_msg.deleted_at IS NOT NULL AND tie_msg.moderation_status = 'visible')
-                                            OR (
-                                                tie_msg.deleted_at IS NULL
-                                                AND (
-                                                    tie_msg.moderation_status = 'visible'
-                                                    OR (tie_msg.moderation_status = 'held' AND tie_msg.sender_user_id = $actorExpr)
-                                                )
-                                            )
-                                        )
-                                  )
-                              )
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM matches tie_m
-                            WHERE (tie_m.user_a = $actorExpr AND tie_m.user_b = $targetExpr)
-                               OR (tie_m.user_a = $targetExpr AND tie_m.user_b = $actorExpr)
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM user_profile_links tie_upl
-                            WHERE tie_upl.status = 'active'
-                              AND ((tie_upl.user_id = $actorExpr AND tie_upl.linked_user_id = $targetExpr)
-                                OR (tie_upl.user_id = $targetExpr AND tie_upl.linked_user_id = $actorExpr))
-                        )
-                        OR EXISTS (
-                            SELECT 1
-                            FROM travel_trips tie_trip
-                            CROSS JOIN actor_center tie_ac
-                            WHERE tie_trip.user_id = $targetExpr
-                              AND tie_trip.status = 'planned'
-                              AND tie_trip.announce_to_locals = true
-                              AND tie_trip.ends_on >= current_date
-                              AND tie_trip.starts_on <= current_date + 14
-                              AND pynapli_coarse_distance_m(
-                                  tie_ac.geom,
-                                  ST_SetSRID(ST_MakePoint(tie_trip.longitude, tie_trip.latitude), 4326)::geography
-                              ) <= ${DestinationReachPolicy.REACH_METERS}
-                        )
-                    )"""
+        """
+        (
+            EXISTS (
+                SELECT 1
+                FROM direct_conversations tie_dc
+                JOIN conversations tie_c ON tie_c.id = tie_dc.conversation_id
+                WHERE ((tie_dc.user_a_id = $actorExpr AND tie_dc.user_b_id = $targetExpr)
+                    OR (tie_dc.user_a_id = $targetExpr AND tie_dc.user_b_id = $actorExpr))
+                  AND (
+                      tie_c.created_by_user_id = $actorExpr
+                      OR EXISTS (
+                          SELECT 1
+                          FROM messages tie_msg
+                          WHERE tie_msg.conversation_id = tie_c.id
+                            AND (
+                                (tie_msg.deleted_at IS NOT NULL AND tie_msg.moderation_status = 'visible')
+                                OR (
+                                    tie_msg.deleted_at IS NULL
+                                    AND (
+                                        tie_msg.moderation_status = 'visible'
+                                        OR (tie_msg.moderation_status = 'held' AND tie_msg.sender_user_id = $actorExpr)
+                                    )
+                                )
+                            )
+                      )
+                  )
+            )
+            OR EXISTS (
+                SELECT 1 FROM matches tie_m
+                WHERE (tie_m.user_a = $actorExpr AND tie_m.user_b = $targetExpr)
+                   OR (tie_m.user_a = $targetExpr AND tie_m.user_b = $actorExpr)
+            )
+            OR EXISTS (
+                SELECT 1 FROM user_profile_links tie_upl
+                WHERE tie_upl.status = 'active'
+                  AND ((tie_upl.user_id = $actorExpr AND tie_upl.linked_user_id = $targetExpr)
+                    OR (tie_upl.user_id = $targetExpr AND tie_upl.linked_user_id = $actorExpr))
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM travel_trips tie_trip
+                CROSS JOIN actor_center tie_ac
+                WHERE tie_trip.user_id = $targetExpr
+                  AND tie_trip.status = 'planned'
+                  AND tie_trip.announce_to_locals = true
+                  AND tie_trip.ends_on >= current_date
+                  AND tie_trip.starts_on <= current_date + 14
+                  AND pynapli_coarse_distance_m(
+                      tie_ac.geom,
+                      ST_SetSRID(ST_MakePoint(tie_trip.longitude, tie_trip.latitude), 4326)::geography
+                  ) <= ${DestinationReachPolicy.REACH_METERS}
+            )
+        )
+        """.trimIndent()
 }
