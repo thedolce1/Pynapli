@@ -1012,7 +1012,7 @@ function Invoke-SwipeSafetyProbes {
         -Rows $rows `
         -Probe "already_actioned_card_token_rejected" `
         -Response $alreadyActionedCard `
-        -ExpectedCode "INVALID_SWIPE_CARD_TOKEN" `
+        -ExpectedCode "SWIPE_CARD_ALREADY_USED" `
         -ExpectedSuccess $false
 
     $script:SafetyProbeRows = @($rows.ToArray())
