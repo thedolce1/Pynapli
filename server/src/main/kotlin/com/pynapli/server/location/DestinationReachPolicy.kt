@@ -426,17 +426,10 @@ class JdbcDestinationReachRepository(
                           WHERE (m.user_a = a.id AND m.user_b = t.user_id)
                              OR (m.user_a = t.user_id AND m.user_b = a.id)
                       )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM activity_events ae
-                          WHERE ae.actor_user_id = t.user_id
-                            AND ae.recipient_user_id = a.id
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM swipe_actions sa
-                          WHERE sa.actor_user_id = t.user_id
-                            AND sa.target_user_id = a.id
-                            AND sa.action <> 'pass'
-                      )
+                      -- Deliberately NOT ties here: "they liked, viewed or flirted with me". A far card
+                      -- shown unlocked for that reason would reveal who liked or viewed a Free member,
+                      -- which is the paid Likes You reveal (S2-2 review). The like itself still honours
+                      -- those ties (reachOf), and liking back from Activity is never refused for distance.
                       AND NOT EXISTS (
                           SELECT 1 FROM user_profile_links upl
                           WHERE upl.status = 'active'

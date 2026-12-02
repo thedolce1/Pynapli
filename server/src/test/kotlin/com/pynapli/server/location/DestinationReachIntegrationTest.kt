@@ -236,6 +236,19 @@ class DestinationReachIntegrationTest :
                 val batch = policy().beyondReachAmong(freeViewer, targets, reach)
                 assertEquals(setOf(nycLocal), batch)
                 targets.forEach { target -> assertEquals(policy().requiresSelect(freeViewer, target), target in batch, "target $target") }
+
+                // A far person who LIKED the viewer: the like back is allowed (a tie), but the deck still
+                // shows them locked, so an unlocked far card never reveals who liked a Free member.
+                val farLiker = UUID.fromString("00000000-0000-0000-0000-00000000c417")
+                dataSource.insertDiscoverableUser(farLiker, "Far Liker", age = 32, longitude = -74.0064, latitude = 40.7132)
+                dataSource.reachTestExec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action) VALUES (?, ?, ?, 'like')",
+                    UUID.randomUUID(),
+                    farLiker,
+                    freeViewer,
+                )
+                assertFalse(policy().requiresSelect(freeViewer, farLiker), "liking back a far liker is allowed")
+                assertTrue(farLiker in policy().beyondReachAmong(freeViewer, listOf(farLiker), reach), "but the card stays locked")
                 // Select is never metered: no reach, nothing beyond it.
                 assertEquals(null, policy().contactReachMetersFor(selectViewer))
             }
@@ -297,6 +310,18 @@ private fun DataSource.reachTestSetIncognito(userId: UUID) {
     connection.use { connection ->
         connection.prepareStatement("UPDATE discovery_settings SET incognito = true WHERE user_id = ?").use { statement ->
             statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
+}
+
+private fun DataSource.reachTestExec(
+    sql: String,
+    vararg params: Any?,
+) {
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
             statement.executeUpdate()
         }
     }

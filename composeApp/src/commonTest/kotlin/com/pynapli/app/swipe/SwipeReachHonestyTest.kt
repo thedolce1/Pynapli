@@ -35,7 +35,12 @@ class SwipeReachHonestyTest {
             holder.like()
 
             assertTrue(repository.submitted.isEmpty(), "no request for a like the server would refuse")
-            assertEquals("far", holder.state.value.topCard?.userId, "the card stays on top")
+            assertEquals(
+                "far",
+                holder.state.value.topCard
+                    ?.userId,
+                "the card stays on top",
+            )
             assertEquals("Liking people this far away needs Select", holder.state.value.paywallMessage)
             assertEquals(DESTINATION_SELECT_REQUIRED, holder.state.value.errorCode)
             assertNull(holder.state.value.errorMessage)
@@ -52,7 +57,11 @@ class SwipeReachHonestyTest {
             holder.submitPineappleLike(far, noteText = "hi")
 
             assertTrue(repository.submitted.isEmpty())
-            assertEquals("far", holder.state.value.topCard?.userId)
+            assertEquals(
+                "far",
+                holder.state.value.topCard
+                    ?.userId,
+            )
         }
 
     @Test
@@ -66,7 +75,11 @@ class SwipeReachHonestyTest {
             holder.pass()
 
             assertEquals(listOf("far" to SwipeAction.PASS), repository.submitted.map { it.card.userId to it.action })
-            assertEquals("near", holder.state.value.topCard?.userId)
+            assertEquals(
+                "near",
+                holder.state.value.topCard
+                    ?.userId,
+            )
         }
 
     @Test
@@ -112,7 +125,10 @@ class SwipeReachHonestyTest {
             assertEquals(1, repository.submitted.size)
             assertEquals("Liking people this far away needs Select", holder.state.value.paywallMessage)
             assertNull(holder.state.value.errorMessage, "the upsell explains itself")
-            assertTrue(holder.state.value.topCard?.beyondReach == true)
+            assertTrue(
+                holder.state.value.topCard
+                    ?.beyondReach == true,
+            )
 
             holder.like()
             assertEquals(1, repository.submitted.size, "the marked card upsells instead of asking again")

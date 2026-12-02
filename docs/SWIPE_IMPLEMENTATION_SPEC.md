@@ -489,10 +489,14 @@ being there: appearing to people at the destination, and reaching them.
     from `DestinationReachPolicy.contactReachMetersFor` (the Grid's code path: Free and Social
     max(100 km, home sparse radius), 100 km in Travel mode; null on Select and on Psync decks, whose
     likes are not reach-gated). Each card carries `beyondReach`, decided by
-    `DestinationReachPolicy.beyondReachAmong` with exactly the like's rule (ties, discoverable targets
-    only, effective locations, the actor's real centre, never the browse cell), one batched query per
-    page (`JdbcDestinationReachRepository.beyondAmong`, `unnest(uuid[])`). Nothing about distance
-    beyond what the card already shows; no refusal is counted.
+    `DestinationReachPolicy.beyondReachAmong` with the like's rule (discoverable targets only, effective
+    locations, the actor's real centre, never the browse cell) and the ties the viewer already knows (a
+    conversation, a match, a profile link, an announced trip), one batched query per page
+    (`JdbcDestinationReachRepository.beyondAmong`, `unnest(uuid[])`). NOT the "they liked, viewed or
+    flirted with me" ties: a far card shown unlocked for that reason would reveal who liked or viewed a
+    Free member, which is the paid Likes You reveal (review 2026-12-02). So such a far card shows
+    locked even though a like to them would be allowed; liking back from Activity is never refused for
+    distance. Nothing about distance beyond what the card already shows; no refusal is counted.
   - **Before the swipe.** While the deck holds such cards the app shows "Liking people farther than
     100 km away needs Select" (the member's unit; "Liking people in <city> needs Select" in a browse).
     On a beyond-reach card, Like (button, → key, swipe right), Pineapple Like (button, ↑ key, swipe up)
