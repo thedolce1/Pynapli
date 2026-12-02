@@ -428,7 +428,7 @@ being there: appearing to people at the destination, and reaching them.
     radius the client sends; 250 and 500 km are for a member's own home area.
   - **Told up front:** a Free or Social home Grid that shows people beyond the viewer's reach (widened
     or a picked 250/500 km) carries `contactReachMeters`, and the strip adds "Messaging people
-    farther than 100 km away needs Select". (The Swipe deck has no such line yet.)
+    farther than 100 km away needs Select". Swipe does the same since S2-2 (below).
   Tests: `DestinationReachSparseIntegrationTest` (a rural Free member Sparks someone 180 km and 420 km
   away who are in their widened Grid but not someone 700 km away; a city Free member can't Spark
   someone 180 km away; a twelfth visible neighbour flips 500 to 100 km while a twelfth who blocked the
@@ -443,10 +443,17 @@ being there: appearing to people at the destination, and reaching them.
   a target with no location, the answer is constant (reachable) whatever the distance, and the
   action meets its own rules as before. The check runs after each action's block, hide, risk and
   rate-limit checks, so a target refused for another reason is refused the same way near or far.
-  Refusals are capped at 30 an hour per actor (`DESTINATION_REFUSAL`). Once the cap is used up, every
-  reach-gated action by that actor toward an untied target (near, far or hidden alike) answers
-  `RATE_LIMITED` until the window resets, so the cap itself says nothing about distance; ties never
-  consult distance and stay allowed.
+  Far attempts are capped at 30 an hour per actor (`DESTINATION_REFUSAL`). S2-2 (2026-12-02) changed
+  what the cap limits: before, once it was used up every reach-gated action toward an untied target
+  (near, far or hidden alike) answered `RATE_LIMITED`, so a Free member swiping a city browse was locked
+  out of every like, near ones too, after about 30 swipes. Now only a target beyond reach counts and is
+  capped (past 30 an hour it answers `RATE_LIMITED` instead of `DESTINATION_SELECT_REQUIRED`); a
+  target within reach, a hidden one and a tie are always allowed. Privacy trade-off, for the
+  adversarial review: past the cap, near (allowed) and far (`RATE_LIMITED`) can still be told apart,
+  so the cap no longer hides distance; it bounds scripted far probing. The answer itself is never more
+  than the Grid's radius-step membership, which the Grid shows freely and the Swipe deck now shows up
+  front (`beyondReach`); a near answer is a real like or message, which creates a tie and ends the
+  probe. Applies to every reach-gated action (chat, Spark, album request, like).
   Hiding distance (`show_distance = false`) is not treated specially: those people are still in the
   Grid's radius membership, which is the same radius step. An actor with no location of their own is
   beyond reach of everyone who has one, unless a tie exists (otherwise clearing one's location would
@@ -457,7 +464,7 @@ being there: appearing to people at the destination, and reaching them.
   the tie cases above, which are exempt. Since G3-G that no longer holds everywhere: a member can see
   people beyond their reach after picking 250 or 500 km, when narrow filters make a city Grid climb
   the ladder, and on a thin home Swipe deck (which may now relax its radius to 500 km where it never
-  dealt past 100 km; founder call whether Swipe relaxation should stop at the home sparse radius).
+  dealt past 100 km; S2-2 decided relaxation stops at the home sparse radius, see below).
   Those cards behave like browsed ones: Select (or a tie) to start contact. Accepted narrowing: a Free member can no longer start a new
   chat with someone far away they reached outside discovery (an old favourite who moved, a shared
   profile link) unless one of the ties holds.
@@ -465,7 +472,7 @@ being there: appearing to people at the destination, and reaching them.
   24 h like window) and can also browse; Select is never refused by the reach rule.
 - Tests: `GridBrowseDestinationIntegrationTest` (incl. Visiting soon), `SwipeBrowseDestinationIntegrationTest`,
   `DestinationReachIntegrationTest` (incl. an incognito target answering the same at 50 and 500 km, the
-  refusal cap answering the same near and far, an actor without a location, a traveller's home never
+  far-only refusal cap that never blocks a near target (S2-2), an actor without a location, a traveller's home never
   changing the answer), `DestinationBrowseServiceTest`
   (the route, a dropped pin browsed at its own cell, "Near <place>", no directory place, failing
   closed under a region rule, the region policy on the labelled place, the 12-a-day cap, a
@@ -476,6 +483,36 @@ being there: appearing to people at the destination, and reaching them.
 - G3-F unverified (no build or device run in the slice): the Android MapView inside the sheet's
   scroll, the web DOM map tracking the sheet, and the iOS Swift side (iosApp/README.md "Destination
   map", needs a Mac).
+- **Reach honesty on Swipe (S2-2, 2026-12-02; written, not yet built or run).** Mirrors the Grid's
+  G3-G line:
+  - **The deck says the reach.** `SwipeDeckResponseDto.contactReachMeters` is the viewer's own reach
+    from `DestinationReachPolicy.contactReachMetersFor` (the Grid's code path: Free and Social
+    max(100 km, home sparse radius), 100 km in Travel mode; null on Select and on Psync decks, whose
+    likes are not reach-gated). Each card carries `beyondReach`, decided by
+    `DestinationReachPolicy.beyondReachAmong` with exactly the like's rule (ties, discoverable targets
+    only, effective locations, the actor's real centre, never the browse cell), one batched query per
+    page (`JdbcDestinationReachRepository.beyondAmong`, `unnest(uuid[])`). Nothing about distance
+    beyond what the card already shows; no refusal is counted.
+  - **Before the swipe.** While the deck holds such cards the app shows "Liking people farther than
+    100 km away needs Select" (the member's unit; "Liking people in <city> needs Select" in a browse).
+    On a beyond-reach card, Like (button, → key, swipe right), Pineapple Like (button, ↑ key, swipe up)
+    and the profile sheet's Like send nothing: the card stays or springs back, the upsell row says
+    "Liking people this far away needs Select" at home or "Liking people in <city> needs Select" in a
+    browse with "Get Select", and the plans open at Select. Pass stays free.
+  - **Refusals.** The server still refuses (one code, `DESTINATION_SELECT_REQUIRED`, at home and in a
+    browse; its message is place-neutral). A refused like re-stacks the card marked `beyondReach`, so
+    the next like upsells without another request.
+  - **Relaxation stops at reach** (engineering call, decided 2026-12-01): a thin home deck of a Free or
+    Social member relaxes its radius no farther than max(requested radius, contact reach), so it never
+    deals people they can't like; a radius they picked beyond it stays (those cards are marked).
+    Browse (100 km) and Travel decks relax as before; Select is unchanged.
+  - **Rewind and like-back.** A rewound card carries `beyondReach`, so a rewound far pass upsells
+    instead of a raw refusal. Like-back is never refused for reach: a like from the target is a tie.
+  - Tests: `SwipeReachHonestyIntegrationTest` (Free/Social/Select at the 250 km step, rural reach,
+    browse, Travel, 31 far attempts never blocking a near like, relaxation stopping at reach, a rewound
+    far card, a far liker's like-back), `DestinationReachIntegrationTest` (far-only cap, the batch
+    matching `requiresSelect`); client `SwipeReachHonestyTest`, `SwipeCardGestureTest` (snap-back),
+    `SwipeBrowseCityTest`.
 - Known gaps: rewinding a pass made on a destination card re-deals it only if it is still in reach of
   the viewer's real centre; opening Message on a destination profile lands in the conversation screen
   with the server's Select message (the profile's Spark, album request and first-message composer

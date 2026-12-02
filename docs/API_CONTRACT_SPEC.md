@@ -179,7 +179,9 @@ id, key id and key are all set (deletion must be able to revoke).
   `SwipeActionRequestDto`; a stale or foreign token is `400 INVALID_BROWSE_TOKEN`.
 - `403 DESTINATION_SELECT_REQUIRED` from conversation create, Sparks, album requests and swipe likes
   on Free and Social when the target is beyond the actor's real reach (SWIPE_IMPLEMENTATION_SPEC
-  "Browse a city").
+  "Browse a city"), at home or in a browse (one code; S2-2 made its message place-neutral and the apps
+  say which). Past 30 far attempts an hour the far target answers `429 RATE_LIMITED`; a target within
+  reach is never refused by that cap (S2-2).
 
 ### Place search (`POST /v1/places/search`, `POST /v1/places/resolve`, G3-F)
 
@@ -446,6 +448,12 @@ depth".
   recorded, honoured only for someone dealt to the viewer in the last 24 hours (or the linked partner
   whose mini was on such a card, `swipe_deck_cards.shown_partner_user_id`, V144); any other value or
   none records the view as before.
+- S2-2 reach honesty (2026-12-02; written, not yet built or run): `SwipeDeckResponseDto.contactReachMeters`
+  (Int?, the Grid's value: how far a Free or Social viewer may like without a tie, max(100 km, home
+  sparse radius), 100 km in Travel mode; null on Select, on Psync decks and from older servers) and
+  `SwipeCardDto.beyondReach` (Boolean, default false: a like on this card would be refused with
+  `DESTINATION_SELECT_REQUIRED`, decided by the same rule). The rewound card carries `beyondReach` too.
+  Clients show the Select upsell instead of sending such a like; Pass is always free.
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
