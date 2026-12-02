@@ -382,6 +382,30 @@ class GridLivenessTest {
             )
             assertNull(GridActiveAgo.label(GridActiveAgo.ONLINE), "online shows the dot, not a caption")
         }
+
+    @Test
+    fun theSubscribeSnapshotCorrectsOnlyCardsWhoseStateChangedBeforeTheyEnteredTheWindow() =
+        runTest {
+            // The server answers every id entering the window with its current state, in the delta shape.
+            val stale = card("stale").copy(online = true, activeAgo = GridActiveAgo.ONLINE)
+            val asleep = card("asleep").copy(activeAgo = GridActiveAgo.HOURS_3)
+            val woke = card("woke").copy(activeAgo = GridActiveAgo.TODAY)
+            val holder = GridStateHolder(SwitchableGridFeedRepository(feed(stale, asleep, woke)))
+            holder.load()
+
+            listOf("stale" to false, "asleep" to false, "woke" to true).forEach { (id, online) ->
+                holder.applyPresenceDelta(PresenceDeltaDto(userId = id, online = online, lastActiveAt = "2026-12-01T21:14:00Z"))
+            }
+
+            val byId =
+                holder.state.value.cards
+                    .associateBy { it.id }
+            assertEquals(false, byId.getValue("stale").online, "went offline before it scrolled into view")
+            assertEquals(GridActiveAgo.MINUTES_15, byId.getValue("stale").activeAgo)
+            assertEquals(GridActiveAgo.HOURS_3, byId.getValue("asleep").activeAgo, "unchanged: keeps the page's own bucket")
+            assertEquals(true, byId.getValue("woke").online)
+            assertEquals(GridActiveAgo.ONLINE, byId.getValue("woke").activeAgo)
+        }
 }
 
 private fun card(id: String) = GridProfileCardUi(id = id, displayName = id, online = false, distanceLabel = "1 km")

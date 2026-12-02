@@ -53,6 +53,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,6 +83,9 @@ import com.pynapli.app.design.icons.filled.Place
 import com.pynapli.app.design.icons.filled.Security
 import com.pynapli.app.design.pynapliIconButtonSize
 import com.pynapli.app.design.wideChipHeight
+import com.pynapli.app.grid.PartnerMarkCaption
+import com.pynapli.app.grid.partnerMiniCaption
+import com.pynapli.app.grid.partnerMiniDescription
 import com.pynapli.app.location.MapPoint
 import com.pynapli.app.safetycheckin.SafetyCheckInPanel
 import com.pynapli.app.safetycheckin.SafetyCheckInUiState
@@ -1241,7 +1246,9 @@ internal fun TonightSessionRow(
                             .size(20.dp)
                             .clip(PynapliShape.SmallShape)
                             .background(PynapliColors.Surface)
-                            .border(1.5.dp, PynapliColors.Accent, PynapliShape.SmallShape),
+                            .border(1.5.dp, PynapliColors.Accent, PynapliShape.SmallShape)
+                            // The mark beside the name is hidden from screen readers; the mini says it.
+                            .semantics { contentDescription = partnerMiniDescription(age = partner.age, gender = partner.gender) },
                 ) {
                     partner.thumbnailUrl?.let {
                         AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1256,6 +1263,10 @@ internal fun TonightSessionRow(
                 item.distanceLabel?.let {
                     Text("· $it", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
                 }
+                // The partner's own "34 · W" mark, the Grid tile's look; the 20 dp mini has no room under it.
+                item.linkedPartner
+                    ?.let { partnerMiniCaption(age = it.age, gender = it.gender) }
+                    ?.let { PartnerMarkCaption(caption = it, tag = PlayingTonightTags.partnerCaption(item.sessionId)) }
             }
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1381,6 +1392,8 @@ internal object PlayingTonightTags {
     const val SCHEDULED_FLOATER = "tonight-scheduled-floater"
 
     fun later(sessionId: String): String = "tonight-later-$sessionId"
+
+    fun partnerCaption(sessionId: String): String = "tonight-partner-caption-$sessionId"
 
     fun bubble(key: String): String = "tonight-bubble-$key"
 

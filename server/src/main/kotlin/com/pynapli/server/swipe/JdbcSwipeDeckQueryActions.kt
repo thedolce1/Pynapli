@@ -100,6 +100,8 @@ internal class JdbcSwipeDeckQueryActions(
                                 thumbnailMediaAssetIds = h?.thumbnailMediaAssetIds.orEmpty(),
                                 verified = row.verified,
                                 linkedPartnerVerified = h?.linkedPartnerVerified ?: false,
+                                linkedPartnerAge = h?.linkedPartnerAge,
+                                linkedPartnerGender = h?.linkedPartnerGender,
                                 visiting = row.visiting,
                             )
                         }.map { card ->
@@ -109,6 +111,8 @@ internal class JdbcSwipeDeckQueryActions(
                                     linkedPartnerDisplayName = null,
                                     linkedPartnerThumbnailMediaAssetId = null,
                                     linkedPartnerVerified = false,
+                                    linkedPartnerAge = null,
+                                    linkedPartnerGender = null,
                                 )
                             } else {
                                 card

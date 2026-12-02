@@ -30,6 +30,9 @@ internal data class DeckHydration(
     val linkedPartnerThumbnailMediaAssetId: UUID?,
     /** The visible linked partner is photo-verified (false without a visible partner). */
     val linkedPartnerVerified: Boolean = false,
+    /** The visible linked partner's own declared age and gender key (null without a visible partner). */
+    val linkedPartnerAge: Int? = null,
+    val linkedPartnerGender: String? = null,
 )
 
 /** The viewer's location cell (CoarseLocation.cellKey): hundredths of a degree. */

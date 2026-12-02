@@ -122,6 +122,13 @@ internal class PsyncDeckCoordinator(
         // hidden person's world is the same whether or not the address was theirs), and a partner mini
         // of such a person comes off the card (with the couple badge).
         val hiddenFromViewer = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
+        // A dealt card is stored whole, partner mini (with age and gender marks) included. A partner
+        // the viewer has since blocked, been blocked by or hidden comes off on read, like the contact
+        // hide above (review 2026-12-01): the stored deal never outranks a later block.
+        val partnerGone =
+            hiddenFromViewer +
+                blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty() +
+                hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty()
         val allCards = repository.listDeckCards(session.id).filterNot { it.targetUserId in invalidated }
         val cards = allCards.filterNot { it.targetUserId in hiddenFromViewer }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
@@ -142,7 +149,7 @@ internal class PsyncDeckCoordinator(
                         card.snapshot
                             .copy(online = card.targetUserId in online)
                             .let { snapshot ->
-                                if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in hiddenFromViewer) {
+                                if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
                                     snapshot.copy(linkedPartner = null, coupleVerified = false)
                                 } else {
                                     snapshot

@@ -407,25 +407,36 @@ private fun LinkedPartnerBadge(
             }
         }
         if (caption != null) {
-            // Plan G2-3: "34 · W", the partner's own declared age and gender, on the same dark
-            // on-photo fill as the mini's badges. Read by the mini's description, so hidden from
-            // screen readers here.
-            Text(
-                text = caption,
-                color = PynapliColors.OnPhotoPrimary,
-                fontSize = GridTileTokens.MetaTextSize,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier =
-                    Modifier
-                        .testTag(captionTag)
-                        .clearAndSetSemantics {}
-                        .clip(PynapliShape.PillShape)
-                        .background(PynapliColors.OnPhotoBadgeFill)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
-            )
+            PartnerMarkCaption(caption = caption, tag = captionTag)
         }
     }
+}
+
+/**
+ * Plan G2-3: "34 · W", a linked partner's own declared age and gender ([partnerMiniCaption]), on the
+ * same dark on-photo fill as the mini's badges. One look for every partner mini (Grid tile, Swipe and
+ * Psync cards, Tonight rows). Read by the mini's own description, so hidden from screen readers here.
+ */
+@Composable
+internal fun PartnerMarkCaption(
+    caption: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = caption,
+        color = PynapliColors.OnPhotoPrimary,
+        fontSize = GridTileTokens.MetaTextSize,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier =
+            modifier
+                .testTag(tag)
+                .clearAndSetSemantics {}
+                .clip(PynapliShape.PillShape)
+                .background(PynapliColors.OnPhotoBadgeFill)
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
 }
 
 @Composable

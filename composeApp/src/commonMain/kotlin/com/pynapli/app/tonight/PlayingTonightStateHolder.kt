@@ -971,6 +971,8 @@ internal fun TonightFeedItemDto.toUi(): TonightFeedItemUi =
                     displayName = it.displayName,
                     thumbnailUrl = it.thumbnailUrl,
                     online = it.online,
+                    age = it.age,
+                    gender = it.gender,
                 )
             },
         bubbleKey = bubbleKey,

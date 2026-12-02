@@ -13,6 +13,12 @@ import javax.sql.DataSource
  */
 fun interface PresenceVisibility {
     suspend fun broadcastable(userId: UUID): Boolean
+
+    /**
+     * The members of [userIds] that are [broadcastable], for the subscribe snapshot
+     * ([PresenceSnapshotService]). The default asks one at a time; the JDBC gate answers in one query.
+     */
+    suspend fun broadcastableAmong(userIds: Collection<UUID>): Set<UUID> = userIds.filterTo(mutableSetOf()) { broadcastable(it) }
 }
 
 class JdbcPresenceVisibility(
@@ -26,7 +32,42 @@ class JdbcPresenceVisibility(
             }
         }
 
+    override suspend fun broadcastableAmong(userIds: Collection<UUID>): Set<UUID> {
+        if (userIds.isEmpty()) return emptySet()
+        return dataSource.withConnection { connection ->
+            connection.prepareStatement(BROADCASTABLE_AMONG_QUERY).use { statement ->
+                statement.setArray(1, connection.createArrayOf("uuid", userIds.distinct().toTypedArray()))
+                statement.executeQuery().use { rs ->
+                    val ids = mutableSetOf<UUID>()
+                    while (rs.next()) ids += rs.getObject(1, UUID::class.java)
+                    ids
+                }
+            }
+        }
+    }
+
     private companion object {
+        // One eligibility rule for the single and the batched read, so the two can never drift.
+        val BROADCASTABLE_PREDICATE =
+            """
+            u.status = 'active'
+            AND u.deleted_at IS NULL
+            AND p.visibility_status = 'visible'
+            AND ds.grid_visible = true
+            AND ds.incognito = false
+            AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+            AND (
+                ds.visible_while_traveling = true
+                OR NOT EXISTS (
+                    SELECT 1
+                    FROM travel_locations tl
+                    WHERE tl.user_id = u.id
+                      AND tl.status = 'active'
+                      AND tl.active_until IS NULL
+                )
+            )
+            """.trimIndent()
+
         val BROADCASTABLE_QUERY =
             """
             SELECT EXISTS (
@@ -36,23 +77,19 @@ class JdbcPresenceVisibility(
                 JOIN discovery_settings ds ON ds.user_id = u.id
                 LEFT JOIN account_risk_states ars ON ars.user_id = u.id
                 WHERE u.id = ?
-                  AND u.status = 'active'
-                  AND u.deleted_at IS NULL
-                  AND p.visibility_status = 'visible'
-                  AND ds.grid_visible = true
-                  AND ds.incognito = false
-                  AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-                  AND (
-                      ds.visible_while_traveling = true
-                      OR NOT EXISTS (
-                          SELECT 1
-                          FROM travel_locations tl
-                          WHERE tl.user_id = u.id
-                            AND tl.status = 'active'
-                            AND tl.active_until IS NULL
-                      )
-                  )
+                  AND $BROADCASTABLE_PREDICATE
             )
+            """.trimIndent()
+
+        val BROADCASTABLE_AMONG_QUERY =
+            """
+            SELECT u.id
+            FROM users u
+            JOIN profiles p ON p.user_id = u.id
+            JOIN discovery_settings ds ON ds.user_id = u.id
+            LEFT JOIN account_risk_states ars ON ars.user_id = u.id
+            WHERE u.id = ANY(?::uuid[])
+              AND $BROADCASTABLE_PREDICATE
             """.trimIndent()
     }
 }

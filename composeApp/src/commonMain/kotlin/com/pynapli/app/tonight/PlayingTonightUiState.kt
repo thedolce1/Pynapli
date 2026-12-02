@@ -89,6 +89,10 @@ data class TonightLinkedPartnerUi(
     val displayName: String?,
     val thumbnailUrl: String?,
     val online: Boolean,
+    // The partner's own declared age and gender key, sent only when the Grid would show this partner
+    // (an active linked partner the owner shows publicly); drawn as the Grid's "34 · W" mark.
+    val age: Int? = null,
+    val gender: String? = null,
 )
 
 /**

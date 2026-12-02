@@ -315,8 +315,9 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
   partner this viewer is shown (the `linkedOnly` gate), so a hidden partner never matches; any
   partner filter implies Linked without setting `linkedOnly`. Free, and never relaxed on Swipe.
 - `LinkedPartnerMiniDto.age: Int?` and `gender: String?` (G2-3): the partner's own declared display
-  age and gender key, set only on a mini the server shows this viewer, on Grid cards and the public
-  profile's partner preview. Null on Swipe cards, Psync and the Tonight feed.
+  age and gender key, set only on a mini the server shows this viewer: Grid cards, the public
+  profile's partner preview, Swipe and Psync cards (2026-12-01), and on the Tonight feed only for an
+  active linked partner the owner shows publicly.
 - Blocks, privacy and risk apply before cards are returned.
 - Tier volume caps (page size and depth) are enforced server-side. **Cursor tokens carry scope and
   seen-count state**, so a client can't bypass tier depth by changing the requested limit. Grid
@@ -607,7 +608,11 @@ Logout and account deletion end presence at once. The presence stream sends
 `PresenceDeltaDto(online = true)` when a subscribed person comes online and `online = false`, after a
 random 0–60 s delay, when they go offline; only for members the Grid could show (never incognito,
 Grid-hidden, hidden while travelling, suspended or deleted). A subscribe frame keeps at most the first 200
-distinct valid ids; nothing is sent on subscribe. `lastActiveAt` is the emission minute.
+distinct valid ids. Each subscribe frame is answered with one `PresenceDeltaDto` per id it adds (not
+answered on this socket since it last entered): `online = true` only for a member the stream would
+broadcast, not blocked either way, not hiding from the viewer and online now; the same `online = false`
+frame for everyone else. At most one such snapshot a second per socket (2026-12-01).
+`lastActiveAt` is the emission minute.
 
 ### Admin
 

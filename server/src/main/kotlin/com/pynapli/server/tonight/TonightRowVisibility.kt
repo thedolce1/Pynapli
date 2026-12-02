@@ -126,6 +126,9 @@ internal class TonightRowVisibility(
                                 row.partnerThumbnailMediaAssetId
                                     ?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
                             online = row.partnerUserId in onlineIds,
+                            // Only inside the shown mini: an excluded partner takes these with it.
+                            age = row.partnerAge,
+                            gender = row.partnerGender,
                         )
                     } else {
                         null

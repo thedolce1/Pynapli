@@ -58,6 +58,9 @@ internal class SwipeDtoMapper(
                         thumbnailUrl = partnerTile?.url,
                         thumbnailCacheKey = partnerTile?.cacheKey,
                         online = partnerUserId in onlineUserIds,
+                        // Only inside the shown mini: a stripped partner takes these with it.
+                        age = card.linkedPartnerAge,
+                        gender = card.linkedPartnerGender,
                     )
                 },
             rankToken = rankToken,

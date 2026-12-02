@@ -43,6 +43,8 @@ import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.SwipeCardTokens
 import com.pynapli.app.design.rememberPynapliHaptics
+import com.pynapli.app.grid.partnerMiniCaption
+import com.pynapli.app.grid.partnerMiniDescription
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
@@ -285,6 +287,8 @@ internal fun SwipeCard(
                             },
                     enabled = isTop && enabled,
                     coupleVerified = card.coupleVerified,
+                    caption = partnerMiniCaption(age = linkedPartner.age, gender = linkedPartner.gender),
+                    description = partnerMiniDescription(age = linkedPartner.age, gender = linkedPartner.gender),
                     onClick =
                         if (isTop) {
                             { onLinkedPartnerTap(card) }

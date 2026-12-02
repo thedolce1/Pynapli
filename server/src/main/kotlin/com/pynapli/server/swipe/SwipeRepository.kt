@@ -283,6 +283,13 @@ data class SwipeCardRecord(
     /** The visible linked partner is photo-verified; with [verified] it makes the couple badge. */
     val linkedPartnerVerified: Boolean = false,
     /**
+     * The visible linked partner's own declared age and gender key, for the partner mini's marks (as on
+     * the Grid). Filled only by the same gated partner row as [linkedPartnerUserId]; every place that
+     * strips the partner strips these too.
+     */
+    val linkedPartnerAge: Int? = null,
+    val linkedPartnerGender: String? = null,
+    /**
      * Target has an active travel_locations row. Surfaced as a "Visiting" pill
      * on the swipe card (SWIPE_IMPLEMENTATION_SPEC L348) so the viewer knows
      * the person is browsing their area in passport mode, not local.

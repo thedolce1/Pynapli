@@ -41,6 +41,8 @@ internal fun Connection.hydrateDeckCards(
                linked_partner.linked_partner_user_id,
                linked_partner.linked_partner_display_name,
                linked_partner.linked_partner_thumbnail_media_asset_id,
+               linked_partner.linked_partner_age,
+               linked_partner.linked_partner_gender,
                -- Couple badge (TRUST_AND_SAFETY_SPEC): only a visible linked partner counts.
                COALESCE(linked_partner.linked_partner_verified, false) AS linked_partner_verified
         FROM users u
@@ -75,7 +77,11 @@ internal fun Connection.hydrateDeckCards(
             SELECT upl.linked_user_id AS linked_partner_user_id,
                    COALESCE(NULLIF(linked_profile.display_name, ''), 'New member') AS linked_partner_display_name,
                    linked_partner_photo.media_asset_id AS linked_partner_thumbnail_media_asset_id,
-                   (linked_profile.verified_at IS NOT NULL) AS linked_partner_verified
+                   (linked_profile.verified_at IS NOT NULL) AS linked_partner_verified,
+                   -- The partner's own declared age and gender (as on the Grid, plan G2-3), only
+                   -- with this gated row: no row, no marks.
+                   linked_profile.display_age AS linked_partner_age,
+                   linked_profile.gender AS linked_partner_gender
             FROM user_profile_links upl
             JOIN users linked_user
               ON linked_user.id = upl.linked_user_id
@@ -183,6 +189,8 @@ internal fun Connection.hydrateDeckCards(
                                     UUID::class.java,
                                 ),
                             linkedPartnerVerified = rs.getBoolean("linked_partner_verified"),
+                            linkedPartnerAge = rs.getObject("linked_partner_age") as? Int,
+                            linkedPartnerGender = rs.getString("linked_partner_gender"),
                         ),
                     )
                 }

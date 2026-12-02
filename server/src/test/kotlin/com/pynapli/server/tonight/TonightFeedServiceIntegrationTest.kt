@@ -1072,6 +1072,52 @@ class TonightFeedServiceIntegrationTest :
                 assertTrue(noMatch.everyoneWouldShowMore)
             }
         }
+
+        "the partner mini carries the partner's own age and gender mark only where the Grid would show that partner" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                val linkedOwner = UUID.randomUUID()
+                val linkedPartner = UUID.randomUUID()
+                val unlinkedOwner = UUID.randomUUID()
+                val unlinkedPartner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(linkedOwner, "Linked Owner", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(linkedPartner, "Linked Partner", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(unlinkedOwner, "Unlinked Owner", viewerLon + 0.002, viewerLat)
+                dataSource.seedDiscoverableUser(unlinkedPartner, "Unlinked Partner", viewerLon + 0.002, viewerLat)
+                dataSource.setTonightTestGender(linkedPartner, "woman")
+                dataSource.setTonightTestGender(unlinkedPartner, "man")
+                dataSource.insertTonightTestLink(linkedOwner, linkedPartner)
+                dataSource.insertActiveTogetherSession(linkedOwner, linkedPartner, intent = "together")
+                dataSource.insertActiveTogetherSession(unlinkedOwner, unlinkedPartner, intent = "together")
+
+                suspend fun mini(owner: UUID) =
+                    service()
+                        .feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                        .items
+                        .single { it.person.userId == owner.toString() }
+                        .linkedPartner
+
+                val shown = assertNotNull(mini(linkedOwner))
+                assertEquals(30, shown.age)
+                assertEquals("woman", shown.gender)
+                // No active link between them: the mini still shows (the session says they are together),
+                // but the Grid would show no partner on that owner's card, so no marks.
+                val unlinked = assertNotNull(mini(unlinkedOwner))
+                assertNull(unlinked.age)
+                assertNull(unlinked.gender)
+
+                // Verified-only (and matches-only, hidden): the owner limits who sees their partner; no marks.
+                dataSource.setTonightTestPartnerVisibility(linkedOwner, "verified_only")
+                assertNull(mini(linkedOwner)?.age)
+                dataSource.setTonightTestPartnerVisibility(linkedOwner, "public")
+                assertEquals(30, mini(linkedOwner)?.age)
+
+                // An incognito partner is never marked (the row turns list-only but stays).
+                dataSource.setTonightTestIncognito(linkedPartner)
+                assertNull(mini(linkedOwner)?.gender)
+            }
+        }
     })
 
 private fun DataSource.setTonightTestGender(

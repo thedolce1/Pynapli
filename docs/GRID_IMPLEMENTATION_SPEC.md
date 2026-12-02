@@ -399,17 +399,43 @@ What ships (plan G2/G4/G11, 2026-11-24):
   dropped), so the gate is on the sending side: a transition goes out only for someone the Grid itself
   could show (`JdbcPresenceVisibility`: active, not deleted, profile visible, Grid-visible, not incognito,
   not hidden while travelling, not quarantined), checked per transition and failing closed. Blocks and
-  contact blocks are then applied per viewer by the stream route. Nothing is sent on subscribe.
+  contact blocks are then applied per viewer by the stream route.
+- **Snapshot on subscribe (2026-12-01):** each subscription frame is answered with the current state of
+  the ids it adds (`PresenceSnapshotService`, `PresenceStreamRoutes`), as ordinary delta frames, so a
+  card whose owner came online or went offline before it entered the window is right as soon as it
+  does. "Adds" means not yet answered on this socket since the id last entered (an id that left and
+  came back is answered again; a superseded subscription loses nothing). One batched read per
+  snapshot: the viewer's blocks and contact blocks, `JdbcPresenceVisibility.broadcastableAmong` (the
+  same rule as the transitions, one query), then one Redis read. An id is "online" only if every gate
+  passes and Redis says so; every other asked-for id gets the same "offline" frame, so the answer
+  never separates someone who blocked the viewer, hides from them or went incognito from someone simply
+  offline. `lastActiveAt` is the answer minute, never anyone's activity. Bounded per socket: one
+  snapshot worker, conflated (frames that arrive while one runs collapse into one pass over the latest
+  set), at most one snapshot a second (`PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS`), at most 200 ids; on
+  top of the client's 300 ms settle. A reconnect resubscribes, so every watched card is refreshed then
+  too. A failure answers nothing (the card keeps what the page said). Known race: a transition sent
+  between the snapshot's read and its frames can be overwritten by the older answer until the next
+  transition (milliseconds wide). A failed snapshot leaves its ids unanswered, so the next frame
+  retries them. Re-reading is harmless for timing: the online key's lapse is jittered AT ITS SOURCE
+  (`RedisPresenceRepository`: every refresh sets a 900 s + random 0-60 s lifetime), so no reader (the
+  snapshot, a Grid page, a profile) can time someone going offline to the second (privacy review
+  2026-12-01; a per-viewer re-answer cooldown was tried and dropped: the Grid page exposes the same raw
+  state). Accepted risk: like the transitions stream, the snapshot answers any id the client names,
+  not only ids it was served (a scraped id can be asked "online now?", with the same gates); limiting
+  subscriptions to served ids is a later hardening. Tests: `PresenceSnapshotTest`,
+  `PresenceVisibilityIntegrationTest`, `GridLivenessTest`.
 - **Came online / went offline:** a refresh whose `SET … GET` finds no previous key emits "came online"
   in real time (a product choice). `PresenceOfflineScanner` finds lapsed keys every 30 s and sends each
   "went offline" after its own random 0–60 s delay, dropped if the person is back by then. What the delay
   protects: a subscriber can't read off, to the second, when the key lapsed and so when the app was last
   used (last use + 15 minutes). What it doesn't: "came online" is exact, so a watcher still learns when
   someone opens the app; last use is still known to within roughly 15–17 minutes; and a determined
-  watcher who polls profiles learns the same coarse facts. The `lastActiveAt` field is the emission time
+  watcher who polls profiles, the Grid page or the subscribe snapshot learns the same coarse facts, never
+  the lapse to the second (the key's own lifetime is jittered 0-60 s). The `lastActiveAt` field is the emission time
   cut to the minute, so it says nothing the arrival time doesn't.
 - **Last activity** (`GridActivitySql.lastActiveAt`): the later of `user_last_active` (V106, backfilled
-  from sessions in V127) and account creation. Server-side only, never returned.
+  from sessions in V127) and account creation. Server-side only, never returned. The one definition:
+  the card's `activeAgo`, Active today, Fresh, and the profile's `lastActive` all read it.
 - **Card activity key** (`GridCardDto.activeAgo`, `GridActiveAgo`): `online`, `15m`, `1h`, `3h`, `today`,
   `week`, or null (older than 7 days, never seen, or incognito). Each key covers the window up to its bound
   after the previous one. Because the dot already holds 15 minutes, `15m` shows only when presence and
@@ -420,13 +446,12 @@ What ships (plan G2/G4/G11, 2026-11-24):
   active in the last 24 hours. Looser than Grindr's 1 hour because we are sparser. Replaces "Recently
   joined"; `recentlyJoinedOnly` from older clients and saved filters is read as `freshOnly`.
 - **Dormant:** no activity for 30 days: demoted in the rank (see "Ranking"), never hidden.
-- Profile detail keeps its own `lastActive` buckets (`LastActiveBucket`). **Known inconsistency (privacy
-  review F4):** the card's `activeAgo` reads only `user_last_active` (plus account creation), while
-  profile `lastActive` also reads the newest live `user_sessions.last_seen_at`
-  (`JdbcLastActiveRepository.lookup`). Since every real request now writes `user_last_active` and V127
-  backfilled history, the two rarely disagree, but a session refresh with no other request can make the
-  profile read more recent than the card. Follow-up: point the profile lookup at the same
-  `GridActivitySql.lastActiveAt` source.
+- Profile detail keeps its own coarser `lastActive` buckets (`LastActiveBucket`: online, 15 min, today,
+  this week), bucketed from the same instant as the card (privacy review F4, closed 2026-12-01):
+  `JdbcLastActiveRepository.lookup` reads `GridActivitySql.lastActiveAt`, no longer session
+  `last_seen_at`, so a card and its profile never disagree (each card key falls inside one profile
+  bucket: `1h`, `3h` and `today` are "Active today"). Incognito shows nothing on either
+  (`LastActiveCardProfileAgreementIntegrationTest`, `LastActiveIntegrationTest`).
 
 ## Location Strategy
 
@@ -602,7 +627,8 @@ as its state.
 - Cached cards (cold-start snapshot) paint with presence unknown (no dot, no active caption, no New
   marker) until the first live answer.
 - A presence "went offline" delta sets `activeAgo = "15m"` (the server sends it when its online hold
-  ends); "came online" sets `"online"`.
+  ends); "came online" sets `"online"`. A subscribe-snapshot frame is applied the same way and changes
+  only a card whose dot it contradicts (an offline card keeps its own page bucket).
 
 ### Header, tile and web cache (2026-11-24, Section 2, plans G8, G11, G12)
 
@@ -627,6 +653,20 @@ as its state.
   becomes the store offer). The sheet also opens the Boost report (MONETIZATION_SPEC "Boost result
   analytics"), which opens by itself once after a Boost ends. Same composable on phone, tablet,
   desktop and web; the balance refreshes on resume and when the store sheet closes; sign-out clears it.
+- Partner marks (G2-3; Swipe, Psync and Tonight 2026-12-01): a partner mini carries the partner's own
+  declared age and gender mark, "34 · W" (`partnerMiniCaption`; self-describe and unknown keys get no
+  mark; never a couple label), drawn by one composable (`PartnerMarkCaption`) on the Grid tile, the
+  Swipe/Psync card badge and the Tonight row (beside the name: the row's 20 dp mini has no room under
+  it). The server fills `LinkedPartnerMiniDto.age`/`gender` only with a mini it shows this viewer: on
+  Grid, profile, Swipe and Psync inside the same gated partner row (`partnerShownToViewer`: active,
+  visible, not incognito, not quarantined, no block or hide, the owner's `partner_visibility`; Psync
+  for both partners), stripped with the partner everywhere it is stripped. Tonight's mini only needs a
+  session participant, so there the marks need the Grid's rule for a public partner
+  (`JdbcTonightFeedRepository.PARTNER_MARKS_SHOWN`: active link, visible, not incognito, not
+  quarantined, `partner_visibility = 'public'`); verified-only and matches-only owners show no marks
+  on Tonight. There is no separate "hide my age" setting: age is `profiles.display_age`, the same value
+  the owner's own card shows (`SwipePartnerMarksIntegrationTest`, `TonightFeedServiceIntegrationTest`,
+  `PartnerMarksRenderTest`).
 - Tile: online dot, name, verified check, distance bucket, partner mini, Tonight moon, Visiting
   pill, a gold "New" tag when the server marks the card `fresh`, and an "Active 15m ago / 1h / 3h /
   today / this week" caption from `activeAgo` when not online. No photo is a neutral raised surface
@@ -877,9 +917,9 @@ Client behavior:
   only a longer one follows the viewer. Before the grid lays out it is the cards from the top. A new range is followed only once it held still for
   300 ms (`PRESENCE_WINDOW_SETTLE`), so a fling sends one subscription, not dozens; a card change (a
   page, a delta) applies at once. The range lives outside `GridUiState`: it never refetches, reorders
-  or touches the scroll anchor (`GridPresenceWindowTest`, virtual clock). Known limit: the stream sends
-  transitions only, nothing on subscribe, so a card whose presence changed before it entered the
-  window shows its last known state until its next transition or the next reorder.
+  or touches the scroll anchor (`GridPresenceWindowTest`, virtual clock). Cards entering the window get
+  their current state from the server's subscribe snapshot (see "Snapshot on subscribe" under Presence
+  States); the client applies those frames like any delta (no change, no recomposition).
 
 ## Image Loading
 
@@ -1205,12 +1245,16 @@ updates when the app pauses, prefer event deltas over polling.
   #241).
 - [x] G2-2 and G2-4: built, tested and merged (PRs #237 to #241); G2-2 measurements under
   "Server-made grid thumbnails" in this checklist.
-- [x] G3-A "feels live" (2026-11-27, written, not yet built or run): presence follows the 200 cards
+- [x] G3-A "feels live" (2026-11-27): presence follows the 200 cards
   nearest the screen (`GridPresenceWindowTest`), tiles animate on backfill and filter answers (`animateItem`, off
   under reduced motion), and the profile peek lists tags the viewer shares first, marked "In common"
   (`InCommonTagsTest`, `ProfileInCommonTagsTest`; see "Profile open").
-- [ ] G3-A: build, full test run, emulator + browser look (scroll past card 200 and watch a dot
-  change, hide a card and watch the backfill slide, open a profile that shares tags).
+- [x] G3-A: built, tested and merged (PR #242).
+- [ ] G3-A: emulator + browser look (scroll past card 200 and watch a dot change, hide a card and
+  watch the backfill slide, open a profile that shares tags).
+- [x] Grid close-out (2026-12-01, written, gates pending): presence snapshot for cards entering the
+  window, one last-active definition for card and profile, partner age/gender marks on Swipe, Psync
+  and Tonight minis (see "Partner marks" below).
 ## Do Not Implement
 
 - Do not use offset pagination for live grid pages.

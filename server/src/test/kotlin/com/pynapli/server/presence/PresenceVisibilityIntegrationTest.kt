@@ -84,6 +84,21 @@ class PresenceVisibilityIntegrationTest {
         }
 
     @Test
+    fun theBatchedReadForTheSubscribeSnapshotAppliesTheSameRule() =
+        runBlocking {
+            val visible = member()
+            val incognito = member().also { dataSource.exec("UPDATE discovery_settings SET incognito = true WHERE user_id = ?", it) }
+            val gridHidden = member().also { dataSource.exec("UPDATE discovery_settings SET grid_visible = false WHERE user_id = ?", it) }
+            val quarantined = member().also { dataSource.setRiskState(it, score = 90, tier = "quarantine") }
+            val nobody = UUID.randomUUID()
+            val asked = listOf(visible, incognito, gridHidden, quarantined, nobody)
+
+            assertEquals(setOf(visible), visibility.broadcastableAmong(asked))
+            assertEquals(asked.filter { visibility.broadcastable(it) }.toSet(), visibility.broadcastableAmong(asked))
+            assertTrue(visibility.broadcastableAmong(emptyList()).isEmpty())
+        }
+
+    @Test
     fun onlyBroadcastableMembersReachTheStreamInEitherDirection() =
         runBlocking {
             val visible = member()

@@ -567,22 +567,36 @@ data class GridLinkedPartnerUi(
  */
 internal fun partnerMiniCaption(partner: GridLinkedPartnerUi?): String? {
     if (partner == null) return null
-    val mark = partner.gender?.let { PARTNER_GENDER_MARKS[it] }
-    val parts = listOfNotNull(partner.age?.toString(), mark)
+    return partnerMiniCaption(age = partner.age, gender = partner.gender)
+}
+
+/** [partnerMiniCaption] from the bare values, for every partner mini (Swipe, Psync, Tonight). */
+internal fun partnerMiniCaption(
+    age: Int?,
+    gender: String?,
+): String? {
+    val mark = gender?.let { PARTNER_GENDER_MARKS[it] }
+    val parts = listOfNotNull(age?.toString(), mark)
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 /** Screen-reader text for the partner mini: "Linked partner, 34, woman". */
-internal fun partnerMiniDescription(partner: GridLinkedPartnerUi): String {
-    val gender =
-        partner.gender
+internal fun partnerMiniDescription(partner: GridLinkedPartnerUi): String = partnerMiniDescription(age = partner.age, gender = partner.gender)
+
+/** [partnerMiniDescription] from the bare values. */
+internal fun partnerMiniDescription(
+    age: Int?,
+    gender: String?,
+): String {
+    val genderLabel =
+        gender
             ?.takeIf { it in PARTNER_GENDER_MARKS }
             ?.let {
                 com.pynapli.shared.profile.ProfileTaxonomies
                     .genderLabel(it)
                     ?.lowercase()
             }
-    return listOfNotNull("Linked partner", partner.age?.toString(), gender).joinToString(", ")
+    return listOfNotNull("Linked partner", age?.toString(), genderLabel).joinToString(", ")
 }
 
 // Short marks for the structured gender keys (ProfileTaxonomies). Self-describe has none.
