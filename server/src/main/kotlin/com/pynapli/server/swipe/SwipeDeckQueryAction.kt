@@ -1,7 +1,6 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.distance.CoarseLocation
-import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.location.centerFor
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.profiling.profile
@@ -157,10 +156,9 @@ internal class SwipeDeckQueryAction(
         val startPosition = cursor?.nextPosition ?: 0
         // S2-3: the order rotates per viewer and UTC day; the day is the deck session's, so the pages of
         // one deck keep one order even across midnight.
+        // Likes never touch the order (S2-3 review, founder decision 2026-12-02): a Free member's deck must
+        // not tell them who liked them (Likes You is a paid list).
         val rotationDay = SwipeDeckRotation.day(deckSession.generatedAt)
-        // The bounded "they liked you" mix: never on a Psync deck (one partner's likers would show the
-        // other partner who liked them).
-        val likerSlots = if (psyncPartnerUserId == null) SwipeLikerSlots(viewerUserId, rotationDay) else null
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
         // S2-2: how far this viewer may like without a tie (Free and Social: max(100 km, their home
@@ -243,11 +241,8 @@ internal class SwipeDeckQueryAction(
             val relaxedCards =
                 relaxed.cards
                     .filterNot { it.userId in strictIds }
-                    .map { it.copy(outsideYourFilters = true, relaxLevel = it.relaxLevel.coerceAtLeast(1)) }
-            val relaxedOrder =
-                relaxed.naturalOrder
-                    .filterNot { it.userId in strictIds }
-                    .map { it.copy(relaxLevel = it.relaxLevel.coerceAtLeast(1)) }
+                    .map { it.copy(outsideYourFilters = true) }
+            val relaxedOrder = relaxed.naturalOrder.filterNot { it.userId in strictIds }
             return RankedDeckPage(
                 result = strict,
                 cards = strict.cards + relaxedCards,
@@ -273,7 +268,7 @@ internal class SwipeDeckQueryAction(
                     rank(steps, excludedTargetUserIds, remaining.mapTo(mutableSetOf()) { it.userId }, remaining.size)
                 }
             if (!result.viewerHadLocation || result.viewerCellKey != stored.cellKey) return null
-            if (result.cards.count { !it.boosted && !it.beyondWindow } < pageTarget && !isFinal) return null
+            if (result.cards.count { !it.boosted } < pageTarget && !isFinal) return null
             return RankedDeckPage(result, result.cards, emptyList(), stored.complete, stored.relaxed)
         }
 
@@ -308,21 +303,16 @@ internal class SwipeDeckQueryAction(
                 .filterNot {
                     (filters.hasPartnerFilters || filters.excludeSingleMen) && it.linkedPartnerUserId in partnerHiddenIds
                 }.map { it.withoutPartnerIn(partnerHiddenIds) }
-                // Past the page window only a lift candidate may come onto this page.
-                .filter { !it.beyondWindow || it.likerLift > 0 }
-        // One layout for the whole page from its real deck position, so the one-in-four Boost cap and the
-        // one-in-five liker cap hold across the relaxed rungs and across pages; a liker is lifted only
-        // within its own visible group (B1, S1), and a relaxed card is never lifted above an in-filter one.
+        // One layout for the whole page from its real deck position, so the one-in-four Boost cap holds
+        // across the relaxed rungs and across pages, and a relaxed card is never lifted above an in-filter
+        // one. Unboosted cards keep the rank's order exactly.
         val visible =
             SwipeDeckPlacement.arrange(
                 items = eligible,
                 limit = pageTarget,
                 startPosition = startPosition,
-                likerSlots = likerSlots,
                 isBoosted = { it.boosted },
-                likerLift = { if (it.beyondWindow) it.likerLift else 0 },
                 isOutside = { it.outsideYourFilters },
-                visibleKey = { it.visibleKey() },
             )
         val pageCards = visible.take(limit)
         val presenceLookupIds =
@@ -415,27 +405,3 @@ private class RankedDeckPage(
     val naturalOrderComplete: Boolean,
     val relaxed: Boolean,
 )
-
-/** Hidden distance: one visible "band" (the card shows no distance). */
-private const val HIDDEN_DISTANCE_BAND = -1
-
-/**
- * S2-3 review B1: everything a card shows that the deck order depends on: the relaxation rung ("Outside
- * your filters", and the filters it is outside of), the rank tier (a photo or none), the soft score (the
- * verified badges, with "Prefer verified") and the public distance band (or hidden). Within one key the
- * order carries no information, so a liker is lifted only within its own key (SwipeDeckPlacement).
- */
-internal data class SwipeVisibleKey(
-    val relaxLevel: Int,
-    val rankTier: Int,
-    val softScore: Int,
-    val distanceBand: Int,
-)
-
-internal fun SwipeCardRecord.visibleKey(): SwipeVisibleKey =
-    SwipeVisibleKey(
-        relaxLevel = relaxLevel,
-        rankTier = rankTier,
-        softScore = softScore,
-        distanceBand = if (showDistance) distanceMeters.toPublicDistanceMeters() else HIDDEN_DISTANCE_BAND,
-    )

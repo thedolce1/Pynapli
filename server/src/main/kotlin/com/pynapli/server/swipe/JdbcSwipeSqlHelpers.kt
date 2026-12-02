@@ -44,11 +44,8 @@ internal fun ResultSet.readDeckRankRow(): DeckRankRow =
         naturalRank = getLong("natural_rank"),
         groupRank = getLong("group_rank"),
         rankTier = getInt("rank_tier"),
-        likerPriority = getInt("liker_priority"),
         relaxLevel = getInt("relax_level"),
         orderBand = getInt("order_band"),
-        beyondWindow = getBoolean("beyond_window"),
-        likerRank = getLong("liker_rank"),
     )
 
 // linkedOnly and verifiedCouplesOnly test the linked partner against this viewer (blocks, partner

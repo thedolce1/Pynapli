@@ -10,8 +10,6 @@ import com.pynapli.server.grid.GridActivitySql
 import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
-import java.sql.Timestamp
-import java.time.Instant
 import java.util.UUID
 
 /**
@@ -28,6 +26,11 @@ import java.util.UUID
  *    then a keyed tiebreak per viewer and UTC day ([rotationSeed], SwipeDeckRotation), then the id. So
  *    within one visible group (rung, tier, score, band) the order carries no information.
  *
+ * Every sort key is a function of the viewer, the rotation day and that one candidate only. Likes do
+ * not touch the order at all (S2-3 review, founder decision 2026-12-02): a member who liked or
+ * Pineapple-liked the viewer is placed exactly as if they had not, so the deck can never tell a Free
+ * member who liked them (Likes You is a paid list).
+ *
  * Candidates come from two GiST-backed ST_DWithin lookups (home GPS, active travel point) padded
  * by [CoarseLocation.CELL_PAD_METERS], so the exact cell-to-cell test never misses anyone; or, with
  * [forcedTargetUserIds], from that id list (linked-only decks, and the later pages of a deck session,
@@ -37,12 +40,9 @@ import java.util.UUID
  * query filters by the widest rung and computes `relax_level`, the first rung (0 = the viewer's own
  * filters) each candidate passes, and orders by it first. One rank for the whole ladder.
  *
- * Returns, in natural order: the first [orderWindow] unboosted rows (the first [limit] of them are the
- * page window, the rest have `beyond_window` set: the session's stored natural order), up to
- * [boostedWindow] boosted rows, and up to [likerWindow] unboosted people past the page window who
- * liked or Pineapple-liked [likerViewerId] (`liker_priority`; never someone whose pass on them was
- * recycled, never someone already dealt to them since [likerSince]). SwipeDeckPlacement lays out the
- * page.
+ * Returns, in natural order: the first max([orderWindow], [limit]) unboosted rows (the first [limit] of
+ * them are the page window, the rest the session's stored natural order) and up to [boostedWindow]
+ * boosted rows. SwipeDeckPlacement lays out the page (boost slots only).
  */
 internal fun Connection.queryDeckRank(
     viewerUserId: UUID,
@@ -63,16 +63,10 @@ internal fun Connection.queryDeckRank(
     rotationSeed: String,
     // S2-3 review B1(c): the hidden-distance bucket seed, keyed (SwipeRankingKey) from the viewer's cell.
     hiddenBucketSeed: String,
-    // S2-3: whose likes lift a card (the viewer); null = no lift (a Psync deck).
-    likerViewerId: UUID? = if (coViewerUserId == null) viewerUserId else null,
-    // S2-3: how many lifted-liker candidates past the page window to bring along.
-    likerWindow: Int = limit,
     // S2-3 review S3: how many unboosted rows of natural order to return (the stored list); >= limit.
     orderWindow: Int = limit,
     // S2-3 review S2: the relaxation rungs (empty = the strict pass only).
     relaxation: List<SwipeRelaxationStep> = emptyList(),
-    // S2-3 review B1(e): at most one lift a day: a liker dealt to the viewer since then is not lifted.
-    likerSince: Instant? = null,
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -96,11 +90,7 @@ internal fun Connection.queryDeckRank(
                    -- S2-3 review B1(c): the hidden-distance bucket seed, keyed from the cell in Kotlin.
                    ?::text AS order_seed,
                    -- S2-3 rotation: the tiebreak is seeded per viewer and UTC day (keyed, from Kotlin).
-                   ?::text AS rotation_seed,
-                   -- S2-3 liker lift: whose likes count (NULL on a Psync deck) and since when a deal
-                   -- spends the day's lift.
-                   ?::uuid AS liker_viewer_id,
-                   ?::timestamptz AS liker_since
+                   ?::text AS rotation_seed
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
@@ -116,39 +106,6 @@ $candidateSource
         -- candidates, hash-joined below with user_last_active, instead of an EXISTS per candidate.
         tier_photo_owners AS (
             ${GridActivitySql.approvedProfilePhotoOwners(candidates = "candidate_ids", tag = "tier_po")}
-        ),
-        -- S2-3 "they liked you" (review S4: one scan of the viewer's incoming likes, not a subquery per
-        -- candidate): 2 = a live Pineapple Like, 1 = a live like (a travel like only within its 24 h
-        -- tail, as for matching). Internal to the placement; never on the card. Not lifted, so absent:
-        -- a liker whose pass the viewer made recycled (B1(d)), and a liker already dealt to the viewer
-        -- today (B1(e), one lift a day).
-        viewer_likers AS (
-            SELECT lk.actor_user_id AS user_id,
-                   MAX(CASE WHEN lk.action = 'pineapple_like' THEN 2 ELSE 1 END) AS liker_priority
-            FROM viewer_location vlv
-            JOIN swipe_actions lk ON lk.target_user_id = vlv.liker_viewer_id
-            LEFT JOIN travel_locations lk_tl ON lk_tl.id = lk.travel_location_id
-            WHERE lk.action IN ('like', 'pineapple_like')
-              AND lk.rewound_at IS NULL
-              AND (
-                  lk.travel_location_id IS NULL
-                  OR lk_tl.active_until IS NULL
-                  OR lk_tl.active_until > now() - INTERVAL '24 hours'
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM swipe_actions rcy
-                  WHERE rcy.actor_user_id = vlv.liker_viewer_id
-                    AND rcy.target_user_id = lk.actor_user_id
-                    AND rcy.rewound_at IS NULL
-                    AND ${SwipePassRecycling.expiredPass("rcy", tag = "vlrp")}
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM swipe_deck_cards dealt
-                  WHERE dealt.viewer_user_id = vlv.liker_viewer_id
-                    AND dealt.target_user_id = lk.actor_user_id
-                    AND dealt.dealt_at >= vlv.liker_since
-              )
-            GROUP BY lk.actor_user_id
         ),
         -- MATERIALIZED, and the distance behind an OFFSET 0 fence: the coarse distance is a spheroid
         -- ST_Distance and the costliest thing here. Left to the planner it is inlined into the
@@ -179,8 +136,7 @@ $candidateSource
                    (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN 1 ELSE 0 END)
                    + (CASE WHEN ?::boolean AND (TRUE ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}) THEN 1 ELSE 0 END) AS soft_score,
                    -- S2-3 tier 2 (GridActivitySql.demoted): dormant 30+ days or no approved public photo.
-                   ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted,
-                   COALESCE(vl.liker_priority, 0) AS liker_priority${levels.strictColumnsSql(partnerViewers.size)}
+                   ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted${levels.strictColumnsSql(partnerViewers.size)}
             FROM viewer_location v
             JOIN candidate_ids c ON true
             JOIN user_locations ul ON ul.user_id = c.user_id
@@ -194,7 +150,6 @@ $candidateSource
              AND target_travel.active_until IS NULL
             LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
             LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
-            LEFT JOIN viewer_likers vl ON vl.user_id = u.id
             CROSS JOIN LATERAL (
                 SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
                 OFFSET 0
@@ -328,26 +283,14 @@ $candidateSource
                        ORDER BY b.relax_level ASC, b.rank_tier ASC, b.soft_score DESC, b.order_band ASC, b.order_tiebreak ASC, b.user_id ASC
                    ) AS group_rank
             FROM banded b
-        ),
-        liker_numbered AS (
-            SELECT n.*,
-                   -- Lift candidates (unboosted likers past the page window): Pineapple Likes first.
-                   ROW_NUMBER() OVER (
-                       PARTITION BY (NOT n.is_boosted AND n.liker_priority > 0 AND n.group_rank > ?)
-                       ORDER BY n.liker_priority DESC, n.natural_rank ASC
-                   ) AS liker_rank
-            FROM numbered n
         )
         -- The unboosted natural order (page window, then the stored list), plus the best boosted
-        -- candidates however far down they sit (MONETIZATION_SPEC "Boost") and the best lift candidates
-        -- (S2-3), for SwipeDeckPlacement to lay out.
-        SELECT ln.*,
-               (NOT ln.is_boosted AND ln.group_rank > ?) AS beyond_window
-        FROM liker_numbered ln
-        WHERE (NOT ln.is_boosted AND ln.group_rank <= ?)
-           OR (ln.is_boosted AND ln.group_rank <= ?)
-           OR (NOT ln.is_boosted AND ln.liker_priority > 0 AND ln.group_rank > ? AND ln.liker_rank <= ?)
-        ORDER BY ln.natural_rank ASC
+        -- candidates however far down they sit (MONETIZATION_SPEC "Boost"), for SwipeDeckPlacement.
+        SELECT n.*
+        FROM numbered n
+        WHERE (NOT n.is_boosted AND n.group_rank <= ?)
+           OR (n.is_boosted AND n.group_rank <= ?)
+        ORDER BY n.natural_rank ASC
         """.trimIndent()
 
     return prepareStatement(sql).use { statement ->
@@ -359,15 +302,9 @@ $candidateSource
         val excludedIds = createArrayOf("uuid", excludedTargetUserIds.toTypedArray())
         // Bound in SQL order; the running index keeps added placeholders from shifting the rest.
         var index = 1
-        // viewer_location: hidden-bucket seed, rotation seed, liker viewer, liker day start, viewer.
+        // viewer_location: hidden-bucket seed, rotation seed, viewer.
         statement.setString(index++, hiddenBucketSeed)
         statement.setString(index++, rotationSeed)
-        statement.setNullableUuid(index++, likerViewerId)
-        if (likerSince == null) {
-            statement.setNull(index++, java.sql.Types.TIMESTAMP)
-        } else {
-            statement.setTimestamp(index++, Timestamp.from(likerSince))
-        }
         statement.setObject(index++, viewerUserId)
         if (forcedTargetUserIds == null) {
             // Index pre-filter radius (home GPS + travel point), padded by the cell slack.
@@ -416,15 +353,9 @@ $candidateSource
         statement.setArray(index++, excludedIds)
         // ranked: the hidden placement span (the viewer's own radius).
         statement.setInt(index++, radiusMeters)
-        // liker_numbered: the page window.
-        statement.setInt(index++, limit)
-        // beyond_window: the page window.
-        statement.setInt(index++, limit)
-        // WHERE: the natural-order window, the boosted window, the page window, the liker window.
+        // WHERE: the natural-order window, the boosted window.
         statement.setInt(index++, maxOf(orderWindow, limit))
         statement.setInt(index++, boostedWindow)
-        statement.setInt(index++, limit)
-        statement.setInt(index++, likerWindow)
         statement.executeDeckRankRows()
     }
 }

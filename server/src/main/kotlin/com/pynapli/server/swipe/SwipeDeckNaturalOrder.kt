@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -16,15 +15,17 @@ import java.util.UUID
  * S2-3 review S3: a deck session's stored natural order (`swipe_deck_sessions.natural_order`, V145).
  *
  * Page 1 of a session ranks the whole radius once and keeps the first [WINDOW] unboosted ids and the
- * boosted in natural order, each with its relaxation rung. Later pages re-rank only the ids still left
- * (SwipeDeckQueryAction): the forced-id rank re-applies every eligibility rule, filter, exclusion (swiped,
- * blocks both ways, hides, contact blocks, unmatches, dealt in this session) and the "who liked me"
- * lookup to those ids, so nothing stale is dealt; only the candidate scan over the radius is saved. The
- * whole radius is ranked again when the list runs out.
+ * boosted in natural order. Later pages re-rank only the ids still left (SwipeDeckQueryAction): the
+ * forced-id rank re-applies every eligibility rule, filter and exclusion (swiped, blocks both ways,
+ * hides, contact blocks, unmatches, dealt in this session) to those ids, so nothing stale is dealt; only the candidate scan over the radius is saved. The whole
+ * radius is ranked again when the list runs out. The deck order is deterministic per viewer and day
+ * (every sort key is a function of that one card), so a re-rank of the stored ids puts them in the same
+ * relative order a fresh rank would.
  *
  * Per viewer and session only, never shared across viewers; pruned with its session.
  *
- * @property cellKey the viewer cell (or browsed cell) the order was ranked from; another cell ranks again.
+ * @property cellKey the viewer cell (or browsed cell) the order was ranked from, keyed
+ *   (`SwipeRankingKey.hmacHex("cell:...")`, never a readable location); another cell ranks again.
  * @property complete the list holds everyone the rank could deal (no window cut it).
  * @property relaxed the list was ranked with the relaxation ladder (its re-ranks use the ladder too).
  */
@@ -36,12 +37,11 @@ internal data class SwipeDeckNaturalOrder(
 ) {
     fun encode(): String =
         buildJsonObject {
-            put("v", 1)
+            put("v", 2)
             put("cell", cellKey)
             put("complete", complete)
             put("relaxed", relaxed)
             put("ids", JsonArray(entries.map { JsonPrimitive(it.userId.toString()) }))
-            put("levels", JsonArray(entries.map { JsonPrimitive(it.relaxLevel) }))
             put("boosted", JsonArray(entries.map { JsonPrimitive(it.boosted) }))
         }.toString()
 
@@ -49,16 +49,18 @@ internal data class SwipeDeckNaturalOrder(
         /** Unboosted ids kept per rank (the boosted come along, bounded by the rank's boosted window). */
         const val WINDOW: Int = 200
 
-        /** Null for anything unreadable: the page then simply ranks the whole radius again. */
+        /**
+         * Null for anything unreadable: the page then simply ranks the whole radius again. A v1 order
+         * (a readable cell, rungs) still decodes, but its cell never equals a keyed one, so it ranks again.
+         */
         fun decode(json: String): SwipeDeckNaturalOrder? =
             runCatching {
                 val root = Json.parseToJsonElement(json).jsonObject
                 val ids = root.getValue("ids").jsonArray.map { UUID.fromString(it.jsonPrimitive.content) }
-                val levels = root.getValue("levels").jsonArray.map { it.jsonPrimitive.int }
                 val boosted = root.getValue("boosted").jsonArray.map { it.jsonPrimitive.boolean }
-                require(ids.size == levels.size && ids.size == boosted.size)
+                require(ids.size == boosted.size)
                 SwipeDeckNaturalOrder(
-                    entries = ids.indices.map { SwipeDeckNaturalEntry(ids[it], levels[it], boosted[it]) },
+                    entries = ids.indices.map { SwipeDeckNaturalEntry(ids[it], boosted[it]) },
                     cellKey = root["cell"]?.jsonPrimitive?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content,
                     complete = root.getValue("complete").jsonPrimitive.boolean,
                     relaxed = root.getValue("relaxed").jsonPrimitive.boolean,

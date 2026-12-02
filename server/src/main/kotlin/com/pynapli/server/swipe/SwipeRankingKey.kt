@@ -4,10 +4,9 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * S2-3 review: the daily deck order and the liker slot positions are keyed with a server-only secret.
- * With a public seed (viewer id + date), a client could recompute its own "natural" order and its liker
- * slots, spot cards lifted out of place, and so tell who liked a Free member: the paid Likes You list.
- * Keyed, neither can be computed outside the server. The key is derived (HMAC, its own domain) from the
+ * S2-3 review: the daily deck order, the hidden-distance placement and a session's stored cell are keyed
+ * with a server-only secret, so none of them can be recomputed (or, for the cell, read) outside the
+ * server. Likes never touch the order at all (SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"). The key is derived (HMAC, its own domain) from the
  * Swipe deck-token secret at startup, so every replica agrees and nothing new needs provisioning; tests
  * and local development use the fixed default.
  */

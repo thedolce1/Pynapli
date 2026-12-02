@@ -24,11 +24,6 @@ internal data class DeckRankRow(
     val groupRank: Long = 0,
     /** S2-3 rank tier: 0 boosted, 1 active with a photo, 2 dormant or photo-less (GridActivitySql). */
     val rankTier: Int = 1,
-    /**
-     * S2-3: 2 = a live Pineapple Like on the viewer, 1 = a live like, 0 = none. Placement input only
-     * (SwipeDeckPlacement); never put on a card or a DTO.
-     */
-    val likerPriority: Int = 0,
     /** S2-3 review S2: the first relaxation rung this row passes (0 = the viewer's own filters). */
     val relaxLevel: Int = 0,
     /**
@@ -37,10 +32,6 @@ internal data class DeckRankRow(
      * their keyed pseudo-random placement bucket (never shown).
      */
     val orderBand: Int = 0,
-    /** Unboosted and past the page window in natural order (a lift candidate or a stored-list row). */
-    val beyondWindow: Boolean = false,
-    /** 1-based place among the unboosted likers past the page window (Pineapple first). */
-    val likerRank: Long = 0,
 )
 
 internal data class DeckHydration(
@@ -64,7 +55,7 @@ internal data class DeckLocationCacheKey(
 
 /**
  * Unused since S2-3: the window is ordered per viewer and day (rotation seed) and carries per-viewer
- * scores (the couple badge, the liker lift), so it can't be shared across a cell, and the deck ranks
+ * scores (the couple badge), so it can't be shared across a cell, and the deck ranks
  * for each viewer (JdbcSwipeDeckQueryActions). Keyed by viewer, seed and Psync partner in case a
  * per-viewer cache comes back; cross-viewer sharing is the dense-metro work (S2-5).
  */

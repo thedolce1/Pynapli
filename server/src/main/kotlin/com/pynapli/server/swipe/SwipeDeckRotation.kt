@@ -32,8 +32,7 @@ internal object SwipeDeckRotation {
             } else {
                 minOf(viewerUserId.toString(), coViewerUserId.toString()).let(UUID::fromString)
             }
-        // Keyed (SwipeRankingKey): the order can't be recomputed outside the server, so a lifted liker
-        // can't be spotted as out of place.
+        // Keyed (SwipeRankingKey): the order can't be recomputed outside the server.
         return "deck:" + SwipeRankingKey.hmacHex("order:$owner:$day")
     }
 }

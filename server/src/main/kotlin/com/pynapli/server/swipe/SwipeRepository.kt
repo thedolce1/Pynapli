@@ -259,23 +259,22 @@ interface SwipeRepository {
 
 data class SwipeDeckResult(
     val viewerHadLocation: Boolean,
-    /**
-     * In natural order: the page window (`limit` unboosted), the boosted that may take a boost slot,
-     * and the lift candidates past the window ([SwipeCardRecord.beyondWindow], likers only).
-     */
+    /** In natural order: the page window (`limit` unboosted) and the boosted that may take a boost slot. */
     val cards: List<SwipeCardRecord>,
     /** S2-3 review S3: the natural order of the first `orderWindow` unboosted ids and the boosted. */
     val naturalOrder: List<SwipeDeckNaturalEntry> = emptyList(),
     /** True when [naturalOrder] holds everyone this rank could deal (nothing was cut by the window). */
     val naturalOrderComplete: Boolean = true,
-    /** The viewer's cell (or browsed cell) the order was ranked from; a stored order is for one cell. */
+    /**
+     * The viewer's cell (or browsed cell) the order was ranked from, keyed (`SwipeRankingKey`, never a
+     * readable location); a stored order is for one cell.
+     */
     val viewerCellKey: String? = null,
 )
 
 /** S2-3 review S3: one id of a deck session's stored natural order. */
 data class SwipeDeckNaturalEntry(
     val userId: UUID,
-    val relaxLevel: Int,
     val boosted: Boolean,
 )
 
@@ -360,22 +359,6 @@ data class SwipeCardRecord(
     val outsideYourFilters: Boolean = false,
     /** S2-3 placement metadata (SwipeDeckPlacement): boosted. Never on the card. */
     val boosted: Boolean = false,
-    /**
-     * S2-3 placement metadata: 2 / 1 when this card is a lifted Pineapple Like / like sender (they
-     * liked the viewer and sit beyond the page in natural order), else 0. Never on the card or in any
-     * response: a lifted liker looks exactly like any other card.
-     */
-    val likerLift: Int = 0,
-    /** S2-3 review S2: the first relaxation rung this person passes (0 = the viewer's own filters). */
-    val relaxLevel: Int = 0,
-    /** S2-3 rank tier (0 boosted, 1 active with a photo, 2 dormant or photo-less). Never on the card. */
-    val rankTier: Int = 1,
-    /** "Prefer verified" soft score. Never on the card (the badges it reads are). */
-    val softScore: Int = 0,
-    /** The order band (DeckRankRow.orderBand). Never on the card. */
-    val orderBand: Int = 0,
-    /** Past the page window in natural order: only a lift may bring it onto this page. */
-    val beyondWindow: Boolean = false,
 )
 
 data class SwipeActionResult(
