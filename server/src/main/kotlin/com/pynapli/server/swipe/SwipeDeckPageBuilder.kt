@@ -16,6 +16,8 @@ internal class SwipeDeckPageBuilder(
         startPosition: Int,
         onlineUserIds: Set<UUID>,
         dealtAt: Instant,
+        // S2-2: the cards whose like would be refused for this viewer (DestinationReachPolicy).
+        beyondReachUserIds: Set<UUID> = emptySet(),
     ): List<SwipeDeckPageItem> {
         val images = dtoMapper.imagesFor(pageCards)
         return pageCards.mapIndexed { index, card ->
@@ -38,6 +40,7 @@ internal class SwipeDeckPageBuilder(
                         online = card.userId in onlineUserIds,
                         onlineUserIds = onlineUserIds,
                         images = images,
+                        beyondReach = card.userId in beyondReachUserIds,
                     ),
                 persistedCard =
                     SwipeDeckSessionCardRecord(

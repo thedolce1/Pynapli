@@ -24,6 +24,12 @@ internal class SwipeDeckQueryAction(
     private val viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
     // G3-C "Browse a city": resolves a deck request's browse token to its destination cell.
     private val browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
+    // S2-2 reach honesty: the viewer's contact reach (`contactReachMeters`) and which dealt cards
+    // they would need Select to like (`beyondReach`), from the same policy the like is refused by.
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // S2-2: a thin deck at home relaxes no farther than the contact reach; Travel decks keep relaxing
+    // as before, so the relaxation needs to know whether the viewer is travelling.
+    private val travelLocationRepository: com.pynapli.server.location.TravelLocationRepository? = null,
 ) {
     suspend fun queryDeck(
         viewerUserId: UUID,
@@ -165,13 +171,34 @@ internal class SwipeDeckQueryAction(
             }
         val dealbreakerSet = deckRequest.dealbreakers
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
+        // S2-2: how far this viewer may like without a tie (Free and Social: max(100 km, their home
+        // sparse radius), 100 km in Travel mode; null on Select). Only the viewer's own reach, the
+        // Grid's value (DestinationReachPolicy.contactReachMetersFor). A Psync deck has no reach rule
+        // (Psync likes are not reach-gated), so it carries none.
+        val contactReachMeters =
+            if (psyncPartnerUserId == null) {
+                profile("swipe.deck.contactReach") { destinationReachPolicy?.contactReachMetersFor(viewerUserId) }
+            } else {
+                null
+            }
+        val needsRelaxation =
+            firstPass.viewerHadLocation &&
+                firstPass.cards.size < lowWaterMark
         // G3-G: a thin home deck may relax its radius up to the 500 km step, as the Grid's sparse ladder
-        // widens; a browsed city (G3-C) still relaxes no farther than 100 km, as before.
-        val relaxCapMeters = if (browseCenter == null) SWIPE_MAX_RADIUS_METERS else SWIPE_BROWSE_RELAX_CAP_METERS
+        // widens; a browsed city (G3-C) still relaxes no farther than 100 km, as before. S2-2 (decided
+        // 2026-12-01): at home, Free and Social relax no farther than their contact reach (their home
+        // sparse radius), so relaxation never deals people they can't like. A radius the viewer picked
+        // beyond it stays (the cards carry beyondReach); Travel decks relax as before.
+        val relaxCapMeters =
+            when {
+                browseCenter != null -> SWIPE_BROWSE_RELAX_CAP_METERS
+                contactReachMeters == null || !needsRelaxation -> SWIPE_MAX_RADIUS_METERS
+                travelLocationRepository?.findActive(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
+                else -> homeRelaxCapMeters(radiusMeters = radiusMeters, contactReachMeters = contactReachMeters ?: SWIPE_MAX_RADIUS_METERS)
+            }
         val result =
             if (
-                firstPass.viewerHadLocation &&
-                firstPass.cards.size < lowWaterMark &&
+                needsRelaxation &&
                 SwipeDeckRelaxation.hasRelaxableFilters(
                     filters = filters,
                     radiusMeters = radiusMeters,
@@ -238,6 +265,17 @@ internal class SwipeDeckQueryAction(
             profile("swipe.deck.presence") {
                 onlineSwipeUserIdsFor(presenceService, presenceLookupIds)
             }
+        // S2-2: the cards this viewer would be refused a like on, so the app shows the Select upsell
+        // before the swipe instead of bouncing the card. Same rule as the like (ties, discoverable
+        // targets, effective locations), one query for the page; nothing about distance beyond that.
+        val beyondReachUserIds =
+            if (contactReachMeters == null || pageCards.isEmpty()) {
+                emptySet()
+            } else {
+                profile("swipe.deck.beyondReach") {
+                    destinationReachPolicy?.beyondReachAmong(viewerUserId, pageCards.map { it.userId }, contactReachMeters).orEmpty()
+                }
+            }
         val pageItems =
             deckPageBuilder.buildPageItems(
                 pageCards = pageCards,
@@ -247,6 +285,7 @@ internal class SwipeDeckQueryAction(
                 startPosition = startPosition,
                 onlineUserIds = onlineUserIds,
                 dealtAt = now,
+                beyondReachUserIds = beyondReachUserIds,
             )
         profile("swipe.deck.session.upsert") {
             repository.upsertDeckSession(
@@ -281,6 +320,17 @@ internal class SwipeDeckQueryAction(
             // Kept on the wire for shipped clients, which lock chips when it is false: always true now.
             advancedFiltersAllowed = true,
             advancedFiltersApplied = false,
+            contactReachMeters = contactReachMeters,
         )
     }
 }
+
+/**
+ * S2-2: the farthest a thin home deck of a Free or Social viewer relaxes: their contact reach, or the
+ * radius they picked when that is already wider (relaxation never narrows a deck). Both are radius
+ * steps, so the snapped relaxed radius never passes it.
+ */
+internal fun homeRelaxCapMeters(
+    radiusMeters: Int,
+    contactReachMeters: Int,
+): Int = maxOf(radiusMeters, contactReachMeters).coerceAtMost(SWIPE_MAX_RADIUS_METERS)

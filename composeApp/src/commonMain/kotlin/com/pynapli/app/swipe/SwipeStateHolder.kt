@@ -24,6 +24,8 @@ class SwipeStateHolder(
     // and kept on each queued action; and what to do when the server says it expired.
     private val browseToken: () -> String? = { null },
     private val onBrowseTokenRejected: () -> Unit = {},
+    // S2-2: the browsed city's name, for "Liking people in Lisbon needs Select" (null when unknown).
+    private val browsePlaceLabel: () -> String? = { null },
     // Wall clock (survives device sleep, unlike a monotonic mark) for the deck's age (S2-1).
     private val nowMillis: () -> Long = ::swipeNowMillis,
 ) {
@@ -55,6 +57,21 @@ class SwipeStateHolder(
         _deckStale.value = true
     }
 
+    // The last plan tier seen (S2-2), so only a real change re-deals.
+    private var observedPlanTier: String? = null
+
+    /**
+     * S2-2: the deck's `beyondReach` locks and its reach line belong to the plan it was dealt for. When
+     * the plan changes (a Select purchase from the reach upsell, a lapse), mark the deck stale so the
+     * Swipe screen deals a fresh one. The first tier seen only records it.
+     */
+    fun onPlanTierObserved(tier: String?) {
+        if (tier == null) return
+        val previous = observedPlanTier
+        observedPlanTier = tier
+        if (previous != null && previous != tier) markStale()
+    }
+
     suspend fun load(ownerUserId: String? = restoredQueueOwnerUserId) {
         // First, before any suspension, so a screen effect racing this load sees it already handled.
         _deckStale.value = false
@@ -71,7 +88,8 @@ class SwipeStateHolder(
                 errorMessage = null,
             )
         }
-        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = browseToken()))
+        val token = browseToken()
+        val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = token))
         when (val result = deckResult) {
             is AppResult.Success -> {
                 deckDealtAtMillis = nowMillis()
@@ -84,6 +102,11 @@ class SwipeStateHolder(
                         nextCursor = result.value.nextCursor,
                         paywallMessage = null,
                         isLoading = false,
+                        contactReachMeters = result.value.contactReachMeters,
+                        // A fresh deck: a refusal on an earlier deck no longer holds back a like.
+                        reachRefusedUserIds = emptySet(),
+                        browsing = token != null,
+                        browsePlaceLabel = if (token != null) browsePlaceLabel() else null,
                     )
                 }
                 noticeAfterReload?.let { notice ->
@@ -152,6 +175,7 @@ class SwipeStateHolder(
                         deckSessionId = result.value.deckSessionId ?: state.deckSessionId,
                         nextCursor = result.value.nextCursor,
                         isPaging = false,
+                        contactReachMeters = result.value.contactReachMeters ?: state.contactReachMeters,
                     )
                 }
             }
@@ -267,11 +291,39 @@ class SwipeStateHolder(
         _state.update { it.copy(noteRefusedCard = null) }
     }
 
+    /**
+     * S2-2 reach honesty, founder decision 2026-12-02 ("try it, match if mutual"): a Like or Pineapple
+     * Like on a card the server marked `beyondReach` IS sent; the mark is only the "needs Select" hint
+     * (it ignores the paid "they liked me" ties, so the server may still record the like and match).
+     * Only once the server refused a like on this card in this deck ([SwipeUiState.reachRefusedUserIds])
+     * is the next like on it stopped without a request: the card stays on top, the Select upsell says
+     * why ("Liking people this far away needs Select" at home, "Liking people in Lisbon needs Select" in
+     * a browse), and Pass stays free. Returns true when the like was stopped, so the screen opens the
+     * Select plans.
+     */
+    fun stopLikeAfterReachRefusal(
+        card: SwipeCardDto,
+        action: String,
+    ): Boolean {
+        if (action == SwipeAction.PASS || card.userId !in _state.value.reachRefusedUserIds) return false
+        _state.update {
+            it.copy(
+                paywallMessage = swipeReachUpsellMessage(browsing = it.browsing, placeLabel = it.browsePlaceLabel),
+                errorCode = DESTINATION_SELECT_REQUIRED,
+                errorMessage = null,
+            )
+        }
+        return true
+    }
+
     suspend fun submitAction(
         card: SwipeCardDto,
         action: String,
         noteText: String? = null,
     ) {
+        // S2-2: a card the server already refused for reach in this deck upsells instead (no request),
+        // so the same card never hammers the server.
+        if (stopLikeAfterReachRefusal(card, action)) return
         if (pendingActions.size >= MAX_PENDING_ACTIONS) {
             _state.update {
                 it.copy(
@@ -415,7 +467,15 @@ class SwipeStateHolder(
                         }
                     }
                     is AppResult.Failure -> {
-                        if (result.error.recoverable) {
+                        val code = result.error.code
+                        // S2-2: a like refused for reach. DESTINATION_SELECT_REQUIRED, or RATE_LIMITED on a
+                        // card marked beyond reach (the server's far-attempt cap; the general swipe cap
+                        // answers the same code, so this is a best guess on such a card). Either way the
+                        // card comes back and the Select upsell explains, instead of a retry loop.
+                        val reachRefused =
+                            queued.action != SwipeAction.PASS &&
+                                (code == DESTINATION_SELECT_REQUIRED || (code == RATE_LIMITED && queued.card.beyondReach))
+                        if (result.error.recoverable && !reachRefused) {
                             _state.update {
                                 it.copy(
                                     isSubmitting = false,
@@ -430,7 +490,6 @@ class SwipeStateHolder(
                         // token is past the 24-hour window, or the person can't be swiped on any more)
                         // is dropped for good. Its card is not put back (its token is dead); the rest of
                         // the queue keeps going, and the user is told honestly afterwards.
-                        val code = result.error.code
                         // S2-1: another device already swiped this card: the swipe is saved. Drop the
                         // copy quietly (no error, no re-deal) and keep going.
                         if (code == SWIPE_CARD_ALREADY_USED) {
@@ -457,21 +516,35 @@ class SwipeStateHolder(
                         // The card goes back with the deck session it was dealt in: a re-deal since may
                         // have mapped this person to the new session, which their old token can't use.
                         restoreCardSession(queued)
+                        // S2-2: a like refused for reach comes back marked (also a card dealt before the
+                        // flag) and remembered for this deck, so the next like on it upsells without asking
+                        // the server again.
+                        val returningCard = if (reachRefused) queued.card.copy(beyondReach = true) else queued.card
                         _state.update {
                             it.copy(
                                 cards =
                                     if (it.cards.any { cardInDeck -> cardInDeck.userId == queued.card.userId }) {
-                                        it.cards
+                                        it.cards.map { cardInDeck ->
+                                            if (reachRefused && cardInDeck.userId == returningCard.userId) returningCard else cardInDeck
+                                        }
                                     } else {
-                                        listOf(queued.card) + it.cards
+                                        listOf(returningCard) + it.cards
                                     },
                                 isSubmitting = false,
                                 pendingActionCount = pendingActions.size,
-                                paywallMessage = queued.paywallMessageFor(result.error.code) ?: it.paywallMessage,
-                                noteRefusedCard = queued.card.takeIf { result.error.code == PINEAPPLE_NOTE_NOT_ACCEPTED },
-                                errorCode = result.error.code,
-                                // The note-refused prompt explains itself; no inline error on top of it.
-                                errorMessage = result.error.message.takeUnless { result.error.code == PINEAPPLE_NOTE_NOT_ACCEPTED },
+                                paywallMessage =
+                                    if (reachRefused) {
+                                        swipeReachUpsellMessage(browsing = queued.browseToken != null, placeLabel = it.browsePlaceLabel)
+                                    } else {
+                                        queued.paywallMessageFor(code, browsePlaceLabel = it.browsePlaceLabel) ?: it.paywallMessage
+                                    },
+                                noteRefusedCard = queued.card.takeIf { code == PINEAPPLE_NOTE_NOT_ACCEPTED },
+                                reachRefusedUserIds = if (reachRefused) it.reachRefusedUserIds + queued.card.userId else it.reachRefusedUserIds,
+                                // The upsell row sells Select for either reach refusal.
+                                errorCode = if (reachRefused) DESTINATION_SELECT_REQUIRED else code,
+                                // The note-refused prompt and the Select upsell explain themselves; no inline
+                                // error on top of them.
+                                errorMessage = result.error.message.takeUnless { code == PINEAPPLE_NOTE_NOT_ACCEPTED || reachRefused },
                             )
                         }
                         return dropped

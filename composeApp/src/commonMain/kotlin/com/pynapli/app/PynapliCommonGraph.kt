@@ -228,6 +228,10 @@ class PynapliCommonGraph(
             onMatch = matchCelebrationStateHolder::celebrate,
             browseToken = { travelLocationStateHolder.browseToken },
             onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },
+            browsePlaceLabel = {
+                travelLocationStateHolder.state.value.browse
+                    ?.city
+            },
         )
 
     val storeStateHolder =

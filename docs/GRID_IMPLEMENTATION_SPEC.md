@@ -295,8 +295,9 @@ cell) only:
   12-a-day cap only limits how many centres one account samples. The Select reach rule answers only what the Grid's radius step already answers (100 km, or the actor's home sparse radius, G3-G): it
   judges only the target's effective location (Travel point, else home), never a traveller's home,
   which the Grid never reveals either; only for people the Grid would show (constant for hidden,
-  incognito or quarantined people); and refusals are capped at 30 an hour, past which every untied
-  target answers the same.
+  incognito or quarantined people); and far attempts are capped at 30 an hour, past which every target
+  beyond reach answers RATE_LIMITED instead of SELECT_REQUIRED (S2-2: a target within reach, or tied,
+  is still allowed, so the cap is defence in depth, not the privacy boundary).
 
 Proof: `GridLocationPrivacyTest`, `GridDistancePrivacyTest`, `GridRankCacheCrossViewerTest`,
 `GridBrowseDestinationIntegrationTest`, `DestinationReachIntegrationTest`.

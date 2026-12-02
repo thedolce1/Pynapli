@@ -33,4 +33,10 @@ internal object SwipeTestTags {
     const val PINEAPPLE_LIKE_NOTE_FIELD = "swipe-pineapple-like-note"
     const val PINEAPPLE_LIKE_SEND = "swipe-pineapple-like-send"
     const val PINEAPPLE_LIKE_SEND_WITHOUT_NOTE = "swipe-pineapple-like-send-without-note"
+
+    // S2-2: "Liking people farther than 100 km away needs Select" over the deck.
+    const val CONTACT_REACH_NOTE = "swipe-contact-reach-note"
+
+    // S2-2: the "Needs Select" hint on a card marked beyond reach (its like is still sent).
+    const val NEEDS_SELECT_PILL = "swipe-card-needs-select-pill"
 }

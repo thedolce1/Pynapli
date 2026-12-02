@@ -77,6 +77,13 @@ internal fun SwipeCard(
     onLinkedPartnerTap: (SwipeCardDto) -> Unit,
     onSwiped: (SwipeCardDto, String) -> Unit,
     onPineappleGesture: (SwipeCardDto) -> Unit,
+    // S2-2: a Like (gesture, button or key) on a [likeLocked] card. The card springs back instead of
+    // leaving, and the screen shows the Select upsell.
+    onLockedLike: (SwipeCardDto) -> Unit = {},
+    // S2-2: the server already refused a like on this card for reach in this deck. A card only marked
+    // `beyondReach` is NOT locked: its like is sent (founder decision 2026-12-02, "try it, match if
+    // mutual"); it just shows the "Needs Select" hint.
+    likeLocked: Boolean = false,
 ) {
     val tone = card.userId.toBackgroundBrush()
     val scope = rememberCoroutineScope()
@@ -94,6 +101,7 @@ internal fun SwipeCard(
     var isExiting by remember(card.userId) { mutableStateOf(false) }
     val currentOnSwiped by rememberUpdatedState(onSwiped)
     val currentOnPineappleGesture by rememberUpdatedState(onPineappleGesture)
+    val currentOnLockedLike by rememberUpdatedState(onLockedLike)
 
     // A card coming back (Rewind) starts off screen on the side it left and springs in.
     if (isTop) {
@@ -133,6 +141,13 @@ internal fun SwipeCard(
         val action = requestedAction ?: return@LaunchedEffect
         onActionConsumed()
         if (!isTop || isExiting) return@LaunchedEffect
+        // S2-2 backstop: the screen upsells before asking for a like on a card already refused for
+        // reach; if one still arrives, the card stays put rather than leaving for a like that won't
+        // be sent.
+        if (action != SwipeAction.PASS && likeLocked) {
+            currentOnLockedLike(card)
+            return@LaunchedEffect
+        }
         haptics.commit()
         dragState.grabbedTopHalf = true
         exit(action, Velocity.Zero)
@@ -177,6 +192,16 @@ internal fun SwipeCard(
                                 scope.launch { dragState.offset.animateTo(Offset.Zero, SettleSpring, velocity.toOffset()) }
                                 currentOnPineappleGesture(card)
                             }
+                            SwipeAction.LIKE ->
+                                if (likeLocked) {
+                                    // S2-2: the server already refused this like for reach. Snap back
+                                    // (no request) and let the screen show why; Pass stays free.
+                                    scope.launch { dragState.offset.animateTo(Offset.Zero, SettleSpring, velocity.toOffset()) }
+                                    currentOnLockedLike(card)
+                                } else {
+                                    haptics.commit()
+                                    exit(action, velocity)
+                                }
                             else -> {
                                 haptics.commit()
                                 exit(action, velocity)
@@ -299,6 +324,16 @@ internal fun SwipeCard(
             }
             if (isTop) {
                 SwipeStamps(dragState = dragState, physics = physics)
+            }
+            if (card.beyondReach) {
+                // S2-2: liking this person may need Select (the deck line says why). A hint only: the
+                // like is still sent, and it lands when there is a tie.
+                SwipeNeedsSelectPill(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 18.dp, top = 22.dp),
+                )
             }
             SwipeCardFooter(
                 card = card,

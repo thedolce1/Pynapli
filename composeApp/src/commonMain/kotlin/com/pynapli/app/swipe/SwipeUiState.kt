@@ -24,8 +24,20 @@ data class SwipeUiState(
     // The card whose Pineapple Like note was refused (the recipient turned notes off). The screen
     // offers to send the same Pineapple Like without it.
     val noteRefusedCard: SwipeCardDto? = null,
+    // S2-2 reach honesty: the viewer's contact reach from the server (null on Select), and whether this
+    // deck is a city browse (with its place name), so the deck line and the upsell say the right thing.
+    val contactReachMeters: Int? = null,
+    val browsing: Boolean = false,
+    val browsePlaceLabel: String? = null,
+    // S2-2: cards whose like the server refused for reach in this deck (DESTINATION_SELECT_REQUIRED, or
+    // the far-attempt cap). The next like on one of them upsells without a request; cleared on a new
+    // deck. A `beyondReach` card not in here still sends its like (founder decision 2026-12-02).
+    val reachRefusedUserIds: Set<String> = emptySet(),
 ) {
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null
     val actionQueueFull: Boolean get() = pendingActionCount >= pendingActionLimit
+
+    // S2-2: the deck holds people the viewer needs Select to like (the server marked them).
+    val hasBeyondReachCards: Boolean get() = cards.any { it.beyondReach }
 }

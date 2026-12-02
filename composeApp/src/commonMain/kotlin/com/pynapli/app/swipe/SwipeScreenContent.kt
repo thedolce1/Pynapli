@@ -65,6 +65,9 @@ internal fun SwipeScreenContent(
     onPineappleLike: () -> Unit,
     onLike: () -> Unit,
     modifier: Modifier = Modifier,
+    // S2-2: a swipe right on a card the server already refused for reach in this deck (the card snaps
+    // back); a card merely marked beyond reach still leaves and its like is sent.
+    onLockedLike: (SwipeCardDto) -> Unit = {},
     // Something covers the deck (the match moment, a sheet): keys stay with it, and the stage takes
     // focus back when it closes so the arrow keys keep working without a click.
     deckCovered: Boolean = false,
@@ -159,6 +162,22 @@ internal fun SwipeScreenContent(
                 SwipePaywallRow(
                     message = message,
                     onOpenStore = onOpenStore,
+                    actionLabel = if (state.errorCode == DESTINATION_SELECT_REQUIRED) "Get Select" else "Social",
+                )
+            }
+            // S2-2: say up front that some people here need Select to like, as the Grid does for messaging.
+            swipeContactReachNote(
+                hasBeyondReachCards = state.hasBeyondReachCards,
+                contactReachMeters = state.contactReachMeters,
+                browsing = state.browsing,
+                browsePlaceLabel = state.browsePlaceLabel,
+                distanceUnit = distanceUnit,
+            )?.let { note ->
+                Text(
+                    text = note,
+                    color = PynapliColors.TextTertiary,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 6.dp).testTag(SwipeTestTags.CONTACT_REACH_NOTE),
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -176,6 +195,7 @@ internal fun SwipeScreenContent(
                 onOpenProfile = onOpenProfile,
                 onLinkedPartnerTap = onLinkedPartnerTap,
                 onSwiped = onSwiped,
+                onLockedLike = onLockedLike,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -271,6 +291,7 @@ private fun SwipeDeckArea(
     onLinkedPartnerTap: (SwipeCardDto) -> Unit,
     onSwiped: (SwipeCardDto, String) -> Unit,
     modifier: Modifier = Modifier,
+    onLockedLike: (SwipeCardDto) -> Unit = {},
 ) {
     Box(
         modifier = modifier,
@@ -302,6 +323,7 @@ private fun SwipeDeckArea(
             else -> {
                 SwipeCardStack(
                     cards = state.cards,
+                    likeLockedUserIds = state.reachRefusedUserIds,
                     enabled = !state.actionQueueFull,
                     requestedAction = requestedAction,
                     distanceUnit = distanceUnit,
@@ -311,6 +333,7 @@ private fun SwipeDeckArea(
                     onSwiped = onSwiped,
                     onPineappleGesture = onPineappleGesture,
                     exitMemory = exitMemory,
+                    onLockedLike = onLockedLike,
                 )
             }
         }

@@ -54,7 +54,8 @@ class RateLimitService(
     /**
      * Where [userId] stands against [action]'s limit without counting anything: allowed while the
      * counter is below the limit (one more counted attempt would still fit). G3-C uses it so an actor
-     * past the destination-refusal cap gets the same answer for every target.
+     * past the destination-refusal cap gets RATE_LIMITED for every target beyond reach (S2-2: only far
+     * attempts are capped; a target within reach, or tied, is still allowed).
      */
     suspend fun peek(
         userId: UUID,

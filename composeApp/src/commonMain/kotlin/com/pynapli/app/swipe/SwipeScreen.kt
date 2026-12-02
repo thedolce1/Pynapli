@@ -75,6 +75,16 @@ fun SwipeScreen(
         stateHolder.load(ownerUserId = viewerUserId)
     }
 
+    // S2-2 reach honesty (founder decision 2026-12-02, "try it, match if mutual"): a like on a card
+    // marked beyond reach is sent; the server records it when there is a tie. Only a card the server
+    // already refused for reach in this deck is stopped here: it stays, the upsell row says why, and the
+    // Select plans open. True when the like was stopped.
+    val upsellIfReachRefused: (SwipeCardDto, String) -> Boolean = { card, action ->
+        val stopped = stateHolder.stopLikeAfterReachRefusal(card, action)
+        if (stopped) onOpenStore(StorePaywallFocus.Select)
+        stopped
+    }
+
     // Travel switched on or off elsewhere (the Grid header) while this deck was built: reload it.
     // Reads the live value, so a load that already ran (entry, or this screen's own travel sheet)
     // is not repeated.
@@ -159,11 +169,17 @@ fun SwipeScreen(
         onPass = { requestedAction = SwipeAction.PASS },
         onPineappleLike = {
             state.topCard?.let { card ->
-                pineappleSheetCard = card
-                pineappleNoteText = ""
+                if (!upsellIfReachRefused(card, SwipeAction.PINEAPPLE_LIKE)) {
+                    pineappleSheetCard = card
+                    pineappleNoteText = ""
+                }
             }
         },
-        onLike = { requestedAction = SwipeAction.LIKE },
+        onLike = {
+            val top = state.topCard
+            if (top == null || !upsellIfReachRefused(top, SwipeAction.LIKE)) requestedAction = SwipeAction.LIKE
+        },
+        onLockedLike = { card -> upsellIfReachRefused(card, SwipeAction.LIKE) },
         modifier = modifier,
         deckCovered =
             deckCovered ||
@@ -259,7 +275,9 @@ fun SwipeScreen(
                 val card = selectedProfileCard
                 if (card != null) {
                     dismissProfile()
-                    scope.launch { stateHolder.submitAction(card, SwipeAction.LIKE) }
+                    if (!upsellIfReachRefused(card, SwipeAction.LIKE)) {
+                        scope.launch { stateHolder.submitAction(card, SwipeAction.LIKE) }
+                    }
                 }
             },
             onOpenLinkedPartner = { partner ->

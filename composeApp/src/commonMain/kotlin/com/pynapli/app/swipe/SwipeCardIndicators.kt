@@ -112,6 +112,26 @@ internal fun SwipeVisitingPill(modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * S2-2: on a card the server marked beyond the viewer's reach. Context, not a lock: the like is still
+ * sent (founder decision 2026-12-02), and the deck line says how far the viewer's reach goes.
+ */
+@Composable
+internal fun SwipeNeedsSelectPill(modifier: Modifier = Modifier) {
+    Text(
+        text = "Needs Select",
+        color = PynapliColors.OnPhotoPrimary,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier =
+            modifier
+                .testTag(SwipeTestTags.NEEDS_SELECT_PILL)
+                .clip(PynapliShape.PillShape)
+                .background(PynapliColors.Black.copy(alpha = 0.6f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
 @Composable
 internal fun SwipeLinkedPartnerBadge(
     thumbnailUrl: String?,

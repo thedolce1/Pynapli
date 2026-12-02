@@ -30,6 +30,8 @@ internal class SwipeDtoMapper(
         online: Boolean,
         onlineUserIds: Set<UUID>,
         images: MediaImageSet = MediaImageSet.originalsOnly(mediaAssetUrlResolver),
+        // S2-2: a like on this card would be refused (needs Select); decided by the caller.
+        beyondReach: Boolean = false,
     ): SwipeCardDto {
         // A Swipe card is full-bleed: always the originals (a 480 px thumbnail would be soft there).
         val photos =
@@ -70,6 +72,7 @@ internal class SwipeDtoMapper(
             verified = card.verified,
             coupleVerified = card.verified && card.linkedPartnerUserId != null && card.linkedPartnerVerified,
             visiting = card.visiting,
+            beyondReach = beyondReach,
         )
     }
 }

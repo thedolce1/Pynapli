@@ -102,7 +102,11 @@ fun PynapliApp(
                 graph.profileHubStateHolder.state
                     .map { it.entitlement?.tier }
                     .distinctUntilChanged(),
-            ).collect { tier -> graph.gridStateHolder.onPlanTierObserved(tier) }
+            ).collect { tier ->
+                graph.gridStateHolder.onPlanTierObserved(tier)
+                // S2-2: the Swipe deck's beyondReach locks are per plan (Select has none): re-deal.
+                graph.swipeStateHolder.onPlanTierObserved(tier)
+            }
         }
         LaunchedEffect(authState.isCheckingSession, authState.session == null) {
             if (!authState.isCheckingSession && authState.session == null) {

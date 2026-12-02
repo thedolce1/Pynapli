@@ -134,6 +134,8 @@ internal fun SwipeFilterRow(
 internal fun SwipePaywallRow(
     message: String,
     onOpenStore: () -> Unit,
+    // S2-2: the plan this upsell sells ("Get Select" for reach); "Social" as before otherwise.
+    actionLabel: String = "Social",
 ) {
     Row(
         modifier =
@@ -161,7 +163,7 @@ internal fun SwipePaywallRow(
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onOpenStore, modifier = Modifier.handCursor()) {
-            Text(text = "Social", maxLines = 1)
+            Text(text = actionLabel, maxLines = 1)
         }
     }
 }

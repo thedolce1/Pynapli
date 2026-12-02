@@ -200,25 +200,78 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "refusals are capped per actor: past the cap every untied target answers the same, near or far" {
+        "far attempts are capped per actor; past the cap a near target is still allowed (S2-2)" {
             runBlocking {
                 val limiter = RateLimitService(ReachTestCountingRateLimitRepository())
                 val capped = policy(limiter)
                 // Before the cap: nearby is allowed and never spends it.
-                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+                repeat(40) { assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal)) }
                 repeat(30) { attempt ->
                     assertEquals(DestinationReachDecision.SELECT_REQUIRED, capped.decide(freeViewer, nycLocal), "attempt ${attempt + 1}")
                 }
-                // Past it: far, near and hidden all answer RATE_LIMITED, so the cap says nothing about distance.
+                // Past it: far answers RATE_LIMITED; near and hidden targets stay allowed (before S2-2 a
+                // Free member who swiped a city browse was locked out of every like, near ones too).
                 val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c413")
                 dataSource.insertDiscoverableUser(hidden, "Hidden", age = 30, longitude = -118.2437, latitude = 34.0522)
                 dataSource.reachTestSetIncognito(hidden)
                 assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, nycLocal))
-                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, sfLocal))
-                assertEquals(DestinationReachDecision.RATE_LIMITED, capped.decide(freeViewer, hidden))
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, sfLocal))
+                assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, hidden))
                 // A tie never consults distance, so it is still allowed.
                 dataSource.insertMatch(freeViewer, nycLocal)
                 assertEquals(DestinationReachDecision.ALLOWED, capped.decide(freeViewer, nycLocal))
+            }
+        }
+
+        "beyondReachAmong agrees with requiresSelect on distance and visible ties; like and view ties intentionally differ" {
+            runBlocking {
+                val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c415")
+                val tied = UUID.fromString("00000000-0000-0000-0000-00000000c416")
+                dataSource.insertDiscoverableUser(hidden, "Hidden", age = 30, longitude = -74.0062, latitude = 40.7130)
+                dataSource.reachTestSetIncognito(hidden)
+                dataSource.insertDiscoverableUser(tied, "Tied", age = 31, longitude = -74.0063, latitude = 40.7131)
+                dataSource.insertMatch(freeViewer, tied)
+                val targets = listOf(sfLocal, nycLocal, hidden, tied, UUID.randomUUID())
+                val reach = policy().contactReachMetersFor(freeViewer) ?: error("Free is metered")
+                val batch = policy().beyondReachAmong(freeViewer, targets, reach)
+                assertEquals(setOf(nycLocal), batch)
+                // Near, far, not discoverable, unknown and a match tie: the batch and the like rule agree.
+                targets.forEach { target -> assertEquals(policy().requiresSelect(freeViewer, target), target in batch, "target $target") }
+
+                // A far person who LIKED the viewer: the like back is allowed (a tie), but the deck still
+                // shows them locked, so an unlocked far card never reveals who liked a Free member.
+                val farLiker = UUID.fromString("00000000-0000-0000-0000-00000000c417")
+                dataSource.insertDiscoverableUser(farLiker, "Far Liker", age = 32, longitude = -74.0064, latitude = 40.7132)
+                dataSource.reachTestExec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action) VALUES (?, ?, ?, 'like')",
+                    UUID.randomUUID(),
+                    farLiker,
+                    freeViewer,
+                )
+                assertFalse(policy().requiresSelect(freeViewer, farLiker), "liking back a far liker is allowed")
+                assertTrue(farLiker in policy().beyondReachAmong(freeViewer, listOf(farLiker), reach), "but the card stays locked")
+                // Select is never metered: no reach, nothing beyond it.
+                assertEquals(null, policy().contactReachMetersFor(selectViewer))
+            }
+        }
+
+        "a far conversation unlocks the card only when the actor can see it in their inbox" {
+            runBlocking {
+                // Both far people are on Select so they can open a chat from New York; the actor is the
+                // Select viewer in San Francisco (beyondReachAmong never reads the plan: reach is passed).
+                val openedByTarget = UUID.fromString("00000000-0000-0000-0000-00000000c418")
+                val openedByActor = UUID.fromString("00000000-0000-0000-0000-00000000c419")
+                dataSource.insertDiscoverableUser(openedByTarget, "Opener", age = 33, longitude = -74.0065, latitude = 40.7133)
+                dataSource.insertDiscoverableUser(openedByActor, "Opened", age = 34, longitude = -74.0066, latitude = 40.7134)
+                subscriptions[openedByTarget] = reachSubscription(openedByTarget, SubscriptionTier.SELECT)
+                // An empty conversation the TARGET opened: invisible to the actor until written in, so
+                // it must not unlock the card ("this person opened a chat with you").
+                messaging().createDirectConversation(openedByTarget, CreateDirectConversationRequestDto(targetUserId = selectViewer.toString()))
+                // An empty conversation the ACTOR opened: in their own inbox, a tie they already know.
+                messaging().createDirectConversation(selectViewer, CreateDirectConversationRequestDto(targetUserId = openedByActor.toString()))
+
+                val batch = policy().beyondReachAmong(selectViewer, listOf(openedByTarget, openedByActor), DestinationReachPolicy.REACH_METERS)
+                assertEquals(setOf(openedByTarget), batch)
             }
         }
 
@@ -278,6 +331,18 @@ private fun DataSource.reachTestSetIncognito(userId: UUID) {
     connection.use { connection ->
         connection.prepareStatement("UPDATE discovery_settings SET incognito = true WHERE user_id = ?").use { statement ->
             statement.setObject(1, userId)
+            statement.executeUpdate()
+        }
+    }
+}
+
+private fun DataSource.reachTestExec(
+    sql: String,
+    vararg params: Any?,
+) {
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
             statement.executeUpdate()
         }
     }
