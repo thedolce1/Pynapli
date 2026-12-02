@@ -202,6 +202,7 @@ internal class SwipeDeckQueryAction(
             excluded: Set<UUID>,
             candidates: Set<UUID>?,
             orderWindow: Int,
+            expectedCellKey: String? = null,
         ): SwipeDeckResult =
             repository.queryDeck(
                 viewerUserId = viewerUserId,
@@ -217,6 +218,7 @@ internal class SwipeDeckQueryAction(
                 relaxation = relaxation,
                 candidateUserIds = candidates,
                 orderWindow = orderWindow,
+                expectedCellKey = expectedCellKey,
             )
 
         // A whole-radius rank: the strict pass, then (when it comes back thin) ONE rank over the whole
@@ -265,7 +267,7 @@ internal class SwipeDeckQueryAction(
             val steps = if (stored.relaxed) relaxationSteps() else emptyList()
             val result =
                 profile("swipe.deck.repo.queryDeckStored") {
-                    rank(steps, excludedTargetUserIds, remaining.mapTo(mutableSetOf()) { it.userId }, remaining.size)
+                    rank(steps, excludedTargetUserIds, remaining.mapTo(mutableSetOf()) { it.userId }, remaining.size, stored.cellKey)
                 }
             if (!result.viewerHadLocation || result.viewerCellKey != stored.cellKey) return null
             if (result.cards.count { !it.boosted } < pageTarget && !isFinal) return null

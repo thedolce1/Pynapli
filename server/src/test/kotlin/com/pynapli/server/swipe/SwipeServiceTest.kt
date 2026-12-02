@@ -1851,6 +1851,7 @@ private class InMemorySwipeRepository(
         relaxation: List<SwipeRelaxationStep>,
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
+        expectedCellKey: String?,
     ): SwipeDeckResult {
         recordedQueryDeckFilters += relaxation.lastOrNull()?.filters ?: filters
         recordedQueryDeckRadii += relaxation.lastOrNull()?.radiusMeters ?: radiusMeters

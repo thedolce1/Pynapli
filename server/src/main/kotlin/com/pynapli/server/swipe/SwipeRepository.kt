@@ -29,6 +29,9 @@ interface SwipeRepository {
         candidateUserIds: Set<UUID>? = null,
         // S2-3 review S3: how many unboosted ids of natural order to return as the session's stored list.
         orderWindow: Int = limit,
+        // S2-3 review: the stored order's keyed cell; when the viewer's cell differs, return no cards (and
+        // the current cell key) without ranking, so the caller ranks the whole radius once.
+        expectedCellKey: String? = null,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(

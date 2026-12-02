@@ -49,6 +49,8 @@ internal class JdbcSwipeDeckQueryActions(
         candidateUserIds: Set<UUID>? = null,
         // S2-3 review S3: how many unboosted rows of natural order to return as the stored list.
         orderWindow: Int = limit,
+        // The stored order's keyed cell: another cell answers at once, without a rank.
+        expectedCellKey: String? = null,
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             val day = rotationDay ?: SwipeDeckRotation.day(Instant.now())
@@ -66,6 +68,9 @@ internal class JdbcSwipeDeckQueryActions(
                 // What a session's stored order remembers of the cell (S2-3 review): keyed, so the stored
                 // JSON never holds a location, but two ranks from one cell still compare equal.
                 val storedCellKey = SwipeRankingKey.hmacHex("cell:$cellKey")
+                if (expectedCellKey != null && expectedCellKey != storedCellKey) {
+                    return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList(), viewerCellKey = storedCellKey)
+                }
                 val hiddenTargetUserIds = connection.listHiddenProfileIds(viewerUserId)
                 val discoveryExcludedTargetIds = excludedTargetUserIds + hiddenTargetUserIds
 

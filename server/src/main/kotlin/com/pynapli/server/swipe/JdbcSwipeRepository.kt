@@ -37,6 +37,7 @@ class JdbcSwipeRepository(
         relaxation: List<SwipeRelaxationStep>,
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
+        expectedCellKey: String?,
     ): SwipeDeckResult =
         deckQueryActions.queryDeck(
             viewerUserId = viewerUserId,
@@ -51,6 +52,7 @@ class JdbcSwipeRepository(
             relaxation = relaxation,
             candidateUserIds = candidateUserIds,
             orderWindow = orderWindow,
+            expectedCellKey = expectedCellKey,
         )
 
     override suspend fun upsertDeckSession(

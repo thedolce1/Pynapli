@@ -67,7 +67,7 @@ internal fun buildSwipeDependencies(
     val matchSideEffectLiveness =
         com.pynapli.server.swipe
             .JdbcMatchSideEffectLiveness(dataSource)
-    // S2-3: the daily deck order and liker slots are keyed with a server-only secret.
+    // S2-3: the daily deck order and the hidden-distance placement are keyed with a server-only secret.
     com.pynapli.server.swipe.SwipeRankingKey
         .configure(config.swipeDeckTokenSecret)
     val swipeService =
