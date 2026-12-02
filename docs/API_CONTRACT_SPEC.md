@@ -181,7 +181,10 @@ id, key id and key are all set (deletion must be able to revoke).
   on Free and Social when the target is beyond the actor's real reach (SWIPE_IMPLEMENTATION_SPEC
   "Browse a city"), at home or in a browse (one code; S2-2 made its message place-neutral and the apps
   say which). Past 30 far attempts an hour the far target answers `429 RATE_LIMITED`; a target within
-  reach is never refused by that cap (S2-2).
+  reach is never refused by that cap (S2-2). Only ties the actor can see exempt a target (a thread in
+  their inbox, a match, a profile link, an announced trip); a view, Spark, like or album request
+  received never does. A swipe like or Pineapple Like toward a far person whose like on the actor is
+  live is accepted only with the match it makes, in the same response (reach-tie fix 2026-12-02).
 
 ### Place search (`POST /v1/places/search`, `POST /v1/places/resolve`, G3-F)
 
@@ -454,7 +457,8 @@ depth".
   `SwipeCardDto.beyondReach` (Boolean, default false: a "needs Select" hint. The like rule's distance,
   but counting only ties the viewer can already see: a conversation in their inbox, a match, a profile
   link, an announced trip; never "they liked, viewed or flirted with me", the paid Likes You). So a like
-  on a marked card may still be accepted. The rewound card carries `beyondReach` too. Clients send the
+  on a marked card may still be accepted, and then always with `match` set (the person liked the
+  viewer: "try it, match if mutual"). The rewound card carries `beyondReach` too. Clients send the
   like anyway (founder decision 2026-12-02, "try it, match if mutual"); on `DESTINATION_SELECT_REQUIRED`
   (or `RATE_LIMITED` from the far-attempt cap) they show the Select upsell and don't resend a like for
   that card in that deck. Pass is always free.
