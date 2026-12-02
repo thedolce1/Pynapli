@@ -136,11 +136,16 @@ class DestinationReachPolicy(
     }
 
     /**
-     * S2-2: which of [targetUserIds] [actorUserId] needs Select to like (the Swipe deck's per-card
-     * `beyondReach`), judged exactly as [requiresSelect] (ties, discoverable targets only, effective
-     * locations), in one query. [reachMeters] is the actor's own [contactReachMetersFor]; the caller
-     * passes it so a deck page reads the plan and sparse radius once. No side effects: nothing counts
-     * against the refusal cap.
+     * S2-2: which of [targetUserIds] the Swipe deck shows [actorUserId] as needing Select to like (the
+     * per-card `beyondReach` hint), in one query. The distance rule is [requiresSelect]'s (discoverable
+     * targets only, effective locations, the actor's real centre), but only the ties the actor can
+     * already see count (a conversation visible in their inbox, a match, a profile link, an announced
+     * trip). NOT "they liked, viewed or flirted with me", and not a conversation the target opened that
+     * the actor can't see yet: unlocking a far card for those would reveal them (the paid Likes You).
+     * So for such a target the hint says "needs Select" while the like itself ([decide]) is allowed;
+     * the app sends the like anyway (founder decision 2026-12-02, "try it, match if mutual").
+     * [reachMeters] is the actor's own [contactReachMetersFor]; the caller passes it so a deck page
+     * reads the plan and sparse radius once. No side effects: nothing counts against the refusal cap.
      */
     suspend fun beyondReachAmong(
         actorUserId: UUID,
@@ -176,7 +181,7 @@ enum class DestinationReachAnswer {
     BEYOND,
 }
 
-fun interface DestinationReachRepository {
+interface DestinationReachRepository {
     suspend fun reachOf(
         actorUserId: UUID,
         targetUserId: UUID,
@@ -185,18 +190,18 @@ fun interface DestinationReachRepository {
     ): DestinationReachAnswer
 
     /**
-     * S2-2: the targets among [targetUserIds] that [reachOf] would answer BEYOND for. The default asks
-     * one by one (fakes in tests); the JDBC repository answers a whole deck page in one query.
+     * S2-2: the Swipe deck's `beyondReach` hint for a page of targets: [reachOf]'s distance rule, but
+     * counting only the ties the actor can already see (see [DestinationReachPolicy.beyondReachAmong]).
+     * So a target [reachOf] answers TIED for because they liked, viewed or flirted with the actor (or
+     * opened a conversation the actor can't see yet) is still in this set. No default built on
+     * [reachOf]: its TIED does not say which tie, so it would disagree with the JDBC answer.
      */
     suspend fun beyondAmong(
         actorUserId: UUID,
         targetUserIds: List<UUID>,
         reachMeters: Int,
         actorWithoutLocationIsBeyond: Boolean,
-    ): Set<UUID> =
-        targetUserIds.filterTo(mutableSetOf()) { targetUserId ->
-            reachOf(actorUserId, targetUserId, reachMeters, actorWithoutLocationIsBeyond) == DestinationReachAnswer.BEYOND
-        }
+    ): Set<UUID>
 }
 
 class JdbcDestinationReachRepository(
@@ -356,11 +361,15 @@ class JdbcDestinationReachRepository(
         }
 
     /**
-     * S2-2: [reachOf] for a whole Swipe deck page in one statement. The same rules, in the same order:
-     * a tie is never beyond; a target that is not discoverable the way the Grid shows people (or has no
-     * location) is never beyond; an actor without a location is beyond everyone else when
+     * S2-2: the Swipe deck's `beyondReach` for a whole page in one statement. [reachOf]'s distance
+     * rules, in the same order: a target that is not discoverable the way the Grid shows people (or has
+     * no location) is never beyond; an actor without a location is beyond everyone else when
      * [actorWithoutLocationIsBeyond]; otherwise the target's EFFECTIVE point (Travel, else home) is
-     * judged cell to cell against [reachMeters] from the actor's effective point.
+     * judged cell to cell against [reachMeters] from the actor's effective point. Only ties the actor
+     * can already see exempt a target: a conversation visible in their inbox, a match, a profile link,
+     * an announced trip. Never "they liked, viewed or flirted with me" (the paid Likes You), and never a
+     * conversation the actor can't see yet (empty and opened by the target, or holding only messages
+     * moderation holds back).
      */
     override suspend fun beyondAmong(
         actorUserId: UUID,
@@ -415,11 +424,36 @@ class JdbcDestinationReachRepository(
                     CROSS JOIN actor a
                     WHERE t.discoverable
                       AND (t.home_geom IS NOT NULL OR t.travel_geom IS NOT NULL)
-                      -- Ties: never beyond reach, whatever the distance.
+                      -- Ties the actor can already see: never beyond reach, whatever the distance.
+                      -- A conversation counts only when the actor's inbox shows it (the inbox rule,
+                      -- JdbcMessagingConversationLookupSql: they opened it, or it holds a message
+                      -- visible to them; a match is its own tie below). An empty conversation the
+                      -- target opened, or one whose only message moderation holds, is invisible to
+                      -- the actor: unlocking the card for it would say "this person opened a chat".
                       AND NOT EXISTS (
-                          SELECT 1 FROM direct_conversations dc
-                          WHERE (dc.user_a_id = a.id AND dc.user_b_id = t.user_id)
-                             OR (dc.user_a_id = t.user_id AND dc.user_b_id = a.id)
+                          SELECT 1
+                          FROM direct_conversations dc
+                          JOIN conversations c ON c.id = dc.conversation_id
+                          WHERE ((dc.user_a_id = a.id AND dc.user_b_id = t.user_id)
+                              OR (dc.user_a_id = t.user_id AND dc.user_b_id = a.id))
+                            AND (
+                                c.created_by_user_id = a.id
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM messages hm
+                                    WHERE hm.conversation_id = c.id
+                                      AND (
+                                          (hm.deleted_at IS NOT NULL AND hm.moderation_status = 'visible')
+                                          OR (
+                                              hm.deleted_at IS NULL
+                                              AND (
+                                                  hm.moderation_status = 'visible'
+                                                  OR (hm.moderation_status = 'held' AND hm.sender_user_id = a.id)
+                                              )
+                                          )
+                                      )
+                                )
+                            )
                       )
                       AND NOT EXISTS (
                           SELECT 1 FROM matches m

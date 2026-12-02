@@ -702,6 +702,13 @@ class GridServiceTest {
                                 reachMeters: Int,
                                 actorWithoutLocationIsBeyond: Boolean,
                             ) = com.pynapli.server.location.DestinationReachAnswer.REACHABLE
+
+                            override suspend fun beyondAmong(
+                                actorUserId: UUID,
+                                targetUserIds: List<UUID>,
+                                reachMeters: Int,
+                                actorWithoutLocationIsBeyond: Boolean,
+                            ): Set<UUID> = emptySet()
                         },
                     subscriptionService = freeSubscriptionService(),
                     homeSparseRadius =
