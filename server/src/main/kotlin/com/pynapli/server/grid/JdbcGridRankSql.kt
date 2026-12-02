@@ -87,7 +87,8 @@ internal data class GridRankResult(
  *    transaction, so a test can commit a concurrent change at the riskiest moment.
  */
 internal class GridPrecutSeam(
-    val globalDriverCap: Int = PRECUT_GLOBAL_DRIVER_CAP,
+    // null (production): adaptive, see [adaptiveGlobalDriverCap]; a test may force either source.
+    val globalDriverCap: Int? = null,
     val afterCut: (() -> Unit)? = null,
 ) {
     companion object {
@@ -163,8 +164,26 @@ internal const val PRECUT_GROWTH: Int = 4
 internal const val PRECUT_MAX_PASSES: Int = 3
 internal const val PRECUT_FAR_SHORT_DIVISOR: Int = 4
 
-/** See [GridPrecutSeam.globalDriverCap]. */
+/** See [GridPrecutSeam.globalDriverCap]: the floor of the adaptive cap (small towns still read globally while the global set is tiny). */
 internal const val PRECUT_GLOBAL_DRIVER_CAP: Int = 2_000
+
+/**
+ * The global sets (hidden-distance members, visible profile albums) are read globally while they hold at
+ * most about as many rows as the radius holds homes: [n] homes lie within [cutKm] km, so the radius holds
+ * roughly n x (radius / cutKm)^2 (on a wide step: the 100 km part plus the two 5,000-nearest pools).
+ * Either source is exact; this only picks the cheaper one.
+ */
+private fun adaptiveGlobalDriverCap(
+    args: GridRankArgs,
+    n: Int,
+    cutKm: Int,
+): Int {
+    val radiusKm = minOf(args.radiusMeters, CoarseLocation.WIDE_RADIUS_ABOVE_METERS) / 1_000.0
+    val ratio = radiusKm / cutKm.coerceAtLeast(1)
+    val wideExtra = if (args.radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS) 10_000.0 else 0.0
+    val estimate = n * ratio * ratio + wideExtra
+    return estimate.coerceIn(PRECUT_GLOBAL_DRIVER_CAP.toDouble(), 1_000_000.0).toInt()
+}
 
 /** A cut: every candidate whose (order bucket, tiebreak) is below ([boundBucket], [boundTiebreak]), plus boosts. */
 private class GridPrecut(
@@ -233,7 +252,11 @@ private fun Connection.rankWithPrecut(
         if (cursor != null && cursor.boostBucket >= 1) cutKm = maxOf(cutKm, cursor.orderBucket / 1_000 + 1)
         if (cutKm > maxCutKm) return null
         val scanned = selectPrecut(args, n, cutKm)
-        val hidden = hiddenKeys ?: selectHiddenDistanceKeys(args, seam.globalDriverCap)
+        // Read the global set only while it is smaller than the homes this radius holds (estimated from
+        // this pass: n homes lie within cutKm), so neither source dominates (measured 2026-12-01: with
+        // 6,300 hidden members in a 60k metro the local walk cost ~230 ms, the global read far less).
+        val driverCap = seam.globalDriverCap ?: adaptiveGlobalDriverCap(args, n, cutKm)
+        val hidden = hiddenKeys ?: selectHiddenDistanceKeys(args, driverCap)
         if (hiddenKeys == null) {
             hiddenKeys = hidden
             profileCount("grid.rank.precutHidden", hidden.size)
@@ -250,7 +273,7 @@ private fun Connection.rankWithPrecut(
             }
             // The window reaches tier 2 inside the cut: exact only if nobody outside the cut can be tier 1.
             val exactIfNoTierOneOutside = lowestOutsiderTier == 1 && last.isExactUnderCut(cut, lowestOutsiderTier = 2)
-            if (exactIfNoTierOneOutside && !hasTierOneCandidateOutsideCut(args, cut, seam.globalDriverCap)) {
+            if (exactIfNoTierOneOutside && !hasTierOneCandidateOutsideCut(args, cut, driverCap)) {
                 return GridRankResult(rows = rows, pass = GridRankPass.PRECUT, cutKm = cutKm, cutSize = cut.ids.size, probed = true)
             }
         }
