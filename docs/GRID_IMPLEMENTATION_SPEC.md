@@ -329,61 +329,89 @@ map view (precise-looking pins work against location privacy).
 ### Dense pre-cut (2026-12-01, written, not yet measured)
 
 **Why.** EXPLAIN on 63,000 synthetic members: a viewer at the centre of a 60,000-member metro waited
-1.4 s for a cold first page (budget 800 ms p95), because every member in the radius went through the
-full rank join (users, profiles, settings, tier sets, filters; ~22 µs each) before the sort and the
-128-row LIMIT. Cost was linear in members within the radius.
+1.4 s for a cold first page (budget 800 ms p95). Every member in the radius went through the full rank
+join (users, profiles, settings, tier sets, filters; about 22 µs each) before the sort and the 128-row
+LIMIT, so cost was linear in members within the radius. The load seed packs its members 0.00008° apart
+(`scripts/grid-api-load-test.ps1`), so nearly all of them share order bucket 0. A cut by distance
+alone would still rank them all; the cut has to reach into the tiebreak.
 
-**What.** `queryGridRank` (`JdbcGridRankSql.rankWithPrecut`) first ranks a cut of the radius with the
-unchanged rank SQL, and keeps the answer only when it provably equals the full rank's rows. For a cut of
-K km the candidate set is:
+**What.** `queryGridRank` (`JdbcGridRankSql.rankWithPrecut`) first ranks a cut with the unchanged rank
+SQL. It keeps that answer only when it provably equals the full rank's rows. One pass:
 
-1. everyone whose home or active Travel point is within K km plus the 1.6 km cell slack (complete
-   whole-km buckets 0 to K-1, so a bucket is never cut mid-tiebreak);
-2. every boosted member in the radius (tier 0, from `boost_activations`);
-3. every member who hides distance, is in the radius, and whose location-independent bucket is under
-   K km (from the V142 partial index on Grid-visible hidden-distance members). A hidden member 20 km out
-   can sit in bucket 0, so a plain nearest-first cut would drop them.
+1. **K**: the km bucket of the n-th nearest stored home (a GiST nearest-first walk of n entries).
+2. **Bound B** (`selectPrecut`, one statement, no rank joins): the n-th smallest order key
+   (bucket, tiebreak) among homes and active Travel points within K km plus the 1.6 km cell slack.
+   It is never above (K km, 0), and on a deep page it is counted from the cursor's key.
+3. **Cut set C**:
+   - every scanned member with key below B;
+   - every boosted member in the radius (tier 0, from `boost_activations`);
+   - every member who hides distance, is in the radius, and has a key below B. These come from the
+     V142 partial index on Grid-visible hidden-distance members. A hidden member 20 km out can sit in
+     bucket 0, so a nearest-first cut alone would drop them.
 
-Members in 2 and 3 are kept only if the full pre-filter would hold them (padded radius; on 250 and
-500 km steps, the uncapped 100 km set or the 5,000-nearest pools), so the cut never adds anyone.
+   Boosted and hidden members are kept only if the full pre-filter would hold them: the padded
+   radius, or on 250 and 500 km steps the uncapped 100 km set or the 5,000-nearest pools. So the cut
+   never adds anyone the full rank would not consider.
+4. The rank SQL runs over C, passed in as an id array.
 
 **Invariants.**
-- Every key (tier, order bucket, tiebreak, id) depends only on the candidate, the viewer cell, the radius
-  step and the seed, never on who else is ranked. So a member in the cut gets exactly the key the full
-  rank gives them.
-- Anyone outside the cut is not boosted and has an order bucket of at least K km. A row is exact when
-  every outsider sorts after it: tier below m, or tier m with a bucket under K km. m is 1, or 2 when the
-  cursor is already in tier 2.
-- A tier-2 tail is exact only if nobody outside the cut can be tier 1. A conservative probe checks this:
-  "does any owner of an approved, visible public photo live in the radius outside the cut?" It ignores
-  dormancy and filters, so a yes only costs speed. The probe is instant on a photo-less seed and stops at
-  its first hit in a pictured metro.
+- Every key (tier, bucket, tiebreak, id) depends only on the candidate, the viewer cell, the radius step
+  and the seed, never on who else is ranked. So a member in C gets exactly the key the full rank gives
+  them.
+- A member who shows distance and has a key below B has a bucket under K, so the scan finds them and
+  keys them exactly. A scanned member who hides distance or travels may get a wrong scan key; that only
+  ever adds them to C.
+- So anyone outside C is not boosted and has a key of at least B. A returned row is exact when every
+  outsider sorts after it: tier below m, or tier m with a key below B. m is 1, or 2 when the cursor is
+  already in tier 2.
+- A tier-2 tail is exact only if nobody outside C can be tier 1. A conservative probe checks this:
+  "does any owner of an approved, visible public photo live in the radius outside C?" It ignores
+  dormancy and filters, so a yes only costs speed. It is instant on a photo-less seed and stops at its
+  first hit in a pictured metro, but a no in a pictured database reads every visible profile album.
 - A pass is accepted only when it fills the requested rows and its last row is exact. The test is
   monotone along the order. A short pass is never accepted, because a short window means "this is
   everyone" to the rank cache.
-- Otherwise K doubles, about four times the people. Once K would reach the radius, or pass 100 km on a
-  wide step, the full rank runs unchanged. So the answer is always the full rank's: same order, filters,
-  exclusions (self, blocks both ways, incognito, risk tier), cell-to-cell distances and privacy rules.
+- Otherwise n grows ×4, at most 3 passes, and stops early once K would reach the radius (100 km on a
+  wide step, so the G3-G pools stay untouched) or there are fewer than n homes. Then the full rank runs
+  unchanged. So the answer is always the full rank's: same order, filters, exclusions (self, blocks
+  both ways, incognito, risk tier), cell-to-cell distances and privacy rules.
 
-**Knobs.** The first K is the km bucket of the (4 × limit)-th nearest stored home: a GiST nearest-first
-walk of that many index entries. That is 512 for the 128-row window and scales with the count's and the
-online over-fetch's larger limits. A deep page starts at least one bucket past its cursor. Growth is ×2
-in K. The rank window (128), the cache key and contents, cursors and `rankToken` are unchanged. Deep
-locked pages (G3-D) and the count rank through the same function, each with a cut sized to its own
-limit and cursor.
+**Knobs.**
+- n starts at 4 × limit: 512 for the 128-row window. It scales with the count's and the online
+  over-fetch's larger limits.
+- The rank window (128), the cache key and contents, cursors and `rankToken` are unchanged.
+- Deep locked pages (G3-D) and the count go through the same function, each cut sized to its own limit
+  and cursor.
 
-**Still linear.** The heavy joins now run only over the cut. Two parts remain linear: the
-hidden-distance set (one md5 per Grid-visible hidden-distance member, read from the partial index) and,
-on a tier-2 tail, the probe. A selective filter can climb several cuts and end at the full rank, so its
-worst case is roughly 4/3 of today's cost.
+**Still linear (cheap per member, no joins).**
+- The scan computes a cell distance and one md5 for every home and Travel point within K km plus
+  1.6 km. For the packed load seed that is everyone in the cell, about 1–3 µs each against about 22 µs
+  for a rank row.
+- The hidden-distance set costs two md5s per Grid-visible hidden-distance member, read from the partial
+  index.
+- The probe runs only on a tier-2 tail.
+- A deep page's cut also holds everyone before its cursor, out to the cursor's bucket. So G3-D scroll
+  cost still grows with depth.
+- A selective filter can fail up to three passes, each ranking 4× the last cut, then run the full rank.
+  Its worst case is about 1.3× today's cost plus the passes, against about 2.2× for doubling a km cut.
 
 **Residual on wide steps.** A boosted or hidden member exactly at the 5,000th-nearest tie of a wide pool
 may be judged differently by the cut and the full rank. The two executions of the full rank can already
 disagree there.
 
 **Proof.** `GridRankPrecutEquivalenceTest` compares the cut against the reference (`precut = false`) row
-for row. Cases: first page (window and per viewer), deep pages past the window including a tier-2
-cursor, a selective filter, a count-sized window, a 250 km step, and an all-demoted photo-less cluster.
+for row:
+- first page, window and per viewer; asserts the cut answered and ranked under 1,000 of 3,000 people;
+- deep pages past the window, including a tier-2 cursor;
+- blocks both ways;
+- a selective filter;
+- a count-sized window;
+- a 250 km step;
+- an all-demoted photo-less cluster;
+- the load seed's one-cell shape, cut by tiebreak.
+
+Hides and contact blocks are not in the rank SQL (applied after it in `GridService`), so the test does
+not seed them.
 
 The rest of this section is the longer-term ranking intent, not shipped behaviour.
 
@@ -1069,7 +1097,7 @@ The shared rank window (`JdbcGridRepository.queryGridRankCached`, `candidateRank
 | Self | `JdbcGridRepository.kt` ~246 (`filterNot { it.userId == viewerUserId }`) | Yes |
 | Blocks (both ways) | `visibleToViewer` in `GridService.kt` (profile key `grid.visibility`), shared with the G2-4 count | Yes |
 | Hides and contact blocks | `GridService.kt` (lists), `visibleToViewer` (`grid.visibility`) | Yes |
-| Account status, profile visibility, `grid_visible`, incognito, visible-while-travelling, risk tier | Rank SQL `JdbcGridRankSql.kt` ~119-126, re-read for a window page by `GridOwnerRecheckSql.stillDiscoverableOnGrid` (`JdbcGridRepository.kt` ~71) | Yes, since G2-2 |
+| Account status, profile visibility, `grid_visible`, incognito, visible-while-travelling, risk tier | Rank SQL `JdbcGridRankSql.kt` (`base_candidates` WHERE), re-read for a window page by `GridOwnerRecheckSql.stillDiscoverableOnGrid` (`JdbcGridRepository.kt` ~71) | Yes, since G2-2 |
 | Photo moderation (thumbnail, partner mini) | Page hydration (`JdbcGridHydrationSql`), never cached | Yes |
 | linkedOnly, verified couples, partner filters, No single men, Haven't chatted (G2-4), travelling viewer, the G2-4 count | Never use the window (`isGridRankCacheEligible`, `JdbcGridRepository.kt` ~206) | n/a |
 | Visiting soon | Its own per-viewer query with every owner rule live (`queryVisitingSoonRank`), never cached, so no re-read is needed | n/a |

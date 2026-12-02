@@ -29,7 +29,8 @@ class GridRankPrecutEquivalenceTest :
         val farBoosted = UUID.fromString("00000000-0000-0000-0000-0000000f0002")
         val travellerIn = UUID.fromString("00000000-0000-0000-0000-0000000f0003")
         val travellerOut = UUID.fromString("00000000-0000-0000-0000-0000000f0004")
-        val farHidden = (1..30).map { UUID.fromString("00000000-0000-0000-0000-0000000f1%03d".format(it)) }
+        val packedViewer = UUID.fromString("00000000-0000-0000-0000-0000000f0005")
+        val farHidden =(1..30).map { UUID.fromString("00000000-0000-0000-0000-0000000f1%03d".format(it)) }
         val baseLongitude = -122.0
         val baseLatitude = 37.0
         val radius = 25_000
@@ -48,6 +49,9 @@ class GridRankPrecutEquivalenceTest :
                     }
                 }
             }
+
+        // Eligible, pictured, active core members (index % 10 == 0 sits nearest the centre).
+        val blocked by lazy { listOf(10, 20, 30, 40).map { memberId("precut-a-", it) } }
 
         beforeSpec {
             PynapliTestDatabase.reset()
@@ -78,15 +82,20 @@ class GridRankPrecutEquivalenceTest :
             dataSource.insertDiscoverableUser(travellerOut, "Traveller out", age = 34, longitude = baseLongitude + 0.001, latitude = baseLatitude)
             dataSource.insertApprovedProfilePhoto(travellerOut)
             dataSource.insertActiveTravelLocation(travellerOut, city = "Away", latitude = 40.0, longitude = -100.0)
-            // Blocks both ways and a quarantine.
-            dataSource.insertBlock(viewer, memberId("precut-a-", 1))
-            dataSource.insertBlock(memberId("precut-a-", 2), viewer)
-            dataSource.insertBlock(viewer, memberId("precut-a-", 19))
+            // Blocks both ways (on otherwise eligible members) and a quarantine.
+            blocked.forEachIndexed { index, id ->
+                if (index % 2 == 0) dataSource.insertBlock(viewer, id) else dataSource.insertBlock(id, viewer)
+            }
             dataSource.setRiskState(memberId("precut-a-", 4), score = 90, tier = "quarantine")
 
             // A photo-less cluster: every member demoted, as in the synthetic load seed.
             dataSource.insertDiscoverableUser(demotedViewer, "Demoted viewer", age = 30, longitude = 10.0, latitude = 50.0)
             dataSource.seedPrecutCluster("precut-b-", count = 800, 10.0, 50.0, withPhotos = false)
+
+            // The load seed's shape (scripts/grid-api-load-test.ps1): everyone packed 0.00008 degrees
+            // apart, so almost all of them share bucket 0 and only the tiebreak can cut them.
+            dataSource.insertDiscoverableUser(packedViewer, "Packed viewer", age = 30, longitude = 20.0, latitude = 45.0)
+            dataSource.insertDenseDiscoverableUsers(count = 2_000, baseLongitude = 20.0, baseLatitude = 45.0)
             dataSource.analyzeGridPlannerTables()
         }
 
@@ -144,7 +153,8 @@ class GridRankPrecutEquivalenceTest :
             // Per viewer (uncached path): self and blocks both ways excluded in SQL, limit + 1.
             val perViewer = assertSameAsFull(limit = 129, perViewer = true)
             assertEquals(GridRankPass.PRECUT, perViewer.pass)
-            assertFalse(memberId("precut-a-", 1) in perViewer.rows.map { it.userId })
+            // The rank joins ran over a few hundred people, not the 3,000 in the cluster.
+            assertTrue(assertNotNull(window.cutSize) < 1_000, "cut size ${window.cutSize}")
         }
 
         "deep pages past the window, including a tier-2 cursor, equal the full rank" {
@@ -153,6 +163,9 @@ class GridRankPrecutEquivalenceTest :
             val everyoneIds = everyone.map { it.userId }
             assertTrue(travellerIn in everyoneIds, "a traveller is ranked where they travel")
             assertFalse(travellerOut in everyoneIds, "a traveller is never ranked by home")
+            blocked.forEach { assertFalse(it in everyoneIds, "blocked either way") }
+            val exclusionFree = rank(viewer, limit = 3_500, precut = false).rows.map { it.userId }
+            blocked.forEach { assertTrue(it in exclusionFree, "a block is per viewer, never in the shared window SQL") }
             val firstDemoted = everyone.indexOfFirst { it.boostBucket == 2 }
             assertTrue(firstDemoted > 0)
             listOf(127, 300, firstDemoted + 50, everyone.size - 60).forEach { at ->
@@ -183,6 +196,15 @@ class GridRankPrecutEquivalenceTest :
             assertEquals(GridRankPass.PRECUT, window.pass)
             assertTrue(window.rows.all { it.boostBucket == 2 })
             assertSameAsFull(who = demotedViewer, limit = 129, perViewer = true)
+        }
+
+        "a cluster packed into one cell is cut by tiebreak and equals the full rank" {
+            val window = assertSameAsFull(who = packedViewer, limit = 128)
+            assertEquals(GridRankPass.PRECUT, window.pass)
+            assertTrue(assertNotNull(window.cutSize) < 1_000, "cut size ${window.cutSize}")
+            assertSameAsFull(who = packedViewer, limit = 129, perViewer = true)
+            val everyone = rank(packedViewer, limit = 2_100, precut = false, perViewer = true).rows
+            assertSameAsFull(who = packedViewer, limit = 129, perViewer = true, cursor = everyone[700].anchor())
         }
     })
 

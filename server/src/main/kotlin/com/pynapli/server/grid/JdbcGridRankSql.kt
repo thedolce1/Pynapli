@@ -6,7 +6,6 @@ import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.location.viewerCenterGeomSql
 import com.pynapli.server.profiling.profileCount
 import java.sql.Connection
-import java.sql.PreparedStatement
 import java.util.UUID
 
 /**
@@ -29,8 +28,8 @@ import java.util.UUID
  * tonight/intents/linkedOnly) stay in this SQL because they define the cache
  * class. Only per-viewer IDENTITY exclusions move out.
  *
- * Dense pre-cut (2026-12-01): with [precut] on (the default) the rank first runs over a nearest-first
- * cut of the radius and returns it only when it provably equals the full rank's rows; otherwise it
+ * Dense pre-cut (2026-12-01): with [precut] on (the default) the rank first runs over a cut holding
+ * the smallest order keys near the viewer and returns it only when it provably equals the full rank's rows; otherwise it
  * runs the full rank, unchanged. See [rankWithPrecut]. `precut = false` is the reference path tests
  * compare against.
  */
@@ -65,11 +64,15 @@ internal fun Connection.queryGridRank(
 /** Which pass produced a rank: a certified dense pre-cut, or the full rank over everyone in the radius. */
 internal enum class GridRankPass { PRECUT, FULL }
 
-/** [queryGridRank] plus how it was answered ([cutKm] is the accepted cut, in whole km). For tests and profiling. */
+/**
+ * [queryGridRank] plus how it was answered: on a cut pass, [cutKm] is the scan radius in whole km and
+ * [cutSize] how many candidates the rank joins ran over. For tests and profiling.
+ */
 internal data class GridRankResult(
     val rows: List<GridRankRow>,
     val pass: GridRankPass,
     val cutKm: Int? = null,
+    val cutSize: Int? = null,
 )
 
 /** [queryGridRank], also saying which pass answered it. */
@@ -104,7 +107,7 @@ internal fun Connection.queryGridRankTraced(
             cut
         } else {
             if (precut) profileCount("grid.rank.precutFull")
-            GridRankResult(rows = runGridRank(args, cutKm = null), pass = GridRankPass.FULL)
+            GridRankResult(rows = runGridRank(args, cutIds = null), pass = GridRankPass.FULL)
         }
     }
 }
@@ -120,67 +123,84 @@ private data class GridRankArgs(
     val hiddenFromViewerIds: Set<UUID>,
     val browseCenter: BrowseCenter?,
 )
-
 /**
- * The first cut takes the complete km buckets out to the bucket of the ([PRECUT_HEADROOM] x limit)-th
- * nearest home, so after the usual eligibility and filter losses it still holds a full window.
+ * The first cut holds the [PRECUT_HEADROOM] x limit smallest order keys near the viewer, so after the
+ * usual eligibility and filter losses it still fills the window. Each failed pass multiplies it by
+ * [PRECUT_GROWTH]; after [PRECUT_MAX_PASSES] the full rank runs.
  */
 internal const val PRECUT_HEADROOM: Int = 4
+internal const val PRECUT_GROWTH: Int = 4
+internal const val PRECUT_MAX_PASSES: Int = 3
+
+/** A cut: every candidate whose (order bucket, tiebreak) is below ([boundBucket], [boundTiebreak]), plus boosts. */
+private class GridPrecut(
+    val boundBucket: Int,
+    val boundTiebreak: Long,
+    val ids: List<UUID>,
+)
 
 /**
  * Dense pre-cut. The keyset order is (tier, order bucket, tiebreak, id), where the order bucket is the
  * whole-km cell-to-cell distance for people who show distance and a location-independent pseudo-random
- * km for people who hide it (V95). For a cut of K km the candidate set C is:
- *  (a) everyone whose home or active Travel point is within K km + cell slack (complete buckets 0..K-1,
- *      so no bucket is cut mid-tiebreak),
- *  (b) every boosted member in the radius (tier 0),
- *  (c) every hidden-distance member in the radius whose hidden bucket is under K km.
- * Anyone outside C is therefore not boosted and has order bucket >= K km. Ranking C with the unchanged
- * rank SQL gives every member exactly the key the full rank gives them (keys depend only on the
- * candidate, the viewer cell, the radius step and the seed), so a returned row is exact when every
- * outsider sorts after it: tier < m, or tier = m with bucket < K, where m (the lowest tier an outsider
- * after the cursor can have) is 1, or 2 when the cursor is already in tier 2 or a probe shows no
- * outsider can be tier 1 ([hasTierOneCandidateOutsideCut]). A pass is accepted only when it fills
- * [GridRankArgs.limit] rows and its LAST row is exact (the order is monotone in that test); a short
- * pass is never accepted, since a short window means "this is everyone". Otherwise K doubles (about
- * four times the people) until it would reach the radius, or 100 km on a wide step (so the G3-G wide
- * pools stay untouched), and then the caller runs the full rank. Returns null when no cut applies.
+ * km for people who hide it (V95), and the tiebreak is md5 of the viewer-cell seed and the id. None of
+ * these depends on who else is ranked, so they can be computed for a member without the rank's joins.
+ *
+ * A pass picks K, the km bucket of the n-th nearest home (a GiST nearest-first walk of n entries), and a
+ * key bound B = the n-th smallest (bucket, tiebreak) among homes and Travel points within K km + cell
+ * slack (computed with no joins: [selectPrecut]), never above (K km, 0). The cut set C is everyone in
+ * that scan with key below B, every boosted member in the radius, and every hidden-distance member in
+ * the radius with key below B. Anyone outside C is not boosted and has key >= B, because a member who
+ * shows distance with key below B has a bucket under K and so is in the scan, keyed exactly. The rank
+ * SQL runs unchanged over C, and a returned row is exact when every outsider sorts after it: tier < m,
+ * or tier = m with key below B, where m (the lowest tier an outsider after the cursor can have) is 1, or
+ * 2 when the cursor is already in tier 2 or a probe shows no outsider can be tier 1
+ * ([hasTierOneCandidateOutsideCut]). A pass is accepted only when it fills [GridRankArgs.limit] rows and
+ * its LAST row is exact (the order is monotone in that test); a short pass is never accepted, since a
+ * short window means "this is everyone". The key bound (not a km cut) is what keeps a metro packed into
+ * one cell bounded: bucket 0 is cut by tiebreak, exactly where the full rank's order would cut it.
+ * Returns null when no cut applies or none certified, and the caller runs the full rank.
  */
 private fun Connection.rankWithPrecut(args: GridRankArgs): GridRankResult? {
     if (args.limit <= 0) return null
-    // The largest cut strictly inside the radius; on a 250/500 km step at most 100 km, which keeps (a)
-    // inside the uncapped 100 km part of the wide pre-filter.
+    // The largest scan strictly inside the radius; on a 250/500 km step at most 100 km, which keeps the
+    // scan inside the uncapped 100 km part of the wide pre-filter.
     val maxCutKm = (minOf(args.radiusMeters, CoarseLocation.WIDE_RADIUS_ABOVE_METERS + 1) - 1) / 1_000
     if (maxCutKm < 1) return null
     val cursor = args.cursor
-    var cutKm = nthNearestHomeKm(args, n = args.limit * PRECUT_HEADROOM) ?: return null
-    // A deeper page needs everything up to the cursor's bucket, plus at least one bucket past it.
-    if (cursor != null && cursor.boostBucket >= 1) cutKm = maxOf(cutKm, cursor.orderBucket / 1_000 + 1)
     // Outsiders are never boosted; after a tier-2 cursor every outsider still to come is tier 2.
     val lowestOutsiderTier = maxOf(1, cursor?.boostBucket ?: 0)
-    while (cutKm <= maxCutKm) {
-        val rows = runGridRank(args, cutKm)
+    var n = args.limit * PRECUT_HEADROOM
+    repeat(PRECUT_MAX_PASSES) {
+        var cutKm = nthNearestHomeKm(args, n) ?: return null
+        // A deeper page needs the cursor's bucket inside the scan.
+        if (cursor != null && cursor.boostBucket >= 1) cutKm = maxOf(cutKm, cursor.orderBucket / 1_000 + 1)
+        if (cutKm > maxCutKm) return null
+        val cut = selectPrecut(args, n, cutKm)
+        val rows = runGridRank(args, cut.ids)
         if (rows.size >= args.limit) {
             val last = rows.last()
-            if (last.isExactUnderCut(cutKm, lowestOutsiderTier)) {
-                return GridRankResult(rows = rows, pass = GridRankPass.PRECUT, cutKm = cutKm)
+            if (last.isExactUnderCut(cut, lowestOutsiderTier)) {
+                return GridRankResult(rows = rows, pass = GridRankPass.PRECUT, cutKm = cutKm, cutSize = cut.ids.size)
             }
             // The window reaches tier 2 inside the cut: exact only if nobody outside the cut can be tier 1.
-            val exactIfNoTierOneOutside = lowestOutsiderTier == 1 && last.isExactUnderCut(cutKm, lowestOutsiderTier = 2)
-            if (exactIfNoTierOneOutside && !hasTierOneCandidateOutsideCut(args, cutKm)) {
-                return GridRankResult(rows = rows, pass = GridRankPass.PRECUT, cutKm = cutKm)
+            val exactIfNoTierOneOutside = lowestOutsiderTier == 1 && last.isExactUnderCut(cut, lowestOutsiderTier = 2)
+            if (exactIfNoTierOneOutside && !hasTierOneCandidateOutsideCut(args, cut)) {
+                return GridRankResult(rows = rows, pass = GridRankPass.PRECUT, cutKm = cutKm, cutSize = cut.ids.size)
             }
         }
         profileCount("grid.rank.precutGrow")
-        cutKm *= 2
+        n *= PRECUT_GROWTH
     }
     return null
 }
 
 private fun GridRankRow.isExactUnderCut(
-    cutKm: Int,
+    cut: GridPrecut,
     lowestOutsiderTier: Int,
-): Boolean = boostBucket < lowestOutsiderTier || (boostBucket == lowestOutsiderTier && orderBucket < cutKm * 1_000)
+): Boolean {
+    val keyBelowBound = orderBucket < cut.boundBucket || (orderBucket == cut.boundBucket && orderTiebreak < cut.boundTiebreak)
+    return boostBucket < lowestOutsiderTier || (boostBucket == lowestOutsiderTier && keyBelowBound)
+}
 
 private fun viewerLocationCte(browseCenter: BrowseCenter?): String =
     """
@@ -202,8 +222,8 @@ private fun viewerLocationCte(browseCenter: BrowseCenter?): String =
 
 /**
  * The km bucket (floor + 1) of the [n]-th nearest stored home to the viewer's cell: a GiST
- * nearest-first walk of [n] index entries, whatever the density. Only picks the first cut; exactness
- * never depends on it. Null when fewer than [n] homes exist.
+ * nearest-first walk of [n] index entries, whatever the density. Only sizes the scan; exactness never
+ * depends on it. Null when fewer than [n] homes exist.
  */
 private fun Connection.nthNearestHomeKm(
     args: GridRankArgs,
@@ -231,17 +251,24 @@ private fun Connection.nthNearestHomeKm(
 }
 
 /**
- * CTEs of the cut set C for a cut of K km (see [rankWithPrecut]), ending in `nearby_ids`, the name the
- * rank SQL reads, so the tier sets and base_candidates run over C only. Bound by [bindPrecutIds].
- *
- * (b) and (c) are driven from their own small sets (active boosts; hidden-distance members, from the
- * V142 partial index, whose pseudo-random bucket is under K) and kept only if they are in the full
- * pre-filter: home or Travel point within the padded radius, or on a wide step within the uncapped
- * 100 km part or the bounded nearest-first pools, exactly the membership [CoarseLocation.nearbyIdsSql]
- * gives. (a) needs no membership test: K km + slack is inside the padded radius (or the 100 km part).
+ * The cut for one pass (see [rankWithPrecut]), in one statement with no rank joins:
+ *  - cut_scan: every home and active Travel point within [cutKm] km + cell slack, keyed as if it showed
+ *    distance (cell-to-cell bucket of that point, tiebreak). A member who hides distance or travels may
+ *    get a key here that is not their real one; that only ever adds them, never drops anyone.
+ *  - cut_bound: the [n]-th smallest key under [cutKm] km (after the cursor, on a deep page), else
+ *    ([cutKm] km, 0).
+ *  - the ids: scan rows below the bound, active boosts, and Grid-visible hidden-distance members (V142
+ *    partial index) whose real key is below the bound; the last two only if the full pre-filter would
+ *    hold them (padded radius, or on a 250/500 km step the uncapped 100 km set or the nearest-first
+ *    pools), exactly the membership [CoarseLocation.nearbyIdsSql] gives, so the cut never adds anyone
+ *    the full rank would not consider. Scan rows need no such test: [cutKm] km + slack lies inside it.
  */
-private fun precutIdsCtes(radiusMeters: Int): String {
-    val wide = radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS
+private fun Connection.selectPrecut(
+    args: GridRankArgs,
+    n: Int,
+    cutKm: Int,
+): GridPrecut {
+    val wide = args.radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS
     val widePoolCte =
         if (wide) {
             "precut_wide_pool AS (\n" + CoarseLocation.widePoolIdsSql() + "\n),\n"
@@ -250,23 +277,43 @@ private fun precutIdsCtes(radiusMeters: Int): String {
         }
     val widePoolMembership =
         if (wide) "OR cut_extra.user_id IN (SELECT cut_wp.user_id FROM precut_wide_pool cut_wp)" else ""
-    val cutIds =
+    val cutSql =
         """
-        nearby_ids AS MATERIALIZED (
-            -- (a) complete km buckets: every home or active Travel point within the cut plus cell slack.
-            SELECT cut_home.user_id
+        cut_scan AS MATERIALIZED (
+            SELECT scan_home.user_id,
+                   pynapli_order_bucket_m(true, pynapli_coarse_distance_m(v.geom, scan_home.geom), ?::integer, ?::text, scan_home.user_id) AS b,
+                   pynapli_order_tiebreak(?::text, scan_home.user_id) AS t
             FROM viewer_location v
-            JOIN user_locations cut_home ON ST_DWithin(v.geom, cut_home.geom, ?)
-            UNION
-            SELECT cut_travel.user_id
+            JOIN user_locations scan_home ON ST_DWithin(v.geom, scan_home.geom, ?)
+            UNION ALL
+            SELECT scan_travel.user_id,
+                   pynapli_order_bucket_m(true, pynapli_coarse_distance_m(v.geom, scan_travel.geom), ?::integer, ?::text, scan_travel.user_id) AS b,
+                   pynapli_order_tiebreak(?::text, scan_travel.user_id) AS t
             FROM viewer_location v
-            JOIN travel_locations cut_travel
-              ON cut_travel.status = 'active'
-             AND cut_travel.active_until IS NULL
-             AND ST_DWithin(v.geom, cut_travel.geom, ?)
+            JOIN travel_locations scan_travel
+              ON scan_travel.status = 'active'
+             AND scan_travel.active_until IS NULL
+             AND ST_DWithin(v.geom, scan_travel.geom, ?)
+        ),
+        cut_bound AS MATERIALIZED (
+            SELECT COALESCE(nth.b, ?::integer) AS bound_b,
+                   COALESCE(nth.t, 0::bigint) AS bound_t
+            FROM (SELECT 1 AS one) one_row
+            LEFT JOIN LATERAL (
+                SELECT s.b, s.t
+                FROM cut_scan s
+                WHERE s.b < ?::integer
+                  AND (?::boolean = false OR (s.b, s.t) >= (?::integer, ?::bigint))
+                ORDER BY s.b, s.t
+                LIMIT 1 OFFSET ?
+            ) nth ON true
+        ),
+        cut_ids AS (
+            SELECT s.user_id
+            FROM cut_scan s
+            CROSS JOIN cut_bound cb
+            WHERE (s.b, s.t) < (cb.bound_b, cb.bound_t)
             UNION
-            -- (b) boosted and (c) hidden-distance members whose bucket falls inside the cut, wherever
-            -- they are in the radius.
             SELECT cut_extra.user_id
             FROM viewer_location v
             JOIN (
@@ -277,10 +324,14 @@ private fun precutIdsCtes(radiusMeters: Int): String {
                 UNION
                 SELECT cut_hd.user_id
                 FROM discovery_settings cut_hd
+                CROSS JOIN cut_bound hd_cb
                 WHERE cut_hd.show_distance = false
                   AND cut_hd.grid_visible = true
                   AND cut_hd.incognito = false
-                  AND pynapli_order_bucket_m(false, 0::double precision, ?::integer, ?::text, cut_hd.user_id) < ?::integer
+                  AND (
+                      pynapli_order_bucket_m(false, 0::double precision, ?::integer, ?::text, cut_hd.user_id),
+                      pynapli_order_tiebreak(?::text, cut_hd.user_id)
+                  ) < (hd_cb.bound_b, hd_cb.bound_t)
             ) cut_extra ON true
             LEFT JOIN user_locations cut_extra_home ON cut_extra_home.user_id = cut_extra.user_id
             WHERE ST_DWithin(v.geom, cut_extra_home.geom, ?)
@@ -294,39 +345,53 @@ private fun precutIdsCtes(radiusMeters: Int): String {
                )
                $widePoolMembership
         )
+        SELECT cb.bound_b,
+               cb.bound_t,
+               ARRAY(SELECT c.user_id FROM cut_ids c) AS ids
+        FROM cut_bound cb
         """.trimIndent()
-    return widePoolCte + cutIds
-}
-
-/** Binds [precutIdsCtes] from [startIndex], in SQL order; returns the next free index. */
-private fun PreparedStatement.bindPrecutIds(
-    startIndex: Int,
-    radiusMeters: Int,
-    cutKm: Int,
-    orderSeed: String,
-): Int {
-    var index = startIndex
-    val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
-    val wide = radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS
-    if (wide) {
-        // precut_wide_pool: the two capped nearest-first pools, padded radius each.
-        setDouble(index++, paddedRadius)
-        setDouble(index++, paddedRadius)
-    }
-    // (a) the cut plus cell slack, home then Travel.
+    val sql = "WITH " + viewerLocationCte(args.browseCenter) + ",\n" + widePoolCte + cutSql
+    val cursor = args.cursor?.takeIf { it.boostBucket >= 1 }
+    val paddedRadius = args.radiusMeters + CoarseLocation.CELL_PAD_METERS
     val cutPadded = cutKm * 1_000.0 + CoarseLocation.CELL_PAD_METERS
-    setDouble(index++, cutPadded)
-    setDouble(index++, cutPadded)
-    // (c) hidden bucket: radius step, seed, then the cut in metres.
-    setInt(index++, radiusMeters)
-    setString(index++, orderSeed)
-    setInt(index++, cutKm * 1_000)
-    // (b)/(c) membership in the pre-filter: padded radius, or on a wide step the uncapped 100 km part.
-    val membership =
-        if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.CELL_PAD_METERS else paddedRadius
-    setDouble(index++, membership)
-    setDouble(index++, membership)
-    return index
+    return prepareStatement(sql).use { statement ->
+        var index = 1
+        statement.setObject(index++, args.viewerUserId)
+        if (wide) {
+            // precut_wide_pool: the two capped nearest-first pools, padded radius each.
+            statement.setDouble(index++, paddedRadius)
+            statement.setDouble(index++, paddedRadius)
+        }
+        // cut_scan, homes then Travel points: radius step, seed (bucket), seed (tiebreak), scan radius.
+        repeat(2) {
+            statement.setInt(index++, args.radiusMeters)
+            statement.setString(index++, args.orderSeed)
+            statement.setString(index++, args.orderSeed)
+            statement.setDouble(index++, cutPadded)
+        }
+        // cut_bound: fallback bucket, bucket ceiling, cursor gate + key, offset.
+        statement.setInt(index++, cutKm * 1_000)
+        statement.setInt(index++, cutKm * 1_000)
+        statement.setBoolean(index++, cursor != null)
+        statement.setObject(index++, cursor?.orderBucket)
+        statement.setObject(index++, cursor?.orderTiebreak)
+        statement.setInt(index++, (n - 1).coerceAtLeast(0))
+        // Hidden-distance key: radius step, seed (bucket), seed (tiebreak).
+        statement.setInt(index++, args.radiusMeters)
+        statement.setString(index++, args.orderSeed)
+        statement.setString(index++, args.orderSeed)
+        // Pre-filter membership of boosts and hidden-distance members: padded radius, or on a wide step
+        // the uncapped 100 km part (the pools are tested by the IN above).
+        val membership =
+            if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.CELL_PAD_METERS else paddedRadius
+        statement.setDouble(index++, membership)
+        statement.setDouble(index, membership)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            val ids = (rs.getArray("ids").array as Array<*>).map { it as UUID }
+            GridPrecut(boundBucket = rs.getInt("bound_b"), boundTiebreak = rs.getLong("bound_t"), ids = ids)
+        }
+    }
 }
 
 /**
@@ -334,17 +399,17 @@ private fun PreparedStatement.bindPrecutIds(
  * Tier 1 needs an approved, ready, visible public photo (GridActivitySql.demoted), so this asks whether
  * any owner of one lives in the padded radius (home or active Travel point) outside the cut set. It
  * ignores dormancy, eligibility and filters, so a "yes" may be false (costs a bigger cut, never
- * correctness); a "no" is exact. Driven from the photo owners, so it is instant when nobody has photos
- * (the synthetic load seed) and stops at the first hit in a pictured metro.
+ * correctness); a "no" is exact. Driven from the profile albums: instant when nobody has photos (the
+ * synthetic load seed), stops at the first hit in a pictured metro, but a "no" in a pictured database
+ * reads every visible profile album.
  */
 private fun Connection.hasTierOneCandidateOutsideCut(
     args: GridRankArgs,
-    cutKm: Int,
+    cut: GridPrecut,
 ): Boolean {
     val sql =
         """
-        WITH ${viewerLocationCte(args.browseCenter)},
-        ${precutIdsCtes(args.radiusMeters)}
+        WITH ${viewerLocationCte(args.browseCenter)}
         SELECT EXISTS (
             SELECT 1
             FROM viewer_location v
@@ -353,7 +418,7 @@ private fun Connection.hasTierOneCandidateOutsideCut(
              AND probe_ma.visibility_status = 'visible'
              AND probe_ma.deleted_at IS NULL
             LEFT JOIN user_locations probe_home ON probe_home.user_id = probe_ma.owner_user_id
-            WHERE NOT EXISTS (SELECT 1 FROM nearby_ids probe_c WHERE probe_c.user_id = probe_ma.owner_user_id)
+            WHERE NOT (probe_ma.owner_user_id = ANY(?::uuid[]))
               AND EXISTS (
                   SELECT 1
                   FROM media_album_items probe_mai
@@ -382,12 +447,11 @@ private fun Connection.hasTierOneCandidateOutsideCut(
         ) AS tier_one_outside
         """.trimIndent()
     return prepareStatement(sql).use { statement ->
-        var index = 1
-        statement.setObject(index++, args.viewerUserId)
-        index = statement.bindPrecutIds(index, args.radiusMeters, cutKm, args.orderSeed)
         val paddedRadius = args.radiusMeters + CoarseLocation.CELL_PAD_METERS
-        statement.setDouble(index++, paddedRadius)
-        statement.setDouble(index, paddedRadius)
+        statement.setObject(1, args.viewerUserId)
+        statement.setArray(2, createArrayOf("uuid", cut.ids.toTypedArray()))
+        statement.setDouble(3, paddedRadius)
+        statement.setDouble(4, paddedRadius)
         statement.executeQuery().use { rs ->
             rs.next()
             rs.getBoolean("tier_one_outside")
@@ -396,23 +460,23 @@ private fun Connection.hasTierOneCandidateOutsideCut(
 }
 
 /**
- * One rank pass. [cutKm] null is the full rank over everyone in the radius (the SQL as it was before
- * the pre-cut); otherwise `nearby_ids` is the cut set of [precutIdsCtes] and everything after it is
+ * One rank pass. [cutIds] null is the full rank over everyone in the radius (the SQL as it was before
+ * the pre-cut); otherwise `nearby_ids` is the cut set from [selectPrecut] and everything after it is
  * the same SQL.
  */
 private fun Connection.runGridRank(
     args: GridRankArgs,
-    cutKm: Int?,
+    cutIds: List<UUID>?,
 ): List<GridRankRow> {
     val radiusMeters = args.radiusMeters
     val cursor = args.cursor
     val userSpecificViewerId = args.userSpecificViewerId
     val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
     val candidateIdsCtes =
-        if (cutKm == null) {
+        if (cutIds == null) {
             "nearby_ids AS (\n" + CoarseLocation.nearbyIdsSql(radiusMeters) + "\n)"
         } else {
-            precutIdsCtes(radiusMeters)
+            "nearby_ids AS MATERIALIZED (\nSELECT unnest(?::uuid[]) AS user_id\n)"
         }
     val sql =
         """
@@ -424,7 +488,7 @@ private fun Connection.runGridRank(
         -- membership test in base_candidates never misses a candidate.
         -- G3-G: above 100 km (the 250 and 500 km steps) the two lookups are nearest-first and capped
         -- (CoarseLocation.nearbyIdsSql), so a wide step in a dense metro stays bounded.
-        -- Dense pre-cut: on a cut pass nearby_ids is the cut set instead (precutIdsCtes).
+        -- Dense pre-cut: on a cut pass nearby_ids is the cut set instead (selectPrecut).
         $candidateIdsCtes,
         -- Rank tier inputs (plan G3) for the nearby candidates only: one set each, which the planner
         -- builds once and hash-joins (G2-2 ticket 6). No bind parameters.
@@ -551,12 +615,12 @@ private fun Connection.runGridRank(
         // Bound in SQL order; the running index keeps added placeholders from shifting the rest.
         var index = 1
         statement.setObject(index++, args.viewerUserId)
-        if (cutKm == null) {
+        if (cutIds == null) {
             // nearby_ids index pre-filter radius (home GPS + travel point), padded by the cell slack.
             statement.setDouble(index++, paddedRadius)
             statement.setDouble(index++, paddedRadius)
         } else {
-            index = statement.bindPrecutIds(index, radiusMeters, cutKm, args.orderSeed)
+            statement.setArray(index++, createArrayOf("uuid", cutIds.toTypedArray()))
         }
         // self exclusion gate.
         statement.setNullableUuid(index++, userSpecificViewerId)
