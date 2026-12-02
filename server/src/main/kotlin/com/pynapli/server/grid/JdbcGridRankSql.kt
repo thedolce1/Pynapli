@@ -100,8 +100,13 @@ internal fun Connection.queryGridRankTraced(
             hiddenFromViewerIds = hiddenFromViewerIds,
             browseCenter = browseCenter,
         )
+    // The pre-cut is exact only if its statements read ONE snapshot (review 2026-12-01: under READ
+    // COMMITTED a viewer moving, or a far member boosting, between the cut and the rank could leave
+    // holes in the page). withPinnedJoinOrder gives a REPEATABLE READ snapshot only when it owns the
+    // transaction; inside a caller's transaction the full rank runs (one statement, always complete).
+    val ownsTransaction = autoCommit
     return withPinnedJoinOrder {
-        val cut = if (precut) rankWithPrecut(args) else null
+        val cut = if (precut && ownsTransaction) rankWithPrecut(args) else null
         if (cut != null) {
             profileCount("grid.rank.precut")
             cut
@@ -677,13 +682,17 @@ private fun Connection.runGridRank(
  * planner otherwise spends as long searching join orders across the tier sets and filter fragments
  * as the query takes to run (measured: 48 -> 38 ms per rank under 10 concurrent clients). A caller
  * already inside a transaction keeps the planner's own choice, since SET LOCAL would outlive the rank.
- * The dense pre-cut's passes (estimate, cut ranks, probe, full rank) all run inside the one transaction.
+ * The dense pre-cut's passes (estimate, cut ranks, probe, full rank) all run inside the one transaction,
+ * at REPEATABLE READ READ ONLY so they all see one snapshot.
  */
 internal inline fun <T> Connection.withPinnedJoinOrder(block: () -> T): T {
     if (!autoCommit) return block()
     autoCommit = false
     try {
         createStatement().use { statement ->
+            // One snapshot for every statement of the rank (the dense pre-cut runs several). Read-only
+            // REPEATABLE READ never raises serialization failures. Must come before any query.
+            statement.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             statement.execute("SET LOCAL join_collapse_limit = 1")
             statement.execute("SET LOCAL from_collapse_limit = 1")
         }
