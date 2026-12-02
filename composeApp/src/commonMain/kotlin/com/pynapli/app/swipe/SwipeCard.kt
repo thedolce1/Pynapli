@@ -8,8 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -325,15 +327,24 @@ internal fun SwipeCard(
             if (isTop) {
                 SwipeStamps(dragState = dragState, physics = physics)
             }
-            if (card.beyondReach) {
-                // S2-2: liking this person may need Select (the deck line says why). A hint only: the
-                // like is still sent, and it lands when there is a tie.
-                SwipeNeedsSelectPill(
+            if (card.beyondReach || card.outsideYourFilters) {
+                Column(
                     modifier =
                         Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 18.dp, top = 22.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (card.beyondReach) {
+                        // S2-2: liking this person may need Select (the deck line says why). A hint
+                        // only: the like is still sent, and it lands when there is a tie.
+                        SwipeNeedsSelectPill()
+                    }
+                    if (card.outsideYourFilters) {
+                        // S2-3: dealt because the deck ran thin and a soft filter was relaxed.
+                        SwipeOutsideFiltersTag()
+                    }
+                }
             }
             SwipeCardFooter(
                 card = card,

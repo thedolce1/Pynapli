@@ -39,4 +39,7 @@ internal object SwipeTestTags {
 
     // S2-2: the "Needs Select" hint on a card marked beyond reach (its like is still sent).
     const val NEEDS_SELECT_PILL = "swipe-card-needs-select-pill"
+
+    // S2-3: the "Outside your filters" tag on a card the server dealt by relaxing a soft filter.
+    const val OUTSIDE_FILTERS_TAG = "swipe-card-outside-filters-tag"
 }
