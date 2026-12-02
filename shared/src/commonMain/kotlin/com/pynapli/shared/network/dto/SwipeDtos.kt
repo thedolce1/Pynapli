@@ -119,6 +119,11 @@ data class SwipeCardDto(
     // "try it, match if mutual") and upsells only on a refusal. Pass is always free. False from an
     // older server.
     val beyondReach: Boolean = false,
+    // S2-3: the deck ran thin, so the server relaxed the viewer's soft filters one step at a time and
+    // this person is outside at least one of them (age widened, looking-for, lifestyle, verified, Who
+    // or distance; dealbreakers never relax). The app shows a small "Outside your filters" tag. False
+    // from an older server.
+    val outsideYourFilters: Boolean = false,
 )
 
 @Serializable

@@ -73,6 +73,7 @@ internal class SwipeDtoMapper(
             coupleVerified = card.verified && card.linkedPartnerUserId != null && card.linkedPartnerVerified,
             visiting = card.visiting,
             beyondReach = beyondReach,
+            outsideYourFilters = card.outsideYourFilters,
         )
     }
 }

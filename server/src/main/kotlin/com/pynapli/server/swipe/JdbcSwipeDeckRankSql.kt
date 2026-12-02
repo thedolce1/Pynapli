@@ -6,6 +6,7 @@ import com.pynapli.server.discovery.LifestyleFilterSql
 import com.pynapli.server.discovery.LinkedPartnerFilterSql
 import com.pynapli.server.discovery.PartnerFilterSql
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.grid.GridActivitySql
 import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.location.viewerCenterGeomSql
 import java.sql.Connection
@@ -18,20 +19,30 @@ import java.util.UUID
  *  - membership is the cell-to-cell distance of the candidate's EFFECTIVE location within the
  *    radius step, so a traveller is matched only where they travel, and two people in one cell are
  *    always in or out together;
- *  - order is soft score, then the coarse km bucket (distance-independent for people who hide it),
- *    then a stable pseudo-random tiebreak seeded by the viewer's cell, then the id.
+ *  - order (S2-3, coarsened in the S2-3 review, B1) is the relaxation rung, the rank tier (0 boosted,
+ *    1 active with an approved public photo, 2 dormant 30+ days or photo-less: the Grid's
+ *    GridActivitySql rule), the soft score, then the PUBLIC distance band (exactly the band the card's
+ *    distance label shows; for someone who hides distance, the band of a keyed pseudo-random bucket),
+ *    then a keyed tiebreak per viewer and UTC day ([rotationSeed], SwipeDeckRotation), then the id. So
+ *    within one visible group (rung, tier, score, band) the order carries no information.
+ *
+ * Every sort key is a function of the viewer, the rotation day and that one candidate only. Likes do
+ * not touch the order at all (S2-3 review, founder decision 2026-12-02): a member who liked or
+ * Pineapple-liked the viewer is placed exactly as if they had not, so the deck can never tell a Free
+ * member who liked them (Likes You is a paid list).
  *
  * Candidates come from two GiST-backed ST_DWithin lookups (home GPS, active travel point) padded
  * by [CoarseLocation.CELL_PAD_METERS], so the exact cell-to-cell test never misses anyone; or, with
- * [forcedTargetUserIds], from that id list (linked-only decks).
+ * [forcedTargetUserIds], from that id list (linked-only decks, and the later pages of a deck session,
+ * which re-rank only the session's stored natural order: SwipeDeckQueryAction).
  *
- * Returns the first [limit] candidates in natural order (see `natural_rank`) plus up to
- * [boostedWindow] boosted candidates from anywhere in the radius step, all in natural order;
- * [SwipeDeckBoostPlacement] then lays out the page.
+ * Relaxation (S2-3 review S2): with [relaxation] (the ladder rungs, SwipeDeckRelaxation.steps) the
+ * query filters by the widest rung and computes `relax_level`, the first rung (0 = the viewer's own
+ * filters) each candidate passes, and orders by it first. One rank for the whole ladder.
  *
- * When [userSpecificViewerId] is null the query is exclusion-free (no self or already-swiped
- * filter), so the window can be cached and shared by every viewer in the same cell, radius step
- * and filter class.
+ * Returns, in natural order: the first max([orderWindow], [limit]) unboosted rows (the first [limit] of
+ * them are the page window, the rest the session's stored natural order) and up to [boostedWindow]
+ * boosted rows. SwipeDeckPlacement lays out the page (boost slots only).
  */
 internal fun Connection.queryDeckRank(
     viewerUserId: UUID,
@@ -48,13 +59,24 @@ internal fun Connection.queryDeckRank(
     coViewerUserId: UUID? = null,
     // G3-C "Browse a city": rank from the destination cell; only the viewer's centre moves.
     browseCenter: BrowseCenter? = null,
+    // S2-3: the tiebreak seed (SwipeDeckRotation.seed: per viewer and UTC day, keyed).
+    rotationSeed: String,
+    // S2-3 review B1(c): the hidden-distance bucket seed, keyed (SwipeRankingKey) from the viewer's cell.
+    hiddenBucketSeed: String,
+    // S2-3 review S3: how many unboosted rows of natural order to return (the stored list); >= limit.
+    orderWindow: Int = limit,
+    // S2-3 review S2: the relaxation rungs (empty = the strict pass only).
+    relaxation: List<SwipeRelaxationStep> = emptyList(),
 ): List<DeckRankRow> {
-    val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
+    val widestFilters = relaxation.lastOrNull()?.filters ?: filters
+    val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
+    val paddedRadius = widestRadius + CoarseLocation.CELL_PAD_METERS
     val partnerViewers = listOfNotNull(viewerUserId, coViewerUserId)
+    val levels = RelaxLevels(filters, radiusMeters, relaxation)
     val candidateSource =
         if (forcedTargetUserIds == null) {
             // G3-G: nearest-first and capped above 100 km, so the 250 and 500 km steps stay bounded.
-            CoarseLocation.nearbyIdsSql(radiusMeters)
+            CoarseLocation.nearbyIdsSql(widestRadius)
         } else {
             "SELECT unnest(?::uuid[]) AS user_id"
         }
@@ -63,9 +85,12 @@ internal fun Connection.queryDeckRank(
         WITH viewer_location AS (
             -- Passport/travel mode (SWIPE_IMPLEMENTATION_SPEC L339-354): an active travel point
             -- overrides GPS. Snapped to the viewer's cell (L-10/L-14).
-            -- The order seed is built here once, not per candidate.
+            -- Viewer-scoped values are bound here once, not per candidate.
             SELECT cell.geom,
-                   'deck:' || ST_AsText(cell.geom::geometry) AS order_seed
+                   -- S2-3 review B1(c): the hidden-distance bucket seed, keyed from the cell in Kotlin.
+                   ?::text AS order_seed,
+                   -- S2-3 rotation: the tiebreak is seeded per viewer and UTC day (keyed, from Kotlin).
+                   ?::text AS rotation_seed
             FROM user_locations ul
             LEFT JOIN travel_locations tl
               ON tl.user_id = ul.user_id
@@ -76,6 +101,11 @@ internal fun Connection.queryDeckRank(
         ),
         candidate_ids AS (
 $candidateSource
+        ),
+        -- S2-3 rank tiers (the Grid's, GridActivitySql): one approved-photo owner set for the
+        -- candidates, hash-joined below with user_last_active, instead of an EXISTS per candidate.
+        tier_photo_owners AS (
+            ${GridActivitySql.approvedProfilePhotoOwners(candidates = "candidate_ids", tag = "tier_po")}
         ),
         -- MATERIALIZED, and the distance behind an OFFSET 0 fence: the coarse distance is a spheroid
         -- ST_Distance and the costliest thing here. Left to the planner it is inlined into the
@@ -100,8 +130,13 @@ $candidateSource
                    ) AS is_boosted,
                    -- SWIPE_IMPLEMENTATION_SPEC L348: "Visiting" pill for a target in travel mode.
                    target_travel.id IS NOT NULL AS visiting,
-                   -- FILTERS_SPEC L406-417: +1 when verifiedPreferred is on and the target is verified.
-                   (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN 1 ELSE 0 END) AS soft_score
+                   -- FILTERS_SPEC "Prefer verified": with verifiedPreferred on, +1 when the target is
+                   -- photo-verified and +1 more when they are couple-verified for this viewer (S2-3:
+                   -- exactly the couple badge, CoupleVerifiedFilterSql, which implies verified).
+                   (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN 1 ELSE 0 END)
+                   + (CASE WHEN ?::boolean AND (TRUE ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}) THEN 1 ELSE 0 END) AS soft_score,
+                   -- S2-3 tier 2 (GridActivitySql.demoted): dormant 30+ days or no approved public photo.
+                   ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted${levels.strictColumnsSql(partnerViewers.size)}
             FROM viewer_location v
             JOIN candidate_ids c ON true
             JOIN user_locations ul ON ul.user_id = c.user_id
@@ -113,6 +148,8 @@ $candidateSource
               ON target_travel.user_id = u.id
              AND target_travel.status = 'active'
              AND target_travel.active_until IS NULL
+            LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
+            LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
             CROSS JOIN LATERAL (
                 SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
                 OFFSET 0
@@ -126,8 +163,10 @@ $candidateSource
               -- PROFILE_SETTINGS_SPEC "Visible while traveling".
               AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
               AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-              -- Radius membership (L-09): the effective location's cell within the radius step.
+              -- Radius membership (L-09): the effective location's cell within the (widest) radius step.
               AND coarse.distance_meters <= ?
+              -- Below, the soft filters are the WIDEST rung's (the viewer's own on a strict pass);
+              -- relax_level (ranked) says which rung each candidate first passes.
               AND (?::integer IS NULL OR p.display_age >= ?::integer)
               AND (?::integer IS NULL OR p.display_age <= ?::integer)
               AND (?::boolean = false OR p.verified_at IS NOT NULL)
@@ -135,6 +174,7 @@ $candidateSource
               AND (?::boolean = false OR p.age_verified_at IS NOT NULL)
               -- "Verified couples only": exactly the couple-verified badge for this viewer. Also runs
               -- on the linked-only forced-id path, which reaches this query with linkedOnly cleared.
+              -- Never relaxed.
               ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
               AND (cardinality(?::text[]) = 0 OR p.discovery_style = ANY(?::text[]))
               AND (cardinality(?::text[]) = 0 OR (p.intents IS NOT NULL AND p.intents && ?::text[]))
@@ -195,9 +235,9 @@ $candidateSource
               ${LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = partnerViewers.size)}
               -- Partner filters + "No single men" (PartnerFilterSql): the same partner gate as Linked,
               -- for every viewer (both session partners on a Psync deck). Kept on the linked-only
-              -- forced-id path too (only linkedOnly is cleared there).
+              -- forced-id path too (only linkedOnly is cleared there). Never relaxed.
               ${PartnerFilterSql.predicates(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
-              -- Already swiped (live decisions only); skipped on the shared cached window.
+              -- Already swiped (live decisions only).
               AND (
                   ?::uuid IS NULL
                   OR NOT EXISTS (
@@ -205,6 +245,8 @@ $candidateSource
                       WHERE sa.actor_user_id = ?::uuid
                         AND sa.target_user_id = u.id
                         AND sa.rewound_at IS NULL
+                        -- Pass recycling (S2-3): a pass over 30 days old no longer excludes.
+                        ${SwipePassRecycling.stillExcludes("sa")}
                   )
               )
               AND (
@@ -214,42 +256,55 @@ $candidateSource
         ),
         ranked AS (
             SELECT c.*,
-                   -- L-08 order key: whole-km coarse bucket (distance-independent when hidden) and a
-                   -- stable pseudo-random tiebreak seeded by the viewer's cell.
+                   -- S2-3 rank tier, the Grid's: 0 boosted, 1 active with a photo, 2 dormant or photo-less.
+                   CASE WHEN c.is_boosted THEN 0 WHEN c.demoted THEN 2 ELSE 1 END AS rank_tier,
+                   -- S2-3 review S2: the first relaxation rung this candidate passes (0 = strict).
+                   ${levels.relaxLevelSql("c")} AS relax_level,
+                   -- L-08 placement bucket: whole-km coarse bucket, or for someone who hides distance a
+                   -- pseudo-random one (seed keyed from the cell, B1(c)) that says nothing about where.
                    pynapli_order_bucket_m(c.show_distance, c.distance_meters, ?, v.order_seed, c.user_id) AS order_bucket,
-                   pynapli_order_tiebreak(v.order_seed, c.user_id) AS order_tiebreak
+                   pynapli_order_tiebreak(v.rotation_seed, c.user_id) AS order_tiebreak
             FROM candidates c
             CROSS JOIN viewer_location v
         ),
+        banded AS (
+            -- S2-3 review B1(a): order by the PUBLIC band, exactly what the card's distance label shows
+            -- (a whole-km bucket always falls in the band of the distance it came from).
+            SELECT r.*, pynapli_public_distance_m(r.order_bucket::double precision) AS order_band
+            FROM ranked r
+        ),
         numbered AS (
-            SELECT r.*,
+            SELECT b.*,
                    ROW_NUMBER() OVER (
-                       ORDER BY r.soft_score DESC, r.order_bucket ASC, r.order_tiebreak ASC, r.user_id ASC
+                       ORDER BY b.relax_level ASC, b.rank_tier ASC, b.soft_score DESC, b.order_band ASC, b.order_tiebreak ASC, b.user_id ASC
                    ) AS natural_rank,
                    ROW_NUMBER() OVER (
-                       PARTITION BY r.is_boosted
-                       ORDER BY r.soft_score DESC, r.order_bucket ASC, r.order_tiebreak ASC, r.user_id ASC
+                       PARTITION BY b.is_boosted
+                       ORDER BY b.relax_level ASC, b.rank_tier ASC, b.soft_score DESC, b.order_band ASC, b.order_tiebreak ASC, b.user_id ASC
                    ) AS group_rank
-            FROM ranked r
+            FROM banded b
         )
-        -- The window in natural order, plus the best boosted candidates however far down they sit
-        -- (MONETIZATION_SPEC "Boost": a Boost lifts someone onto the page, SwipeDeckBoostPlacement).
+        -- The unboosted natural order (page window, then the stored list), plus the best boosted
+        -- candidates however far down they sit (MONETIZATION_SPEC "Boost"), for SwipeDeckPlacement.
         SELECT n.*
         FROM numbered n
-        WHERE n.natural_rank <= ?
+        WHERE (NOT n.is_boosted AND n.group_rank <= ?)
            OR (n.is_boosted AND n.group_rank <= ?)
         ORDER BY n.natural_rank ASC
         """.trimIndent()
 
     return prepareStatement(sql).use { statement ->
-        val styles = createArrayOf("text", filters.discoveryStyles.toTypedArray())
-        val intents = createArrayOf("text", filters.intents.toTypedArray())
-        val logisticsTags = createArrayOf("text", filters.logisticsTags.toTypedArray())
-        val genders = createArrayOf("text", filters.genders.toTypedArray())
-        val orientations = createArrayOf("text", filters.orientations.toTypedArray())
+        val styles = createArrayOf("text", widestFilters.discoveryStyles.toTypedArray())
+        val intents = createArrayOf("text", widestFilters.intents.toTypedArray())
+        val logisticsTags = createArrayOf("text", widestFilters.logisticsTags.toTypedArray())
+        val genders = createArrayOf("text", widestFilters.genders.toTypedArray())
+        val orientations = createArrayOf("text", widestFilters.orientations.toTypedArray())
         val excludedIds = createArrayOf("uuid", excludedTargetUserIds.toTypedArray())
         // Bound in SQL order; the running index keeps added placeholders from shifting the rest.
         var index = 1
+        // viewer_location: hidden-bucket seed, rotation seed, viewer.
+        statement.setString(index++, hiddenBucketSeed)
+        statement.setString(index++, rotationSeed)
         statement.setObject(index++, viewerUserId)
         if (forcedTargetUserIds == null) {
             // Index pre-filter radius (home GPS + travel point), padded by the cell slack.
@@ -258,43 +313,151 @@ $candidateSource
         } else {
             statement.setArray(index++, createArrayOf("uuid", forcedTargetUserIds.toTypedArray()))
         }
+        // Soft score: verified, then couple-verified for these viewers (the badge rule).
         statement.setBoolean(index++, filters.verifiedPreferred)
+        statement.setBoolean(index++, filters.verifiedPreferred)
+        index = CoupleVerifiedFilterSql.bind(statement, this, index, filters.verifiedPreferred, partnerViewers, hiddenFromViewerIds)
+        // The strict-filter columns the relax level is computed from (none on a strict pass).
+        index = levels.bindStrictColumns(statement, this, index, partnerViewers, hiddenFromViewerIds)
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setNullableUuid(index++, userSpecificViewerId)
-        // Exact cell-to-cell radius membership.
-        statement.setDouble(index++, radiusMeters.toDouble())
-        statement.setObject(index++, filters.minimumAge)
-        statement.setObject(index++, filters.minimumAge)
-        statement.setObject(index++, filters.maximumAge)
-        statement.setObject(index++, filters.maximumAge)
-        statement.setBoolean(index++, filters.verifiedOnly)
-        statement.setBoolean(index++, filters.facePhotoVerifiedOnly)
-        statement.setBoolean(index++, filters.ageVerifiedOnly)
-        index = CoupleVerifiedFilterSql.bind(statement, this, index, filters.verifiedCouplesOnly, partnerViewers, hiddenFromViewerIds)
+        // Exact cell-to-cell radius membership (the widest rung's radius).
+        statement.setDouble(index++, widestRadius.toDouble())
+        statement.setObject(index++, widestFilters.minimumAge)
+        statement.setObject(index++, widestFilters.minimumAge)
+        statement.setObject(index++, widestFilters.maximumAge)
+        statement.setObject(index++, widestFilters.maximumAge)
+        statement.setBoolean(index++, widestFilters.verifiedOnly)
+        statement.setBoolean(index++, widestFilters.facePhotoVerifiedOnly)
+        statement.setBoolean(index++, widestFilters.ageVerifiedOnly)
+        // Never relaxed: the same in every rung.
+        index = CoupleVerifiedFilterSql.bind(statement, this, index, widestFilters.verifiedCouplesOnly, partnerViewers, hiddenFromViewerIds)
         statement.setArray(index++, styles)
         statement.setArray(index++, styles)
         statement.setArray(index++, intents)
         statement.setArray(index++, intents)
-        index = LifestyleFilterSql.bind(statement, this, index, filters.lifestyleTags, filters.boundaryItems)
+        index = LifestyleFilterSql.bind(statement, this, index, widestFilters.lifestyleTags, widestFilters.boundaryItems)
         statement.setArray(index++, logisticsTags)
         statement.setArray(index++, logisticsTags)
         statement.setArray(index++, genders)
         statement.setArray(index++, genders)
         statement.setArray(index++, orientations)
         statement.setArray(index++, orientations)
-        statement.setBoolean(index++, filters.withPhotosOnly)
-        statement.setBoolean(index++, filters.hasPrivateAlbumOnly)
-        index = LinkedPartnerFilterSql.bind(statement, this, index, filters.linkedOnly, partnerViewers, hiddenFromViewerIds)
-        index = PartnerFilterSql.bind(statement, this, index, filters, partnerViewers, hiddenFromViewerIds)
+        statement.setBoolean(index++, widestFilters.withPhotosOnly)
+        statement.setBoolean(index++, widestFilters.hasPrivateAlbumOnly)
+        index = LinkedPartnerFilterSql.bind(statement, this, index, widestFilters.linkedOnly, partnerViewers, hiddenFromViewerIds)
+        index = PartnerFilterSql.bind(statement, this, index, widestFilters, partnerViewers, hiddenFromViewerIds)
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setBoolean(index++, excludedTargetUserIds.isNotEmpty())
         statement.setArray(index++, excludedIds)
-        // Order key: radius (hidden placement span).
+        // ranked: the hidden placement span (the viewer's own radius).
         statement.setInt(index++, radiusMeters)
-        // The window, and how many boosted candidates beyond it to bring along.
-        statement.setInt(index++, limit)
+        // WHERE: the natural-order window, the boosted window.
+        statement.setInt(index++, maxOf(orderWindow, limit))
         statement.setInt(index++, boostedWindow)
         statement.executeDeckRankRows()
+    }
+}
+
+/**
+ * S2-3 review S2: the relaxation ladder as one rank. Level 0 is the viewer's own filters and radius,
+ * level k the k-th rung of [relaxation] (SwipeDeckRelaxation.steps, cumulative). The query filters by the
+ * widest rung; a candidate's `relax_level` is the first level whose filters it passes.
+ *
+ * Every rung relaxes whole filter groups (age, looking-for, lifestyle, verified and Who, radius), so a
+ * group's value at any level is either the viewer's own (strict) or the widest one (age has a middle
+ * value, +-3 years). A level therefore needs, beyond the WHERE, only: the strict predicate of each group
+ * it still holds strict (one boolean column per group, bound once), and its own age bounds and radius
+ * (validated integers, inlined as literals: they need no binds and keep the 18..99 clamp exactly).
+ */
+private class RelaxLevels(
+    private val strictFilters: DiscoveryFilters,
+    private val strictRadius: Int,
+    relaxation: List<SwipeRelaxationStep>,
+) {
+    private val levels: List<Pair<DiscoveryFilters, Int>> =
+        if (relaxation.isEmpty()) emptyList() else listOf(strictFilters to strictRadius) + relaxation.map { it.filters to it.radiusMeters }
+
+    private val widest = levels.lastOrNull()
+
+    private fun looking(f: DiscoveryFilters): Any = listOf(f.intents, f.discoveryStyles)
+
+    private fun lifestyle(f: DiscoveryFilters): Any = listOf(f.lifestyleTags, f.boundaryItems, f.logisticsTags)
+
+    private fun verifiedAndWho(f: DiscoveryFilters): Any = listOf(f.verifiedOnly, f.facePhotoVerifiedOnly, f.ageVerifiedOnly, f.linkedOnly)
+
+    /** `, <strict group booleans>` for the candidates select list; empty on a strict pass. */
+    fun strictColumnsSql(viewerCount: Int): String {
+        if (widest == null) return ""
+        return """,
+                   COALESCE((
+                       TRUE
+                       AND (cardinality(?::text[]) = 0 OR p.discovery_style = ANY(?::text[]))
+                       AND (cardinality(?::text[]) = 0 OR (p.intents IS NOT NULL AND p.intents && ?::text[]))
+                   ), false) AS strict_looking,
+                   COALESCE((
+                       TRUE
+                       ${LifestyleFilterSql.predicates("p")}
+                       AND (cardinality(?::text[]) = 0 OR (p.logistics_tags IS NOT NULL AND p.logistics_tags && ?::text[]))
+                   ), false) AS strict_lifestyle,
+                   COALESCE((
+                       TRUE
+                       AND (?::boolean = false OR p.verified_at IS NOT NULL)
+                       AND (?::boolean = false OR p.face_photo_verified_at IS NOT NULL)
+                       AND (?::boolean = false OR p.age_verified_at IS NOT NULL)
+                       ${LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = viewerCount)}
+                   ), false) AS strict_verified"""
+    }
+
+    fun bindStrictColumns(
+        statement: java.sql.PreparedStatement,
+        connection: Connection,
+        startIndex: Int,
+        partnerViewers: List<UUID>,
+        hiddenFromViewerIds: Set<UUID>,
+    ): Int {
+        if (widest == null) return startIndex
+        var index = startIndex
+        val f = strictFilters
+        val styles = connection.createArrayOf("text", f.discoveryStyles.toTypedArray())
+        val intents = connection.createArrayOf("text", f.intents.toTypedArray())
+        val logistics = connection.createArrayOf("text", f.logisticsTags.toTypedArray())
+        statement.setArray(index++, styles)
+        statement.setArray(index++, styles)
+        statement.setArray(index++, intents)
+        statement.setArray(index++, intents)
+        index = LifestyleFilterSql.bind(statement, connection, index, f.lifestyleTags, f.boundaryItems)
+        statement.setArray(index++, logistics)
+        statement.setArray(index++, logistics)
+        statement.setBoolean(index++, f.verifiedOnly)
+        statement.setBoolean(index++, f.facePhotoVerifiedOnly)
+        statement.setBoolean(index++, f.ageVerifiedOnly)
+        index = LinkedPartnerFilterSql.bind(statement, connection, index, f.linkedOnly, partnerViewers, hiddenFromViewerIds)
+        return index
+    }
+
+    /** The `relax_level` expression over the candidates alias [c]; `0` on a strict pass. No binds. */
+    fun relaxLevelSql(c: String): String {
+        val (widestFilters, widestRadius) = widest ?: return "0"
+        val branches =
+            levels.dropLast(1).mapIndexed { level, (f, radius) ->
+                val conditions = ArrayList<String>()
+                if (f.minimumAge != widestFilters.minimumAge || f.maximumAge != widestFilters.maximumAge) {
+                    val bounds =
+                        listOfNotNull(
+                            f.minimumAge?.let { "$c.display_age >= $it" },
+                            f.maximumAge?.let { "$c.display_age <= $it" },
+                        )
+                    if (bounds.isNotEmpty()) conditions += "COALESCE(${bounds.joinToString(" AND ")}, false)"
+                }
+                if (radius < widestRadius) conditions += "$c.distance_meters <= $radius"
+                if (looking(f) != looking(widestFilters)) conditions += "$c.strict_looking"
+                if (lifestyle(f) != lifestyle(widestFilters)) conditions += "$c.strict_lifestyle"
+                if (verifiedAndWho(f) != verifiedAndWho(widestFilters)) conditions += "$c.strict_verified"
+                val condition = if (conditions.isEmpty()) "TRUE" else conditions.joinToString(" AND ")
+                "WHEN $condition THEN $level"
+            }
+        return "(CASE ${branches.joinToString(" ")} ELSE ${levels.size - 1} END)"
     }
 }

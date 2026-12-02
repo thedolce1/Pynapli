@@ -170,11 +170,13 @@ internal fun Connection.listActiveSwipedTargetIds(
     if (targetUserIds.isEmpty()) return emptySet()
     return prepareStatement(
         """
-        SELECT target_user_id
-        FROM swipe_actions
-        WHERE actor_user_id = ?
-          AND rewound_at IS NULL
-          AND target_user_id = ANY(?::uuid[])
+        SELECT sa.target_user_id
+        FROM swipe_actions sa
+        WHERE sa.actor_user_id = ?
+          AND sa.rewound_at IS NULL
+          AND sa.target_user_id = ANY(?::uuid[])
+          -- Pass recycling (S2-3): the same live-decision rule as the rank query.
+          ${SwipePassRecycling.stillExcludes("sa")}
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, actorUserId)

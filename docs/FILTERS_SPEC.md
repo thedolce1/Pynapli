@@ -577,7 +577,16 @@ On Swipe:
 
 If recommendations are low:
 
-- Relax flexible filters.
+- Relax flexible filters, one step at a time (S2-3, `SwipeDeckRelaxation`; written 2026-12-02, not
+  yet built or run): age +-3 years, then +-6 (never past 18 / 99, never dropped), then looking-for
+  (intents, styles), then lifestyle (swap / room / experience, other lifestyle tags, boundaries,
+  logistics), then "Verified only" and Who, then the radius doubled (capped; at home a Free or Social
+  viewer's cap is their contact reach). The whole ladder is one ranking (S2-3 review): each person is
+  placed by the first step they pass, so every card of an earlier step comes before any card of a later
+  one, and the deck takes as many as the page needs. Locked filters, gender, orientation, "Verified
+  couples only", the partner filters, "No single men", "Has photos" and "Has private album" never relax.
+- Mark every card a relaxation step dealt: `SwipeCardDto.outsideYourFilters`, shown as a small
+  "Outside your filters" tag.
 - Show a clear empty/low-state.
 - Suggest removing dealbreakers.
 - Suggest widening distance.

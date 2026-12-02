@@ -132,6 +132,25 @@ internal fun SwipeNeedsSelectPill(modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * S2-3: a quiet label on a card the server dealt because the deck ran thin and it relaxed one of the
+ * viewer's soft filters (`outsideYourFilters`). Informational only: not clickable.
+ */
+@Composable
+internal fun SwipeOutsideFiltersTag(modifier: Modifier = Modifier) {
+    Text(
+        text = "Outside your filters",
+        color = PynapliColors.OnPhotoPrimary,
+        style = MaterialTheme.typography.labelSmall,
+        modifier =
+            modifier
+                .testTag(SwipeTestTags.OUTSIDE_FILTERS_TAG)
+                .clip(PynapliShape.PillShape)
+                .background(PynapliColors.Black.copy(alpha = 0.45f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
 @Composable
 internal fun SwipeLinkedPartnerBadge(
     thumbnailUrl: String?,

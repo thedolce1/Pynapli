@@ -20,6 +20,18 @@ interface SwipeRepository {
         coViewerUserId: UUID? = null,
         // G3-C "Browse a city": deal from this destination cell instead of the viewer's own centre.
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
+        // S2-3: the UTC day the deck order rotates on (the deck session's day); null = today.
+        rotationDay: java.time.LocalDate? = null,
+        // S2-3 review S2: the relaxation rungs (SwipeDeckRelaxation.steps) ranked in ONE query; each card
+        // carries the first rung it passes (`relaxLevel`, 0 = the viewer's own filters). Empty = strict.
+        relaxation: List<SwipeRelaxationStep> = emptyList(),
+        // S2-3 review S3: rank only these ids (a later page of a deck session: its stored natural order).
+        candidateUserIds: Set<UUID>? = null,
+        // S2-3 review S3: how many unboosted ids of natural order to return as the session's stored list.
+        orderWindow: Int = limit,
+        // S2-3 review: the stored order's keyed cell; when the viewer's cell differs, return no cards (and
+        // the current cell key) without ranking, so the caller ranks the whole radius once.
+        expectedCellKey: String? = null,
     ): SwipeDeckResult
 
     suspend fun upsertDeckSession(
@@ -250,7 +262,23 @@ interface SwipeRepository {
 
 data class SwipeDeckResult(
     val viewerHadLocation: Boolean,
+    /** In natural order: the page window (`limit` unboosted) and the boosted that may take a boost slot. */
     val cards: List<SwipeCardRecord>,
+    /** S2-3 review S3: the natural order of the first `orderWindow` unboosted ids and the boosted. */
+    val naturalOrder: List<SwipeDeckNaturalEntry> = emptyList(),
+    /** True when [naturalOrder] holds everyone this rank could deal (nothing was cut by the window). */
+    val naturalOrderComplete: Boolean = true,
+    /**
+     * The viewer's cell (or browsed cell) the order was ranked from, keyed (`SwipeRankingKey`, never a
+     * readable location); a stored order is for one cell.
+     */
+    val viewerCellKey: String? = null,
+)
+
+/** S2-3 review S3: one id of a deck session's stored natural order. */
+data class SwipeDeckNaturalEntry(
+    val userId: UUID,
+    val boosted: Boolean,
 )
 
 data class SwipeActionPreconditionCheck(
@@ -279,6 +307,11 @@ data class SwipeDeckSessionRecord(
     val filterPayload: String,
     val generatedAt: Instant,
     val expiresAt: Instant,
+    /**
+     * S2-3 review S3: the deck's natural order as ranked for page 1 (JSON, SwipeDeckNaturalOrder), so
+     * later pages re-rank only these ids. Null = keep what is stored (an upsert never clears it).
+     */
+    val naturalOrder: String? = null,
 )
 
 data class SwipeDeckSessionCardRecord(
@@ -322,6 +355,13 @@ data class SwipeCardRecord(
      * the person is browsing their area in passport mode, not local.
      */
     val visiting: Boolean = false,
+    /**
+     * S2-3: dealt by a relaxation step (the deck ran thin), so this person is outside at least one of
+     * the viewer's soft filters. On the card as `outsideYourFilters`.
+     */
+    val outsideYourFilters: Boolean = false,
+    /** S2-3 placement metadata (SwipeDeckPlacement): boosted. Never on the card. */
+    val boosted: Boolean = false,
 )
 
 data class SwipeActionResult(

@@ -19,10 +19,16 @@ internal fun Connection.insertDeckSession(session: SwipeDeckSessionRecord) {
             page_limit,
             filter_payload,
             generated_at,
-            expires_at
+            expires_at,
+            natural_order
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-        ON CONFLICT (id) DO NOTHING
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)
+        -- S2-3 review S3: a later page that had to rank again replaces the stored natural order; any
+        -- other page keeps it (null never clears it).
+        ON CONFLICT (id) DO UPDATE
+        SET natural_order = COALESCE(EXCLUDED.natural_order, swipe_deck_sessions.natural_order)
+        WHERE EXCLUDED.natural_order IS NOT NULL
+          AND swipe_deck_sessions.viewer_user_id = EXCLUDED.viewer_user_id
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, session.sessionId)
@@ -35,6 +41,7 @@ internal fun Connection.insertDeckSession(session: SwipeDeckSessionRecord) {
         statement.setString(8, session.filterPayload)
         statement.setTimestamp(9, Timestamp.from(session.generatedAt))
         statement.setTimestamp(10, Timestamp.from(session.expiresAt))
+        statement.setString(11, session.naturalOrder)
         statement.executeUpdate()
     }
 }
@@ -87,7 +94,8 @@ internal fun Connection.findDeckSession(
                page_limit,
                filter_payload::text AS filter_payload,
                generated_at,
-               expires_at
+               expires_at,
+               natural_order::text AS natural_order
         FROM swipe_deck_sessions
         WHERE id = ?
           AND viewer_user_id = ?
@@ -205,4 +213,5 @@ internal fun ResultSet.toSwipeDeckSessionRecord(): SwipeDeckSessionRecord =
         filterPayload = getString("filter_payload"),
         generatedAt = getTimestamp("generated_at").toInstant(),
         expiresAt = getTimestamp("expires_at").toInstant(),
+        naturalOrder = getString("natural_order"),
     )

@@ -458,6 +458,12 @@ depth".
   like anyway (founder decision 2026-12-02, "try it, match if mutual"); on `DESTINATION_SELECT_REQUIRED`
   (or `RATE_LIMITED` from the far-attempt cap) they show the Select upsell and don't resend a like for
   that card in that deck. Pass is always free.
+- S2-3 ranking (2026-12-02; written, not yet built or run): `SwipeCardDto.outsideYourFilters` (Boolean,
+  default false, so older servers and the rewound card send false): the deck ran thin and this card was
+  dealt by a relaxation step, so the person is outside at least one of the viewer's soft filters
+  (SWIPE_IMPLEMENTATION_SPEC "Default Deck / Never-Empty"). Clients show a small "Outside your
+  filters" tag. No other field changes: a person mixed into the deck because they liked the viewer
+  carries nothing that says so.
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
