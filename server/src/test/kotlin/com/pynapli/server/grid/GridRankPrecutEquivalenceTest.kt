@@ -30,7 +30,7 @@ class GridRankPrecutEquivalenceTest :
         val travellerIn = UUID.fromString("00000000-0000-0000-0000-0000000f0003")
         val travellerOut = UUID.fromString("00000000-0000-0000-0000-0000000f0004")
         val packedViewer = UUID.fromString("00000000-0000-0000-0000-0000000f0005")
-        val farHidden =(1..30).map { UUID.fromString("00000000-0000-0000-0000-0000000f1%03d".format(it)) }
+        val farHidden = (1..30).map { UUID.fromString("00000000-0000-0000-0000-0000000f1%03d".format(it)) }
         val baseLongitude = -122.0
         val baseLatitude = 37.0
         val radius = 25_000
@@ -139,8 +139,7 @@ class GridRankPrecutEquivalenceTest :
             return cut
         }
 
-        fun GridRankRow.anchor(): GridCursorAnchor =
-            GridCursorAnchor(boostBucket = boostBucket, orderBucket = orderBucket, userId = userId, orderTiebreak = orderTiebreak)
+        fun GridRankRow.anchor(): GridCursorAnchor = GridCursorAnchor(boostBucket = boostBucket, orderBucket = orderBucket, userId = userId, orderTiebreak = orderTiebreak)
 
         "a dense first page is answered by the cut and equals the full rank" {
             val window = assertSameAsFull(limit = 128)
