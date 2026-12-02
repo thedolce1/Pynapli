@@ -1,5 +1,6 @@
 package com.pynapli.app.design
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,6 +29,9 @@ fun PynapliConfirmDialog(
     destructive: Boolean = false,
     isBusy: Boolean = false,
     cancelLabel: String = "Cancel",
+    // An optional second action next to Cancel (e.g. "Unmatch and report"); disabled while busy.
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -65,7 +69,14 @@ fun PynapliConfirmDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isBusy, modifier = Modifier.handCursor(enabled = !isBusy)) { Text(cancelLabel) }
+            Row {
+                if (secondaryLabel != null && onSecondary != null) {
+                    TextButton(onClick = onSecondary, enabled = !isBusy, modifier = Modifier.handCursor(enabled = !isBusy)) {
+                        Text(secondaryLabel)
+                    }
+                }
+                TextButton(onClick = onDismiss, enabled = !isBusy, modifier = Modifier.handCursor(enabled = !isBusy)) { Text(cancelLabel) }
+            }
         },
     )
 }

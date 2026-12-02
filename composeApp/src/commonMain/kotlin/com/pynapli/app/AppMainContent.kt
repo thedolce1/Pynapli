@@ -544,6 +544,7 @@ private fun ColumnScope.MessagesTabContent(
             onPickPhoto = onPickConversationPhoto,
             metInPersonCallbacks = conversationActions.metInPerson,
             onUnmatch = conversationActions.onUnmatch,
+            onUnmatchAndReport = conversationActions.onUnmatchAndReport,
         )
     }
 

@@ -730,10 +730,104 @@ class SwipeStateHolderTest {
                 repository.submittedActions.map { it.deckSessionId },
             )
         }
+
+    @Test
+    fun aPineappleNoteRefusedAfterAReDealIsSentWithoutTheNoteInItsOwnSession() =
+        runTest {
+            // S2-1 review: the Pineapple Like (with a note) was queued offline from deck-1; the deck was then
+            // re-dealt as deck-2. The refused card goes back with deck-1, which its token belongs to.
+            val card = swipeCard(userId = "target-1")
+            val other = swipeCard(userId = "target-2")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(card, other), deckSessionId = "deck-1"),
+                    actionResult = AppResult.Failure(AppError("NETWORK_ERROR", "Offline", recoverable = true)),
+                )
+            val stateHolder = SwipeStateHolder(repository)
+            stateHolder.load()
+            stateHolder.submitPineappleLike(card, noteText = "Hi there")
+
+            repository.deck = SwipeDeckUi(cards = listOf(card, swipeCard(userId = "target-3")), deckSessionId = "deck-2")
+            repository.actionResult =
+                AppResult.Failure(AppError(PINEAPPLE_NOTE_NOT_ACCEPTED, "They aren't accepting notes.", recoverable = false))
+            stateHolder.load()
+
+            assertEquals(card, stateHolder.state.value.noteRefusedCard)
+            assertEquals(card, stateHolder.state.value.topCard)
+            repository.actionResult = AppResult.Success(null)
+            stateHolder.sendPineappleLikeWithoutNote()
+
+            val sent = repository.submittedActions.last()
+            assertEquals("deck-1", sent.deckSessionId)
+            assertNull(sent.noteText)
+            assertEquals(0, stateHolder.state.value.pendingActionCount)
+        }
+
+    @Test
+    fun swipesLostToAnEndedCityBrowseAreCountedAndTheNoticeSurvivesTheReload() =
+        runTest {
+            val first = swipeCard(userId = "target-1")
+            val second = swipeCard(userId = "target-2")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(first, second, swipeCard(userId = "target-3")), deckSessionId = "deck-1"),
+                    actionResult = AppResult.Failure(AppError("NETWORK_ERROR", "Offline", recoverable = true)),
+                )
+            var browseRejected = 0
+            val stateHolder =
+                SwipeStateHolder(repository, browseToken = { "browse-1" }, onBrowseTokenRejected = { browseRejected += 1 })
+            stateHolder.load()
+            stateHolder.submitAction(first, SwipeAction.LIKE)
+            stateHolder.submitAction(second, SwipeAction.PASS)
+
+            repository.actionResult =
+                AppResult.Failure(AppError(INVALID_BROWSE_TOKEN, "That city browse ended.", recoverable = false))
+            stateHolder.retryPendingActions()
+
+            assertEquals(1, browseRejected)
+            assertEquals(0, stateHolder.state.value.pendingActionCount)
+            val notice = "Your city browse ended, so 2 swipes weren't saved."
+            assertEquals(notice, stateHolder.state.value.errorMessage)
+
+            // Back to nearby: the reload clears errors, then the notice is shown again.
+            stateHolder.load()
+            assertEquals(SWIPE_ACTIONS_DROPPED, stateHolder.state.value.errorCode)
+            assertEquals(notice, stateHolder.state.value.errorMessage)
+        }
+
+    @Test
+    fun aCardAnotherDeviceAlreadySwipedIsDroppedQuietly() =
+        runTest {
+            val card = swipeCard(userId = "target-1")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(card, swipeCard(userId = "target-2")), deckSessionId = "deck-1"),
+                    actionResult = AppResult.Failure(AppError(SWIPE_CARD_ALREADY_USED, "That swipe was already saved.", recoverable = false)),
+                )
+            val stateHolder = SwipeStateHolder(repository)
+            stateHolder.load()
+
+            stateHolder.submitAction(card, SwipeAction.LIKE)
+
+            val state = stateHolder.state.value
+            assertEquals(0, state.pendingActionCount)
+            assertNull(state.errorCode)
+            assertNull(state.errorMessage)
+            assertEquals(1, repository.deckLoadCount)
+            assertEquals("target-2", state.topCard?.userId)
+        }
+
+    @Test
+    fun droppedSwipeCopyNamesAnEndedBrowse() {
+        assertEquals("Your city browse ended, so your swipe wasn't saved.", DroppedSwipeActions(browseEnded = 1).message())
+        assertEquals("Your city browse ended, so 3 swipes weren't saved.", DroppedSwipeActions(browseEnded = 3).message())
+        assertEquals("2 swipes couldn't be saved. We refreshed your deck.", DroppedSwipeActions(stale = 1, browseEnded = 1).message())
+    }
 }
 
 private class FakeSwipeRepository(
-    private val deck: SwipeDeckUi,
+    // A var so a test can hand out a different deck (a re-deal with a new session).
+    var deck: SwipeDeckUi,
     var actionResult: AppResult<MatchDto?> = AppResult.Success(null),
     var rewindResult: AppResult<SwipeRewindUi?> = AppResult.Success(null),
     private val pagesByCursor: Map<String, SwipeDeckUi> = emptyMap(),

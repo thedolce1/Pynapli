@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,11 +52,13 @@ fun ConversationSheet(
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
     // Unmatch (S2-1): offered in the overflow menu for a matched chat, after a confirmation.
     onUnmatch: (() -> Unit)? = null,
+    // "Unmatch and report" (S2-1): the same confirmation offers reporting them first.
+    onUnmatchAndReport: ((category: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!state.visible) return
     MetInPersonSheetHost(state, metInPersonCallbacks)
-    val unmatchAction = rememberUnmatchAction(state, onUnmatch)
+    val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
 
     val title = state.conversationTitle()
 
@@ -128,10 +131,12 @@ fun ConversationScreen(
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
     // Unmatch (S2-1): offered in the overflow menu for a matched chat, after a confirmation.
     onUnmatch: (() -> Unit)? = null,
+    // "Unmatch and report" (S2-1): the same confirmation offers reporting them first.
+    onUnmatchAndReport: ((category: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     MetInPersonSheetHost(state, metInPersonCallbacks)
-    val unmatchAction = rememberUnmatchAction(state, onUnmatch)
+    val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
     PynapliMaxWidthColumn(
         maxWidth = PynapliContentWidth.Conversation,
         modifier = modifier,
@@ -389,34 +394,62 @@ private fun MetInPersonSheetHost(
 private fun rememberUnmatchAction(
     state: ConversationUiState,
     onUnmatch: (() -> Unit)?,
+    onUnmatchAndReport: ((category: String) -> Unit)?,
 ): (() -> Unit)? {
-    var confirming by remember { mutableStateOf(false) }
-    val conversation = state.detail?.conversation ?: return null
+    val conversation = state.detail?.conversation
+    // Keyed on the conversation, so a dialog left open never reappears over the next matched chat.
+    var step by remember(conversation?.conversationId) { mutableStateOf(UnmatchStep.Closed) }
+    // Set once the person confirmed: the dialog stays up (busy) until the request ends, then closes.
+    var submitted by remember(conversation?.conversationId) { mutableStateOf(false) }
+    LaunchedEffect(state.isUnmatching) {
+        if (!state.isUnmatching && submitted) {
+            submitted = false
+            step = UnmatchStep.Closed
+        }
+    }
+    if (conversation == null) return null
     val matchedUserId = conversation.matchedUserId
     if (onUnmatch == null || matchedUserId == null || state.isViewerInvited) return null
-    if (confirming) {
-        val name =
-            conversation.participants
-                .firstOrNull { it.userId == matchedUserId }
-                ?.displayName
-                ?.takeIf { it.isNotBlank() }
-        PynapliConfirmDialog(
-            title = if (name != null) "Unmatch $name?" else "Unmatch?",
-            body =
-                "This chat closes for both of you and you won't see each other in Swipe again. " +
-                    "They won't be notified. You can still report them from their profile.",
-            confirmLabel = "Unmatch",
-            destructive = true,
-            isBusy = state.isUnmatching,
-            onConfirm = {
-                confirming = false
-                onUnmatch()
-            },
-            onDismiss = { confirming = false },
-        )
+    val name =
+        conversation.participants
+            .firstOrNull { it.userId == matchedUserId }
+            ?.displayName
+            ?.takeIf { it.isNotBlank() }
+    when (step) {
+        UnmatchStep.Closed -> Unit
+        UnmatchStep.Confirm ->
+            PynapliConfirmDialog(
+                title = if (name != null) "Unmatch $name?" else "Unmatch?",
+                body =
+                    "This chat closes for both of you. You won't see each other in Swipe again, and you " +
+                        "can't message, flirt or ask for albums. They won't be notified. If they did something " +
+                        "wrong, choose Unmatch and report.",
+                confirmLabel = "Unmatch",
+                destructive = true,
+                isBusy = state.isUnmatching,
+                onConfirm = {
+                    submitted = true
+                    onUnmatch()
+                },
+                onDismiss = { if (!state.isUnmatching) step = UnmatchStep.Closed },
+                secondaryLabel = "Unmatch and report".takeIf { onUnmatchAndReport != null },
+                onSecondary = onUnmatchAndReport?.let { { step = UnmatchStep.Report } },
+            )
+        UnmatchStep.Report ->
+            ReportCategoryDialog(
+                isSubmitting = state.isUnmatching,
+                title = if (name != null) "Report $name and unmatch" else "Report and unmatch",
+                onSubmit = { category, _ ->
+                    submitted = true
+                    onUnmatchAndReport?.invoke(category)
+                },
+                onDismiss = { if (!state.isUnmatching) step = UnmatchStep.Closed },
+            )
     }
-    return { confirming = true }
+    return { step = UnmatchStep.Confirm }
 }
+
+private enum class UnmatchStep { Closed, Confirm, Report }
 
 object ConversationTestTags {
     fun deleteMessage(messageId: String): String = "conversation-delete-message-$messageId"

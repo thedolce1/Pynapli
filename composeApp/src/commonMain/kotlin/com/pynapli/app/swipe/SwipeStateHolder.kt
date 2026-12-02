@@ -40,6 +40,9 @@ class SwipeStateHolder(
     private val cardDeckSessionIds = mutableMapOf<String, String>()
     private var isRedealing = false
 
+    // A dropped-swipe notice to show again after the next deal (an ended city browse reloads the deck).
+    private var noticeAfterReload: String? = null
+
     private val _deckStale = MutableStateFlow(false)
 
     /**
@@ -82,6 +85,10 @@ class SwipeStateHolder(
                         paywallMessage = null,
                         isLoading = false,
                     )
+                }
+                noticeAfterReload?.let { notice ->
+                    noticeAfterReload = null
+                    _state.update { if (it.errorCode == null) it.copy(errorCode = SWIPE_ACTIONS_DROPPED, errorMessage = notice) else it }
                 }
             }
             is AppResult.Failure -> {
@@ -176,6 +183,12 @@ class SwipeStateHolder(
     fun markStaleIfDeckExpired() {
         val dealtAt = deckDealtAtMillis ?: return
         if (nowMillis() - dealtAt >= DECK_REFRESH_AFTER_MILLIS) markStale()
+    }
+
+    /** A queued card back on the deck swipes again with the session it was dealt in (S2-1). */
+    private fun restoreCardSession(queued: QueuedSwipeAction) {
+        val sessionId = queued.deckSessionId?.takeIf { it.isNotBlank() } ?: return
+        cardDeckSessionIds[queued.card.userId] = sessionId
     }
 
     private fun rememberDeckSession(
@@ -308,6 +321,7 @@ class SwipeStateHolder(
             }
         if (pendingAction != null) {
             persistPendingActions()
+            restoreCardSession(pendingAction)
             _state.update { current ->
                 current.copy(
                     cards = current.cards.withRestoredTopCard(pendingAction.card),
@@ -417,12 +431,20 @@ class SwipeStateHolder(
                         // is dropped for good. Its card is not put back (its token is dead); the rest of
                         // the queue keeps going, and the user is told honestly afterwards.
                         val code = result.error.code
+                        // S2-1: another device already swiped this card: the swipe is saved. Drop the
+                        // copy quietly (no error, no re-deal) and keep going.
+                        if (code == SWIPE_CARD_ALREADY_USED) {
+                            pendingActions.removeAt(0)
+                            persistPendingActions()
+                            _state.update { it.copy(pendingActionCount = pendingActions.size) }
+                            continue
+                        }
                         if (code in STALE_DECK_CODES || code == INVALID_SWIPE_TARGET || code == INVALID_BROWSE_TOKEN) {
                             pendingActions.removeAt(0)
                             persistPendingActions()
                             when (code) {
                                 INVALID_SWIPE_TARGET -> dropped.unavailable += 1
-                                INVALID_BROWSE_TOKEN -> dropped.browseEnded = true
+                                INVALID_BROWSE_TOKEN -> dropped.browseEnded += 1
                                 else -> dropped.stale += 1
                             }
                             _state.update { it.copy(pendingActionCount = pendingActions.size) }
@@ -430,6 +452,9 @@ class SwipeStateHolder(
                         }
                         pendingActions.removeAt(0)
                         persistPendingActions()
+                        // The card goes back with the deck session it was dealt in: a re-deal since may
+                        // have mapped this person to the new session, which their old token can't use.
+                        restoreCardSession(queued)
                         _state.update {
                             it.copy(
                                 cards =
@@ -473,8 +498,10 @@ class SwipeStateHolder(
                 }
             }
         }
-        if (dropped.browseEnded) {
-            // The browse ended server-side: back to nearby, whose reload replaces the deck.
+        if (dropped.browseEnded > 0) {
+            // The browse ended server-side: back to nearby, whose reload replaces the deck. That reload
+            // clears the notice, so it is shown again once the nearby deck is dealt.
+            noticeAfterReload = _state.value.errorMessage.takeIf { _state.value.errorCode == SWIPE_ACTIONS_DROPPED }
             onBrowseTokenRejected()
             return
         }

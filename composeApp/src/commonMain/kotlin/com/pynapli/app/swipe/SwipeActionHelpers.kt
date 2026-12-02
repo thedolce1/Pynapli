@@ -17,6 +17,9 @@ internal val STALE_DECK_CODES =
     setOf("STALE_SWIPE_DECK_SESSION", "INVALID_SWIPE_DECK_SESSION", "INVALID_SWIPE_CARD_TOKEN", "INVALID_SWIPE_CURSOR")
 internal const val INVALID_SWIPE_TARGET = "INVALID_SWIPE_TARGET"
 
+// S2-1: the card was already swiped (another device got there first): the swipe is saved, drop the copy.
+internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"
+
 /** Client-side code for the notice about queued swipes the server could no longer accept. */
 internal const val SWIPE_ACTIONS_DROPPED = "SWIPE_ACTIONS_DROPPED"
 internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the past 24 hours can be rewound."
@@ -34,18 +37,21 @@ internal fun swipeNowMillis(): Long =
 internal class DroppedSwipeActions(
     var stale: Int = 0,
     var unavailable: Int = 0,
-    var browseEnded: Boolean = false,
+    // Swipes made in a city browse that ended server-side (INVALID_BROWSE_TOKEN).
+    var browseEnded: Int = 0,
 ) {
-    fun isEmpty(): Boolean = stale == 0 && unavailable == 0 && !browseEnded
+    fun isEmpty(): Boolean = stale == 0 && unavailable == 0 && browseEnded == 0
 
     fun message(): String? {
-        val total = stale + unavailable
+        val total = stale + unavailable + browseEnded
         if (total == 0) return null
         return when {
-            unavailable == 0 && total == 1 -> "One swipe was too old to save, so we refreshed your deck."
-            unavailable == 0 -> "$total swipes were too old to save, so we refreshed your deck."
-            stale == 0 && total == 1 -> "That profile isn't available any more, so your swipe wasn't saved."
-            stale == 0 -> "$total of those profiles aren't available any more, so those swipes weren't saved."
+            browseEnded == total && total == 1 -> "Your city browse ended, so your swipe wasn't saved."
+            browseEnded == total -> "Your city browse ended, so $total swipes weren't saved."
+            unavailable == 0 && browseEnded == 0 && total == 1 -> "One swipe was too old to save, so we refreshed your deck."
+            unavailable == 0 && browseEnded == 0 -> "$total swipes were too old to save, so we refreshed your deck."
+            stale == 0 && browseEnded == 0 && total == 1 -> "That profile isn't available any more, so your swipe wasn't saved."
+            stale == 0 && browseEnded == 0 -> "$total of those profiles aren't available any more, so those swipes weren't saved."
             else -> "$total swipes couldn't be saved. We refreshed your deck."
         }
     }

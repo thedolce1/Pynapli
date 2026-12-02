@@ -71,6 +71,16 @@ interface ConversationRepository {
                 .AppError(code = "NOT_SUPPORTED", message = "Not available."),
         )
 
+    /** Reports the person (a profile report; "Unmatch and report", S2-1). Reports never need a match. */
+    suspend fun reportProfile(
+        reportedUserId: String,
+        category: String,
+    ): AppResult<Unit> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "NOT_SUPPORTED", message = "Not available."),
+        )
+
     /** Reports one message; the server keeps its text for moderators. */
     suspend fun reportMessage(
         reportedUserId: String,

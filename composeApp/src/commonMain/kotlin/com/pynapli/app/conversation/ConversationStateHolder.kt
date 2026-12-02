@@ -257,7 +257,12 @@ class ConversationStateHolder(
         if (current.isUnmatching || current.isOpening) return false
         val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
         _state.update { it.copy(isUnmatching = true, errorMessage = null) }
-        return when (val result = repository.unmatch(targetUserId)) {
+        return finishUnmatch(targetUserId)
+    }
+
+    /** The unmatch request itself, with [ConversationUiState.isUnmatching] already set. */
+    private suspend fun finishUnmatch(targetUserId: String): Boolean =
+        when (val result = repository.unmatch(targetUserId)) {
             is AppResult.Success -> {
                 dismiss()
                 true
@@ -267,6 +272,26 @@ class ConversationStateHolder(
                 false
             }
         }
+
+    /**
+     * "Unmatch and report" (S2-1): files a profile report on the match counterpart with [category], then
+     * unmatches. The report goes first, while the chat is still open: if it fails, nothing is ended and
+     * the error stays on the chat so the person can try again. True when both went through.
+     */
+    suspend fun unmatchAndReport(category: String): Boolean {
+        val current = _state.value
+        if (current.isUnmatching || current.isOpening) return false
+        val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
+        _state.update { it.copy(isUnmatching = true, errorMessage = null) }
+        when (val report = repository.reportProfile(targetUserId, category)) {
+            is AppResult.Success -> Unit
+            is AppResult.Failure -> {
+                _state.update { it.copy(isUnmatching = false, errorMessage = report.error.message) }
+                return false
+            }
+        }
+        // Still busy: the dialog shows one continuous request.
+        return finishUnmatch(targetUserId)
     }
 
     suspend fun setExpiry(expirySeconds: Int?) = partnerActions.setExpiry(expirySeconds)

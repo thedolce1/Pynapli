@@ -142,6 +142,24 @@ class ApiConversationRepository(
                 .WithdrawMetInPersonRequestDto(subjectUserId = subjectUserId),
         )
 
+    override suspend fun reportProfile(
+        reportedUserId: String,
+        category: String,
+    ): AppResult<Unit> =
+        apiClient
+            .submitReport(
+                com.pynapli.shared.network.dto.CreateReportRequestDto(
+                    reportedUserId = reportedUserId,
+                    targetType = com.pynapli.shared.network.dto.ReportTargetType.PROFILE,
+                    category = category,
+                ),
+            ).let { result ->
+                when (result) {
+                    is AppResult.Success -> AppResult.Success(Unit)
+                    is AppResult.Failure -> result
+                }
+            }
+
     override suspend fun reportMessage(
         reportedUserId: String,
         messageId: String,
