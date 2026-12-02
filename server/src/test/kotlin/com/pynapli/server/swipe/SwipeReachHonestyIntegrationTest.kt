@@ -252,7 +252,7 @@ class SwipeReachHonestyIntegrationTest :
             }
         }
 
-        "someone far who liked the viewer is a tie: not locked, and liking back is never refused" {
+        "someone far who liked the viewer stays locked on the card (never reveals the paid Likes You), and liking back is never refused" {
             runBlocking {
                 subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
                 val swipe = service()
@@ -260,7 +260,8 @@ class SwipeReachHonestyIntegrationTest :
                 assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
 
                 val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
-                assertFalse(deck.beyond(far))
+                // Shown locked: an unlocked far card would reveal who liked a Free member (S2-2 review).
+                assertTrue(deck.beyond(far))
                 val likeBack = swipe.likeBack(freeViewer, LikeBackRequestDto(targetUserId = far.toString()))
                 assertTrue(likeBack.recorded)
                 assertNotNull(likeBack.match)
