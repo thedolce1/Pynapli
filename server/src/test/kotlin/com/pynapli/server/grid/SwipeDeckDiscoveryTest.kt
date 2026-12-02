@@ -131,8 +131,15 @@ class SwipeDeckDiscoveryTest :
                         )
                     }
 
-                assertEquals(listOf(firstTarget, secondTarget).map { it.toString() }, firstPage.items.map { it.userId })
-                assertEquals(listOf(thirdTarget.toString()), secondPage.items.map { it.userId })
+                // All three are in one visible group (same "1 km" band), so their order is the keyed daily
+                // tiebreak (S2-3): assert the pages split the deck, not a fixed order.
+                assertEquals(2, firstPage.items.size)
+                assertEquals(1, secondPage.items.size)
+                assertEquals(
+                    setOf(firstTarget, secondTarget, thirdTarget).map { it.toString() }.toSet(),
+                    (firstPage.items + secondPage.items).map { it.userId }.toSet(),
+                    "the two pages do not deal the deck exactly once",
+                )
                 assertEquals(firstPage.deckSessionId, secondPage.deckSessionId)
                 assertTrue(response.recorded)
                 assertTrue(retry.recorded)

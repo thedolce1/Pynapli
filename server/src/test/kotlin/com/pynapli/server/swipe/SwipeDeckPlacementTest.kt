@@ -80,6 +80,65 @@ class SwipeDeckPlacementTest {
         assertEquals(listOf("r1", "r2", "x1", "x2", "b-out"), page.map { it.name })
     }
 
+    // S2-3 review B1: the visible key ("group") of a card is everything it shows that the order depends on.
+    private data class Keyed(
+        val name: String,
+        val group: String,
+        val liker: Int = 0,
+        val boosted: Boolean = false,
+    )
+
+    private fun arrangeKeyed(
+        cards: List<Keyed>,
+        limit: Int = cards.size,
+        start: Int = 0,
+        slots: SwipeLikerSlots = SwipeLikerSlots(viewer, day),
+    ) = SwipeDeckPlacement.arrange(
+        items = cards,
+        limit = limit,
+        startPosition = start,
+        likerSlots = slots,
+        isBoosted = { it.boosted },
+        likerLift = { it.liker },
+        visibleKey = { it.group },
+    )
+
+    @Test
+    fun aLikerIsLiftedOnlyIntoItsOwnVisibleGroup() {
+        // Natural order: ten "a" cards, then ten "b" cards; likers from "b" and from "c" past the window.
+        val regular = (1..10).map { Keyed("a$it", "a") } + (1..10).map { Keyed("b$it", "b") }
+        val likers = listOf(Keyed("likeB", "b", liker = 2), Keyed("likeC", "c", liker = 2))
+        val page = arrangeKeyed(regular + likers)
+        val groups = page.map { it.group }
+        // Never out of order against what the cards show, and the "c" liker is not dealt here at all.
+        assertEquals(groups.sorted(), groups, "out of order: ${page.map { it.name }}")
+        assertTrue(page.none { it.name == "likeC" })
+        // Over a long run of "b" cards a liker slot comes up, so the "b" liker is lifted.
+        val longRun = (1..30).map { Keyed("b$it", "b") }
+        val lifted = arrangeKeyed(longRun + Keyed("likeB", "b", liker = 1), limit = 20)
+        assertTrue(lifted.any { it.name == "likeB" }, "a same-group liker was not lifted")
+    }
+
+    @Test
+    fun aLikerIsNeverLiftedIntoAnEarlierGroupEvenAtASlot() {
+        val slots = SwipeLikerSlots(viewer, day)
+        // Every position is in group "a" except the last regular card; the liker is "b".
+        val regular = (1..19).map { Keyed("a$it", "a") } + Keyed("b1", "b")
+        val page = arrangeKeyed(regular + Keyed("likeB", "b", liker = 2), limit = 20, slots = slots)
+        val likerAt = page.indexOfFirst { it.name == "likeB" }
+        // It may only come at or after the first "b" card (here: it pushes nothing out of order).
+        if (likerAt >= 0) assertTrue(likerAt >= page.indexOfFirst { it.group == "b" } || page.indexOfFirst { it.group == "b" } < 0)
+        val groups = page.map { it.group }
+        assertEquals(groups.sorted(), groups)
+    }
+
+    @Test
+    fun aBoostedCardIsExemptFromTheGroupRule() {
+        val cards = listOf(Keyed("boost", "z", boosted = true)) + (1..8).map { Keyed("a$it", "a") }
+        val page = arrangeKeyed(cards, slots = SwipeLikerSlots(viewer, day))
+        assertEquals("boost", page.first().name)
+    }
+
     @Test
     fun ladderRelaxesOneRungAtATimeAndNeverALock() {
         val filters = DiscoveryFilters(minimumAge = 30, maximumAge = 35, intents = setOf("dating"), verifiedOnly = true, verifiedCouplesOnly = true)

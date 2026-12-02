@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
@@ -30,9 +31,13 @@ import kotlin.test.assertTrue
 
 /**
  * S2-3 Swipe ranking (SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"): Grid tiers, the per-viewer daily
- * rotation, the bounded "they liked you" mix, couple-verified in "Prefer verified", pass recycling after
- * 30 days, and the relaxation ladder with its `outsideYourFilters` marks and the Boost cap across it.
- * Every case runs uncached and through the per-viewer rank cache.
+ * rotation, the bounded "they liked you" mix (only within the liker's own visible group, at most once a
+ * day, never after a recycled pass), couple-verified in "Prefer verified", pass recycling after 30 days,
+ * and the relaxation ladder with its `outsideYourFilters` marks and the Boost cap across it.
+ *
+ * There is no rank cache any more (each deck ranks for its viewer; later pages of a session re-rank its
+ * stored natural order), so every case runs once. Deck sessions are deleted between deals that must
+ * both lift a liker: a liker dealt to the viewer earlier the same UTC day is not lifted again.
  */
 class SwipeRankingIntegrationTest :
     StringSpec({
@@ -42,7 +47,6 @@ class SwipeRankingIntegrationTest :
             PynapliTestDatabase.reset()
         }
 
-        val ttls = listOf(Duration.ZERO, Duration.ofMinutes(5))
         val today: Instant = Instant.parse("2026-12-02T12:00:00Z")
 
         fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-00000%07d".format(n))
@@ -50,14 +54,12 @@ class SwipeRankingIntegrationTest :
         val viewer = id(1)
         val otherViewer = id(2)
 
-        fun service(
-            ttl: Duration,
-            at: Instant = today,
-        ) = SwipeService(
-            repository = JdbcSwipeRepository(dataSource, rankCacheTtl = ttl),
-            blockRepository = JdbcBlockRepository(dataSource),
-            clock = Clock.fixed(at, ZoneOffset.UTC),
-        )
+        fun service(at: Instant = today) =
+            SwipeService(
+                repository = JdbcSwipeRepository(dataSource),
+                blockRepository = JdbcBlockRepository(dataSource),
+                clock = Clock.fixed(at, ZoneOffset.UTC),
+            )
 
         fun request(
             limit: Int = 10,
@@ -76,7 +78,8 @@ class SwipeRankingIntegrationTest :
             dealbreakers = dealbreakers,
         )
 
-        // Latitude offset 0.001 is about 110 m: same km bucket. 0.18 is about 20 km.
+        // Latitude offset 0.001 is about 110 m: the "1 km" band (everything under 2 km). 0.035 is about
+        // 4 km, 0.07 about 8 km, 0.18 about 20 km: each its own public band.
         fun seed(
             userId: UUID,
             age: Int = 30,
@@ -96,7 +99,7 @@ class SwipeRankingIntegrationTest :
                 dealt += page.items
                 cursor = page.nextCursor
                 pages++
-            } while (cursor != null && pages < 20)
+            } while (cursor != null && pages < 30)
             return dealt
         }
 
@@ -109,7 +112,7 @@ class SwipeRankingIntegrationTest :
                 val photoLess = id(13)
                 // Distance order alone would be: dormant, photo-less, active-with-photo, boosted.
                 seed(dormant, latitudeOffset = 0.001)
-                seed(photoLess, latitudeOffset = 0.02)
+                seed(photoLess, latitudeOffset = 0.035)
                 seed(activePhoto, latitudeOffset = 0.1)
                 seed(boosted, latitudeOffset = 0.18)
                 listOf(dormant, activePhoto, boosted).forEach { dataSource.insertApprovedProfilePhoto(it) }
@@ -117,10 +120,8 @@ class SwipeRankingIntegrationTest :
                 dataSource.setLastActive(dormant, Instant.now().minus(Duration.ofDays(45)))
                 dataSource.insertBoostActivation(boosted)
 
-                ttls.forEach { ttl ->
-                    val order = service(ttl).queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
-                    assertEquals(listOf(boosted, activePhoto, dormant, photoLess), order, "tier order (ttl=$ttl)")
-                }
+                val order = service().queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
+                assertEquals(listOf(boosted, activePhoto, dormant, photoLess), order, "tier order")
             }
         }
 
@@ -128,50 +129,55 @@ class SwipeRankingIntegrationTest :
             runBlocking {
                 seed(viewer)
                 seed(otherViewer)
-                // Thirty people in one spot: one tier, one score, one km bucket, so only the tiebreak orders them.
+                // Thirty people in one spot: one tier, one score, one band, so only the tiebreak orders them.
                 val people = (0 until 30).map { id(100 + it) }
                 people.forEach { seed(it, latitudeOffset = 0.002) }
 
-                ttls.forEach { ttl ->
-                    // Each viewer's whole deck: the thirty, plus the other viewer (also in this cell).
-                    val mine = service(ttl).queryDeck(viewer, request(limit = 40)).items.map { it.userId }
-                    val theirs = service(ttl).queryDeck(otherViewer, request(limit = 40)).items.map { it.userId }
-                    assertEquals(31, mine.size)
-                    assertEquals(31, theirs.size)
-                    assertNotEquals(
-                        mine.filter { UUID.fromString(it) in people },
-                        theirs.filter { UUID.fromString(it) in people },
-                        "two viewers in one cell share an order (ttl=$ttl)",
-                    )
+                // Each viewer's whole deck: the thirty, plus the other viewer (also in this cell).
+                val mine = service().queryDeck(viewer, request(limit = 40)).items.map { it.userId }
+                val theirs = service().queryDeck(otherViewer, request(limit = 40)).items.map { it.userId }
+                assertEquals(31, mine.size)
+                assertEquals(31, theirs.size)
+                assertNotEquals(
+                    mine.filter { UUID.fromString(it) in people },
+                    theirs.filter { UUID.fromString(it) in people },
+                    "two viewers in one cell share an order",
+                )
 
-                    // Same viewer, same day: two pages of ten are the first twenty of one deck.
-                    val deck = service(ttl)
-                    val first = deck.queryDeck(viewer, request(limit = 10))
-                    val second = deck.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
-                    val paged = (first.items + second.items).map { it.userId }
-                    assertEquals(mine.take(20), paged, "paging changed the order (ttl=$ttl)")
-                    assertEquals(mine, service(ttl).queryDeck(viewer, request(limit = 40)).items.map { it.userId }, "not stable within the day")
+                // Same viewer, same day: two pages of ten are the first twenty of one deck (the second
+                // page re-ranks the session's stored order).
+                val deck = service()
+                val first = deck.queryDeck(viewer, request(limit = 10))
+                val second = deck.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
+                val paged = (first.items + second.items).map { it.userId }
+                assertEquals(mine.take(20), paged, "paging changed the order")
+                assertEquals(mine, service().queryDeck(viewer, request(limit = 40)).items.map { it.userId }, "not stable within the day")
 
-                    val tomorrow = service(ttl, at = today.plus(Duration.ofDays(1))).queryDeck(viewer, request(limit = 40)).items.map { it.userId }
-                    assertEquals(mine.toSet(), tomorrow.toSet())
-                    assertNotEquals(mine, tomorrow, "the order did not rotate the next day (ttl=$ttl)")
-                }
+                val tomorrow = service(at = today.plus(Duration.ofDays(1))).queryDeck(viewer, request(limit = 40)).items.map { it.userId }
+                assertEquals(mine.toSet(), tomorrow.toSet())
+                assertNotEquals(mine, tomorrow, "the order did not rotate the next day")
             }
         }
 
-        "likers are mixed in at most one in five, Pineapple first, with nothing on the card" {
+        "likers are lifted only within their visible group, at most one in five, Pineapple first, with nothing on the card" {
             runBlocking {
                 seed(viewer)
-                // Forty people within a few hundred metres, then the likers about 20 km away: in natural
-                // order every liker is pages away.
-                val locals = (0 until 40).map { id(200 + it) }
+                // Everyone in the "1 km" band, photo-less: one visible group, ordered only by the tiebreak.
+                val locals = (0 until 60).map { id(200 + it) }
                 locals.forEachIndexed { i, local -> seed(local, latitudeOffset = (i % 8) * 0.0005, longitudeOffset = (i / 8) * 0.0005) }
                 val likers = (0 until 4).map { id(300 + it) }
                 val pineappleLikers = (0 until 2).map { id(310 + it) }
                 val blockedLiker = id(320)
                 val unmatchedLiker = id(321)
-                val control = id(330)
-                (likers + pineappleLikers + blockedLiker + unmatchedLiker + control).forEach { seed(it, latitudeOffset = 0.18) }
+                (likers + pineappleLikers + blockedLiker + unmatchedLiker).forEach { seed(it, latitudeOffset = 0.0015) }
+                val allLikers = (likers + pineappleLikers).map { it.toString() }.toSet()
+
+                // Natural order first (no likes yet); then forget those deals, or "already dealt today"
+                // would keep every liker from being lifted.
+                val natural = service().dealAll(viewer, request(limit = 20)).map { it.userId }
+                dataSource.clearDeckSessions()
+                assertEquals(68, natural.size, "control deck")
+
                 (likers + blockedLiker + unmatchedLiker).forEach { dataSource.insertSwipeAction(it, viewer, SwipeAction.LIKE) }
                 pineappleLikers.forEach { dataSource.insertSwipeAction(it, viewer, SwipeAction.PINEAPPLE_LIKE) }
                 dataSource.insertBlock(viewer, blockedLiker)
@@ -183,32 +189,100 @@ class SwipeRankingIntegrationTest :
                     unmatchedLiker,
                     viewer,
                 )
-                val allLikers = (likers + pineappleLikers).map { it.toString() }.toSet()
+                val naturalWithLikes = natural.filterNot { it == blockedLiker.toString() || it == unmatchedLiker.toString() }
+                // The page window is limit + 1 = 21: a liker past it in natural order can only be lifted.
+                val beyondWindow = allLikers.filter { naturalWithLikes.indexOf(it) >= 21 }.toSet()
+                assertTrue(beyondWindow.isNotEmpty(), "test data: every liker is inside the first page window")
 
-                ttls.forEach { ttl ->
-                    val page = service(ttl).queryDeck(viewer, request(limit = 20)).items
-                    val positions = page.indices.filter { page[it].userId in allLikers }
-                    assertTrue(positions.isNotEmpty(), "no liker lifted onto the first page (ttl=$ttl)")
-                    positions.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "two likers within five cards: $positions (ttl=$ttl)") }
-                    assertTrue(page[positions.first()].userId in pineappleLikers.map { it.toString() }, "a Pineapple Like sender is not first (ttl=$ttl)")
+                val page = service().queryDeck(viewer, request(limit = 20)).items
+                val slots = SwipeLikerSlots(viewer, LocalDate.of(2026, 12, 2))
+                val lifted = page.indices.filter { page[it].userId in beyondWindow }
+                assertTrue(lifted.isNotEmpty(), "no liker lifted onto the first page")
+                lifted.forEach { assertTrue(slots.isSlot(it), "a lifted liker off a liker slot: $it") }
+                lifted.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "two lifted likers within five cards: $lifted") }
+                if (beyondWindow.any { it in pineappleLikers.map(UUID::toString) }) {
+                    assertTrue(page[lifted.first()].userId in pineappleLikers.map { it.toString() }, "a Pineapple Like sender is not lifted first")
+                }
 
-                    // Across pages too: page after page while locals remain, likers stay five apart.
-                    val paging = service(ttl)
-                    val first = paging.queryDeck(viewer, request(limit = 10))
-                    val second = paging.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
-                    val third = paging.queryDeck(viewer, request(limit = 10, cursor = second.nextCursor))
-                    val threePages = first.items + second.items + third.items
-                    val pagedPositions = threePages.indices.filter { threePages[it].userId in allLikers }
-                    assertTrue(pagedPositions.size >= 2, "too few likers over three pages: $pagedPositions (ttl=$ttl)")
-                    pagedPositions.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "likers within five cards across pages: $pagedPositions (ttl=$ttl)") }
+                // Across pages too: likers stay five apart (a fresh day of lifts: forget the deal above).
+                dataSource.clearDeckSessions()
+                val paging = service()
+                val first = paging.queryDeck(viewer, request(limit = 10))
+                val second = paging.queryDeck(viewer, request(limit = 10, cursor = first.nextCursor))
+                val third = paging.queryDeck(viewer, request(limit = 10, cursor = second.nextCursor))
+                val threePages = first.items + second.items + third.items
+                val pagedLifted = threePages.indices.filter { i -> threePages[i].userId in allLikers && naturalWithLikes.indexOf(threePages[i].userId) > i }
+                pagedLifted.zipWithNext().forEach { (a, b) -> assertTrue(b - a >= 5, "lifted likers within five cards across pages: $pagedLifted") }
 
-                    // A lifted liker looks exactly like anyone else at that distance.
-                    val dealt = service(ttl).dealAll(viewer, request(limit = 20))
-                    val liker = dealt.first { it.userId in allLikers }
-                    val other = dealt.first { it.userId == control.toString() }
-                    assertEquals(other.copy(userId = "", rankToken = ""), liker.copy(userId = "", rankToken = ""), "a liker card differs (ttl=$ttl)")
-                    assertFalse(dealt.any { it.userId == blockedLiker.toString() }, "a blocked liker was dealt (ttl=$ttl)")
-                    assertFalse(dealt.any { it.userId == unmatchedLiker.toString() }, "an unmatched liker was dealt (ttl=$ttl)")
+                // A lifted liker looks exactly like anyone else in their group; blocked and unmatched never come.
+                dataSource.clearDeckSessions()
+                val dealt = service().dealAll(viewer, request(limit = 20))
+                val liker = dealt.first { it.userId in allLikers }
+                val other = dealt.first { it.userId == locals.last().toString() }
+                assertEquals(
+                    other.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                    liker.copy(userId = "", rankToken = "", distanceLabel = null, distanceMeters = null),
+                    "a liker card differs",
+                )
+                assertEquals(other.distanceMeters, liker.distanceMeters, "a liker is not in the same band")
+                assertFalse(dealt.any { it.userId == blockedLiker.toString() }, "a blocked liker was dealt")
+                assertFalse(dealt.any { it.userId == unmatchedLiker.toString() }, "an unmatched liker was dealt")
+            }
+        }
+
+        "B1: on every page of a mixed deck the visible keys never go backwards (likers never lifted across groups)" {
+            runBlocking {
+                seed(viewer)
+                // Groups by tier (photo or not) and public band; likers in every group, including far ones a
+                // naive lift would pull forward.
+                val groups =
+                    listOf(
+                        Triple(0.001, true, 18),
+                        Triple(0.035, true, 12),
+                        Triple(0.07, true, 10),
+                        Triple(0.18, true, 8),
+                        Triple(0.001, false, 10),
+                        Triple(0.035, false, 6),
+                    )
+                val withPhoto = mutableSetOf<String>()
+                var n = 1_000
+                val likerIds = mutableSetOf<UUID>()
+                groups.forEach { (offset, photo, size) ->
+                    repeat(size) { i ->
+                        val member = id(n++)
+                        seed(member, latitudeOffset = offset + (i % 3) * 0.0002)
+                        if (photo) {
+                            dataSource.insertApprovedProfilePhoto(member)
+                            withPhoto += member.toString()
+                        }
+                        // Roughly one in four likes the viewer; every other one a Pineapple Like.
+                        if (i % 4 == 1) likerIds += member
+                    }
+                }
+                likerIds.forEachIndexed { i, liker -> dataSource.insertSwipeAction(liker, viewer, if (i % 2 == 0) SwipeAction.LIKE else SwipeAction.PINEAPPLE_LIKE) }
+
+                // Page by page: tier (photo first), then the public band, never decreasing.
+                listOf(5, 7, 10).forEach { pageSize ->
+                    dataSource.clearDeckSessions()
+                    val deck = service()
+                    var cursor: String? = null
+                    val dealt = mutableListOf<SwipeCardDto>()
+                    var pages = 0
+                    do {
+                        val page = deck.queryDeck(viewer, request(limit = pageSize, cursor = cursor))
+                        val keys = page.items.map { (if (it.userId in withPhoto) 1 else 2) to (it.distanceMeters ?: -1) }
+                        keys.zipWithNext().forEach { (a, b) ->
+                            assertTrue(compareValuesBy(a, b, { it.first }, { it.second }) <= 0, "visible keys go backwards on a page: $keys (page size $pageSize)")
+                        }
+                        dealt += page.items
+                        cursor = page.nextCursor
+                        pages++
+                    } while (cursor != null && pages < 40)
+                    val allKeys = dealt.map { (if (it.userId in withPhoto) 1 else 2) to (it.distanceMeters ?: -1) }
+                    allKeys.zipWithNext().forEach { (a, b) ->
+                        assertTrue(compareValuesBy(a, b, { it.first }, { it.second }) <= 0, "visible keys go backwards across pages (page size $pageSize)")
+                    }
+                    assertEquals(groups.sumOf { it.third }, dealt.map { it.userId }.toSet().size, "every member dealt once (page size $pageSize)")
                 }
             }
         }
@@ -229,12 +303,10 @@ class SwipeRankingIntegrationTest :
                 dataSource.insertActiveProfileLink(couple, partner)
                 dataSource.insertActiveProfileLink(partner, couple)
 
-                ttls.forEach { ttl ->
-                    val order = service(ttl).queryDeck(viewer, request(verifiedPreferred = true)).items.map { UUID.fromString(it.userId) }
-                    assertEquals(listOf(couple, verified, plain), order, "prefer verified order (ttl=$ttl)")
-                    val off = service(ttl).queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
-                    assertEquals(listOf(plain, verified, couple), off, "distance order without the preference (ttl=$ttl)")
-                }
+                val order = service().queryDeck(viewer, request(verifiedPreferred = true)).items.map { UUID.fromString(it.userId) }
+                assertEquals(listOf(couple, verified, plain), order, "prefer verified order")
+                val off = service().queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
+                assertEquals(listOf(plain, verified, couple), off, "distance order without the preference")
             }
         }
 
@@ -272,52 +344,169 @@ class SwipeRankingIntegrationTest :
                     viewer,
                 )
 
-                ttls.forEach { ttl ->
-                    val dealt = service(ttl).queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
-                    assertEquals(listOf(oldPass), dealt, "only the 31-day-old pass recycles (ttl=$ttl)")
-                }
+                val dealt = service().queryDeck(viewer, request()).items.map { UUID.fromString(it.userId) }
+                assertEquals(listOf(oldPass), dealt, "only the 31-day-old pass recycles")
                 val repository = JdbcSwipeRepository(dataSource)
                 assertTrue(repository.isActionTargetEligible(viewer, oldPass, 25_000))
                 assertFalse(repository.isActionTargetEligible(viewer, recentPass, 25_000))
                 assertFalse(repository.isActionTargetEligible(viewer, reported, 25_000))
 
-                // A new decision on the recycled person replaces the expired pass instead of conflicting.
+                // A new decision on the recycled person replaces the expired pass instead of conflicting,
+                // and the old pass is kept as "expired", not as a rewind (N2, V146).
                 val again = repository.recordSwipeAction(UUID.randomUUID(), viewer, oldPass, SwipeAction.PASS)
                 assertTrue(again.recorded && again.newlyRecorded)
                 assertEquals(1, dataSource.countLive(viewer, oldPass))
-                ttls.forEach { ttl ->
-                    assertTrue(service(ttl).queryDeck(viewer, request()).items.isEmpty(), "a fresh pass excludes again (ttl=$ttl)")
+                assertEquals(
+                    1,
+                    dataSource.countWhere(
+                        "SELECT count(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND retired_reason = 'pass_expired' AND rewound_at IS NOT NULL",
+                        viewer,
+                        oldPass,
+                    ),
+                )
+                dataSource.clearDeckSessions()
+                assertTrue(service().queryDeck(viewer, request()).items.isEmpty(), "a fresh pass excludes again")
+            }
+        }
+
+        "a pass never recycles for a pair with a block either way or a report by the viewer" {
+            runBlocking {
+                seed(viewer)
+                val blockedByViewer = id(510)
+                val blockedViewer = id(511)
+                val reportedByViewer = id(512)
+                val control = id(513)
+                listOf(blockedByViewer, blockedViewer, reportedByViewer, control).forEach {
+                    seed(it, latitudeOffset = 0.001)
+                    dataSource.insertSwipeAction(viewer, it, SwipeAction.PASS)
+                    dataSource.backdateDecision(viewer, it, days = 45)
                 }
+                dataSource.insertBlock(viewer, blockedByViewer)
+                dataSource.insertBlock(blockedViewer, viewer)
+                dataSource.exec(
+                    "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, category) VALUES (?, ?, ?, 'profile', 'harassment_or_threats')",
+                    UUID.randomUUID(),
+                    viewer,
+                    reportedByViewer,
+                )
+
+                // The recycling predicate itself: only the control's pass has expired.
+                listOf(blockedByViewer, blockedViewer, reportedByViewer).forEach { target ->
+                    assertEquals(0, dataSource.countExpiredPasses(viewer, target), "a pass recycled for $target")
+                }
+                assertEquals(1, dataSource.countExpiredPasses(viewer, control))
+
+                assertEquals(listOf(control.toString()), service().queryDeck(viewer, request()).items.map { it.userId })
+                val repository = JdbcSwipeRepository(dataSource)
+                assertFalse(repository.isActionTargetEligible(viewer, reportedByViewer, 25_000))
+                // Even after the block is lifted, the report keeps the pass in force; the unblocked pair recycles.
+                dataSource.exec("DELETE FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?", viewer, blockedByViewer)
+                assertEquals(0, dataSource.countExpiredPasses(viewer, reportedByViewer))
+                assertEquals(1, dataSource.countExpiredPasses(viewer, blockedByViewer))
+            }
+        }
+
+        "a liker whose pass recycled, or who was already dealt today, is not a lift candidate" {
+            runBlocking {
+                seed(viewer)
+                // Locals fill the page window in the "1 km" band; the likers sit 20 km out, past it.
+                (0 until 6).forEach { seed(id(600 + it), latitudeOffset = 0.001) }
+                val liker = id(610)
+                val recycledLiker = id(611)
+                val dealtToday = id(612)
+                listOf(liker, recycledLiker, dealtToday).forEach {
+                    seed(it, latitudeOffset = 0.18)
+                    dataSource.insertSwipeAction(it, viewer, SwipeAction.LIKE)
+                }
+                dataSource.insertSwipeAction(viewer, recycledLiker, SwipeAction.PASS)
+                dataSource.backdateDecision(viewer, recycledLiker, days = 31)
+
+                val repository = JdbcSwipeRepository(dataSource)
+                val now = Instant.now()
+                val day = LocalDate.ofInstant(now, ZoneOffset.UTC)
+                // Dealt to the viewer earlier today in another deck session.
+                val sessionId = UUID.randomUUID()
+                repository.upsertDeckSession(
+                    SwipeDeckSessionRecord(
+                        sessionId = sessionId,
+                        deckSessionToken = "token-$sessionId",
+                        deckSessionTokenHash = "hash-$sessionId",
+                        viewerUserId = viewer,
+                        scopeHash = "scope",
+                        radiusMeters = 25_000,
+                        pageLimit = 10,
+                        filterPayload = "{}",
+                        generatedAt = now,
+                        expiresAt = now.plus(Duration.ofMinutes(30)),
+                    ),
+                    listOf(
+                        SwipeDeckSessionCardRecord(
+                            cardId = UUID.randomUUID(),
+                            sessionId = sessionId,
+                            viewerUserId = viewer,
+                            targetUserId = dealtToday,
+                            cardTokenHash = "card-$sessionId",
+                            position = 0,
+                            dealtAt = now,
+                        ),
+                    ),
+                )
+
+                val result = repository.queryDeck(viewer, radiusMeters = 25_000, limit = 3, rotationDay = day, orderWindow = 50)
+                val candidates = result.cards.filter { it.beyondWindow }.map { it.userId }
+                assertEquals(listOf(liker), candidates, "lift candidates")
+                assertTrue(result.cards.first { it.userId == liker }.likerLift > 0)
+                assertEquals(3, result.cards.count { !it.beyondWindow && !it.boosted })
+                // All three are still in the natural order (dealt there, not lifted).
+                assertTrue(result.naturalOrder.map { it.userId }.containsAll(listOf(liker, recycledLiker, dealtToday)))
             }
         }
 
         "relaxation widens age one rung at a time and marks every relaxed card" {
             runBlocking {
                 seed(viewer)
-                val inRange = id(600)
-                val plusThree = id(601)
-                val plusSix = id(602)
-                val farOutside = id(603)
+                val inRange = id(700)
+                val plusThree = id(701)
+                val plusSix = id(702)
+                val farOutside = id(703)
                 seed(inRange, age = 33, latitudeOffset = 0.001)
                 seed(plusThree, age = 37, latitudeOffset = 0.001)
                 seed(plusSix, age = 40, latitudeOffset = 0.001)
                 seed(farOutside, age = 50, latitudeOffset = 0.001)
 
-                ttls.forEach { ttl ->
-                    val items = service(ttl).queryDeck(viewer, request(minimumAge = 30, maximumAge = 35)).items
-                    assertEquals(listOf(inRange, plusThree, plusSix).map { it.toString() }, items.map { it.userId }, "rung order (ttl=$ttl)")
-                    assertEquals(listOf(false, true, true), items.map { it.outsideYourFilters }, "relaxed marks (ttl=$ttl)")
-                }
+                val items = service().queryDeck(viewer, request(minimumAge = 30, maximumAge = 35)).items
+                assertEquals(listOf(inRange, plusThree, plusSix).map { it.toString() }, items.map { it.userId }, "rung order")
+                assertEquals(listOf(false, true, true), items.map { it.outsideYourFilters }, "relaxed marks")
+            }
+        }
+
+        "a liker from a later rung is never lifted above an earlier rung" {
+            runBlocking {
+                seed(viewer)
+                // Two in-filter people (age 33): a thin deck that relaxes; a second-rung liker (age 40) liked
+                // the viewer and sits past the first page window.
+                val inFilter = (0 until 2).map { id(720 + it) }
+                inFilter.forEach { seed(it, age = 33, latitudeOffset = 0.001) }
+                val rungOne = (0 until 6).map { id(730 + it) }
+                rungOne.forEach { seed(it, age = 37, latitudeOffset = 0.001) }
+                val rungTwoLiker = id(740)
+                seed(rungTwoLiker, age = 40, latitudeOffset = 0.001)
+                dataSource.insertSwipeAction(rungTwoLiker, viewer, SwipeAction.PINEAPPLE_LIKE)
+
+                val items = service().dealAll(viewer, request(limit = 4, minimumAge = 30, maximumAge = 35))
+                val ages = items.map { it.displayAge }
+                assertEquals(ages.sortedBy { it ?: 0 }, ages, "a rung jumped ahead: $ages")
+                assertEquals(rungTwoLiker.toString(), items.last().userId)
             }
         }
 
         "the Boost cap holds across the relaxed append" {
             runBlocking {
                 seed(viewer)
-                val strictBoosted = id(700)
-                val strictRegular = id(701)
-                val relaxedBoosted = (0 until 3).map { id(710 + it) }
-                val relaxedRegular = (0 until 8).map { id(720 + it) }
+                val strictBoosted = id(800)
+                val strictRegular = id(801)
+                val relaxedBoosted = (0 until 3).map { id(810 + it) }
+                val relaxedRegular = (0 until 8).map { id(820 + it) }
                 seed(strictBoosted, age = 33, latitudeOffset = 0.001)
                 seed(strictRegular, age = 33, latitudeOffset = 0.001)
                 relaxedBoosted.forEach { seed(it, age = 37, latitudeOffset = 0.001) }
@@ -325,13 +514,11 @@ class SwipeRankingIntegrationTest :
                 (relaxedBoosted + strictBoosted).forEach { dataSource.insertBoostActivation(it) }
                 val boosted = (relaxedBoosted + strictBoosted).map { it.toString() }.toSet()
 
-                ttls.forEach { ttl ->
-                    val page = service(ttl).queryDeck(viewer, request(limit = 12, minimumAge = 30, maximumAge = 35)).items
-                    val positions = page.indices.filter { page[it].userId in boosted }
-                    assertEquals(listOf(0, 4, 8), positions, "boosted cards outside the one-in-four slots: $positions (ttl=$ttl)")
-                    assertEquals(strictBoosted.toString(), page[0].userId)
-                    assertEquals(strictRegular.toString(), page[1].userId, "a relaxed card jumped an in-filter one (ttl=$ttl)")
-                }
+                val page = service().queryDeck(viewer, request(limit = 12, minimumAge = 30, maximumAge = 35)).items
+                val positions = page.indices.filter { page[it].userId in boosted }
+                assertEquals(listOf(0, 4, 8), positions, "boosted cards outside the one-in-four slots: $positions")
+                assertEquals(strictBoosted.toString(), page[0].userId)
+                assertEquals(strictRegular.toString(), page[1].userId, "a relaxed card jumped an in-filter one")
             }
         }
     })
@@ -348,6 +535,23 @@ private fun DataSource.exec(
     }
 }
 
+private fun DataSource.countWhere(
+    sql: String,
+    vararg args: Any,
+): Int =
+    connection.use { c ->
+        c.prepareStatement(sql).use { s ->
+            args.forEachIndexed { i, arg -> s.setObject(i + 1, arg) }
+            s.executeQuery().use { rs ->
+                rs.next()
+                rs.getInt(1)
+            }
+        }
+    }
+
+// Deck sessions (and their dealt cards) gone: a fresh day of liker lifts for the viewer.
+private fun DataSource.clearDeckSessions() = exec("DELETE FROM swipe_deck_sessions WHERE id IS NOT NULL")
+
 private fun DataSource.backdateDecision(
     actor: UUID,
     target: UUID,
@@ -362,16 +566,14 @@ private fun DataSource.backdateDecision(
 private fun DataSource.countLive(
     actor: UUID,
     target: UUID,
+): Int = countWhere("SELECT count(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND rewound_at IS NULL", actor, target)
+
+private fun DataSource.countExpiredPasses(
+    actor: UUID,
+    target: UUID,
 ): Int =
-    connection.use { c ->
-        c
-            .prepareStatement("SELECT count(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND rewound_at IS NULL")
-            .use { s ->
-                s.setObject(1, actor)
-                s.setObject(2, target)
-                s.executeQuery().use { rs ->
-                    rs.next()
-                    rs.getInt(1)
-                }
-            }
-    }
+    countWhere(
+        "SELECT count(*) FROM swipe_actions sa WHERE sa.actor_user_id = ? AND sa.target_user_id = ? AND sa.rewound_at IS NULL AND ${SwipePassRecycling.expiredPass("sa")}",
+        actor,
+        target,
+    )
