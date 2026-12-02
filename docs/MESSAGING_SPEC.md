@@ -80,6 +80,27 @@ as `ConversationDto.newMatch`; clients render it and do not infer it from origin
   marks it read) is cleared without a separate tap: a thread on screen counts as seen.
 - Blocks drop the whole conversation from the inbox, rail item included. An unmatch deletes the match,
   which ends it. Deleted, banned and hidden counterparts are handled exactly as for the conversation.
+
+## Unmatch (S2-1, 2026-12-01; written, not yet built or run)
+
+Either person in a match can unmatch from the conversation's overflow menu ("Unmatch", after a
+confirmation). The menu item appears only when the server names the match counterpart on the
+conversation (`ConversationDto.matchedUserId`, per viewer; null for a chat without a match, after an
+unmatch, and from older servers). `POST /v1/swipe/unmatch` (SWIPE_IMPLEMENTATION_SPEC "Unmatch").
+
+- Silent: no push, no system message, no realtime hint and no Activity row for the other person.
+- The match row is deleted (new-matches rail item and acknowledgements go with it) and the pair is
+  recorded in `swipe_unmatches` (V143).
+- The conversation is handled exactly like one with a blocked person (`MessagingConversationGuard`),
+  for both people: not listed, `CONVERSATION_NOT_FOUND` / `MESSAGING_NOT_ALLOWED` on every call, no
+  sends, and no new direct conversation between them (`MESSAGING_NOT_ALLOWED`, also from the Grid; the
+  profile's `allowGridMessages` is false for the pair, `messagingUnavailableReason` null). Nothing is
+  deleted: messages and participant rows stay server-side under the normal retention rules, so a
+  message or profile report can still be filed and moderators still see the text. A group (a partner
+  was invited in) that holds the unmatched pair is hidden from both of them, as with a block; the other
+  people in it keep it.
+- Psync together matches are separate 1:1 matches with separate conversations; an unmatch ends only
+  the viewer's own.
 - The rail reveals only that the two matched, which both already know. Matches made before V115 whose
   conversation has any message are cleared for both; those without messages show as before.
 - The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a

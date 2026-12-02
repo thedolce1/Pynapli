@@ -426,6 +426,20 @@ depth".
   still accepts it and credits 3 Pineapple Likes.
 - Rewind is entitlement-gated, soft-rewinds the latest eligible Like/Pass, and returns a fresh deck
   session and card token for the restored card; `rewound=false` when nothing can be safely restored.
+  S2-1 (2026-12-01; written, not yet built or run): only the single most recent decision, under 24 h,
+  never Psync-delivered; otherwise `rewound=false` with `code = "NOTHING_TO_REWIND"` (new optional
+  field on `SwipeRewindResponseDto`, null from older servers).
+- S2-1 stale decks: a card token is accepted for 24 h after its deck was dealt (the deck session and
+  its cursor still end after 30 minutes, `400 STALE_SWIPE_DECK_SESSION`); past 24 h the action is
+  `400 STALE_SWIPE_DECK_SESSION`. Clients re-deal and keep their queue (SWIPE_IMPLEMENTATION_SPEC
+  "Stale deck sessions").
+- `POST /v1/swipe/unmatch` (S2-1) body `UnmatchRequestDto { targetUserId }` → `UnmatchResponseDto
+  { unmatched: true }`; idempotent (a repeat, or the other side first, is still `true`);
+  `404 MATCH_NOT_FOUND` without a match (or a malformed id); `429 RATE_LIMITED` past 60 an hour. Silent
+  for the other person. Rules: SWIPE_IMPLEMENTATION_SPEC "Unmatch".
+- `GET /v1/profiles/{userId}?source=swipe` (S2-1): the open came from Swipe, so no Viewed Me row is
+  recorded, honoured only for someone dealt to the viewer in the last 24 hours (or their linked
+  partner); any other value or none records the view as before.
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
@@ -490,6 +504,9 @@ depth".
   `POST /v1/messages/threads/{id}/read` (opening the thread) clears a match on a thread with history
   for the opener; any message that becomes visible in the thread clears it for both, for good. Rules:
   [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "New-matches rail".
+- `ConversationDto.matchedUserId` (String, S2-1 2026-12-01; written, not yet built or run): the
+  viewer's match counterpart in this direct conversation, the person "Unmatch" ends the match with.
+  Null without a match and from older servers (clients then offer no Unmatch).
 - "Met in person" (added 2026-11-19; routes moved 2026-11-24 so no id is in a path): `POST
   /v1/met-in-person/offers` (`{ threadId }`) returns
   `MetInPersonOffersDto { offers }`, the viewer's own actions, one `MetInPersonOfferDto` per other

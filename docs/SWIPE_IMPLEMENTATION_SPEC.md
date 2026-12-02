@@ -162,7 +162,38 @@ Rules:
 - Pass removes the target from the active deck for a cooldown period.
 - Rewind reverses only the most recent eligible local/server action.
 - Block always overrides match/like state.
-- Unmatch removes the active match and conversation access according to safety policy.
+- Unmatch removes the active match and conversation access according to safety policy (see "Unmatch").
+
+## Unmatch (S2-1, 2026-12-01; written, not yet built or run)
+
+Tinder-like. `POST /v1/swipe/unmatch` `{ targetUserId }` → `{ unmatched: true }`; `MATCH_NOT_FOUND`
+(404) when the pair has no match; rate limited (`unmatch`, 60/h); no risk gate (leaving is a safety exit).
+
+- Either person can unmatch, from the conversation's overflow menu ("Unmatch", confirmed through
+  `PynapliConfirmDialog`). The menu item shows only when the server names the match counterpart on the
+  conversation (`ConversationDto.matchedUserId`), so a Grid-only chat never offers it.
+- Silent: no push, no system message, no Activity row for the other person. Their inbox simply loses
+  the conversation on its next fetch.
+- One transaction under the swipe pair lock (`JdbcSwipeUnmatchSql`): records the pair in
+  `swipe_unmatches` (V143, canonical pair + who), deletes the `matches` row (its acknowledgements,
+  celebrations and undelivered side effects cascade), keeps both live decisions (writing a pass for a
+  side with none), hides the pair's `swipe_like` / `pineapple_like` / `intro_note` / `match` Activity rows
+  both ways and drops their undelivered Likes You side effects.
+- Afterwards the pair is never dealt to each other in Swipe or Psync (the live decisions), is out of
+  each other's Likes You, can't rewind toward each other or like back, and never matches again (Swipe,
+  like-back and Psync resolution all check `swipe_unmatches`): an un-rewindable pass both ways.
+- The conversation is hidden and closed for both, mirroring a block (`MessagingConversationGuard`):
+  not listed, not openable, no sends, and no new conversation between them (also from the Grid; the
+  profile's `allowGridMessages` is false for them). Messages and participant rows stay server-side, so
+  a message report still captures its text.
+- The Grid is not affected: they still see each other there (no block, no hide).
+- A report can still be filed afterwards (the profile is still reachable; reports never required a match).
+- Idempotent: a repeat, or the other person unmatching first, answers `unmatched: true`.
+- Psync together matches are two 1:1 matches (one per partner, each with its own conversation). An
+  unmatch ends only the viewer's own pair; the partner's match with the same person stands. Psync
+  resolution skips a together match when either partner is unmatched with the target.
+- Pass recycling (S2-3, founder decision: passes expire after 30 days) must never recycle an unmatched
+  pair.
 
 ## Pineapple Like note (Intro Notes merged, shipped 2026-11-17)
 
@@ -222,6 +253,13 @@ Current MVP implementation:
 - The server soft-rewinds the previous action, keeps history, and issues a fresh deck session/card token for the restored card.
 - Local queued swipes can be undone before sync.
 - Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction.
+- **Bound (S2-1, 2026-12-01; written, not yet built or run):** only the viewer's single most recent
+  decision (by `created_at`, rewound or not) can come back: one step, as on Tinder. It must be under
+  24 hours old, never a like delivered from Psync (`psync_session_id` set, it belongs to the "liked you
+  together" pair), never one with a match, a report or an unmatch, and the person must still be
+  eligible. Otherwise the answer is `rewound = false` with `code = NOTHING_TO_REWIND` (200), and nothing
+  older is offered instead. The client says "Only your last swipe from the past 24 hours can be
+  rewound." The same bound is re-checked under the pair lock when the rewind is written.
 
 ## Likes You
 
@@ -778,6 +816,40 @@ Network:
 
 Load proof: `scripts/swipe-api-load-test.ps1` (run history in git).
 
+### Stale deck sessions (S2-1, 2026-12-01; written, not yet built or run)
+
+An idle or offline user never gets stuck and never silently loses a queued swipe.
+
+- A deck session still lasts 30 minutes for dealing and paging (its cursor is refused after that with
+  `STALE_SWIPE_DECK_SESSION`). A swipe on one of its cards is accepted for
+  `SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW` (24 hours) after the deal: the HMAC signature and every
+  binding (viewer, target, scope, session link) must still hold, the dealt card row must exist and be
+  unused, and the target's eligibility is re-run at that moment (blocks both ways, hides, contact
+  blocks, status / deleted, visibility, risk tier, already acted, unmatch, radius). Forged or
+  mismatched tokens are refused exactly as before. Past 24 hours the answer is `STALE_SWIPE_DECK_SESSION`.
+- Client (`SwipeStateHolder`): a stale cursor re-deals a fresh deck automatically; returning to the
+  app with a deck dealt 25+ minutes ago marks it stale so the screen re-deals (wall clock, so device
+  sleep counts). Queued swipes survive both and replay with their original tokens. Each card is swiped
+  with the deck session it was dealt in (a rewound card has its own session).
+- Only a swipe the server can no longer accept is dropped (`STALE_SWIPE_DECK_SESSION`,
+  `INVALID_SWIPE_DECK_SESSION`, `INVALID_SWIPE_CARD_TOKEN`, `INVALID_SWIPE_TARGET`; an ended browse token
+  goes back to the nearby deck). Its card is not put back, the rest of the queue keeps going, the deck is
+  re-dealt once, and the user is told: "One swipe was too old to save, so we refreshed your deck." /
+  "That profile isn't available any more, so your swipe wasn't saved."
+- `SwipeDeckPruneWorker` (hourly, one replica via `PostgresJobLock`) deletes deck sessions generated
+  more than the acceptance window plus 2 days ago, in batches (cards cascade), logging counts only
+  (index `idx_swipe_deck_sessions_generated_at`, V143). Pruning never removes a session whose cards the
+  server would still accept, nor the 24 hours of dealt cards the Viewed Me rule reads.
+
+### Viewed Me from Swipe (founder decision 2026-12-01; written, not yet built or run)
+
+Opening or expanding a profile from Swipe does not record a Viewed Me row (Tinder doesn't reveal
+browsing); Grid, Activity and chat opens still do. Swipe opens call `GET /v1/profiles/{id}?source=swipe`
+(the card's person, and their linked partner's mini). The server honours the claim only when that
+person was dealt to the viewer in the last 24 hours, or is the active linked partner of someone who was
+(`JdbcRecentlyDealtLookup`); otherwise the view is recorded as before, so the parameter can never be
+used to browse someone else without leaving a view, and it can never add a view.
+
 ## Implementation Checklist
 
 - [x] Swipe card DTO; signed persisted deck sessions and card tokens; the action endpoint validates
@@ -788,6 +860,12 @@ Load proof: `scripts/swipe-api-load-test.ps1` (run history in git).
 - [x] Rewind is server-aware for the latest eligible Like/Pass/Pineapple Like and local queued
   actions. **Pineapple Like inventory is refunded atomically** with the rewind
   (`swipe_actions.consumed_inventory_id`, same transaction).
+- [ ] S2-1 correctness and safety (written 2026-12-01, not yet built or run): stale deck recovery
+  (24-hour card-token window, client re-deal keeping the queue), unmatch, like-back target rule
+  (inactive / deleted / hidden / quarantined / terminated likers refused), `isSwipeActionTargetEligible`
+  checks blocks itself, rewind bound (single latest decision, 24 h, never Psync-delivered), deck
+  pruning worker, no Viewed Me from Swipe. Tests: `SwipeCorrectnessSafetyIntegrationTest`,
+  `SwipeDeckTokenCodecTest`, `SwipeServiceTest`, `SwipeStateHolderTest`, `ConversationStateHolderTest`.
 - [x] Likes You is represented in Activity.
 - [x] Boost is a real lift in Swipe without violating filters: eligible boosted people inside the
   radius step are pulled onto the page, at most one boosted card in every four (see "Boost / Super
