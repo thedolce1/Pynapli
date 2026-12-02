@@ -2,6 +2,7 @@ package com.pynapli.server.messaging
 
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.contactblocks.viewerTokenIfTargeted
+import com.pynapli.server.db.withConnection
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -156,6 +157,30 @@ class JdbcMessagingRepository(
         userId: UUID,
         messageId: UUID,
     ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId)
+
+    override suspend fun findMessageConversationId(
+        userId: UUID,
+        messageId: UUID,
+    ): UUID? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT m.conversation_id
+                    FROM messages m
+                    JOIN conversation_participants cp
+                      ON cp.conversation_id = m.conversation_id
+                     AND cp.user_id = ?
+                     AND cp.left_at IS NULL
+                     AND cp.invitation_status IN ('active', 'invited')
+                    WHERE m.id = ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setObject(2, messageId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
+                }
+        }
 
     override suspend fun setConversationExpiry(
         userId: UUID,

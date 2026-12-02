@@ -69,6 +69,16 @@ interface MessagingRepository {
         messageId: UUID,
     ): MessageRecord?
 
+    /**
+     * The conversation of [messageId] when [userId] is a current participant of it, so a message action
+     * (reveal, delete) can check the conversation is open for them before writing. Null when unknown;
+     * the default (test fakes) knows nothing, and the action then skips the check.
+     */
+    suspend fun findMessageConversationId(
+        userId: UUID,
+        messageId: UUID,
+    ): UUID? = null
+
     suspend fun hasSentMessageInConversation(
         userId: UUID,
         conversationId: UUID,

@@ -186,6 +186,13 @@ private val PARTNER_OFFER_QUERY =
         WHERE ub.blocker_user_id IN (SELECT user_id FROM people)
           AND ub.blocked_user_id IN (SELECT user_id FROM people)
     )
+    -- Unmatch (S2-1): a partner who unmatched (or was unmatched by) anyone in the conversation is never
+    -- offered: they could otherwise meet again in a group.
+    AND NOT EXISTS (
+        SELECT 1 FROM swipe_unmatches su
+        WHERE (su.user_a = candidates.partner_user_id AND su.user_b IN (SELECT user_id FROM present))
+           OR (su.user_b = candidates.partner_user_id AND su.user_a IN (SELECT user_id FROM present))
+    )
     AND NOT EXISTS (
         SELECT 1
         FROM pair

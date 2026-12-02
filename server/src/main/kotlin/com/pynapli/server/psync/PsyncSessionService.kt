@@ -44,6 +44,8 @@ class PsyncSessionService(
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // Lifestyle tags in session filters need an age-verified suggester (FILTERS_SPEC).
     viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
+    // S2-1: match side effects that no longer hold (an unmatch raced them) are skipped.
+    matchSideEffectLiveness: com.pynapli.server.swipe.MatchSideEffectLiveness? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
@@ -73,7 +75,7 @@ class PsyncSessionService(
             deckTokenCodec = deckTokenCodec,
             sideEffectDelivery =
                 com.pynapli.server.swipe
-                    .MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener),
+                    .MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener, matchSideEffectLiveness),
             clock = clock,
         )
     private val lifecycle =

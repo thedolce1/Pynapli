@@ -43,12 +43,14 @@ class SwipeService(
     // G3-C "Browse a city": browse tokens on deck and action requests, and what stays Select there.
     browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // S2-1: match side effects that no longer hold (an unmatch raced them) are skipped.
+    matchSideEffectLiveness: MatchSideEffectLiveness? = null,
 ) {
     private val dtoMapper = SwipeDtoMapper(mediaAssetUrlResolver, mediaImages)
     private val sideEffects =
         SwipeActionSideEffects(
             repository = repository,
-            delivery = MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener),
+            delivery = MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener, matchSideEffectLiveness),
             clock = clock,
         )
     private val deckPageBuilder = SwipeDeckPageBuilder(deckTokenCodec, dtoMapper)

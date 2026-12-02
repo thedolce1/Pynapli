@@ -44,7 +44,8 @@ class MessagingService(
     private val featureAccess = MessagingFeatureAccess(subscriptionService)
     private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility)
     private val conversationGuard = MessagingConversationGuard(blockRepository, contactBlockVisibility, unmatchLookup)
-    private val realtimePublisher = MessagingRealtimePublisher(messageBroadcaster, clock, contactBlockVisibility)
+    private val realtimePublisher =
+        MessagingRealtimePublisher(messageBroadcaster, clock, contactBlockVisibility, blockRepository, unmatchLookup)
     private val notificationDispatcher = MessagingNotificationDispatcher(notificationPublisher)
     private val conversationActions =
         MessagingConversationActions(

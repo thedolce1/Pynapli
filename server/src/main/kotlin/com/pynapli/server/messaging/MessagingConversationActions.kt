@@ -113,7 +113,7 @@ internal class MessagingConversationActions(
         conversationIdText: String,
     ): ConversationDto {
         val conversationId = conversationIdText.toMessagingUuidOrThrow()
-        conversationGuard.requireNotHiddenConversation(repository, userId, conversationId)
+        conversationGuard.requireOpenConversation(repository, userId, conversationId)
         val conversation =
             repository.markConversationRead(userId, conversationId)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
@@ -183,7 +183,7 @@ internal class MessagingConversationActions(
         if (!featureAccess.messageExpiryAllowed(userId)) {
             throw MessagingException("ENTITLEMENT_REQUIRED")
         }
-        conversationGuard.requireNotHiddenConversation(repository, userId, conversationId)
+        conversationGuard.requireOpenConversation(repository, userId, conversationId)
 
         val result =
             repository.setConversationExpiry(

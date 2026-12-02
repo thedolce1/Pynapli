@@ -8,7 +8,15 @@ internal class MessagingRealtimePublisher(
     private val broadcaster: MessageBroadcaster?,
     private val clock: Clock,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // No hint ever goes to someone blocked or unmatched with whoever caused the change (S2-1): the
+    // conversation is closed for them, and a hint would still say something happened in it.
+    private val blockRepository: com.pynapli.server.safety.BlockRepository? = null,
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
+    /** Everyone blocked or unmatched with [userId], either way. */
+    private suspend fun cutOffFrom(userId: UUID): Set<UUID> =
+        blockRepository?.listBlockedRelatedUserIds(userId).orEmpty() + unmatchLookup?.unmatchedWith(userId).orEmpty()
+
     /**
      * [actorUserId] is whoever caused the change: no hint goes to a participant the actor hides from
      * ("Hide from people you know"), since that participant is never shown the change.
@@ -25,10 +33,12 @@ internal class MessagingRealtimePublisher(
     ) {
         val activeBroadcaster = broadcaster ?: return
         val causes = (listOfNotNull(actorUserId) + subjectUserIds).distinct()
+        val cutOff = causes.flatMap { cause -> cutOffFrom(cause) }.toSet()
         val recipients =
             participants
                 .filter { participant -> participant.status in statuses }
                 .distinctBy { participant -> participant.userId }
+                .filterNot { participant -> participant.userId in cutOff }
                 .filterNot { participant ->
                     causes.any { cause -> cause != participant.userId && actorHidesFrom(cause, participant.userId) }
                 }
@@ -63,7 +73,8 @@ internal class MessagingRealtimePublisher(
                 null
             }
 
-        recipientIds.filterNot { actorHidesFrom(actor.userId, it) }.forEach { recipientId ->
+        val cutOff = cutOffFrom(actor.userId)
+        recipientIds.filterNot { it in cutOff || actorHidesFrom(actor.userId, it) }.forEach { recipientId ->
             activeBroadcaster.emit(
                 MessageRealtimeDelta(
                     recipientUserId = recipientId,
