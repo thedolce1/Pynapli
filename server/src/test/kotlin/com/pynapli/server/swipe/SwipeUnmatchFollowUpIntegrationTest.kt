@@ -136,13 +136,33 @@ class SwipeUnmatchFollowUpIntegrationTest :
                 g.swipe.unmatch(g.b, UnmatchRequestDto(g.t.toString()))
 
                 // A and T are still matched: their conversation is listed and open for both.
-                assertTrue(g.messaging.listConversations(g.a).items.any { it.conversationId == g.group })
-                assertTrue(g.messaging.listConversations(g.t).items.any { it.conversationId == g.group })
+                assertTrue(
+                    g.messaging
+                        .listConversations(g.a)
+                        .items
+                        .any { it.conversationId == g.group },
+                )
+                assertTrue(
+                    g.messaging
+                        .listConversations(g.t)
+                        .items
+                        .any { it.conversationId == g.group },
+                )
                 g.messaging.sendMessage(g.t, g.group, SendMessageRequestDto(body = "Still here"))
                 // B left it, as leaving a group does; B's own chat with T is closed for both.
                 assertEquals(1, dataSource.count("SELECT count(*) FROM conversation_participants WHERE conversation_id = '${g.group}' AND user_id = '${g.b}' AND left_at IS NOT NULL"))
-                assertTrue(g.messaging.listConversations(g.b).items.none { it.conversationId == g.group || it.conversationId == pairChat })
-                assertTrue(g.messaging.listConversations(g.t).items.none { it.conversationId == pairChat })
+                assertTrue(
+                    g.messaging
+                        .listConversations(g.b)
+                        .items
+                        .none { it.conversationId == g.group || it.conversationId == pairChat },
+                )
+                assertTrue(
+                    g.messaging
+                        .listConversations(g.t)
+                        .items
+                        .none { it.conversationId == pairChat },
+                )
                 assertFailsWith<MessagingException> { g.messaging.sendMessage(g.t, pairChat, SendMessageRequestDto(body = "Hello?")) }
             }
         }
@@ -156,7 +176,12 @@ class SwipeUnmatchFollowUpIntegrationTest :
                 assertEquals(1, dataSource.count("SELECT count(*) FROM conversation_participants WHERE conversation_id = '${g.group}' AND user_id = '${g.b}' AND left_at IS NOT NULL"))
                 assertEquals(1, dataSource.count("SELECT count(*) FROM conversation_participants WHERE conversation_id = '${g.group}' AND user_id = '${g.t}' AND left_at IS NULL"))
                 g.messaging.sendMessage(g.a, g.group, SendMessageRequestDto(body = "Just us"))
-                assertTrue(g.messaging.listConversations(g.t).items.any { it.conversationId == g.group })
+                assertTrue(
+                    g.messaging
+                        .listConversations(g.t)
+                        .items
+                        .any { it.conversationId == g.group },
+                )
             }
         }
 

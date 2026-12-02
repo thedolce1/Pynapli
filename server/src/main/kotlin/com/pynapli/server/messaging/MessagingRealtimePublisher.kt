@@ -14,8 +14,7 @@ internal class MessagingRealtimePublisher(
     private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     /** Everyone blocked or unmatched with [userId], either way. */
-    private suspend fun cutOffFrom(userId: UUID): Set<UUID> =
-        blockRepository?.listBlockedRelatedUserIds(userId).orEmpty() + unmatchLookup?.unmatchedWith(userId).orEmpty()
+    private suspend fun cutOffFrom(userId: UUID): Set<UUID> = blockRepository?.listBlockedRelatedUserIds(userId).orEmpty() + unmatchLookup?.unmatchedWith(userId).orEmpty()
 
     /**
      * [actorUserId] is whoever caused the change: no hint goes to a participant the actor hides from

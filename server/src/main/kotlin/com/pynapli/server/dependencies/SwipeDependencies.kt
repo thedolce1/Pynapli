@@ -64,7 +64,9 @@ internal fun buildSwipeDependencies(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ): SwipeDependencies {
     val swipeRepository = JdbcSwipeRepository(dataSource)
-    val matchSideEffectLiveness = com.pynapli.server.swipe.JdbcMatchSideEffectLiveness(dataSource)
+    val matchSideEffectLiveness =
+        com.pynapli.server.swipe
+            .JdbcMatchSideEffectLiveness(dataSource)
     val swipeService =
         SwipeService(
             repository = swipeRepository,
