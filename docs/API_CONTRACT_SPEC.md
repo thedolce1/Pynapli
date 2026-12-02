@@ -433,13 +433,19 @@ depth".
   its cursor still end after 30 minutes, `400 STALE_SWIPE_DECK_SESSION`); past 24 h the action is
   `400 STALE_SWIPE_DECK_SESSION`. Clients re-deal and keep their queue (SWIPE_IMPLEMENTATION_SPEC
   "Stale deck sessions").
+- S2-1 review: a swipe on a card that already has a swipe recorded (a second device raced this one) is
+  `409 SWIPE_CARD_ALREADY_USED`; clients treat it as already saved and drop their copy quietly.
 - `POST /v1/swipe/unmatch` (S2-1) body `UnmatchRequestDto { targetUserId }` → `UnmatchResponseDto
   { unmatched: true }`; idempotent (a repeat, or the other side first, is still `true`);
   `404 MATCH_NOT_FOUND` without a match (or a malformed id); `429 RATE_LIMITED` past 60 an hour. Silent
-  for the other person. Rules: SWIPE_IMPLEMENTATION_SPEC "Unmatch".
+  for the other person: pushes still queued between the two are skipped. In a group conversation both
+  are in, one of them leaves it (MESSAGING_SPEC "Unmatch"). Afterwards `POST /v1/activity/flirts` and
+  `POST /v1/activity/album-requests` between the pair answer `FLIRT_NOT_ALLOWED` /
+  `ALBUM_REQUEST_NOT_ALLOWED`, as for a block. Rules: SWIPE_IMPLEMENTATION_SPEC "Unmatch".
 - `GET /v1/profiles/{userId}?source=swipe` (S2-1): the open came from Swipe, so no Viewed Me row is
-  recorded, honoured only for someone dealt to the viewer in the last 24 hours (or their linked
-  partner); any other value or none records the view as before.
+  recorded, honoured only for someone dealt to the viewer in the last 24 hours (or the linked partner
+  whose mini was on such a card, `swipe_deck_cards.shown_partner_user_id`, V144); any other value or
+  none records the view as before.
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
