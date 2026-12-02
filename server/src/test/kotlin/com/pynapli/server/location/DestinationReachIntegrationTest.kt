@@ -19,6 +19,7 @@ import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.StaticSubscriptionRepository
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
+import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
@@ -34,9 +35,11 @@ import kotlin.test.assertTrue
 /**
  * G3-C "what stays Select": on Free and Social, starting a chat, a Spark or an album request toward
  * someone beyond the actor's real reach (100 km from where they really are, or from their own Travel
- * point) is refused with DESTINATION_SELECT_REQUIRED, while every existing tie still works and Select
- * is unchanged. Profile views from beyond reach are not recorded on any plan, so browsing a
- * destination never announces the browser there.
+ * point) is refused with DESTINATION_SELECT_REQUIRED, while every tie the actor can see still works
+ * and Select is unchanged. Nothing the target sent the actor (a view, Spark, album request, like) is a
+ * tie: allowing a far action for it would reveal the paid Viewed Me / Likes You lists. Profile views
+ * from beyond reach are not recorded on any plan, so browsing a destination never announces the
+ * browser there.
  */
 class DestinationReachIntegrationTest :
     StringSpec({
@@ -130,32 +133,93 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "an existing tie is never refused: a thread, a match, something they sent, a profile link" {
+        "a tie the actor can see is never refused: a thread in their inbox, a match, a profile link, a trip" {
             runBlocking {
-                // A Select member in New York Sparked the Free viewer first: replying is allowed.
-                subscriptions[nycLocal] = reachSubscription(nycLocal, SubscriptionTier.SELECT)
+                // A match.
                 val nycSecond = UUID.fromString("00000000-0000-0000-0000-00000000c406")
                 dataSource.insertDiscoverableUser(nycSecond, "Jo", age = 35, longitude = -74.0061, latitude = 40.7129)
-                assertTrue(activity().sendFlirt(nycLocal, freeViewer).sent)
-                assertFalse(policy().requiresSelect(freeViewer, nycLocal))
-
-                // A match.
                 assertTrue(policy().requiresSelect(freeViewer, nycSecond))
                 dataSource.insertMatch(freeViewer, nycSecond)
                 assertFalse(policy().requiresSelect(freeViewer, nycSecond))
 
-                // A thread that already exists (Select opened it while nearby, say).
+                // A thread a Select member in New York opened: no tie while it is empty (the Free viewer's
+                // inbox doesn't show it), a tie once it holds a message the Free viewer can read.
                 val nycThird = UUID.fromString("00000000-0000-0000-0000-00000000c407")
                 dataSource.insertDiscoverableUser(nycThird, "Riley", age = 36, longitude = -74.0062, latitude = 40.7130)
                 subscriptions[nycThird] = reachSubscription(nycThird, SubscriptionTier.SELECT)
-                messaging().createDirectConversation(nycThird, CreateDirectConversationRequestDto(targetUserId = freeViewer.toString()))
+                val opened = messaging().createDirectConversation(nycThird, CreateDirectConversationRequestDto(targetUserId = freeViewer.toString()))
+                assertTrue(policy().requiresSelect(freeViewer, nycThird), "an empty thread the target opened is invisible to the actor")
+                messaging().sendMessage(nycThird, opened.conversation.conversationId, SendMessageRequestDto(body = "Hi from New York"))
                 assertFalse(policy().requiresSelect(freeViewer, nycThird))
+                messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = nycThird.toString()))
 
                 // Linked partners.
                 val nycFourth = UUID.fromString("00000000-0000-0000-0000-00000000c408")
                 dataSource.insertDiscoverableUser(nycFourth, "Kim", age = 31, longitude = -74.0063, latitude = 40.7131)
                 dataSource.insertActiveProfileLink(freeViewer, nycFourth)
                 assertFalse(policy().requiresSelect(freeViewer, nycFourth))
+
+                // A "Visiting soon" trip the target announced into the Free viewer's area.
+                val nycFifth = UUID.fromString("00000000-0000-0000-0000-00000000c409")
+                dataSource.insertDiscoverableUser(nycFifth, "Lee", age = 32, longitude = -74.0064, latitude = 40.7132)
+                assertTrue(policy().requiresSelect(freeViewer, nycFifth))
+                dataSource.reachTestInsertAnnouncedTrip(nycFifth, longitude = -122.4194, latitude = 37.7749)
+                assertFalse(policy().requiresSelect(freeViewer, nycFifth))
+                assertTrue(activity().sendFlirt(freeViewer, nycFifth).sent)
+            }
+        }
+
+        "nothing the target sent is a tie: a view, Spark, album request, like or rewound like never unlocks a far action" {
+            runBlocking {
+                // A Select member in New York Sparks the Free viewer (Select is never refused), and their
+                // view, album request and like are in the Free viewer's Activity (paid to reveal).
+                subscriptions[nycLocal] = reachSubscription(nycLocal, SubscriptionTier.SELECT)
+                assertTrue(activity().sendFlirt(nycLocal, freeViewer).sent)
+                for (eventType in listOf("profile_view", "album_request", "swipe_like")) {
+                    dataSource.reachTestExec(
+                        "INSERT INTO activity_events (id, recipient_user_id, actor_user_id, event_type) VALUES (?, ?, ?, '$eventType')",
+                        UUID.randomUUID(),
+                        freeViewer,
+                        nycLocal,
+                    )
+                }
+                dataSource.reachTestExec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action) VALUES (?, ?, ?, 'like')",
+                    UUID.randomUUID(),
+                    nycLocal,
+                    freeViewer,
+                )
+                // Another New Yorker liked the Free viewer and rewound it.
+                val rewoundLiker = UUID.fromString("00000000-0000-0000-0000-00000000c40a")
+                dataSource.insertDiscoverableUser(rewoundLiker, "Rewound", age = 37, longitude = -74.0065, latitude = 40.7133)
+                dataSource.reachTestExec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, rewound_at) VALUES (?, ?, ?, 'like', now())",
+                    UUID.randomUUID(),
+                    rewoundLiker,
+                    freeViewer,
+                )
+
+                for (target in listOf(nycLocal, rewoundLiker)) {
+                    assertTrue(policy().requiresSelect(freeViewer, target), "target $target")
+                    val chat =
+                        assertFailsWith<MessagingException> {
+                            messaging().createDirectConversation(freeViewer, CreateDirectConversationRequestDto(targetUserId = target.toString()))
+                        }
+                    assertEquals("DESTINATION_SELECT_REQUIRED", chat.code, "chat to $target")
+                    val spark = assertFailsWith<ActivityException> { activity().sendFlirt(freeViewer, target) }
+                    assertEquals("DESTINATION_SELECT_REQUIRED", spark.code, "Spark to $target")
+                    val album = assertFailsWith<ActivityException> { activity().requestAlbumAccess(freeViewer, target) }
+                    assertEquals("DESTINATION_SELECT_REQUIRED", album.code, "album request to $target")
+                }
+                // Only a Swipe like may use the target's LIVE like, because it matches on the spot; a
+                // rewound like never counts. Chat, Spark and album requests never ask for it.
+                assertEquals(DestinationReachDecision.ALLOWED_IF_MATCH, policy().decide(freeViewer, nycLocal, allowMutualLike = true))
+                assertEquals(DestinationReachDecision.SELECT_REQUIRED, policy().decide(freeViewer, nycLocal))
+                assertEquals(DestinationReachDecision.SELECT_REQUIRED, policy().decide(freeViewer, rewoundLiker, allowMutualLike = true))
+                // Social is metered the same way; Select is never refused.
+                assertTrue(policy().requiresSelect(socialViewer, nycLocal))
+                assertEquals(DestinationReachDecision.ALLOWED, policy().decide(selectViewer, rewoundLiker))
+                assertEquals(DestinationReachDecision.ALLOWED, policy().decide(selectViewer, nycLocal, allowMutualLike = true))
             }
         }
 
@@ -223,7 +287,7 @@ class DestinationReachIntegrationTest :
             }
         }
 
-        "beyondReachAmong agrees with requiresSelect on distance and visible ties; like and view ties intentionally differ" {
+        "beyondReachAmong agrees with requiresSelect on distance and ties; a live like is only the Swipe like's exception" {
             runBlocking {
                 val hidden = UUID.fromString("00000000-0000-0000-0000-00000000c415")
                 val tied = UUID.fromString("00000000-0000-0000-0000-00000000c416")
@@ -238,8 +302,9 @@ class DestinationReachIntegrationTest :
                 // Near, far, not discoverable, unknown and a match tie: the batch and the like rule agree.
                 targets.forEach { target -> assertEquals(policy().requiresSelect(freeViewer, target), target in batch, "target $target") }
 
-                // A far person who LIKED the viewer: the like back is allowed (a tie), but the deck still
-                // shows them locked, so an unlocked far card never reveals who liked a Free member.
+                // A far person who LIKED the viewer is no tie: the card stays locked and the rule agrees, so
+                // nothing reveals who liked a Free member. Only a Swipe like toward them goes through
+                // (ALLOWED_IF_MATCH), because it matches on the spot.
                 val farLiker = UUID.fromString("00000000-0000-0000-0000-00000000c417")
                 dataSource.insertDiscoverableUser(farLiker, "Far Liker", age = 32, longitude = -74.0064, latitude = 40.7132)
                 dataSource.reachTestExec(
@@ -248,8 +313,9 @@ class DestinationReachIntegrationTest :
                     farLiker,
                     freeViewer,
                 )
-                assertFalse(policy().requiresSelect(freeViewer, farLiker), "liking back a far liker is allowed")
-                assertTrue(farLiker in policy().beyondReachAmong(freeViewer, listOf(farLiker), reach), "but the card stays locked")
+                assertTrue(policy().requiresSelect(freeViewer, farLiker), "a like received is not a tie")
+                assertTrue(farLiker in policy().beyondReachAmong(freeViewer, listOf(farLiker), reach), "and the card stays locked")
+                assertEquals(DestinationReachDecision.ALLOWED_IF_MATCH, policy().decide(freeViewer, farLiker, allowMutualLike = true))
                 // Select is never metered: no reach, nothing beyond it.
                 assertEquals(null, policy().contactReachMetersFor(selectViewer))
             }
@@ -345,6 +411,27 @@ private fun DataSource.reachTestExec(
             params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
             statement.executeUpdate()
         }
+    }
+}
+
+/** A "Visiting soon" trip announced to locals, starting today, at the given point. */
+private fun DataSource.reachTestInsertAnnouncedTrip(
+    userId: UUID,
+    longitude: Double,
+    latitude: Double,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "INSERT INTO travel_trips (id, user_id, city, latitude, longitude, starts_on, ends_on, timezone, announce_to_locals) " +
+                    "VALUES (?, ?, 'Trip', ?, ?, current_date, current_date + 3, 'UTC', true)",
+            ).use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, userId)
+                statement.setDouble(3, latitude)
+                statement.setDouble(4, longitude)
+                statement.executeUpdate()
+            }
     }
 }
 
