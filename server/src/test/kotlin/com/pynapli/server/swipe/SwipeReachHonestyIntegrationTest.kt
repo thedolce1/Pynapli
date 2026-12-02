@@ -325,6 +325,49 @@ class SwipeReachHonestyIntegrationTest :
             }
         }
 
+        "a far Pineapple Like with nothing to spend answers as if they never liked the viewer" {
+            runBlocking {
+                // The Free viewer holds no Pineapple Like. Before, the mutual-like path answered
+                // PINEAPPLE_LIKE_INVENTORY_REQUIRED for a far person who liked them and
+                // DESTINATION_SELECT_REQUIRED for anyone else: a free Likes You oracle.
+                subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
+                val swipe = service()
+                val theirDeck = swipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                val refused = assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.PINEAPPLE_LIKE)) }
+                assertEquals(DestinationReachPolicy.SELECT_REQUIRED_CODE, refused.code)
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
+            }
+        }
+
+        "a far Pineapple Like note to someone with notes off answers the same whether or not they liked the viewer" {
+            runBlocking {
+                val farLiker = UUID.fromString("00000000-0000-0000-0000-00000000d207")
+                dataSource.insertDiscoverableUser(farLiker, "Far Liker", age = 36, longitude = -121.4945, latitude = 38.5817)
+                subscriptions[farLiker] = subscription(farLiker, SubscriptionTier.SELECT)
+                dataSource.reachTestSetNotesAllowed(far, allowed = false)
+                dataSource.reachTestSetNotesAllowed(farLiker, allowed = false)
+                dataSource.grantInventory(freeViewer, "pineapple_like", 3)
+                val swipe = service()
+                val theirDeck = swipe.queryDeck(farLiker, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(swipe.submitAction(farLiker, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                val codes =
+                    listOf(far, farLiker).map { target ->
+                        assertFailsWith<SwipeException> {
+                            swipe.submitAction(freeViewer, deck.actionOn(target, SwipeAction.PINEAPPLE_LIKE).copy(noteText = "Hi"))
+                        }.code
+                    }
+                assertEquals(codes[0], codes[1])
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, farLiker))
+                assertEquals(3, dataSource.inventoryQuantity(freeViewer, "pineapple_like"))
+            }
+        }
+
         "a like allowed only if it matches is never recorded or paid for without the match" {
             runBlocking {
                 // The record step re-checks under the pair lock: if the target's like went between the
@@ -365,6 +408,19 @@ private class SwipeReachCountingRateLimitRepository : RateLimitRepository {
     }
 
     override suspend fun current(key: String): RateLimitCounter? = counts[key]?.let { RateLimitCounter(count = it, ttlSeconds = 3_600) }
+}
+
+private fun DataSource.reachTestSetNotesAllowed(
+    userId: UUID,
+    allowed: Boolean,
+) {
+    connection.use { connection ->
+        connection.prepareStatement("UPDATE discovery_settings SET allow_intro_notes = ? WHERE user_id = ?").use { statement ->
+            statement.setBoolean(1, allowed)
+            statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+    }
 }
 
 private fun DataSource.reachTestRewindAll(actor: UUID) {

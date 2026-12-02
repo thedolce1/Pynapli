@@ -415,7 +415,10 @@ being there: appearing to people at the destination, and reaching them.
   Travel tail, the pair not unmatched: the match rule itself, `SwipeLiveLikeSql`) answers
   `ALLOWED_IF_MATCH`, and the like is recorded with `requireMatch`: under the pair lock it either makes
   the match or rolls back (nothing recorded, no Pineapple Like spent) and is answered as any far like
-  (`DESTINATION_SELECT_REQUIRED`, counted against the cap). So an allowed far like always comes with
+  (`DESTINATION_SELECT_REQUIRED`, counted against the cap). The same holds for every other way that
+  like can fail to match (no Pineapple Like to spend, an insert that does not land), and the "notes
+  off" refusal runs before the reach decision, so no answer but the match differs between a far
+  person who liked the viewer and one who did not. So an allowed far like always comes with
   the match that reveals the other like anyway ("try it, match if mutual", founder decision
   2026-12-02). Like-back from Activity never consults the rule: it records only against a live like and
   makes the match in the same transaction (`likeBackTransaction`), so it is the same exception by

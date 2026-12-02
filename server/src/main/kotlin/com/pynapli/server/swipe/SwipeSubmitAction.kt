@@ -103,6 +103,12 @@ internal class SwipeSubmitAction(
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) {
             throw SwipeException("INVALID_SWIPE_TARGET")
         }
+        // "Allow notes with Pineapple Likes" off: refuse the note, not the like. Nothing is spent, so
+        // the client can offer to send the same Pineapple Like without it. Before the reach decision, so
+        // this answer is the same whether or not a far target liked the viewer (no Likes You oracle).
+        if (noteText != null && !preconditions.targetAcceptsNotes) {
+            throw SwipeException("PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED")
+        }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
         // S2-2: the deck marks such cards (`beyondReach`, the same rule: only ties the viewer can see),
@@ -121,12 +127,6 @@ internal class SwipeSubmitAction(
             com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
             com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
             else -> Unit
-        }
-
-        // "Allow notes with Pineapple Likes" off: refuse the note, not the like. Nothing is spent, so
-        // the client can offer to send the same Pineapple Like without it.
-        if (noteText != null && !preconditions.targetAcceptsNotes) {
-            throw SwipeException("PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED")
         }
 
         // A Pineapple Like (with or without a note) spends its unit inside the record transaction, so
@@ -161,11 +161,15 @@ internal class SwipeSubmitAction(
                     requireMatch = requireMatch,
                 )
             }
-        var result = record(requireMatch = reach == com.pynapli.server.location.DestinationReachDecision.ALLOWED_IF_MATCH)
-        if (result.requiredMatchMissing) {
-            // The target's like went between the check and the record (rewound, its Travel tail
-            // lapsed, an unmatch): nothing was recorded or spent. Answer as for any far like, counted
-            // against the cap; if a visible tie or reach appeared meanwhile, record it normally.
+        val onlyIfMatch = reach == com.pynapli.server.location.DestinationReachDecision.ALLOWED_IF_MATCH
+        var result = record(requireMatch = onlyIfMatch)
+        if (onlyIfMatch && result.match == null) {
+            // A far like allowed only if it matched did not: the target's like went between the check
+            // and the record (rewound, its Travel tail lapsed, an unmatch: requiredMatchMissing), there
+            // was no Pineapple Like to spend, or the insert did not land. Nothing was recorded or spent. Any answer but the match must be the one a
+            // far person who never liked the viewer gets, or it would say "they liked you": so answer
+            // as for any far like, counted against the cap. If a visible tie or reach appeared
+            // meanwhile, record it normally (and an empty inventory then answers as usual).
             when (destinationReachPolicy?.decide(viewerUserId, targetUserId)) {
                 com.pynapli.server.location.DestinationReachDecision.SELECT_REQUIRED -> throw SwipeException("DESTINATION_SELECT_REQUIRED")
                 com.pynapli.server.location.DestinationReachDecision.RATE_LIMITED -> throw SwipeException("RATE_LIMITED")
