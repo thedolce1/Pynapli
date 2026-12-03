@@ -864,6 +864,12 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     cycles their own gender (or links and unlinks) can infer another member's "Who can like me" and
     "Looking for" kinds from what they are dealt and which likes are refused. Inherent to the rule; not a
     partner or like leak.
+  - **OPEN REVIEWER / FOUNDER CALL:** reading the liker's partner's contact blocks makes a linked
+    member's deck depend on whom their partner hides from (the one place the blocker's side observes a
+    contact block: a couple could add an address and watch whether a kind-restricted profile appears or
+    vanishes). Binding an empty set instead removes that, at the cost of one leak: a target who admits
+    couples but not the liker's gender kind would receive the like and infer a partner hidden from them
+    by the contact block. Shipped as the review asked (contact blocks applied); see TRUST_AND_SAFETY_SPEC.
   - **OPEN FOUNDER QUESTION (not implemented):** self-describe and no-gender members have no kind, so
     any non-empty `likes_from` or `looking_for` excludes them (as in Playing Tonight). Should they count
     as `single_other`, or be admitted by every rule?
