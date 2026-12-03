@@ -107,6 +107,11 @@ internal fun Connection.queryDeckRank(
             CROSS JOIN LATERAL (SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom) cell
             WHERE ul.user_id = ?
         ),
+        -- S2-5: the viewer's live decisions, read ONCE (one scan of idx_swipe_actions_actor_active_recent)
+        -- and anti-joined below, instead of a correlated probe per candidate. Empty for a null viewer.
+        viewer_swiped AS MATERIALIZED (
+            ${SwipeDeckViewerSql.liveDecisionTargets()}
+        ),
         candidate_ids AS (
 $candidateSource
         ),
@@ -145,99 +150,17 @@ $candidateSource
                    + (CASE WHEN ?::boolean AND (TRUE ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}) THEN 1 ELSE 0 END) AS soft_score,
                    -- S2-3 tier 2 (GridActivitySql.demoted): dormant 30+ days or no approved public photo.
                    ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted${levels.strictColumnsSql(partnerViewers.size)}
-            FROM viewer_location v
-            JOIN candidate_ids c ON true
-            JOIN user_locations ul ON ul.user_id = c.user_id
-            JOIN users u ON u.id = ul.user_id
-            JOIN profiles p ON p.user_id = u.id
-            JOIN discovery_settings ds ON ds.user_id = u.id
-            LEFT JOIN account_risk_states ars ON ars.user_id = u.id
-            LEFT JOIN travel_locations target_travel
-              ON target_travel.user_id = u.id
-             AND target_travel.status = 'active'
-             AND target_travel.active_until IS NULL
-            LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
-            LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
-            CROSS JOIN LATERAL (
-                SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
-                OFFSET 0
-            ) coarse
+            ${deckCandidateJoinsSql()}
             WHERE (?::uuid IS NULL OR u.id <> ?::uuid)
-              AND u.status = 'active'
-              AND u.deleted_at IS NULL
-              AND p.visibility_status = 'visible'
-              AND ds.swipe_visible = true
-              AND ds.incognito = false
-              -- PROFILE_SETTINGS_SPEC "Visible while traveling".
-              AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
-              AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-              -- Radius membership (L-09): the effective location's cell within the (widest) radius step.
-              AND coarse.distance_meters <= ?
-              -- Below, the soft filters are the WIDEST rung's (the viewer's own on a strict pass);
-              -- relax_level (ranked) says which rung each candidate first passes.
-              AND (?::integer IS NULL OR p.display_age >= ?::integer)
-              AND (?::integer IS NULL OR p.display_age <= ?::integer)
-              AND (?::boolean = false OR p.verified_at IS NOT NULL)
-              AND (?::boolean = false OR p.face_photo_verified_at IS NOT NULL)
-              AND (?::boolean = false OR p.age_verified_at IS NOT NULL)
+              -- Everything a target needs to be dealt that does not depend on who is looking (S2-5: shared
+              -- verbatim with the viewer-free candidate pool, JdbcSwipeCandidatePoolSql).
+              AND ${deckCandidateEligibilitySql()}
+              -- Below, the viewer-specific rules (never in the shared pool: a filter carrying one bypasses
+              -- it, isSwipePoolEligible).
               -- "Verified couples only": exactly the couple-verified badge for this viewer. Also runs
               -- on the linked-only forced-id path, which reaches this query with linkedOnly cleared.
               -- Never relaxed.
               ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
-              AND (cardinality(?::text[]) = 0 OR p.discovery_style = ANY(?::text[]))
-              AND (cardinality(?::text[]) = 0 OR (p.intents IS NOT NULL AND p.intents && ?::text[]))
-              -- Lifestyle groups + boundaries (LifestyleFilterSql): same predicate on every surface.
-              ${LifestyleFilterSql.predicates("p")}
-              AND (cardinality(?::text[]) = 0 OR (p.logistics_tags IS NOT NULL AND p.logistics_tags && ?::text[]))
-              -- Structured identity filters: hard match against the stored gender / orientation key.
-              AND (cardinality(?::text[]) = 0 OR p.gender = ANY(?::text[]))
-              AND (cardinality(?::text[]) = 0 OR p.orientation = ANY(?::text[]))
-              -- FILTERS_SPEC L377 "Has photos": at least one approved, visible public photo.
-              AND (
-                  ?::boolean = false
-                  OR EXISTS (
-                      SELECT 1
-                      FROM media_albums has_photo_ma
-                      JOIN media_album_items has_photo_mai
-                        ON has_photo_mai.album_id = has_photo_ma.id
-                       AND has_photo_mai.removed_at IS NULL
-                      JOIN media_assets has_photo_m
-                        ON has_photo_m.id = has_photo_mai.media_asset_id
-                       AND has_photo_m.owner_user_id = has_photo_ma.owner_user_id
-                       AND has_photo_m.deleted_at IS NULL
-                      WHERE has_photo_ma.owner_user_id = u.id
-                        AND has_photo_ma.kind = 'profile'
-                        AND has_photo_ma.visibility_status = 'visible'
-                        AND has_photo_ma.deleted_at IS NULL
-                        AND has_photo_m.media_type = 'image'
-                        AND has_photo_m.processing_status = 'ready'
-                        AND has_photo_m.moderation_status = 'approved'
-                        AND has_photo_m.intended_album_kind = 'profile'
-                  )
-              )
-              -- FILTERS_SPEC "Has private album": a visible private album with an approved photo.
-              -- Discovery signal only; it grants no album access.
-              AND (
-                  ?::boolean = false
-                  OR EXISTS (
-                      SELECT 1
-                      FROM media_albums has_private_ma
-                      JOIN media_album_items has_private_mai
-                        ON has_private_mai.album_id = has_private_ma.id
-                       AND has_private_mai.removed_at IS NULL
-                      JOIN media_assets has_private_m
-                        ON has_private_m.id = has_private_mai.media_asset_id
-                       AND has_private_m.owner_user_id = has_private_ma.owner_user_id
-                       AND has_private_m.deleted_at IS NULL
-                      WHERE has_private_ma.owner_user_id = u.id
-                        AND has_private_ma.kind = 'private'
-                        AND has_private_ma.visibility_status = 'visible'
-                        AND has_private_ma.deleted_at IS NULL
-                        AND has_private_m.media_type = 'image'
-                        AND has_private_m.processing_status = 'ready'
-                        AND has_private_m.moderation_status = 'approved'
-                  )
-              )
               -- "Linked" (linkedOnly): exactly whether the card shows this viewer a partner mini
               -- (LinkedPartnerFilterSql), the same rule as the Grid's.
               ${LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = partnerViewers.size)}
@@ -245,18 +168,8 @@ $candidateSource
               -- for every viewer (both session partners on a Psync deck). Kept on the linked-only
               -- forced-id path too (only linkedOnly is cleared there). Never relaxed.
               ${PartnerFilterSql.predicates(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
-              -- Already swiped (live decisions only).
-              AND (
-                  ?::uuid IS NULL
-                  OR NOT EXISTS (
-                      SELECT 1 FROM swipe_actions sa
-                      WHERE sa.actor_user_id = ?::uuid
-                        AND sa.target_user_id = u.id
-                        AND sa.rewound_at IS NULL
-                        -- Pass recycling (S2-3): a pass over 30 days old no longer excludes.
-                        ${SwipePassRecycling.stillExcludes("sa")}
-                  )
-              )
+              -- Already swiped (live decisions, pass recycling: SwipeDeckViewerSql), as one anti-join.
+              AND NOT EXISTS (SELECT 1 FROM viewer_swiped vs WHERE vs.target_user_id = u.id)
               AND (
                   ?::boolean = false
                   OR u.id <> ALL(?::uuid[])
@@ -278,15 +191,7 @@ $candidateSource
             FROM swipe_actions pk
             JOIN candidates pk_c ON pk_c.user_id = pk.actor_user_id
             LEFT JOIN travel_locations pk_tl ON pk_tl.id = pk.travel_location_id
-            WHERE ?::boolean
-              AND pk.target_user_id = ?
-              AND pk.action = 'pineapple_like'
-              AND pk.rewound_at IS NULL
-              AND (
-                  pk.travel_location_id IS NULL
-                  OR pk_tl.active_until IS NULL
-                  OR pk_tl.active_until > now() - INTERVAL '24 hours'
-              )
+            WHERE ${SwipeDeckViewerSql.livePineappleOnViewer()}
               -- Rung 0 only (the same expression as relax_level below; no binds).
               AND ${levels.relaxLevelSql("pk_c")} = 0
             ORDER BY pk.created_at DESC, pk.actor_user_id ASC
@@ -340,11 +245,6 @@ $candidateSource
         """.trimIndent()
 
     return prepareStatement(sql).use { statement ->
-        val styles = createArrayOf("text", widestFilters.discoveryStyles.toTypedArray())
-        val intents = createArrayOf("text", widestFilters.intents.toTypedArray())
-        val logisticsTags = createArrayOf("text", widestFilters.logisticsTags.toTypedArray())
-        val genders = createArrayOf("text", widestFilters.genders.toTypedArray())
-        val orientations = createArrayOf("text", widestFilters.orientations.toTypedArray())
         val excludedIds = createArrayOf("uuid", excludedTargetUserIds.toTypedArray())
         // Bound in SQL order; the running index keeps added placeholders from shifting the rest.
         var index = 1
@@ -352,6 +252,8 @@ $candidateSource
         statement.setString(index++, hiddenBucketSeed)
         statement.setString(index++, rotationSeed)
         statement.setObject(index++, viewerUserId)
+        // viewer_swiped (S2-5): whose live decisions exclude (none for a null viewer).
+        statement.setNullableUuid(index++, userSpecificViewerId)
         if (forcedTargetUserIds == null) {
             // Index pre-filter radius (home GPS + travel point), padded by the cell slack.
             statement.setDouble(index++, paddedRadius)
@@ -367,34 +269,12 @@ $candidateSource
         index = levels.bindStrictColumns(statement, this, index, partnerViewers, hiddenFromViewerIds)
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setNullableUuid(index++, userSpecificViewerId)
-        // Exact cell-to-cell radius membership (the widest rung's radius).
-        statement.setDouble(index++, widestRadius.toDouble())
-        statement.setObject(index++, widestFilters.minimumAge)
-        statement.setObject(index++, widestFilters.minimumAge)
-        statement.setObject(index++, widestFilters.maximumAge)
-        statement.setObject(index++, widestFilters.maximumAge)
-        statement.setBoolean(index++, widestFilters.verifiedOnly)
-        statement.setBoolean(index++, widestFilters.facePhotoVerifiedOnly)
-        statement.setBoolean(index++, widestFilters.ageVerifiedOnly)
+        // The viewer-free eligibility (the widest rung's filters and radius).
+        index = bindDeckCandidateEligibility(statement, this, index, widestFilters, widestRadius)
         // Never relaxed: the same in every rung.
         index = CoupleVerifiedFilterSql.bind(statement, this, index, widestFilters.verifiedCouplesOnly, partnerViewers, hiddenFromViewerIds)
-        statement.setArray(index++, styles)
-        statement.setArray(index++, styles)
-        statement.setArray(index++, intents)
-        statement.setArray(index++, intents)
-        index = LifestyleFilterSql.bind(statement, this, index, widestFilters.lifestyleTags, widestFilters.boundaryItems)
-        statement.setArray(index++, logisticsTags)
-        statement.setArray(index++, logisticsTags)
-        statement.setArray(index++, genders)
-        statement.setArray(index++, genders)
-        statement.setArray(index++, orientations)
-        statement.setArray(index++, orientations)
-        statement.setBoolean(index++, widestFilters.withPhotosOnly)
-        statement.setBoolean(index++, widestFilters.hasPrivateAlbumOnly)
         index = LinkedPartnerFilterSql.bind(statement, this, index, widestFilters.linkedOnly, partnerViewers, hiddenFromViewerIds)
         index = PartnerFilterSql.bind(statement, this, index, widestFilters, partnerViewers, hiddenFromViewerIds)
-        statement.setNullableUuid(index++, userSpecificViewerId)
-        statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setBoolean(index++, excludedTargetUserIds.isNotEmpty())
         statement.setArray(index++, excludedIds)
         // pineapple_likes (S2-3b): on or off, the viewer (the Pineapple Likes' target), the bound.
@@ -421,10 +301,13 @@ $candidateSource
  * it still holds strict (one boolean column per group, bound once), and its own age bounds and radius
  * (validated integers, inlined as literals: they need no binds and keep the 18..99 clamp exactly).
  */
-private class RelaxLevels(
+internal class RelaxLevels(
     private val strictFilters: DiscoveryFilters,
     private val strictRadius: Int,
     relaxation: List<SwipeRelaxationStep>,
+    // S2-5: false for the viewer-free candidate pool, which never serves a "Linked" filter
+    // (isSwipePoolEligible), so the strict verified column there has no partner gate and no viewer binds.
+    private val partnerGate: Boolean = true,
 ) {
     private val levels: List<Pair<DiscoveryFilters, Int>> =
         if (relaxation.isEmpty()) emptyList() else listOf(strictFilters to strictRadius) + relaxation.map { it.filters to it.radiusMeters }
@@ -456,7 +339,7 @@ private class RelaxLevels(
                        AND (?::boolean = false OR p.verified_at IS NOT NULL)
                        AND (?::boolean = false OR p.face_photo_verified_at IS NOT NULL)
                        AND (?::boolean = false OR p.age_verified_at IS NOT NULL)
-                       ${LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = viewerCount)}
+                       ${if (partnerGate) LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = viewerCount) else ""}
                    ), false) AS strict_verified"""
     }
 
@@ -483,7 +366,9 @@ private class RelaxLevels(
         statement.setBoolean(index++, f.verifiedOnly)
         statement.setBoolean(index++, f.facePhotoVerifiedOnly)
         statement.setBoolean(index++, f.ageVerifiedOnly)
-        index = LinkedPartnerFilterSql.bind(statement, connection, index, f.linkedOnly, partnerViewers, hiddenFromViewerIds)
+        if (partnerGate) {
+            index = LinkedPartnerFilterSql.bind(statement, connection, index, f.linkedOnly, partnerViewers, hiddenFromViewerIds)
+        }
         return index
     }
 
@@ -510,4 +395,187 @@ private class RelaxLevels(
             }
         return "(CASE ${branches.joinToString(" ")} ELSE ${levels.size - 1} END)"
     }
+}
+
+/**
+ * FROM and JOINs of a deck candidate row (S2-5: shared by [queryDeckRank] and the viewer-free candidate
+ * pool, JdbcSwipeCandidatePoolSql). Needs `viewer_location v` (a `geom` column), `candidate_ids` and
+ * `tier_photo_owners` CTEs. Aliases: `u` users, `p` profiles, `ds` discovery_settings, `ars`
+ * account_risk_states, `target_travel` the candidate's active trip, `tier_photo` / `tier_ula` the tier
+ * joins, `coarse.distance_meters` the cell-to-cell distance from the candidate's EFFECTIVE location. No binds.
+ */
+internal fun deckCandidateJoinsSql(): String =
+    """
+    FROM viewer_location v
+    JOIN candidate_ids c ON true
+    JOIN user_locations ul ON ul.user_id = c.user_id
+    JOIN users u ON u.id = ul.user_id
+    JOIN profiles p ON p.user_id = u.id
+    JOIN discovery_settings ds ON ds.user_id = u.id
+    LEFT JOIN account_risk_states ars ON ars.user_id = u.id
+    LEFT JOIN travel_locations target_travel
+      ON target_travel.user_id = u.id
+     AND target_travel.status = 'active'
+     AND target_travel.active_until IS NULL
+    LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
+    LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
+    CROSS JOIN LATERAL (
+        SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
+        OFFSET 0
+    ) coarse
+    """.trimIndent()
+
+/**
+ * The deck's VIEWER-FREE eligibility over [deckCandidateJoinsSql]'s aliases (S2-5): status, visibility,
+ * moderation, radius membership and every filter that reads only the candidate. Nothing here depends on
+ * who is looking, so the uncached rank and the shared candidate pool apply exactly the same text. Starts
+ * without a leading AND. Bind with [bindDeckCandidateEligibility].
+ */
+internal fun deckCandidateEligibilitySql(): String =
+    """
+    u.status = 'active'
+    AND u.deleted_at IS NULL
+    AND p.visibility_status = 'visible'
+    AND ds.swipe_visible = true
+    AND ds.incognito = false
+    -- PROFILE_SETTINGS_SPEC "Visible while traveling".
+    AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
+    AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+    -- Radius membership (L-09): the effective location's cell within the (widest) radius step.
+    AND coarse.distance_meters <= ?
+    -- Below, the soft filters are the WIDEST rung's (the viewer's own on a strict pass);
+    -- relax_level (ranked) says which rung each candidate first passes.
+    AND (?::integer IS NULL OR p.display_age >= ?::integer)
+    AND (?::integer IS NULL OR p.display_age <= ?::integer)
+    AND (?::boolean = false OR p.verified_at IS NOT NULL)
+    AND (?::boolean = false OR p.face_photo_verified_at IS NOT NULL)
+    AND (?::boolean = false OR p.age_verified_at IS NOT NULL)
+    AND (cardinality(?::text[]) = 0 OR p.discovery_style = ANY(?::text[]))
+    AND (cardinality(?::text[]) = 0 OR (p.intents IS NOT NULL AND p.intents && ?::text[]))
+    -- Lifestyle groups + boundaries (LifestyleFilterSql): same predicate on every surface.
+    ${LifestyleFilterSql.predicates("p")}
+    AND (cardinality(?::text[]) = 0 OR (p.logistics_tags IS NOT NULL AND p.logistics_tags && ?::text[]))
+    -- Structured identity filters: hard match against the stored gender / orientation key.
+    AND (cardinality(?::text[]) = 0 OR p.gender = ANY(?::text[]))
+    AND (cardinality(?::text[]) = 0 OR p.orientation = ANY(?::text[]))
+    -- FILTERS_SPEC L377 "Has photos": at least one approved, visible public photo.
+    AND (
+        ?::boolean = false
+        OR EXISTS (
+            SELECT 1
+            FROM media_albums has_photo_ma
+            JOIN media_album_items has_photo_mai
+              ON has_photo_mai.album_id = has_photo_ma.id
+             AND has_photo_mai.removed_at IS NULL
+            JOIN media_assets has_photo_m
+              ON has_photo_m.id = has_photo_mai.media_asset_id
+             AND has_photo_m.owner_user_id = has_photo_ma.owner_user_id
+             AND has_photo_m.deleted_at IS NULL
+            WHERE has_photo_ma.owner_user_id = u.id
+              AND has_photo_ma.kind = 'profile'
+              AND has_photo_ma.visibility_status = 'visible'
+              AND has_photo_ma.deleted_at IS NULL
+              AND has_photo_m.media_type = 'image'
+              AND has_photo_m.processing_status = 'ready'
+              AND has_photo_m.moderation_status = 'approved'
+              AND has_photo_m.intended_album_kind = 'profile'
+        )
+    )
+    -- FILTERS_SPEC "Has private album": a visible private album with an approved photo.
+    -- Discovery signal only; it grants no album access.
+    AND (
+        ?::boolean = false
+        OR EXISTS (
+            SELECT 1
+            FROM media_albums has_private_ma
+            JOIN media_album_items has_private_mai
+              ON has_private_mai.album_id = has_private_ma.id
+             AND has_private_mai.removed_at IS NULL
+            JOIN media_assets has_private_m
+              ON has_private_m.id = has_private_mai.media_asset_id
+             AND has_private_m.owner_user_id = has_private_ma.owner_user_id
+             AND has_private_m.deleted_at IS NULL
+            WHERE has_private_ma.owner_user_id = u.id
+              AND has_private_ma.kind = 'private'
+              AND has_private_ma.visibility_status = 'visible'
+              AND has_private_ma.deleted_at IS NULL
+              AND has_private_m.media_type = 'image'
+              AND has_private_m.processing_status = 'ready'
+              AND has_private_m.moderation_status = 'approved'
+        )
+    )
+    """.trimIndent()
+
+/** Binds [deckCandidateEligibilitySql] for [filters] (the widest rung's) and [radiusMeters]; returns the next index. */
+internal fun bindDeckCandidateEligibility(
+    statement: java.sql.PreparedStatement,
+    connection: Connection,
+    startIndex: Int,
+    filters: DiscoveryFilters,
+    radiusMeters: Int,
+): Int {
+    val styles = connection.createArrayOf("text", filters.discoveryStyles.toTypedArray())
+    val intents = connection.createArrayOf("text", filters.intents.toTypedArray())
+    val logisticsTags = connection.createArrayOf("text", filters.logisticsTags.toTypedArray())
+    val genders = connection.createArrayOf("text", filters.genders.toTypedArray())
+    val orientations = connection.createArrayOf("text", filters.orientations.toTypedArray())
+    var index = startIndex
+    statement.setDouble(index++, radiusMeters.toDouble())
+    statement.setObject(index++, filters.minimumAge)
+    statement.setObject(index++, filters.minimumAge)
+    statement.setObject(index++, filters.maximumAge)
+    statement.setObject(index++, filters.maximumAge)
+    statement.setBoolean(index++, filters.verifiedOnly)
+    statement.setBoolean(index++, filters.facePhotoVerifiedOnly)
+    statement.setBoolean(index++, filters.ageVerifiedOnly)
+    statement.setArray(index++, styles)
+    statement.setArray(index++, styles)
+    statement.setArray(index++, intents)
+    statement.setArray(index++, intents)
+    index = LifestyleFilterSql.bind(statement, connection, index, filters.lifestyleTags, filters.boundaryItems)
+    statement.setArray(index++, logisticsTags)
+    statement.setArray(index++, logisticsTags)
+    statement.setArray(index++, genders)
+    statement.setArray(index++, genders)
+    statement.setArray(index++, orientations)
+    statement.setArray(index++, orientations)
+    statement.setBoolean(index++, filters.withPhotosOnly)
+    statement.setBoolean(index++, filters.hasPrivateAlbumOnly)
+    return index
+}
+
+/** Per-viewer SQL fragments shared by the uncached rank and the shared-pool order (S2-5). */
+internal object SwipeDeckViewerSql {
+    /**
+     * `SELECT target_user_id` of the viewer's live decisions that still exclude (not rewound; pass
+     * recycling, SwipePassRecycling). One bind: the viewer (null = none). Reads the partial index
+     * idx_swipe_actions_actor_active_recent (actor, rewound_at IS NULL) once per request.
+     */
+    fun liveDecisionTargets(): String =
+        """
+        SELECT sa.target_user_id
+        FROM swipe_actions sa
+        WHERE sa.actor_user_id = ?::uuid
+          AND sa.rewound_at IS NULL
+          ${SwipePassRecycling.stillExcludes("sa")}
+        """.trimIndent()
+
+    /**
+     * WHERE body for a live Pineapple Like ON the viewer over `swipe_actions pk` LEFT JOIN
+     * `travel_locations pk_tl ON pk_tl.id = pk.travel_location_id` (S2-3b): on/off, then the viewer. Live
+     * exactly as for a match: not rewound, and one sent in Travel mode only while that trip is active or
+     * within 24 h after it ended.
+     */
+    fun livePineappleOnViewer(): String =
+        """
+        ?::boolean
+          AND pk.target_user_id = ?
+          AND pk.action = 'pineapple_like'
+          AND pk.rewound_at IS NULL
+          AND (
+              pk.travel_location_id IS NULL
+              OR pk_tl.active_until IS NULL
+              OR pk_tl.active_until > now() - INTERVAL '24 hours'
+          )
+        """.trimIndent()
 }
