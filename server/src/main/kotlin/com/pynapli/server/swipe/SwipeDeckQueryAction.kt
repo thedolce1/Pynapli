@@ -84,7 +84,9 @@ internal class SwipeDeckQueryAction(
                 filters = filters,
                 dealbreakers = deckRequest.dealbreakers,
                 browseCellKey = browseCenter?.cellKey(),
-                showEveryone = showEveryone,
+                // Only the solo toggle: a Psync deck is always Everyone, so its scope (and its cursors from
+                // before S2-4a) stays as it was.
+                showEveryone = psyncPartnerUserId == null && request.showEveryone,
             )
         val cursor =
             request.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { token ->

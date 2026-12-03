@@ -29,6 +29,8 @@ internal fun profileStatusFor(code: String): HttpStatusCode =
         "BIO_REJECTED",
         "INVALID_PARTNER_VISIBILITY",
         "INVALID_GRID_MESSAGE_POLICY",
+        "INVALID_LOOKING_FOR",
+        "INVALID_LIKES_FROM",
         -> HttpStatusCode.BadRequest
         else -> HttpStatusCode.BadRequest
     }

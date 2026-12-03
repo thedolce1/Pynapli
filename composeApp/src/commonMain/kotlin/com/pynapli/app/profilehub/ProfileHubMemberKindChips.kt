@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliPill
+import com.pynapli.app.design.wideChipHeight
 import com.pynapli.app.tonight.TonightLookingFor
 
 /**
@@ -37,12 +38,14 @@ internal fun MemberKindChips(
             text = MEMBER_KIND_ANYONE_LABEL,
             selected = selected.isEmpty(),
             onClick = onAnyone,
+            modifier = Modifier.wideChipHeight(),
         )
         TonightLookingFor.entries.forEach { kind ->
             PynapliPill(
                 text = kind.label,
                 selected = kind.serverValue in selected,
                 onClick = { onToggle(kind.serverValue) },
+                modifier = Modifier.wideChipHeight(),
             )
         }
     }

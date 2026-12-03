@@ -40,12 +40,15 @@ internal fun SwipeSavedFiltersControls(
 internal fun SwipeWhoAgeDistanceFilters(
     draft: SwipeFilters,
     onDraftChange: (SwipeFilters) -> Unit,
+    showMatchMode: Boolean = true,
 ) {
-    // S2-4a: who the deck is for, before any filter.
-    SwipeMatchModeSection(
-        showEveryone = draft.showEveryone,
-        onChange = { onDraftChange(draft.copy(showEveryone = it)) },
-    )
+    // S2-4a: who the deck is for, before any filter (solo Swipe only).
+    if (showMatchMode) {
+        SwipeMatchModeSection(
+            showEveryone = draft.showEveryone,
+            onChange = { onDraftChange(draft.copy(showEveryone = it)) },
+        )
+    }
 
     // Age and Distance first, like the top of the Grid sheet: the filters people change most (plan G2-4).
     SectionHeader(

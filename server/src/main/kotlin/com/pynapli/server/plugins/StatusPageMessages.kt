@@ -90,6 +90,8 @@ internal fun userSafeMessage(code: String): String =
         "BIO_REJECTED" -> "Bios can't include links, contact details, other apps, or payment requests. Edit it and try again."
         "INVALID_PROFILE_TAG" -> "One or more selected tags are not recognized."
         "INVALID_PARTNER_VISIBILITY" -> "Choose a valid partner visibility option."
+        "INVALID_LOOKING_FOR" -> "Choose who you're looking for from the listed options."
+        "INVALID_LIKES_FROM" -> "Choose who can like you from the listed options."
         "INVALID_PROFILE_LINK_TARGET" -> "Request could not be completed."
         "PROFILE_LINK_SELF_FORBIDDEN" -> "You cannot link your own profile."
         "PROFILE_LINK_TARGET_NOT_FOUND" -> "Profile could not be linked."

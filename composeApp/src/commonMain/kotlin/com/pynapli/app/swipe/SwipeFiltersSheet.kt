@@ -31,6 +31,8 @@ internal fun SwipeFiltersSheet(
     onSavePreset: (name: String, SwipeFilters) -> Unit = { _, _ -> },
     onApplySavedPreset: (SavedSwipeFilterDto) -> Unit = {},
     onDeleteSavedPreset: (id: String) -> Unit = {},
+    // S2-4a "Matches you / Everyone": solo Swipe only (a Psync deck is always Everyone on the server).
+    showMatchMode: Boolean = true,
 ) {
     PynapliBottomSheet(
         onDismiss = onDismiss,
@@ -47,6 +49,7 @@ internal fun SwipeFiltersSheet(
             onSavePreset = onSavePreset,
             onApplySavedPreset = onApplySavedPreset,
             onDeleteSavedPreset = onDeleteSavedPreset,
+            showMatchMode = showMatchMode,
         )
     }
 }
@@ -64,6 +67,7 @@ internal fun SwipeFiltersSheetBody(
     onSavePreset: (name: String, SwipeFilters) -> Unit = { _, _ -> },
     onApplySavedPreset: (SavedSwipeFilterDto) -> Unit = {},
     onDeleteSavedPreset: (id: String) -> Unit = {},
+    showMatchMode: Boolean = true,
 ) {
     var draft by remember(initial, lifestyleFiltersAllowed) {
         mutableStateOf(if (lifestyleFiltersAllowed) initial else initial.copy(lifestyleTags = emptySet()))
@@ -87,6 +91,7 @@ internal fun SwipeFiltersSheetBody(
         SwipeWhoAgeDistanceFilters(
             draft = draft,
             onDraftChange = { draft = it },
+            showMatchMode = showMatchMode,
         )
         SwipeIntentAndVerifiedFilters(
             draft = draft,

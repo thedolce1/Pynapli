@@ -852,7 +852,8 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
   like you yet" with a "Show everyone" button, which switches the deck to "Everyone".
 - **Client**: a "Show: Matches you / Everyone" control at the top of the Swipe filter sheet
   (`SwipeFilters.showEveryone`; a deck mode, not counted as an active filter, kept across the quick
-  presets, saved with filter presets, reset by "Clear all").
+  presets, saved with filter presets, reset by "Clear all"; hidden on Psync's filter sheet, since a Psync
+  deck is always "Everyone"). The Psync deck scope hash is unchanged.
 - **Shared pool**: see the S2-4a rows of the classification table under "Shared candidate pool (S2-5)".
 - Tests: `SwipeMutualMatchIntegrationTest`, `MutualMatchProfileFieldsTest`, the S2-4a case of
   `SwipeCandidatePoolIntegrationTest`, `SwipeCandidatePoolTest`, `SwipeDeckTokenCodecTest`,

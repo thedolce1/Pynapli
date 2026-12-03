@@ -45,13 +45,12 @@ class MutualMatchDtosTest {
     }
 
     @Test
-    fun anotherMembersProfileNeverCarriesTheirLookingForOrLikesFrom() {
-        val publicJson =
-            Json.encodeToString(
-                PublicProfileDto.serializer(),
-                PublicProfileDto(userId = "u", displayName = "A", discoveryStyle = "social_first", allowGridMessages = true, allowFlirts = true, allowAlbumRequests = true),
-            )
-        assertFalse(publicJson.contains("lookingFor"))
-        assertFalse(publicJson.contains("likesFrom"))
+    fun anotherMembersPayloadsNeverCarryTheirLookingForOrLikesFrom() {
+        // The serial descriptors, not an encoding (which omits defaulted fields): no such field may exist.
+        listOf(PublicProfileDto.serializer().descriptor, SwipeCardDto.serializer().descriptor).forEach { descriptor ->
+            val names = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
+            assertFalse("lookingFor" in names, descriptor.serialName)
+            assertFalse("likesFrom" in names, descriptor.serialName)
+        }
     }
 }
