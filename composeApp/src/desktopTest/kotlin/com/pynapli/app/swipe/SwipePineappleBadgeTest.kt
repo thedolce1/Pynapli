@@ -25,13 +25,13 @@ class SwipePineappleBadgeTest {
         id: String,
         pineappleLike: Boolean,
         pineappleNote: String? = null,
-        outsideYourFilters: Boolean = false,
+        beyondReach: Boolean = false,
     ) = SwipeCardDto(
         userId = id,
         displayName = "Sam $id",
         displayAge = 31,
         rankToken = "swipe:v1:$id",
-        outsideYourFilters = outsideYourFilters,
+        beyondReach = beyondReach,
         pineappleLike = pineappleLike,
         pineappleNote = pineappleNote,
     )
@@ -100,9 +100,11 @@ class SwipePineappleBadgeTest {
     @Test
     fun theBadgeSitsWithTheOtherCardTags() =
         runComposeUiTest {
-            setDeck(SwipeUiState(cards = listOf(card("a", pineappleLike = true, outsideYourFilters = true))))
+            // A real pairing: a far Pineapple liker the viewer may need Select to like back. (Never with
+            // outsideYourFilters: a relaxed card is never a Pineapple card.)
+            setDeck(SwipeUiState(cards = listOf(card("a", pineappleLike = true, beyondReach = true))))
 
             onNodeWithTag(SwipeTestTags.PINEAPPLE_BADGE).assertIsDisplayed()
-            onNodeWithTag(SwipeTestTags.OUTSIDE_FILTERS_TAG).assertIsDisplayed()
+            onNodeWithTag(SwipeTestTags.NEEDS_SELECT_PILL).assertIsDisplayed()
         }
 }

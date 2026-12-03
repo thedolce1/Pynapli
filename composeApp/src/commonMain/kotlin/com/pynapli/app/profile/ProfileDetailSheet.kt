@@ -84,8 +84,9 @@ fun ProfileDetailSheet(
     // Offered when the sheet was opened from a like in Likes You; null otherwise.
     likeBack: LikeBackUi? = null,
     onLikeBack: () -> Unit = {},
-    // S2-3b: the full note of the Pineapple Like this person sent the viewer (Swipe only; the card
-    // shows three lines). Null without one.
+    // S2-3b: this person sent the viewer a Pineapple Like (Swipe only): the sheet says so, with the
+    // full note when there is one (the card shows three lines).
+    pineappleLike: Boolean = false,
     pineappleNote: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +120,7 @@ fun ProfileDetailSheet(
             onToggleFavorite = onToggleFavorite,
             likeBack = likeBack,
             onLikeBack = onLikeBack,
+            pineappleLike = pineappleLike,
             pineappleNote = pineappleNote,
         )
     }
@@ -157,6 +159,7 @@ internal fun ProfileDetailContent(
     composer: ProfileComposerUi? = null,
     onVerifyToMessage: (() -> Unit)? = null,
     photosByTap: Boolean = false,
+    pineappleLike: Boolean = false,
     pineappleNote: String? = null,
 ) {
     val card = state.selectedCard ?: return
@@ -270,7 +273,7 @@ internal fun ProfileDetailContent(
             onToggleFavorite = onToggleFavorite?.takeIf { profile != null },
             photosByTap = photosByTap,
         )
-        pineappleNote?.takeIf { it.isNotBlank() }?.let { note -> PineappleLikeNoteSection(note) }
+        if (pineappleLike) PineappleLikeSection(note = pineappleNote?.takeIf { it.isNotBlank() })
 
         when {
             state.isLoading -> {
@@ -402,14 +405,14 @@ private fun OwnProfilePreviewNote() {
     }
 }
 
-/** S2-3b: the Pineapple Like this person sent the viewer, with its full note (opened from Swipe). */
+/** S2-3b: the Pineapple Like this person sent the viewer, with its full note when there is one (from Swipe). */
 @Composable
-private fun PineappleLikeNoteSection(note: String) {
+private fun PineappleLikeSection(note: String?) {
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(PROFILE_PINEAPPLE_NOTE_TAG)
+                .testTag(PROFILE_PINEAPPLE_LIKE_TAG)
                 .clip(PynapliShape.CardShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -432,12 +435,16 @@ private fun PineappleLikeNoteSection(note: String) {
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        Text(
-            text = note,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        if (note != null) {
+            Text(
+                text = note,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(PROFILE_PINEAPPLE_NOTE_TAG),
+            )
+        }
     }
 }
 
+internal const val PROFILE_PINEAPPLE_LIKE_TAG = "profile-pineapple-like"
 internal const val PROFILE_PINEAPPLE_NOTE_TAG = "profile-pineapple-note"
