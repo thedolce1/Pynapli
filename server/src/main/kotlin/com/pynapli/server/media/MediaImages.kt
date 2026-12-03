@@ -12,11 +12,12 @@ data class ResolvedMediaImage(
 
 /**
  * Picks the URL and cache key for public profile photos on Grid tiles, partner minis, Activity rows
- * and as placeholders (G2-2 tickets 1-2). One cheap batch lookup per page tells which photos have a
- * ready thumbnail; everything else keeps the original exactly as before.
+ * and as placeholders (G2-2 tickets 1-2), and on the full-size Swipe card and profile pager (S2-5b).
+ * One cheap batch lookup per page tells which photos have a ready thumbnail and card rendition;
+ * everything else keeps the original exactly as before.
  *
  * The cache key names the bytes, not the person's right to see them: "<assetId>:v1-thumb-480" for the
- * thumbnail, "<assetId>:orig" for the original. A client caches by it, so a re-signed URL for the
+ * thumbnail, "<assetId>:v1-card-1080" for the card rendition, "<assetId>:orig" for the original. A client caches by it, so a re-signed URL for the
  * same bytes is a cache hit. Access is still guarded by the signed URL: a key alone fetches nothing,
  * and the server only ever returns a key next to a URL it decided this viewer may have.
  *
@@ -34,21 +35,23 @@ class MediaImageResolver(
         if (thumbnails == null || distinct.isEmpty()) return MediaImageSet(urlResolver, emptySet())
         val ready =
             try {
-                thumbnails.readyAmong(distinct, MediaThumbnails.VARIANT)
+                thumbnails.readyRenditionsAmong(distinct, MediaThumbnails.VARIANT)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                // Never fail a page over thumbnails: the originals still load.
+                // Never fail a page over renditions: the originals still load.
                 logger.warn("Thumbnail readiness lookup failed ({}); serving originals", error.javaClass.simpleName)
-                emptySet()
+                ReadyRenditions.NONE
             }
-        return MediaImageSet(urlResolver, ready)
+        return MediaImageSet(urlResolver, ready.thumbnails, ready.cards)
     }
 }
 
 class MediaImageSet(
     private val urlResolver: MediaAssetUrlResolver?,
     private val readyThumbnails: Set<UUID>,
+    // S2-5b: ids whose card rendition is ready (from the same lookup as [readyThumbnails]).
+    private val readyCards: Set<UUID> = emptySet(),
 ) {
     /** Small surfaces (tile, mini, row): the thumbnail when ready, else the original. */
     fun tile(mediaAssetId: UUID?): ResolvedMediaImage? {
@@ -59,7 +62,19 @@ class MediaImageSet(
         return original(id)
     }
 
-    /** Full-size surfaces (profile pager, Swipe card): always the original. */
+    /**
+     * Full-size public profile-photo surfaces (Swipe card, profile pager): the card rendition when
+     * ready, else the original with the original's key.
+     */
+    fun card(mediaAssetId: UUID?): ResolvedMediaImage? {
+        val id = mediaAssetId ?: return null
+        if (id in readyCards) {
+            urlResolver?.cardContentUrl(id)?.let { return ResolvedMediaImage(it, MediaCardRenditions.cardCacheKey(id)) }
+        }
+        return original(id)
+    }
+
+    /** The untouched original, for anything that genuinely needs it. Full-size surfaces use [card]. */
     fun original(mediaAssetId: UUID?): ResolvedMediaImage? {
         val id = mediaAssetId ?: return null
         val url = urlResolver?.publicContentUrl(id) ?: return null
@@ -68,7 +83,7 @@ class MediaImageSet(
 
     /**
      * The key a client may already hold the small version under (Grid tile), to paint while the
-     * original loads. Null when no thumbnail is ready: then the tile used the original's key anyway.
+     * full-size photo (card rendition or original) loads. Null when no thumbnail is ready: then the tile used the original's key anyway.
      */
     fun thumbnailCacheKey(mediaAssetId: UUID?): String? = mediaAssetId?.takeIf { it in readyThumbnails }?.let(MediaThumbnails::thumbnailCacheKey)
 

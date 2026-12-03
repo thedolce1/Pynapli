@@ -18,17 +18,21 @@ import java.io.IOException
 import java.util.UUID
 
 /**
- * Makes and retires grid thumbnails (G2-2 ticket 1; TRUST_AND_SAFETY_SPEC "Photo pre-screening":
- * a thumbnail exists only for an approved public profile photo).
+ * Makes and retires the server-made renditions: the grid thumbnail (G2-2 ticket 1) and the card-size
+ * rendition (S2-5b). TRUST_AND_SAFETY_SPEC "Photo pre-screening": they exist only for an approved
+ * public profile photo.
  *
- * - [generate]: claim (re-checks eligibility) → read the stored, screened original → render →
- *   write the variant → mark ready (re-checks eligibility again). If the photo stopped being
- *   eligible at any point (held, rejected, removed, deleted, taken out of the profile album), the
- *   written object is deleted and the row forgets it, so no public variant of it ever stands.
- * - [reconcile]: the backfill (eligible photos without a ready thumbnail, a bounded batch per tick)
- *   plus the cleanup walk (any row with a variant whose photo is no longer eligible gets its object
- *   deleted). That one walk covers every removal path (moderator rejection, report removal, owner
- *   removal, account deletion's soft delete) without hooking each of them.
+ * - [generate]: claim (re-checks eligibility) → read the stored, screened original ONCE → render the
+ *   thumbnail and the card from one decode → write both → mark both ready (re-checks eligibility
+ *   again). A row whose thumbnail is already ready (made before S2-5b) gets the card only; its
+ *   thumbnail object is left exactly as clients cached it. If the photo stopped being eligible at any
+ *   point (held, rejected, removed, deleted, taken out of the profile album), both objects are
+ *   deleted and the row forgets them, so no public variant of it ever stands.
+ * - [reconcile]: the backfill (eligible photos without a ready card, which includes those without a
+ *   thumbnail, a bounded batch per tick) plus the cleanup walk (any row with a variant whose photo is
+ *   no longer eligible gets both objects deleted, including a half-written one). That one walk covers
+ *   every removal path (moderator rejection, report removal, owner removal, account deletion's soft
+ *   delete) without hooking each of them.
  *
  * Logs carry the asset id and an outcome word only: never a URL, object key or byte.
  */
@@ -59,14 +63,15 @@ class MediaThumbnailService(
             }
         val rendered =
             try {
-                withContext(Dispatchers.Default) { renderer.render(original) }
+                withContext(Dispatchers.Default) { renderer.renderRenditions(original, includeThumbnail = !source.thumbnailReady) }
             } catch (error: ThumbnailRenderException) {
                 logger.info("Thumbnail not possible for asset {} ({})", mediaAssetId, error.reason.substringBefore(':'))
                 repository.markUnrenderable(mediaAssetId)
                 return ThumbnailOutcome.UNRENDERABLE
             }
         try {
-            store.writeThumbnail(source, rendered.bytes)
+            rendered.thumbnail?.let { store.writeThumbnail(source, it.bytes) }
+            store.writeCard(source, rendered.card.bytes)
         } catch (error: CancellationException) {
             // The variant column stays set: the reconciler deletes anything half-written.
             throw error
@@ -76,7 +81,8 @@ class MediaThumbnailService(
             return ThumbnailOutcome.RETRY
         }
         if (repository.markReady(mediaAssetId, MediaThumbnails.VARIANT)) return ThumbnailOutcome.READY
-        // Lost the race with a hold/removal/deletion: what we wrote must not stand.
+        // Lost the race with a hold/removal/deletion (or a retire released the claim after deleting
+        // what we wrote): what we wrote must not stand, or must be made again.
         retire(mediaAssetId, source.storageProvider, source.storageBucket)
         return ThumbnailOutcome.RETIRED
     }
@@ -107,7 +113,11 @@ class MediaThumbnailService(
         return ReconcileSummary(generated = ready, failed = failed, retired = retired, nextSweepAfter = nextAfter)
     }
 
-    /** Deletes the variant object, and only once it is gone forgets it on the row. */
+    /**
+     * Deletes both rendition objects, and only once both are gone forgets them on the row. If the
+     * photo became eligible again since it was read (re-approved while the sweep ran), the row keeps
+     * its markers and only loses readiness, so the backfill makes both again; false then.
+     */
     private suspend fun retire(
         mediaAssetId: UUID,
         storageProvider: String,
@@ -115,7 +125,10 @@ class MediaThumbnailService(
     ): Boolean {
         val deleted =
             try {
-                store.deleteThumbnail(storageProvider, storageBucket, mediaAssetId)
+                // Both attempted every time: a card that never existed deletes as "gone".
+                val card = store.deleteCard(storageProvider, storageBucket, mediaAssetId)
+                val thumbnail = store.deleteThumbnail(storageProvider, storageBucket, mediaAssetId)
+                card && thumbnail
             } catch (error: CancellationException) {
                 throw error
             } catch (error: IOException) {
@@ -125,8 +138,7 @@ class MediaThumbnailService(
             logger.warn("Thumbnail delete failed for asset {}; retried on the next sweep", mediaAssetId)
             return false
         }
-        repository.clearVariant(mediaAssetId)
-        return true
+        return repository.clearVariant(mediaAssetId)
     }
 
     private suspend fun runCatchingNonCancel(block: suspend () -> ThumbnailOutcome): ThumbnailOutcome =

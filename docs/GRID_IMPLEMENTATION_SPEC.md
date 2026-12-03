@@ -1114,21 +1114,49 @@ This keeps the grid stable and dense.
   every 30 s by default, one replica via JobLock; `PYNAPLI_MEDIA_THUMBNAILS_ENABLED`,
   `_THUMBNAIL_INTERVAL_MS`, `_BACKFILL_PER_TICK`, `_SWEEP_PER_TICK`). Bookkeeping in V130 (DATA_MODEL_SPEC).
 - **Who sees which:** Grid and Favorites tiles, partner minis (Grid, Swipe, profile) and Activity rows
-  get the thumbnail when it is ready, else the original. Swipe cards and the profile pager keep the
-  originals (full-bleed); they carry the first photo's thumbnail key so the pager and the card paint
-  the cached Grid tile first. Locked cards (Section 3) get the thumbnail URL but no cache key.
-  One indexed readiness lookup per page (`MediaImageResolver`); if it fails, originals are served.
+  get the thumbnail when it is ready, else the original. Swipe cards and the profile pager get the
+  card rendition below when it is ready, else the original; they carry the first photo's thumbnail
+  key so the pager and the card paint the cached Grid tile first. Locked cards (Section 3) get the
+  thumbnail URL but no cache key. One indexed readiness lookup per page covers every photo the page
+  shows, for both renditions (`MediaImageResolver`); if it fails, originals are served.
 - Formats ImageIO can't read (WebP, HEIC, CMYK JPEG) and >50 MP originals fail terminally and keep
   the original. Logs carry the asset id and an outcome word, never a URL, key or byte.
 
-### Stable cache keys
+### Card rendition (S2-5b, 2026-12-03; written, not yet built or run)
+
+- **Variant:** `v1-card-1080`: longest side 1080 px, never upscaled (a smaller original is re-encoded
+  at its own size), JPEG q0.82, orientation applied then all metadata stripped
+  (`MediaCardRenditions`, `ThumbnailRenderer.renderRenditions`). 1080 is the app's own upload crop and
+  a full-bleed card at ~2.5-3x; originals from other paths can be up to 15 MB, and the app's q90 is
+  heavier than a card needs. Key `media/{assetId}/v1-card-1080.jpg` next to the thumbnail, same bucket,
+  provider and signature scheme (locally `/v1/media/uploads/local/{assetId}/card`).
+- **Same job as the thumbnail:** one claim, one read of the original, one decode (subsampled for the
+  card at >= 1.5x its edge) renders both, both are written, and one statement marks both ready after
+  re-checking eligibility and that the claim still stands (V148 `card_ready_at`). The claim sets both
+  markers first: `thumbnail_variant` for the thumbnail object and `card_variant` for the card object,
+  which only the new reconciler clears, so a pre-V148 replica's sweep during a deploy can't orphan a
+  card. A photo that already had a ready thumbnail gets the card only, so the thumbnail's bytes and key
+  stay as clients cached them; the backfill finds rows missing a ready card or thumbnail in the same
+  bounded batches (`idx_media_assets_card_backfill`). The cleanup walk (rows with either marker,
+  `idx_media_assets_rendition_present`) and every retire delete both objects, a half-written card
+  included, and then clear the row only if the photo is still not eligible: one approved again
+  meanwhile keeps its markers, loses readiness and its claim (a racing generator then can't mark
+  ready), and the backfill makes both again. V130's indexes stay for pre-V148 replicas.
+- **Served by** `MediaImageSet.card()`: the card when ready, else the original with the original's
+  key. Used by the Swipe card (`photoUrls`/`photoCacheKeys`) and the public profile DTO
+  (`profilePhotoUrl`, `photoUrls` and their keys) behind the shared profile pager. Psync's deck refresh
+  checks the stored photos in one lookup per deck read: a photo no longer eligible comes off the card
+  (and off the partner mini), a stored rendition still ready is re-issued with its key, one no longer
+  ready falls back to the original with `:orig`. Private-album, chat and verification media never go
+  through it.
 
 Production photo URLs are short-lived signatures whose query changes on every response (CDN
 `Expires`, GCS `X-Goog-Date`); a URL-keyed client cache re-downloads every tile on every refresh,
 the 60 s live refresh included. Every Grid, profile, Swipe and Activity photo DTO therefore carries a
 server-made key next to its URL (`thumbnailCacheKey`, `photoCacheKeys`, `profilePhotoCacheKey`,
 `actorPhotoCacheKey`; additive and defaulted in `:shared`): `"<assetId>:v1-thumb-480"` for the
-thumbnail, `"<assetId>:orig"` for the original, always the key of the URL actually returned. The app
+thumbnail, `"<assetId>:v1-card-1080"` for the card rendition, `"<assetId>:orig"` for the original,
+always the key of the URL actually returned. The app
 passes it as Coil's `memoryCacheKey` and `diskCacheKey` (`media/CachedImageModel.kt`; Coil 3.4 uses
 an explicit memory key as is, and the network fetcher's disk key is `diskCacheKey ?: url`), so a
 re-signed URL for the same bytes is a cache hit. The Grid and Swipe prefetchers use the same keys.

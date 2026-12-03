@@ -1045,6 +1045,11 @@ Rules:
 - Preload the first photo for the rest of the next few cards.
 - Use CDN image sizes appropriate to card dimensions.
 - Avoid original images in swipe deck.
+
+Card photos are the server-made `v1-card-1080` rendition when ready (1080 px long side, JPEG q0.82,
+EXIF stripped), else the original, each with its stable cache key (`"<assetId>:v1-card-1080"` or
+`"<assetId>:orig"`); the prefetch planner and the card use the DTO's keys as they are (S2-5b,
+GRID_IMPLEMENTATION_SPEC "Card rendition").
 - Keep image aspect ratios stable to avoid layout shift.
 - Preserve photo carousel index per card while active.
 
@@ -1261,6 +1266,10 @@ used to browse someone else without leaving a view, and it can never add a view.
   live; the uncached swiped check as one anti-join (see "Shared candidate pool (S2-5)"). Tests:
   `SwipeCandidatePoolIntegrationTest`, `SwipeCandidatePoolTest`, the S2-3 / S2-3b ITs in both modes.
   Open: the dense-cell load test.
+- [ ] S2-5b card-size images (2026-12-03; written, not yet built or run): the Swipe card and the
+  profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
+  job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
+  `MediaThumbnailIntegrationTest`, `MediaImageSetCardTest`, `PsyncCardPhotoRefreshTest`.
 - [x] Compose stack renders only 2–3 cards; physics-based gestures; image preloading.
 - [x] Tinder-grade card feel: grab-point pivot, velocity fling, fling-speed exit, next card rising,
   LIKE / NOPE / PINEAPPLE stamps, button exits, directional Rewind, threshold/commit/match haptics

@@ -167,7 +167,10 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
   without hooking each), and the media purge keeps a row until its thumbnail is gone. Read paths serve
   a thumbnail URL only while the photo is approved and live, from the first moment a removal lands.
   The thumbnail is EXIF-stripped. A Cloud CDN edge copy can outlive a deletion only for holders of a
-  still-valid signed URL (15 minutes), exactly as for originals.
+  still-valid signed URL (15 minutes), exactly as for originals. The 1080 px card rendition (S2-5b) is
+  made by the same job under the same checks, EXIF-stripped, and retired with the thumbnail. A CDN may
+  serve cached rendition bytes on an already-issued signed URL until that URL expires, as for
+  thumbnails. A Psync deck re-checks every stored photo on each read and drops one no longer eligible.
 - **What Vision sees (founder/legal decision, 2026-11-25):** only **public profile photos** (this
   scanner) and **verification selfies** (the separate face-count check above). Private-album and
   chat photos are intimate, consent-gated content and are **not** sent to Vision by default. The

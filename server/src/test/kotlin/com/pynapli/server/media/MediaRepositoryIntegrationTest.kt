@@ -67,6 +67,66 @@ class MediaRepositoryIntegrationTest {
         }
 
     @Test
+    fun thePurgeWaitsForTheCardMarkerEvenWhenAnOlderReplicaClearedTheThumbnailColumns() =
+        runBlocking {
+            // S2-5b review: during a rolling deploy a replica from before V148 clears thumbnail_variant
+            // and thumbnail_ready_at but knows nothing of the card. A card object written meanwhile with
+            // card_ready_at never set (a crash before markReady) is marked only by card_variant, and the
+            // purge must not delete the row until the reconciler retired that object.
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000302")
+            val repository = JdbcMediaRepository(dataSource)
+            val cleanup = JdbcMediaCleanupRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val rejected =
+                repository.createAsset(ownerId, sampleAssetCreate(ownerId, "rejected-card"), { UUID.fromString("20000000-0000-0000-0000-000000000311") })
+            repository.markAssetUploaded(ownerId, rejected.mediaAssetId)
+            repository.markAssetModerationRejected(ownerId, rejected.mediaAssetId)
+            val softDeleted =
+                repository.createAsset(ownerId, sampleAssetCreate(ownerId, "deleted-card"), { UUID.fromString("20000000-0000-0000-0000-000000000312") })
+            repository.markAssetUploaded(ownerId, softDeleted.mediaAssetId)
+            repository.markAssetReadyApproved(ownerId, softDeleted.mediaAssetId)
+            dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", softDeleted.mediaAssetId)
+            // Exactly the orphan-risk state: no thumbnail marker, no card readiness, only the card marker.
+            for (id in listOf(rejected.mediaAssetId, softDeleted.mediaAssetId)) {
+                dataSource.execute(
+                    "UPDATE media_assets SET thumbnail_variant = NULL, thumbnail_ready_at = NULL, card_ready_at = NULL, card_variant = 'v1-card-1080' WHERE id = ?",
+                    id,
+                )
+            }
+            val cutoff = Instant.now().plus(Duration.ofHours(1))
+
+            val held = cleanup.purgeStaleAssets(abandonedBefore = cutoff, rejectedBefore = cutoff, softDeletedBefore = cutoff)
+
+            assertEquals(0, held.rejectedAssets)
+            assertEquals(0, held.softDeletedAssets)
+            assertTrue(assetExists(rejected.mediaAssetId))
+            assertTrue(assetExists(softDeleted.mediaAssetId))
+
+            // The reconciler retired the card and cleared its marker: now the purge may go.
+            for (id in listOf(rejected.mediaAssetId, softDeleted.mediaAssetId)) {
+                dataSource.execute("UPDATE media_assets SET card_variant = NULL WHERE id = ?", id)
+            }
+            val purged = cleanup.purgeStaleAssets(abandonedBefore = cutoff, rejectedBefore = cutoff, softDeletedBefore = cutoff)
+
+            assertEquals(1, purged.rejectedAssets)
+            assertEquals(1, purged.softDeletedAssets)
+            assertFalse(assetExists(rejected.mediaAssetId))
+            assertFalse(assetExists(softDeleted.mediaAssetId))
+        }
+
+    private fun DataSource.execute(
+        sql: String,
+        mediaAssetId: UUID,
+    ) {
+        connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                statement.setObject(1, mediaAssetId)
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    @Test
     fun decidingAnAlreadyDecidedAlbumRequestReplaysTheRecordedOutcome() =
         runBlocking {
             val owner = UUID.fromString("00000000-0000-0000-0000-000000000311")

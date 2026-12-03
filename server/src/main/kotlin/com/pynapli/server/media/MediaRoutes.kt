@@ -48,6 +48,15 @@ fun Application.configureMediaRoutes(
                     )
                 }
 
+                // Local/test only: the server-made card rendition (S2-5b). Read-only; no route writes it.
+                get("/local/{assetId}/card") {
+                    val assetId = call.parameters["assetId"] ?: throw MediaException("MEDIA_ASSET_NOT_FOUND")
+                    call.respondBytes(
+                        bytes = storage.loadCard(assetId),
+                        contentType = ContentType.Image.JPEG,
+                    )
+                }
+
                 put("/local/{assetId}") {
                     val assetId = call.parameters["assetId"] ?: throw MediaException("MEDIA_ASSET_NOT_FOUND")
                     call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { contentLength ->

@@ -12,6 +12,13 @@ interface MediaAssetUrlResolver {
      * Null where a resolver has no thumbnail route.
      */
     fun thumbnailContentUrl(mediaAssetId: UUID): String? = null
+
+    /**
+     * The card-size rendition (MediaCardRenditions, S2-5b), signed the same way as [publicContentUrl].
+     * Only [MediaImageSet.card] (and the Psync URL refresh, for a card URL it already issued) calls it,
+     * and only for assets whose card was ready and eligible. Null where a resolver has no card route.
+     */
+    fun cardContentUrl(mediaAssetId: UUID): String? = null
 }
 
 class LocalMediaAssetUrlResolver(
@@ -34,6 +41,11 @@ class LocalMediaAssetUrlResolver(
     override fun thumbnailContentUrl(mediaAssetId: UUID): String {
         val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
         return churn("$base/v1/media/uploads/local/$mediaAssetId/thumb")
+    }
+
+    override fun cardContentUrl(mediaAssetId: UUID): String {
+        val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
+        return churn("$base/v1/media/uploads/local/$mediaAssetId/card")
     }
 }
 
@@ -65,6 +77,15 @@ class GcsV4MediaAssetUrlResolver(
                 objectKey = mediaThumbnailObjectKey(mediaAssetId),
                 ttl = ttl,
             ).url
+
+    override fun cardContentUrl(mediaAssetId: UUID): String =
+        signedUrlFactory
+            .sign(
+                method = "GET",
+                bucket = storageBucket,
+                objectKey = mediaCardObjectKey(mediaAssetId),
+                ttl = ttl,
+            ).url
 }
 
 /**
@@ -92,6 +113,13 @@ class CdnMediaAssetUrlResolver(
         signedUrlFactory
             .sign(
                 baseUrl = "$normalizedBaseUrl/${mediaThumbnailObjectKey(mediaAssetId)}",
+                ttl = ttl,
+            ).url
+
+    override fun cardContentUrl(mediaAssetId: UUID): String =
+        signedUrlFactory
+            .sign(
+                baseUrl = "$normalizedBaseUrl/${mediaCardObjectKey(mediaAssetId)}",
                 ttl = ttl,
             ).url
 }

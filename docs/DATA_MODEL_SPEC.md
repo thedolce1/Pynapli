@@ -115,6 +115,19 @@ every change must keep.
   generation lease), `thumbnail_attempts` and `thumbnail_failed_at` (terminal: keep the original).
   Partial indexes serve the backfill scan and the reconciler walk. The media purge skips rows whose
   `thumbnail_variant` is still set. Never set for private, chat or verification media.
+- Card renditions (V148, S2-5b): `media_assets.card_variant` marks that `media/{id}/v1-card-1080.jpg`
+  MAY exist (set by the claim before any card write, cleared only by the new reconciler's retire once
+  both objects are deleted, or by a terminal failure when nothing was ever written; a pre-V148 replica
+  never touches it, so its sweep can't orphan a card mid-deploy). `card_ready_at` is set in the same
+  statement as `thumbnail_ready_at` once the card is written (CHECK: needs `card_variant`) and is served
+  only with a ready thumbnail (no CHECK ties the two readiness columns, so a pre-V148 replica's sweep
+  never fails). The reconciler walk lists rows with `thumbnail_variant` or `card_variant` set
+  (`idx_media_assets_rendition_present`, same predicate) and the purge waits for both to be NULL. A
+  retire that finds the photo eligible again keeps both markers and clears only readiness and the
+  claim, so the backfill remakes both. `thumbnail_failed_at` is terminal for both. The backfill scan
+  (rows missing a ready card or a ready thumbnail) uses `idx_media_assets_card_backfill`; V130's
+  `idx_media_assets_thumbnail_backfill` and `idx_media_assets_thumbnail_present` stay for pre-V148
+  replicas during a deploy (a later migration may drop the backfill one).
 - `profiles.verified_at` / `face_photo_verified_at` are written only by an admin approving a selfie
   photo verification (`photo_verifications`, V103) and cleared by an admin revoke. Filters, badges and
   `partner_visibility = 'verified_only'` read them. `age_verified_at` is written by age verification.

@@ -45,11 +45,12 @@ internal fun ProfileRecord.toDto(): ProfileDto =
 
 internal fun PublicProfileRecord.toDto(
     mediaAssetUrlResolver: MediaAssetUrlResolver?,
-    // G2-2: originals with stable keys for the pager; the partner mini as a Grid thumbnail.
+    // G2-2: stable keys for the pager; the partner mini as a Grid thumbnail. S2-5b: the pager's photos
+    // are the card-size rendition when ready, else the original.
     images: MediaImageSet = MediaImageSet.originalsOnly(mediaAssetUrlResolver),
 ): PublicProfileDto {
-    val first = images.original(profilePhotoMediaAssetId)
-    val photos = profilePhotoMediaAssetIds.mapNotNull { images.original(it) }
+    val first = images.card(profilePhotoMediaAssetId)
+    val photos = profilePhotoMediaAssetIds.mapNotNull { images.card(it) }
     val partnerTile = images.tile(linkedPartnerThumbnailMediaAssetId)
     return PublicProfileDto(
         userId = userId.toString(),

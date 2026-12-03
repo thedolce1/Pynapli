@@ -32,3 +32,29 @@ object MediaThumbnails {
 
 /** `media/{assetId}/v1-thumb-480.jpg`: next to the original at `media/{assetId}` (flat GCS namespace). */
 internal fun mediaThumbnailObjectKey(mediaAssetId: UUID): String = "${mediaObjectKey(mediaAssetId)}/${MediaThumbnails.VARIANT}.jpg"
+
+/**
+ * Card-size rendition (S2-5b, GRID_IMPLEMENTATION_SPEC "Image Loading"): the full-size public
+ * profile-photo surfaces (the Swipe card, the shared profile pager) load this instead of the
+ * original. Made by the same job and from the same read of the original as the Grid thumbnail
+ * ([MediaThumbnailService]), under the same eligibility rules, and retired with it.
+ *
+ * Size: longest side [MAX_EDGE_PX] = 1080 px, never upscaled (a smaller original is re-encoded at its
+ * own size). That is the app's own upload crop and a full-bleed card on a ~360-430 dp phone at ~2.5-3x,
+ * while an original from any other path can be up to 15 MB. JPEG quality [JPEG_QUALITY] (0.82): the
+ * app uploads at q90, which is heavier than a card needs. EXIF stripped after the orientation is
+ * applied ([ThumbnailRenderer]). Stored at [mediaCardObjectKey] next to the thumbnail, in the same
+ * bucket/provider, so the same signature scheme guards it.
+ */
+object MediaCardRenditions {
+    /** Bump the "v1" when the recipe changes, so caches never mix recipes. */
+    const val VARIANT: String = "v1-card-1080"
+    const val MAX_EDGE_PX: Int = 1080
+    const val JPEG_QUALITY: Float = 0.82f
+
+    /** Names the BYTES, never grants access (exactly like [MediaThumbnails.thumbnailCacheKey]). */
+    fun cardCacheKey(mediaAssetId: UUID): String = "$mediaAssetId:$VARIANT"
+}
+
+/** `media/{assetId}/v1-card-1080.jpg`: next to the thumbnail. */
+internal fun mediaCardObjectKey(mediaAssetId: UUID): String = "${mediaObjectKey(mediaAssetId)}/${MediaCardRenditions.VARIANT}.jpg"

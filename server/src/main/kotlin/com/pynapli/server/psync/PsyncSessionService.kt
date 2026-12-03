@@ -46,6 +46,8 @@ class PsyncSessionService(
     viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
     // S2-1: match side effects that no longer hold (an unmatch raced them) are skipped.
     matchSideEffectLiveness: com.pynapli.server.swipe.MatchSideEffectLiveness? = null,
+    // S2-5b review: deck reads re-issue only photos that are still eligible (null: re-issue all, as before).
+    photoEligibility: com.pynapli.server.media.MediaThumbnailRepository? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
@@ -60,6 +62,7 @@ class PsyncSessionService(
             deckTokenCodec = deckTokenCodec,
             clock = clock,
             contactBlockVisibility = contactBlockVisibility,
+            photoEligibility = photoEligibility,
         )
     private val activeSessions =
         PsyncActiveSessionActions(

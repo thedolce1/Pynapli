@@ -9,6 +9,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ThumbnailRendererTest {
@@ -60,6 +62,98 @@ class ThumbnailRendererTest {
         val bottom = Color(decoded.getRGB(180, 440))
         assertTrue(top.red > 180 && top.blue < 90, "top should be red, was $top")
         assertTrue(bottom.blue > 180 && bottom.red < 90, "bottom should be blue, was $bottom")
+    }
+
+    @Test
+    fun theCardRenditionShrinksTheLongestEdgeTo1080AndTheThumbnailTo480FromOneCall() {
+        // A 15 MB-class camera original: 3000 x 4000 portrait.
+        val renditions = renderer.renderRenditions(jpeg(width = 3_000, height = 4_000))
+
+        assertEquals(810, renditions.card.width)
+        assertEquals(1_080, renditions.card.height)
+        val decodedCard = ImageIO.read(ByteArrayInputStream(renditions.card.bytes))
+        assertEquals(810, decodedCard.width)
+        assertEquals(1_080, decodedCard.height)
+        val thumbnail = assertNotNull(renditions.thumbnail)
+        assertEquals(360, thumbnail.width)
+        assertEquals(480, thumbnail.height)
+    }
+
+    @Test
+    fun aLandscapeOriginalIsCappedOnItsLongSide() {
+        val card = renderer.renderRenditions(jpeg(width = 2_160, height = 1_440)).card
+
+        assertEquals(1_080, card.width)
+        assertEquals(720, card.height)
+    }
+
+    @Test
+    fun aSmallOriginalIsNeverUpscaledForTheCardButReEncodedAtItsOwnSize() {
+        val original = jpeg(width = 640, height = 800)
+
+        val card = renderer.renderRenditions(original).card
+
+        assertEquals(640, card.width)
+        assertEquals(800, card.height)
+        val decoded = ImageIO.read(ByteArrayInputStream(card.bytes))
+        assertEquals(640, decoded.width)
+        assertEquals(800, decoded.height)
+    }
+
+    @Test
+    fun theCardIsAJpegWithNoExifCarriedOver() {
+        val withExif = withExifOrientation(jpeg(width = 1_600, height = 1_200), orientation = 1)
+        assertTrue(withExif.containsExifSegment(), "test setup: the input carries EXIF")
+
+        val renditions = renderer.renderRenditions(withExif)
+
+        assertEquals(0xFF, renditions.card.bytes[0].toInt() and 0xFF)
+        assertEquals(0xD8, renditions.card.bytes[1].toInt() and 0xFF)
+        assertFalse(renditions.card.bytes.containsExifSegment(), "EXIF (GPS, camera, time) must be stripped from the card")
+        assertFalse(assertNotNull(renditions.thumbnail).bytes.containsExifSegment(), "and from the thumbnail")
+    }
+
+    @Test
+    fun exifOrientationSixIsAppliedToTheCardSoItIsUpright() {
+        val stored = withExifOrientation(jpeg(width = 1_440, height = 1_080, leftHalf = Color.RED), orientation = 6)
+
+        val card = renderer.renderRenditions(stored).card
+
+        // 1440 x 1080 stored: capped to 1080 x 810, then turned upright.
+        assertEquals(810, card.width)
+        assertEquals(1_080, card.height)
+        val decoded = ImageIO.read(ByteArrayInputStream(card.bytes))
+        val top = Color(decoded.getRGB(405, 100))
+        val bottom = Color(decoded.getRGB(405, 980))
+        assertTrue(top.red > 180 && top.blue < 90, "top should be red, was $top")
+        assertTrue(bottom.blue > 180 && bottom.red < 90, "bottom should be blue, was $bottom")
+    }
+
+    @Test
+    fun aCardBackfillSkipsTheThumbnail() {
+        val renditions = renderer.renderRenditions(jpeg(width = 1_080, height = 1_440), includeThumbnail = false)
+
+        assertNull(renditions.thumbnail)
+        assertEquals(1_080, maxOf(renditions.card.width, renditions.card.height))
+    }
+
+    @Test
+    fun theCardRecipeIsV1Card1080AtQuality82() {
+        assertEquals("v1-card-1080", MediaCardRenditions.VARIANT)
+        assertEquals(1_080, MediaCardRenditions.MAX_EDGE_PX)
+        assertEquals(0.82f, MediaCardRenditions.JPEG_QUALITY)
+        val id = java.util.UUID.randomUUID()
+        assertEquals("$id:v1-card-1080", MediaCardRenditions.cardCacheKey(id))
+        assertEquals("media/$id/v1-card-1080.jpg", mediaCardObjectKey(id))
+        // The thumbnail's key and object stay exactly as clients cached them.
+        assertEquals("media/$id/v1-thumb-480.jpg", mediaThumbnailObjectKey(id))
+    }
+
+    @Test
+    fun unreadableBytesAreRefusedForRenditionsToo() {
+        val error = assertFailsWith<ThumbnailRenderException> { renderer.renderRenditions("not an image".toByteArray()) }
+
+        assertEquals("UNSUPPORTED_FORMAT", error.reason)
     }
 
     @Test
