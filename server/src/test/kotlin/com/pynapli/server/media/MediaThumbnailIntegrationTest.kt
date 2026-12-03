@@ -485,7 +485,9 @@ class MediaThumbnailIntegrationTest {
         val cards = ConcurrentHashMap<UUID, ByteArray>()
         val originals = ConcurrentHashMap<UUID, ByteArray>()
         val reads = ConcurrentHashMap<UUID, Int>()
-        val thumbnailWrites = java.util.concurrent.atomic.AtomicInteger()
+        val thumbnailWrites =
+            java.util.concurrent.atomic
+                .AtomicInteger()
         var beforeWrite: (UUID) -> Unit = {}
 
         override fun supports(storageProvider: String): Boolean = true
