@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,17 +80,24 @@ internal fun EmptyDeck(
                 Text(SHOW_EVERYONE_LABEL)
             }
         }
-        Button(
-            onClick = onOpenFilters,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .handCursor()
-                    .testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
-        ) {
+        val widenContent: @Composable RowScope.() -> Unit = {
             Icon(imageVector = Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text(if (filtersActive) "Widen filters" else "Widen your search")
+        }
+        // One primary action: when "Show everyone" is offered it leads, and widening steps down.
+        if (onShowEveryone != null) {
+            OutlinedButton(
+                onClick = onOpenFilters,
+                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
+                content = widenContent,
+            )
+        } else {
+            Button(
+                onClick = onOpenFilters,
+                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
+                content = widenContent,
+            )
         }
         OutlinedButton(
             onClick = onOpenTravel,

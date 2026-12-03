@@ -63,11 +63,10 @@
     },
     "travelSheet": {
       "requiredTexts": [
-        "Travel mode",
+        "Explore a city",
         "Type a city or ZIP/postal code",
-        "One location at a time",
-        "Clear it to go back to local",
-        "City, ZIP, or postal code"
+        "Nobody there sees you",
+        "City, neighbourhood, ZIP"
       ],
       "forbiddenTexts": [
         "Illegal input",
