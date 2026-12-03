@@ -81,7 +81,8 @@ class MediaThumbnailService(
             return ThumbnailOutcome.RETRY
         }
         if (repository.markReady(mediaAssetId, MediaThumbnails.VARIANT)) return ThumbnailOutcome.READY
-        // Lost the race with a hold/removal/deletion: what we wrote must not stand.
+        // Lost the race with a hold/removal/deletion (or a retire released the claim after deleting
+        // what we wrote): what we wrote must not stand, or must be made again.
         retire(mediaAssetId, source.storageProvider, source.storageBucket)
         return ThumbnailOutcome.RETIRED
     }
@@ -112,7 +113,11 @@ class MediaThumbnailService(
         return ReconcileSummary(generated = ready, failed = failed, retired = retired, nextSweepAfter = nextAfter)
     }
 
-    /** Deletes both rendition objects, and only once both are gone forgets them on the row. */
+    /**
+     * Deletes both rendition objects, and only once both are gone forgets them on the row. If the
+     * photo became eligible again since it was read (re-approved while the sweep ran), the row keeps
+     * its markers and only loses readiness, so the backfill makes both again; false then.
+     */
     private suspend fun retire(
         mediaAssetId: UUID,
         storageProvider: String,
@@ -133,8 +138,7 @@ class MediaThumbnailService(
             logger.warn("Thumbnail delete failed for asset {}; retried on the next sweep", mediaAssetId)
             return false
         }
-        repository.clearVariant(mediaAssetId)
-        return true
+        return repository.clearVariant(mediaAssetId)
     }
 
     private suspend fun runCatchingNonCancel(block: suspend () -> ThumbnailOutcome): ThumbnailOutcome =
