@@ -1268,7 +1268,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   Open: the dense-cell load test.
 - [ ] S2-5b card-size images (2026-12-03; written, not yet built or run): the Swipe card and the
   profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
-  job, V148 `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
+  job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
   `MediaThumbnailIntegrationTest`, `MediaImageSetCardTest`, `PsyncCardPhotoRefreshTest`.
 - [x] Compose stack renders only 2–3 cards; physics-based gestures; image preloading.
 - [x] Tinder-grade card feel: grab-point pivot, velocity fling, fling-speed exit, next card rising,

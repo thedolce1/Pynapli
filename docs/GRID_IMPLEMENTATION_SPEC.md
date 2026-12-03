@@ -1131,15 +1131,23 @@ This keeps the grid stable and dense.
   heavier than a card needs. Key `media/{assetId}/v1-card-1080.jpg` next to the thumbnail, same bucket,
   provider and signature scheme (locally `/v1/media/uploads/local/{assetId}/card`).
 - **Same job as the thumbnail:** one claim, one read of the original, one decode (subsampled for the
-  card) renders both, both are written, and one statement marks both ready after re-checking
-  eligibility (V148 `card_ready_at`; `thumbnail_variant` marks that either object may exist). A photo
-  that already had a ready thumbnail gets the card only, so the thumbnail's bytes and key stay as
-  clients cached them; the backfill finds those (`card_ready_at IS NULL`) in the same bounded batches.
-  The cleanup walk and every retire delete both objects, a half-written card included.
+  card at >= 1.5x its edge) renders both, both are written, and one statement marks both ready after
+  re-checking eligibility and that the claim still stands (V148 `card_ready_at`). The claim sets both
+  markers first: `thumbnail_variant` for the thumbnail object and `card_variant` for the card object,
+  which only the new reconciler clears, so a pre-V148 replica's sweep during a deploy can't orphan a
+  card. A photo that already had a ready thumbnail gets the card only, so the thumbnail's bytes and key
+  stay as clients cached them; the backfill finds rows missing a ready card or thumbnail in the same
+  bounded batches (`idx_media_assets_card_backfill`). The cleanup walk (rows with either marker,
+  `idx_media_assets_rendition_present`) and every retire delete both objects, a half-written card
+  included, and then clear the row only if the photo is still not eligible: one approved again
+  meanwhile keeps its markers, loses readiness and its claim (a racing generator then can't mark
+  ready), and the backfill makes both again. V130's indexes stay for pre-V148 replicas.
 - **Served by** `MediaImageSet.card()`: the card when ready, else the original with the original's
   key. Used by the Swipe card (`photoUrls`/`photoCacheKeys`) and the public profile DTO
   (`profilePhotoUrl`, `photoUrls` and their keys) behind the shared profile pager. Psync's deck refresh
-  re-issues the same rendition it stored. Private-album, chat and verification media never go
+  checks the stored photos in one lookup per deck read: a photo no longer eligible comes off the card
+  (and off the partner mini), a stored rendition still ready is re-issued with its key, one no longer
+  ready falls back to the original with `:orig`. Private-album, chat and verification media never go
   through it.
 
 Production photo URLs are short-lived signatures whose query changes on every response (CDN
