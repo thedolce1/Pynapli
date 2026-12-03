@@ -61,6 +61,42 @@ internal object SwipePassRecycling {
         )
         """.trimIndent()
 
+    /**
+     * The row-only half of [expiredPass]: a solo pass at least [RECYCLE_AFTER] old (no probes). True
+     * means "may recycle unless the pair never recycles" ([pairNeverRecycles]).
+     */
+    fun recyclableRow(row: String): String = "($row.action = 'pass' AND $row.psync_session_id IS NULL AND $row.created_at <= now() - interval $RECYCLE_AFTER)"
+
+    /**
+     * The probe half of [expiredPass]: an unmatch, a block either way or a report either way between
+     * [actor] and [target] (SQL expressions). Split out so the deck can run the probes only on the
+     * decisions that actually meet a candidate (S2-5 review), not on a heavy swiper's whole history.
+     */
+    fun pairNeverRecycles(
+        actor: String,
+        target: String,
+        tag: String,
+    ): String =
+        """
+        (
+            EXISTS (
+                SELECT 1 FROM swipe_unmatches ${tag}_su
+                WHERE ${tag}_su.user_a = LEAST($actor, $target)
+                  AND ${tag}_su.user_b = GREATEST($actor, $target)
+            )
+            OR EXISTS (
+                SELECT 1 FROM user_blocks ${tag}_ub
+                WHERE (${tag}_ub.blocker_user_id = $actor AND ${tag}_ub.blocked_user_id = $target)
+                   OR (${tag}_ub.blocker_user_id = $target AND ${tag}_ub.blocked_user_id = $actor)
+            )
+            OR EXISTS (
+                SELECT 1 FROM safety_reports ${tag}_sr
+                WHERE (${tag}_sr.reporter_user_id = $actor AND ${tag}_sr.reported_user_id = $target)
+                   OR (${tag}_sr.reporter_user_id = $target AND ${tag}_sr.reported_user_id = $actor)
+            )
+        )
+        """.trimIndent()
+
     /** `AND NOT <expired pass>` for a live-decision lookup on [row]: the decision still excludes. */
     fun stillExcludes(
         row: String,

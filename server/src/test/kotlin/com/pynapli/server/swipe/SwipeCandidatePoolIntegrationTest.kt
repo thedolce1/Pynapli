@@ -9,6 +9,8 @@ import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertHiddenProfile
 import com.pynapli.server.grid.insertSwipeAction
 import com.pynapli.server.grid.markProfileVerified
+import com.pynapli.server.profiling.RequestProfiler
+import com.pynapli.server.profiling.profilerContextElement
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.SwipeAction
@@ -17,6 +19,7 @@ import com.pynapli.shared.network.dto.SwipeDealbreakerKey
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -246,6 +249,42 @@ class SwipeCandidatePoolIntegrationTest :
                 assertEquals(1, pool.misses.get(), "B did not share A's pool")
                 assertEquals(uncachedA, pooledA, "A's pooled dense deck differs")
                 assertEquals(uncachedB, pooledB, "B's pooled dense deck differs")
+            }
+        }
+
+        "the pool statement applies the viewer's own swipes: a heavy swiper never falls back to an uncached rank" {
+            runBlocking {
+                // A dense cell where A already passed on a third of everyone (far more than the 50-row
+                // margin inside any window): if the pool statement skipped A's swipes, the live re-rank
+                // would drop them and the deck would fall back to an uncached rank (swipe.pool.fallback).
+                seed(viewerA)
+                val members = (0 until 500).map { id(30_000 + it) }
+                members.forEachIndexed { i, member ->
+                    seed(member, latitudeOffset = listOf(0.001, 0.035, 0.07, 0.12)[i % 4] + (i % 7) * 0.0002)
+                    if (i % 2 == 0) dataSource.insertApprovedProfilePhoto(member)
+                    if (i % 3 == 0) dataSource.insertSwipeAction(viewerA, member, SwipeAction.PASS)
+                }
+                // One old pass on a member A also blocked: still excluded (pair never recycles); one old
+                // plain pass: recycled into the deck.
+                dataSource.poolTestExec("UPDATE swipe_actions SET created_at = now() - interval '40 days' WHERE actor_user_id = ? AND target_user_id IN (?, ?)", viewerA, members[0], members[3])
+                dataSource.insertBlock(viewerA, members[0])
+
+                val base = request(limit = 30)
+                val uncached = service().dealAll(viewerA, base).map { it.view() }
+                assertTrue(uncached.size > 300, "test data: deck smaller than the window (${uncached.size})")
+                assertTrue(uncached.any { it[0] == members[3].toString() }, "an expired plain pass was not recycled")
+                assertFalse(uncached.any { it[0] == members[0].toString() }, "a blocked member was recycled")
+                assertFalse(uncached.any { it[0] == members[6].toString() }, "a live pass was dealt")
+
+                val profiler = RequestProfiler(enabled = true, slowSpanThresholdMillis = 0.0, poolSnapshotProvider = { null })
+                val pool = counting()
+                val pooled =
+                    withContext(profilerContextElement(profiler)) {
+                        service(pool).dealAll(viewerA, base).map { it.view() }
+                    }
+                assertTrue(pool.loads.get() > 0, "the deck never used the pool")
+                assertEquals(0, profiler.countOf("swipe.pool.fallback"), "the pool order ignored the viewer's swipes")
+                assertEquals(uncached, pooled)
             }
         }
 

@@ -185,7 +185,7 @@ internal fun Connection.selectFromSwipePool(
             SELECT pool.*
             FROM pool
             WHERE pool.user_id <> ?::uuid
-              AND NOT EXISTS (SELECT 1 FROM viewer_swiped vs WHERE vs.target_user_id = pool.user_id)
+              AND NOT ${SwipeDeckViewerSql.stillSwiped("pool.user_id")}
               AND NOT EXISTS (SELECT 1 FROM excluded x WHERE x.user_id = pool.user_id)
         ),
         scored AS (

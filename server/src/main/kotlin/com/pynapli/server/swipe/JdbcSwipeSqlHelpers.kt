@@ -62,7 +62,7 @@ internal fun DiscoveryFilters.rankCacheKey(): String =
         append(';')
         append(maximumAge ?: "")
         append(';')
-        append(relationshipContexts.sorted().joinToString("|"))
+        append(relationshipContexts.keyJoin())
         append(';')
         append(linkedOnly ?: "")
         append(';')
@@ -72,13 +72,13 @@ internal fun DiscoveryFilters.rankCacheKey(): String =
         append(';')
         append(ageVerifiedOnly)
         append(';')
-        append(discoveryStyles.sorted().joinToString("|"))
+        append(discoveryStyles.keyJoin())
         append(';')
-        append(lifestyleTags.sorted().joinToString("|"))
+        append(lifestyleTags.keyJoin())
         append(';')
-        append(boundaryItems.sorted().joinToString("|"))
+        append(boundaryItems.keyJoin())
         append(';')
-        append(logisticsTags.sorted().joinToString("|"))
+        append(logisticsTags.keyJoin())
         append(';')
         append(tonightAvailableOnly)
         append(';')
@@ -86,14 +86,14 @@ internal fun DiscoveryFilters.rankCacheKey(): String =
         append(';')
         append(hasPrivateAlbumOnly)
         append(';')
-        append(intents.sorted().joinToString("|"))
+        append(intents.keyJoin())
         append(';')
         // Identity filters are hard predicates in the deck SQL, so they MUST be part of the
         // cache class — otherwise two viewers with different gender/orientation filters would
         // share one ranked window. (Added with withPhotosOnly; previously omitted.)
-        append(genders.sorted().joinToString("|"))
+        append(genders.keyJoin())
         append(';')
-        append(orientations.sorted().joinToString("|"))
+        append(orientations.keyJoin())
         append(';')
         append(verifiedPreferred)
         append(';')
@@ -123,3 +123,28 @@ internal fun ResultSet.readUuidArray(column: String): List<UUID> {
         sqlArray.free()
     }
 }
+
+/**
+ * A filter set as key text: sorted, `|`-joined, each value percent-escaped so no value can contain a
+ * separator of this key or of the Swipe pool key (`| ; , { } @ =`): two different filter sets never
+ * share a cache key (S2-5 review).
+ */
+internal fun Collection<String>.keyJoin(): String =
+    sorted().joinToString("|") { value ->
+        buildString {
+            value.forEach { c ->
+                if (c in KEY_ESCAPED_CHARS) {
+                    append('%').append(
+                        c.code
+                            .toString(16)
+                            .uppercase()
+                            .padStart(2, '0'),
+                    )
+                } else {
+                    append(c)
+                }
+            }
+        }
+    }
+
+private const val KEY_ESCAPED_CHARS = "%|;,{}@="

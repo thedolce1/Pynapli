@@ -5,6 +5,8 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Per-instance [SwipeCandidatePoolCache] (S2-5): tests, single-instance deployments, and the decoded
@@ -37,10 +39,14 @@ class InMemorySwipeCandidatePoolCache(
         val newFuture = CompletableFuture<SwipeCandidatePool>()
         val existingFuture = inFlight.putIfAbsent(key, newFuture)
         if (existingFuture != null) {
+            // Bounded (S2-5 review): each waiter holds a DB connection, so a load stuck behind a slow
+            // Redis or database must not pile requests up; past the wait, load for this request alone.
             return try {
-                existingFuture.get()
+                existingFuture.get(SINGLE_FLIGHT_WAIT_MILLIS, TimeUnit.MILLISECONDS)
             } catch (error: ExecutionException) {
                 throw (error.cause ?: error)
+            } catch (_: TimeoutException) {
+                loader()
             }
         }
 
@@ -71,6 +77,11 @@ class InMemorySwipeCandidatePoolCache(
             val oldest = pools.entries.minByOrNull { it.value.expiresAt } ?: break
             pools.remove(oldest.key, oldest.value)
         }
+    }
+
+    private companion object {
+        /** How long a concurrent miss waits for the key's in-flight load before loading itself. */
+        const val SINGLE_FLIGHT_WAIT_MILLIS = 2_000L
     }
 
     private class CachedPool(

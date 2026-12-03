@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /** The two Redis commands the shared pool uses; a seam so tests can fake a failing Redis. */
 interface SwipePoolStore {
@@ -17,18 +18,29 @@ interface SwipePoolStore {
     )
 }
 
-/** [SwipePoolStore] over the server's Lettuce connection. */
+/**
+ * [SwipePoolStore] over the pool's own Lettuce connection ([RedisCache.swipePoolCommands]). Every call
+ * waits at most [timeout] (S2-5 review: the default 60 s command timeout would hold the request's DB
+ * connection behind a stuck Redis); a timeout throws, which the cache treats as a miss (fail open). A
+ * write is not waited for at all.
+ */
 class RedisSwipePoolStore(
     private val redisCache: RedisCache,
+    private val timeout: Duration = DEFAULT_TIMEOUT,
 ) : SwipePoolStore {
-    override fun get(key: String): String? = redisCache.commands.get(key)
+    override fun get(key: String): String? = redisCache.swipePoolCommands.get(key).get(timeout.toMillis(), TimeUnit.MILLISECONDS)
 
     override fun putWithTtl(
         key: String,
         value: String,
         ttlMillis: Long,
     ) {
-        redisCache.commands.psetex(key, ttlMillis, value)
+        // Fire and forget: a slow write must not delay the deck that loaded the pool.
+        redisCache.swipePoolCommands.psetex(key, ttlMillis, value)
+    }
+
+    companion object {
+        val DEFAULT_TIMEOUT: Duration = Duration.ofMillis(200)
     }
 }
 
@@ -114,7 +126,7 @@ object SwipePoolCodec {
         val flags = buffer.get().toInt()
         val loadedAtMillis = buffer.getLong()
         val count = buffer.getInt()
-        require(count >= 0 && buffer.remaining() == count * ROW_BYTES) { "pool blob length" }
+        require(count >= 0 && buffer.remaining().toLong() == count.toLong() * ROW_BYTES) { "pool blob length" }
         val rows =
             List(count) {
                 val id = UUID(buffer.getLong(), buffer.getLong())

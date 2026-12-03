@@ -48,8 +48,11 @@ class SwipePineappleFrontIntegrationTest :
         // (so later deals in a case are served from the pool an earlier deal loaded).
         var poolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache
 
+        // [poolable]: the case's decks may use the shared pool, so the pool mode must prove it ran (a
+        // case that silently bypassed the pool would otherwise pass "shared pool" without testing it).
         fun bothModes(
             name: String,
+            poolable: Boolean = true,
             body: suspend () -> Unit,
         ) {
             name {
@@ -57,8 +60,10 @@ class SwipePineappleFrontIntegrationTest :
                 body()
             }
             "$name (shared pool)" {
-                poolCache = InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 64)
+                val counting = CountingPoolCache(InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 64))
+                poolCache = counting
                 body()
+                if (poolable) check(counting.loads.get() > 0) { "the shared pool never served a deck" }
             }
         }
 

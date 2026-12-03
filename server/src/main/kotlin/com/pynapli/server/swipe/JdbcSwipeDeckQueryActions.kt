@@ -343,9 +343,13 @@ internal class JdbcSwipeDeckQueryActions(
             }
         if (selection.ids.isEmpty()) return DeckRank(emptyList(), complete = true)
         val rows = rank(selection.ids)
-        val unboostedInWindow = rows.count { !it.isBoosted && it.groupRank <= window }
-        val boostedInWindow = rows.count { it.isBoosted && it.groupRank <= window }
-        if ((selection.unboostedCount > window && unboostedInWindow < window) || (selection.boostedCount > window && boostedInWindow < window)) {
+        // Rows the live re-rank dropped (stale pool rows). While at most the margin drop, at least the
+        // window of each truncated order survives ahead of any deep Pineapple sender in the selection,
+        // so such a sender still ranks past the window and stays Pineapple-only (S2-3b). Counted over
+        // the whole selection, not per window: a surviving deep sender must never fill a dropped
+        // ordinary slot (S2-5 review).
+        val dropped = selection.ids.size - rows.size
+        if ((selection.unboostedCount > window || selection.boostedCount > window) && dropped > POOL_SELECTION_MARGIN) {
             // More pool rows failed the live re-rank than the margin covers: rank this deck uncached.
             profileCount("swipe.pool.fallback")
             return DeckRank(rank(null))

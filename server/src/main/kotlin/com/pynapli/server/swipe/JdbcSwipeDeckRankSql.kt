@@ -169,7 +169,7 @@ $candidateSource
               -- forced-id path too (only linkedOnly is cleared there). Never relaxed.
               ${PartnerFilterSql.predicates(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
               -- Already swiped (live decisions, pass recycling: SwipeDeckViewerSql), as one anti-join.
-              AND NOT EXISTS (SELECT 1 FROM viewer_swiped vs WHERE vs.target_user_id = u.id)
+              AND NOT ${SwipeDeckViewerSql.stillSwiped("u.id")}
               AND (
                   ?::boolean = false
                   OR u.id <> ALL(?::uuid[])
@@ -547,17 +547,33 @@ internal fun bindDeckCandidateEligibility(
 /** Per-viewer SQL fragments shared by the uncached rank and the shared-pool order (S2-5). */
 internal object SwipeDeckViewerSql {
     /**
-     * `SELECT target_user_id` of the viewer's live decisions that still exclude (not rewound; pass
-     * recycling, SwipePassRecycling). One bind: the viewer (null = none). Reads the partial index
-     * idx_swipe_actions_actor_active_recent (actor, rewound_at IS NULL) once per request.
+     * The viewer's live decisions (not rewound): `target_user_id`, `actor_user_id` and `recyclable` (a
+     * solo pass past 30 days, SwipePassRecycling.recyclableRow). One bind: the viewer (null = none).
+     * Reads the partial index idx_swipe_actions_actor_active_recent (actor, rewound_at IS NULL) once per
+     * request, with no probes: whether a recyclable pass still excludes is decided by [stillSwiped] only
+     * for the decisions that meet a candidate (S2-5 review: a heavy swiper's thousands of old passes
+     * would otherwise pay three probes each on every page).
      */
     fun liveDecisionTargets(): String =
         """
-        SELECT sa.target_user_id
+        SELECT sa.target_user_id, sa.actor_user_id, ${SwipePassRecycling.recyclableRow("sa")} AS recyclable
         FROM swipe_actions sa
         WHERE sa.actor_user_id = ?::uuid
           AND sa.rewound_at IS NULL
-          ${SwipePassRecycling.stillExcludes("sa")}
+        """.trimIndent()
+
+    /**
+     * `EXISTS` a live decision in `viewer_swiped` ([liveDecisionTargets]) on [candidateId] that still
+     * excludes it: exactly SwipePassRecycling.stillExcludes. The pair probes name [candidateId] (the
+     * outer row), so they run as a join filter on matched decisions only, never across the history.
+     */
+    fun stillSwiped(candidateId: String): String =
+        """
+        EXISTS (
+            SELECT 1 FROM viewer_swiped vs
+            WHERE vs.target_user_id = $candidateId
+              AND (NOT vs.recyclable OR ${SwipePassRecycling.pairNeverRecycles("vs.actor_user_id", candidateId, "vsr")})
+        )
         """.trimIndent()
 
     /**
