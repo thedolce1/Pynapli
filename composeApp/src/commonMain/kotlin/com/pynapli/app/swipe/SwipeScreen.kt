@@ -339,7 +339,7 @@ fun SwipeScreen(
             },
             onClearAll = {
                 filtersSheetVisible = false
-                scope.launch { stateHolder.applyFilters(SwipeFilters.defaults) }
+                scope.launch { stateHolder.clearFilters() }
             },
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
             onOpenAgeVerification = onOpenAgeVerification,

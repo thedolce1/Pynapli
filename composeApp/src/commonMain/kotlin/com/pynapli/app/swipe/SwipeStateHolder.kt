@@ -271,6 +271,14 @@ class SwipeStateHolder(
      * deck load per FILTERS_SPEC L401 ("client should request a new deck session
      * for changes").
      */
+    /**
+     * The filter sheet's "Clear all": every filter back to its default, but "Matches you / Everyone" is a
+     * deck mode, not a filter, so it stays as it was (S2-4a review).
+     */
+    suspend fun clearFilters() {
+        applyFilters(SwipeFilters.defaults.copy(showEveryone = _state.value.swipeFilters.showEveryone))
+    }
+
     suspend fun applyFilters(filters: SwipeFilters) {
         _state.update {
             it.copy(

@@ -155,7 +155,7 @@ data class SwipeDeckResponseDto(
     // deck, and from an older server. Only the viewer's own reach, nothing about the people dealt.
     val contactReachMeters: Int? = null,
     // S2-4a: true only on an empty first page of a "Matches you" deck when "Everyone" would deal someone
-    // ("Nobody nearby is looking for someone like you yet" + "Show everyone"). Says nothing about who.
+    // ("Nobody here is looking for someone like you yet" + "Show everyone"). Says nothing about who.
     val everyoneWouldShowMore: Boolean = false,
 )
 

@@ -128,11 +128,12 @@ internal fun emptyDeckCopy(
     everyoneWouldShowMore: Boolean = false,
 ): EmptyDeckCopy =
     when {
-        // S2-4a: people are nearby, just not looking for someone like you (or not who you're looking for).
+        // S2-4a: people are here (home, Travel or a browsed city: so the words never say "nearby"), just not
+        // looking for someone like you (or not who you're looking for).
         everyoneWouldShowMore ->
             EmptyDeckCopy(
-                title = "Nobody nearby is looking for someone like you yet",
-                message = "There are other people nearby. See everyone instead, or swipe another city with Travel mode.",
+                title = "Nobody here is looking for someone like you yet",
+                message = "There are other people here. See everyone instead, or swipe another city with Travel mode.",
             )
         verifiedCouplesOnly ->
             EmptyDeckCopy(

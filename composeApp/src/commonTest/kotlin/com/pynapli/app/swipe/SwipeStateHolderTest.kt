@@ -869,9 +869,18 @@ class SwipeStateHolderTest {
             assertTrue(repository.deckRequests.last().showEveryone)
             assertEquals(true, repository.deckRequests.last().linkedOnly)
 
-            // Clear all is the defaults: back to "Matches you".
-            stateHolder.applyFilters(SwipeFilters.defaults)
+            // Clear all resets the filters but keeps the deck mode (S2-4a review): still "Everyone".
+            stateHolder.clearFilters()
+            assertTrue(repository.deckRequests.last().showEveryone)
+            assertEquals(null, repository.deckRequests.last().linkedOnly)
+            assertEquals(SwipeFilters.defaults.copy(showEveryone = true), stateHolder.state.value.swipeFilters)
+
+            // ...and from "Matches you" it stays "Matches you".
+            stateHolder.setShowEveryone(false)
+            stateHolder.applyFilters(SwipeFilters.defaults.copy(linked = true))
+            stateHolder.clearFilters()
             assertFalse(repository.deckRequests.last().showEveryone)
+            assertEquals(SwipeFilters.defaults, stateHolder.state.value.swipeFilters)
         }
 }
 

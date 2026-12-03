@@ -57,7 +57,7 @@ class SwipeShowEveryoneEmptyStateTest {
             var tapped = 0
             setDeck(SwipeUiState(everyoneWouldShowMore = true), onShowEveryone = { tapped += 1 })
 
-            onNodeWithText("Nobody nearby is looking for someone like you yet").assertIsDisplayed()
+            onNodeWithText("Nobody here is looking for someone like you yet").assertIsDisplayed()
             onNodeWithTag(SwipeTestTags.EMPTY_SHOW_EVERYONE).assertIsDisplayed().performClick()
             assertEquals(1, tapped)
         }
