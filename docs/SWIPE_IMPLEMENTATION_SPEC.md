@@ -238,18 +238,33 @@ Behavior:
     (blocks both ways, hides, contact blocks, unmatches, already swiped, status and visibility, partner
     rules) and is on the viewer's own filters and radius (rung 0). A card the ladder relaxed in is never
     a Pineapple card. A Pineapple Like never brings in anyone the viewer would not otherwise be dealt.
+    A Pineapple Like sent from a Psync session is still the sender's own Pineapple Like on the
+    recipient, so it badges and opens the recipient's own deck too (intended: the sender chose to be
+    seen).
   - Placement: the newest Pineapple cards open each page, at most three; any other Pineapple card keeps
     its natural place, still badged. A card that is both boosted and a Pineapple card counts as a
     Pineapple card; the one-in-four Boost slots continue for the rest of the page from the deck position.
-  - Paging: recomputed on every page from live data (no Pineapple set is frozen on the session). The
-    rank returns every strict Pineapple card however deep (bounded at 100 per rank, newest first) and
-    the session's stored natural order keeps them, so later stored-order pages re-rank them too; dealt
-    cards are excluded as always, so nothing is dealt twice or skipped. A Pineapple Like sent mid-session
-    by someone outside the stored order shows from the next whole-radius rank.
+    So a boosted Pineapple card in the front three does not use a boost slot, and two boosted cards can
+    fall within four positions (one in front as a Pineapple card, the next in the first boost slot).
+  - Paging: recomputed on every page from live data for the ids that page ranks (no Pineapple set is
+    frozen on the session). A stored-order page re-ranks only the session's stored ids, so it sees no
+    new sender until the next whole-radius rank: a Pineapple Like sent mid-session by someone outside the
+    stored order shows from then on. The rank returns every strict Pineapple card however deep (the
+    newest 100 among rung-0 candidates per rank, served by V147 `idx_swipe_actions_target_pineapple_likes`)
+    and the session's stored natural order keeps them, so later stored-order pages re-rank them too;
+    dealt cards are excluded as always, so nothing is dealt twice or skipped.
+  - Past the stored window: a sender whose natural place is past the stored order's 200 ids is stored
+    only for the Pineapple Like, flagged (`SwipeDeckNaturalEntry.pineappleOnly`). A stored-order page
+    deals a flagged id only as one of its front Pineapple cards, and never counts it toward a full page.
+    Rewound, retired, past its Travel tail or not among the newest three, it is held back until the next
+    whole-radius rank places it in its natural band: dealt from the stored order it would land right
+    after the window, ahead of nearer people the window left out, and unbadged that would say "someone
+    Pineapple-liked you and took it back".
   - Rewound: the card loses its badge and front placement from the next page on (a card already dealt
-    keeps what it showed).
+    keeps what it showed), and is dealt in its natural place.
   - The card: a gold-star "Pineapple Like" pill (announced "Sent you a Pineapple Like") and the note
-    under it (three lines, ellipsis); the profile sheet opened from the card shows the note in full.
+    under it (three lines, ellipsis); the profile sheet opened from the card says "Sent you a Pineapple
+    Like", with the note in full when there is one.
     Notes stay subject to the recipient's "Allow notes with Pineapple Likes" at send. The note is never
     logged.
   - Psync decks (the couple's shared deck): no lookup, no badge, no front placement.
@@ -785,7 +800,10 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   S2-3b: `SwipePineappleFrontIntegrationTest` (newest three first, the rest badged in natural order, no
   card twice or skipped across stored-order pages; senders outside the filters or radius, blocked
   either way, hidden, unmatched or already swiped never dealt; a rewound one unbadged and in place;
-  Psync unaffected), `SwipeDeckPineapplePlacementTest`, client `SwipePineappleBadgeTest`.
+  a liker past the 200-id stored window fronted, badged, on a later page; deep likers rewound
+  mid-session never dealt ahead of a nearer card; a Travel-mode Pineapple Like placed within the 24 h
+  tail and not after it; Psync unaffected), `SwipeDeckPineapplePlacementTest`,
+  `SwipeDeckNaturalOrderTest`, client `SwipePineappleBadgeTest`, `ProfileDetailPineappleLikeTest`.
 
 ## Default Deck / Never-Empty
 
