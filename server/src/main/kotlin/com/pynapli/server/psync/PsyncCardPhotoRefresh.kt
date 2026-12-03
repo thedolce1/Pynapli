@@ -43,9 +43,10 @@ internal fun SwipeCardDto.withFreshPhotoUrls(
     // Null = dropped (no longer eligible); kept entries keep their stored index for the key.
     val fresh = photoUrls.mapIndexedNotNull { index, url -> url.reissuedBy(resolver, status)?.let { index to it } }
     val freshUrls = fresh.map { (_, reissued) -> reissued.url }
+    // The cover is the first photo; a card with no list (older snapshots) refreshes its cover alone.
+    val cover = if (photoUrls.isNotEmpty()) freshUrls.firstOrNull() else photoUrl?.reissuedBy(resolver, status)?.url
     return copy(
-        // The cover is the first photo; a card with no list (older snapshots) refreshes its cover alone.
-        photoUrl = if (photoUrls.isNotEmpty()) freshUrls.firstOrNull() else photoUrl?.reissuedBy(resolver, status)?.url,
+        photoUrl = cover,
         photoUrls = freshUrls,
         // Misaligned stored keys name nobody's bytes for sure: send none rather than stale ones.
         photoCacheKeys = if (keysAligned) fresh.map { (index, reissued) -> reissued.keyFor(photoCacheKeys[index]) } else emptyList(),
@@ -54,8 +55,7 @@ internal fun SwipeCardDto.withFreshPhotoUrls(
                 photoThumbnailCacheKey
             } else {
                 // The placeholder names the (possibly new) cover's Grid thumbnail, when it is ready.
-                freshUrls
-                    .firstOrNull()
+                cover
                     ?.mediaAssetIdOrNull()
                     ?.takeIf { it in status.ready.thumbnails }
                     ?.let(MediaThumbnails::thumbnailCacheKey)

@@ -327,9 +327,13 @@ class JdbcMediaThumbnailRepository(
 
     override suspend fun clearVariant(mediaAssetId: UUID): Boolean =
         dataSource.withConnection { connection ->
-            // One statement, so eligibility is read and acted on atomically. The eligible branch keeps
-            // both markers and thumbnail_failed_at/attempts, nulls readiness (CHECKs hold: a NULL
-            // ready column needs nothing) and releases the claim (markReady requires it).
+            // One statement. Not strictly atomic: the derived table reads eligibility from the statement
+            // snapshot and is not re-evaluated if the row changes while the UPDATE waits on its lock. Both
+            // stale outcomes are safe: clearing a just-re-approved row leaves objects only if a generator
+            // wrote after our deletes, and that generator's markReady then fails (no claim) and it
+            // retires; un-readying a just-removed row keeps the markers, so the next walk retires it.
+            // The eligible branch keeps both markers and thumbnail_failed_at/attempts, nulls readiness
+            // (CHECKs hold: a NULL ready column needs nothing) and releases the claim (markReady requires it).
             connection
                 .prepareStatement(
                     """
