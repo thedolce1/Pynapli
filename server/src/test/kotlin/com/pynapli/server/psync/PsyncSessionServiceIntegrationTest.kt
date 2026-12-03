@@ -1169,6 +1169,30 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
+        "S2-4a: a Psync like toward someone who takes no likes from couples is never delivered and never matches" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = UUID.randomUUID()
+                dataSource.insertUserWithProfile(target, "Target")
+                dataSource.setTogetherEnabled(target)
+                // Changed mid-session (this fake deck deals the target anyway): likes from singles only.
+                dataSource.setLikesFrom(target, "single_man", "single_woman")
+
+                val svc = deckServiceWithActivity(listOf(target))
+                val sessionId = svc.activeSessionOver(initiator, partner, target)
+                svc.actOnSingle(sessionId, initiator, "like")
+                // The partner's like exhausts the deck: the session resolves here.
+                val finished = svc.actOnSingle(sessionId, partner, "like")
+                assertTrue(finished.sessionCompleted)
+
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, partner, target))
+                assertEquals(0, dataSource.countActivityEvents(target, "swipe_like"))
+                assertEquals(0, dataSource.countMatchesFor(initiator))
+                assertEquals(0, dataSource.countMatchesFor(partner))
+            }
+        }
+
         "when both partners like the same person, each delivered like names the other partner" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
@@ -2024,6 +2048,26 @@ private fun DataSource.setTogetherEnabled(userId: UUID) {
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, userId)
+                statement.executeUpdate()
+            }
+    }
+}
+
+/** S2-4a "Who can like me" (discovery_settings.likes_from). */
+private fun DataSource.setLikesFrom(
+    userId: UUID,
+    vararg kinds: String,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO discovery_settings (user_id, likes_from) VALUES (?, ?::text[])
+                ON CONFLICT (user_id) DO UPDATE SET likes_from = EXCLUDED.likes_from
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setArray(2, connection.createArrayOf("text", kinds))
                 statement.executeUpdate()
             }
     }
