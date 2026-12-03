@@ -21,7 +21,6 @@ internal class JdbcSwipeDeckQueryActions(
     // S2-5: a pool larger than this is not kept (an oversize marker is): that key ranks uncached.
     private val candidatePoolMaxRows: Int = DEFAULT_POOL_MAX_ROWS,
 ) {
-
     suspend fun queryDeck(
         viewerUserId: UUID,
         radiusMeters: Int,

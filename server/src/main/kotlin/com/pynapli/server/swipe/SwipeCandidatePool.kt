@@ -97,7 +97,12 @@ data class SwipePoolKey(
             append("|ladder=[")
             relaxation.forEachIndexed { i, step ->
                 if (i > 0) append(',')
-                append(step.key).append('@').append(step.radiusMeters).append('{').append(step.filters.swipePoolFilterKey()).append('}')
+                append(step.key)
+                    .append('@')
+                    .append(step.radiusMeters)
+                    .append('{')
+                    .append(step.filters.swipePoolFilterKey())
+                    .append('}')
             }
             append(']')
         }

@@ -63,9 +63,18 @@ class SwipeCandidatePoolTest {
         assertFailsWith<Exception> { SwipePoolCodec.decode(blob.dropLast(8)) }
         assertFailsWith<Exception> { SwipePoolCodec.decode("not base64 at all!") }
         // Another version is a miss, never a misread.
-        val bytes = java.util.Base64.getDecoder().decode(blob)
+        val bytes =
+            java.util.Base64
+                .getDecoder()
+                .decode(blob)
         bytes[0] = 9
-        assertFailsWith<Exception> { SwipePoolCodec.decode(java.util.Base64.getEncoder().encodeToString(bytes)) }
+        assertFailsWith<Exception> {
+            SwipePoolCodec.decode(
+                java.util.Base64
+                    .getEncoder()
+                    .encodeToString(bytes),
+            )
+        }
     }
 
     @Test
@@ -192,7 +201,11 @@ class SwipeCandidatePoolTest {
         }
         assertEquals(loaded, instanceB.load(key()) { error("instance B should read instance A's pool") })
         assertEquals(1, loads.get())
-        assertTrue(shared.values.keys.single().startsWith("swipe:pool:v1:"))
+        assertTrue(
+            shared.values.keys
+                .single()
+                .startsWith("swipe:pool:v1:"),
+        )
         // A corrupt blob is a miss.
         shared.values[shared.values.keys.single()] = "garbage"
         assertEquals(loaded, RedisSwipeCandidatePoolCache(shared, Duration.ofSeconds(15)).load(key()) { loaded })
