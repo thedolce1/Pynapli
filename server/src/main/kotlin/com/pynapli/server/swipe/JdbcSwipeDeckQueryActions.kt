@@ -343,13 +343,15 @@ internal class JdbcSwipeDeckQueryActions(
             }
         if (selection.ids.isEmpty()) return DeckRank(emptyList(), complete = true)
         val rows = rank(selection.ids)
-        // Rows the live re-rank dropped (stale pool rows). While at most the margin drop, at least the
-        // window of each truncated order survives ahead of any deep Pineapple sender in the selection,
-        // so such a sender still ranks past the window and stays Pineapple-only (S2-3b). Counted over
-        // the whole selection, not per window: a surviving deep sender must never fill a dropped
-        // ordinary slot (S2-5 review).
-        val dropped = selection.ids.size - rows.size
-        if ((selection.unboostedCount > window || selection.boostedCount > window) && dropped > POOL_SELECTION_MARGIN) {
+        // Each truncated order (more rows than the window) must still fill its window from its OWN
+        // picks after the live re-rank; otherwise more stale rows dropped than the margin covers. Only
+        // order picks count: a deep Pineapple sender in the re-rank set may not fill a dropped ordinary
+        // slot, or it would be stored as an ordinary row and dealt again after a rewind (S2-3b; S2-5
+        // review). The re-rank returns at most the window of each group, so a full window means the
+        // margin held.
+        val unboostedFromOrder = rows.count { !it.isBoosted && it.groupRank <= window && it.userId in selection.orderIds }
+        val boostedFromOrder = rows.count { it.isBoosted && it.groupRank <= window && it.userId in selection.orderIds }
+        if ((selection.unboostedCount > window && unboostedFromOrder < window) || (selection.boostedCount > window && boostedFromOrder < window)) {
             // More pool rows failed the live re-rank than the margin covers: rank this deck uncached.
             profileCount("swipe.pool.fallback")
             return DeckRank(rank(null))

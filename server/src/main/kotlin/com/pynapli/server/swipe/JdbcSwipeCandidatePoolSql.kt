@@ -138,6 +138,8 @@ internal class SwipePoolSelection(
     val ids: Set<UUID>,
     val unboostedCount: Int,
     val boostedCount: Int,
+    /** The ids picked from the top of either order (not only as a Pineapple sender). */
+    val orderIds: Set<UUID> = ids,
 )
 
 /**
@@ -167,7 +169,7 @@ internal fun Connection.selectFromSwipePool(
     boostedFetch: Int,
     pineappleLikes: Boolean,
 ): SwipePoolSelection {
-    if (pool.isEmpty()) return SwipePoolSelection(emptySet(), 0, 0)
+    if (pool.isEmpty()) return SwipePoolSelection(emptySet(), 0, 0, emptySet())
     val sql =
         """
         WITH pool AS (
@@ -261,15 +263,18 @@ internal fun Connection.selectFromSwipePool(
         statement.setInt(index++, boostedFetch)
         statement.executeQuery().use { rs ->
             val ids = LinkedHashSet<UUID>()
+            val orderIds = HashSet<UUID>()
             var unboosted = 0
             var boosted = 0
             while (rs.next()) {
-                ids += rs.getObject("user_id", UUID::class.java)
+                val id = rs.getObject("user_id", UUID::class.java)
+                ids += id
                 if (!rs.getBoolean("pineapple")) {
+                    orderIds += id
                     if (rs.getBoolean("is_boosted")) boosted++ else unboosted++
                 }
             }
-            SwipePoolSelection(ids = ids, unboostedCount = unboosted, boostedCount = boosted)
+            SwipePoolSelection(ids = ids, unboostedCount = unboosted, boostedCount = boosted, orderIds = orderIds)
         }
     }
 }

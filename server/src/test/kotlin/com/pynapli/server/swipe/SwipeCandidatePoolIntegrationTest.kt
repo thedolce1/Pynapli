@@ -288,6 +288,54 @@ class SwipeCandidatePoolIntegrationTest :
             }
         }
 
+        "a stale pool past the margin with deep Pineapple senders: the deck falls back and each sender stays Pineapple-only" {
+            runBlocking {
+                // B warms the pool; then 52 of A's top 250 go invisible (just past the 50-row margin)
+                // while three deep Pineapple senders wait for A. Their three re-rank rows must not fill
+                // the dropped ordinary slots: A's deck must fall back to an uncached rank and equal it.
+                seed(viewerA)
+                seed(viewerB)
+                val members = (0 until 320).map { id(40_000 + it) }
+                members.forEachIndexed { i, member ->
+                    seed(member, latitudeOffset = listOf(0.001, 0.035, 0.07, 0.12)[i % 4] + (i % 7) * 0.0002)
+                    if (i % 2 == 0) dataSource.insertApprovedProfilePhoto(member)
+                }
+                val senders = (0 until 3).map { id(41_000 + it) }
+                senders.forEachIndexed { i, sender ->
+                    seed(sender, latitudeOffset = 0.18 + i * 0.001)
+                    pineappleLike(sender, viewerA)
+                }
+                val base = request(limit = 30)
+                val top =
+                    service()
+                        .dealAll(viewerA, base)
+                        .map { it.userId }
+                        .filter { it !in senders.map(UUID::toString) }
+                        .take(250)
+                assertEquals(250, top.size, "test data: A's order is shorter than the fetch")
+
+                val pool = counting()
+                service(pool).dealAll(viewerB, base)
+                top.shuffled(java.util.Random(7)).take(52).forEach { hidden ->
+                    dataSource.poolTestExec("UPDATE discovery_settings SET swipe_visible = false WHERE user_id = ?::uuid", hidden)
+                }
+
+                val uncached = service().dealAll(viewerA, base).map { it.view() }
+                val profiler = RequestProfiler(enabled = true, slowSpanThresholdMillis = 0.0, poolSnapshotProvider = { null })
+                val pooled =
+                    withContext(profilerContextElement(profiler)) {
+                        service(pool).dealAll(viewerA, base)
+                    }
+                assertEquals(1, pool.misses.get(), "A was not served from B's cached pool")
+                assertTrue(profiler.countOf("swipe.pool.fallback") > 0, "a stale pool past the margin did not fall back")
+                assertEquals(uncached, pooled.map { it.view() })
+                senders.forEach { sender ->
+                    assertEquals(1, pooled.count { it.userId == sender.toString() }, "a Pineapple sender was dealt twice")
+                    assertTrue(pooled.single { it.userId == sender.toString() }.pineappleLike)
+                }
+            }
+        }
+
         "staleness: a profile hidden or deleted, a block either way or a swipe after the pool was cached never ships" {
             runBlocking {
                 seed(viewerA)
