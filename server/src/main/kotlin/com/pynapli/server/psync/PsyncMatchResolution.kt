@@ -116,12 +116,13 @@ internal fun Connection.targetAdmitsLikeFrom(
 ): Boolean =
     prepareStatement(
         """
-        WITH me AS (SELECT ?::uuid AS id)
-        SELECT EXISTS (
+        WITH me AS (SELECT ?::uuid AS id, ?::uuid AS target_id)
+        -- No settings row means the defaults: likes from anyone.
+        SELECT NOT EXISTS (
             SELECT 1
             FROM me
-            JOIN discovery_settings ds ON ds.user_id = ?
-            WHERE ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", viewerId = "me.id")}
+            JOIN discovery_settings ds ON ds.user_id = me.target_id
+            WHERE NOT ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", viewerId = "me.id")}
         )
         """.trimIndent(),
     ).use { statement ->

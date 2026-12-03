@@ -36,8 +36,12 @@ class SwipeMutualMatchIntegrationTest :
     StringSpec({
         val dataSource = PynapliTestDatabase.dataSource
 
+        var poolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache
+
         beforeTest {
             PynapliTestDatabase.reset()
+            // A pool cached by the previous test would outlive the reset (single-mode tests run uncached).
+            poolCache = DisabledSwipeCandidatePoolCache
         }
 
         val today: Instant = Instant.parse("2026-12-03T12:00:00Z")
@@ -45,8 +49,6 @@ class SwipeMutualMatchIntegrationTest :
         fun id(n: Int) = UUID.fromString("00000000-0000-0000-0000-00000%07d".format(n))
 
         val viewer = id(1)
-
-        var poolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache
 
         fun bothModes(
             name: String,
