@@ -11,6 +11,7 @@ import javax.imageio.ImageReadParam
 import javax.imageio.ImageWriteParam
 import javax.imageio.stream.MemoryCacheImageInputStream
 import javax.imageio.stream.MemoryCacheImageOutputStream
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -66,9 +67,11 @@ class ThumbnailRenderer(
     ): RenderedRenditions =
         guarded(original) {
             val orientation = ExifOrientation.read(original)
-            // Subsampled to no less than the card target itself (not twice it, as for a lone thumbnail):
-            // a 12-18 MP original then decodes at ~1/9 of its pixels, not whole (S2-5b review, heap).
-            val decoded = toOpaqueRgb(decodeSubsampled(original, max(maxEdgePx, cardMaxEdgePx), headroom = 1))
+            // Subsampled to no less than 1.5x the card target (not twice it, as for a lone thumbnail):
+            // a 12 MP original (4032 px) then decodes at 1/4 of its pixels and is filtered the rest of
+            // the way, so the card is never point-sampled down to its own size (S2-5b review: heap
+            // vs. aliasing).
+            val decoded = toOpaqueRgb(decodeSubsampled(original, max(maxEdgePx, cardMaxEdgePx), headroom = CARD_DECODE_HEADROOM))
             RenderedRenditions(
                 thumbnail = if (includeThumbnail) sized(decoded, orientation, maxEdgePx, quality) else null,
                 card = sized(decoded, orientation, cardMaxEdgePx, cardQuality),
@@ -104,7 +107,7 @@ class ThumbnailRenderer(
     private fun decodeSubsampled(
         original: ByteArray,
         targetEdgePx: Int,
-        headroom: Int = 2,
+        headroom: Double = THUMBNAIL_DECODE_HEADROOM,
     ): BufferedImage {
         MemoryCacheImageInputStream(ByteArrayInputStream(original)).use { input ->
             // JPEG and PNG only, chosen by the file's own signature and read with that format's reader:
@@ -123,7 +126,7 @@ class ThumbnailRenderer(
                 if (width.toLong() * height.toLong() > maxSourcePixels) throw ThumbnailRenderException("TOO_MANY_PIXELS")
                 val param: ImageReadParam = reader.defaultReadParam
                 // Subsample down to no less than [headroom] times the target, then filter the rest of the way.
-                val factor = (max(width, height) / (targetEdgePx * headroom)).coerceAtLeast(1)
+                val factor = floor(max(width, height) / (targetEdgePx * headroom)).toInt().coerceAtLeast(1)
                 if (factor > 1) param.setSourceSubsampling(factor, factor, 0, 0)
                 return try {
                     reader.read(0, param)
@@ -169,6 +172,12 @@ class ThumbnailRenderer(
         // enough that a progressive JPEG's full-size coefficient buffers (which subsampling does not
         // shrink) stay bounded. Checked from the header before any pixel is decoded.
         const val DEFAULT_MAX_SOURCE_PIXELS: Long = 24_000_000L
+
+        // Source subsampling stops at this multiple of the target edge; filtering does the rest.
+        // A lone thumbnail decodes at >= 2x its edge; the combined render at >= 1.5x the card edge
+        // (subsampling factor = floor(longSide / (headroom * targetEdge)), at least 1).
+        internal const val THUMBNAIL_DECODE_HEADROOM: Double = 2.0
+        internal const val CARD_DECODE_HEADROOM: Double = 1.5
 
         /** "jpeg" or "png" from the leading signature bytes, else null (refused). */
         internal fun sourceFormat(bytes: ByteArray): String? {
