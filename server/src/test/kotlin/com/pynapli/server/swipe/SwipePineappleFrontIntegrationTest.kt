@@ -1,6 +1,7 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.grid.insertBlock
+import com.pynapli.server.grid.insertClearedTravelLocation
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertHiddenProfile
 import com.pynapli.server.grid.insertSwipeAction
@@ -72,8 +73,9 @@ class SwipePineappleFrontIntegrationTest :
             sender: UUID,
             minutesAgo: Int,
             note: String? = null,
+            travelLocationId: UUID? = null,
         ) {
-            dataSource.insertSwipeAction(sender, viewer, SwipeAction.PINEAPPLE_LIKE)
+            dataSource.insertSwipeAction(sender, viewer, SwipeAction.PINEAPPLE_LIKE, travelLocationId)
             dataSource.exec(
                 "UPDATE swipe_actions SET created_at = now() - make_interval(mins => ?) WHERE actor_user_id = ? AND target_user_id = ?",
                 minutesAgo,
@@ -94,6 +96,38 @@ class SwipePineappleFrontIntegrationTest :
                 cursor = page.nextCursor
             } while (cursor != null && pages.size < 30)
             return pages
+        }
+
+        // Every page of one session, following the cursor (a deck of a few hundred at [base]'s limit).
+        suspend fun SwipeService.allPages(
+            base: SwipeDeckRequestDto,
+            afterPage: (Int) -> Unit = {},
+        ): List<List<SwipeCardDto>> {
+            val pages = mutableListOf<List<SwipeCardDto>>()
+            var cursor: String? = null
+            do {
+                val page = queryDeck(viewer, base.copy(cursor = cursor))
+                pages += page.items
+                afterPage(pages.size)
+                cursor = page.nextCursor
+            } while (cursor != null && pages.size < 60)
+            return pages
+        }
+
+        // S2-3b review: more members in the "1 km" band than the session's stored window (200), and
+        // [deep] Pineapple likers about 8 km away, so their natural place is past the window: the session
+        // stores them only for their Pineapple Like. Sender i liked the viewer i + 1 minutes ago, so
+        // index 0 is the newest.
+        fun seedDeepDeck(deep: Int): Pair<List<UUID>, List<UUID>> {
+            seed(viewer, latitudeOffset = 0.0)
+            val locals = (0 until 210).map { id(600 + it) }
+            locals.forEach { seed(it) }
+            val senders = (0 until deep).map { id(900 + it) }
+            senders.forEachIndexed { i, sender ->
+                seed(sender, latitudeOffset = 0.07)
+                pineappleLike(sender, minutesAgo = i + 1)
+            }
+            return locals to senders
         }
 
         // Fourteen locals in the "1 km" band, then five members about 8 km away (a later band, so naturally
@@ -208,6 +242,82 @@ class SwipePineappleFrontIntegrationTest :
                 assertEquals(rewound.toString(), items.last().userId)
                 assertFalse(items.last().pineappleLike)
                 assertNull(items.last().pineappleNote)
+            }
+        }
+
+        "a Pineapple liker past the stored window opens a later page, badged, when its turn comes" {
+            runBlocking {
+                // Four newer likers and the deep one (the oldest), all past the window.
+                val (locals, senders) = seedDeepDeck(deep = 5)
+                val deepOne = senders.last()
+
+                val pages = service().allPages(request(limit = 30))
+                val dealt = pages.flatten()
+                assertEquals((locals + senders).map { it.toString() }.toSet(), dealt.map { it.userId }.toSet(), "every member dealt")
+                assertEquals(dealt.size, dealt.map { it.userId }.toSet().size, "a member dealt twice")
+
+                // Page 1: the three newest. Page 2 (the stored order): the fourth, then the deep one.
+                assertEquals(senders.take(3).map { it.toString() }, pages[0].take(3).map { it.userId })
+                assertEquals(listOf(senders[3], deepOne).map { it.toString() }, pages[1].take(2).map { it.userId })
+                assertTrue(pages[1].take(2).all { it.pineappleLike })
+                assertFalse(pages[1].drop(2).any { it.pineappleLike })
+            }
+        }
+
+        "a deep Pineapple Like rewound mid-session comes back only in its natural band, unbadged" {
+            runBlocking {
+                // Thirteen deep likers: the three newest open page 1; the other ten are rewound after it.
+                val (locals, senders) = seedDeepDeck(deep = 13)
+                val rewound = senders.drop(3)
+
+                val pages =
+                    service().allPages(request(limit = 30)) { pageCount ->
+                        if (pageCount == 1) {
+                            rewound.forEach {
+                                dataSource.exec(
+                                    "UPDATE swipe_actions SET rewound_at = now() WHERE actor_user_id = ? AND target_user_id = ?",
+                                    it,
+                                    viewer,
+                                )
+                            }
+                        }
+                    }
+                val dealt = pages.flatten().map { it.userId }
+                assertEquals(senders.take(3).map { it.toString() }, pages[0].take(3).map { it.userId })
+                assertEquals((locals + senders).map { it.toString() }.toSet(), dealt.toSet(), "every member dealt")
+                assertEquals(dealt.size, dealt.toSet().size, "a member dealt twice")
+
+                // Never ahead of a nearer card: every rewound sender comes after every local.
+                val lastLocal = locals.maxOf { dealt.indexOf(it.toString()) }
+                val firstRewound = rewound.minOf { dealt.indexOf(it.toString()) }
+                assertTrue(firstRewound > lastLocal, "a rewound Pineapple liker was dealt ahead of a nearer card")
+                assertFalse(pages.flatten().any { it.userId in rewound.map { r -> r.toString() } && (it.pineappleLike || it.pineappleNote != null) })
+            }
+        }
+
+        "a Pineapple Like sent in Travel mode is placed only within 24 h after the trip ended" {
+            runBlocking {
+                seed(viewer, latitudeOffset = 0.0)
+                val near = (0 until 8).map { id(700 + it) }
+                near.forEach { seed(it) }
+                // About 20 km: naturally the last cards.
+                val stale = id(710)
+                val inTail = id(711)
+                seed(stale, latitudeOffset = 0.18)
+                seed(inTail, latitudeOffset = 0.18)
+                val staleTrip = dataSource.insertClearedTravelLocation(stale, "Montreal", 45.50, -73.57, clearedHoursAgo = 36)
+                val tailTrip = dataSource.insertClearedTravelLocation(inTail, "Montreal", 45.50, -73.57, clearedHoursAgo = 12)
+                pineappleLike(stale, minutesAgo = 37 * 60, note = "From the trip", travelLocationId = staleTrip)
+                pineappleLike(inTail, minutesAgo = 13 * 60, note = "Still in the tail", travelLocationId = tailTrip)
+
+                val items = service().queryDeck(viewer, request(limit = 20)).items
+                assertEquals(inTail.toString(), items.first().userId)
+                assertTrue(items.first().pineappleLike)
+                assertEquals("Still in the tail", items.first().pineappleNote)
+                val staleCard = items.single { it.userId == stale.toString() }
+                assertEquals(stale.toString(), items.last().userId)
+                assertFalse(staleCard.pineappleLike)
+                assertNull(staleCard.pineappleNote)
             }
         }
 
