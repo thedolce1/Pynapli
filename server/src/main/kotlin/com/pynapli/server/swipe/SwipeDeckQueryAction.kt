@@ -50,6 +50,9 @@ internal class SwipeDeckQueryAction(
             )
         val limit = deckRequest.limit
         val filters = deckRequest.filters
+        // S2-4a mutual match: "Matches you" by default, "Everyone" on request. A Psync deck is always
+        // dealt as Everyone with the couple's kind (SwipeMutualMatch.psync: who-can-like-me still holds).
+        val showEveryone = psyncPartnerUserId != null || request.showEveryone
         // Founder decision 2 (2026-11-26): every Swipe filter is free. Lifestyle tags still need age
         // verification. A Psync deck is gated when the session is created or its filters re-suggested
         // (PsyncLifecycleActions), never mid-deal, so it skips this check.
@@ -81,6 +84,7 @@ internal class SwipeDeckQueryAction(
                 filters = filters,
                 dealbreakers = deckRequest.dealbreakers,
                 browseCellKey = browseCenter?.cellKey(),
+                showEveryone = showEveryone,
             )
         val cursor =
             request.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { token ->
@@ -204,11 +208,13 @@ internal class SwipeDeckQueryAction(
             candidates: Set<UUID>?,
             orderWindow: Int,
             expectedCellKey: String? = null,
+            everyone: Boolean = showEveryone,
+            limitOverride: Int? = null,
         ): SwipeDeckResult =
             repository.queryDeck(
                 viewerUserId = viewerUserId,
                 radiusMeters = radiusMeters,
-                limit = pageTarget,
+                limit = limitOverride ?: pageTarget,
                 filters = filters,
                 excludedTargetUserIds = excluded,
                 // "Linked" treats a partner hiding from the viewer as not shown, as the card does.
@@ -220,6 +226,7 @@ internal class SwipeDeckQueryAction(
                 candidateUserIds = candidates,
                 orderWindow = orderWindow,
                 expectedCellKey = expectedCellKey,
+                showEveryone = everyone,
             )
 
         // A whole-radius rank: the strict pass, then (when it comes back thin) ONE rank over the whole
@@ -399,6 +406,26 @@ internal class SwipeDeckQueryAction(
                 null
             }
 
+        // S2-4a honest empty state: a "Matches you" first page that came back empty (after relaxation)
+        // asks ONE cheap question, whether "Everyone" would deal anyone (one rank, a single card, the whole
+        // ladder; who-can-like-me still applies). Solo decks only; never on later pages. Says nothing
+        // about who.
+        val everyoneWouldShowMore =
+            if (psyncPartnerUserId == null && !showEveryone && cursor == null && pageItems.isEmpty()) {
+                profile("swipe.deck.everyoneProbe") {
+                    rank(
+                        relaxation = relaxationSteps(),
+                        excluded = excludedTargetUserIds,
+                        candidates = null,
+                        orderWindow = 1,
+                        everyone = true,
+                        limitOverride = 1,
+                    ).cards.any { it.userId !in blockedRelatedIds && it.userId !in hiddenFromViewerIds }
+                }
+            } else {
+                false
+            }
+
         return SwipeDeckResponseDto(
             deckSessionId = deckSession.deckSessionId,
             generatedAt = deckSession.generatedAt.toString(),
@@ -408,6 +435,7 @@ internal class SwipeDeckQueryAction(
             advancedFiltersAllowed = true,
             advancedFiltersApplied = false,
             contactReachMeters = contactReachMeters,
+            everyoneWouldShowMore = everyoneWouldShowMore,
         )
     }
 }

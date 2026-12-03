@@ -1831,6 +1831,9 @@ private class InMemorySwipeRepository(
     val recordedQueryDeckFilters = mutableListOf<DiscoveryFilters>()
     val recordedQueryDeckRadii = mutableListOf<Int>()
 
+    // S2-4a: the Everyone switch of each queryDeck call.
+    val recordedShowEveryone = mutableListOf<Boolean>()
+
     // S2-3 review S2: the ladder of each call (empty for a strict pass); filters and radii above are the
     // widest rung's.
     val recordedRelaxationKeys = mutableListOf<List<String>>()
@@ -1852,7 +1855,9 @@ private class InMemorySwipeRepository(
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
         expectedCellKey: String?,
+        showEveryone: Boolean,
     ): SwipeDeckResult {
+        recordedShowEveryone += showEveryone
         recordedQueryDeckFilters += relaxation.lastOrNull()?.filters ?: filters
         recordedQueryDeckRadii += relaxation.lastOrNull()?.radiusMeters ?: radiusMeters
         recordedRelaxationKeys += relaxation.map { it.key }

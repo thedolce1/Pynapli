@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
+import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.isPairUnmatched
 import java.sql.Connection
 import java.util.UUID
@@ -44,11 +45,9 @@ internal fun Connection.resolveMatches(
     val matches =
         buildList {
             for (target in targets) {
-                val aLike = likedByInitiator[target]
-                val bLike = likedByPartner[target]
-                val aLiked = aLike != null
-                val bLiked = bLike != null
-                if (!aLiked && !bLiked) continue
+                val aLikeSent = likedByInitiator[target]
+                val bLikeSent = likedByPartner[target]
+                if (aLikeSent == null && bLikeSent == null) continue
                 // Blocks override all match state, and a blocked like is never delivered.
                 if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
 
@@ -58,6 +57,18 @@ internal fun Connection.resolveMatches(
                 val unmatchedB = isPairUnmatched(partner, target)
                 val tLikesA = targetLikesPartner(target, initiator) && !unmatchedA
                 val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
+
+                // S2-4a "Who can like me" (always, every plan): a partner's like counts only if the target
+                // takes likes from that partner's kind (a linked partner is a couple), or the target
+                // already likes that partner (liking back is always allowed). The deck never deals such a
+                // target; this catches a setting changed mid-session. A refused like is never delivered and
+                // never makes a match, together or solo, exactly as if it had not been sent (like a block,
+                // a Pineapple Like's unit is not refunded).
+                val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator) }
+                val bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner) }
+                val aLiked = aLike != null
+                val bLiked = bLike != null
+                if (!aLiked && !bLiked) continue
 
                 // Deliver each partner's like as a normal swipe like so the target can see it and
                 // like back later. A like the target has not answered yet goes to their Likes You.
@@ -94,6 +105,33 @@ internal fun Connection.resolveMatches(
     val matchedPairs = matches.map { it.partnerUserId to it.targetUserId }.toSet()
     return PsyncResolution(matches, delivered.filterNot { (it.actorUserId to it.targetUserId) in matchedPairs })
 }
+
+/**
+ * S2-4a "Who can like me" for a Psync like: [targetUserId] takes likes from [actorUserId]'s own kinds,
+ * or already holds a live like on them (SwipeMutualMatchSql.likesFromAdmitsSql, the Swipe rule).
+ */
+internal fun Connection.targetAdmitsLikeFrom(
+    targetUserId: UUID,
+    actorUserId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        WITH me AS (SELECT ?::uuid AS id)
+        SELECT EXISTS (
+            SELECT 1
+            FROM me
+            JOIN discovery_settings ds ON ds.user_id = ?
+            WHERE ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", viewerId = "me.id")}
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, actorUserId)
+        statement.setObject(2, targetUserId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
 
 /**
  * Write a partner's Psync like into `swipe_actions`, tagged with the session it came from. Returns

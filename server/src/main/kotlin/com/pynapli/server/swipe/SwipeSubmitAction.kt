@@ -98,6 +98,14 @@ internal class SwipeSubmitAction(
         if (!preconditions.targetEligible) {
             throw SwipeException("INVALID_SWIPE_TARGET")
         }
+        // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
+        // not take likes from the viewer's kind is refused with the SAME answer as any ineligible target,
+        // here, before the note, inventory and reach decisions, so it costs nothing and says nothing more.
+        // A target who already likes the viewer may be liked back (they acted first). A pass is never
+        // refused for it.
+        if (action != SwipeAction.PASS && !preconditions.targetAdmitsLike) {
+            throw SwipeException("INVALID_SWIPE_TARGET")
+        }
         // "Hide from people you know": a card dealt before the block was bound can't be used to like
         // (and so match) someone who now hides from the viewer. Same answer as any ineligible target.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) {

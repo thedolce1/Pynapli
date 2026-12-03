@@ -32,6 +32,9 @@ interface SwipeRepository {
         // S2-3 review: the stored order's keyed cell; when the viewer's cell differs, return no cards (and
         // the current cell key) without ranking, so the caller ranks the whole radius once.
         expectedCellKey: String? = null,
+        // S2-4a mutual match: true = "Everyone" (drops "Matches you"). "Who can like me" always applies,
+        // and the viewer's kinds and looking-for are derived by the implementation, never passed in.
+        showEveryone: Boolean = false,
     ): SwipeDeckResult
 
     /**
@@ -312,6 +315,11 @@ data class SwipeActionPreconditionCheck(
     val targetAcceptsNotes: Boolean,
     /** The dealt card exists but a swipe was already recorded on it (a second device raced this one). */
     val deckCardAlreadyUsed: Boolean = false,
+    /**
+     * S2-4a "Who can like me": the target admits the viewer's kinds, or already likes the viewer. Read
+     * for likes and Pineapple Likes only. Defaults true for fakes that predate it.
+     */
+    val targetAdmitsLike: Boolean = true,
 )
 
 data class SwipeDeckSessionState(

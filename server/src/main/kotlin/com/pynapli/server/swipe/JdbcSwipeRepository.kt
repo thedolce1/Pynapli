@@ -48,6 +48,7 @@ class JdbcSwipeRepository(
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
         expectedCellKey: String?,
+        showEveryone: Boolean,
     ): SwipeDeckResult =
         deckQueryActions.queryDeck(
             viewerUserId = viewerUserId,
@@ -63,6 +64,7 @@ class JdbcSwipeRepository(
             candidateUserIds = candidateUserIds,
             orderWindow = orderWindow,
             expectedCellKey = expectedCellKey,
+            showEveryone = showEveryone,
         )
 
     override suspend fun hasPremiumInventory(

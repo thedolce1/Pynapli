@@ -42,6 +42,8 @@ internal class JdbcSwipeDeckQueryActions(
         orderWindow: Int = limit,
         // The stored order's keyed cell: another cell answers at once, without a rank.
         expectedCellKey: String? = null,
+        // S2-4a: "Everyone" (drops "Matches you"; "Who can like me" always applies).
+        showEveryone: Boolean = false,
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             val day = rotationDay ?: SwipeDeckRotation.day(Instant.now())
@@ -62,6 +64,14 @@ internal class JdbcSwipeDeckQueryActions(
                 if (expectedCellKey != null && expectedCellKey != storedCellKey) {
                     return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList(), viewerCellKey = storedCellKey)
                 }
+                // S2-4a: who this viewer is (kinds) and is looking for, derived server-side once per rank.
+                // A Psync deck's viewer is the couple (SwipeMutualMatch.psync).
+                val mutual =
+                    if (coViewerUserId != null) {
+                        SwipeMutualMatch.psync()
+                    } else {
+                        profile("swipe.deck.repo.mutualMatch") { connection.loadSwipeMutualMatch(viewerUserId, showEveryone) }
+                    }
                 val hiddenTargetUserIds = connection.listHiddenProfileIds(viewerUserId)
                 val discoveryExcludedTargetIds = excludedTargetUserIds + hiddenTargetUserIds
 
@@ -90,6 +100,7 @@ internal class JdbcSwipeDeckQueryActions(
                             candidateUserIds = candidateUserIds,
                             orderWindow = orderWindow,
                             viewerLocationKey = viewerLocationKey,
+                            mutual = mutual,
                         )
                     }
                 val rankedRows = ranked.rows
@@ -213,6 +224,7 @@ internal class JdbcSwipeDeckQueryActions(
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
         viewerLocationKey: DeckLocationCacheKey,
+        mutual: SwipeMutualMatch,
     ): DeckRank {
         val widestFilters = relaxation.lastOrNull()?.filters ?: filters
         val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -250,6 +262,7 @@ internal class JdbcSwipeDeckQueryActions(
                 relaxation = rankRelaxation,
                 // S2-3b: never on a Psync deck (the couple's shared deck): no badge, no front placement.
                 pineappleLikes = coViewerUserId == null,
+                mutual = mutual,
             )
 
         // S2-5 bypass: a forced-id rank (a stored-order page, a linked-only deck), a Psync deck (two
@@ -274,6 +287,7 @@ internal class JdbcSwipeDeckQueryActions(
             rotationSeed = rotationSeed,
             orderWindow = orderWindow,
             viewerLocationKey = viewerLocationKey,
+            mutual = mutual,
             rank = { ids -> rank(ids) },
         )
     }
@@ -303,6 +317,7 @@ internal class JdbcSwipeDeckQueryActions(
         rotationSeed: String,
         orderWindow: Int,
         viewerLocationKey: DeckLocationCacheKey,
+        mutual: SwipeMutualMatch,
         rank: (Set<UUID>?) -> List<DeckRankRow>,
     ): DeckRank {
         val key =
@@ -312,6 +327,8 @@ internal class JdbcSwipeDeckQueryActions(
                 radiusMeters = radiusMeters,
                 filters = filters,
                 relaxation = relaxation,
+                // S2-4a: the viewer's kinds / looking-for / Everyone, so the pool can apply mutual match.
+                mutual = mutual,
             )
         var loadedNow = false
         val pool =
@@ -339,6 +356,7 @@ internal class JdbcSwipeDeckQueryActions(
                     unboostedFetch = window + POOL_SELECTION_MARGIN,
                     boostedFetch = window + POOL_SELECTION_MARGIN,
                     pineappleLikes = true,
+                    mutual = mutual,
                 )
             }
         if (selection.ids.isEmpty()) return DeckRank(emptyList(), complete = true)

@@ -204,6 +204,17 @@ internal fun Connection.checkSwipeActionPreconditions(
                   )
                   ${SwipeUnmatchSql.notUnmatchedClause("v.viewer_id", "target.id")}
             ) AS target_eligible,
+            -- S2-4a "Who can like me": the target admits the viewer's kinds (derived here, live), or the
+            -- target already holds a live like or Pineapple Like on the viewer (liking back is always
+            -- allowed, as from Likes You). Read for likes only (a pass is never refused for it); a "no"
+            -- answers INVALID_SWIPE_TARGET exactly like target_eligible, before reach and inventory.
+            EXISTS (
+                SELECT 1
+                FROM viewer_location v
+                JOIN discovery_settings target_settings
+                  ON target_settings.user_id = ?
+                WHERE ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "target_settings", targetId = "target_settings.user_id", viewerId = "v.viewer_id")}
+            ) AS target_admits_like,
             -- "Allow notes with Pineapple Likes": only decides whether a note may ride along.
             COALESCE(
                 (SELECT allow_intro_notes FROM discovery_settings WHERE user_id = ?),
@@ -227,6 +238,7 @@ internal fun Connection.checkSwipeActionPreconditions(
         statement.setObject(14, viewerUserId)
         statement.setObject(15, viewerUserId)
         statement.setObject(16, targetUserId)
+        statement.setObject(17, targetUserId)
         statement.executeQuery().use { rs ->
             rs.next()
             val cardUnused = rs.getObject("deck_card_unused") as? Boolean
@@ -236,6 +248,7 @@ internal fun Connection.checkSwipeActionPreconditions(
                 targetEligible = rs.getBoolean("target_eligible"),
                 viewerTravelLocationId = rs.getObject("viewer_travel_location_id", UUID::class.java),
                 targetAcceptsNotes = rs.getBoolean("target_accepts_notes"),
+                targetAdmitsLike = rs.getBoolean("target_admits_like"),
             )
         }
     }

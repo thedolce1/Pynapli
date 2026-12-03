@@ -193,6 +193,9 @@ internal fun Connection.findLatestRewindableAction(
           AND ds.incognito = false
           AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
           AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
+          -- S2-4a "Who can like me": a rewind re-deals the card, and a card outside it is never dealt
+          -- (unless the person already likes the viewer). Otherwise there is nothing to rewind.
+          AND ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "u.id", viewerId = "sa.actor_user_id")}
           AND (
               ST_DWithin(v.geom, ul.geom, ?)
               OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))

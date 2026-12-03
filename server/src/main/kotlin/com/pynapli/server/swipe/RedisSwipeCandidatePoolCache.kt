@@ -46,7 +46,7 @@ class RedisSwipePoolStore(
 
 /**
  * Production [SwipeCandidatePoolCache] (S2-5): one pool per key shared across every API instance
- * through Redis (`swipe:pool:v1:<keyed hash>`, [SwipePoolKey.redisKey]), with a decoded per-instance
+ * through Redis (`swipe:pool:v2:<keyed hash>`, [SwipePoolKey.redisKey]), with a decoded per-instance
  * copy in front ([InMemorySwipeCandidatePoolCache], which also gives per-instance single-flight on a
  * miss; across instances single-flight is best effort: two instances that miss together both load).
  *
@@ -93,11 +93,12 @@ class RedisSwipeCandidatePoolCache(
  * Compact binary codec for a [SwipeCandidatePool], Base64 for the String Redis connection. Layout
  * (big-endian): version byte, flags byte (bit 0 oversize), load time (long), row count (int), then per
  * row 24 bytes: id (two longs), relax level, rank tier, base score (a byte each), order band (int),
- * flags byte (bit 0 boosted, bit 1 couple candidate). A wrong version or a malformed blob throws, which
- * the Redis cache treats as a miss.
+ * flags byte (bit 0 boosted, bit 1 couple candidate, bit 2 linked, bit 3 single match: S2-4a). A wrong
+ * version or a malformed blob throws, which the Redis cache treats as a miss (version 2 since S2-4a: a
+ * version-1 blob has no mutual-match bits and must never decode as "not linked, no single match").
  */
 object SwipePoolCodec {
-    private const val VERSION: Byte = 1
+    private const val VERSION: Byte = 2
     private const val HEADER_BYTES = 1 + 1 + 8 + 4
     private const val ROW_BYTES = 16 + 1 + 1 + 1 + 4 + 1
 
@@ -114,7 +115,14 @@ object SwipePoolCodec {
             buffer.put(row.rankTier.toByte())
             buffer.put(row.baseScore.toByte())
             buffer.putInt(row.orderBand)
-            buffer.put(((if (row.isBoosted) 1 else 0) or (if (row.coupleCandidate) 2 else 0)).toByte())
+            buffer.put(
+                (
+                    (if (row.isBoosted) 1 else 0) or
+                        (if (row.coupleCandidate) 2 else 0) or
+                        (if (row.linked) 4 else 0) or
+                        (if (row.singleMatch) 8 else 0)
+                ).toByte(),
+            )
         }
         return Base64.getEncoder().encodeToString(buffer.array())
     }
@@ -143,6 +151,8 @@ object SwipePoolCodec {
                     orderBand = orderBand,
                     isBoosted = rowFlags and 1 != 0,
                     coupleCandidate = rowFlags and 2 != 0,
+                    linked = rowFlags and 4 != 0,
+                    singleMatch = rowFlags and 8 != 0,
                 )
             }
         return SwipeCandidatePool(rows = rows, oversize = flags and 1 != 0, loadedAtMillis = loadedAtMillis)
