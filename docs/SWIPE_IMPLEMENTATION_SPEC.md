@@ -226,10 +226,48 @@ Possible names:
 
 Behavior:
 
-- Prioritizes the sender in the recipient's Activity. (No longer in the Swipe deck: founder decision
-  2026-12-02, likes and Pineapple Likes never change the recipient's deck order, for any plan; see
-  "Ranking (S2-3)". A Pineapple Like gets a disclosed front-of-deck placement in slice S2-3b
-  (decided 2026-12-02), MONETIZATION_SPEC "Priority Likes".)
+- Prioritizes the sender in the recipient's Activity.
+- **Front of the recipient's Swipe deck, openly (S2-3b, founder decision 2026-12-02, "what would Tinder
+  do": the Super Like model; written, not yet built or run).** The sender chose to be seen, so nothing
+  hidden is revealed. Every plan sees it, Free included. Ordinary likes still never change the deck
+  (see "Ranking (S2-3)"). (`SwipeDeckPineapple`, `JdbcSwipeDeckRankSql` `pineapple_likes`,
+  `SwipeDeckPlacement`.)
+  - Who: a live Pineapple Like on the viewer (not rewound or retired; one sent in Travel mode only while
+    its trip is active or within 24 h after it ended, exactly as for a match), looked up only among the
+    rank's own candidates, so the sender passes every eligibility rule and exclusion the deck applies
+    (blocks both ways, hides, contact blocks, unmatches, already swiped, status and visibility, partner
+    rules) and is on the viewer's own filters and radius (rung 0). A card the ladder relaxed in is never
+    a Pineapple card. A Pineapple Like never brings in anyone the viewer would not otherwise be dealt.
+    A Pineapple Like sent from a Psync session is still the sender's own Pineapple Like on the
+    recipient, so it badges and opens the recipient's own deck too (intended: the sender chose to be
+    seen).
+  - Placement: the newest Pineapple cards open each page, at most three; any other Pineapple card keeps
+    its natural place, still badged. A card that is both boosted and a Pineapple card counts as a
+    Pineapple card; the one-in-four Boost slots continue for the rest of the page from the deck position.
+    So a boosted Pineapple card in the front three does not use a boost slot, and two boosted cards can
+    fall within four positions (one in front as a Pineapple card, the next in the first boost slot).
+  - Paging: recomputed on every page from live data for the ids that page ranks (no Pineapple set is
+    frozen on the session). A stored-order page re-ranks only the session's stored ids, so it sees no
+    new sender until the next whole-radius rank: a Pineapple Like sent mid-session by someone outside the
+    stored order shows from then on. The rank returns every strict Pineapple card however deep (the
+    newest 100 among rung-0 candidates per rank, served by V147 `idx_swipe_actions_target_pineapple_likes`)
+    and the session's stored natural order keeps them, so later stored-order pages re-rank them too;
+    dealt cards are excluded as always, so nothing is dealt twice or skipped.
+  - Past the stored window: a sender whose natural place is past the stored order's 200 ids is stored
+    only for the Pineapple Like, flagged (`SwipeDeckNaturalEntry.pineappleOnly`). A stored-order page
+    deals a flagged id only as one of its front Pineapple cards, and never counts it toward a full page.
+    Rewound, retired, past its Travel tail or not among the newest three, it is held back until the next
+    whole-radius rank places it in its natural band: dealt from the stored order it would land right
+    after the window, ahead of nearer people the window left out, and unbadged that would say "someone
+    Pineapple-liked you and took it back".
+  - Rewound: the card loses its badge and front placement from the next page on (a card already dealt
+    keeps what it showed), and is dealt in its natural place.
+  - The card: a gold-star "Pineapple Like" pill (announced "Sent you a Pineapple Like") and the note
+    under it (three lines, ellipsis); the profile sheet opened from the card says "Sent you a Pineapple
+    Like", with the note in full when there is one.
+    Notes stay subject to the recipient's "Allow notes with Pineapple Likes" at send. The note is never
+    logged.
+  - Psync decks (the couple's shared deck): no lookup, no badge, no front placement.
 - May show a distinct visual treatment.
 - May allow an attached note for premium users.
 - Can be included weekly in higher tiers.
@@ -660,8 +698,8 @@ Ranking inputs:
 - Shared interests/events
 - Good standing
 - Linked-partner clarity
-- Boost priority (built in S2-3: Boost slots). Likes and Pineapple Likes do not affect the order
-  (S2-3 review, founder decision 2026-12-02).
+- Boost priority (built in S2-3: Boost slots). Likes do not affect the order (S2-3 review, founder
+  decision 2026-12-02); a Pineapple Like's disclosed front placement (S2-3b) is placement, not a rank key.
 
 Ranking should avoid:
 
@@ -706,18 +744,24 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
     radius, which sets the hidden pseudo-band span) and that one candidate only. It does not depend on
     likes, other cards, deal history, page size, swipes or the session. So any two unboosted cards are in the same
     relative order in every session that day (page size 5 or 10, a fresh session, after swiping the
-    front of the deck, a stored-order later page or a fresh rank), and a member who liked or
-    Pineapple-liked the viewer is placed exactly where they would be had they not. (A candidate's own
+    front of the deck, a stored-order later page or a fresh rank), and a member who liked the viewer is
+    placed exactly where they would be had they not (a Pineapple Like is the disclosed exception below). (A candidate's own
     visible attributes can still change during the day, such as a new photo, a verification or a Boost,
     and move that card; that is about the card, not about who liked whom.)
   - The only cards placed by position are boosted ones (Boost slots, a paid, public product); they never
     reorder the unboosted cards around them (`SwipeDeckPlacement`).
-  - A liker's card is exactly like any other card (no field, no badge) and passes every filter, block,
-    hide, contact block, unmatch and radius rule. Nothing liker-related is read by the rank at all.
+  - An ordinary liker's card is exactly like any other card (no field, no badge) and passes every filter,
+    block, hide, contact block, unmatch and radius rule. Nothing about ordinary likes is read by the rank
+    at all (it reads only live Pineapple Likes, S2-3b).
   - Residual: none from the order. What a Free member learns about likes is only what the app shows on
     purpose elsewhere (Activity's blurred items, a match on a mutual like).
-  - A Pineapple Like gets a disclosed front-of-deck placement (a visible Pineapple badge and note on the
-    card, so nothing is inferred), decided 2026-12-02 for slice S2-3b (MONETIZATION_SPEC "Priority Likes").
+  - **The disclosed exception (S2-3b).** A Pineapple Like puts its sender at the front of the page with
+    a visible Pineapple badge and note (see "Super Like / Pineapple Like"). The sort keys are untouched
+    (the Pineapple columns are never an order key), so the invariant above still holds for every card
+    that is not a Pineapple card, and for ordinary likes without exception: a plain like reads nothing,
+    moves nothing and marks nothing (`SwipeRankingIntegrationTest` "no signal" now seeds ordinary likes
+    only and asserts no card is marked). What a Pineapple card's front placement tells the viewer is
+    exactly what its badge says.
 - **Pass recycling (founder decision 2026-12-01).** A solo pass older than 30 days no longer excludes
   the person (`SwipePassRecycling`); they can be dealt again, ranked like anyone else.
   - Never recycled: likes and Pineapple Likes, Psync-delivered decisions, and any pair with an unmatch,
@@ -753,6 +797,13 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   deck, liker card equality, a mixed-deck walk that visible keys never go backwards, rung order, pass
   recycling with blocks either way and reports either way, ladder marks, Boost cap),
   `SwipeDeckPlacementTest`, `SwipeServiceTest` (ladder), client `SwipeOutsideFiltersTagTest`.
+  S2-3b: `SwipePineappleFrontIntegrationTest` (newest three first, the rest badged in natural order, no
+  card twice or skipped across stored-order pages; senders outside the filters or radius, blocked
+  either way, hidden, unmatched or already swiped never dealt; a rewound one unbadged and in place;
+  a liker past the 200-id stored window fronted, badged, on a later page; deep likers rewound
+  mid-session never dealt ahead of a nearer card; a Travel-mode Pineapple Like placed within the 24 h
+  tail and not after it; Psync unaffected), `SwipeDeckPineapplePlacementTest`,
+  `SwipeDeckNaturalOrderTest`, client `SwipePineappleBadgeTest`, `ProfileDetailPineappleLikeTest`.
 
 ## Default Deck / Never-Empty
 

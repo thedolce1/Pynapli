@@ -124,6 +124,14 @@ data class SwipeCardDto(
     // or distance; dealbreakers never relax). The app shows a small "Outside your filters" tag. False
     // from an older server.
     val outsideYourFilters: Boolean = false,
+    // S2-3b (Tinder's Super Like model): this person sent the viewer a live Pineapple Like. The sender
+    // chose to be seen, so the card says so openly (a Pineapple badge) and the server deals it at the
+    // front of the deck. Never set for an ordinary like, which stays invisible in Swipe. False from an
+    // older server.
+    val pineappleLike: Boolean = false,
+    // S2-3b: the note sent with that Pineapple Like (140 characters max), shown on the card. Null
+    // without a note, and whenever [pineappleLike] is false.
+    val pineappleNote: String? = null,
 )
 
 @Serializable

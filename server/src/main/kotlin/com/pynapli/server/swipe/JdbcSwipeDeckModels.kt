@@ -32,6 +32,14 @@ internal data class DeckRankRow(
      * their keyed pseudo-random placement bucket (never shown).
      */
     val orderBand: Int = 0,
+    /**
+     * S2-3b: when this candidate's live Pineapple Like on the viewer was sent; null for everyone else
+     * (ordinary likes are never read). Set only on the viewer's own filters (rung 0) and never on a
+     * Psync deck. Placement metadata: it never touches the sort keys above.
+     */
+    val pineappleLikedAt: Instant? = null,
+    /** S2-3b: that Pineapple Like's note (140 characters max), when it carried one. */
+    val pineappleNote: String? = null,
 )
 
 internal data class DeckHydration(

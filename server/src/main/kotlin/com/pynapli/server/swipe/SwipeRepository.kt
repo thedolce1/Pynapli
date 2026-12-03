@@ -296,6 +296,12 @@ data class SwipeDeckResult(
 data class SwipeDeckNaturalEntry(
     val userId: UUID,
     val boosted: Boolean,
+    /**
+     * S2-3b review: stored only because it held a live Pineapple Like, past the order window. A later
+     * page deals it only while it is still a front Pineapple card; otherwise it waits for the next
+     * whole-radius rank to place it naturally (SwipeDeckQueryAction.rankStoredOrder).
+     */
+    val pineappleOnly: Boolean = false,
 )
 
 data class SwipeActionPreconditionCheck(
@@ -379,6 +385,14 @@ data class SwipeCardRecord(
     val outsideYourFilters: Boolean = false,
     /** S2-3 placement metadata (SwipeDeckPlacement): boosted. Never on the card. */
     val boosted: Boolean = false,
+    /**
+     * S2-3b (SwipeDeckPineapple): when this person's live Pineapple Like on the viewer was sent, on the
+     * viewer's own filters only; null for everyone else. Places the card at the front of the page and
+     * shows on the card as `pineappleLike` (the time itself never leaves the server).
+     */
+    val pineappleLikedAt: java.time.Instant? = null,
+    /** S2-3b: that Pineapple Like's note, shown on the card as `pineappleNote`. Never logged. */
+    val pineappleNote: String? = null,
 )
 
 data class SwipeActionResult(

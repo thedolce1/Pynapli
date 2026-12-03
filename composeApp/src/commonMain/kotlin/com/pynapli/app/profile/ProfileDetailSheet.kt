@@ -1,5 +1,6 @@
 package com.pynapli.app.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +19,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
+import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetScaffold
 import com.pynapli.app.design.PynapliWideSheetPresentation
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Check
+import com.pynapli.app.design.icons.filled.Star
 import com.pynapli.app.design.icons.filled.Visibility
 import com.pynapli.app.grid.GridLinkedPartnerUi
 import com.pynapli.shared.distance.formatDistanceForUnit
@@ -77,6 +84,10 @@ fun ProfileDetailSheet(
     // Offered when the sheet was opened from a like in Likes You; null otherwise.
     likeBack: LikeBackUi? = null,
     onLikeBack: () -> Unit = {},
+    // S2-3b: this person sent the viewer a Pineapple Like (Swipe only): the sheet says so, with the
+    // full note when there is one (the card shows three lines).
+    pineappleLike: Boolean = false,
+    pineappleNote: String? = null,
     modifier: Modifier = Modifier,
 ) {
     if (state.selectedCard == null) return
@@ -109,6 +120,8 @@ fun ProfileDetailSheet(
             onToggleFavorite = onToggleFavorite,
             likeBack = likeBack,
             onLikeBack = onLikeBack,
+            pineappleLike = pineappleLike,
+            pineappleNote = pineappleNote,
         )
     }
 }
@@ -146,6 +159,8 @@ internal fun ProfileDetailContent(
     composer: ProfileComposerUi? = null,
     onVerifyToMessage: (() -> Unit)? = null,
     photosByTap: Boolean = false,
+    pineappleLike: Boolean = false,
+    pineappleNote: String? = null,
 ) {
     val card = state.selectedCard ?: return
     val profile = state.profile
@@ -258,6 +273,7 @@ internal fun ProfileDetailContent(
             onToggleFavorite = onToggleFavorite?.takeIf { profile != null },
             photosByTap = photosByTap,
         )
+        if (pineappleLike) PineappleLikeSection(note = pineappleNote?.takeIf { it.isNotBlank() })
 
         when {
             state.isLoading -> {
@@ -388,3 +404,47 @@ private fun OwnProfilePreviewNote() {
         )
     }
 }
+
+/** S2-3b: the Pineapple Like this person sent the viewer, with its full note when there is one (from Swipe). */
+@Composable
+private fun PineappleLikeSection(note: String?) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PROFILE_PINEAPPLE_LIKE_TAG)
+                .clip(PynapliShape.CardShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Star,
+                contentDescription = null,
+                tint = PynapliColors.Accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "Sent you a Pineapple Like",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (note != null) {
+            Text(
+                text = note,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(PROFILE_PINEAPPLE_NOTE_TAG),
+            )
+        }
+    }
+}
+
+internal const val PROFILE_PINEAPPLE_LIKE_TAG = "profile-pineapple-like"
+internal const val PROFILE_PINEAPPLE_NOTE_TAG = "profile-pineapple-note"

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +38,7 @@ import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.CheckCircle
 import com.pynapli.app.design.icons.filled.Person
+import com.pynapli.app.design.icons.filled.Star
 import com.pynapli.app.grid.PartnerMarkCaption
 import com.pynapli.app.media.rememberCachedImageModel
 
@@ -150,6 +153,67 @@ internal fun SwipeOutsideFiltersTag(modifier: Modifier = Modifier) {
                 .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
+
+/**
+ * S2-3b: this person sent the viewer a Pineapple Like (Tinder's Super Like model). The sender chose to
+ * be seen, so the card says so openly, in the Pineapple Like button's look (gold star). Not clickable.
+ */
+@Composable
+internal fun SwipePineappleBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier =
+            modifier
+                .testTag(SwipeTestTags.PINEAPPLE_BADGE)
+                // One announcement for the pill (the star and the label are decoration).
+                .clearAndSetSemantics { contentDescription = PINEAPPLE_BADGE_DESCRIPTION }
+                .clip(PynapliShape.PillShape)
+                .background(PynapliColors.OnPhotoBadgeFill)
+                .border(1.dp, PynapliColors.Accent, PynapliShape.PillShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Star,
+            contentDescription = null,
+            tint = PynapliColors.Accent,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = "Pineapple Like",
+            color = PynapliColors.Accent,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/**
+ * S2-3b: the note sent with a Pineapple Like, on the card under its badge (three lines at most; the
+ * profile sheet shows it in full). Not clickable: the card's bottom tap zone opens the profile.
+ */
+@Composable
+internal fun SwipePineappleNote(
+    note: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = note,
+        color = PynapliColors.OnPhotoPrimary,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            modifier
+                .testTag(SwipeTestTags.PINEAPPLE_NOTE)
+                .widthIn(max = 260.dp)
+                .clip(PynapliShape.CardShape)
+                .background(PynapliColors.OnPhotoBadgeFill)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+internal const val PINEAPPLE_BADGE_DESCRIPTION = "Sent you a Pineapple Like"
 
 @Composable
 internal fun SwipeLinkedPartnerBadge(

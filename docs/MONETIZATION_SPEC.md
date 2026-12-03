@@ -205,11 +205,14 @@ Included:
 - Saved filter presets (every filter itself is free since founder decision 2)
 - Incognito
 - Travel mode
-- Priority Likes (not built. Since the S2-3 review, founder decision 2026-12-02, Pineapple Likes and
-  likes no longer reorder the recipient's Swipe deck on any plan: an undisclosed lift let a Free member
-  work out who liked them, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)". Decided 2026-12-02 (slice S2-3b, not built yet):
-  a Pineapple Like gets a disclosed front-of-deck placement, Tinder Super Like style: the card shows a
-  Pineapple badge and note, so nothing is inferred.)
+- Priority Likes, as the Pineapple Like's disclosed front-of-deck placement (slice S2-3b, 2026-12-02;
+  written, not yet built or run). Ordinary likes never reorder the recipient's Swipe deck on any plan
+  (S2-3 review, founder decision 2026-12-02: an undisclosed lift let a Free member work out who liked
+  them, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"). A Pineapple Like does, openly, Tinder Super Like
+  style: the sender is dealt at the front of the recipient's deck (newest first, at most three a page)
+  with a Pineapple badge and the note, so nothing is inferred. Every recipient sees it, Free included;
+  the paid part is the sender's Pineapple Like allowance below. SWIPE_IMPLEMENTATION_SPEC
+  "Super Like / Pineapple Like".
 - 5 Pineapple Likes every week
 - 1 Boost every month
 - Notes on Pineapple Likes (any Pineapple Like can carry one)
@@ -473,9 +476,9 @@ Recommended:
 
 Rules:
 
-- Prioritizes sender in recipient's Activity. Not in the Swipe deck: likes never reorder it (founder
-  decision 2026-12-02, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"); a disclosed front-of-deck placement
-  is decided for slice S2-3b (see "Priority Likes").
+- Prioritizes sender in recipient's Activity, and (S2-3b) at the front of the recipient's Swipe deck,
+  openly badged with the note (see "Priority Likes"). Ordinary likes never reorder the deck (founder
+  decision 2026-12-02, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)").
 - Can be dismissed.
 - Does not guarantee match.
 - Should not be unlimited.

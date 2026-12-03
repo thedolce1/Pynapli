@@ -468,6 +468,15 @@ depth".
   (SWIPE_IMPLEMENTATION_SPEC "Default Deck / Never-Empty"). Clients show a small "Outside your
   filters" tag. No other field changes: a person mixed into the deck because they liked the viewer
   carries nothing that says so.
+- S2-3b Pineapple Like placement (2026-12-02; written, not yet built or run): `SwipeCardDto.pineappleLike`
+  (Boolean, default false) and `SwipeCardDto.pineappleNote` (String?, default null, at most 140
+  characters). True when this person holds a live Pineapple Like on the viewer (not rewound; a Travel
+  one only while its trip is active or within 24 h after) and the card is on the viewer's own filters
+  (never on a relaxed card, never on a Psync deck). The server deals the newest such cards first, at
+  most three a page; clients show a Pineapple badge ("Sent you a Pineapple Like") and the note. The note
+  is null without one and never sent without the flag. Ordinary likes set nothing. Older clients ignore
+  both fields. The rewound card (`SwipeRewindResponseDto.card`) sends false and null: a Pineapple card
+  the viewer passes and rewinds comes back unbadged (it is badged again on a later deck).
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity
