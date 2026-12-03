@@ -119,12 +119,12 @@ class ThumbnailRendererTest {
 
         val card = renderer.renderRenditions(stored).card
 
-        // Under the cap: re-encoded at its own size, turned upright.
-        assertEquals(1_080, card.width)
-        assertEquals(1_440, card.height)
+        // 1440 x 1080 stored: capped to 1080 x 810, then turned upright.
+        assertEquals(810, card.width)
+        assertEquals(1_080, card.height)
         val decoded = ImageIO.read(ByteArrayInputStream(card.bytes))
-        val top = Color(decoded.getRGB(540, 100))
-        val bottom = Color(decoded.getRGB(540, 1_340))
+        val top = Color(decoded.getRGB(405, 100))
+        val bottom = Color(decoded.getRGB(405, 980))
         assertTrue(top.red > 180 && top.blue < 90, "top should be red, was $top")
         assertTrue(bottom.blue > 180 && bottom.red < 90, "bottom should be blue, was $bottom")
     }
