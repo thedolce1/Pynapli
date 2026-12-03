@@ -65,8 +65,9 @@ data class PublicProfileDto(
     val distanceMeters: Int? = null,
     val profilePhotoUrl: String? = null,
     val photoUrls: List<String> = emptyList(),
-    // G2-2: stable cache keys ("<assetId>:orig") for [profilePhotoUrl] and, index for index, [photoUrls].
-    // They name the bytes only; the signed URL still guards access.
+    // G2-2: stable cache keys for [profilePhotoUrl] and, index for index, [photoUrls]
+    // ("<assetId>:v1-card-1080" for the card rendition (S2-5b), else "<assetId>:orig"). They name the
+    // bytes only; the signed URL still guards access.
     val profilePhotoCacheKey: String? = null,
     val photoCacheKeys: List<String> = emptyList(),
     // The key the first photo's Grid thumbnail is cached under: the pager paints it while the

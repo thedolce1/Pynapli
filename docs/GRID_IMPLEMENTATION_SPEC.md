@@ -1114,21 +1114,41 @@ This keeps the grid stable and dense.
   every 30 s by default, one replica via JobLock; `PYNAPLI_MEDIA_THUMBNAILS_ENABLED`,
   `_THUMBNAIL_INTERVAL_MS`, `_BACKFILL_PER_TICK`, `_SWEEP_PER_TICK`). Bookkeeping in V130 (DATA_MODEL_SPEC).
 - **Who sees which:** Grid and Favorites tiles, partner minis (Grid, Swipe, profile) and Activity rows
-  get the thumbnail when it is ready, else the original. Swipe cards and the profile pager keep the
-  originals (full-bleed); they carry the first photo's thumbnail key so the pager and the card paint
-  the cached Grid tile first. Locked cards (Section 3) get the thumbnail URL but no cache key.
-  One indexed readiness lookup per page (`MediaImageResolver`); if it fails, originals are served.
+  get the thumbnail when it is ready, else the original. Swipe cards and the profile pager get the
+  card rendition below when it is ready, else the original; they carry the first photo's thumbnail
+  key so the pager and the card paint the cached Grid tile first. Locked cards (Section 3) get the
+  thumbnail URL but no cache key. One indexed readiness lookup per page covers every photo the page
+  shows, for both renditions (`MediaImageResolver`); if it fails, originals are served.
 - Formats ImageIO can't read (WebP, HEIC, CMYK JPEG) and >50 MP originals fail terminally and keep
   the original. Logs carry the asset id and an outcome word, never a URL, key or byte.
 
-### Stable cache keys
+### Card rendition (S2-5b, 2026-12-03; written, not yet built or run)
+
+- **Variant:** `v1-card-1080`: longest side 1080 px, never upscaled (a smaller original is re-encoded
+  at its own size), JPEG q0.82, orientation applied then all metadata stripped
+  (`MediaCardRenditions`, `ThumbnailRenderer.renderRenditions`). 1080 is the app's own upload crop and
+  a full-bleed card at ~2.5-3x; originals from other paths can be up to 15 MB, and the app's q90 is
+  heavier than a card needs. Key `media/{assetId}/v1-card-1080.jpg` next to the thumbnail, same bucket,
+  provider and signature scheme (locally `/v1/media/uploads/local/{assetId}/card`).
+- **Same job as the thumbnail:** one claim, one read of the original, one decode (subsampled for the
+  card) renders both, both are written, and one statement marks both ready after re-checking
+  eligibility (V148 `card_ready_at`; `thumbnail_variant` marks that either object may exist). A photo
+  that already had a ready thumbnail gets the card only, so the thumbnail's bytes and key stay as
+  clients cached them; the backfill finds those (`card_ready_at IS NULL`) in the same bounded batches.
+  The cleanup walk and every retire delete both objects, a half-written card included.
+- **Served by** `MediaImageSet.card()`: the card when ready, else the original with the original's
+  key. Used by the Swipe card (`photoUrls`/`photoCacheKeys`) and the public profile DTO
+  (`profilePhotoUrl`, `photoUrls` and their keys) behind the shared profile pager. Psync's deck refresh
+  re-issues the same rendition it stored. Private-album, chat and verification media never go
+  through it.
 
 Production photo URLs are short-lived signatures whose query changes on every response (CDN
 `Expires`, GCS `X-Goog-Date`); a URL-keyed client cache re-downloads every tile on every refresh,
 the 60 s live refresh included. Every Grid, profile, Swipe and Activity photo DTO therefore carries a
 server-made key next to its URL (`thumbnailCacheKey`, `photoCacheKeys`, `profilePhotoCacheKey`,
 `actorPhotoCacheKey`; additive and defaulted in `:shared`): `"<assetId>:v1-thumb-480"` for the
-thumbnail, `"<assetId>:orig"` for the original, always the key of the URL actually returned. The app
+thumbnail, `"<assetId>:v1-card-1080"` for the card rendition, `"<assetId>:orig"` for the original,
+always the key of the URL actually returned. The app
 passes it as Coil's `memoryCacheKey` and `diskCacheKey` (`media/CachedImageModel.kt`; Coil 3.4 uses
 an explicit memory key as is, and the network fetcher's disk key is `diskCacheKey ?: url`), so a
 re-signed URL for the same bytes is a cache hit. The Grid and Swipe prefetchers use the same keys.
