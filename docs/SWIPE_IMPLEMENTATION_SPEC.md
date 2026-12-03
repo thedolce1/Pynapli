@@ -164,7 +164,7 @@ Rules:
 - Block always overrides match/like state.
 - Unmatch removes the active match and conversation access according to safety policy (see "Unmatch").
 
-## Unmatch (S2-1, 2026-12-01; written, not yet built or run)
+## Unmatch (S2-1, 2026-12-01)
 
 Tinder-like. `POST /v1/swipe/unmatch` `{ targetUserId }` → `{ unmatched: true }`; `MATCH_NOT_FOUND`
 (404) when the pair has no match; rate limited (`unmatch`, 60/h); no risk gate (leaving is a safety exit).
@@ -228,7 +228,7 @@ Behavior:
 
 - Prioritizes the sender in the recipient's Activity.
 - **Front of the recipient's Swipe deck, openly (S2-3b, founder decision 2026-12-02, "what would Tinder
-  do": the Super Like model; written, not yet built or run).** The sender chose to be seen, so nothing
+  do": the Super Like model).** The sender chose to be seen, so nothing
   hidden is revealed. Every plan sees it, Free included. Ordinary likes still never change the deck
   (see "Ranking (S2-3)"). (`SwipeDeckPineapple`, `JdbcSwipeDeckRankSql` `pineapple_likes`,
   `SwipeDeckPlacement`.)
@@ -294,7 +294,7 @@ Current MVP implementation:
 - The server soft-rewinds the previous action, keeps history, and issues a fresh deck session/card token for the restored card.
 - Local queued swipes can be undone before sync.
 - Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction.
-- **Bound (S2-1, 2026-12-01; written, not yet built or run):** only the viewer's single most recent
+- **Bound (S2-1, 2026-12-01):** only the viewer's single most recent
   decision (by `created_at`, rewound or not) can come back: one step, as on Tinder. It must be under
   24 hours old, never a like delivered from Psync (`psync_session_id` set, it belongs to the "liked you
   together" pair), never one with a match, a report or an unmatch, and the person must still be
@@ -550,7 +550,7 @@ being there: appearing to people at the destination, and reaching them.
 - G3-F unverified (no build or device run in the slice): the Android MapView inside the sheet's
   scroll, the web DOM map tracking the sheet, and the iOS Swift side (iosApp/README.md "Destination
   map", needs a Mac).
-- **Reach honesty on Swipe (S2-2, 2026-12-02; written, not yet built or run).** Mirrors the Grid's
+- **Reach honesty on Swipe (S2-2, 2026-12-02).** Mirrors the Grid's
   G3-G line:
   - **The deck says the reach.** `SwipeDeckResponseDto.contactReachMeters` is the viewer's own reach
     from `DestinationReachPolicy.contactReachMetersFor` (the Grid's code path: Free and Social
@@ -709,7 +709,7 @@ Ranking should avoid:
 - Punishing free users so hard the deck feels dead
 - Rewarding spammy behavior
 
-### Ranking (S2-3, 2026-12-02; review fixes 2026-12-02; written, not yet built or run)
+### Ranking (S2-3, 2026-12-02; review fixes 2026-12-02)
 
 What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRelaxation`,
 `SwipeDeckQueryAction`, `SwipeDeckNaturalOrder`):
@@ -806,7 +806,7 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   tail and not after it; Psync unaffected), `SwipeDeckPineapplePlacementTest`,
   `SwipeDeckNaturalOrderTest`, client `SwipePineappleBadgeTest`, `ProfileDetailPineappleLikeTest`.
 
-### Shared candidate pool (S2-5, 2026-12-03; written, not yet built or run)
+### Shared candidate pool (S2-5, 2026-12-03)
 
 Why: since S2-3 every deck order is per viewer, so the old cross-viewer window cache could not serve it,
 and at 100 concurrent viewers in one dense cell (5,000 candidates) decks were about 3x slower than with
@@ -825,8 +825,9 @@ What (`SwipeCandidatePool`, `JdbcSwipeCandidatePoolSql`, `JdbcSwipeDeckQueryActi
   reach the shared value; its SQL is the rank's own text (`deckCandidateJoinsSql`,
   `deckCandidateEligibilitySql`, `RelaxLevels` without the partner gate, the Grid tiers).
 - **Per viewer, after the pool**, ONE statement (`selectFromSwipePool`) unnests the pool, anti-joins
-  self, the viewer's live decisions (one scan, the rank's own `viewer_swiped`, pass recycling included)
-  and the deck's exclusion set (hash anti-join), adds the couple half of "Prefer verified" by running
+  self, the viewer's live decisions (one scan, the rank's own `viewer_swiped`, pass recycling included:
+  the unmatch, block and report probes run only for an old pass that meets a pool row, never across a
+  heavy swiper's whole history) and the deck's exclusion set (hash anti-join), adds the couple half of "Prefer verified" by running
   the badge predicate for this viewer on couple candidates only, orders by (rung, tier, soft score
   desc, band, `pynapli_order_tiebreak(viewer seed, id)`, id) exactly as the uncached rank, and returns
   the first 250 unboosted and 250 boosted ids (the 200-id order window plus a 50-row margin) and the
@@ -835,7 +836,8 @@ What (`SwipeCandidatePool`, `JdbcSwipeCandidatePoolSql`, `JdbcSwipeDeckQueryActi
   runs again on live data and the stored natural order (V145), the Boost slots and the Pineapple
   placement (S2-3b) come out exactly as from an uncached rank. A profile hidden, deleted or banned, a
   block or a swipe within the TTL never ships. If the re-rank drops more rows than the margin covers
-  while the order was longer than the window, the deck ranks uncached. Whether the stored order is
+  while an order was longer than the window, the deck ranks uncached (counted over the whole selection,
+  so a deep Pineapple sender never fills a dropped ordinary slot and stays Pineapple-only). Whether the stored order is
   complete comes from the pool order's own counts, so a dropped row never ends a deck early.
 - **The uncached rank** also reads the viewer's live decisions once (`viewer_swiped`, a hash anti-join)
   instead of a correlated probe per candidate; same rows.
@@ -877,20 +879,32 @@ Size, TTL and Redis:
 - **Redis** (production, wired when Redis is present): key `swipe:pool:v1:<40 hex>`, the HMAC
   (`SwipeRankingKey`) of the canonical key, so no cell or filter is readable in key names; value a
   binary codec in Base64 (`SwipePoolCodec`: 14-byte header, 24 bytes a row; about 160 KB for 5,000
-  candidates, 640 KB at the 20,000 cap); a decoded per-instance copy in front (bounded, single-flight
-  per instance; best effort across instances); any Redis error or a blob that does not decode falls open
-  to the database. Without Redis an in-memory pool per instance is used.
+  candidates, 640 KB at the 20,000 cap), on its own Lettuce connection so large values never queue
+  presence or nonce commands; a read waits at most 200 ms and a write is not waited for; a decoded
+  per-instance copy in front (bounded, single-flight per instance, a waiter loads itself after 2 s; best
+  effort across instances); any Redis error, timeout or a blob that does not decode falls open to the
+  database. Without Redis an in-memory pool per instance is used.
 - **Metrics:** request profile counters `swipe.pool.hit`, `.miss`, `.bypass`, `.oversize`, `.fallback`
   and spans `swipe.deck.repo.pool`, `swipe.deck.repo.poolOrder`.
 - Tests: `SwipeCandidatePoolIntegrationTest` (cross-viewer equivalence both ways with different blocks,
   hides, swipes, unmatches, Pineapple Likes and partner visibility, card for card against the uncached
   deck, and no Pineapple badge crossing viewers; a dense cell of 320 candidates, past the 250-id fetch,
   so the pool statement's own order decides the window, with a deep Pineapple sender; staleness; Psync bypass; Travel keyed by the travel
-  cell; oversize; Redis fail-open and two replicas sharing a pool; two ladders, two pools),
+  cell; oversize; Redis fail-open and two replicas sharing a pool; two ladders, two pools; a viewer who
+  passed on a third of a 500-candidate cell never falls back to an uncached rank, and pass recycling
+  holds), every shared-pool run asserting the pool actually served a deck,
   `SwipeCandidatePoolTest` (codec, key canonicalisation, eligibility, in-memory TTL, bound and
   single-flight), and every case of `SwipeRankingIntegrationTest` and `SwipePineappleFrontIntegrationTest`
-  now runs twice, uncached and through one shared pool. The Swipe load test
-  (`scripts/swipe-api-load-test.ps1`) must be rerun before this ships.
+  now runs twice, uncached and through one shared pool. Filter key sets are percent-escaped
+  (`keyJoin`), so two filter sets never share a key.
+- **Measured** (2026-12-03, `scripts/swipe-api-load-test.ps1`, 100 concurrent viewers, 5,000 candidates
+  in one cell, one dev machine running API, Postgres and Redis; two alternating pairs against the
+  S2-3b build, i.e. main before this slice): rank p50 1,089-1,139 ms -> 408-433 ms on a first deck,
+  1,983-2,061 -> 460-485 ms with relaxed filters, 1,676-1,690 -> 493-499 ms with Boost; whole first-deck
+  request p50 about 3.0 s -> 1.7 s, zero errors. Still above the pre-S2-3 shared window cache (first
+  deck p50 about 1.3 s): the per-viewer pool statement is about 30 ms alone (EXPLAIN, a viewer with
+  4,000 old passes: one hash anti-join, recycling probes only on matched rows) but 260 ms under this
+  contention. Next lever, if production numbers need it: order the pool in Kotlin.
 
 ## Default Deck / Never-Empty
 
@@ -1149,7 +1163,7 @@ Network:
 
 Load proof: `scripts/swipe-api-load-test.ps1` (run history in git).
 
-### Stale deck sessions (S2-1, 2026-12-01; written, not yet built or run)
+### Stale deck sessions (S2-1, 2026-12-01)
 
 An idle or offline user never gets stuck and never silently loses a queued swipe.
 
@@ -1174,7 +1188,7 @@ An idle or offline user never gets stuck and never silently loses a queued swipe
   (index `idx_swipe_deck_sessions_generated_at`, V143). Pruning never removes a session whose cards the
   server would still accept, nor the 24 hours of dealt cards the Viewed Me rule reads.
 
-### Viewed Me from Swipe (founder decision 2026-12-01; written, not yet built or run)
+### Viewed Me from Swipe (founder decision 2026-12-01)
 
 Opening or expanding a profile from Swipe does not record a Viewed Me row (Tinder doesn't reveal
 browsing); Grid, Activity and chat opens still do. Swipe opens call `GET /v1/profiles/{id}?source=swipe`
@@ -1193,7 +1207,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Rewind is server-aware for the latest eligible Like/Pass/Pineapple Like and local queued
   actions. **Pineapple Like inventory is refunded atomically** with the rewind
   (`swipe_actions.consumed_inventory_id`, same transaction).
-- [ ] S2-1 correctness and safety (written 2026-12-01, not yet built or run): stale deck recovery
+- [x] S2-1 correctness and safety (2026-12-01): stale deck recovery
   (24-hour card-token window, client re-deal keeping the queue), unmatch, like-back target rule
   (inactive / deleted / hidden / quarantined / terminated likers refused), `isSwipeActionTargetEligible`
   checks blocks itself, rewind bound (single latest decision, 24 h, never Psync-delivered), deck
@@ -1233,7 +1247,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Never-empty deck: `SwipeDeckRelaxation` relaxes soft filters when a deck is below low water
   (a ladder since S2-3, see the S2-3 item); dealbreakers, identity filters (gender/orientation) and
   "Verified couples only" stay hard.
-- [ ] S2-3 ranking (written 2026-12-02, review fixes the same day, not yet built or run): Grid tiers,
+- [x] S2-3 ranking (2026-12-02, review fixes the same day): Grid tiers,
   order by visible group (rung, tier, soft score, public band) then a keyed daily tiebreak, likes never
   touching the order (founder decision 2026-12-02; every sort key is a function of the viewer, the day
   and that one card), couple-verified in "Prefer verified", passes recycling after 30 days (V146
@@ -1241,7 +1255,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   it; later pages re-rank the session's stored natural order (V145) (see "Ranking (S2-3)"). Tests:
   `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest`,
   `SwipeOutsideFiltersTagTest`.
-- [ ] S2-5 Swipe scale (written 2026-12-03, not yet built or run): a shared, viewer-free candidate
+- [x] S2-5 Swipe scale (2026-12-03): a shared, viewer-free candidate
   pool (cell, radius, filters, ladder; Redis, 15 s TTL, 20,000-row cap, TTL 0 = off) with each viewer's
   exclusions, keyed order, couple score and Pineapple senders applied after it and the top re-ranked
   live; the uncached swiped check as one anti-join (see "Shared candidate pool (S2-5)"). Tests:
