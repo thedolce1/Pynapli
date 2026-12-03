@@ -79,12 +79,13 @@ class LocalMediaUploadStorage(
         )
     }
 
-    /** Removes a stored upload, its metadata and its grid thumbnail; a missing file is not an error. */
+    /** Removes a stored upload, its metadata, its grid thumbnail and card rendition; a missing file is not an error. */
     fun deleteUpload(mediaAssetId: UUID) {
         val paths = mediaAssetId.localPaths()
         Files.deleteIfExists(paths.dataPath)
         Files.deleteIfExists(paths.metadataPath)
         Files.deleteIfExists(paths.thumbnailPath)
+        Files.deleteIfExists(paths.cardPath)
     }
 
     /** Server-made grid thumbnail (MediaThumbnailService); no client route ever writes it. */
@@ -107,12 +108,33 @@ class LocalMediaUploadStorage(
         Files.deleteIfExists(mediaAssetId.localPaths().thumbnailPath)
     }
 
+    /** Server-made card rendition (S2-5b, MediaThumbnailService); no client route ever writes it. */
+    fun saveCard(
+        mediaAssetId: UUID,
+        bytes: ByteArray,
+    ) {
+        val paths = mediaAssetId.localPaths()
+        Files.createDirectories(paths.cardPath.parent)
+        Files.write(paths.cardPath, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
+    }
+
+    fun loadCard(mediaAssetIdText: String): ByteArray {
+        val paths = mediaAssetIdText.toUuidOrThrow().localPaths()
+        if (!Files.exists(paths.cardPath)) throw MediaException("MEDIA_ASSET_NOT_FOUND")
+        return Files.readAllBytes(paths.cardPath)
+    }
+
+    fun deleteCard(mediaAssetId: UUID) {
+        Files.deleteIfExists(mediaAssetId.localPaths().cardPath)
+    }
+
     private fun UUID.localPaths(): LocalMediaUploadPaths {
         val assetDirectory = rootDirectory.resolve(toString().take(2)).normalize()
         return LocalMediaUploadPaths(
             dataPath = assetDirectory.resolve("$this.bin"),
             metadataPath = assetDirectory.resolve("$this.meta"),
             thumbnailPath = assetDirectory.resolve("$this.thumb.jpg"),
+            cardPath = assetDirectory.resolve("$this.card.jpg"),
         )
     }
 
@@ -149,4 +171,5 @@ private data class LocalMediaUploadPaths(
     val dataPath: Path,
     val metadataPath: Path,
     val thumbnailPath: Path,
+    val cardPath: Path,
 )

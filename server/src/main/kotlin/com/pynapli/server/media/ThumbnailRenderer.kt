@@ -26,6 +26,11 @@ import kotlin.math.roundToInt
  *   the JFIF header ImageIO writes by default, so EXIF (GPS, camera, time) never survives.
  * - Uses in-memory ImageIO streams only, so no photo bytes touch a temp file.
  *
+ * [renderRenditions] makes the card-size rendition ([MediaCardRenditions], S2-5b) and the thumbnail
+ * from ONE decode of the original, subsampled for the larger of the two, so the card is never made
+ * from a decode sized for the 480 px thumbnail. Same rules for both: never upscaled, orientation
+ * applied, no metadata.
+ *
  * Throws [ThumbnailRenderException] when the input can't be made into a thumbnail (anything but JPEG
  * or PNG, e.g. WebP, HEIC, GIF, BMP, TIFF; a CMYK JPEG; more than 24 MP; a corrupt file). That is
  * terminal for the asset: surfaces keep using the original.
@@ -34,21 +39,47 @@ class ThumbnailRenderer(
     private val maxEdgePx: Int = MediaThumbnails.MAX_EDGE_PX,
     private val quality: Float = MediaThumbnails.JPEG_QUALITY,
     private val maxSourcePixels: Long = DEFAULT_MAX_SOURCE_PIXELS,
+    private val cardMaxEdgePx: Int = MediaCardRenditions.MAX_EDGE_PX,
+    private val cardQuality: Float = MediaCardRenditions.JPEG_QUALITY,
 ) {
     init {
         // Process-wide, and what we want everywhere: no disk cache for image streams.
         ImageIO.setUseCache(false)
     }
 
-    fun render(original: ByteArray): RenderedThumbnail {
+    /** The Grid thumbnail only. */
+    fun render(original: ByteArray): RenderedThumbnail =
+        guarded(original) {
+            val orientation = ExifOrientation.read(original)
+            val decoded = decodeSubsampled(original, maxEdgePx)
+            sized(decoded, orientation, maxEdgePx, quality)
+        }
+
+    /**
+     * The card rendition and (when [includeThumbnail]) the Grid thumbnail, from one decode. The
+     * thumbnail is skipped when the asset already has a ready one (the card backfill): its object and
+     * cache key stay exactly as clients cached them.
+     */
+    fun renderRenditions(
+        original: ByteArray,
+        includeThumbnail: Boolean = true,
+    ): RenderedRenditions =
+        guarded(original) {
+            val orientation = ExifOrientation.read(original)
+            val decoded = toOpaqueRgb(decodeSubsampled(original, max(maxEdgePx, cardMaxEdgePx)))
+            RenderedRenditions(
+                thumbnail = if (includeThumbnail) sized(decoded, orientation, maxEdgePx, quality) else null,
+                card = sized(decoded, orientation, cardMaxEdgePx, cardQuality),
+            )
+        }
+
+    private inline fun <T> guarded(
+        original: ByteArray,
+        block: () -> T,
+    ): T {
         if (original.isEmpty()) throw ThumbnailRenderException("EMPTY")
         return try {
-            val orientation = ExifOrientation.read(original)
-            val decoded = decodeSubsampled(original)
-            val scaled = scaleToFit(decoded, maxEdgePx)
-            val upright = ExifOrientation.apply(scaled, orientation)
-            val bytes = encodeJpeg(upright)
-            RenderedThumbnail(bytes = bytes, width = upright.width, height = upright.height)
+            block()
         } catch (error: ThumbnailRenderException) {
             throw error
         } catch (error: Exception) {
@@ -57,7 +88,21 @@ class ThumbnailRenderer(
         }
     }
 
-    private fun decodeSubsampled(original: ByteArray): BufferedImage {
+    private fun sized(
+        decoded: BufferedImage,
+        orientation: Int,
+        maxEdge: Int,
+        jpegQuality: Float,
+    ): RenderedThumbnail {
+        val scaled = scaleToFit(decoded, maxEdge)
+        val upright = ExifOrientation.apply(scaled, orientation)
+        return RenderedThumbnail(bytes = encodeJpeg(upright, jpegQuality), width = upright.width, height = upright.height)
+    }
+
+    private fun decodeSubsampled(
+        original: ByteArray,
+        targetEdgePx: Int,
+    ): BufferedImage {
         MemoryCacheImageInputStream(ByteArrayInputStream(original)).use { input ->
             // JPEG and PNG only, chosen by the file's own signature and read with that format's reader:
             // never whichever reader the bytes happen to select (GIF, BMP, TIFF, WBMP and any plugin on
@@ -75,7 +120,7 @@ class ThumbnailRenderer(
                 if (width.toLong() * height.toLong() > maxSourcePixels) throw ThumbnailRenderException("TOO_MANY_PIXELS")
                 val param: ImageReadParam = reader.defaultReadParam
                 // Subsample down to no less than twice the target, then filter the rest of the way.
-                val factor = (max(width, height) / (maxEdgePx * 2)).coerceAtLeast(1)
+                val factor = (max(width, height) / (targetEdgePx * 2)).coerceAtLeast(1)
                 if (factor > 1) param.setSourceSubsampling(factor, factor, 0, 0)
                 return try {
                     reader.read(0, param)
@@ -91,7 +136,10 @@ class ThumbnailRenderer(
         }
     }
 
-    private fun encodeJpeg(image: BufferedImage): ByteArray {
+    private fun encodeJpeg(
+        image: BufferedImage,
+        quality: Float,
+    ): ByteArray {
         val writer =
             ImageIO.getImageWritersByFormatName("jpeg").asSequence().firstOrNull()
                 ?: throw ThumbnailRenderException("NO_JPEG_WRITER")
@@ -137,7 +185,7 @@ class ThumbnailRenderer(
             val scale = if (longest > maxEdge) maxEdge.toDouble() / longest else 1.0
             val targetWidth = (source.width * scale).roundToInt().coerceAtLeast(1)
             val targetHeight = (source.height * scale).roundToInt().coerceAtLeast(1)
-            var current = source.toOpaqueRgb()
+            var current = toOpaqueRgb(source)
             // Halve while more than 2x away: single-step bilinear from far above aliases badly.
             while (current.width / 2 >= targetWidth && current.height / 2 >= targetHeight) {
                 current = current.resized(current.width / 2, current.height / 2)
@@ -148,15 +196,16 @@ class ThumbnailRenderer(
             return current
         }
 
-        private fun BufferedImage.toOpaqueRgb(): BufferedImage {
-            if (type == BufferedImage.TYPE_INT_RGB) return this
-            val rgb = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        /** Converted once per decode: [scaleToFit] then reuses it as is for every size. */
+        internal fun toOpaqueRgb(source: BufferedImage): BufferedImage {
+            if (source.type == BufferedImage.TYPE_INT_RGB) return source
+            val rgb = BufferedImage(source.width, source.height, BufferedImage.TYPE_INT_RGB)
             val graphics = rgb.createGraphics()
             try {
                 // A transparent PNG becomes white-backed, never black.
                 graphics.color = Color.WHITE
-                graphics.fillRect(0, 0, width, height)
-                graphics.drawImage(this, 0, 0, null)
+                graphics.fillRect(0, 0, source.width, source.height)
+                graphics.drawImage(source, 0, 0, null)
             } finally {
                 graphics.dispose()
             }
@@ -185,6 +234,12 @@ class RenderedThumbnail(
     val bytes: ByteArray,
     val width: Int,
     val height: Int,
+)
+
+/** One decode's outputs: the card rendition, and the thumbnail unless it was already ready. */
+class RenderedRenditions(
+    val thumbnail: RenderedThumbnail?,
+    val card: RenderedThumbnail,
 )
 
 class ThumbnailRenderException(

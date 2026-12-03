@@ -11,10 +11,10 @@ import java.time.Duration
 import java.util.UUID
 
 /**
- * Storage for grid thumbnails: reads the stored (already screened) original, writes and deletes the
- * derived object at [mediaThumbnailObjectKey]. Same bucket/provider as the original, so the same
- * signature scheme guards reads. Implementations never log URLs, object keys or bytes: asset id and
- * HTTP status only.
+ * Storage for the server-made renditions: reads the stored (already screened) original, writes and
+ * deletes the derived objects at [mediaThumbnailObjectKey] (Grid thumbnail) and [mediaCardObjectKey]
+ * (card rendition, S2-5b). Same bucket/provider as the original, so the same signature scheme guards
+ * reads. Implementations never log URLs, object keys or bytes: asset id and HTTP status only.
  */
 interface MediaThumbnailStore {
     /** True when this store can serve assets stored under [storageProvider]. */
@@ -34,6 +34,18 @@ interface MediaThumbnailStore {
         storageBucket: String,
         mediaAssetId: UUID,
     ): Boolean
+
+    suspend fun writeCard(
+        source: ThumbnailSource,
+        bytes: ByteArray,
+    )
+
+    /** True when the card object is gone afterwards (including when it never existed). */
+    suspend fun deleteCard(
+        storageProvider: String,
+        storageBucket: String,
+        mediaAssetId: UUID,
+    ): Boolean
 }
 
 /** What the generator needs to find an original: read from the claimed row, never from a client. */
@@ -43,6 +55,9 @@ data class ThumbnailSource(
     val storageBucket: String,
     val storageObjectKey: String,
     val byteSize: Long,
+    // S2-5b: the Grid thumbnail is already ready (a card backfill): only the card is made, and the
+    // thumbnail object clients cached stays untouched.
+    val thumbnailReady: Boolean = false,
 )
 
 /**
@@ -85,6 +100,29 @@ class GcsMediaThumbnailStore(
     override suspend fun writeThumbnail(
         source: ThumbnailSource,
         bytes: ByteArray,
+    ) = writeDerived(source.storageBucket, mediaThumbnailObjectKey(source.mediaAssetId), bytes)
+
+    override suspend fun writeCard(
+        source: ThumbnailSource,
+        bytes: ByteArray,
+    ) = writeDerived(source.storageBucket, mediaCardObjectKey(source.mediaAssetId), bytes)
+
+    override suspend fun deleteThumbnail(
+        storageProvider: String,
+        storageBucket: String,
+        mediaAssetId: UUID,
+    ): Boolean = deleteDerived(storageProvider, storageBucket, mediaThumbnailObjectKey(mediaAssetId))
+
+    override suspend fun deleteCard(
+        storageProvider: String,
+        storageBucket: String,
+        mediaAssetId: UUID,
+    ): Boolean = deleteDerived(storageProvider, storageBucket, mediaCardObjectKey(mediaAssetId))
+
+    private suspend fun writeDerived(
+        storageBucket: String,
+        objectKey: String,
+        bytes: ByteArray,
     ) {
         withContext(Dispatchers.IO) {
             // Content-Type is signed, so the object is always stored as a JPEG. No create-only
@@ -93,8 +131,8 @@ class GcsMediaThumbnailStore(
             val signed =
                 signedUrlFactory.sign(
                     method = "PUT",
-                    bucket = source.storageBucket,
-                    objectKey = mediaThumbnailObjectKey(source.mediaAssetId),
+                    bucket = storageBucket,
+                    objectKey = objectKey,
                     ttl = Duration.ofMinutes(1),
                     extraSignedHeaders = headers,
                 )
@@ -107,14 +145,14 @@ class GcsMediaThumbnailStore(
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                     .build()
             val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
-            if (status !in 200..299) throw IOException("thumbnail write returned HTTP $status")
+            if (status !in 200..299) throw IOException("rendition write returned HTTP $status")
         }
     }
 
-    override suspend fun deleteThumbnail(
+    private suspend fun deleteDerived(
         storageProvider: String,
         storageBucket: String,
-        mediaAssetId: UUID,
+        objectKey: String,
     ): Boolean {
         if (!supports(storageProvider)) return false
         return withContext(Dispatchers.IO) {
@@ -123,7 +161,7 @@ class GcsMediaThumbnailStore(
                     signedUrlFactory.sign(
                         method = "DELETE",
                         bucket = storageBucket,
-                        objectKey = mediaThumbnailObjectKey(mediaAssetId),
+                        objectKey = objectKey,
                         ttl = Duration.ofMinutes(1),
                     )
                 val request =
@@ -146,7 +184,7 @@ class GcsMediaThumbnailStore(
     }
 }
 
-/** Local/test storage: the thumbnail sits next to the upload as `{assetId}.thumb.jpg`. */
+/** Local/test storage: the thumbnail and card sit next to the upload as `{assetId}.thumb.jpg` / `{assetId}.card.jpg`. */
 class LocalMediaThumbnailStore(
     private val storage: LocalMediaUploadStorage,
 ) : MediaThumbnailStore {
@@ -172,6 +210,23 @@ class LocalMediaThumbnailStore(
     ): Boolean =
         withContext(Dispatchers.IO) {
             storage.deleteThumbnail(mediaAssetId)
+            true
+        }
+
+    override suspend fun writeCard(
+        source: ThumbnailSource,
+        bytes: ByteArray,
+    ) {
+        withContext(Dispatchers.IO) { storage.saveCard(source.mediaAssetId, bytes) }
+    }
+
+    override suspend fun deleteCard(
+        storageProvider: String,
+        storageBucket: String,
+        mediaAssetId: UUID,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            storage.deleteCard(mediaAssetId)
             true
         }
 }
