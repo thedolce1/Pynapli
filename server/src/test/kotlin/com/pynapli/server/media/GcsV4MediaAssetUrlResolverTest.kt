@@ -1,11 +1,14 @@
 package com.pynapli.server.media
 
 import com.google.auth.oauth2.ServiceAccountCredentials
+import com.pynapli.server.psync.MediaUrlRendition
+import com.pynapli.server.psync.mediaUrlTargetOrNull
 import java.security.KeyPairGenerator
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,5 +71,42 @@ class GcsV4MediaAssetUrlResolverTest {
             )
         val url = resolver.publicContentUrl(UUID.randomUUID())
         assertTrue(url.contains("X-Goog-Expires=900"), url)
+    }
+
+    @Test
+    fun gcsSignsTheCardRenditionNextToTheOriginalAndPsyncReadsItBack() {
+        val resolver = GcsV4MediaAssetUrlResolver(storageBucket = "pynapli-prod-media", signedUrlFactory = factory)
+        val assetId = UUID.fromString("11111111-2222-3333-4444-555555555555")
+
+        val url = resolver.cardContentUrl(assetId)
+
+        assertTrue(
+            url.startsWith("https://storage.googleapis.com/pynapli-prod-media/media/$assetId/v1-card-1080.jpg?"),
+            "unexpected URL: $url",
+        )
+        assertTrue(Regex("&X-Goog-Signature=[0-9a-f]+$").containsMatchIn(url), url)
+        val target = url.mediaUrlTargetOrNull()
+        assertEquals(assetId, target?.mediaAssetId)
+        assertEquals(MediaUrlRendition.CARD, target?.rendition)
+    }
+
+    @Test
+    fun cdnSignsTheCardRenditionNextToTheOriginalAndPsyncReadsItBack() {
+        val cdnFactory =
+            CdnSignedUrlFactory(
+                keyName = "pynapli-media-key",
+                base64UrlKey = Base64.getUrlEncoder().encodeToString(ByteArray(16) { (it + 1).toByte() }),
+                clock = fixedClock,
+            )
+        val resolver = CdnMediaAssetUrlResolver(cdnBaseUrl = "https://cdn.pynapli.test/", signedUrlFactory = cdnFactory)
+        val assetId = UUID.fromString("11111111-2222-3333-4444-555555555555")
+
+        val url = resolver.cardContentUrl(assetId)
+
+        assertTrue(url.startsWith("https://cdn.pynapli.test/media/$assetId/v1-card-1080.jpg?Expires="), "unexpected URL: $url")
+        assertTrue(url.contains("&KeyName=pynapli-media-key&Signature="), url)
+        val target = url.mediaUrlTargetOrNull()
+        assertEquals(assetId, target?.mediaAssetId)
+        assertEquals(MediaUrlRendition.CARD, target?.rendition)
     }
 }

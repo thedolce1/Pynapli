@@ -44,6 +44,10 @@ class MediaThumbnailIntegrationTest {
         store.reads.clear()
         store.thumbnailWrites.set(0)
         store.beforeWrite = {}
+        store.beforeDelete = {}
+        store.failWriteCard = false
+        store.failDeleteCard = false
+        store.failDeleteThumbnail = false
     }
 
     @Test
@@ -264,7 +268,7 @@ class MediaThumbnailIntegrationTest {
             val asset = mediaService(flagged = false).upload(owner, "profile")
             thumbnails.generate(asset)
             // As made before S2-5b: a ready thumbnail and no card.
-            execute("UPDATE media_assets SET card_ready_at = NULL WHERE id = ?", asset)
+            execute("UPDATE media_assets SET card_ready_at = NULL, card_variant = NULL WHERE id = ?", asset)
             store.cards.clear()
             store.thumbnailWrites.set(0)
             val thumbnailBytes = store.objects.getValue(asset)
@@ -289,7 +293,7 @@ class MediaThumbnailIntegrationTest {
             val owner = dataSource.insertVerificationUser("Owner")
             val asset = mediaService(flagged = false).upload(owner, "profile")
             thumbnails.generate(asset)
-            execute("UPDATE media_assets SET card_ready_at = NULL WHERE id = ?", asset)
+            execute("UPDATE media_assets SET card_ready_at = NULL, card_variant = NULL WHERE id = ?", asset)
             store.cards.clear()
             store.originals[asset] = "RIFF....WEBP".toByteArray()
 
@@ -325,6 +329,214 @@ class MediaThumbnailIntegrationTest {
             assertTrue(store.cards.isEmpty())
             assertTrue(store.objects.isEmpty())
             assertNull(variantOf(asset))
+        }
+
+    @Test
+    fun aCardOnlyBackfillThatLosesTheRaceWithARemovalLeavesNeitherObjectStanding() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            // As made before S2-5b: a ready thumbnail and no card.
+            execute("UPDATE media_assets SET card_ready_at = NULL, card_variant = NULL WHERE id = ?", asset)
+            store.cards.clear()
+            store.thumbnailWrites.set(0)
+            // A moderator removes the photo between the claim and the ready mark of the card backfill.
+            store.beforeWrite = { id -> setModerationStatus(id, "removed") }
+
+            assertEquals(ThumbnailOutcome.RETIRED, thumbnails.generate(asset))
+
+            assertEquals(0, store.thumbnailWrites.get(), "the card backfill wrote no thumbnail")
+            assertFalse(store.cards.containsKey(asset), "the card it wrote is deleted")
+            assertFalse(store.objects.containsKey(asset), "and the thumbnail goes with it")
+            assertNull(variantOf(asset))
+            assertNull(cardVariantOf(asset))
+            assertFalse(thumbnailReady(asset))
+            assertFalse(cardReady(asset))
+        }
+
+    @Test
+    fun aCardAnOlderReplicaDoesNotKnowAboutIsStillRetiredByTheWalk() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            setModerationStatus(asset, "removed")
+            // A replica from before V148 sweeps first: it deletes the thumbnail and clears its columns.
+            olderReplicaRetiresTheThumbnail(asset)
+            assertTrue(store.cards.containsKey(asset), "test setup: the card object still stands")
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset), "and its marker survived")
+
+            val sweep = thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null)
+
+            assertEquals(1, sweep.retired)
+            assertFalse(store.cards.containsKey(asset))
+            assertNull(cardVariantOf(asset))
+            assertFalse(cardReady(asset))
+        }
+
+    @Test
+    fun aCardLeftReadyByAnOlderReplicasSweepIsNotServedAndIsRemadeOnceThePhotoIsBack() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            setModerationStatus(asset, "removed")
+            olderReplicaRetiresTheThumbnail(asset)
+            // Approved again: eligible, card_ready_at still set, no thumbnail.
+            setModerationStatus(asset, "approved")
+            assertTrue(cardReady(asset), "test setup: the older replica left card_ready_at")
+
+            assertEquals(ReadyRenditions.NONE, repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT))
+            assertEquals("$asset:orig", assertNotNull(resolver().forAssets(listOf(asset)).card(asset)).cacheKey)
+
+            val run = thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null)
+
+            assertEquals(1, run.generated, "the backfill picks up a card without a ready thumbnail")
+            assertTrue(store.objects.containsKey(asset))
+            assertTrue(store.cards.containsKey(asset))
+            assertEquals(ReadyRenditions(setOf(asset), setOf(asset)), repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT))
+        }
+
+    @Test
+    fun aPhotoApprovedAgainWhileTheSweepRetiresItKeepsItsMarkersLosesReadinessAndIsRemade() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            setModerationStatus(asset, "removed")
+            // The walk read the row as ineligible; the photo is approved again before the row is cleared.
+            var reapproved = false
+            store.beforeDelete = { id ->
+                if (!reapproved) {
+                    reapproved = true
+                    setModerationStatus(id, "approved")
+                }
+            }
+
+            val sweep = thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null)
+
+            assertEquals(0, sweep.retired, "the row is not forgotten")
+            assertTrue(store.objects.isEmpty())
+            assertTrue(store.cards.isEmpty())
+            assertEquals(MediaThumbnails.VARIANT, variantOf(asset), "a generator may write again: the markers stay")
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset))
+            assertFalse(thumbnailReady(asset), "nothing deleted is served")
+            assertFalse(cardReady(asset))
+            assertEquals(ReadyRenditions.NONE, repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT))
+
+            store.beforeDelete = {}
+            val again = thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null)
+
+            assertEquals(1, again.generated, "the backfill makes both again")
+            assertTrue(store.objects.containsKey(asset))
+            assertTrue(store.cards.containsKey(asset))
+            assertEquals(ReadyRenditions(setOf(asset), setOf(asset)), repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT))
+        }
+
+    @Test
+    fun aGeneratorWhoseClaimARetireReleasedCannotMarkReady() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            assertNotNull(repository.claim(asset, MediaThumbnails.VARIANT))
+            // A retire that found the photo eligible (it may have deleted what this generator wrote).
+            assertFalse(repository.clearVariant(asset))
+
+            assertFalse(repository.markReady(asset, MediaThumbnails.VARIANT))
+            assertFalse(thumbnailReady(asset))
+            assertEquals(MediaThumbnails.VARIANT, variantOf(asset))
+            assertTrue(asset in repository.listMissing(50), "the backfill takes it again")
+        }
+
+    @Test
+    fun aFailedDeleteOfEitherObjectKeepsBothMarkers() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            setModerationStatus(asset, "removed")
+
+            store.failDeleteCard = true
+            assertEquals(0, thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null).retired)
+            assertTrue(store.cards.containsKey(asset))
+            assertEquals(MediaThumbnails.VARIANT, variantOf(asset))
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset))
+
+            store.failDeleteCard = false
+            store.failDeleteThumbnail = true
+            store.objects[asset] = byteArrayOf(1)
+            assertEquals(0, thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null).retired)
+            assertTrue(store.objects.containsKey(asset))
+            assertEquals(MediaThumbnails.VARIANT, variantOf(asset))
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset))
+
+            store.failDeleteThumbnail = false
+            assertEquals(1, thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null).retired)
+            assertTrue(store.objects.isEmpty())
+            assertTrue(store.cards.isEmpty())
+            assertNull(variantOf(asset))
+            assertNull(cardVariantOf(asset))
+        }
+
+    @Test
+    fun aCardWriteFailureDuringACardBackfillIsRetriedAndTheThumbnailKeepsServing() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            thumbnails.generate(asset)
+            execute("UPDATE media_assets SET card_ready_at = NULL, card_variant = NULL WHERE id = ?", asset)
+            store.cards.clear()
+            store.failWriteCard = true
+
+            assertEquals(ThumbnailOutcome.RETRY, thumbnails.generate(asset))
+
+            assertEquals(1, attemptsOf(asset))
+            assertTrue(store.objects.containsKey(asset))
+            assertEquals(ReadyRenditions(setOf(asset), emptySet()), repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT))
+            assertEquals("$asset:v1-thumb-480", assertNotNull(resolver().forAssets(listOf(asset)).tile(asset)).cacheKey)
+            // The write may have committed though it reported failure: the card marker stays.
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset))
+        }
+
+    @Test
+    fun aFreshPhotoWhoseCardWriteFailsKeepsBothMarkersUntilTheSweepRetiresIt() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val asset = mediaService(flagged = false).upload(owner, "profile")
+            store.failWriteCard = true
+
+            assertEquals(ThumbnailOutcome.RETRY, thumbnails.generate(asset))
+
+            assertTrue(store.objects.containsKey(asset), "test setup: the thumbnail was written")
+            assertEquals(MediaThumbnails.VARIANT, variantOf(asset))
+            assertEquals(MediaCardRenditions.VARIANT, cardVariantOf(asset))
+            assertFalse(thumbnailReady(asset))
+            assertTrue(repository.readyRenditionsAmong(listOf(asset), MediaThumbnails.VARIANT).thumbnails.isEmpty())
+
+            setModerationStatus(asset, "removed")
+            thumbnails.reconcile(backfillLimit = 50, sweepLimit = 50, sweepAfter = null)
+
+            assertTrue(store.objects.isEmpty())
+            assertNull(variantOf(asset))
+            assertNull(cardVariantOf(asset))
+        }
+
+    @Test
+    fun eligibleRenditionsTellAnIneligiblePhotoFromOneWithNothingReady() =
+        runBlocking {
+            val owner = dataSource.insertVerificationUser("Owner")
+            val media = mediaService(flagged = false)
+            val ready = media.upload(owner, "profile")
+            val notYet = media.upload(owner, "profile")
+            val removed = media.upload(owner, "profile")
+            thumbnails.generate(ready)
+            setModerationStatus(removed, "removed")
+
+            val status = repository.eligibleRenditionsAmong(listOf(ready, notYet, removed), MediaThumbnails.VARIANT)
+
+            assertEquals(setOf(ready, notYet), status.eligible)
+            assertEquals(ReadyRenditions(setOf(ready), setOf(ready)), status.ready)
         }
 
     @Test
@@ -384,6 +596,32 @@ class MediaThumbnailIntegrationTest {
             setModerationStatus(ready, "removed")
             assertEquals("$ready:orig", assertNotNull(resolver().forAssets(listOf(ready)).card(ready)).cacheKey)
         }
+
+    private fun cardVariantOf(assetId: UUID): String? = stringColumn("card_variant", assetId)
+
+    private fun thumbnailReady(assetId: UUID): Boolean = stringColumn("thumbnail_ready_at", assetId) != null
+
+    private fun attemptsOf(assetId: UUID): Int = stringColumn("thumbnail_attempts", assetId)!!.toInt()
+
+    private fun stringColumn(
+        column: String,
+        assetId: UUID,
+    ): String? =
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("SELECT $column::text FROM media_assets WHERE id = ?").use { statement ->
+                statement.setObject(1, assetId)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getString(1)
+                }
+            }
+        }
+
+    /** What a replica from before V148 does when it retires a thumbnail: it knows nothing of the card. */
+    private fun olderReplicaRetiresTheThumbnail(assetId: UUID) {
+        store.objects.remove(assetId)
+        execute("UPDATE media_assets SET thumbnail_variant = NULL, thumbnail_ready_at = NULL, thumbnail_claimed_at = NULL WHERE id = ?", assetId)
+    }
 
     private fun resolver(): MediaImageResolver = MediaImageResolver(LocalMediaAssetUrlResolver("http://media.test"), repository)
 
@@ -489,6 +727,10 @@ class MediaThumbnailIntegrationTest {
             java.util.concurrent.atomic
                 .AtomicInteger()
         var beforeWrite: (UUID) -> Unit = {}
+        var beforeDelete: (UUID) -> Unit = {}
+        var failWriteCard = false
+        var failDeleteCard = false
+        var failDeleteThumbnail = false
 
         override fun supports(storageProvider: String): Boolean = true
 
@@ -510,6 +752,8 @@ class MediaThumbnailIntegrationTest {
             source: ThumbnailSource,
             bytes: ByteArray,
         ) {
+            beforeWrite(source.mediaAssetId)
+            if (failWriteCard) throw java.io.IOException("card write failed")
             cards[source.mediaAssetId] = bytes
         }
 
@@ -518,6 +762,8 @@ class MediaThumbnailIntegrationTest {
             storageBucket: String,
             mediaAssetId: UUID,
         ): Boolean {
+            beforeDelete(mediaAssetId)
+            if (failDeleteCard) return false
             cards.remove(mediaAssetId)
             return true
         }
@@ -527,6 +773,8 @@ class MediaThumbnailIntegrationTest {
             storageBucket: String,
             mediaAssetId: UUID,
         ): Boolean {
+            beforeDelete(mediaAssetId)
+            if (failDeleteThumbnail) return false
             objects.remove(mediaAssetId)
             return true
         }
