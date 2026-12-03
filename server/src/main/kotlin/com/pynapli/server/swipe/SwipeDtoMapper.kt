@@ -15,13 +15,14 @@ import java.util.UUID
 internal class SwipeDtoMapper(
     private val mediaAssetUrlResolver: MediaAssetUrlResolver?,
     // G2-2: partner minis use the Grid thumbnail when ready; every photo carries a stable cache key.
+    // S2-5b: card photos use the card-size rendition when ready.
     private val mediaImages: MediaImageResolver? = null,
 ) {
-    /** One readiness lookup for a page of cards (their photos and partner minis). */
+    /** One readiness lookup for a page of cards (every photo they show, and their partner minis). */
     suspend fun imagesFor(cards: List<SwipeCardRecord>): MediaImageSet =
         mediaImages.forAssetsOrOriginals(
             mediaAssetUrlResolver,
-            cards.flatMap { card -> card.photoSourceIds().take(1) + card.linkedPartnerThumbnailMediaAssetId },
+            cards.flatMap { card -> card.photoSourceIds().take(MAX_VISIBLE_PHOTOS) + card.linkedPartnerThumbnailMediaAssetId },
         )
 
     fun cardToDto(
@@ -33,12 +34,13 @@ internal class SwipeDtoMapper(
         // S2-2: a like on this card would be refused (needs Select); decided by the caller.
         beyondReach: Boolean = false,
     ): SwipeCardDto {
-        // A Swipe card is full-bleed: always the originals (a 480 px thumbnail would be soft there).
+        // A Swipe card is full-bleed: the 1080 px card rendition when ready, else the original (a
+        // 480 px thumbnail would be soft there). S2-5b.
         val photos =
             if (mediaAssetUrlResolver == null) {
                 emptyList()
             } else {
-                card.photoSourceIds().take(MAX_VISIBLE_PHOTOS).mapNotNull { images.original(it) }
+                card.photoSourceIds().take(MAX_VISIBLE_PHOTOS).mapNotNull { images.card(it) }
             }
         val resolvedPhotoUrls = photos.map { it.url }
         val partnerTile = images.tile(card.linkedPartnerThumbnailMediaAssetId)

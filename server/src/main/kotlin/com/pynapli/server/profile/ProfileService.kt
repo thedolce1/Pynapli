@@ -79,7 +79,8 @@ class ProfileService(
                     val images =
                         mediaImages.forAssetsOrOriginals(
                             mediaAssetUrlResolver,
-                            listOf(record.profilePhotoMediaAssetId, record.linkedPartnerThumbnailMediaAssetId),
+                            // Every pager photo (S2-5b card renditions) plus the partner mini: one lookup.
+                            listOf(record.profilePhotoMediaAssetId, record.linkedPartnerThumbnailMediaAssetId) + record.profilePhotoMediaAssetIds,
                         )
                     record.toDto(mediaAssetUrlResolver, images)
                 }
