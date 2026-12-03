@@ -491,7 +491,7 @@ class MediaThumbnailIntegrationTest {
         override fun supports(storageProvider: String): Boolean = true
 
         override suspend fun readOriginal(source: ThumbnailSource): ByteArray {
-            reads.merge(source.mediaAssetId, 1, Int::plus)
+            reads.merge(source.mediaAssetId, 1) { a, b -> a + b }
             return originals[source.mediaAssetId] ?: SAMPLE_JPEG
         }
 
