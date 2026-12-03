@@ -41,6 +41,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -831,6 +832,46 @@ class SwipeServiceTest {
 
             assertEquals(1, repository.queryDeckCallCount)
             assertEquals(targets.map { it.toString() }, deck.items.map { it.userId })
+        }
+
+    @Test
+    fun deckQueryPassesShowEveryoneAndAMatchesYouCursorCannotContinueAnEveryoneDeck() =
+        runBlocking {
+            // S2-4a: older clients send nothing (Matches you); Everyone reaches the repository, and the
+            // deck scope tells the two apart.
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000230")
+            val targets = (0 until 8).map { UUID.fromString("00000000-0000-0000-0000-00000000024$it") }
+            val repository = InMemorySwipeRepository(seededCards = targets.mapIndexed { i, id -> swipeCardRecord(id, "Card $i") })
+            val service = SwipeService(repository)
+
+            val matchesYou = service.queryDeck(viewer, SwipeDeckRequestDto(limit = 3))
+            assertEquals(listOf(false), repository.recordedShowEveryone)
+            val cursor = requireNotNull(matchesYou.nextCursor)
+            val error =
+                assertFailsWith<SwipeException> {
+                    service.queryDeck(viewer, SwipeDeckRequestDto(limit = 3, cursor = cursor, showEveryone = true))
+                }
+            assertEquals(SwipeDeckTokenCodec.INVALID_CURSOR, error.code)
+            service.queryDeck(viewer, SwipeDeckRequestDto(limit = 3, showEveryone = true))
+            assertEquals(true, repository.recordedShowEveryone.last())
+            // A non-empty page never asks whether Everyone would show more.
+            assertFalse(matchesYou.everyoneWouldShowMore)
+        }
+
+    @Test
+    fun deckQueryEmptyMatchesYouPageProbesEveryoneOnce() =
+        runBlocking {
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000231")
+            val hidden = UUID.fromString("00000000-0000-0000-0000-000000000232")
+            // The Matches-you rank (strict, then the ladder) finds nobody; the Everyone probe finds someone.
+            val repository =
+                InMemorySwipeRepository(
+                    cardsByCall = listOf(emptyList(), emptyList(), listOf(swipeCardRecord(hidden, "Everyone only"))),
+                )
+            val page = SwipeService(repository).queryDeck(viewer, SwipeDeckRequestDto(limit = 12))
+            assertTrue(page.items.isEmpty())
+            assertTrue(page.everyoneWouldShowMore)
+            assertEquals(listOf(false, false, true), repository.recordedShowEveryone)
         }
 
     @Test

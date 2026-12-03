@@ -28,7 +28,7 @@ import java.util.UUID
  * ([keyText]) and stays shared by most viewers. [viewerLookingFor] is normalized to empty under
  * [showEveryone], so every "Everyone" viewer with the same kinds shares one pool. Never logged.
  */
-internal data class SwipeMutualMatch(
+data class SwipeMutualMatch(
     val viewerKinds: Set<String>,
     val viewerLookingFor: Set<String>,
     val showEveryone: Boolean,

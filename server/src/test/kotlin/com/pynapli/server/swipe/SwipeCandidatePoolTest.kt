@@ -27,14 +27,17 @@ class SwipeCandidatePoolTest {
         orderBand: Int = 1_000,
         boosted: Boolean = false,
         couple: Boolean = false,
-    ) = SwipePoolRow(UUID(n.toLong(), n.toLong() * 31), relaxLevel, rankTier, baseScore, orderBand, boosted, couple)
+        linked: Boolean = false,
+        singleMatch: Boolean = true,
+    ) = SwipePoolRow(UUID(n.toLong(), n.toLong() * 31), relaxLevel, rankTier, baseScore, orderBand, boosted, couple, linked, singleMatch)
 
     private fun key(
         filters: DiscoveryFilters = DiscoveryFilters(),
         radius: Int = 25_000,
         relaxation: List<SwipeRelaxationStep> = emptyList(),
         cell: Pair<Int, Int> = -7938 to 4365,
-    ) = SwipePoolKey(cell.first, cell.second, radius, filters, relaxation)
+        mutual: SwipeMutualMatch = SwipeMutualMatch.NONE,
+    ) = SwipePoolKey(cell.first, cell.second, radius, filters, relaxation, mutual)
 
     @Test
     fun codecRoundTripsEveryField() {
@@ -45,6 +48,10 @@ class SwipeCandidatePoolTest {
                         row(1),
                         row(2, relaxLevel = 6, rankTier = 0, baseScore = 1, orderBand = 450_000, boosted = true, couple = true),
                         row(3, rankTier = 2, orderBand = 0),
+                        // S2-4a flags, every combination.
+                        row(4, linked = true, singleMatch = false),
+                        row(5, linked = true, singleMatch = true, couple = true),
+                        row(6, linked = false, singleMatch = false),
                     ),
                 oversize = false,
                 loadedAtMillis = 1_764_000_000_123L,
@@ -75,6 +82,15 @@ class SwipeCandidatePoolTest {
                     .encodeToString(bytes),
             )
         }
+        // S2-4a: a version-1 blob (written before mutual match, no linked / single-match bits) is a miss.
+        bytes[0] = 1
+        assertFailsWith<Exception> {
+            SwipePoolCodec.decode(
+                java.util.Base64
+                    .getEncoder()
+                    .encodeToString(bytes),
+            )
+        }
     }
 
     @Test
@@ -84,9 +100,9 @@ class SwipeCandidatePoolTest {
         assertEquals(a, b)
         assertEquals(a.canonical(), b.canonical())
         assertEquals(a.redisKey(), b.redisKey())
-        assertTrue(a.redisKey().startsWith("swipe:pool:v1:"))
+        assertTrue(a.redisKey().startsWith("swipe:pool:v2:"))
         // Keyed: the name is the prefix and a hex HMAC only, so no cell or filter is readable in it.
-        assertTrue(Regex("swipe:pool:v1:[0-9a-f]{40}").matches(a.redisKey()), a.redisKey())
+        assertTrue(Regex("swipe:pool:v2:[0-9a-f]{40}").matches(a.redisKey()), a.redisKey())
     }
 
     @Test
@@ -104,6 +120,11 @@ class SwipeCandidatePoolTest {
                 key(DiscoveryFilters(boundaryItems = setOf("home_meets"))),
                 key(relaxation = listOf(SwipeRelaxationStep("radius", DiscoveryFilters(), 50_000))),
                 key(relaxation = listOf(SwipeRelaxationStep("radius", DiscoveryFilters(), 100_000))),
+                // S2-4a: the viewer's kinds, looking-for and Everyone switch.
+                key(mutual = SwipeMutualMatch.of(listOf("single_man"), emptyList(), showEveryone = false)),
+                key(mutual = SwipeMutualMatch.of(listOf("couple"), emptyList(), showEveryone = false)),
+                key(mutual = SwipeMutualMatch.of(emptyList(), listOf("couple"), showEveryone = false)),
+                key(mutual = SwipeMutualMatch.of(emptyList(), emptyList(), showEveryone = true)),
             )
         variants.forEach { variant ->
             assertNotEquals(base, variant)
@@ -111,6 +132,20 @@ class SwipeCandidatePoolTest {
             assertNotEquals(base.redisKey(), variant.redisKey(), "$variant")
         }
         assertEquals(variants.size, variants.map { it.canonical() }.toSet().size)
+    }
+
+    @Test
+    fun mutualMatchKeyIsCanonicalAndEveryoneSharesOnePool() {
+        val a = key(mutual = SwipeMutualMatch.of(listOf("single_woman", "single_other"), listOf("couple", "single_man"), showEveryone = false))
+        val b = key(mutual = SwipeMutualMatch.of(listOf("single_other", "single_woman"), listOf("single_man", "couple", "couple"), showEveryone = false))
+        assertEquals(a, b)
+        assertEquals(a.canonical(), b.canonical())
+        // Under Everyone the looking-for plays no part, so it is blanked and viewers share one pool.
+        val everyoneA = key(mutual = SwipeMutualMatch.of(listOf("single_man"), listOf("couple"), showEveryone = true))
+        val everyoneB = key(mutual = SwipeMutualMatch.of(listOf("single_man"), listOf("single_woman"), showEveryone = true))
+        assertEquals(everyoneA.redisKey(), everyoneB.redisKey())
+        assertTrue(SwipeMutualMatch.psync().showEveryone)
+        assertEquals(setOf("couple"), SwipeMutualMatch.psync().viewerKinds)
     }
 
     @Test
@@ -204,7 +239,7 @@ class SwipeCandidatePoolTest {
         assertTrue(
             shared.values.keys
                 .single()
-                .startsWith("swipe:pool:v1:"),
+                .startsWith("swipe:pool:v2:"),
         )
         // A corrupt blob is a miss.
         shared.values[shared.values.keys.single()] = "garbage"
