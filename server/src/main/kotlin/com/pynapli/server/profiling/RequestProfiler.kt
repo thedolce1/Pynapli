@@ -74,6 +74,9 @@ class RequestProfiler(
         counts.merge(name, amount) { a, b -> a + b }
     }
 
+    /** How many [name] events this request counted (tests). */
+    internal fun countOf(name: String): Int = counts[name] ?: 0
+
     suspend fun <T> measure(
         name: String,
         block: suspend () -> T,

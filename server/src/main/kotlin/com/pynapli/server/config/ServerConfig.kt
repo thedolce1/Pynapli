@@ -79,6 +79,12 @@ data class ServerConfig(
     // "Rank cache and visibility"). Defaults unchanged: 5 s, 128 rows.
     val gridRankCacheTtlMillis: Long = 5_000L,
     val gridRankCacheWindow: Int = 128,
+    // S2-5: the shared, viewer-free Swipe candidate pool (SWIPE_IMPLEMENTATION_SPEC "Shared candidate
+    // pool (S2-5)"). Per-viewer exclusions, order and Pineapple Likes are applied after it on every path
+    // and the dealt cards are re-ranked live, so the TTL only bounds how late a NEW candidate shows. 0 = off.
+    val swipePoolCacheTtlMillis: Long = 15_000L,
+    // A pool larger than this many candidates is not kept; that key ranks uncached.
+    val swipePoolMaxRows: Int = 20_000,
     // Local measurement only (G2-2 ticket 7): local media URLs change every second, like signed URLs.
     val mediaLocalUrlChurn: Boolean = false,
     val accountDataExportEnabled: Boolean = false,
@@ -388,6 +394,18 @@ data class ServerConfig(
                         ?.toIntOrNull()
                         ?.coerceIn(120, 1_000)
                         ?: 128,
+                swipePoolCacheTtlMillis =
+                    System
+                        .getenv("PYNAPLI_SWIPE_POOL_CACHE_TTL_MS")
+                        ?.toLongOrNull()
+                        ?.coerceIn(0L, 120_000L)
+                        ?: 15_000L,
+                swipePoolMaxRows =
+                    System
+                        .getenv("PYNAPLI_SWIPE_POOL_MAX_ROWS")
+                        ?.toIntOrNull()
+                        ?.coerceIn(1_000, 100_000)
+                        ?: 20_000,
                 mediaLocalUrlChurn = System.getenv("PYNAPLI_MEDIA_LOCAL_URL_CHURN")?.toBooleanStrictOrNull() ?: false,
                 accountDataExportEnabled =
                     System.getenv("PYNAPLI_ACCOUNT_DATA_EXPORT_ENABLED")?.toBooleanStrictOrNull()

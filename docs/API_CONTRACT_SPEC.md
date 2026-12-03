@@ -431,7 +431,7 @@ depth".
   still accepts it and credits 3 Pineapple Likes.
 - Rewind is entitlement-gated, soft-rewinds the latest eligible Like/Pass, and returns a fresh deck
   session and card token for the restored card; `rewound=false` when nothing can be safely restored.
-  S2-1 (2026-12-01; written, not yet built or run): only the single most recent decision, under 24 h,
+  S2-1 (2026-12-01): only the single most recent decision, under 24 h,
   never Psync-delivered; otherwise `rewound=false` with `code = "NOTHING_TO_REWIND"` (new optional
   field on `SwipeRewindResponseDto`, null from older servers).
 - S2-1 stale decks: a card token is accepted for 24 h after its deck was dealt (the deck session and
@@ -451,7 +451,7 @@ depth".
   recorded, honoured only for someone dealt to the viewer in the last 24 hours (or the linked partner
   whose mini was on such a card, `swipe_deck_cards.shown_partner_user_id`, V144); any other value or
   none records the view as before.
-- S2-2 reach honesty (2026-12-02; written, not yet built or run): `SwipeDeckResponseDto.contactReachMeters`
+- S2-2 reach honesty (2026-12-02): `SwipeDeckResponseDto.contactReachMeters`
   (Int?, the Grid's value: how far a Free or Social viewer may like without a tie, max(100 km, home
   sparse radius), 100 km in Travel mode; null on Select, on Psync decks and from older servers) and
   `SwipeCardDto.beyondReach` (Boolean, default false: a "needs Select" hint. The like rule's distance,
@@ -462,13 +462,13 @@ depth".
   like anyway (founder decision 2026-12-02, "try it, match if mutual"); on `DESTINATION_SELECT_REQUIRED`
   (or `RATE_LIMITED` from the far-attempt cap) they show the Select upsell and don't resend a like for
   that card in that deck. Pass is always free.
-- S2-3 ranking (2026-12-02; written, not yet built or run): `SwipeCardDto.outsideYourFilters` (Boolean,
+- S2-3 ranking (2026-12-02): `SwipeCardDto.outsideYourFilters` (Boolean,
   default false, so older servers and the rewound card send false): the deck ran thin and this card was
   dealt by a relaxation step, so the person is outside at least one of the viewer's soft filters
   (SWIPE_IMPLEMENTATION_SPEC "Default Deck / Never-Empty"). Clients show a small "Outside your
   filters" tag. No other field changes: a person mixed into the deck because they liked the viewer
   carries nothing that says so.
-- S2-3b Pineapple Like placement (2026-12-02; written, not yet built or run): `SwipeCardDto.pineappleLike`
+- S2-3b Pineapple Like placement (2026-12-02): `SwipeCardDto.pineappleLike`
   (Boolean, default false) and `SwipeCardDto.pineappleNote` (String?, default null, at most 140
   characters). True when this person holds a live Pineapple Like on the viewer (not rewound; a Travel
   one only while its trip is active or within 24 h after) and the card is on the viewer's own filters
@@ -541,7 +541,7 @@ depth".
   `POST /v1/messages/threads/{id}/read` (opening the thread) clears a match on a thread with history
   for the opener; any message that becomes visible in the thread clears it for both, for good. Rules:
   [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "New-matches rail".
-- `ConversationDto.matchedUserId` (String, S2-1 2026-12-01; written, not yet built or run): the
+- `ConversationDto.matchedUserId` (String, S2-1 2026-12-01): the
   viewer's match counterpart in this direct conversation, the person "Unmatch" ends the match with.
   Null without a match and from older servers (clients then offer no Unmatch).
 - "Met in person" (added 2026-11-19; routes moved 2026-11-24 so no id is in a path): `POST

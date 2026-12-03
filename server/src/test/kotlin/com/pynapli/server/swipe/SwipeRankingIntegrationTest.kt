@@ -36,8 +36,8 @@ import kotlin.test.assertTrue
  * day, couple-verified in "Prefer verified", pass recycling after 30 days, and the relaxation ladder with
  * its `outsideYourFilters` marks and the Boost cap across it.
  *
- * There is no rank cache any more (each deck ranks for its viewer; later pages of a session re-rank its
- * stored natural order), so every case runs once.
+ * Each deck ranks for its viewer (later pages of a session re-rank its stored natural order). S2-5: every
+ * case runs twice, uncached and through the shared, viewer-free candidate pool, which must deal the same.
  */
 class SwipeRankingIntegrationTest :
     StringSpec({
@@ -54,9 +54,32 @@ class SwipeRankingIntegrationTest :
         val viewer = id(1)
         val otherViewer = id(2)
 
+        // S2-5: every case runs twice, uncached and through one shared candidate pool for the whole case
+        // (so later deals in a case, other viewers' included, are served from a pool an earlier deal loaded).
+        var poolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache
+
+        // [poolable]: the case's decks may use the shared pool, so the pool mode must prove it ran (a
+        // case that silently bypassed the pool would otherwise pass "shared pool" without testing it).
+        fun bothModes(
+            name: String,
+            poolable: Boolean = true,
+            body: suspend () -> Unit,
+        ) {
+            name {
+                poolCache = DisabledSwipeCandidatePoolCache
+                body()
+            }
+            "$name (shared pool)" {
+                val counting = CountingPoolCache(InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 64))
+                poolCache = counting
+                body()
+                if (poolable) check(counting.loads.get() > 0) { "the shared pool never served a deck" }
+            }
+        }
+
         fun service(at: Instant = today) =
             SwipeService(
-                repository = JdbcSwipeRepository(dataSource),
+                repository = JdbcSwipeRepository(dataSource, candidatePoolCache = poolCache),
                 blockRepository = JdbcBlockRepository(dataSource),
                 clock = Clock.fixed(at, ZoneOffset.UTC),
             )
@@ -148,7 +171,7 @@ class SwipeRankingIntegrationTest :
             assertEquals(a.filter { it in common }, b.filter { it in common }, "two cards swapped order between deals: $label")
         }
 
-        "tiers: boosted, then active with a photo, then dormant or photo-less" {
+        bothModes("tiers: boosted, then active with a photo, then dormant or photo-less") {
             runBlocking {
                 seed(viewer)
                 val boosted = id(10)
@@ -170,7 +193,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "rotation: two viewers in one cell get different orders; one viewer pages stably; the next day differs" {
+        bothModes("rotation: two viewers in one cell get different orders; one viewer pages stably; the next day differs") {
             runBlocking {
                 seed(viewer)
                 seed(otherViewer)
@@ -204,7 +227,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "pairwise invariance: two cards keep one relative order in every deal of the day" {
+        bothModes("pairwise invariance: two cards keep one relative order in every deal of the day") {
             runBlocking {
                 val deck = seedMixedDeck(withLikes = true)
                 val members = deck.members.toSet()
@@ -241,7 +264,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "no signal: ordinary likes leave the deck order exactly as it is without them" {
+        bothModes("no signal: ordinary likes leave the deck order exactly as it is without them") {
             runBlocking {
                 val base = request(verifiedPreferred = true)
                 val withLikes = seedMixedDeck(withLikes = true)
@@ -266,7 +289,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a liker's card is exactly a non-liker's card; a Pineapple liker is openly first; blocked and unmatched likers never come" {
+        bothModes("a liker's card is exactly a non-liker's card; a Pineapple liker is openly first; blocked and unmatched likers never come") {
             runBlocking {
                 seed(viewer)
                 // Everyone in the "1 km" band, photo-less: one visible group.
@@ -307,7 +330,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "B1: on every page of a mixed deck the visible keys never go backwards, likers included" {
+        bothModes("B1: on every page of a mixed deck the visible keys never go backwards, likers included") {
             runBlocking {
                 seed(viewer)
                 // Groups by tier (photo or not) and public band; likers in every group, including far ones a
@@ -364,7 +387,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "prefer verified counts couple-verified above verified" {
+        bothModes("prefer verified counts couple-verified above verified") {
             runBlocking {
                 seed(viewer)
                 val plain = id(400)
@@ -387,7 +410,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a pass recycles after 30 days; likes, unmatched and reported pairs never do" {
+        bothModes("a pass recycles after 30 days; likes, unmatched and reported pairs never do") {
             runBlocking {
                 seed(viewer)
                 val oldPass = id(500)
@@ -446,7 +469,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a pass never recycles for a pair with a block either way or a report by the viewer" {
+        bothModes("a pass never recycles for a pair with a block either way or a report by the viewer") {
             runBlocking {
                 seed(viewer)
                 val blockedByViewer = id(510)
@@ -483,7 +506,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "relaxation widens age one rung at a time and marks every relaxed card" {
+        bothModes("relaxation widens age one rung at a time and marks every relaxed card") {
             runBlocking {
                 seed(viewer)
                 val inRange = id(700)
@@ -501,7 +524,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "a Pineapple Like sender from a later rung still comes after every earlier rung, unbadged" {
+        bothModes("a Pineapple Like sender from a later rung still comes after every earlier rung, unbadged") {
             runBlocking {
                 seed(viewer)
                 // Two in-filter people (age 33): a thin deck that relaxes; a second-rung member (age 40)
@@ -523,7 +546,7 @@ class SwipeRankingIntegrationTest :
             }
         }
 
-        "the Boost cap holds across the relaxed append" {
+        bothModes("the Boost cap holds across the relaxed append") {
             runBlocking {
                 seed(viewer)
                 val strictBoosted = id(800)

@@ -575,6 +575,7 @@ class ServerDependencies(
                     mediaImageResolver = media.mediaImageResolver,
                     browseCenters = commerceTravel.destinationBrowseService.asResolver(),
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    redisCache = redisCache,
                 )
             return ServerDependencies(
                 config = config,

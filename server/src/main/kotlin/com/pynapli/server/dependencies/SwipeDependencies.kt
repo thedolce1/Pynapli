@@ -18,12 +18,18 @@ import com.pynapli.server.safety.HiddenProfileRepository
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.SubscriptionService
+import com.pynapli.server.swipe.DisabledSwipeCandidatePoolCache
+import com.pynapli.server.swipe.InMemorySwipeCandidatePoolCache
 import com.pynapli.server.swipe.JdbcSwipeRepository
 import com.pynapli.server.swipe.MatchSideEffectDelivery
 import com.pynapli.server.swipe.MatchSideEffectDrainWorker
 import com.pynapli.server.swipe.MatchSideEffectDrainer
+import com.pynapli.server.swipe.RedisSwipeCandidatePoolCache
+import com.pynapli.server.swipe.RedisSwipePoolStore
+import com.pynapli.server.swipe.SwipeCandidatePoolCache
 import com.pynapli.server.swipe.SwipeDeckTokenCodec
 import com.pynapli.server.swipe.SwipeService
+import java.time.Duration
 import javax.sql.DataSource
 
 /**
@@ -62,8 +68,24 @@ internal fun buildSwipeDependencies(
     mediaImageResolver: com.pynapli.server.media.MediaImageResolver? = null,
     browseCenters: com.pynapli.server.location.BrowseCenterResolver? = null,
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // S2-5: shares the Swipe candidate pool across instances when present (fails open to the database).
+    redisCache: RedisCache? = null,
 ): SwipeDependencies {
-    val swipeRepository = JdbcSwipeRepository(dataSource)
+    // S2-5: the shared, viewer-free candidate pool. PYNAPLI_SWIPE_POOL_CACHE_TTL_MS (default 15 s, 0 = off)
+    // and PYNAPLI_SWIPE_POOL_MAX_ROWS (default 20,000). Redis when present, else per instance.
+    val poolTtl = Duration.ofMillis(config.swipePoolCacheTtlMillis)
+    val candidatePoolCache: SwipeCandidatePoolCache =
+        when {
+            poolTtl.isZero || poolTtl.isNegative -> DisabledSwipeCandidatePoolCache
+            redisCache != null -> RedisSwipeCandidatePoolCache(RedisSwipePoolStore(redisCache), poolTtl)
+            else -> InMemorySwipeCandidatePoolCache(poolTtl, maxEntries = 64)
+        }
+    val swipeRepository =
+        JdbcSwipeRepository(
+            dataSource = dataSource,
+            candidatePoolCache = candidatePoolCache,
+            candidatePoolMaxRows = config.swipePoolMaxRows,
+        )
     val matchSideEffectLiveness =
         com.pynapli.server.swipe
             .JdbcMatchSideEffectLiveness(dataSource)

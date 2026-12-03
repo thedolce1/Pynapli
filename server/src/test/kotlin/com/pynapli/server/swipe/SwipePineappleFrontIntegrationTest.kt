@@ -14,6 +14,7 @@ import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -43,9 +44,32 @@ class SwipePineappleFrontIntegrationTest :
 
         val viewer = id(1)
 
+        // S2-5: every case runs twice, uncached and through one shared candidate pool for the whole case
+        // (so later deals in a case are served from the pool an earlier deal loaded).
+        var poolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache
+
+        // [poolable]: the case's decks may use the shared pool, so the pool mode must prove it ran (a
+        // case that silently bypassed the pool would otherwise pass "shared pool" without testing it).
+        fun bothModes(
+            name: String,
+            poolable: Boolean = true,
+            body: suspend () -> Unit,
+        ) {
+            name {
+                poolCache = DisabledSwipeCandidatePoolCache
+                body()
+            }
+            "$name (shared pool)" {
+                val counting = CountingPoolCache(InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 64))
+                poolCache = counting
+                body()
+                if (poolable) check(counting.loads.get() > 0) { "the shared pool never served a deck" }
+            }
+        }
+
         fun service() =
             SwipeService(
-                repository = JdbcSwipeRepository(dataSource),
+                repository = JdbcSwipeRepository(dataSource, candidatePoolCache = poolCache),
                 blockRepository = JdbcBlockRepository(dataSource),
                 clock = Clock.fixed(today, ZoneOffset.UTC),
             )
@@ -148,7 +172,7 @@ class SwipePineappleFrontIntegrationTest :
             return members
         }
 
-        "Pineapple likers open the deck, newest first, three a page, badged with the note; no card twice or skipped" {
+        bothModes("Pineapple likers open the deck, newest first, three a page, badged with the note; no card twice or skipped") {
             runBlocking {
                 val members = seedDeck(withPineapples = true)
                 val newestFirst = listOf(members[17], members[5], members[9], members[13], members[2]).map { it.toString() }
@@ -172,7 +196,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "past the three front slots, the other Pineapple cards keep their natural place" {
+        bothModes("past the three front slots, the other Pineapple cards keep their natural place") {
             runBlocking {
                 val members = seedDeck(withPineapples = false)
                 val natural = service().queryDeck(viewer, request(limit = 30)).items.map { it.userId }
@@ -189,7 +213,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a Pineapple liker the viewer would not otherwise be dealt is never dealt" {
+        bothModes("a Pineapple liker the viewer would not otherwise be dealt is never dealt") {
             runBlocking {
                 seed(viewer, latitudeOffset = 0.0)
                 // A full in-filter deck (ages 30..35), so nothing relaxes.
@@ -227,7 +251,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a rewound Pineapple Like leaves no badge and no front placement" {
+        bothModes("a rewound Pineapple Like leaves no badge and no front placement") {
             runBlocking {
                 seed(viewer, latitudeOffset = 0.0)
                 val near = (0 until 8).map { id(400 + it) }
@@ -245,7 +269,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a Pineapple liker past the stored window opens a later page, badged, when its turn comes" {
+        bothModes("a Pineapple liker past the stored window opens a later page, badged, when its turn comes") {
             runBlocking {
                 // Four newer likers and the deep one (the oldest), all past the window.
                 val (locals, senders) = seedDeepDeck(deep = 5)
@@ -264,7 +288,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a deep Pineapple Like rewound mid-session comes back only in its natural band, unbadged" {
+        bothModes("a deep Pineapple Like rewound mid-session comes back only in its natural band, unbadged") {
             runBlocking {
                 // Thirteen deep likers: the three newest open page 1; the other ten are rewound after it.
                 val (locals, senders) = seedDeepDeck(deep = 13)
@@ -295,7 +319,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a Pineapple Like sent in Travel mode is placed only within 24 h after the trip ended" {
+        bothModes("a Pineapple Like sent in Travel mode is placed only within 24 h after the trip ended") {
             runBlocking {
                 seed(viewer, latitudeOffset = 0.0)
                 val near = (0 until 8).map { id(700 + it) }
@@ -321,7 +345,7 @@ class SwipePineappleFrontIntegrationTest :
             }
         }
 
-        "a Psync deck is unaffected: no badge, no front placement" {
+        bothModes("a Psync deck is unaffected: no badge, no front placement") {
             runBlocking {
                 seed(viewer, latitudeOffset = 0.0)
                 // The partner lives outside the radius, so they are not in the deck themselves.

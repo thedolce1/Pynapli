@@ -81,7 +81,7 @@ as `ConversationDto.newMatch`; clients render it and do not infer it from origin
 - Blocks drop the whole conversation from the inbox, rail item included. An unmatch deletes the match,
   which ends it. Deleted, banned and hidden counterparts are handled exactly as for the conversation.
 
-## Unmatch (S2-1, 2026-12-01; written, not yet built or run)
+## Unmatch (S2-1, 2026-12-01)
 
 Either person in a match can unmatch from the conversation's overflow menu ("Unmatch", after a
 confirmation). The menu item appears only when the server names the match counterpart on the

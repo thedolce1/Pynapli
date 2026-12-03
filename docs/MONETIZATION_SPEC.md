@@ -205,8 +205,7 @@ Included:
 - Saved filter presets (every filter itself is free since founder decision 2)
 - Incognito
 - Travel mode
-- Priority Likes, as the Pineapple Like's disclosed front-of-deck placement (slice S2-3b, 2026-12-02;
-  written, not yet built or run). Ordinary likes never reorder the recipient's Swipe deck on any plan
+- Priority Likes, as the Pineapple Like's disclosed front-of-deck placement (slice S2-3b, 2026-12-02). Ordinary likes never reorder the recipient's Swipe deck on any plan
   (S2-3 review, founder decision 2026-12-02: an undisclosed lift let a Free member work out who liked
   them, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)"). A Pineapple Like does, openly, Tinder Super Like
   style: the sender is dealt at the front of the recipient's deck (newest first, at most three a page)
