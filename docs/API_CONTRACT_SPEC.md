@@ -484,8 +484,11 @@ depth".
   `SwipeDeckResponseDto.everyoneWouldShowMore` (Boolean, default false): this was a solo "Matches you"
   first page with no cards and "Everyone" would deal at least one; clients offer "Show everyone".
   "Who can like me" is enforced on every deck, and a Like or Pineapple Like toward someone who does not
-  admit the viewer's kinds answers `INVALID_SWIPE_TARGET` (the same as any ineligible target; a pass is
-  allowed; liking back someone who already liked the viewer is always allowed). Older clients send no
+  admit the viewer's kinds answers `INVALID_SWIPE_TARGET` (the same as any ineligible target, whether or
+  not that person already likes the viewer; a pass is allowed). A linked viewer counts as a couple to a
+  target only when their partner is shown to that target. Answering a like from someone whose rule
+  excludes the viewer is only `POST /v1/swipe/like-back` (Likes You), which never reads "Who can like me".
+  Rewind never brings back a card the deck would not deal. Older clients send no
   `showEveryone` and get "Matches you"; members who set neither field see no change.
   Own-profile fields: `ProfileDto.lookingFor` / `UpdateProfileRequestDto.lookingFor` and
   `DiscoverySettingsDto.likesFrom` / `UpdateDiscoverySettingsRequestDto.likesFrom` (lists of

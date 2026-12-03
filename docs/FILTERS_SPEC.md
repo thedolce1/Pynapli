@@ -424,7 +424,7 @@ Swipe is a recommendation deck. It should not feel like a database search.
 filter sheet. "Matches you" (the default) deals only people who fit the viewer's profile "Looking for"
 and are looking for someone like the viewer; "Everyone" drops that. It is a deck mode, not a filter: not
 counted in the active-filter badge, never relaxed, kept across the quick presets, saved with presets,
-reset by "Clear all". The recipient's "Who can like me" is always enforced in both modes. Rules:
+and kept by "Clear all". The recipient's "Who can like me" is always enforced in both modes. Rules:
 SWIPE_IMPLEMENTATION_SPEC "Mutual match (S2-4a)".
 
 ### Swipe Filter Groups
