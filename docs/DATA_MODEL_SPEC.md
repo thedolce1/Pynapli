@@ -166,6 +166,11 @@ every change must keep.
 - Together matches still reference individual users, and **target consent is required for
   together-mode matching**.
 - Psync: no compatibility score; recaps are aggregate; solo pass-through is private by default.
+- Swipe mutual match (V149, S2-4a): `profiles.looking_for text[] NOT NULL DEFAULT '{}'` ("Looking
+  for") and `discovery_settings.likes_from text[] NOT NULL DEFAULT '{}'` ("Who can like me"), each with a
+  CHECK that every element is a member kind (`couple`, `single_woman`, `single_man`, `single_other`);
+  empty = anyone. A member's own kinds are derived, never stored. Account anonymisation clears
+  `looking_for`; the data export carries both. Never on another member's payload, never logged.
 - Playing Tonight: linked-together mode needs **both partners' approval**; no couple grid cards; no
   precise map pins.
 
