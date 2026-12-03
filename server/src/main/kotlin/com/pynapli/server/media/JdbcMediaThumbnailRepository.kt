@@ -249,7 +249,9 @@ class JdbcMediaThumbnailRepository(
                            (m.thumbnail_claimed_at IS NOT NULL
                                AND m.thumbnail_claimed_at >= now() - (?::integer * interval '1 second')) AS lease_live
                     FROM media_assets m
-                    WHERE m.thumbnail_variant IS NOT NULL
+                    -- card_ready_at too: a replica from before V148 clears thumbnail_variant without
+                    -- knowing a card exists, and its card object must still be retired (S2-5b review).
+                    WHERE (m.thumbnail_variant IS NOT NULL OR m.card_ready_at IS NOT NULL)
                       AND (?::uuid IS NULL OR m.id > ?::uuid)
                     ORDER BY m.id
                     LIMIT ?

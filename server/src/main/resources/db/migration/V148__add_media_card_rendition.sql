@@ -17,7 +17,7 @@
 --   thumbnail_failed_at now "the renditions are terminal": a row whose thumbnail is ready but whose
 --                       card can't be made keeps serving its thumbnail, and its originals.
 --
--- A card is never ready without its thumbnail (CHECK below). Rows with a ready thumbnail and no card
+-- A card is served only with its thumbnail ready (the read path checks both). Rows with a ready thumbnail and no card
 -- (everything made before this migration) are picked up by the backfill in bounded batches.
 --
 -- Additive only.
@@ -25,12 +25,14 @@
 ALTER TABLE media_assets
     ADD COLUMN IF NOT EXISTS card_ready_at TIMESTAMPTZ;
 
-ALTER TABLE media_assets
-    ADD CONSTRAINT media_assets_card_ready_needs_thumbnail_check
-        CHECK (card_ready_at IS NULL OR thumbnail_ready_at IS NOT NULL);
+-- No CHECK tying card_ready_at to thumbnail_ready_at: during a rolling deploy a replica from before
+-- this migration clears the thumbnail columns without knowing the card, and a CHECK would fail its
+-- whole sweep. Instead the card read path also requires a ready thumbnail (so such a row stops
+-- serving its card at once), the reconciler walks rows with either marker, and the purge guards wait
+-- for both to be cleared (S2-5b review).
 
 -- Backfill scan: approved, live profile images still missing a ready card (which includes every row
--- still missing a thumbnail, by the CHECK above), oldest first. Replaces the V130 backfill index,
+-- still missing a thumbnail), oldest first. Replaces the V130 backfill index,
 -- whose thumbnail_ready_at predicate no query uses any more.
 CREATE INDEX IF NOT EXISTS idx_media_assets_card_backfill
 ON media_assets(created_at, id)

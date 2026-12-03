@@ -116,9 +116,10 @@ every change must keep.
   Partial indexes serve the backfill scan and the reconciler walk. The media purge skips rows whose
   `thumbnail_variant` is still set. Never set for private, chat or verification media.
 - Card renditions (V148, S2-5b): `media_assets.card_ready_at`, set in the same statement as
-  `thumbnail_ready_at` once `media/{id}/v1-card-1080.jpg` is written (CHECK: never without a ready
-  thumbnail). `thumbnail_variant` now marks that either derived object may exist, so the reconciler and
-  the purge guard cover the card too; `thumbnail_failed_at` is terminal for both. The backfill index is
+  `thumbnail_ready_at` once `media/{id}/v1-card-1080.jpg` is written; served only with a ready thumbnail (no CHECK, so a
+  pre-V148 replica's sweep never fails mid-deploy). `thumbnail_variant` marks that either derived object
+  may exist; the reconciler walks and the purge waits on either marker (`card_ready_at` too), so the card
+  is always retired; `thumbnail_failed_at` is terminal for both. The backfill index is
   now `idx_media_assets_card_backfill` (`card_ready_at IS NULL`); V130's was dropped.
 - `profiles.verified_at` / `face_photo_verified_at` are written only by an admin approving a selfie
   photo verification (`photo_verifications`, V103) and cleared by an admin revoke. Filters, badges and

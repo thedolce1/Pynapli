@@ -66,7 +66,9 @@ class ThumbnailRenderer(
     ): RenderedRenditions =
         guarded(original) {
             val orientation = ExifOrientation.read(original)
-            val decoded = toOpaqueRgb(decodeSubsampled(original, max(maxEdgePx, cardMaxEdgePx)))
+            // Subsampled to no less than the card target itself (not twice it, as for a lone thumbnail):
+            // a 12-18 MP original then decodes at ~1/9 of its pixels, not whole (S2-5b review, heap).
+            val decoded = toOpaqueRgb(decodeSubsampled(original, max(maxEdgePx, cardMaxEdgePx), headroom = 1))
             RenderedRenditions(
                 thumbnail = if (includeThumbnail) sized(decoded, orientation, maxEdgePx, quality) else null,
                 card = sized(decoded, orientation, cardMaxEdgePx, cardQuality),
@@ -102,6 +104,7 @@ class ThumbnailRenderer(
     private fun decodeSubsampled(
         original: ByteArray,
         targetEdgePx: Int,
+        headroom: Int = 2,
     ): BufferedImage {
         MemoryCacheImageInputStream(ByteArrayInputStream(original)).use { input ->
             // JPEG and PNG only, chosen by the file's own signature and read with that format's reader:
@@ -119,8 +122,8 @@ class ThumbnailRenderer(
                 if (width <= 0 || height <= 0) throw ThumbnailRenderException("INVALID_DIMENSIONS")
                 if (width.toLong() * height.toLong() > maxSourcePixels) throw ThumbnailRenderException("TOO_MANY_PIXELS")
                 val param: ImageReadParam = reader.defaultReadParam
-                // Subsample down to no less than twice the target, then filter the rest of the way.
-                val factor = (max(width, height) / (targetEdgePx * 2)).coerceAtLeast(1)
+                // Subsample down to no less than [headroom] times the target, then filter the rest of the way.
+                val factor = (max(width, height) / (targetEdgePx * headroom)).coerceAtLeast(1)
                 if (factor > 1) param.setSourceSubsampling(factor, factor, 0, 0)
                 return try {
                     reader.read(0, param)
