@@ -134,6 +134,10 @@ internal fun buildSwipeDependencies(
             contactBlockVisibility = contactBlockVisibility,
             viewerTrustRepository = JdbcGridViewerTrustRepository(dataSource),
             matchSideEffectLiveness = matchSideEffectLiveness,
+            // Always wired (also with thumbnails switched off): the eligibility check needs no renditions.
+            photoEligibility =
+                com.pynapli.server.media
+                    .JdbcMediaThumbnailRepository(dataSource),
         )
     return SwipeDependencies(
         swipeService = swipeService,

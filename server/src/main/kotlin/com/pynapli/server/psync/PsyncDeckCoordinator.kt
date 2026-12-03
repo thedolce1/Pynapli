@@ -1,7 +1,10 @@
 package com.pynapli.server.psync
 
 import com.pynapli.server.discovery.PartnerFilterSql
+import com.pynapli.server.media.EligibleRenditions
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.media.MediaThumbnailRepository
+import com.pynapli.server.media.MediaThumbnails
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.HiddenProfileRepository
@@ -23,6 +26,9 @@ internal class PsyncDeckCoordinator(
     private val deckTokenCodec: SwipeDeckTokenCodec,
     private val clock: Clock,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // S2-5b review: which stored deck photos are still eligible, and which renditions ready. Null (tests
+    // that don't wire it) re-issues every stored photo URL as before.
+    private val photoEligibility: MediaThumbnailRepository? = null,
 ) {
     suspend fun activateWithGeneratedDeck(
         sessionId: UUID,
@@ -133,8 +139,21 @@ internal class PsyncDeckCoordinator(
         val cards = allCards.filterNot { it.targetUserId in hiddenFromViewer }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
         val online = onlineFor(cards.map { it.targetUserId })
-        val items =
+        val snapshots =
             cards.map { card ->
+                card.snapshot
+                    .copy(online = card.targetUserId in online)
+                    .let { snapshot ->
+                        if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
+                            snapshot.copy(linkedPartner = null, coupleVerified = false)
+                        } else {
+                            snapshot
+                        }
+                    }
+            }
+        val photoStatus = photoStatusFor(snapshots.flatMapTo(HashSet()) { it.storedPhotoAssetIds() })
+        val items =
+            cards.mapIndexed { index, card ->
                 val rawToken =
                     issueCardToken(
                         session = session,
@@ -144,17 +163,9 @@ internal class PsyncDeckCoordinator(
                         generatedAt = session.startedAt!!,
                     )
                 PsyncDeckCardDto(
-                    // The snapshot's signed photo links expire within minutes; issue fresh ones.
-                    card =
-                        card.snapshot
-                            .copy(online = card.targetUserId in online)
-                            .let { snapshot ->
-                                if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
-                                    snapshot.copy(linkedPartner = null, coupleVerified = false)
-                                } else {
-                                    snapshot
-                                }
-                            }.withFreshPhotoUrls(mediaAssetUrlResolver),
+                    // The snapshot's signed photo links expire within minutes; issue fresh ones, for
+                    // the photos that are still showable.
+                    card = snapshots[index].withFreshPhotoUrls(mediaAssetUrlResolver, photoStatus),
                     cardToken = rawToken,
                     viewerAction = myActions[card.targetUserId],
                 )
@@ -229,6 +240,16 @@ internal class PsyncDeckCoordinator(
             expiresAt = session.expiresAt,
             position = position,
         )
+
+    /**
+     * One lookup per deck read. Not caught: on failure the read fails like any other deck query, rather
+     * than re-issuing photos whose eligibility is unknown.
+     */
+    private suspend fun photoStatusFor(ids: Set<UUID>): EligibleRenditions? {
+        val repository = photoEligibility ?: return null
+        if (mediaAssetUrlResolver == null) return null
+        return repository.eligibleRenditionsAmong(ids, MediaThumbnails.VARIANT)
+    }
 
     private suspend fun onlineFor(userIds: List<UUID>): Set<UUID> = runCatching { presenceService?.onlineUserIds(userIds).orEmpty() }.getOrDefault(emptySet())
 }
