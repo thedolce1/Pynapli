@@ -15,14 +15,16 @@ import java.util.UUID
  * The pool is COMPLETE for the key (every rung of the key's ladder), not a window. More than [maxRows]
  * candidates returns an oversize marker with no rows: that key ranks uncached until it expires.
  *
- * S2-4a mutual match: the key carries the viewer's kinds, looking-for and Everyone switch (tiny
- * enumerations), so the shared eligibility applies "Who can like me" and the viewer-free parts of
- * "Matches you" here, and each row keeps `linked` (any active link) and `single_match` (its single kinds
- * meet the key's looking-for) for the per-viewer couple decision (selectFromSwipePool).
+ * S2-4a mutual match: the key carries the viewer's kinds, liker kinds, liker-linked switch, looking-for
+ * and Everyone switch (tiny enumerations), so the shared eligibility applies the viewer-free parts of
+ * "Who can like me" and "Matches you" here, and each row keeps `linked` (any active link) and
+ * `single_match` (its single kinds meet the key's looking-for) for the per-viewer "Matches you" couple
+ * decision, and `admits_single` / `admits_couple` (its likes_from admits the key's liker kinds / couples)
+ * for the per-viewer "Who can like me" decision of a linked viewer (selectFromSwipePool).
  *
  * Binds, in order: cell longitude and latitude (hundredths of a degree), the hidden-bucket seed (keyed
  * from the cell, as the rank's), the padded radius twice (candidate pre-filter), "Prefer verified" twice
- * (base score, couple candidate), the mutual-match columns (looking-for twice), the strict-filter columns
+ * (base score, couple candidate), the mutual-match columns (looking-for twice, liker kinds), the strict-filter columns
  * (RelaxLevels without the partner gate; none on a strict key), the eligibility (widest rung's filters
  * and radius, then the key's mutual match), the strict radius (hidden pseudo-band span), then the row
  * limit (maxRows + 1).
@@ -94,7 +96,9 @@ ${CoarseLocation.nearbyIdsSql(widestRadius)}
                c.is_boosted,
                c.couple_candidate,
                c.linked,
-               c.single_match
+               c.single_match,
+               c.admits_single,
+               c.admits_couple
         FROM candidates c
         CROSS JOIN viewer_location v
         LIMIT ?
@@ -129,6 +133,8 @@ ${CoarseLocation.nearbyIdsSql(widestRadius)}
                         coupleCandidate = rs.getBoolean("couple_candidate"),
                         linked = rs.getBoolean("linked"),
                         singleMatch = rs.getBoolean("single_match"),
+                        admitsSingle = rs.getBoolean("admits_single"),
+                        admitsCouple = rs.getBoolean("admits_couple"),
                     )
             }
             if (rows.size > maxRows) {
@@ -166,11 +172,13 @@ internal class SwipePoolSelection(
  * The couple half of "Prefer verified" runs the badge predicate (CoupleVerifiedFilterSql, with the
  * viewer and [hiddenFromViewerIds]) only for the pool's couple candidates.
  *
- * S2-4a: the viewer's side of "Matches you" is decided in `eligible` (so the Pineapple lookup and the
- * counts see exactly the rows the rank would): a linked row whose single and couple answers differ runs
- * the partner gate for this viewer ([SwipeMutualMatchSql.poolPerViewerSql]).
+ * S2-4a: the viewer's side of "Matches you" and, for a linked viewer, "Who can like me" are decided in
+ * `eligible` (so the Pineapple lookup and the counts see exactly the rows the rank would): a linked row
+ * whose single and couple answers differ runs the partner gate for this viewer, and a row whose
+ * likes_from answers differ for a linked viewer runs the reversed gate (is the viewer's partner shown to
+ * that row: [likerPartnerHidesFrom]) ([SwipeMutualMatchSql.poolPerViewerSql]).
  *
- * Binds, in order: the nine pool column arrays, the viewer (live decisions), the excluded ids, the
+ * Binds, in order: the eleven pool column arrays, the viewer (live decisions), the excluded ids, the
  * viewer (self), the mutual-match decision (SwipeMutualMatchSql.bindPoolPerViewer), the rotation seed,
  * the couple-verified predicate (on, the hidden-from array, the viewer six times), the Pineapple lookup (on/off, the viewer, its bound), the unboosted and boosted fetch.
  */
@@ -185,14 +193,21 @@ internal fun Connection.selectFromSwipePool(
     pineappleLikes: Boolean,
     // S2-4a: this viewer's mutual match (the same one the pool key carries).
     mutual: SwipeMutualMatch,
+    // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate).
+    likerPartnerHidesFrom: Set<UUID>,
 ): SwipePoolSelection {
     if (pool.isEmpty()) return SwipePoolSelection(emptySet(), 0, 0, emptySet())
     val sql =
         """
         WITH pool AS (
             SELECT *
-            FROM unnest(?::uuid[], ?::integer[], ?::integer[], ?::integer[], ?::integer[], ?::boolean[], ?::boolean[], ?::boolean[], ?::boolean[])
-                 AS pool_row(user_id, relax_level, rank_tier, base_score, order_band, is_boosted, couple_candidate, linked, single_match)
+            FROM unnest(
+                     ?::uuid[], ?::integer[], ?::integer[], ?::integer[], ?::integer[], ?::boolean[], ?::boolean[], ?::boolean[], ?::boolean[],
+                     ?::boolean[], ?::boolean[]
+                 ) AS pool_row(
+                     user_id, relax_level, rank_tier, base_score, order_band, is_boosted, couple_candidate, linked, single_match,
+                     admits_single, admits_couple
+                 )
         ),
         viewer_swiped AS MATERIALIZED (
             ${SwipeDeckViewerSql.liveDecisionTargets()}
@@ -206,7 +221,7 @@ internal fun Connection.selectFromSwipePool(
             WHERE pool.user_id <> ?::uuid
               AND NOT ${SwipeDeckViewerSql.stillSwiped("pool.user_id")}
               AND NOT EXISTS (SELECT 1 FROM excluded x WHERE x.user_id = pool.user_id)
-              -- S2-4a "Matches you", the viewer's side, exact for this viewer.
+              -- S2-4a "Matches you" (the viewer's side) and "Who can like me", exact for this viewer.
               ${SwipeMutualMatchSql.poolPerViewerSql()}
         ),
         scored AS (
@@ -268,11 +283,13 @@ internal fun Connection.selectFromSwipePool(
         statement.setArray(index++, createArrayOf("bool", pool.map { it.coupleCandidate }.toTypedArray()))
         statement.setArray(index++, createArrayOf("bool", pool.map { it.linked }.toTypedArray()))
         statement.setArray(index++, createArrayOf("bool", pool.map { it.singleMatch }.toTypedArray()))
+        statement.setArray(index++, createArrayOf("bool", pool.map { it.admitsSingle }.toTypedArray()))
+        statement.setArray(index++, createArrayOf("bool", pool.map { it.admitsCouple }.toTypedArray()))
         // viewer_swiped, excluded, self.
         statement.setObject(index++, viewerUserId)
         statement.setArray(index++, createArrayOf("uuid", excludedTargetUserIds.toTypedArray()))
         statement.setObject(index++, viewerUserId)
-        index = SwipeMutualMatchSql.bindPoolPerViewer(statement, this, index, mutual, viewerUserId, hiddenFromViewerIds)
+        index = SwipeMutualMatchSql.bindPoolPerViewer(statement, this, index, mutual, viewerUserId, hiddenFromViewerIds, likerPartnerHidesFrom)
         // scored: the tiebreak seed, then the couple-verified badge predicate (always on here: the pool
         // flags candidates only when the key prefers verified).
         statement.setString(index++, rotationSeed)

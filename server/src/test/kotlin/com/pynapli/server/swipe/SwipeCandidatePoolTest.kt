@@ -29,7 +29,9 @@ class SwipeCandidatePoolTest {
         couple: Boolean = false,
         linked: Boolean = false,
         singleMatch: Boolean = true,
-    ) = SwipePoolRow(UUID(n.toLong(), n.toLong() * 31), relaxLevel, rankTier, baseScore, orderBand, boosted, couple, linked, singleMatch)
+        admitsSingle: Boolean = true,
+        admitsCouple: Boolean = true,
+    ) = SwipePoolRow(UUID(n.toLong(), n.toLong() * 31), relaxLevel, rankTier, baseScore, orderBand, boosted, couple, linked, singleMatch, admitsSingle, admitsCouple)
 
     private fun key(
         filters: DiscoveryFilters = DiscoveryFilters(),
@@ -52,6 +54,10 @@ class SwipeCandidatePoolTest {
                         row(4, linked = true, singleMatch = false),
                         row(5, linked = true, singleMatch = true, couple = true),
                         row(6, linked = false, singleMatch = false),
+                        // S2-4a review: the "Who can like me" bits, every combination.
+                        row(7, admitsSingle = false, admitsCouple = true),
+                        row(8, admitsSingle = true, admitsCouple = false),
+                        row(9, admitsSingle = false, admitsCouple = false, linked = true),
                     ),
                 oversize = false,
                 loadedAtMillis = 1_764_000_000_123L,
@@ -82,14 +88,17 @@ class SwipeCandidatePoolTest {
                     .encodeToString(bytes),
             )
         }
-        // S2-4a: a version-1 blob (written before mutual match, no linked / single-match bits) is a miss.
-        bytes[0] = 1
-        assertFailsWith<Exception> {
-            SwipePoolCodec.decode(
-                java.util.Base64
-                    .getEncoder()
-                    .encodeToString(bytes),
-            )
+        // S2-4a: a version-1 blob (written before mutual match, no linked / single-match bits) is a miss,
+        // and so is a version-2 blob (no "Who can like me" bits: it must never decode as "admits nobody").
+        listOf<Byte>(1, 2).forEach { oldVersion ->
+            bytes[0] = oldVersion
+            assertFailsWith<Exception> {
+                SwipePoolCodec.decode(
+                    java.util.Base64
+                        .getEncoder()
+                        .encodeToString(bytes),
+                )
+            }
         }
     }
 
@@ -100,9 +109,9 @@ class SwipeCandidatePoolTest {
         assertEquals(a, b)
         assertEquals(a.canonical(), b.canonical())
         assertEquals(a.redisKey(), b.redisKey())
-        assertTrue(a.redisKey().startsWith("swipe:pool:v2:"))
+        assertTrue(a.redisKey().startsWith("swipe:pool:v3:"))
         // Keyed: the name is the prefix and a hex HMAC only, so no cell or filter is readable in it.
-        assertTrue(Regex("swipe:pool:v2:[0-9a-f]{40}").matches(a.redisKey()), a.redisKey())
+        assertTrue(Regex("swipe:pool:v3:[0-9a-f]{40}").matches(a.redisKey()), a.redisKey())
     }
 
     @Test
@@ -125,6 +134,9 @@ class SwipeCandidatePoolTest {
                 key(mutual = SwipeMutualMatch.of(listOf("couple"), emptyList(), showEveryone = false)),
                 key(mutual = SwipeMutualMatch.of(emptyList(), listOf("couple"), showEveryone = false)),
                 key(mutual = SwipeMutualMatch.of(emptyList(), emptyList(), showEveryone = true)),
+                // S2-4a review: the liker kinds and the liker-linked switch ("Who can like me").
+                key(mutual = SwipeMutualMatch.of(emptyList(), emptyList(), showEveryone = false, likerKinds = listOf("single_man"))),
+                key(mutual = SwipeMutualMatch.of(emptyList(), emptyList(), showEveryone = false, likerLinked = true)),
             )
         variants.forEach { variant ->
             assertNotEquals(base, variant)
@@ -146,6 +158,9 @@ class SwipeCandidatePoolTest {
         assertEquals(everyoneA.redisKey(), everyoneB.redisKey())
         assertTrue(SwipeMutualMatch.psync().showEveryone)
         assertEquals(setOf("couple"), SwipeMutualMatch.psync().viewerKinds)
+        // Psync: "Who can like me" reads the couple, with no partner gate.
+        assertEquals(setOf("couple"), SwipeMutualMatch.psync().likerKinds)
+        assertFalse(SwipeMutualMatch.psync().likerLinked)
     }
 
     @Test
@@ -239,7 +254,7 @@ class SwipeCandidatePoolTest {
         assertTrue(
             shared.values.keys
                 .single()
-                .startsWith("swipe:pool:v2:"),
+                .startsWith("swipe:pool:v3:"),
         )
         // A corrupt blob is a miss.
         shared.values[shared.values.keys.single()] = "garbage"

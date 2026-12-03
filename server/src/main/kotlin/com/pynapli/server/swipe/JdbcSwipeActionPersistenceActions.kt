@@ -37,6 +37,7 @@ internal class JdbcSwipeActionPersistenceActions(
         radiusMeters: Int,
         now: Instant,
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeActionPreconditionCheck =
         withContext(Dispatchers.IO) {
             if (viewerUserId == targetUserId) {
@@ -51,6 +52,7 @@ internal class JdbcSwipeActionPersistenceActions(
                     radiusMeters = radiusMeters,
                     now = now,
                     browseCenter = browseCenter,
+                    likerPartnerHidesFrom = likerPartnerHidesFrom,
                 )
             }
         }
@@ -66,9 +68,10 @@ internal class JdbcSwipeActionPersistenceActions(
     suspend fun findLatestRewindableAction(
         viewerUserId: UUID,
         radiusMeters: Int,
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeRewindCandidateRecord? =
         dataSource.withConnection { connection ->
-            connection.findLatestRewindableAction(viewerUserId, radiusMeters)
+            connection.findLatestRewindableAction(viewerUserId, radiusMeters, likerPartnerHidesFrom)
         }
 
     suspend fun recordSwipeAction(

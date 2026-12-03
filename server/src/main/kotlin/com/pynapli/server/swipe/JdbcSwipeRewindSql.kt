@@ -7,6 +7,8 @@ import java.util.UUID
 internal fun Connection.findLatestRewindableAction(
     viewerUserId: UUID,
     radiusMeters: Int,
+    // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate).
+    likerPartnerHidesFrom: Set<UUID> = emptySet(),
 ): SwipeRewindCandidateRecord? =
     prepareStatement(
         """
@@ -193,9 +195,10 @@ internal fun Connection.findLatestRewindableAction(
           AND ds.incognito = false
           AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
           AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-          -- S2-4a "Who can like me": a rewind re-deals the card, and a card outside it is never dealt
-          -- (unless the person already likes the viewer). Otherwise there is nothing to rewind.
-          AND ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "u.id", viewerId = "sa.actor_user_id")}
+          -- S2-4a "Who can like me": a rewind re-deals the card, and it never re-deals someone the deck
+          -- would not deal: a pass or a like toward someone whose rule excludes the viewer (as that person
+          -- may know them) has nothing to rewind, whether or not that person likes the viewer.
+          AND ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "u.id", actorId = "sa.actor_user_id")}
           AND (
               ST_DWithin(v.geom, ul.geom, ?)
               OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))
@@ -233,11 +236,13 @@ internal fun Connection.findLatestRewindableAction(
         statement.setObject(2, viewerUserId)
         statement.setObject(3, viewerUserId)
         statement.setObject(4, viewerUserId)
-        statement.setDouble(5, radiusMeters + CoarseLocation.CELL_PAD_METERS)
+        // "Who can like me" (likesFromAdmitsSql's one placeholder): the viewer's partner's hidden-from set.
+        statement.setArray(5, createArrayOf("uuid", likerPartnerHidesFrom.toTypedArray()))
         statement.setDouble(6, radiusMeters + CoarseLocation.CELL_PAD_METERS)
-        statement.setObject(7, viewerUserId)
+        statement.setDouble(7, radiusMeters + CoarseLocation.CELL_PAD_METERS)
         statement.setObject(8, viewerUserId)
         statement.setObject(9, viewerUserId)
+        statement.setObject(10, viewerUserId)
         statement.executeQuery().use { rs ->
             if (!rs.next()) {
                 null

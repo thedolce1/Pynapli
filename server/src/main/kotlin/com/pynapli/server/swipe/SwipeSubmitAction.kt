@@ -67,6 +67,12 @@ internal class SwipeSubmitAction(
             }
         val browseCenter =
             browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
+        // S2-4a "Who can like me": whom the viewer's linked partner hides from, so the target's rule reads
+        // the viewer as a couple only when their partner is shown to that target (the deck's rule).
+        val likerPartnerHidesFrom =
+            profile("swipe.action.likerPartnerContactBlocks") {
+                if (action == SwipeAction.PASS) emptySet<UUID>() else contactBlockVisibility?.hiddenByPartnerOf(viewerUserId).orEmpty()
+            }
         val preconditions =
             profile("swipe.action.preconditions") {
                 repository.checkActionPreconditions(
@@ -77,6 +83,7 @@ internal class SwipeSubmitAction(
                     radiusMeters = SWIPE_MAX_RADIUS_METERS,
                     now = now,
                     browseCenter = browseCenter,
+                    likerPartnerHidesFrom = likerPartnerHidesFrom,
                 )
             }
         if (!preconditions.deckCardActionable) {
@@ -99,9 +106,11 @@ internal class SwipeSubmitAction(
             throw SwipeException("INVALID_SWIPE_TARGET")
         }
         // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
-        // not take likes from the viewer's kind is refused with the SAME answer as any ineligible target,
-        // here, before the note, inventory and reach decisions, so it costs nothing and says nothing more.
-        // A target who already likes the viewer may be liked back (they acted first). A pass is never
+        // not take likes from the viewer's kind (as that person may know it) is refused with the SAME
+        // answer as any ineligible target, here, before the note, inventory and reach decisions, so it
+        // costs nothing and says nothing more. No exemption for a target who already likes the viewer:
+        // with one, the later answers (inventory, note) would tell the viewer who liked them for free.
+        // Their like is answered from Likes You (like-back), which never reads this. A pass is never
         // refused for it.
         if (action != SwipeAction.PASS && !preconditions.targetAdmitsLike) {
             throw SwipeException("INVALID_SWIPE_TARGET")

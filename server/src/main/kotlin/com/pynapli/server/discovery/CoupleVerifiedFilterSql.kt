@@ -76,6 +76,10 @@ object CoupleVerifiedFilterSql {
      * viewer see them. Aliases are the calling query's; six viewer placeholders, in order: the block check
      * (two), hidden-by-viewer, then [ownerShowsPartnerToViewer]'s three. Shared by the couples filter and
      * the "Met in person" partner tick, so the tick never names a partner the profile would hide.
+     *
+     * [viewer] is the viewer's id as SQL: the default `?::uuid` is the six placeholders above; an SQL
+     * expression instead (S2-4a: the viewer is a per-row target, the owner a fixed actor) makes the text
+     * the same rule with NO placeholders.
      */
     fun partnerShownToViewer(
         partnerUser: String,
@@ -84,6 +88,7 @@ object CoupleVerifiedFilterSql {
         partnerRisk: String,
         ownerSettings: String,
         owner: String,
+        viewer: String = VIEWER_PLACEHOLDER,
     ): String =
         """
         $partnerUser.status = 'active'
@@ -94,16 +99,16 @@ object CoupleVerifiedFilterSql {
         AND NOT EXISTS (
             SELECT 1
             FROM user_blocks cv_ub
-            WHERE (cv_ub.blocker_user_id = ?::uuid AND cv_ub.blocked_user_id = $partnerUser.id)
-               OR (cv_ub.blocker_user_id = $partnerUser.id AND cv_ub.blocked_user_id = ?::uuid)
+            WHERE (cv_ub.blocker_user_id = $viewer AND cv_ub.blocked_user_id = $partnerUser.id)
+               OR (cv_ub.blocker_user_id = $partnerUser.id AND cv_ub.blocked_user_id = $viewer)
         )
         AND NOT EXISTS (
             SELECT 1
             FROM user_hidden_profiles cv_hidden
-            WHERE cv_hidden.hider_user_id = ?::uuid
+            WHERE cv_hidden.hider_user_id = $viewer
               AND cv_hidden.hidden_user_id = $partnerUser.id
         )
-        AND ${ownerShowsPartnerToViewer(settings = ownerSettings, owner = owner)}
+        AND ${ownerShowsPartnerToViewer(settings = ownerSettings, owner = owner, viewer = viewer)}
         """.trimIndent()
 
     /**
@@ -111,11 +116,13 @@ object CoupleVerifiedFilterSql {
      * only when the viewer is photo-verified; matches only when the viewer and the owner have matched;
      * hidden never. [settings] is the owner's `discovery_settings` alias and [owner] the owner's id
      * expression. Three viewer placeholders, in order: verified check, then the match LEAST/GREATEST.
-     * Shared with the messaging "Bring your partner" offer (JdbcMessagingPartnerOfferSql).
+     * Shared with the messaging "Bring your partner" offer (JdbcMessagingPartnerOfferSql). [viewer] as in
+     * [partnerShownToViewer]: an SQL expression instead of the default `?::uuid` leaves no placeholders.
      */
     fun ownerShowsPartnerToViewer(
         settings: String,
         owner: String,
+        viewer: String = VIEWER_PLACEHOLDER,
     ): String =
         """
         (
@@ -124,7 +131,7 @@ object CoupleVerifiedFilterSql {
                 $settings.partner_visibility = 'verified_only'
                 AND EXISTS (
                     SELECT 1 FROM profiles pv_viewer
-                    WHERE pv_viewer.user_id = ?::uuid AND pv_viewer.verified_at IS NOT NULL
+                    WHERE pv_viewer.user_id = $viewer AND pv_viewer.verified_at IS NOT NULL
                 )
             )
             OR (
@@ -133,8 +140,8 @@ object CoupleVerifiedFilterSql {
                     SELECT 1 FROM matches pv_match
                     -- Rows are stored user_a < user_b (matches_canonical_order_check), so this
                     -- reads the unique (user_a, user_b) index instead of scanning matches.
-                    WHERE pv_match.user_a = LEAST(?::uuid, $owner)
-                      AND pv_match.user_b = GREATEST(?::uuid, $owner)
+                    WHERE pv_match.user_a = LEAST($viewer, $owner)
+                      AND pv_match.user_b = GREATEST($viewer, $owner)
                 )
             )
         )
@@ -171,4 +178,7 @@ object CoupleVerifiedFilterSql {
         // Per viewer: block check (both directions), hidden-by-viewer, verified_only gate, matches_only LEAST/GREATEST.
         return LinkedPartnerFilterSql.bindPartnerShown(statement, index, viewers)
     }
+
+    /** The default viewer of [partnerShownToViewer] / [ownerShowsPartnerToViewer]: a bound id. */
+    const val VIEWER_PLACEHOLDER = "?::uuid"
 }

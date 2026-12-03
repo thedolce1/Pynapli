@@ -48,6 +48,18 @@ data class SwipePoolRow(
      * the looking-for is in the key). The candidate's answer when no partner is shown.
      */
     val singleMatch: Boolean = true,
+    /**
+     * S2-4a "Who can like me": this candidate's likes_from is empty or admits the key's liker kinds (the
+     * viewer's gender single kinds). The answer for an unlinked viewer, or a linked viewer whose partner
+     * is not shown to this candidate.
+     */
+    val admitsSingle: Boolean = true,
+    /**
+     * S2-4a "Who can like me": this candidate's likes_from is empty or admits couples. The answer for a
+     * linked viewer whose partner is shown to this candidate (decided per viewer, only when it differs
+     * from [admitsSingle]).
+     */
+    val admitsCouple: Boolean = true,
 ) {
     init {
         require(relaxLevel in 0..MAX_RELAX_LEVEL) { "relaxLevel out of range" }
@@ -126,15 +138,17 @@ data class SwipePoolKey(
         }
 
     /**
-     * `swipe:pool:v2:<hmac>`: the canonical key, keyed (SwipeRankingKey), so no cell or filter is
+     * `swipe:pool:v3:<hmac>`: the canonical key, keyed (SwipeRankingKey), so no cell or filter is
      * readable in Redis key names.
      */
     fun redisKey(): String = "$REDIS_PREFIX${SwipeRankingKey.hmacHex(canonical()).take(REDIS_KEY_HASH_CHARS)}"
 
     companion object {
         // v2 (S2-4a): the key gained the mutual match and the rows `linked` / `single_match`; a v1 pool
-        // (which applied neither rule) is never read.
-        const val VERSION = "v2"
+        // (which applied neither rule) is never read. v3 (S2-4a review): the key gained the liker kinds
+        // and liker-linked switch and the rows `admits_single` / `admits_couple`; a v2 pool (whose
+        // eligibility read a linked viewer as a couple toward everyone) is never read.
+        const val VERSION = "v3"
         const val REDIS_PREFIX = "swipe:pool:$VERSION:"
         private const val REDIS_KEY_HASH_CHARS = 40
     }

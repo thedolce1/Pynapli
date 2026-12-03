@@ -78,6 +78,11 @@ internal fun Connection.queryDeckRank(
     // S2-4a mutual match: "Who can like me" (always) and "Matches you" (unless Everyone). Required, so no
     // caller can rank without it. Never relaxed: the same in every rung.
     mutual: SwipeMutualMatch,
+    // S2-4a "Who can like me": the people the viewer's linked partner hides from (contact blocks,
+    // ContactBlockVisibility.hiddenByPartnerOf), so the reversed partner gate decides whether the viewer
+    // counts as a couple toward each target exactly as that target's own read would. Required, like
+    // [mutual]; empty for an unlinked viewer and on a Psync deck (no gate there).
+    likerPartnerHidesFrom: Set<UUID>,
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -174,6 +179,9 @@ $candidateSource
               -- S2-4a "Matches you", the viewer's side, exact for these viewers: a target counts as a couple
               -- only when their partner is shown (the partner-mini gate). Never relaxed.
               ${SwipeMutualMatchSql.exactViewerSideSql(viewerCount = partnerViewers.size)}
+              -- S2-4a "Who can like me", exact for this viewer as the liker: a linked viewer counts as a
+              -- couple toward a target only when their partner is shown to that target. Never relaxed.
+              ${SwipeMutualMatchSql.exactLikesFromSql()}
               -- Already swiped (live decisions, pass recycling: SwipeDeckViewerSql), as one anti-join.
               AND NOT ${SwipeDeckViewerSql.stillSwiped("u.id")}
               AND (
@@ -282,6 +290,7 @@ $candidateSource
         index = LinkedPartnerFilterSql.bind(statement, this, index, widestFilters.linkedOnly, partnerViewers, hiddenFromViewerIds)
         index = PartnerFilterSql.bind(statement, this, index, widestFilters, partnerViewers, hiddenFromViewerIds)
         index = SwipeMutualMatchSql.bindExactViewerSide(statement, this, index, mutual, partnerViewers, hiddenFromViewerIds)
+        index = SwipeMutualMatchSql.bindExactLikesFrom(statement, this, index, mutual, viewerUserId, likerPartnerHidesFrom)
         statement.setBoolean(index++, excludedTargetUserIds.isNotEmpty())
         statement.setArray(index++, excludedIds)
         // pineapple_likes (S2-3b): on or off, the viewer (the Pineapple Likes' target), the bound.
@@ -511,8 +520,9 @@ internal fun deckCandidateEligibilitySql(): String =
               AND has_private_m.moderation_status = 'approved'
         )
     )
-    -- S2-4a mutual match, the part that reads only the candidate and the viewer's kinds / looking-for
-    -- (both in the S2-5 pool key): never relaxed.
+    -- S2-4a mutual match, the part that reads only the candidate and the viewer's kinds, liker kinds,
+    -- liker-linked switch and looking-for (all in the S2-5 pool key): never relaxed. Supersets where a
+    -- partner gate decides; exact per viewer in the rank (exactViewerSideSql, exactLikesFromSql).
     ${SwipeMutualMatchSql.eligibilitySql()}
     """.trimIndent()
 
@@ -526,7 +536,7 @@ internal fun bindDeckCandidateEligibility(
     startIndex: Int,
     filters: DiscoveryFilters,
     radiusMeters: Int,
-    // S2-4a: the viewer's kinds and looking-for (SwipeMutualMatchSql.eligibilitySql).
+    // S2-4a: the viewer's kinds, liker kinds / linked and looking-for (SwipeMutualMatchSql.eligibilitySql).
     mutual: SwipeMutualMatch,
 ): Int {
     val styles = connection.createArrayOf("text", filters.discoveryStyles.toTypedArray())

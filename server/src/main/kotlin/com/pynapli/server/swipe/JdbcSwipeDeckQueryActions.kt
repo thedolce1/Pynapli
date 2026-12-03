@@ -44,6 +44,8 @@ internal class JdbcSwipeDeckQueryActions(
         expectedCellKey: String? = null,
         // S2-4a: "Everyone" (drops "Matches you"; "Who can like me" always applies).
         showEveryone: Boolean = false,
+        // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate).
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeDeckResult =
         withContext(Dispatchers.IO) {
             val day = rotationDay ?: SwipeDeckRotation.day(Instant.now())
@@ -101,6 +103,8 @@ internal class JdbcSwipeDeckQueryActions(
                             orderWindow = orderWindow,
                             viewerLocationKey = viewerLocationKey,
                             mutual = mutual,
+                            // Psync: the couple is always a couple (SwipeMutualMatch.psync), no gate.
+                            likerPartnerHidesFrom = if (coViewerUserId == null) likerPartnerHidesFrom else emptySet(),
                         )
                     }
                 val rankedRows = ranked.rows
@@ -225,6 +229,7 @@ internal class JdbcSwipeDeckQueryActions(
         orderWindow: Int,
         viewerLocationKey: DeckLocationCacheKey,
         mutual: SwipeMutualMatch,
+        likerPartnerHidesFrom: Set<UUID>,
     ): DeckRank {
         val widestFilters = relaxation.lastOrNull()?.filters ?: filters
         val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -263,6 +268,7 @@ internal class JdbcSwipeDeckQueryActions(
                 // S2-3b: never on a Psync deck (the couple's shared deck): no badge, no front placement.
                 pineappleLikes = coViewerUserId == null,
                 mutual = mutual,
+                likerPartnerHidesFrom = likerPartnerHidesFrom,
             )
 
         // S2-5 bypass: a forced-id rank (a stored-order page, a linked-only deck), a Psync deck (two
@@ -288,6 +294,7 @@ internal class JdbcSwipeDeckQueryActions(
             orderWindow = orderWindow,
             viewerLocationKey = viewerLocationKey,
             mutual = mutual,
+            likerPartnerHidesFrom = likerPartnerHidesFrom,
             rank = { ids -> rank(ids) },
         )
     }
@@ -318,6 +325,7 @@ internal class JdbcSwipeDeckQueryActions(
         orderWindow: Int,
         viewerLocationKey: DeckLocationCacheKey,
         mutual: SwipeMutualMatch,
+        likerPartnerHidesFrom: Set<UUID>,
         rank: (Set<UUID>?) -> List<DeckRankRow>,
     ): DeckRank {
         val key =
@@ -357,6 +365,7 @@ internal class JdbcSwipeDeckQueryActions(
                     boostedFetch = window + POOL_SELECTION_MARGIN,
                     pineappleLikes = true,
                     mutual = mutual,
+                    likerPartnerHidesFrom = likerPartnerHidesFrom,
                 )
             }
         if (selection.ids.isEmpty()) return DeckRank(emptyList(), complete = true)

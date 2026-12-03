@@ -1897,6 +1897,7 @@ private class InMemorySwipeRepository(
         orderWindow: Int,
         expectedCellKey: String?,
         showEveryone: Boolean,
+        likerPartnerHidesFrom: Set<UUID>,
     ): SwipeDeckResult {
         recordedShowEveryone += showEveryone
         recordedQueryDeckFilters += relaxation.lastOrNull()?.filters ?: filters
@@ -2056,6 +2057,7 @@ private class InMemorySwipeRepository(
     override suspend fun findLatestRewindableAction(
         viewerUserId: UUID,
         radiusMeters: Int,
+        likerPartnerHidesFrom: Set<UUID>,
     ): SwipeRewindCandidateRecord? {
         val record =
             actionOrder

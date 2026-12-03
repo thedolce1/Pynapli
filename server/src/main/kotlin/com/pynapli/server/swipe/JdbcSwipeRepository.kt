@@ -49,6 +49,7 @@ class JdbcSwipeRepository(
         orderWindow: Int,
         expectedCellKey: String?,
         showEveryone: Boolean,
+        likerPartnerHidesFrom: Set<UUID>,
     ): SwipeDeckResult =
         deckQueryActions.queryDeck(
             viewerUserId = viewerUserId,
@@ -65,6 +66,7 @@ class JdbcSwipeRepository(
             orderWindow = orderWindow,
             expectedCellKey = expectedCellKey,
             showEveryone = showEveryone,
+            likerPartnerHidesFrom = likerPartnerHidesFrom,
         )
 
     override suspend fun hasPremiumInventory(
@@ -158,6 +160,7 @@ class JdbcSwipeRepository(
         radiusMeters: Int,
         now: Instant,
         browseCenter: com.pynapli.server.location.BrowseCenter?,
+        likerPartnerHidesFrom: Set<UUID>,
     ): SwipeActionPreconditionCheck =
         actionActions.checkActionPreconditions(
             sessionId = sessionId,
@@ -167,6 +170,7 @@ class JdbcSwipeRepository(
             radiusMeters = radiusMeters,
             now = now,
             browseCenter = browseCenter,
+            likerPartnerHidesFrom = likerPartnerHidesFrom,
         )
 
     override suspend fun findSwipeActionById(
@@ -181,10 +185,12 @@ class JdbcSwipeRepository(
     override suspend fun findLatestRewindableAction(
         viewerUserId: UUID,
         radiusMeters: Int,
+        likerPartnerHidesFrom: Set<UUID>,
     ): SwipeRewindCandidateRecord? =
         actionActions.findLatestRewindableAction(
             viewerUserId = viewerUserId,
             radiusMeters = radiusMeters,
+            likerPartnerHidesFrom = likerPartnerHidesFrom,
         )
 
     override suspend fun recordSwipeAction(

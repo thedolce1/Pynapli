@@ -35,6 +35,10 @@ interface SwipeRepository {
         // S2-4a mutual match: true = "Everyone" (drops "Matches you"). "Who can like me" always applies,
         // and the viewer's kinds and looking-for are derived by the implementation, never passed in.
         showEveryone: Boolean = false,
+        // S2-4a "Who can like me": the people the viewer's linked partner hides from (contact blocks,
+        // ContactBlockVisibility.hiddenByPartnerOf), for the reversed partner gate: the viewer counts as a
+        // couple toward a target only when their partner is shown to that target. Ignored on a Psync deck.
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeDeckResult
 
     /**
@@ -125,6 +129,9 @@ interface SwipeRepository {
         // G3-C: the deck's browse centre, so a destination card stays actionable (a pass; a like then
         // meets DestinationReachPolicy). Ignored by this default.
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
+        // S2-4a "Who can like me" (targetAdmitsLike): whom the viewer's linked partner hides from, for the
+        // reversed partner gate (as the deck). Ignored by this default.
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeActionPreconditionCheck =
         SwipeActionPreconditionCheck(
             deckCardActionable =
@@ -152,6 +159,9 @@ interface SwipeRepository {
     suspend fun findLatestRewindableAction(
         viewerUserId: UUID,
         radiusMeters: Int,
+        // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate,
+        // as the deck), so a rewind never re-deals someone the deck would not deal.
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeRewindCandidateRecord?
 
     /**
@@ -316,8 +326,10 @@ data class SwipeActionPreconditionCheck(
     /** The dealt card exists but a swipe was already recorded on it (a second device raced this one). */
     val deckCardAlreadyUsed: Boolean = false,
     /**
-     * S2-4a "Who can like me": the target admits the viewer's kinds, or already likes the viewer. Read
-     * for likes and Pineapple Likes only. Defaults true for fakes that predate it.
+     * S2-4a "Who can like me": the target admits the viewer's kinds as that target may know them (a linked
+     * viewer is a couple only when their partner is shown to the target). No exemption for a target who
+     * already likes the viewer (that like is answered from Likes You). Read for likes and Pineapple Likes
+     * only. Defaults true for fakes that predate it.
      */
     val targetAdmitsLike: Boolean = true,
 )

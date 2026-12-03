@@ -59,9 +59,11 @@ internal fun Connection.resolveMatches(
                 val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
 
                 // S2-4a "Who can like me" (always, every plan): a partner's like counts only if the target
-                // takes likes from that partner's kind (a linked partner is a couple), or the target
-                // already likes that partner (liking back is always allowed). The deck never deals such a
-                // target; this catches a setting changed mid-session. A refused like is never delivered and
+                // takes likes from that partner's own kind (a linked partner is a couple: the two swipe
+                // together, so Psync has no partner gate), or the target already likes that partner. The
+                // latter is a match path, not an exemption to probe with: the like becomes a match (or
+                // part of a together match), which tells the couple nothing a match does not. The deck
+                // never deals a target who refuses couples; this catches a setting changed mid-session. A refused like is never delivered and
                 // never makes a match, together or solo, exactly as if it had not been sent (like a block,
                 // a Pineapple Like's unit is not refunded).
                 val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator) }
@@ -107,8 +109,9 @@ internal fun Connection.resolveMatches(
 }
 
 /**
- * S2-4a "Who can like me" for a Psync like: [targetUserId] takes likes from [actorUserId]'s own kinds,
- * or already holds a live like on them (SwipeMutualMatchSql.likesFromAdmitsSql, the Swipe rule).
+ * S2-4a "Who can like me" for a Psync like: [targetUserId] takes likes from [actorUserId]'s own kinds
+ * (SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql: `couple` while linked). No live-like exemption here;
+ * [resolveMatches] keeps the "target already likes this partner" match path itself.
  */
 internal fun Connection.targetAdmitsLikeFrom(
     targetUserId: UUID,
@@ -122,7 +125,7 @@ internal fun Connection.targetAdmitsLikeFrom(
             SELECT 1
             FROM me
             JOIN discovery_settings ds ON ds.user_id = me.target_id
-            WHERE NOT ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", viewerId = "me.id")}
+            WHERE NOT ${SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql(settings = "ds", actorId = "me.id")}
         )
         """.trimIndent(),
     ).use { statement ->
