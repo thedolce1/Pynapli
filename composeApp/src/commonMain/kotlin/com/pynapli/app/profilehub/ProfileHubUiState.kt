@@ -78,6 +78,8 @@ data class ProfileEditDraft(
     val boundaries: Set<String> = emptySet(),
     val logisticsTags: Set<String> = emptySet(),
     val intents: Set<String> = emptySet(),
+    // S2-4a "Looking for": member kinds (TonightMemberKinds); empty = anyone.
+    val lookingFor: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -95,6 +97,8 @@ data class PrivacySettingsDraft(
     val partnerVisibility: String = "public",
     // TRUST_AND_SAFETY_SPEC "Met in person": show the badge when the server has given one. Off by default.
     val showMetInPersonBadge: Boolean = false,
+    // S2-4a "Who can like me": member kinds allowed to like you on Swipe; empty = anyone.
+    val likesFrom: Set<String> = emptySet(),
 )
 
 @Immutable

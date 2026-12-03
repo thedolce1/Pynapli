@@ -25,6 +25,7 @@ internal fun ProfileDto.toDraft(): ProfileEditDraft =
         boundaries = boundaries.toSet(),
         logisticsTags = logisticsTags.toSet(),
         intents = intents.toSet(),
+        lookingFor = lookingFor.knownMemberKinds(),
     )
 
 internal fun ProfileEditDraft.toRequest(): UpdateProfileRequestDto =
@@ -48,6 +49,8 @@ internal fun ProfileEditDraft.toRequest(): UpdateProfileRequestDto =
         boundaries = boundaries.toList(),
         logisticsTags = logisticsTags.toList(),
         intents = intents.toList(),
+        // Always sent, sorted: empty = anyone.
+        lookingFor = lookingFor.sorted(),
     )
 
 internal fun DiscoverySettingsDto.toPrivacyDraft(): PrivacySettingsDraft =
@@ -59,6 +62,7 @@ internal fun DiscoverySettingsDto.toPrivacyDraft(): PrivacySettingsDraft =
         sharePsyncSoloMatches = sharePsyncSoloMatches,
         partnerVisibility = partnerVisibility.takeIf { it in partnerVisibilities } ?: "public",
         showMetInPersonBadge = showMetInPersonBadge,
+        likesFrom = likesFrom.knownMemberKinds(),
     )
 
 internal fun DiscoverySettingsDto.toActivityDraft(): ActivitySettingsDraft =
@@ -80,6 +84,7 @@ internal fun PrivacySettingsDraft.toRequest(): UpdateDiscoverySettingsRequestDto
         sharePsyncSoloMatches = sharePsyncSoloMatches,
         partnerVisibility = partnerVisibility,
         showMetInPersonBadge = showMetInPersonBadge,
+        likesFrom = likesFrom.sorted(),
     )
 
 internal fun ActivitySettingsDraft.toRequest(): UpdateDiscoverySettingsRequestDto =

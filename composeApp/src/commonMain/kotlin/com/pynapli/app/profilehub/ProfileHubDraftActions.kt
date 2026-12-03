@@ -43,6 +43,16 @@ internal class ProfileHubDraftActions(
 
     fun toggleIntent(value: String) = updateDraft { it.copy(intents = it.intents.toggled(value)) }
 
+    // S2-4a "Looking for": kinds toggle; "Anyone" clears them.
+    fun toggleLookingFor(value: String) = updateDraft { it.copy(lookingFor = it.lookingFor.toggled(value)) }
+
+    fun clearLookingFor() = updateDraft { it.copy(lookingFor = emptySet()) }
+
+    // S2-4a "Who can like me": kinds toggle; "Anyone" clears them.
+    fun toggleLikesFrom(value: String) = updatePrivacyDraft { it.copy(likesFrom = it.likesFrom.toggled(value)) }
+
+    fun clearLikesFrom() = updatePrivacyDraft { it.copy(likesFrom = emptySet()) }
+
     fun updateRelationshipContext(value: String) = updateDraft { it.copy(relationshipContext = value) }
 
     fun updateDiscoveryStyle(value: String) = updateDraft { it.copy(discoveryStyle = value) }

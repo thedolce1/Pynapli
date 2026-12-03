@@ -141,6 +141,9 @@ internal fun PrivacyDiscoveryContent(
     modifier: Modifier = Modifier,
     // "Hide from people you know"; null hides the entry (shells that don't wire it).
     onOpenHideFromPeopleYouKnow: (() -> Unit)? = null,
+    // S2-4a "Who can like me".
+    onToggleLikesFrom: (String) -> Unit = {},
+    onLikesFromAnyone: () -> Unit = {},
 ) {
     Column(
         modifier =
@@ -202,6 +205,18 @@ internal fun PrivacyDiscoveryContent(
                         value = if (state.privacyDraft.sharePsyncSoloMatches) "On" else "Off",
                         checked = state.privacyDraft.sharePsyncSoloMatches,
                         onCheckedChange = onSharePsyncSoloMatchesChanged,
+                    )
+                }
+            }
+
+            item {
+                // S2-4a: always enforced by the server, on every plan.
+                ProfileHubSection(LIKES_FROM_TITLE) {
+                    MemberKindChips(
+                        selected = state.privacyDraft.likesFrom,
+                        onToggle = onToggleLikesFrom,
+                        onAnyone = onLikesFromAnyone,
+                        helper = LIKES_FROM_HELPER,
                     )
                 }
             }
