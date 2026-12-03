@@ -51,8 +51,15 @@ internal fun EmptyDeck(
     onOpenFilters: () -> Unit,
     onOpenTravel: () -> Unit = {},
     verifiedCouplesOnly: Boolean = false,
+    // S2-4a: set when this "Matches you" deck is empty but "Everyone" would not be.
+    onShowEveryone: (() -> Unit)? = null,
 ) {
-    val copy = emptyDeckCopy(filtersActive = filtersActive, verifiedCouplesOnly = verifiedCouplesOnly)
+    val copy =
+        emptyDeckCopy(
+            filtersActive = filtersActive,
+            verifiedCouplesOnly = verifiedCouplesOnly,
+            everyoneWouldShowMore = onShowEveryone != null,
+        )
     SwipeDeckStatus(
         icon = Icons.Filled.Style,
         iconTint = MaterialTheme.colorScheme.primary,
@@ -60,6 +67,18 @@ internal fun EmptyDeck(
         message = copy.message,
         modifier = Modifier.testTag(SwipeTestTags.EMPTY_DECK),
     ) {
+        if (onShowEveryone != null) {
+            Button(
+                onClick = onShowEveryone,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .handCursor()
+                        .testTag(SwipeTestTags.EMPTY_SHOW_EVERYONE),
+            ) {
+                Text(SHOW_EVERYONE_LABEL)
+            }
+        }
         Button(
             onClick = onOpenFilters,
             modifier =
@@ -92,6 +111,8 @@ internal fun EmptyDeck(
     }
 }
 
+internal const val SHOW_EVERYONE_LABEL = "Show everyone"
+
 internal data class EmptyDeckCopy(
     val title: String,
     val message: String,
@@ -104,8 +125,15 @@ internal data class EmptyDeckCopy(
 internal fun emptyDeckCopy(
     filtersActive: Boolean,
     verifiedCouplesOnly: Boolean,
+    everyoneWouldShowMore: Boolean = false,
 ): EmptyDeckCopy =
     when {
+        // S2-4a: people are nearby, just not looking for someone like you (or not who you're looking for).
+        everyoneWouldShowMore ->
+            EmptyDeckCopy(
+                title = "Nobody nearby is looking for someone like you yet",
+                message = "There are other people nearby. See everyone instead, or swipe another city with Travel mode.",
+            )
         verifiedCouplesOnly ->
             EmptyDeckCopy(
                 title = "No verified couples nearby yet",

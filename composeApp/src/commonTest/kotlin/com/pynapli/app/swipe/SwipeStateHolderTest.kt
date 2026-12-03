@@ -823,6 +823,52 @@ class SwipeStateHolderTest {
         assertEquals("Your city browse ended, so 3 swipes weren't saved.", DroppedSwipeActions(browseEnded = 3).message())
         assertEquals("2 swipes couldn't be saved. We refreshed your deck.", DroppedSwipeActions(stale = 1, browseEnded = 1).message())
     }
+
+    @Test
+    fun matchesYouIsAskedByDefaultAndShowEveryoneAsksAgainKeepingTheFilters() =
+        runTest {
+            // S2-4a: an empty "Matches you" deck that "Everyone" would fill.
+            val repository = FakeSwipeRepository(deck = SwipeDeckUi(cards = emptyList(), everyoneWouldShowMore = true))
+            val stateHolder = SwipeStateHolder(repository)
+            stateHolder.applyFilters(SwipeFilters(minimumAge = 30, maximumAge = 50))
+
+            assertFalse(repository.deckRequests.last().showEveryone)
+            assertTrue(stateHolder.state.value.everyoneWouldShowMore)
+
+            repository.deck = SwipeDeckUi(cards = listOf(SwipeCardDto(userId = "a", displayName = "Sam", displayAge = 31, rankToken = "swipe:v1:a")))
+            stateHolder.setShowEveryone(true)
+
+            val asked = repository.deckRequests.last()
+            assertTrue(asked.showEveryone)
+            assertEquals(30, asked.minimumAge)
+            assertEquals(50, asked.maximumAge)
+            assertTrue(stateHolder.state.value.swipeFilters.showEveryone)
+            assertFalse(stateHolder.state.value.everyoneWouldShowMore)
+            assertEquals(listOf("a"), stateHolder.state.value.cards.map { it.userId })
+
+            // Asking for the mode it is already in deals nothing new.
+            val loads = repository.deckLoadCount
+            stateHolder.setShowEveryone(true)
+            assertEquals(loads, repository.deckLoadCount)
+        }
+
+    @Test
+    fun theFilterSheetsEveryoneChoiceIsSentAndQuickPresetsKeepIt() =
+        runTest {
+            val repository = FakeSwipeRepository(deck = SwipeDeckUi(cards = emptyList()))
+            val stateHolder = SwipeStateHolder(repository)
+
+            stateHolder.applyFilters(SwipeFilters(showEveryone = true))
+            assertTrue(repository.deckRequests.last().showEveryone)
+
+            stateHolder.selectFilter(SwipeFilterType.Linked)
+            assertTrue(repository.deckRequests.last().showEveryone)
+            assertEquals(true, repository.deckRequests.last().linkedOnly)
+
+            // Clear all is the defaults: back to "Matches you".
+            stateHolder.applyFilters(SwipeFilters.defaults)
+            assertFalse(repository.deckRequests.last().showEveryone)
+        }
 }
 
 private class FakeSwipeRepository(

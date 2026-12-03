@@ -1,6 +1,14 @@
 package com.pynapli.app.swipe
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliPill
+import com.pynapli.app.design.wideChipHeight
 import com.pynapli.app.grid.GridFilters
 import com.pynapli.app.grid.PartnerSection
 import com.pynapli.app.grid.SinglesShortcutRow
@@ -33,6 +41,12 @@ internal fun SwipeWhoAgeDistanceFilters(
     draft: SwipeFilters,
     onDraftChange: (SwipeFilters) -> Unit,
 ) {
+    // S2-4a: who the deck is for, before any filter.
+    SwipeMatchModeSection(
+        showEveryone = draft.showEveryone,
+        onChange = { onDraftChange(draft.copy(showEveryone = it)) },
+    )
+
     // Age and Distance first, like the top of the Grid sheet: the filters people change most (plan G2-4).
     SectionHeader(
         title = "Age",
@@ -155,6 +169,44 @@ internal fun SwipeWhoAgeDistanceFilters(
         onChange = { onDraftChange(draft.withGridWhoAndPartner(it)) },
     )
 }
+
+/**
+ * S2-4a "Matches you / Everyone". Matches you (the default) deals people who fit your "Looking for"
+ * and are looking for someone like you; Everyone drops that. The server decides who matches, and it
+ * never relaxes this to fill a deck.
+ */
+@Composable
+internal fun SwipeMatchModeSection(
+    showEveryone: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    SectionTitle(SWIPE_MATCH_MODE_TITLE)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PynapliPill(
+            text = SWIPE_MATCHES_YOU_LABEL,
+            selected = !showEveryone,
+            onClick = { onChange(false) },
+            modifier = Modifier.wideChipHeight().testTag(SwipeFilterTags.MATCHES_YOU),
+        )
+        PynapliPill(
+            text = SWIPE_EVERYONE_LABEL,
+            selected = showEveryone,
+            onClick = { onChange(true) },
+            modifier = Modifier.wideChipHeight().testTag(SwipeFilterTags.EVERYONE),
+        )
+    }
+    SectionIntro(SWIPE_MATCH_MODE_HELPER)
+}
+
+internal const val SWIPE_MATCH_MODE_TITLE = "Show"
+internal const val SWIPE_MATCHES_YOU_LABEL = "Matches you"
+internal const val SWIPE_EVERYONE_LABEL = "Everyone"
+internal const val SWIPE_MATCH_MODE_HELPER =
+    "Matches you shows people you're looking for who are also looking for someone like you. " +
+        "Set who you're looking for on your profile."
 
 internal fun toggleDealbreaker(
     current: Set<String>,

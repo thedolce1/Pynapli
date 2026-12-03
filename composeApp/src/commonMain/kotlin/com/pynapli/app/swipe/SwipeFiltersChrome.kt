@@ -179,5 +179,9 @@ internal object SwipeFilterTags {
     const val SAVE_PRESET_NAME = "swipe-filters-save-preset-name"
     const val SAVE_PRESET_SUBMIT = "swipe-filters-save-preset-submit"
 
+    // S2-4a "Matches you / Everyone".
+    const val MATCHES_YOU = "swipe-filters-matches-you"
+    const val EVERYONE = "swipe-filters-everyone"
+
     fun dealbreakerTag(key: String): String = "swipe-filters-dealbreaker-$key"
 }

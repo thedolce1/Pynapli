@@ -145,6 +145,7 @@ fun SwipeScreen(
         onOpenPsync = onOpenPsync,
         onFilterSelected = { filter -> scope.launch { stateHolder.selectFilter(filter) } },
         onRetryDeck = { scope.launch { stateHolder.load() } },
+        onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },
         onOpenProfile = { card ->
             profileActionMode = ProfileDetailActionMode.SwipeUnmatched

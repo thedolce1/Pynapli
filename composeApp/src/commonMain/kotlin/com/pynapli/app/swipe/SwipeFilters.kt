@@ -63,6 +63,11 @@ data class SwipeFilters(
     val partnerVerified: Boolean = false,
     // "No single men": hide men with no partner shown to this viewer (linked men still show).
     val noSingleMen: Boolean = false,
+    // S2-4a "Matches you / Everyone": false (the default) deals only people who match the viewer's
+    // "Looking for" and are looking for someone like them; true drops that. A deck mode, not a filter:
+    // it is not counted in [activeCount] and the server never relaxes it. "Who can like me" is always
+    // enforced by the server either way.
+    val showEveryone: Boolean = false,
 ) {
     /** Partner filters need Linked or an unrestricted Who: Singles alone (no partner shown) rules them out. */
     val partnerFiltersApply: Boolean get() = !(singles && !linked && !partnered)
@@ -151,6 +156,7 @@ data class SwipeFilters(
             partnerOrientations = partner.partnerOrientations.toList(),
             partnerVerifiedOnly = partner.partnerVerified,
             excludeSingleMen = noSingleMen,
+            showEveryone = showEveryone,
         )
     }
 
@@ -218,6 +224,7 @@ data class SwipeFilters(
                 partnerOrientations = request.partnerOrientations.toSet(),
                 partnerVerified = request.partnerVerifiedOnly,
                 noSingleMen = request.excludeSingleMen,
+                showEveryone = request.showEveryone,
             )
         }
     }

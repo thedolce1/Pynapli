@@ -69,6 +69,20 @@ class ProfileHubDraftMappingTest {
     }
 
     @Test
+    fun lookingForAndWhoCanLikeMeRoundTripDropUnknownKindsAndAlwaysSend() {
+        // S2-4a: member kinds; empty = anyone, and always sent so "Anyone" clears a stored choice.
+        val draft = testProfileDto().copy(lookingFor = listOf("single_woman", "couple", "unicorn")).toDraft()
+        assertEquals(setOf("couple", "single_woman"), draft.lookingFor)
+        assertEquals(listOf("couple", "single_woman"), draft.toRequest().lookingFor)
+        assertEquals(emptyList(), testProfileDto().toDraft().toRequest().lookingFor)
+
+        val privacy = discoverySettingsDto().copy(likesFrom = listOf("single_other", "couple")).toPrivacyDraft()
+        assertEquals(setOf("couple", "single_other"), privacy.likesFrom)
+        assertEquals(listOf("couple", "single_other"), privacy.toRequest().likesFrom)
+        assertEquals(emptyList(), discoverySettingsDto().toPrivacyDraft().toRequest().likesFrom)
+    }
+
+    @Test
     fun privacyDraftRoundTripsPartnerVisibilityAndFallsBackForUnknown() {
         val draft = discoverySettingsDto(partnerVisibility = "matches_only").toPrivacyDraft()
         assertEquals("matches_only", draft.partnerVisibility)

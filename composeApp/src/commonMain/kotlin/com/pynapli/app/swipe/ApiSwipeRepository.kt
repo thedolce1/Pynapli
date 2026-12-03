@@ -18,6 +18,7 @@ class ApiSwipeRepository(
                 nextCursor = value.nextCursor,
                 advancedFiltersApplied = value.advancedFiltersApplied,
                 contactReachMeters = value.contactReachMeters,
+                everyoneWouldShowMore = value.everyoneWouldShowMore,
             )
         }
 
