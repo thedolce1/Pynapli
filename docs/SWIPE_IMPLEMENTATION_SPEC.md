@@ -823,15 +823,19 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     `SwipeMutualMatchSql.partnerShownToTargetSql` over `LinkedPartnerFilterSql.visiblePartnerExists` /
     `CoupleVerifiedFilterSql.partnerShownToViewer`, not a copy: partner status, visibility, incognito and
     risk tier, blocks between the target and the partner, the target hiding the partner, the liker's
-    `partner_visibility` against the target (verified only, matches only, hidden), and the partner's
-    contact blocks toward the target). Otherwise they count as their gender's kinds. So a target's "Who
-    can like me" can never tell them that a liker has a partner the liker's card hides. Contact blocks
-    are known only by keyed tokens, so the partner's set is resolved once per request in Kotlin
-    (`ContactBlockVisibility.hiddenByPartnerOf`: the partner's active bound rows, matched to members
-    through `users.contact_token` and kept only when the row's target token is exactly that member's,
-    so exempt rows never count) and bound as one array. This is a server-side read of whom one member
-    hides from, used only inside these checks, never returned or logged. A Psync couple swiping
-    together is always `couple` (no gate; documented choice).
+    `partner_visibility` against the target (verified only, matches only, hidden)). Otherwise they count
+    as their gender's kinds. So a target's "Who can like me" can never tell them that a liker has a
+    partner the liker's card hides. **Contact blocks are deliberately not read for this gate** (decided
+    2026-12-03): reading the partner's contact blocks would let a couple confirm whose address a block
+    names by watching which kind-restricted profiles the member is dealt, breaking the contact-block
+    rule that nothing the blocker observes depends on a block. Accepted residual: a target the partner
+    contact-blocks, who admits couples but not the liker's gender, can receive the liker's like and infer
+    a partner they cannot see (never who). The same residual holds, more weakly, for an ordinary block or
+    hide between the target and the partner (the gate reads them as the partner-mini does), which the
+    liker could notice only by already knowing the target's rule. Psync: when both partners like a
+    target they count as `couple` (the delivered likes name each other); a LONE partner's like arrives as
+    an ordinary like from that individual, so it gets the solo rule above (a couple only if their partner
+    is shown to the target).
   - a **target**, as this viewer may know them: `couple` only when their partner is shown to this
     viewer (`LinkedPartnerFilterSql.visiblePartnerExists`, the gate behind the partner mini), else their
     gender's kinds. So matching never reveals a partner hidden from the viewer.
@@ -864,15 +868,7 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     cycles their own gender (or links and unlinks) can infer another member's "Who can like me" and
     "Looking for" kinds from what they are dealt and which likes are refused. Inherent to the rule; not a
     partner or like leak.
-  - **OPEN REVIEWER / FOUNDER CALL:** reading the liker's partner's contact blocks makes a linked
-    member's deck depend on whom their partner hides from (the one place the blocker's side observes a
-    contact block: a couple could add an address and watch whether a kind-restricted profile appears or
-    vanishes). Binding an empty set instead removes that, at the cost of one leak: a target who admits
-    couples but not the liker's gender kind would receive the like and infer a partner hidden from them
-    by the contact block. Shipped as the review asked (contact blocks applied); see TRUST_AND_SAFETY_SPEC.
-  - **OPEN FOUNDER QUESTION (not implemented):** self-describe and no-gender members have no kind, so
-    any non-empty `likes_from` or `looking_for` excludes them (as in Playing Tonight). Should they count
-    as `single_other`, or be admitted by every rule?
+  - **Self-describe / no gender:** founder decision 2026-12-03: remove both (gender becomes required, the self-describe gender option goes). Ships as S2-4c; until then such members have no kind and any non-empty `likes_from` or `looking_for` excludes them.
 - **"Matches you"** (`SwipeDeckRequestDto.showEveryone = false`, the default): the target's
   `looking_for` is empty or meets the viewer's kinds, AND the viewer's `looking_for` is empty or meets the
   target's kinds. A hard filter: never relaxed, never `outsideYourFilters`, and not on the relaxation

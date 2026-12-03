@@ -67,12 +67,11 @@ internal class SwipeSubmitAction(
             }
         val browseCenter =
             browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
-        // S2-4a "Who can like me": whom the viewer's linked partner hides from, so the target's rule reads
-        // the viewer as a couple only when their partner is shown to that target (the deck's rule).
-        val likerPartnerHidesFrom =
-            profile("swipe.action.likerPartnerContactBlocks") {
-                if (action == SwipeAction.PASS) emptySet<UUID>() else contactBlockVisibility?.hiddenByPartnerOf(viewerUserId).orEmpty()
-            }
+        // S2-4a "Who can like me", the reversed partner gate: contact blocks are deliberately NOT read here
+        // (always empty). Reading the partner's contact blocks would let a couple confirm whose email an
+        // address is by watching this member's deck (ContactBlockVisibility: nothing the blocker observes may
+        // depend on a block). Accepted residual: a target the partner contact-blocks still reads them as a couple.
+        val likerPartnerHidesFrom = emptySet<UUID>()
         val preconditions =
             profile("swipe.action.preconditions") {
                 repository.checkActionPreconditions(

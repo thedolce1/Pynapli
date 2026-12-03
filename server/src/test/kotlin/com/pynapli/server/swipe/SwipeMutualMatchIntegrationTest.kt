@@ -420,12 +420,24 @@ class SwipeMutualMatchIntegrationTest :
                 assertTrue(wantsSingles in psyncDeck)
 
                 dataSource.connection.use { c ->
-                    assertFalse(c.targetAdmitsLikeFrom(singlesOnly, viewer))
-                    assertTrue(c.targetAdmitsLikeFrom(couplesWelcome, partner))
+                    // Both partners liked: read as the couple (the delivered likes name each other).
+                    assertFalse(c.targetAdmitsLikeFrom(singlesOnly, viewer, together = true))
+                    assertTrue(c.targetAdmitsLikeFrom(couplesWelcome, partner, together = true))
+                    // A lone partner's like: solo Swipe's rule. Partner public, so still a couple.
+                    assertTrue(c.targetAdmitsLikeFrom(couplesWelcome, viewer, together = false))
                     // No exemption in the gate itself: a target who already likes a partner is the match
                     // path of resolveMatches (PsyncSessionServiceIntegrationTest), not an admitted like.
                     dataSource.insertSwipeAction(singlesOnly, partner, SwipeAction.LIKE)
-                    assertFalse(c.targetAdmitsLikeFrom(singlesOnly, partner))
+                    assertFalse(c.targetAdmitsLikeFrom(singlesOnly, partner, together = true))
+                }
+                // The viewer hides their partner: their LONE like reads as a single man, so couples-only
+                // refuses it (and never learns of the partner), while singles-only admits it. Together,
+                // the pair is named anyway, so they stay a couple.
+                dataSource.mmExec("UPDATE discovery_settings SET partner_visibility = 'hidden' WHERE user_id = ?", viewer)
+                dataSource.connection.use { c ->
+                    assertFalse(c.targetAdmitsLikeFrom(couplesWelcome, viewer, together = false))
+                    assertTrue(c.targetAdmitsLikeFrom(singlesOnly, viewer, together = false))
+                    assertTrue(c.targetAdmitsLikeFrom(couplesWelcome, viewer, together = true))
                 }
             }
         }
@@ -442,6 +454,7 @@ class SwipeMutualMatchIntegrationTest :
                 seed(menOnly, "woman")
                 likesFrom(menOnly, "single_man")
                 seed(anyone, "woman")
+
                 fun visibility(value: String) = dataSource.mmExec("UPDATE discovery_settings SET partner_visibility = ? WHERE user_id = ?", value, viewer)
 
                 // Public partner: a couple to everyone.
@@ -456,14 +469,15 @@ class SwipeMutualMatchIntegrationTest :
                 assertEquals(setOf(couplesOnly, menOnly, anyone), dealt(request(showEveryone = true)), "verified only, couples-only verified")
                 dataSource.markProfileVerified(menOnly)
                 assertEquals(setOf(couplesOnly, anyone), dealt(request(showEveryone = true)), "verified only, both verified")
-                // Public again, but the partner hides from the men-only target (a bound contact block): to
-                // that target the viewer is a single man. An exempt row toward couples-only changes nothing.
+                // Public again. The partner's contact blocks are deliberately never read for this gate (reading
+                // them would let a couple confirm whose address a block names by watching this deck): a bound
+                // block toward couples-only changes nothing, the viewer is still a couple to everyone.
                 visibility("public")
-                hidesFrom(partner, menOnly)
-                hidesFrom(partner, couplesOnly, exempt = true)
-                assertEquals(setOf(couplesOnly, menOnly, anyone), dealt(request(showEveryone = true)), "contact block")
+                hidesFrom(partner, couplesOnly)
+                hidesFrom(partner, menOnly, exempt = true)
+                assertEquals(setOf(couplesOnly, anyone), dealt(request(showEveryone = true)), "contact block not read")
                 // Matches you applies the same rule.
-                assertEquals(setOf(couplesOnly, menOnly, anyone), dealt(request(showEveryone = false)), "Matches you")
+                assertEquals(setOf(couplesOnly, anyone), dealt(request(showEveryone = false)), "Matches you")
             }
         }
 
@@ -501,6 +515,7 @@ class SwipeMutualMatchIntegrationTest :
                 val menOnly = id(122)
                 val anyone = id(123)
                 listOf(couplesOnly, menOnly, anyone).forEach { seed(it, "woman") }
+
                 fun poolRow(
                     user: UUID,
                     admitsSingle: Boolean,
@@ -513,9 +528,8 @@ class SwipeMutualMatchIntegrationTest :
                         poolRow(anyone, admitsSingle = true, admitsCouple = true),
                     )
 
-                suspend fun selected(): Set<UUID> {
-                    val hides = contactBlocks.hiddenByPartnerOf(viewer)
-                    return dataSource.connection.use { c ->
+                suspend fun selected(): Set<UUID> =
+                    dataSource.connection.use { c ->
                         val mutual = c.loadSwipeMutualMatch(viewer, showEveryone = true)
                         assertTrue(mutual.likerLinked)
                         assertEquals(setOf("single_man"), mutual.likerKinds)
@@ -530,16 +544,16 @@ class SwipeMutualMatchIntegrationTest :
                                 boostedFetch = 10,
                                 pineappleLikes = false,
                                 mutual = mutual,
-                                likerPartnerHidesFrom = hides,
+                                likerPartnerHidesFrom = emptySet(),
                             ).ids
                     }
-                }
                 assertEquals(setOf(couplesOnly, anyone), selected(), "public")
                 dataSource.mmExec("UPDATE discovery_settings SET partner_visibility = 'hidden' WHERE user_id = ?", viewer)
                 assertEquals(setOf(menOnly, anyone), selected(), "hidden")
                 dataSource.mmExec("UPDATE discovery_settings SET partner_visibility = 'public' WHERE user_id = ?", viewer)
+                // Contact blocks are deliberately never read for this gate: a bound block changes nothing.
                 hidesFrom(partner, menOnly)
-                assertEquals(setOf(couplesOnly, menOnly, anyone), selected(), "the partner hides from men-only")
+                assertEquals(setOf(couplesOnly, anyone), selected(), "contact block not read")
             }
         }
 

@@ -78,10 +78,8 @@ internal fun Connection.queryDeckRank(
     // S2-4a mutual match: "Who can like me" (always) and "Matches you" (unless Everyone). Required, so no
     // caller can rank without it. Never relaxed: the same in every rung.
     mutual: SwipeMutualMatch,
-    // S2-4a "Who can like me": the people the viewer's linked partner hides from (contact blocks,
-    // ContactBlockVisibility.hiddenByPartnerOf), so the reversed partner gate decides whether the viewer
-    // counts as a couple toward each target exactly as that target's own read would. Required, like
-    // [mutual]; empty for an unlinked viewer and on a Psync deck (no gate there).
+    // S2-4a "Who can like me": ids the reversed partner gate treats as hidden from the viewer's partner.
+    // Always empty by design (contact blocks are never read for this gate; see SwipeDeckQueryAction).
     likerPartnerHidesFrom: Set<UUID>,
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters

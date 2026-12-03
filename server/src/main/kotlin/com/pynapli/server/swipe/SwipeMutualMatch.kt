@@ -235,8 +235,8 @@ internal object SwipeMutualMatchSql {
      * viewer = the target. The partner's status, visibility, incognito and risk tier; blocks between
      * the target and the partner; the target hiding the partner; the actor's partner_visibility against
      * the target (verified only: the target is verified; matches only: the actor and the target matched);
-     * and the partner's contact blocks: one placeholder, the people the actor's partner hides from
-     * (ContactBlockVisibility.hiddenByPartnerOf). An actor without a `discovery_settings` row shows no
+     * and one placeholder, an id array the gate treats as hidden from the partner, bound empty by design
+     * (contact blocks are never read here; see SwipeDeckQueryAction). An actor without a `discovery_settings` row shows no
      * partner. Placeholders: [actorId]'s if it is one, then that array.
      */
     fun partnerShownToTargetSql(
@@ -391,8 +391,9 @@ internal object SwipeMutualMatchSql {
      * differently from the deck. NO exemption for a target who already likes the actor: answering such a
      * like is Likes You's like-back, which never reads this (a like-back exemption here made the refusal
      * an oracle for "did X like me"). Used in the target-eligibility checks, so a refusal is the same
-     * INVALID_SWIPE_TARGET as any ineligible target. Placeholders (1): the actor's partner's hidden-from
-     * array (ContactBlockVisibility.hiddenByPartnerOf).
+     * INVALID_SWIPE_TARGET as any ineligible target. Placeholders: [actorId]'s own if it is a placeholder
+     * (it appears twice), then the partner gate's id array (bound empty by design); with column
+     * expressions for both ids, just the array.
      */
     fun likesFromAdmitsSql(
         settings: String,

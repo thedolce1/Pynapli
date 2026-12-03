@@ -35,9 +35,8 @@ interface SwipeRepository {
         // S2-4a mutual match: true = "Everyone" (drops "Matches you"). "Who can like me" always applies,
         // and the viewer's kinds and looking-for are derived by the implementation, never passed in.
         showEveryone: Boolean = false,
-        // S2-4a "Who can like me": the people the viewer's linked partner hides from (contact blocks,
-        // ContactBlockVisibility.hiddenByPartnerOf), for the reversed partner gate: the viewer counts as a
-        // couple toward a target only when their partner is shown to that target. Ignored on a Psync deck.
+        // S2-4a "Who can like me": ids the reversed partner gate treats as hidden from the viewer's partner.
+        // Callers pass empty by design: contact blocks are never read for this gate (see SwipeDeckQueryAction).
         likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeDeckResult
 

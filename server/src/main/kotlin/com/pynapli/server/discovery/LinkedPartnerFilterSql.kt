@@ -39,9 +39,9 @@ object LinkedPartnerFilterSql {
      *
      * [viewer] (S2-4a, the reversed gate: is a fixed ACTOR's partner shown to each TARGET row?): the one
      * viewer as an SQL expression instead of bound ids. The same rule; the only placeholder left is the
-     * contact-block array, which then holds the people the OWNER's partner hides from
-     * (ContactBlockVisibility.hiddenByPartnerOf), tested as `viewer <> ALL(...)`: the mirror of "the
-     * partner is not among those hiding from the viewer". Needs `viewerCount = 1`; bind the array only.
+     * contact-block array, tested as `viewer <> ALL(...)`. Swipe's "Who can like me" binds it EMPTY on
+     * purpose: reading the partner's contact blocks there would make a block observable to the couple
+     * (see SwipeDeckQueryAction). Needs `viewerCount = 1`; bind the array only.
      */
     fun visiblePartnerExists(
         user: String,

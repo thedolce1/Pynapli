@@ -138,13 +138,11 @@ internal class SwipeDeckQueryAction(
             profile("swipe.deck.contactBlocks") {
                 if (applyContactBlocks) contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty() else emptySet()
             }
-        // S2-4a "Who can like me": whom this viewer's linked partner hides from, so a target's rule reads the
-        // viewer as a couple only when their partner is shown to that target (the reversed partner gate).
-        // Not on a Psync deck (the couple swiping together is always a couple there).
-        val likerPartnerHidesFrom =
-            profile("swipe.deck.likerPartnerContactBlocks") {
-                if (psyncPartnerUserId == null) contactBlockVisibility?.hiddenByPartnerOf(viewerUserId).orEmpty() else emptySet<UUID>()
-            }
+        // S2-4a "Who can like me", the reversed partner gate: contact blocks are deliberately NOT read here
+        // (always empty). Reading the partner's contact blocks would let a couple confirm whose email an
+        // address is by watching this member's deck (ContactBlockVisibility: nothing the blocker observes may
+        // depend on a block). Accepted residual: a target the partner contact-blocks still reads them as a couple.
+        val likerPartnerHidesFrom = emptySet<UUID>()
         // Whose partner is never shown (nor counted for Linked / verified couples): people hiding from this
         // viewer; on a Psync deck, from EITHER partner, so neither can infer a partner hidden from them.
         val partnerHiddenIds =

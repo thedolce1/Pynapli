@@ -66,8 +66,13 @@ internal fun Connection.resolveMatches(
                 // never deals a target who refuses couples; this catches a setting changed mid-session. A refused like is never delivered and
                 // never makes a match, together or solo, exactly as if it had not been sent (like a block,
                 // a Pineapple Like's unit is not refunded).
-                val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator) }
-                val bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner) }
+                // When BOTH partners liked, the delivered likes name each other, so reading them as a couple
+                // reveals nothing. A LONE partner's like arrives as an ordinary like from that individual, so it
+                // gets solo Swipe's rule: a couple only if their partner is shown to the target. Otherwise a
+                // couples-only target could infer a partner hidden from them.
+                val together = aLikeSent != null && bLikeSent != null
+                val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator, together) }
+                val bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner, together) }
                 val aLiked = aLike != null
                 val bLiked = bLike != null
                 if (!aLiked && !bLiked) continue
@@ -116,8 +121,17 @@ internal fun Connection.resolveMatches(
 internal fun Connection.targetAdmitsLikeFrom(
     targetUserId: UUID,
     actorUserId: UUID,
-): Boolean =
-    prepareStatement(
+    together: Boolean,
+): Boolean {
+    val admits =
+        if (together) {
+            SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql(settings = "ds", actorId = "me.id")
+        } else {
+            // Solo Swipe's rule (reversed partner gate); its one placeholder, the gate's id array, is bound
+            // empty by design (contact blocks are never read for this gate).
+            SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", actorId = "me.id")
+        }
+    return prepareStatement(
         """
         WITH me AS (SELECT ?::uuid AS id, ?::uuid AS target_id)
         -- No settings row means the defaults: likes from anyone.
@@ -125,17 +139,19 @@ internal fun Connection.targetAdmitsLikeFrom(
             SELECT 1
             FROM me
             JOIN discovery_settings ds ON ds.user_id = me.target_id
-            WHERE NOT ${SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql(settings = "ds", actorId = "me.id")}
+            WHERE NOT $admits
         )
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, actorUserId)
         statement.setObject(2, targetUserId)
+        if (!together) statement.setArray(3, createArrayOf("uuid", emptyArray<UUID>()))
         statement.executeQuery().use { rs ->
             rs.next()
             rs.getBoolean(1)
         }
     }
+}
 
 /**
  * Write a partner's Psync like into `swipe_actions`, tagged with the session it came from. Returns

@@ -51,15 +51,6 @@ interface ContactBlockVisibility {
 
     /** The viewer's lookup token, for SQL that applies [ContactBlockSql] fragments itself. */
     fun viewerToken(viewerUserId: UUID): String
-
-    /**
-     * S2-4a "Who can like me", the reversed partner gate: everyone the active linked partner of
-     * [userId] hides from (active bound rows of that partner), so a query can tell, per target row,
-     * whether [userId]'s partner is shown to that target exactly as the target's own read would
-     * ([hiddenFrom] of the target). Read only to decide whether [userId] counts as a couple toward a
-     * target; never returned, logged or shown to anyone. Empty when unwired (unit tests).
-     */
-    suspend fun hiddenByPartnerOf(userId: UUID): Set<UUID> = emptySet()
 }
 
 /** What hides from one viewer: [hidden] (active rows) and [releasedAt] (tombstones: latest release per blocker). */
@@ -157,47 +148,6 @@ class JdbcContactBlockVisibility(
 
     override fun viewerToken(viewerUserId: UUID): String = tokens.targetToken(viewerUserId)
 
-    /**
-     * The partner's active bound rows hold `target_token = HMAC(K2, "target:" + X)` (exempt rows the
-     * "exempt:" form, which must not count). X is found as the member whose `users.contact_token` is
-     * the row's member token (HMAC(K2, "member:" + email_token), the resolver's own lookup), and is kept
-     * only when the row's target token is exactly X's: exempt rows and rows of an address whose earlier
-     * owner was deleted (a new account with the same address gets a different id) drop out. The token is
-     * written once per verified address and only cleared on deletion (a deleted member is never dealt).
-     */
-    override suspend fun hiddenByPartnerOf(userId: UUID): Set<UUID> =
-        dataSource.withConnection { connection ->
-            val rows =
-                connection.prepareStatement(PARTNER_BOUND_ROWS_SQL).use { statement ->
-                    statement.setObject(1, userId)
-                    statement.executeQuery().use { rs ->
-                        buildList {
-                            while (rs.next()) add(rs.getString("email_token") to rs.getString("target_token"))
-                        }
-                    }
-                }
-            if (rows.isEmpty()) return@withConnection emptySet()
-            val memberTokenByRow = rows.map { (emailToken, targetToken) -> tokens.memberToken(emailToken) to targetToken }
-            val membersByToken =
-                connection.prepareStatement(MEMBERS_BY_CONTACT_TOKEN_SQL).use { statement ->
-                    statement.setArray(1, connection.createArrayOf("text", memberTokenByRow.map { it.first }.distinct().toTypedArray()))
-                    statement.executeQuery().use { rs ->
-                        val found = HashMap<String, MutableList<UUID>>()
-                        while (rs.next()) {
-                            found.getOrPut(rs.getString("contact_token")) { mutableListOf() } += rs.getObject("id", UUID::class.java)
-                        }
-                        found
-                    }
-                }
-            buildSet {
-                memberTokenByRow.forEach { (memberToken, targetToken) ->
-                    membersByToken[memberToken].orEmpty().forEach { memberId ->
-                        if (tokens.targetToken(memberId) == targetToken) add(memberId)
-                    }
-                }
-            }
-        }
-
     private companion object {
         val HIDDEN_FROM_SQL =
             """
@@ -216,30 +166,6 @@ class JdbcContactBlockVisibility(
                   AND blocker_user_id = ?
                   AND released_at IS NULL
             )
-            """.trimIndent()
-
-        // The active, bound rows of [userId]'s active linked partner (the partner the deck's partner gate
-        // reads: user_profile_links.user_id = the member, linked_user_id = the partner). Served by the
-        // (blocker_user_id, email_token) unique index.
-        val PARTNER_BOUND_ROWS_SQL =
-            """
-            SELECT cb.email_token, cb.target_token
-            FROM user_profile_links l
-            JOIN contact_blocks cb
-              ON cb.blocker_user_id = l.linked_user_id
-            WHERE l.user_id = ?
-              AND l.status = 'active'
-              AND l.unlinked_at IS NULL
-              AND cb.released_at IS NULL
-              AND cb.target_token IS NOT NULL
-            """.trimIndent()
-
-        // No status filter: whoever holds the token is checked against the row's target token.
-        val MEMBERS_BY_CONTACT_TOKEN_SQL =
-            """
-            SELECT id, contact_token
-            FROM users
-            WHERE contact_token = ANY (?)
             """.trimIndent()
 
         val RULES_SQL =
