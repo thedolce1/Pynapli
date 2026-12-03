@@ -54,9 +54,9 @@ class ProfileDetailPineappleLikeTest {
             val note = "Loved your travel photos, drinks this weekend? We are in town until Sunday night."
             setSheet(pineappleLike = true, pineappleNote = note)
 
-            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG).assertExists()
+            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG, useUnmergedTree = true).assertExists()
             onNodeWithText("Sent you a Pineapple Like").assertExists()
-            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG).assertTextEquals(note)
+            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG, useUnmergedTree = true).assertTextEquals(note)
         }
 
     @Test
@@ -64,9 +64,9 @@ class ProfileDetailPineappleLikeTest {
         runComposeUiTest {
             setSheet(pineappleLike = true, pineappleNote = null)
 
-            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG).assertExists()
+            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG, useUnmergedTree = true).assertExists()
             onNodeWithText("Sent you a Pineapple Like").assertExists()
-            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG).assertDoesNotExist()
+            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG, useUnmergedTree = true).assertDoesNotExist()
         }
 
     @Test
@@ -74,7 +74,7 @@ class ProfileDetailPineappleLikeTest {
         runComposeUiTest {
             setSheet(pineappleLike = false, pineappleNote = "stray")
 
-            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG).assertDoesNotExist()
-            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG).assertDoesNotExist()
+            onNodeWithTag(PROFILE_PINEAPPLE_LIKE_TAG, useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithTag(PROFILE_PINEAPPLE_NOTE_TAG, useUnmergedTree = true).assertDoesNotExist()
         }
 }
