@@ -81,6 +81,7 @@ internal fun ResultSet.toMeRecord(): MeRecord {
                 moderationStatus = getString("moderation_status"),
                 visibilityStatus = getString("visibility_status"),
                 ageVerified = getBoolean("age_verified"),
+                lookingFor = getStringList("looking_for"),
             ),
         discoverySettings =
             DiscoverySettingsRecord(
@@ -102,6 +103,7 @@ internal fun ResultSet.toMeRecord(): MeRecord {
                 sharePsyncSoloMatches = getBoolean("share_psync_solo_matches"),
                 partnerVisibility = getString("partner_visibility"),
                 showMetInPersonBadge = getBoolean("show_met_in_person_badge"),
+                likesFrom = getStringList("likes_from"),
             ),
     )
 }

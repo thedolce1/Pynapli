@@ -25,6 +25,7 @@ internal object JdbcProfileSql {
                p.moderation_status,
                p.visibility_status,
                (p.age_verified_at IS NOT NULL) AS age_verified,
+               p.looking_for,
                ds.grid_visible,
                ds.swipe_visible,
                ds.events_visible,
@@ -42,7 +43,8 @@ internal object JdbcProfileSql {
                ds.visible_while_traveling,
                ds.share_psync_solo_matches,
                ds.partner_visibility,
-               ds.show_met_in_person_badge
+               ds.show_met_in_person_badge,
+               ds.likes_from
         FROM users u
         JOIN profiles p ON p.user_id = u.id
         JOIN discovery_settings ds ON ds.user_id = u.id

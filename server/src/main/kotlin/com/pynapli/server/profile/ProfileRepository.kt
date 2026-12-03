@@ -51,6 +51,8 @@ data class ProfileRecord(
     val moderationStatus: String,
     val visibilityStatus: String,
     val ageVerified: Boolean = false,
+    // S2-4a "Looking for" (member kinds; empty = anyone). Own profile only.
+    val lookingFor: List<String> = emptyList(),
 )
 
 data class DiscoverySettingsRecord(
@@ -72,6 +74,8 @@ data class DiscoverySettingsRecord(
     val sharePsyncSoloMatches: Boolean,
     val partnerVisibility: String = "public",
     val showMetInPersonBadge: Boolean = false,
+    // S2-4a "Who can like me" (member kinds; empty = anyone). Own settings only.
+    val likesFrom: List<String> = emptyList(),
 )
 
 data class PublicProfileRecord(
@@ -145,6 +149,8 @@ data class ProfileUpdate(
     val boundaries: List<String>? = null,
     val logisticsTags: List<String>? = null,
     val intents: List<String>? = null,
+    // S2-4a "Looking for": null leaves it unchanged; an empty list = anyone (stored '{}', never NULL).
+    val lookingFor: List<String>? = null,
 )
 
 data class DiscoverySettingsUpdate(
@@ -161,4 +167,6 @@ data class DiscoverySettingsUpdate(
     val sharePsyncSoloMatches: Boolean?,
     val partnerVisibility: String? = null,
     val showMetInPersonBadge: Boolean? = null,
+    // S2-4a "Who can like me": null leaves it unchanged; an empty list = anyone.
+    val likesFrom: List<String>? = null,
 )

@@ -1,5 +1,6 @@
 package com.pynapli.server.profile
 
+import com.pynapli.shared.network.dto.TonightMemberKinds
 import com.pynapli.shared.network.dto.UpdateDiscoverySettingsRequestDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
 import com.pynapli.shared.profile.DiscoveryTagTaxonomies
@@ -33,7 +34,20 @@ internal fun UpdateDiscoverySettingsRequestDto.toDiscoverySettingsUpdate(): Disc
         sharePsyncSoloMatches = sharePsyncSoloMatches,
         partnerVisibility = normalizedPartnerVisibility,
         showMetInPersonBadge = showMetInPersonBadge,
+        likesFrom = likesFrom.cleanMemberKinds("INVALID_LIKES_FROM"),
     )
+}
+
+/**
+ * S2-4a: a "Looking for" / "Who can like me" list. Every element must be a member kind
+ * ([TonightMemberKinds.all], the DB CHECK's set); trimmed, lowercased, de-duplicated and sorted, so the
+ * stored array is canonical. Null stays null (unchanged); an empty list means anyone.
+ */
+internal fun List<String>?.cleanMemberKinds(errorCode: String): List<String>? {
+    if (this == null) return null
+    val cleaned = map { it.trim().lowercase() }.distinct()
+    if (cleaned.any { it !in TonightMemberKinds.all }) throw ProfileException(errorCode)
+    return cleaned.sorted()
 }
 
 /**
@@ -144,5 +158,6 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(clock: Clock): ProfileUpdat
         boundaries = boundaries.cleanBoundaries(),
         logisticsTags = logisticsTags.cleanTags(DiscoveryTagTaxonomies.logisticsTags),
         intents = intents.cleanTags(DiscoveryTagTaxonomies.intents),
+        lookingFor = lookingFor.cleanMemberKinds("INVALID_LOOKING_FOR"),
     )
 }
