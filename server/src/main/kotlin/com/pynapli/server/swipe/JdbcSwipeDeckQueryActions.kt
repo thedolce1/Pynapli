@@ -107,10 +107,15 @@ internal class JdbcSwipeDeckQueryActions(
 
                 // The stored natural order (S3): every unboosted row of the order window, the boosted, and
                 // (S2-3b) the Pineapple cards however far down they sit, so a later page re-ranks them too.
+                // Those past the window are flagged: a later page deals one only while it is still a front
+                // Pineapple card, never in the stored order's tail (SwipeDeckQueryAction.rankStoredOrder).
                 val window = orderWindow.coerceAtLeast(limit)
                 val inWindowRows = rankedRows.filter { it.isBoosted || it.groupRank <= window }
                 val naturalRows = rankedRows.filter { it.isBoosted || it.groupRank <= window || it.pineappleLikedAt != null }
-                val naturalOrder = naturalRows.map { SwipeDeckNaturalEntry(it.userId, it.isBoosted) }
+                val naturalOrder =
+                    naturalRows.map {
+                        SwipeDeckNaturalEntry(it.userId, it.isBoosted, pineappleOnly = it.groupRank > window)
+                    }
                 val naturalComplete =
                     inWindowRows.count { !it.isBoosted } < window &&
                         inWindowRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)

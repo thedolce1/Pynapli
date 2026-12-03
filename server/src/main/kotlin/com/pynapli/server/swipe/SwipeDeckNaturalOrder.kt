@@ -15,7 +15,10 @@ import java.util.UUID
  * S2-3 review S3: a deck session's stored natural order (`swipe_deck_sessions.natural_order`, V145).
  *
  * Page 1 of a session ranks the whole radius once and keeps the first [WINDOW] unboosted ids and the
- * boosted in natural order. Later pages re-rank only the ids still left (SwipeDeckQueryAction): the
+ * boosted in natural order, plus (S2-3b) any live Pineapple liker past the window, flagged
+ * [SwipeDeckNaturalEntry.pineappleOnly]: a later page deals a flagged id only while it is still one of
+ * the page's front Pineapple cards, so a rewound one never surfaces out of its distance band. A later
+ * page sees no NEW Pineapple Like from outside the stored ids until the next whole-radius rank. Later pages re-rank only the ids still left (SwipeDeckQueryAction): the
  * forced-id rank re-applies every eligibility rule, filter and exclusion (swiped, blocks both ways,
  * hides, contact blocks, unmatches, dealt in this session) to those ids, so nothing stale is dealt; only the candidate scan over the radius is saved. The whole
  * radius is ranked again when the list runs out. The deck order is deterministic per viewer and day
@@ -43,6 +46,8 @@ internal data class SwipeDeckNaturalOrder(
             put("relaxed", relaxed)
             put("ids", JsonArray(entries.map { JsonPrimitive(it.userId.toString()) }))
             put("boosted", JsonArray(entries.map { JsonPrimitive(it.boosted) }))
+            // S2-3b review: optional; an order stored before it decodes as all false.
+            put("pineappleOnly", JsonArray(entries.map { JsonPrimitive(it.pineappleOnly) }))
         }.toString()
 
     companion object {
@@ -59,8 +64,13 @@ internal data class SwipeDeckNaturalOrder(
                 val ids = root.getValue("ids").jsonArray.map { UUID.fromString(it.jsonPrimitive.content) }
                 val boosted = root.getValue("boosted").jsonArray.map { it.jsonPrimitive.boolean }
                 require(ids.size == boosted.size)
+                val pineappleOnly = root["pineappleOnly"]?.jsonArray?.map { it.jsonPrimitive.boolean }
+                require(pineappleOnly == null || pineappleOnly.size == ids.size)
                 SwipeDeckNaturalOrder(
-                    entries = ids.indices.map { SwipeDeckNaturalEntry(ids[it], boosted[it]) },
+                    entries =
+                        ids.indices.map {
+                            SwipeDeckNaturalEntry(ids[it], boosted[it], pineappleOnly = pineappleOnly?.get(it) ?: false)
+                        },
                     cellKey = root["cell"]?.jsonPrimitive?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content,
                     complete = root.getValue("complete").jsonPrimitive.boolean,
                     relaxed = root.getValue("relaxed").jsonPrimitive.boolean,

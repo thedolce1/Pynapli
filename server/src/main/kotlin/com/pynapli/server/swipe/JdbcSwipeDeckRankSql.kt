@@ -45,7 +45,8 @@ import java.util.UUID
  * Returns, in natural order: the first max([orderWindow], [limit]) unboosted rows (the first [limit] of
  * them are the page window, the rest the session's stored natural order), up to [boostedWindow]
  * boosted rows and, with [pineappleLikes], every strict (rung 0) candidate holding a live Pineapple Like
- * on the viewer (bounded, [SwipeDeckPineapple.LOOKUP_LIMIT]) with `pineapple_liked_at` and its note.
+ * on the viewer (the newest [SwipeDeckPineapple.LOOKUP_LIMIT] among rung-0 candidates) with
+ * `pineapple_liked_at` and its note.
  * SwipeDeckPlacement lays out the page (Pineapple front, then boost slots). The Pineapple columns are
  * never a sort key: the natural order is the same with or without them.
  */
@@ -266,8 +267,10 @@ $candidateSource
         -- nothing hidden is revealed. Ordinary likes are never read here. Joined to the candidates, so a
         -- Pineapple Like never brings in anyone the rank would not deal. Live exactly as for a match
         -- (targetHasActivePositiveSwipe): not rewound, and one sent in Travel mode only while that trip is
-        -- active or within 24 h after it ended. Newest first, bounded. Off (a bound FALSE) on a Psync
-        -- deck. Served by idx_swipe_actions_target_likes (V45).
+        -- active or within 24 h after it ended. Only candidates on the viewer's own filters and radius
+        -- (rung 0), so the bound counts only cards that can be Pineapple cards. Newest first, bounded.
+        -- Off (a bound FALSE) on a Psync deck. Served by idx_swipe_actions_target_pineapple_likes (V147:
+        -- the viewer's live Pineapple Likes, newest first, the sender in the index).
         pineapple_likes AS (
             SELECT pk.actor_user_id AS user_id,
                    pk.created_at AS pineapple_liked_at,
@@ -284,6 +287,8 @@ $candidateSource
                   OR pk_tl.active_until IS NULL
                   OR pk_tl.active_until > now() - INTERVAL '24 hours'
               )
+              -- Rung 0 only (the same expression as relax_level below; no binds).
+              AND ${levels.relaxLevelSql("pk_c")} = 0
             ORDER BY pk.created_at DESC, pk.actor_user_id ASC
             LIMIT ?
         ),

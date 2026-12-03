@@ -296,6 +296,12 @@ data class SwipeDeckResult(
 data class SwipeDeckNaturalEntry(
     val userId: UUID,
     val boosted: Boolean,
+    /**
+     * S2-3b review: stored only because it held a live Pineapple Like, past the order window. A later
+     * page deals it only while it is still a front Pineapple card; otherwise it waits for the next
+     * whole-radius rank to place it naturally (SwipeDeckQueryAction.rankStoredOrder).
+     */
+    val pineappleOnly: Boolean = false,
 )
 
 data class SwipeActionPreconditionCheck(
