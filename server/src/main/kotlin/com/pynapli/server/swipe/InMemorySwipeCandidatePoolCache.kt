@@ -10,8 +10,9 @@ import java.util.concurrent.ExecutionException
  * Per-instance [SwipeCandidatePoolCache] (S2-5): tests, single-instance deployments, and the decoded
  * copy in front of Redis ([RedisSwipeCandidatePoolCache]). A pool expires [ttl] after it was read from
  * the database (`loadedAtMillis`), wherever it came from. Single-flight per key: concurrent misses on
- * one key wait for one load. At most [maxEntries] pools; expired ones are evicted first, then (still
- * full) the oldest.
+ * one key wait for one load. At most [maxEntries] pools; every store evicts the expired ones, then
+ * (still full) the oldest. A pool is about 60 bytes a candidate in memory, so 64 pools of 5,000 are
+ * about 20 MB.
  */
 class InMemorySwipeCandidatePoolCache(
     private val ttl: Duration,
@@ -64,7 +65,7 @@ class InMemorySwipeCandidatePoolCache(
     internal fun size(): Int = pools.size
 
     private fun evict(now: Instant) {
-        if (pools.size < maxEntries) return
+        // Every store drops expired pools (each can be hundreds of KB), then the oldest while full.
         pools.entries.removeIf { (_, cached) -> !cached.expiresAt.isAfter(now) }
         while (pools.size >= maxEntries) {
             val oldest = pools.entries.minByOrNull { it.value.expiresAt } ?: break

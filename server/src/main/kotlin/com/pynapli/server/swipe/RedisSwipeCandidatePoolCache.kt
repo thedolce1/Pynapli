@@ -50,7 +50,7 @@ class RedisSwipePoolStore(
 class RedisSwipeCandidatePoolCache(
     private val store: SwipePoolStore,
     private val ttl: Duration,
-    maxLocalEntries: Int = 256,
+    maxLocalEntries: Int = 64,
 ) : SwipeCandidatePoolCache {
     private val local = InMemorySwipeCandidatePoolCache(ttl, maxLocalEntries)
 

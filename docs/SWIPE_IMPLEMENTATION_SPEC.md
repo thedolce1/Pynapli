@@ -884,7 +884,8 @@ Size, TTL and Redis:
   and spans `swipe.deck.repo.pool`, `swipe.deck.repo.poolOrder`.
 - Tests: `SwipeCandidatePoolIntegrationTest` (cross-viewer equivalence both ways with different blocks,
   hides, swipes, unmatches, Pineapple Likes and partner visibility, card for card against the uncached
-  deck, and no Pineapple badge crossing viewers; staleness; Psync bypass; Travel keyed by the travel
+  deck, and no Pineapple badge crossing viewers; a dense cell of 320 candidates, past the 250-id fetch,
+  so the pool statement's own order decides the window, with a deep Pineapple sender; staleness; Psync bypass; Travel keyed by the travel
   cell; oversize; Redis fail-open and two replicas sharing a pool; two ladders, two pools),
   `SwipeCandidatePoolTest` (codec, key canonicalisation, eligibility, in-memory TTL, bound and
   single-flight), and every case of `SwipeRankingIntegrationTest` and `SwipePineappleFrontIntegrationTest`

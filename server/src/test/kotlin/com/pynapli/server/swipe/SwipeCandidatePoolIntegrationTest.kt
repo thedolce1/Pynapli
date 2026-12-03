@@ -203,6 +203,52 @@ class SwipeCandidatePoolIntegrationTest :
             }
         }
 
+        "a dense cell (more candidates than the order window): every page of both viewers equals the uncached deck" {
+            runBlocking {
+                // More eligible people than the 200-id order window plus the 50-row margin, so the pool
+                // statement's own order (bands, hidden pseudo-bands, tiers, the verified and per-viewer
+                // couple score, each viewer's keyed tiebreak) decides who reaches the window.
+                seed(viewerA)
+                seed(viewerB)
+                dataSource.markProfileVerified(viewerA)
+                val members = (0 until 320).map { id(10_000 + it) }
+                members.forEachIndexed { i, member ->
+                    seed(member, latitudeOffset = listOf(0.001, 0.035, 0.07, 0.12)[i % 4] + (i % 7) * 0.0002)
+                    if (i % 2 == 0) dataSource.insertApprovedProfilePhoto(member)
+                    if (i % 3 == 0) dataSource.markProfileVerified(member)
+                    if (i % 5 == 2) dataSource.poolTestExec("UPDATE discovery_settings SET show_distance = false WHERE user_id = ?", member)
+                }
+                listOf(members[7], members[131]).forEach { dataSource.insertBoostActivation(it) }
+                val couple = id(20_000)
+                val partner = id(20_001)
+                seed(couple, latitudeOffset = 0.12)
+                seed(partner, latitudeOffset = 1.0)
+                listOf(couple, partner).forEach { dataSource.markProfileVerified(it) }
+                dataSource.insertActiveProfileLink(couple, partner)
+                dataSource.insertActiveProfileLink(partner, couple)
+                dataSource.poolTestExec("UPDATE discovery_settings SET partner_visibility = 'verified_only' WHERE user_id = ?", couple)
+                // A deep Pineapple sender (the farthest band, past the window) for A; B blocked someone.
+                val deepSender = id(20_002)
+                seed(deepSender, latitudeOffset = 0.18)
+                pineappleLike(deepSender, viewerA, note = "From afar")
+                dataSource.insertBlock(viewerB, members[50])
+                dataSource.insertSwipeAction(viewerA, members[51], SwipeAction.PASS)
+
+                val base = request(limit = 30)
+                val uncachedA = service().dealAll(viewerA, base).map { it.view() }
+                val uncachedB = service().dealAll(viewerB, base).map { it.view() }
+                assertTrue(uncachedA.size > 300, "test data: deck smaller than the fetch (${uncachedA.size})")
+                assertEquals(deepSender.toString(), uncachedA.first()[0], "test data: the deep sender should open A's deck")
+
+                val pool = counting()
+                val pooledA = service(pool).dealAll(viewerA, base).map { it.view() }
+                val pooledB = service(pool).dealAll(viewerB, base).map { it.view() }
+                assertEquals(1, pool.misses.get(), "B did not share A's pool")
+                assertEquals(uncachedA, pooledA, "A's pooled dense deck differs")
+                assertEquals(uncachedB, pooledB, "B's pooled dense deck differs")
+            }
+        }
+
         "staleness: a profile hidden or deleted, a block either way or a swipe after the pool was cached never ships" {
             runBlocking {
                 seed(viewerA)
@@ -305,8 +351,9 @@ class SwipeCandidatePoolIntegrationTest :
 
         "relaxed decks: each ladder has its own pool, and every rung deals as uncached" {
             runBlocking {
-                seed(viewerA)
-                seed(viewerB)
+                // The viewers are outside every age rung, so neither is in the other's strict deck.
+                seed(viewerA, age = 50)
+                seed(viewerB, age = 50)
                 (0 until 2).forEach { seed(id(1_000 + it), age = 33, latitudeOffset = 0.001) }
                 (0 until 6).forEach { seed(id(1_100 + it), age = 37, latitudeOffset = 0.001 + it * 0.01) }
                 (0 until 3).forEach { seed(id(1_200 + it), age = 40, latitudeOffset = 0.001) }

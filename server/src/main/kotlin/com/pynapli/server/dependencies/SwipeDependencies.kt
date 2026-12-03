@@ -78,7 +78,7 @@ internal fun buildSwipeDependencies(
         when {
             poolTtl.isZero || poolTtl.isNegative -> DisabledSwipeCandidatePoolCache
             redisCache != null -> RedisSwipeCandidatePoolCache(RedisSwipePoolStore(redisCache), poolTtl)
-            else -> InMemorySwipeCandidatePoolCache(poolTtl, maxEntries = 256)
+            else -> InMemorySwipeCandidatePoolCache(poolTtl, maxEntries = 64)
         }
     val swipeRepository =
         JdbcSwipeRepository(
