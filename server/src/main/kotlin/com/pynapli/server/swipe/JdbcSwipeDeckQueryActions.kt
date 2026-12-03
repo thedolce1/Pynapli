@@ -4,10 +4,11 @@ import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.distance.CoarseLocation
 import com.pynapli.server.location.BrowseCenter
 import com.pynapli.server.profiling.profile
+import com.pynapli.server.profiling.profileBlocking
+import com.pynapli.server.profiling.profileCount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -15,20 +16,11 @@ import javax.sql.DataSource
 
 internal class JdbcSwipeDeckQueryActions(
     private val dataSource: DataSource,
-    rankCacheTtl: Duration,
-    rankCacheMaxEntries: Int,
-    // Bypassed since S2-3 with the rank cache; kept for S2-5.
-    @Suppress("unused")
-    private val rankCacheWindow: Int,
+    // S2-5: the shared, viewer-free candidate pool (SwipeCandidatePool.kt); Disabled = every deck uncached.
+    private val candidatePoolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache,
+    // S2-5: a pool larger than this is not kept (an oversize marker is): that key ranks uncached.
+    private val candidatePoolMaxRows: Int = DEFAULT_POOL_MAX_ROWS,
 ) {
-    // Bypassed since S2-3: the deck session's stored natural order replaced it (SwipeDeckQueryAction);
-    // kept, with its config, for the cross-viewer dense-metro work (S2-5).
-    @Suppress("unused")
-    private val deckRankCache =
-        JdbcSwipeDeckRankCache(
-            ttl = rankCacheTtl,
-            maxEntries = rankCacheMaxEntries,
-        )
 
     suspend fun queryDeck(
         viewerUserId: UUID,
@@ -77,7 +69,7 @@ internal class JdbcSwipeDeckQueryActions(
                 // Two-phase deck query (mirrors the Grid pattern from IMPLEMENTATION_AUDIT L70):
                 //   Phase 1 ranks candidates with cheap row-level filters and base profile columns only.
                 //   Phase 2 hydrates only the rows that can reach this page.
-                val rankedRows =
+                val ranked =
                     profile("swipe.deck.repo.rank") {
                         connection.rankForViewer(
                             viewerUserId = viewerUserId,
@@ -98,8 +90,10 @@ internal class JdbcSwipeDeckQueryActions(
                                 },
                             candidateUserIds = candidateUserIds,
                             orderWindow = orderWindow,
+                            viewerLocationKey = viewerLocationKey,
                         )
                     }
+                val rankedRows = ranked.rows
 
                 if (rankedRows.isEmpty()) {
                     return@withContext SwipeDeckResult(viewerHadLocation = true, cards = emptyList(), viewerCellKey = storedCellKey)
@@ -116,9 +110,13 @@ internal class JdbcSwipeDeckQueryActions(
                     naturalRows.map {
                         SwipeDeckNaturalEntry(it.userId, it.isBoosted, pineappleOnly = it.groupRank > window)
                     }
+                // From the pool's own counts on a pool rank (a row the re-rank dropped must not read as
+                // "the order ran out"), else from the rows.
                 val naturalComplete =
-                    inWindowRows.count { !it.isBoosted } < window &&
-                        inWindowRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)
+                    ranked.complete ?: (
+                        inWindowRows.count { !it.isBoosted } < window &&
+                            inWindowRows.count { it.isBoosted } < limit.coerceAtLeast(orderWindow)
+                    )
 
                 // What can reach this page: the page window, the first boosted and (S2-3b) the newest
                 // Pineapple cards, which open the page (SwipeDeckPlacement).
@@ -196,9 +194,10 @@ internal class JdbcSwipeDeckQueryActions(
         }
 
     /**
-     * One rank for this viewer (no shared cache: the order and the couple badge score are per viewer
-     * and day). A linked-only deck ("Linked" on, at every rung: a dealbreaker or the
-     * strict pass) first narrows to people with a visible partner near the viewer.
+     * One rank for this viewer. A linked-only deck ("Linked" on, at every rung: a dealbreaker or the
+     * strict pass) first narrows to people with a visible partner near the viewer. A whole-radius solo
+     * deck whose filters read only the candidate is served from the shared candidate pool (S2-5,
+     * [rankFromPool]); everything else ranks uncached, as before.
      */
     private fun Connection.rankForViewer(
         viewerUserId: UUID,
@@ -214,7 +213,8 @@ internal class JdbcSwipeDeckQueryActions(
         relaxation: List<SwipeRelaxationStep>,
         candidateUserIds: Set<UUID>?,
         orderWindow: Int,
-    ): List<DeckRankRow> {
+        viewerLocationKey: DeckLocationCacheKey,
+    ): DeckRank {
         val widestFilters = relaxation.lastOrNull()?.filters ?: filters
         val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
         var rankFilters = filters
@@ -225,31 +225,133 @@ internal class JdbcSwipeDeckQueryActions(
             // once the candidates are the linked people near the viewer.
             val linkedTargetIds =
                 listLinkedCandidateUserIdsNear(viewerUserId, widestRadius, hiddenFromViewerIds, coViewerUserId, browseCenter = browseCenter)
-            if (linkedTargetIds.isEmpty()) return emptyList()
+            if (linkedTargetIds.isEmpty()) return DeckRank(emptyList())
             forced = linkedTargetIds
             rankFilters = filters.copy(linkedOnly = null)
             rankRelaxation = relaxation.map { it.copy(filters = it.filters.copy(linkedOnly = null)) }
         }
-        if (forced != null && forced.isEmpty()) return emptyList()
-        return queryDeckRank(
+        if (forced != null && forced.isEmpty()) return DeckRank(emptyList())
+
+        fun rank(forcedIds: Set<UUID>?): List<DeckRankRow> =
+            queryDeckRank(
+                viewerUserId = viewerUserId,
+                radiusMeters = radiusMeters,
+                limit = limit,
+                filters = rankFilters,
+                excludedTargetUserIds = excludedTargetUserIds,
+                userSpecificViewerId = viewerUserId,
+                forcedTargetUserIds = forcedIds,
+                boostedWindow = maxOf(limit, orderWindow),
+                hiddenFromViewerIds = hiddenFromViewerIds,
+                coViewerUserId = coViewerUserId,
+                browseCenter = browseCenter,
+                rotationSeed = rotationSeed,
+                hiddenBucketSeed = hiddenBucketSeed,
+                orderWindow = orderWindow,
+                relaxation = rankRelaxation,
+                // S2-3b: never on a Psync deck (the couple's shared deck): no badge, no front placement.
+                pineappleLikes = coViewerUserId == null,
+            )
+
+        // S2-5 bypass: a forced-id rank (a stored-order page, a linked-only deck), a Psync deck (two
+        // viewers), filters that run the per-viewer partner gate, or the pool switched off.
+        val poolable =
+            forced == null &&
+                coViewerUserId == null &&
+                candidatePoolCache.isEnabled() &&
+                isSwipePoolEligible(rankFilters, rankRelaxation)
+        if (!poolable) {
+            if (forced == null) profileCount("swipe.pool.bypass")
+            return DeckRank(rank(forced))
+        }
+        return rankFromPool(
             viewerUserId = viewerUserId,
             radiusMeters = radiusMeters,
             limit = limit,
             filters = rankFilters,
-            excludedTargetUserIds = excludedTargetUserIds,
-            userSpecificViewerId = viewerUserId,
-            forcedTargetUserIds = forced,
-            boostedWindow = maxOf(limit, orderWindow),
-            hiddenFromViewerIds = hiddenFromViewerIds,
-            coViewerUserId = coViewerUserId,
-            browseCenter = browseCenter,
-            rotationSeed = rotationSeed,
-            hiddenBucketSeed = hiddenBucketSeed,
-            orderWindow = orderWindow,
             relaxation = rankRelaxation,
-            // S2-3b: never on a Psync deck (the couple's shared deck): no badge, no front placement.
-            pineappleLikes = coViewerUserId == null,
+            excludedTargetUserIds = excludedTargetUserIds,
+            hiddenFromViewerIds = hiddenFromViewerIds,
+            rotationSeed = rotationSeed,
+            orderWindow = orderWindow,
+            viewerLocationKey = viewerLocationKey,
+            rank = { ids -> rank(ids) },
         )
+    }
+
+    /**
+     * S2-5: a whole-radius solo rank through the shared candidate pool. The pool (viewer-free, every
+     * rung, keyed by cell, radius, filters and ladder) comes from the cache or is loaded once; then ONE
+     * statement orders it for this viewer exactly as the uncached rank would ([selectFromSwipePool]) and
+     * picks the top of each order plus the live Pineapple senders; then the ordinary forced-id rank
+     * re-ranks just those ids on live data, so every eligibility rule, exclusion and card field is
+     * current (a profile hidden, a ban, a block or a swipe since the pool was cached never ships), and
+     * the stored natural order, the Boost slots and the Pineapple placement come out exactly as from an
+     * uncached rank.
+     *
+     * The top is fetched with [POOL_SELECTION_MARGIN] spare rows, so a few rows the re-rank drops are
+     * back-filled; if more were dropped than that and the order was longer than the window, the deck
+     * ranks uncached (a stale pool never shortens a deck). An oversize pool ranks uncached.
+     */
+    private fun Connection.rankFromPool(
+        viewerUserId: UUID,
+        radiusMeters: Int,
+        limit: Int,
+        filters: DiscoveryFilters,
+        relaxation: List<SwipeRelaxationStep>,
+        excludedTargetUserIds: Set<UUID>,
+        hiddenFromViewerIds: Set<UUID>,
+        rotationSeed: String,
+        orderWindow: Int,
+        viewerLocationKey: DeckLocationCacheKey,
+        rank: (Set<UUID>?) -> List<DeckRankRow>,
+    ): DeckRank {
+        val key =
+            SwipePoolKey(
+                cellLongitude = viewerLocationKey.cellLongitude,
+                cellLatitude = viewerLocationKey.cellLatitude,
+                radiusMeters = radiusMeters,
+                filters = filters,
+                relaxation = relaxation,
+            )
+        var loadedNow = false
+        val pool =
+            profileBlocking("swipe.deck.repo.pool") {
+                candidatePoolCache.load(key) {
+                    loadedNow = true
+                    // The loader takes only the key: nothing about this viewer reaches the shared pool.
+                    loadSwipeCandidatePool(key, candidatePoolMaxRows)
+                }
+            }
+        profileCount(if (loadedNow) "swipe.pool.miss" else "swipe.pool.hit")
+        if (pool.oversize) {
+            profileCount("swipe.pool.oversize")
+            return DeckRank(rank(null))
+        }
+        val window = maxOf(orderWindow, limit)
+        val selection =
+            profileBlocking("swipe.deck.repo.poolOrder") {
+                selectFromSwipePool(
+                    pool = pool.rows,
+                    viewerUserId = viewerUserId,
+                    excludedTargetUserIds = excludedTargetUserIds,
+                    hiddenFromViewerIds = hiddenFromViewerIds,
+                    rotationSeed = rotationSeed,
+                    unboostedFetch = window + POOL_SELECTION_MARGIN,
+                    boostedFetch = window + POOL_SELECTION_MARGIN,
+                    pineappleLikes = true,
+                )
+            }
+        if (selection.ids.isEmpty()) return DeckRank(emptyList(), complete = true)
+        val rows = rank(selection.ids)
+        val unboostedInWindow = rows.count { !it.isBoosted && it.groupRank <= window }
+        val boostedInWindow = rows.count { it.isBoosted && it.groupRank <= window }
+        if ((selection.unboostedCount > window && unboostedInWindow < window) || (selection.boostedCount > window && boostedInWindow < window)) {
+            // More pool rows failed the live re-rank than the margin covers: rank this deck uncached.
+            profileCount("swipe.pool.fallback")
+            return DeckRank(rank(null))
+        }
+        return DeckRank(rows, complete = selection.unboostedCount < window && selection.boostedCount < window)
     }
 
     private fun Connection.listHiddenProfileIds(viewerUserId: UUID): Set<UUID> =
@@ -269,4 +371,21 @@ internal class JdbcSwipeDeckQueryActions(
                 }
             }
         }
+
+    internal companion object {
+        /** S2-5: the default size cap of one pool (PYNAPLI_SWIPE_POOL_MAX_ROWS). */
+        const val DEFAULT_POOL_MAX_ROWS = 20_000
+
+        /** S2-5: spare rows fetched past the window, back-filling rows the live re-rank drops. */
+        const val POOL_SELECTION_MARGIN = 50
+    }
 }
+
+/**
+ * One rank's rows, and (S2-5, a pool rank) whether the natural order is complete, from the pool's own
+ * counts; null = derive it from the rows.
+ */
+internal class DeckRank(
+    val rows: List<DeckRankRow>,
+    val complete: Boolean? = null,
+)

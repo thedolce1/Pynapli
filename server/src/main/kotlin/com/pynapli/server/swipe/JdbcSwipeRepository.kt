@@ -12,16 +12,24 @@ import javax.sql.DataSource
 
 class JdbcSwipeRepository(
     private val dataSource: DataSource,
+    // The pre-S2-3 cross-viewer window cache's settings. That cache is gone (S2-5 replaced it with the
+    // viewer-free candidate pool below); accepted and ignored so existing callers keep compiling.
+    @Suppress("UNUSED_PARAMETER")
     rankCacheTtl: Duration = Duration.ofSeconds(5),
+    @Suppress("UNUSED_PARAMETER")
     rankCacheMaxEntries: Int = 128,
+    @Suppress("UNUSED_PARAMETER")
     rankCacheWindow: Int = 128,
+    // S2-5: the shared candidate pool. Off unless passed (production wires it from config,
+    // SwipeDependencies), so a test opts in explicitly.
+    candidatePoolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache,
+    candidatePoolMaxRows: Int = 20_000,
 ) : SwipeRepository {
     private val deckQueryActions =
         JdbcSwipeDeckQueryActions(
             dataSource = dataSource,
-            rankCacheTtl = rankCacheTtl,
-            rankCacheMaxEntries = rankCacheMaxEntries,
-            rankCacheWindow = rankCacheWindow,
+            candidatePoolCache = candidatePoolCache,
+            candidatePoolMaxRows = candidatePoolMaxRows,
         )
     private val deckSessionActions = JdbcSwipeDeckSessionActions(dataSource)
     private val actionActions = JdbcSwipeActionPersistenceActions(dataSource)
