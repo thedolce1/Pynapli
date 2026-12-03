@@ -70,8 +70,7 @@ class SwipeMutualMatchIntegrationTest :
             )
 
         // Distance locked, so a thin deck never relaxes its radius to the far partners seeded below.
-        fun request(showEveryone: Boolean = false) =
-            SwipeDeckRequestDto(radiusMeters = 25_000, limit = 20, showEveryone = showEveryone, dealbreakers = setOf(SwipeDealbreakerKey.DISTANCE))
+        fun request(showEveryone: Boolean = false) = SwipeDeckRequestDto(radiusMeters = 25_000, limit = 20, showEveryone = showEveryone, dealbreakers = setOf(SwipeDealbreakerKey.DISTANCE))
 
         fun seed(
             userId: UUID,

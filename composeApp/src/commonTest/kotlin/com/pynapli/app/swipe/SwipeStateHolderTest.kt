@@ -844,7 +844,11 @@ class SwipeStateHolderTest {
             assertEquals(50, asked.maximumAge)
             assertTrue(stateHolder.state.value.swipeFilters.showEveryone)
             assertFalse(stateHolder.state.value.everyoneWouldShowMore)
-            assertEquals(listOf("a"), stateHolder.state.value.cards.map { it.userId })
+            assertEquals(
+                listOf("a"),
+                stateHolder.state.value.cards
+                    .map { it.userId },
+            )
 
             // Asking for the mode it is already in deals nothing new.
             val loads = repository.deckLoadCount

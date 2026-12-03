@@ -40,8 +40,7 @@ data class SwipeMutualMatch(
     val coupleWanted: Boolean get() = TonightMemberKinds.COUPLE in viewerLookingFor
 
     /** Canonical text for the pool key: sorted sets, the switch. */
-    fun keyText(): String =
-        "kinds=${viewerKinds.sorted().joinToString(",")};lookingFor=${viewerLookingFor.sorted().joinToString(",")};everyone=$showEveryone"
+    fun keyText(): String = "kinds=${viewerKinds.sorted().joinToString(",")};lookingFor=${viewerLookingFor.sorted().joinToString(",")};everyone=$showEveryone"
 
     companion object {
         /** No kinds, looking for anyone, "Matches you": what a member with an empty profile is. */
