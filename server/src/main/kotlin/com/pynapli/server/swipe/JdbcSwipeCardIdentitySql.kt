@@ -21,7 +21,7 @@ internal data class SwipeCardIdentity(
     val fresh: Boolean = false,
     /** The Grid tile's moon badge for this viewer (TonightBadgeSql); on Psync, for both partners. */
     val tonightActive: Boolean = false,
-    /** The soonest announced trip into the viewer's own area (the Grid's Visiting soon rule). */
+    /** The soonest announced trip into the viewer's own area (the Grid's Visiting soon rule); none on Psync. */
     val visitingFrom: LocalDate? = null,
     val visitingUntil: LocalDate? = null,
     /** What the profile peek shows of their tags (never boundaries); empty on a Psync card. */
@@ -34,8 +34,8 @@ internal data class SwipeCardIdentity(
 /**
  * The identity of [userIds] as [viewerUserId] sees them. [coViewerUserId] is a Psync deck's other
  * partner: the card is one snapshot both partners see, so the Tonight pill needs a verified-only
- * session to be visible to BOTH (the stricter view), and no tags are sent (In common is per viewer;
- * not on Psync).
+ * session to be visible to BOTH (the stricter view), and neither tags (In common is per viewer) nor
+ * visiting dates (the trip rule reads one viewer's area) are sent.
  *
  * Visiting dates follow the Grid's Visiting soon rank: an announced planned trip
  * ([announcedTripSoonSql]) whose destination is within [SWIPE_VISITING_SOON_RADIUS_METERS] of the
@@ -119,19 +119,21 @@ internal fun Connection.hydrateSwipeCardIdentity(
             buildMap {
                 while (rs.next()) {
                     val userId = rs.getObject("user_id", UUID::class.java)
-                    val withTags = coViewerUserId == null
+                    // Psync: one snapshot for two viewers. Tags (In common) and visiting dates (the trip
+                    // rule reads the initiator's area only) are per viewer, so neither is sent.
+                    val perViewer = coViewerUserId == null
                     put(
                         userId,
                         SwipeCardIdentity(
                             gender = rs.getString("gender")?.takeIf { it in ProfileTaxonomies.genderKeys },
                             fresh = rs.getBoolean("fresh"),
                             tonightActive = rs.getBoolean("tonight_active"),
-                            visitingFrom = rs.getDate("visiting_from")?.toLocalDate(),
-                            visitingUntil = rs.getDate("visiting_until")?.toLocalDate(),
-                            lifestyleTags = if (withTags) rs.readStringArray("lifestyle_tags").cleanTags() else emptyList(),
-                            experienceLevel = if (withTags) rs.getString("experience_level")?.trim()?.takeIf { it.isNotEmpty() } else null,
-                            logisticsTags = if (withTags) rs.readStringArray("logistics_tags").cleanTags() else emptyList(),
-                            intents = if (withTags) rs.readStringArray("intents").cleanTags() else emptyList(),
+                            visitingFrom = if (perViewer) rs.getDate("visiting_from")?.toLocalDate() else null,
+                            visitingUntil = if (perViewer) rs.getDate("visiting_until")?.toLocalDate() else null,
+                            lifestyleTags = if (perViewer) rs.readStringArray("lifestyle_tags").cleanTags() else emptyList(),
+                            experienceLevel = if (perViewer) rs.getString("experience_level")?.trim()?.takeIf { it.isNotEmpty() } else null,
+                            logisticsTags = if (perViewer) rs.readStringArray("logistics_tags").cleanTags() else emptyList(),
+                            intents = if (perViewer) rs.readStringArray("intents").cleanTags() else emptyList(),
                         ),
                     )
                 }

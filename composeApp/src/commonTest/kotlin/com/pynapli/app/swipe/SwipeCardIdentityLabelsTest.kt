@@ -56,4 +56,18 @@ class SwipeCardIdentityLabelsTest {
         assertEquals("34", swipeAgeGenderDescription(34, "self_describe"))
         assertEquals("non-binary", swipeAgeGenderDescription(null, "non_binary"))
     }
+
+    @Test
+    fun theViewersOwnTagsAreTrimmedAndBlanksDroppedAsTheServerCleansTheCards() {
+        val viewer =
+            ProfileTagSet(
+                lifestyleTags = listOf(" soft_swap ", "  ", ""),
+                experienceLevel = " experienced ",
+                logisticsTags = listOf("hosts "),
+                intents = listOf(" dating"),
+            )
+
+        assertEquals(listOf("Soft swap", "Experienced", "Dating", "Hosts"), swipeInCommonLabels(viewer, card))
+        assertEquals(ProfileTagSet(), ProfileTagSet(listOf(" "), "  ", listOf(""), listOf("\t")).cleaned())
+    }
 }

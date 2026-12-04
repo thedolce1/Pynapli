@@ -139,10 +139,25 @@ internal class PsyncDeckCoordinator(
         val cards = allCards.filterNot { it.targetUserId in hiddenFromViewer }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
         val online = onlineFor(cards.map { it.targetUserId })
+        // S2-4b review: Playing tonight is re-checked on read, for both partners as when dealt, and ANDed
+        // with the snapshot, so a pause or an end drops the pill at once. New stays the dealt snapshot.
+        val tonightCandidates = cards.filter { it.snapshot.tonightActive }.map { it.targetUserId }
+        val stillTonight =
+            if (tonightCandidates.isEmpty()) {
+                emptySet()
+            } else {
+                repository.liveTonightTargets(listOfNotNull(session.initiatorUserId, partnerId), tonightCandidates)
+            }
         val snapshots =
             cards.map { card ->
                 card.snapshot
-                    .copy(online = card.targetUserId in online)
+                    .copy(
+                        online = card.targetUserId in online,
+                        tonightActive = card.snapshot.tonightActive && card.targetUserId in stillTonight,
+                        // Never on Psync (the trip rule reads one partner's area), even on an older snapshot.
+                        visitingFrom = null,
+                        visitingUntil = null,
+                    )
                     .let { snapshot ->
                         if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
                             snapshot.copy(linkedPartner = null, coupleVerified = false)

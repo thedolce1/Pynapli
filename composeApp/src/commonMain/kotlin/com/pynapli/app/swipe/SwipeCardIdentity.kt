@@ -52,7 +52,7 @@ internal fun swipeInCommonLabels(
     card: SwipeCardDto,
 ): List<String> {
     if (viewer == null) return emptyList()
-    val shared = inCommonTags(viewer, card.toProfileTagSet())
+    val shared = inCommonTags(viewer.cleaned(), card.toProfileTagSet())
     return buildList {
         shared.lifestyleTags.filter { it.inCommon }.forEach { match -> LifestyleTag.fromServerValue(match.token)?.let { add(it.label) } }
         if (shared.experienceInCommon) LifestyleTag.fromServerValue(card.experienceLevel)?.let { add(it.label) }
@@ -60,6 +60,17 @@ internal fun swipeInCommonLabels(
         shared.logisticsTags.filter { it.inCommon }.forEach { add(logisticsTagLabel(it.token)) }
     }.distinct()
 }
+
+/** The viewer's own tags cleaned as the server cleans the card's: trimmed, blanks dropped, distinct. */
+internal fun ProfileTagSet.cleaned(): ProfileTagSet =
+    ProfileTagSet(
+        lifestyleTags = lifestyleTags.cleanTags(),
+        experienceLevel = experienceLevel?.trim()?.takeIf { it.isNotEmpty() },
+        logisticsTags = logisticsTags.cleanTags(),
+        intents = intents.cleanTags(),
+    )
+
+private fun List<String>.cleanTags(): List<String> = map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
 /**
  * The card's travel label: active travel keeps "Visiting"; an announced trip into the viewer's area
