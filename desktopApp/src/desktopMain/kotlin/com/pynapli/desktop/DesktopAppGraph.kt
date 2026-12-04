@@ -15,8 +15,10 @@ import com.pynapli.app.grid.NoOpGridSnapshotStore
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
+import com.pynapli.app.swipe.AccountBoundSwipeFilterStore
 import com.pynapli.app.swipe.ApiSwipeRepository
-import com.pynapli.app.swipe.NoOpSwipeActionQueueStore
+import com.pynapli.app.swipe.KeyValueSwipeActionQueueStore
+import com.pynapli.app.swipe.fileSafeSwipeQueueKey
 import com.pynapli.desktop.auth.DesktopSessionStore
 import com.pynapli.desktop.platform.DesktopStorage
 import com.pynapli.desktop.settings.DesktopAppSettingsStore
@@ -142,7 +144,25 @@ class DesktopAppGraph {
                     write = { value -> DesktopStorage.set(GRID_FILTERS_KEY, value) },
                     remove = { DesktopStorage.remove(GRID_FILTERS_KEY) },
                 ),
-            swipeQueueStore = NoOpSwipeActionQueueStore,
+            // S2-6b: offline swipes survive a restart, one file per account (filename-safe key).
+            swipeQueueStore =
+                KeyValueSwipeActionQueueStore(
+                    read = { key -> DesktopStorage.get(key) },
+                    write = { key, value -> DesktopStorage.set(key, value) },
+                    remove = { key -> DesktopStorage.remove(key) },
+                    keyFor = ::fileSafeSwipeQueueKey,
+                ),
+            // S2-6b: the Swipe filters, in a plain file like the Grid's.
+            swipeFilterStore =
+                AccountBoundSwipeFilterStore(
+                    currentUserId = {
+                        authStateHolder.state.value.session
+                            ?.userId
+                    },
+                    read = { DesktopStorage.get(SWIPE_FILTERS_KEY) },
+                    write = { value -> DesktopStorage.set(SWIPE_FILTERS_KEY, value) },
+                    remove = { DesktopStorage.remove(SWIPE_FILTERS_KEY) },
+                ),
             swipeRepository = ApiSwipeRepository(apiClient),
             storePurchaseGateway = UnavailableStorePurchaseGateway(),
             presenceStreamClient =
@@ -184,6 +204,7 @@ class DesktopAppGraph {
     private companion object {
         private const val INSTALL_ID_KEY = "install-id-v1"
         private const val GRID_FILTERS_KEY = "grid-filters-v1"
+        private const val SWIPE_FILTERS_KEY = "swipe-filters-v1"
         private const val HEX_CHARS = "0123456789abcdef"
 
         /**

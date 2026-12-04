@@ -112,6 +112,8 @@ fun PynapliApp(
         LaunchedEffect(authState.isCheckingSession, authState.session == null) {
             if (!authState.isCheckingSession && authState.session == null) {
                 graph.gridStateHolder.clearForSignOut()
+                // And its Swipe filters (S2-6b), in memory and on the device.
+                graph.swipeStateHolder.clearFiltersForSignOut()
                 graph.favoritesStateHolder?.clear()
                 // And its location: the next account sends its own first fix (Section 1, B2).
                 graph.locationStateHolder.reset()

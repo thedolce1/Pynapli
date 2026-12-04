@@ -31,6 +31,7 @@ import com.pynapli.app.store.StorePurchaseGateway
 import com.pynapli.app.swipe.ApiSwipeRepository
 import com.pynapli.app.swipe.DebugFaultInjectingSwipeRepository
 import com.pynapli.app.swipe.SqlDelightSwipeActionQueueStore
+import com.pynapli.app.swipe.sqlDelightSwipeFilterStore
 import com.pynapli.shared.auth.AuthRepository
 import com.pynapli.shared.auth.SessionInvalidationBus
 import com.pynapli.shared.auth.SessionMutationLock
@@ -204,6 +205,12 @@ class AndroidAppGraph(
                         ?.userId
                 },
             swipeQueueStore = SqlDelightSwipeActionQueueStore(database),
+            // S2-6b: the Swipe filters, bound to the signed-in account like the Grid's.
+            swipeFilterStore =
+                sqlDelightSwipeFilterStore(database) {
+                    authStateHolder.state.value.session
+                        ?.userId
+                },
             // Debug builds inject swipe failures for the connected QA (android-swipe-queue-qa.ps1).
             swipeRepository =
                 DebugFaultInjectingSwipeRepository(

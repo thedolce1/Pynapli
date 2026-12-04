@@ -96,6 +96,8 @@ class PynapliCommonGraph(
     /** The Grid's filters across cold starts: SQLDelight app_meta on mobile, localStorage on web. */
     gridFilterStore: GridFilterStore = NoOpGridFilterStore,
     swipeQueueStore: SwipeActionQueueStore = NoOpSwipeActionQueueStore,
+    /** The solo Swipe deck's filters across cold starts (S2-6b): app_meta on mobile, localStorage on web, a file on desktop. */
+    swipeFilterStore: com.pynapli.app.swipe.SwipeFilterStore = com.pynapli.app.swipe.NoOpSwipeFilterStore,
     /**
      * Android wraps the API repository with a debug fault injector for the connected swipe QA, so the
      * repository itself is a platform input rather than something built here.
@@ -230,6 +232,7 @@ class PynapliCommonGraph(
         SwipeStateHolder(
             repository = swipeRepository,
             queueStore = swipeQueueStore,
+            filterStore = swipeFilterStore,
             onMatch = matchCelebrationStateHolder::celebrate,
             browseToken = { travelLocationStateHolder.browseToken },
             onBrowseTokenRejected = { travelLocationStateHolder.onBrowseTokenRejected() },

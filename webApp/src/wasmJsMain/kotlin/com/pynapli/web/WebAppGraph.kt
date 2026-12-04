@@ -12,7 +12,6 @@ import com.pynapli.app.auth.DevLoginCredentials
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
-import com.pynapli.app.swipe.NoOpSwipeActionQueueStore
 import com.pynapli.shared.auth.AuthRepository
 import com.pynapli.shared.auth.SessionInvalidationBus
 import com.pynapli.shared.auth.SessionMutationLock
@@ -32,6 +31,8 @@ import com.pynapli.web.settings.LocalStorageOnboardingProgressStore
 import com.pynapli.web.settings.SessionStoragePendingSignupStore
 import com.pynapli.web.settings.SessionStorageUnderageStopStore
 import com.pynapli.web.settings.localStorageGridFilterStore
+import com.pynapli.web.settings.localStorageSwipeActionQueueStore
+import com.pynapli.web.settings.localStorageSwipeFilterStore
 import com.pynapli.web.settings.sessionStorageGridSnapshotStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -156,7 +157,14 @@ class WebAppGraph {
                     authStateHolder.state.value.session
                         ?.userId
                 }),
-            swipeQueueStore = NoOpSwipeActionQueueStore,
+            // S2-6b: offline swipes survive a reload (localStorage, owner-keyed like mobile).
+            swipeQueueStore = localStorageSwipeActionQueueStore(),
+            // S2-6b: Swipe filter choices, kept across browser sessions like the Grid's; sign-out clears them.
+            swipeFilterStore =
+                localStorageSwipeFilterStore(currentUserId = {
+                    authStateHolder.state.value.session
+                        ?.userId
+                }),
             // Store is founder-locked read-only on web.
             storePurchaseGateway = UnavailableStorePurchaseGateway(),
             // First-frame-auth sockets: browsers cannot set WebSocket headers (W3).
