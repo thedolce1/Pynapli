@@ -13,7 +13,6 @@ class SwipeDeckBoostPlacementTest {
         displayName = name,
         displayAge = 30,
         bio = null,
-        tags = emptyList(),
         verified = false,
         visiting = false,
         showDistance = true,

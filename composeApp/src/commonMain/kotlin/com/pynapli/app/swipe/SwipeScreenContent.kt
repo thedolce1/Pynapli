@@ -42,6 +42,7 @@ import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.automirrored.filled.ArrowForward
 import com.pynapli.app.design.icons.filled.ArrowUpward
 import com.pynapli.shared.network.dto.SwipeCardDto
+import com.pynapli.shared.profile.ProfileTagSet
 
 @Composable
 internal fun SwipeScreenContent(
@@ -73,6 +74,8 @@ internal fun SwipeScreenContent(
     deckCovered: Boolean = false,
     // S2-4a: the empty "Matches you" deck's "Show everyone".
     onShowEveryone: () -> Unit = {},
+    // S2-4b: the viewer's own tags (Profile Hub state), for the cards' "In common" row.
+    viewerTags: ProfileTagSet? = null,
 ) {
     // Desktop stage (WEB_PWA_GAMEPLAN.md W4): wide panes center the deck at a card-
     // comfortable width instead of stretching one hero card across a monitor, and the
@@ -199,6 +202,7 @@ internal fun SwipeScreenContent(
                 onSwiped = onSwiped,
                 onLockedLike = onLockedLike,
                 onShowEveryone = onShowEveryone,
+                viewerTags = viewerTags,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -296,6 +300,7 @@ private fun SwipeDeckArea(
     modifier: Modifier = Modifier,
     onLockedLike: (SwipeCardDto) -> Unit = {},
     onShowEveryone: () -> Unit = {},
+    viewerTags: ProfileTagSet? = null,
 ) {
     Box(
         modifier = modifier,
@@ -342,6 +347,7 @@ private fun SwipeDeckArea(
                     onPineappleGesture = onPineappleGesture,
                     exitMemory = exitMemory,
                     onLockedLike = onLockedLike,
+                    viewerTags = viewerTags,
                 )
             }
         }

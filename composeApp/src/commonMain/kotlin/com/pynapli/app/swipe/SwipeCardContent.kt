@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +35,7 @@ import com.pynapli.app.design.PynapliLayout
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.ArrowUpward
+import com.pynapli.app.grid.partnerMiniCaption
 import com.pynapli.app.media.rememberCachedImageModel
 import com.pynapli.shared.network.dto.SwipeCardDto
 
@@ -117,6 +119,8 @@ internal fun BoxScope.SwipeCardFooter(
     card: SwipeCardDto,
     distanceLabel: String?,
     onOpenProfile: (() -> Unit)? = null,
+    // S2-4b: the "In common" labels for this viewer (swipeInCommonLabels); empty shows no row.
+    inCommon: List<String> = emptyList(),
 ) {
     Row(
         modifier =
@@ -134,12 +138,19 @@ internal fun BoxScope.SwipeCardFooter(
             modifier =
                 Modifier
                     .weight(1f)
-                    // Read the card's identity (name + presence + verified + visiting + age + distance +
-                    // bio) as one item; the action bar buttons are the accessible actions. Tags live in
-                    // the expanded profile only.
+                    // Read the card's identity (Playing tonight + New + name + presence + age and gender +
+                    // verified + visiting + distance + bio + In common) as one item; the action bar
+                    // buttons are the accessible actions. The full tag list lives in the expanded profile.
                     .semantics(mergeDescendants = true) {},
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (card.tonightActive || card.fresh) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // S2-4b: the Grid tile's Tonight moon and "New", as words on the larger card.
+                    if (card.tonightActive) SwipeTonightPill()
+                    if (card.fresh) SwipeNewMarker()
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (card.online) {
                     SwipeOnlineDot()
@@ -153,20 +164,26 @@ internal fun BoxScope.SwipeCardFooter(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                card.displayAge?.let { age ->
+                partnerMiniCaption(age = card.displayAge, gender = card.gender)?.let { caption ->
                     // De-emphasized next to the name (handoff: lighter, dimmer age beside the bold name).
+                    // S2-4b: with the person's own gender mark, "34 · W", as on the partner mini.
                     Text(
-                        text = "$age",
+                        text = caption,
                         color = PynapliColors.OnPhotoSecondary,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        modifier =
+                            Modifier
+                                .testTag(SwipeTestTags.AGE_GENDER)
+                                .semantics { contentDescription = swipeAgeGenderDescription(card.displayAge, card.gender) },
                     )
                 }
                 if (card.verified) {
                     SwipeVerifiedBadge()
                 }
-                if (card.visiting) {
-                    SwipeVisitingPill()
+                card.visitingLabel()?.let { label ->
+                    SwipeVisitingPill(text = label)
                 }
             }
             distanceLabel?.let { distance ->
@@ -189,6 +206,7 @@ internal fun BoxScope.SwipeCardFooter(
                             .testTag(SwipeTestTags.SHORT_BIO),
                 )
             }
+            SwipeInCommonRow(labels = inCommon)
         }
         if (onOpenProfile != null) {
             SwipeOpenProfileButton(onClick = onOpenProfile)

@@ -20,6 +20,7 @@ import com.pynapli.app.profile.ProfileDetailStateHolder
 import com.pynapli.app.store.StorePaywallFocus
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
+import com.pynapli.shared.profile.ProfileTagSet
 import com.pynapli.shared.settings.AppSettings
 import kotlinx.coroutines.launch
 
@@ -44,6 +45,8 @@ fun SwipeScreen(
     profileLinksStateHolder: com.pynapli.app.profilelink.ProfileLinksStateHolder? = null,
     // The app-wide match moment is over the deck.
     deckCovered: Boolean = false,
+    // S2-4b: the viewer's own saved tags (the Profile Hub's loaded profile), for "In common" on cards.
+    viewerTags: ProfileTagSet? = null,
 ) {
     val state by stateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder?.state?.collectAsState()
@@ -127,6 +130,7 @@ fun SwipeScreen(
 
     SwipeScreenContent(
         state = state,
+        viewerTags = viewerTags,
         travelCityName = travelLocationState.discoveryPlaceLabel,
         requestedAction = requestedAction,
         distanceUnit = distanceUnit,

@@ -379,7 +379,6 @@ data class SwipeCardRecord(
     val linkedPartnerDisplayName: String? = null,
     val linkedPartnerThumbnailMediaAssetId: UUID? = null,
     val bio: String? = null,
-    val tags: List<String> = emptyList(),
     val thumbnailMediaAssetIds: List<UUID> = emptyList(),
     val verified: Boolean = false,
     /** The visible linked partner is photo-verified; with [verified] it makes the couple badge. */
@@ -412,6 +411,20 @@ data class SwipeCardRecord(
     val pineappleLikedAt: java.time.Instant? = null,
     /** S2-3b: that Pineapple Like's note, shown on the card as `pineappleNote`. Never logged. */
     val pineappleNote: String? = null,
+    /**
+     * S2-4b identity and "In common" fields (SwipeCardIdentity, hydrated per viewer for the page; never
+     * pooled): gender key, Fresh, the Tonight pill, announced visiting dates, and the peek's tags. Tags
+     * are never logged.
+     */
+    val gender: String? = null,
+    val fresh: Boolean = false,
+    val tonightActive: Boolean = false,
+    val visitingFrom: java.time.LocalDate? = null,
+    val visitingUntil: java.time.LocalDate? = null,
+    val lifestyleTags: List<String> = emptyList(),
+    val experienceLevel: String? = null,
+    val logisticsTags: List<String> = emptyList(),
+    val intents: List<String> = emptyList(),
 )
 
 data class SwipeActionResult(

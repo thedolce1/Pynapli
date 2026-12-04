@@ -51,12 +51,14 @@ Show:
 
 - Photo carousel
 - Name
-- Age
+- Age, with the person's own gender mark ("34 · W", S2-4b)
 - Distance or city
 - Online/recent state, if appropriate
+- "Playing tonight" and "New" (S2-4b)
+- "Visiting" (active travel) or "Visiting 3–5 Dec" (an announced trip into the viewer's area; S2-4b)
 - Linked-partner mini avatar/module, if linked
 - One short bio line
-- Up to 2-3 visible tags after expansion
+- "In common": up to 3 shared-tag chips and "+N", only when something is shared (S2-4b)
 
 Do not show:
 
@@ -74,13 +76,21 @@ The card should answer:
 
 Current MVP implementation:
 
-- Server-side hydration in `JdbcSwipeRepository` reads `profiles.bio` plus the union of `profiles.lifestyle_tags` and `profiles.logistics_tags`. The profile photo LATERAL subquery now returns both the cover thumbnail and an ordered array of up to 5 ranked profile photo media asset IDs for the carousel.
-- `SwipeService.toDto` trims the bio, drops blanks, and caps at 120 characters (one-line "short" sized); tags are case-insensitively deduped, blanks dropped, capped at 3; `photoUrls` is mapped through `MediaAssetUrlResolver` and capped at `MAX_VISIBLE_PHOTOS = 5` (defense in depth alongside the SQL `rn <= 5`).
-- The Compose card renders the bio as a single ellipsised line in the bottom gradient and shows up to 3 small pill tag chips below it. The exhaustive lifestyle checklist and large tag clouds called out in "Do not show" are intentionally avoided by the cap.
+- Server-side hydration in `JdbcSwipeRepository` reads `profiles.bio`. The profile photo LATERAL subquery now returns both the cover thumbnail and an ordered array of up to 5 ranked profile photo media asset IDs for the carousel.
+- `SwipeDtoMapper` trims the bio, drops blanks, and caps at 120 characters (one-line "short" sized); `photoUrls` is mapped through `MediaAssetUrlResolver` and capped at `MAX_VISIBLE_PHOTOS = 5` (defense in depth alongside the SQL `rn <= 5`). The legacy `tags` list is no longer sent (no client read it; S2-4b).
+- The Compose card renders the bio as a single ellipsised line in the bottom gradient. The exhaustive lifestyle checklist and large tag clouds called out in "Do not show" are avoided: the card shows only shared tags, at most three.
+- **Identity and In common (S2-4b).** One per-viewer query, `hydrateSwipeCardIdentity` (`JdbcSwipeCardIdentitySql`), fills the deck page (pool-served or not), Psync decks and the rewound card; nothing per viewer enters the shared pool, so its key and codec are unchanged.
+  - `gender`: the person's own key, one of the five (else null), as public as on the peek.
+  - `fresh`: the Grid's Fresh rule (`GridActivitySql.fresh`).
+  - `tonightActive`: the Grid tile's moon badge (`TonightBadgeSql`, now shared with the Grid hydration and the Grid filter): a live or due session on the map whose owner and member are Grid-visible, a verified-only one only for a photo-verified viewer. On a Psync card only when both partners are photo-verified, and re-checked on every deck read (`PsyncDeckCoordinator`, ANDed with the snapshot) so a pause or an end drops it at once. `fresh` stays the dealt snapshot.
+  - `visitingFrom` / `visitingUntil`: the soonest announced planned trip (`announcedTripSoonSql`, shared with the Grid's Visiting soon) landing within 25 km of the viewer's own cell (never a browsed city), only from someone the Grid's Visiting soon could list (Grid-visible, not incognito, visible while travelling). A fixed radius so a dealt and a rewound card agree. Never on a Psync card (the rule reads one partner's area); active-travel "Visiting" is unchanged.
+  - `lifestyleTags`, `experienceLevel`, `logisticsTags`, `intents`: exactly what the profile peek returns this viewer (never boundaries). The lifestyle age gate is on write (only an age-verified member can save lifestyle terms or an experience level); the peek has no read-side gate and neither does the card. Empty on a Psync card.
+  - The client computes In common with the shared `inCommonTags` against the viewer's own saved tags (Profile Hub state, passed down through `SwipeScreen`), swinger-first: swap/room/other, experience, intents, logistics; unknown lifestyle tokens dropped as on the peek. The viewer's tags are cleaned as the server cleans the card's (trimmed, blanks dropped). Psync passes no viewer tags, so its cards never show In common.
+  - The footer's merged description reads Playing tonight, New, the age with the gender in words ("34, woman"), the visiting label and "In common, …" with "N more in common".
 - The photo region is a `HorizontalPager` with `userScrollEnabled = false` so the pager's own horizontal drag never competes with the like/pass drag. Tap zones on the top card route by x-fraction: tap-left (< 30%) advances to the previous photo if available, tap-right (> 70%) advances to the next, and any other tap opens the profile sheet — matching the standard tap-edges-to-advance pattern. Slim page indicator bars are overlaid at the top of the card. Non-top cards render only the cover image (no pager).
 - Image prefetch: the top card preloads up to all 5 carousel photos; the next visible cards in the prefetch window preload only their cover plus the linked-partner thumbnail.
 - Verified status is hydrated from `profiles.verified_at IS NOT NULL` (the same signal as the `verifiedOnly` discovery filter) and shown as a small accent check icon next to the displayed user's name in the bottom gradient. `verified_at` and `face_photo_verified_at` are both written when a reviewer approves a selfie photo verification (TRUST_AND_SAFETY_SPEC "Photo Verification"); `age_verified_at` is the separate age check.
-- Open: the couple verified flag on Swipe cards. Grid cards and profile detail already carry a server-computed `coupleVerified`; the deck hydration (`JdbcSwipeDeckHydrationSql`) needs `(linked_profile.verified_at IS NOT NULL) AS linked_partner_verified` in its linked-partner lateral, then `coupleVerified = verified && linkedPartnerUserId != null && linkedPartnerVerified` on `SwipeCardDto`.
+- Couple verified: `coupleVerified = verified && linkedPartnerUserId != null && linkedPartnerVerified` (the visible partner's `verified_at`, from the deck hydration's partner lateral), as on the Grid.
 
 ## Linked Partner Display
 
@@ -1384,6 +1394,11 @@ used to browse someone else without leaving a view, and it can never add a view.
   profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
   job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
   `MediaThumbnailIntegrationTest`, `MediaImageSetCardTest`, `PsyncCardPhotoRefreshTest`.
+- [x] S2-4b identity and In common on the card (2026-12-04; suites green; emulator QA passed: Playing tonight pill, gender mark, In common chips with +N): gender
+  mark, "New", "Playing tonight", "Visiting <dates>", up to 3 In common chips and "+N" (see "Swipe Card
+  Design"); Grid-parity Tonight and Visiting soon rules shared in SQL; the legacy `tags` list dropped.
+  Tests: `SwipeCardIdentityIntegrationTest`, `PsyncCardIdentityIntegrationTest`, `SwipeCardIdentityLabelsTest`,
+  `SwipeCardIdentityUiTest`, the S2-4b case of `PsyncSessionScreenTest`.
 - [x] Compose stack renders only 2–3 cards; physics-based gestures; image preloading.
 - [x] Tinder-grade card feel: grab-point pivot, velocity fling, fling-speed exit, next card rising,
   LIKE / NOPE / PINEAPPLE stamps, button exits, directional Rewind, threshold/commit/match haptics

@@ -5,6 +5,7 @@ import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.discovery.LifestyleFilterSql
 import com.pynapli.server.discovery.LinkedPartnerFilterSql
 import com.pynapli.server.discovery.PartnerFilterSql
+import com.pynapli.server.tonight.TonightBadgeSql
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.util.UUID
@@ -47,27 +48,10 @@ internal object GridFilterSql {
             -- PLAYING_TONIGHT_SPEC: "playing tonight" means a live session. Only evaluated
             -- when the filter is on; the leading boolean short-circuits the default path.
             ?::boolean = false
-            OR EXISTS (
-                SELECT 1
-                FROM tonight_session_participants tsp
-                JOIN tonight_sessions ts ON ts.id = tsp.session_id
-                WHERE tsp.user_id = $user.id
-                  -- T2: exactly the tile's moon badge (JdbcGridHydrationSql): a planned session from
-                  -- its start, a verified-only one only for a photo-verified viewer, so the filter
-                  -- never returns someone whose badge the viewer can't see.
-                  AND (
-                      (ts.status = 'active' AND ts.paused_at IS NULL)
-                      OR (ts.status = 'scheduled' AND ts.starts_at <= now())
-                  )
-                  AND ts.expires_at > now()
-                  AND (
-                      ts.verified_only = false
-                      OR EXISTS (
-                          SELECT 1 FROM profiles tonight_viewer
-                          WHERE tonight_viewer.user_id = ?::uuid AND tonight_viewer.face_photo_verified_at IS NOT NULL
-                      )
-                  )
-            )
+            -- T2: exactly the tile's moon badge (TonightBadgeSql, shared with JdbcGridHydrationSql and the
+            -- Swipe card): a planned session from its start, a verified-only one only for a photo-verified
+            -- viewer, so the filter never returns someone whose badge the viewer can't see.
+            OR ${TonightBadgeSql.liveSessionVisible(userId = "$user.id", tag = "gf_tonight")}
         )
         AND (cardinality(?::text[]) = 0 OR ($profile.intents IS NOT NULL AND $profile.intents && ?::text[]))
         -- Structured identity filters: hard match against the profile's stored gender /

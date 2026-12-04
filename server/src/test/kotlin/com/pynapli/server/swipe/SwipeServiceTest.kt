@@ -1414,7 +1414,7 @@ class SwipeServiceTest {
         }
 
     @Test
-    fun deckQueryCapsBioAndDeduplicatesTags() =
+    fun deckQueryCapsBioAndCarriesTheStructuredTagsNotTheLegacyList() =
         runBlocking {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000290")
             val target = UUID.fromString("00000000-0000-0000-0000-000000000291")
@@ -1431,7 +1431,10 @@ class SwipeServiceTest {
                                 showDistance = true,
                                 distanceMeters = 800.0,
                                 bio = "  $longBio  ",
-                                tags = listOf("Hosts", "  ", "hosts", "Travels", "Open", "extra"),
+                                lifestyleTags = listOf("soft_swap"),
+                                experienceLevel = "experienced",
+                                logisticsTags = listOf("can_host"),
+                                intents = listOf("dates"),
                             ),
                         ),
                 )
@@ -1442,7 +1445,12 @@ class SwipeServiceTest {
             val card = deck.items.single()
             val expectedBio = "x".repeat(120)
             assertEquals(expectedBio, card.shortBio)
-            assertEquals(listOf("Hosts", "Travels", "Open"), card.tags)
+            // S2-4b: the structured tags as hydrated; the legacy display list is no longer sent.
+            assertEquals(listOf("soft_swap"), card.lifestyleTags)
+            assertEquals("experienced", card.experienceLevel)
+            assertEquals(listOf("can_host"), card.logisticsTags)
+            assertEquals(listOf("dates"), card.intents)
+            assertEquals(emptyList(), card.tags)
         }
 
     @Test
@@ -1472,6 +1480,8 @@ class SwipeServiceTest {
             val card = deck.items.single()
             assertNull(card.shortBio)
             assertEquals(emptyList(), card.tags)
+            assertEquals(emptyList(), card.lifestyleTags)
+            assertNull(card.experienceLevel)
         }
 
     @Test

@@ -10,6 +10,17 @@ internal fun Connection.findLatestRewindableAction(
     // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate).
     likerPartnerHidesFrom: Set<UUID> = emptySet(),
 ): SwipeRewindCandidateRecord? =
+    findLatestRewindableActionRow(viewerUserId, radiusMeters, likerPartnerHidesFrom)?.let { candidate ->
+        // S2-4b: a rewound card carries the same identity fields as a dealt one, from the same query.
+        val identity = hydrateSwipeCardIdentity(viewerUserId, listOf(candidate.targetUserId))
+        candidate.copy(card = candidate.card.withIdentity(identity[candidate.targetUserId]))
+    }
+
+private fun Connection.findLatestRewindableActionRow(
+    viewerUserId: UUID,
+    radiusMeters: Int,
+    likerPartnerHidesFrom: Set<UUID>,
+): SwipeRewindCandidateRecord? =
     prepareStatement(
         """
         WITH viewer_location AS (
@@ -46,7 +57,6 @@ internal fun Connection.findLatestRewindableAction(
                COALESCE(NULLIF(p.display_name, ''), 'New member') AS display_name,
                p.display_age,
                p.bio,
-               array_remove(ARRAY[p.experience_level], NULL) || COALESCE(p.lifestyle_tags, '{}'::text[]) || COALESCE(p.logistics_tags, '{}'::text[]) AS profile_tags,
                p.verified_at IS NOT NULL AS verified,
                target_travel.id IS NOT NULL AS visiting,
                profile_photos.thumbnail_media_asset_id,
@@ -268,7 +278,6 @@ internal fun Connection.findLatestRewindableAction(
                                     UUID::class.java,
                                 ),
                             bio = rs.getString("bio"),
-                            tags = rs.readStringArray("profile_tags"),
                             verified = rs.getBoolean("verified"),
                             linkedPartnerVerified = rs.getBoolean("linked_partner_verified"),
                             linkedPartnerAge = rs.getObject("linked_partner_age") as? Int,

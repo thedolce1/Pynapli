@@ -160,6 +160,17 @@ interface PsyncSessionRepository {
         hiddenFromViewerIds: Set<UUID>,
     ): Set<UUID>
 
+    /**
+     * Of [targetUserIds], those whose Playing tonight pill every one of [viewers] may see right now
+     * (TonightBadgeSql, verified-only for all of them). A Psync deck card is a stored snapshot, so the
+     * deck read re-checks it: a pause or an end drops the pill at once (S2-4b review). Abstract on
+     * purpose, with no default, so a stale pill can't survive by omission.
+     */
+    suspend fun liveTonightTargets(
+        viewers: List<UUID>,
+        targetUserIds: List<UUID>,
+    ): Set<UUID>
+
     /** The shared ordered deck cards for a session (position ascending). */
     suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard>
 

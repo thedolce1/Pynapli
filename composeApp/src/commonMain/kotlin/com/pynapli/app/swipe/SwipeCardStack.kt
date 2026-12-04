@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import com.pynapli.shared.network.dto.SwipeCardDto
+import com.pynapli.shared.profile.ProfileTagSet
 import kotlin.math.absoluteValue
 
 /**
@@ -78,6 +79,8 @@ internal fun SwipeCardStack(
     // deck) snaps back and calls this instead of onSwiped.
     onLockedLike: (SwipeCardDto) -> Unit = {},
     likeLockedUserIds: Set<String> = emptySet(),
+    // S2-4b: the viewer's own tags for the cards' "In common" row. Psync leaves it null (no chips).
+    viewerTags: ProfileTagSet? = null,
 ) {
     val visibleStack = remember(cards) { cards.take(VISIBLE_STACK_SIZE) }
     BoxWithConstraints(
@@ -121,6 +124,7 @@ internal fun SwipeCardStack(
                         onPineappleGesture = onPineappleGesture,
                         onLockedLike = onLockedLike,
                         likeLocked = card.userId in likeLockedUserIds,
+                        viewerTags = viewerTags,
                     )
                 }
             }

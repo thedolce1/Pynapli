@@ -151,6 +151,16 @@ internal class JdbcSwipeDeckQueryActions(
                             userIds = pageRows.map { it.userId },
                         )
                     }
+                // S2-4b: identity and "In common" fields, per viewer (and per Psync couple), page rows only:
+                // never in the shared pool or the stored order.
+                val identities =
+                    profile("swipe.deck.repo.identity") {
+                        connection.hydrateSwipeCardIdentity(
+                            viewerUserId = viewerUserId,
+                            userIds = pageRows.map { it.userId },
+                            coViewerUserId = coViewerUserId,
+                        )
+                    }
 
                 val cards =
                     pageRows
@@ -167,7 +177,6 @@ internal class JdbcSwipeDeckQueryActions(
                                 linkedPartnerDisplayName = h?.linkedPartnerDisplayName,
                                 linkedPartnerThumbnailMediaAssetId = h?.linkedPartnerThumbnailMediaAssetId,
                                 bio = row.bio,
-                                tags = row.tags,
                                 thumbnailMediaAssetIds = h?.thumbnailMediaAssetIds.orEmpty(),
                                 verified = row.verified,
                                 linkedPartnerVerified = h?.linkedPartnerVerified ?: false,
@@ -181,7 +190,7 @@ internal class JdbcSwipeDeckQueryActions(
                                 // S2-3b: disclosed by the sender; placement plus the card's badge and note.
                                 pineappleLikedAt = row.pineappleLikedAt,
                                 pineappleNote = row.pineappleNote,
-                            )
+                            ).withIdentity(identities[row.userId])
                         }.map { card ->
                             if (card.linkedPartnerUserId in hiddenTargetUserIds) {
                                 card.copy(

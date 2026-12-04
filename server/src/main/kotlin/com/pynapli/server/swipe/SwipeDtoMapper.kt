@@ -70,7 +70,6 @@ internal class SwipeDtoMapper(
             rankToken = rankToken,
             online = online,
             shortBio = card.bio.toShortBio(),
-            tags = card.tags.toVisibleTags(),
             verified = card.verified,
             coupleVerified = card.verified && card.linkedPartnerUserId != null && card.linkedPartnerVerified,
             visiting = card.visiting,
@@ -79,6 +78,16 @@ internal class SwipeDtoMapper(
             // S2-3b: disclosed by the sender (SwipeDeckPineapple); the note only with the badge.
             pineappleLike = card.pineappleLikedAt != null,
             pineappleNote = card.pineappleNote?.takeIf { card.pineappleLikedAt != null },
+            // S2-4b (SwipeCardIdentity): per viewer, hydrated for the page; tags are never logged.
+            gender = card.gender,
+            fresh = card.fresh,
+            tonightActive = card.tonightActive,
+            visitingFrom = card.visitingFrom?.toString(),
+            visitingUntil = card.visitingFrom?.let { (card.visitingUntil ?: it).toString() },
+            lifestyleTags = card.lifestyleTags,
+            experienceLevel = card.experienceLevel,
+            logisticsTags = card.logisticsTags,
+            intents = card.intents,
         )
     }
 }
@@ -106,22 +115,5 @@ private fun String?.toShortBio(): String? {
     return if (trimmed.length <= MAX_SHORT_BIO_CHARS) trimmed else trimmed.take(MAX_SHORT_BIO_CHARS)
 }
 
-private fun List<String>.toVisibleTags(): List<String> {
-    if (isEmpty()) return emptyList()
-    val seen = LinkedHashSet<String>()
-    val display = mutableListOf<String>()
-    for (raw in this) {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) continue
-        val key = trimmed.lowercase()
-        if (seen.add(key)) {
-            display += trimmed
-            if (display.size >= MAX_VISIBLE_TAGS) break
-        }
-    }
-    return display
-}
-
 private const val MAX_SHORT_BIO_CHARS = 120
-private const val MAX_VISIBLE_TAGS = 3
 private const val MAX_VISIBLE_PHOTOS = 5

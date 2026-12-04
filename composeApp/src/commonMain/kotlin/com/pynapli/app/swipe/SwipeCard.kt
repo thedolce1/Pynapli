@@ -50,6 +50,7 @@ import com.pynapli.app.grid.partnerMiniDescription
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
+import com.pynapli.shared.profile.ProfileTagSet
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 import kotlin.math.sign
@@ -86,6 +87,8 @@ internal fun SwipeCard(
     // `beyondReach` is NOT locked: its like is sent (founder decision 2026-12-02, "try it, match if
     // mutual"); it just shows the "Needs Select" hint.
     likeLocked: Boolean = false,
+    // S2-4b: the viewer's own tags, for the "In common" row. Null (Psync, or not loaded) shows none.
+    viewerTags: ProfileTagSet? = null,
 ) {
     val tone = card.userId.toBackgroundBrush()
     val scope = rememberCoroutineScope()
@@ -357,10 +360,12 @@ internal fun SwipeCard(
                     }
                 }
             }
+            val inCommon = remember(card, viewerTags) { swipeInCommonLabels(viewerTags, card) }
             SwipeCardFooter(
                 card = card,
                 distanceLabel = distanceLabel,
                 onOpenProfile = if (isTop && enabled) ({ onOpenProfile(card) }) else null,
+                inCommon = inCommon,
             )
         }
     }
