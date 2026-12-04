@@ -69,8 +69,7 @@ class SwipeCardIdentityIntegrationTest {
                 .firstOrNull { it.userId == target }
         }
 
-    private fun rewound(): SwipeCardRecord? =
-        dataSource.connection.use { it.findLatestRewindableAction(viewer, radiusMeters = 50_000) }?.card
+    private fun rewound(): SwipeCardRecord? = dataSource.connection.use { it.findLatestRewindableAction(viewer, radiusMeters = 50_000) }?.card
 
     private fun gridHydration() = dataSource.connection.use { it.hydrateGridCards(viewer, listOf(target)) }.getValue(target)
 
