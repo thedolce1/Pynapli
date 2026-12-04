@@ -37,6 +37,5 @@ internal object TonightBadgeSql {
             "AND (${tag}_ts.verified_only = false OR $viewerVerified))"
 
     /** The viewer bound to its one `?::uuid` is photo-verified (the T2 verified-only gate). */
-    fun viewerFacePhotoVerified(tag: String): String =
-        "EXISTS (SELECT 1 FROM profiles $tag WHERE $tag.user_id = ?::uuid AND $tag.face_photo_verified_at IS NOT NULL)"
+    fun viewerFacePhotoVerified(tag: String): String = "EXISTS (SELECT 1 FROM profiles $tag WHERE $tag.user_id = ?::uuid AND $tag.face_photo_verified_at IS NOT NULL)"
 }

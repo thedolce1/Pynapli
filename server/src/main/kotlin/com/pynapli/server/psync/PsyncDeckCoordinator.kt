@@ -157,8 +157,7 @@ internal class PsyncDeckCoordinator(
                         // Never on Psync (the trip rule reads one partner's area), even on an older snapshot.
                         visitingFrom = null,
                         visitingUntil = null,
-                    )
-                    .let { snapshot ->
+                    ).let { snapshot ->
                         if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
                             snapshot.copy(linkedPartner = null, coupleVerified = false)
                         } else {
