@@ -3,7 +3,7 @@ package com.pynapli.server.profile
 import com.pynapli.shared.profile.ProfileTaxonomies
 
 /**
- * S2-4c gender lock (founder decision 2026-12-03; PROFILE_SETTINGS_SPEC "Gender lock"). Kind-based
+ * S2-4c gender lock (founder decision 2026-12-03; PROFILE_SETTINGS_SPEC "Gender change lock"). Kind-based
  * filters and "Who can like me" are only honest if gender cannot be flipped at will:
  *
  * - setting a gender from none is free (the sign-up Profile step, the Pick-your-gender gate);
