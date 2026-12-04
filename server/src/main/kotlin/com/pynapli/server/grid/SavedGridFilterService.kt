@@ -2,6 +2,7 @@ package com.pynapli.server.grid
 
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.discovery.discoveryFiltersFrom
+import com.pynapli.server.discovery.withoutRetiredGenders
 import com.pynapli.server.savedfilters.SavedFilter
 import com.pynapli.server.savedfilters.SavedFilterDuplicateNameException
 import com.pynapli.server.savedfilters.SavedFilterException
@@ -39,7 +40,15 @@ class SavedGridFilterService(
             validate = ::validatePayload,
             // Cursor is request-time only; limit is server-controlled.
             // A saved filter is filters only: no position, and no client capability (Section 3 opt-in).
-            normalize = { payload -> payload.copy(cursor = null, acceptLockedCards = false) },
+            // S2-4c: a retired gender `self_describe` is dropped, not stored.
+            normalize = { payload ->
+                payload.copy(
+                    cursor = null,
+                    acceptLockedCards = false,
+                    genders = payload.genders.withoutRetiredGenders(),
+                    partnerGenders = payload.partnerGenders.withoutRetiredGenders(),
+                )
+            },
             subscriptionService = subscriptionService,
             viewerTrustRepository = viewerTrustRepository,
             json = json,

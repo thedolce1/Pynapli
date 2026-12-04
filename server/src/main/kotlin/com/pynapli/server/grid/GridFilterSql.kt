@@ -71,7 +71,7 @@ internal object GridFilterSql {
         )
         AND (cardinality(?::text[]) = 0 OR ($profile.intents IS NOT NULL AND $profile.intents && ?::text[]))
         -- Structured identity filters: hard match against the profile's stored gender /
-        -- orientation key (self-describe keys never match a structured filter value).
+        -- orientation key (orientation self-describe keys and no gender never match a filter value).
         AND (cardinality(?::text[]) = 0 OR $profile.gender = ANY(?::text[]))
         AND (cardinality(?::text[]) = 0 OR $profile.orientation = ANY(?::text[]))
         -- FILTERS_SPEC L377 "Has photos": opt-in gate to at least one approved, visible

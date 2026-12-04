@@ -9,8 +9,9 @@ internal val GRID_MESSAGE_POLICIES = setOf("everyone", "verified_only", "matches
 internal val PARTNER_VISIBILITIES = setOf("public", "matches_only", "verified_only", "hidden")
 
 /**
- * The free-text label is only meaningful with the self_describe key (where it is
- * required); structured keys drop any stray detail so filters stay structured.
+ * Orientation's free-text label is only meaningful with the self_describe key (where it is
+ * required); structured keys drop any stray detail so filters stay structured. Gender has no
+ * self-describe option since S2-4c.
  */
 internal fun selfDescribeDetail(
     normalizedKey: String?,

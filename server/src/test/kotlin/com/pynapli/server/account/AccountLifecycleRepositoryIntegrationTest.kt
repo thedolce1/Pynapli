@@ -285,7 +285,8 @@ class AccountLifecycleRepositoryIntegrationTest {
                         lifestyle_tags, logistics_tags, intents, moderation_status, visibility_status
                     )
                     VALUES (
-                        ?, ?, 'My bio', 'Mission', DATE '1990-01-01', 'self_describe', 'Genderfluid', 'queer', NULL,
+                        -- A leftover pre-S2-4c gender label: the column stays, and erasure still scrubs it.
+                        ?, ?, 'My bio', 'Mission', DATE '1990-01-01', 'woman', 'Legacy label', 'self_describe', 'Sapiosexual',
                         ARRAY['enm']::text[], ARRAY['hosts']::text[], ARRAY['events']::text[], 'approved', 'visible'
                     )
                     """.trimIndent(),

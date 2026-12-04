@@ -13,7 +13,7 @@ import com.pynapli.shared.network.dto.TonightMemberKinds
  * client about itself.
  */
 object MemberKindSql {
-    /** The single kinds of [profile]'s declared gender; empty for self-describe or no gender. */
+    /** The single kinds of [profile]'s declared gender; empty while a member has not picked one (or for an unknown key). */
     fun singleKinds(profile: String): String {
         val branches =
             TonightMemberKinds.singleKindsByGender.entries.joinToString("\n") { (gender, kinds) ->

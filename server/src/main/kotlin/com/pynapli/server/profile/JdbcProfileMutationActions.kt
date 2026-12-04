@@ -24,7 +24,6 @@ internal class JdbcProfileMutationActions(
                             birthdate = ?,
                             display_age = ?,
                             gender = ?,
-                            gender_detail = ?,
                             orientation = ?,
                             orientation_detail = ?,
                             relationship_context = ?,
@@ -47,31 +46,30 @@ internal class JdbcProfileMutationActions(
                         statement.setDate(2, update.birthdate?.let { Date.valueOf(it) })
                         update.displayAge?.let { statement.setInt(3, it) } ?: statement.setNull(3, java.sql.Types.INTEGER)
                         statement.setString(4, update.gender)
-                        statement.setString(5, update.genderDetail)
-                        statement.setString(6, update.orientation)
-                        statement.setString(7, update.orientationDetail)
-                        statement.setString(8, update.relationshipContext)
-                        statement.setString(9, update.discoveryStyle)
-                        statement.setBoolean(10, update.bioProvided)
-                        statement.setString(11, update.bio)
+                        statement.setString(5, update.orientation)
+                        statement.setString(6, update.orientationDetail)
+                        statement.setString(7, update.relationshipContext)
+                        statement.setString(8, update.discoveryStyle)
+                        statement.setBoolean(9, update.bioProvided)
+                        statement.setString(10, update.bio)
                         // Provided-but-empty tag lists store NULL: the V36 "opted out"
                         // shape, so cleared profiles drop out of tag-filtered discovery.
-                        statement.setBoolean(12, update.lifestyleTags != null)
-                        statement.setArray(13, connection.toTextArrayOrNull(update.lifestyleTags))
-                        statement.setBoolean(14, update.logisticsTags != null)
-                        statement.setArray(15, connection.toTextArrayOrNull(update.logisticsTags))
-                        statement.setBoolean(16, update.intents != null)
-                        statement.setArray(17, connection.toTextArrayOrNull(update.intents))
-                        statement.setBoolean(18, update.neighborhoodProvided)
-                        statement.setString(19, update.neighborhood)
-                        statement.setBoolean(20, update.experienceLevelProvided)
-                        statement.setString(21, update.experienceLevel)
-                        statement.setBoolean(22, update.boundaries != null)
-                        statement.setArray(23, connection.toTextArrayOrNull(update.boundaries))
-                        statement.setBoolean(24, update.lookingFor != null)
-                        statement.setArray(25, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
-                        statement.setInt(26, update.profileCompletenessScore)
-                        statement.setObject(27, userId)
+                        statement.setBoolean(11, update.lifestyleTags != null)
+                        statement.setArray(12, connection.toTextArrayOrNull(update.lifestyleTags))
+                        statement.setBoolean(13, update.logisticsTags != null)
+                        statement.setArray(14, connection.toTextArrayOrNull(update.logisticsTags))
+                        statement.setBoolean(15, update.intents != null)
+                        statement.setArray(16, connection.toTextArrayOrNull(update.intents))
+                        statement.setBoolean(17, update.neighborhoodProvided)
+                        statement.setString(18, update.neighborhood)
+                        statement.setBoolean(19, update.experienceLevelProvided)
+                        statement.setString(20, update.experienceLevel)
+                        statement.setBoolean(21, update.boundaries != null)
+                        statement.setArray(22, connection.toTextArrayOrNull(update.boundaries))
+                        statement.setBoolean(23, update.lookingFor != null)
+                        statement.setArray(24, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
+                        statement.setInt(25, update.profileCompletenessScore)
+                        statement.setObject(26, userId)
                         if (statement.executeUpdate() == 0) return@withContext null
                     }
             }

@@ -41,8 +41,9 @@ data class ProposeTonightSessionRequestDto(
  *   [SINGLE_MAN], `non_binary` is [SINGLE_OTHER]. Trans members follow their gender identity AND count
  *   as trans: `trans_woman` is [SINGLE_WOMAN] and [SINGLE_OTHER], `trans_man` is [SINGLE_MAN] and
  *   [SINGLE_OTHER] (the "No single men" founder decision 2026-11-27 already counts a trans man as a
- *   man). `self_describe` and no declared gender have no kind (they never match a structured filter):
- *   they match only sessions looking for anyone.
+ *   man). A member who has not picked a gender yet (gender is required since S2-4c, but legacy
+ *   members may still be on the pick-your-gender gate) has no kind, and so does any unknown key: they
+ *   match only sessions looking for anyone.
  */
 object TonightMemberKinds {
     const val COUPLE = "couple"

@@ -193,7 +193,7 @@ class ProfileRepositoryIntegrationTest {
         }
 
     @Test
-    fun updateProfilePersistsBioTagsAndSelfDescribeAndMatchesTheFilterPredicate() =
+    fun updateProfilePersistsBioTagsAndIdentityAndMatchesTheFilterPredicate() =
         runBlocking {
             val userId = UUID.fromString("00000000-0000-0000-0000-000000000731")
             dataSource.insertUserWithProfile(userId, "Seb Dev")
@@ -206,9 +206,9 @@ class ProfileRepositoryIntegrationTest {
                         ProfileUpdate(
                             displayName = "Seb Dev",
                             birthdate = null,
-                            gender = "self_describe",
-                            genderDetail = "Genderfluid",
-                            orientation = "queer",
+                            gender = "non_binary",
+                            orientation = "self_describe",
+                            orientationDetail = "Sapiosexual",
                             relationshipContext = null,
                             discoveryStyle = null,
                             displayAge = null,
@@ -227,9 +227,9 @@ class ProfileRepositoryIntegrationTest {
             assertEquals("Hosting-friendly and social-first.", profile.bio)
             assertEquals("Mission", profile.neighborhood)
             assertEquals("Mission", requireNotNull(repository.getPublicProfile(userId, userId)).neighborhood)
-            assertEquals("self_describe", profile.gender)
-            assertEquals("Genderfluid", profile.genderDetail)
-            assertEquals("queer", profile.orientation)
+            assertEquals("non_binary", profile.gender)
+            assertEquals("self_describe", profile.orientation)
+            assertEquals("Sapiosexual", profile.orientationDetail)
             assertEquals(listOf("enm", "soft_swap"), profile.lifestyleTags)
             assertEquals(listOf("hosts"), profile.logisticsTags)
             assertEquals(listOf("events"), profile.intents)
@@ -248,7 +248,6 @@ class ProfileRepositoryIntegrationTest {
                             displayName = "Seb Dev",
                             birthdate = null,
                             gender = null,
-                            genderDetail = null,
                             orientation = null,
                             orientationDetail = null,
                             relationshipContext = null,
@@ -271,7 +270,6 @@ class ProfileRepositoryIntegrationTest {
                             displayName = "Seb Dev",
                             birthdate = null,
                             gender = null,
-                            genderDetail = null,
                             orientation = null,
                             orientationDetail = null,
                             relationshipContext = null,

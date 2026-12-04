@@ -83,7 +83,7 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_REVIEW_CURSOR" -> "That review page link isn't valid."
         "INVALID_DISCOVERY_STYLE" -> "Choose a valid discovery style."
         "INVALID_PROFILE_FIELD" -> "Profile field is not valid."
-        "INVALID_GENDER" -> "Choose a gender option; self-describe needs a short label."
+        "INVALID_GENDER" -> "Choose your gender: Man, Woman, Trans Man, Trans Woman or Non-Binary."
         "INVALID_ORIENTATION" -> "Choose an orientation option; self-describe needs a short label."
         "INVALID_BIO" -> "Bio can be up to 500 characters."
         "INVALID_NEIGHBORHOOD" -> "Neighborhood can be up to 50 characters."

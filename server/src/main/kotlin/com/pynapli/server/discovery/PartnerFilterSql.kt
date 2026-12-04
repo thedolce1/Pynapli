@@ -159,7 +159,7 @@ object PartnerFilterSql {
 
     // Against the gated partner's own profile row (`lp_profile`, LinkedPartnerFilterSql's alias).
     // Placeholders: genders twice, orientations twice, min age twice, max age twice, verified.
-    // Self-describe keys never match a structured value, as for the owner's own gender/orientation.
+    // Orientation self-describe keys (and a partner with no gender yet) never match a structured value.
     private val PARTNER_CONDITION =
         """
         AND (cardinality(?::text[]) = 0 OR lp_profile.gender = ANY(?::text[]))

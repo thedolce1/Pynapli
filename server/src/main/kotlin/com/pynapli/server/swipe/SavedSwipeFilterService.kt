@@ -2,6 +2,7 @@ package com.pynapli.server.swipe
 
 import com.pynapli.server.discovery.DiscoveryFilters
 import com.pynapli.server.discovery.discoveryFiltersFrom
+import com.pynapli.server.discovery.withoutRetiredGenders
 import com.pynapli.server.grid.GridViewerTrustRepository
 import com.pynapli.server.savedfilters.SavedFilter
 import com.pynapli.server.savedfilters.SavedFilterDuplicateNameException
@@ -42,7 +43,14 @@ class SavedSwipeFilterService(
             payloadSerializer = SwipeDeckRequestDto.serializer(),
             validate = ::validatePayload,
             // Cursor is request-time only; limit is the server default for the preset's fresh deck.
-            normalize = { payload -> payload.copy(cursor = null) },
+            // S2-4c: a retired gender `self_describe` is dropped, not stored.
+            normalize = { payload ->
+                payload.copy(
+                    cursor = null,
+                    genders = payload.genders.withoutRetiredGenders(),
+                    partnerGenders = payload.partnerGenders.withoutRetiredGenders(),
+                )
+            },
             subscriptionService = subscriptionService,
             viewerTrustRepository = viewerTrustRepository,
             json = json,

@@ -55,21 +55,29 @@ internal fun List<String>?.cleanMemberKinds(errorCode: String): List<String>? {
  * wipe the others. A name and a birthdate can be changed but never cleared; for the optional fields
  * an empty string is the explicit clear. A detail is carried over only while its key is unchanged.
  *
- * A stored key the taxonomy no longer has (or a self-describe key with no label) is not carried
- * over: it would fail validation and block a save that never touched it. It is dropped instead,
- * which is what the editor already does when it opens such a profile.
+ * Gender is required (S2-4c): once a member has one of the five, a blank gender ("" or spaces) is
+ * rejected with INVALID_GENDER rather than clearing it. A member with none yet may still send ""
+ * (shipped editors always send the field) and nothing changes.
+ *
+ * A stored key the taxonomy no longer has (a legacy gender `self_describe`, an orientation
+ * self-describe key with no label) is not carried over: it would fail validation and block a save
+ * that never touched it. It is dropped instead, which is what the editor already does when it opens
+ * such a profile.
  */
-internal fun UpdateProfileRequestDto.keepingUnsent(current: ProfileRecord): UpdateProfileRequestDto =
-    copy(
+internal fun UpdateProfileRequestDto.keepingUnsent(current: ProfileRecord): UpdateProfileRequestDto {
+    if (gender?.isBlank() == true && current.gender in ProfileTaxonomies.genderKeys) {
+        throw ProfileException("INVALID_GENDER")
+    }
+    return copy(
         displayName = displayName?.takeIf { it.isNotBlank() } ?: current.displayName,
         birthdate = birthdate?.takeIf { it.isNotBlank() } ?: current.birthdate?.toString(),
-        gender = gender ?: storedKey(current.gender, current.genderDetail, ProfileTaxonomies.genderKeys),
-        genderDetail = genderDetail ?: current.genderDetail.takeIf { gender == null },
+        gender = gender ?: storedKey(current.gender, null, ProfileTaxonomies.genderKeys),
         orientation = orientation ?: storedKey(current.orientation, current.orientationDetail, ProfileTaxonomies.orientationKeys),
         orientationDetail = orientationDetail ?: current.orientationDetail.takeIf { orientation == null },
         relationshipContext = relationshipContext ?: current.relationshipContext,
         discoveryStyle = discoveryStyle ?: current.discoveryStyle,
     )
+}
 
 private fun storedKey(
     key: String?,
@@ -103,11 +111,11 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(clock: Clock): ProfileUpdat
         throw ProfileException("INVALID_DISCOVERY_STYLE")
     }
 
+    // One of the five keys (no self-describe since S2-4c); there is no gender detail to store.
     val normalizedGender = gender.cleanOptional(40)
     if (normalizedGender != null && normalizedGender !in ProfileTaxonomies.genderKeys) {
         throw ProfileException("INVALID_GENDER")
     }
-    val cleanGenderDetail = selfDescribeDetail(normalizedGender, genderDetail, "INVALID_GENDER")
 
     val normalizedOrientation = orientation.cleanOptional(40)
     if (normalizedOrientation != null && normalizedOrientation !in ProfileTaxonomies.orientationKeys) {
@@ -133,7 +141,6 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(clock: Clock): ProfileUpdat
         displayName = trimmedName,
         birthdate = parsedBirthdate,
         gender = normalizedGender,
-        genderDetail = cleanGenderDetail,
         orientation = normalizedOrientation,
         orientationDetail = cleanOrientationDetail,
         relationshipContext = relationshipContext.cleanOptional(40),

@@ -122,7 +122,10 @@ class PartnerFiltersContractTest {
         ) { IllegalArgumentException(it) }
 
         assertEquals(setOf("woman"), parse(genders = listOf(" Woman ")).partnerGenders)
-        assertFailsWith<IllegalArgumentException> { parse(genders = listOf("self_describe")) }
+        // S2-4c: a retired gender self_describe (an old saved filter, an older client) is dropped, not a 400.
+        assertEquals(setOf("woman"), parse(genders = listOf("self_describe", "woman")).partnerGenders)
+        assertEquals(emptySet<String>(), parse(genders = listOf("Self_Describe")).partnerGenders)
+        assertFailsWith<IllegalArgumentException> { parse(orientations = listOf("self_describe")) }
         assertFailsWith<IllegalArgumentException> { parse(genders = listOf("couple")) }
         assertFailsWith<IllegalArgumentException> { parse(orientations = listOf("anything")) }
         assertFailsWith<IllegalArgumentException> { parse(min = 17) }
@@ -175,9 +178,31 @@ class PartnerFiltersContractTest {
             assertEquals(listOf("man"), savedSwipe.payload.partnerGenders)
             assertTrue(savedSwipe.payload.excludeSingleMen)
 
+            // S2-4c: a retired gender self_describe is dropped from a saved filter, not refused.
+            val stale =
+                SavedGridFilterService(OneRowRepository("{}")).create(
+                    viewer,
+                    CreateSavedGridFilterRequestDto(
+                        "Stale",
+                        GridQueryRequestDto(genders = listOf("self_describe", "woman"), partnerGenders = listOf("self_describe")),
+                    ),
+                )
+            assertEquals(listOf("woman"), stale.payload.genders)
+            assertTrue(stale.payload.partnerGenders.isEmpty())
+            val staleSwipe =
+                SavedSwipeFilterService(OneRowRepository("{}")).create(
+                    viewer,
+                    CreateSavedSwipeFilterRequestDto(
+                        "Stale",
+                        SwipeDeckRequestDto(genders = listOf("self_describe"), partnerGenders = listOf("self_describe", "man")),
+                    ),
+                )
+            assertTrue(staleSwipe.payload.genders.isEmpty())
+            assertEquals(listOf("man"), staleSwipe.payload.partnerGenders)
+
             assertFailsWith<SavedFilterException> {
                 SavedGridFilterService(OneRowRepository("{}"))
-                    .create(viewer, CreateSavedGridFilterRequestDto("Bad", GridQueryRequestDto(partnerGenders = listOf("self_describe"))))
+                    .create(viewer, CreateSavedGridFilterRequestDto("Bad", GridQueryRequestDto(partnerGenders = listOf("couple"))))
             }
         }
 

@@ -19,10 +19,11 @@ data class ProfileDto(
     // User-declared neighborhood / area label (e.g. "Mission"); self-declared, never derived
     // from GPS. Shown in the profile peek meta row. Optional.
     val neighborhood: String? = null,
-    // Structured taxonomy key (ProfileTaxonomies); the *Detail field carries the
-    // free-text label only when the key is "self_describe".
+    // Structured taxonomy keys (ProfileTaxonomies). Gender is one of the five keys, or null for a
+    // member who has not picked yet (ProfileTaxonomies.needsGender); there is no gender detail
+    // since S2-4c. orientationDetail carries the free-text label only when orientation is
+    // "self_describe".
     val gender: String? = null,
-    val genderDetail: String? = null,
     val orientation: String? = null,
     val orientationDetail: String? = null,
     val relationshipContext: String? = null,
@@ -52,7 +53,6 @@ data class PublicProfileDto(
     // User-declared neighborhood / area label shown in the peek meta row (distance · hood · online).
     val neighborhood: String? = null,
     val gender: String? = null,
-    val genderDetail: String? = null,
     val orientation: String? = null,
     val orientationDetail: String? = null,
     val relationshipContext: String? = null,
@@ -148,8 +148,10 @@ data class DiscoverySettingsDto(
 data class UpdateProfileRequestDto(
     val displayName: String? = null,
     val birthdate: String? = null,
+    // One of the five gender keys (ProfileTaxonomies.genderKeys). Null leaves it unchanged; once a
+    // member has a gender it cannot be cleared ("" is rejected with INVALID_GENDER). An older
+    // client's genderDetail is ignored (the server's JSON ignores unknown keys).
     val gender: String? = null,
-    val genderDetail: String? = null,
     val orientation: String? = null,
     val orientationDetail: String? = null,
     val relationshipContext: String? = null,
