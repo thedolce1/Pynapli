@@ -1,6 +1,7 @@
 package com.pynapli.server.profile
 
-import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
+import com.pynapli.server.psync.cancelLivePsyncSessionsOf
+import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOnLiveSessionsOf
 import java.sql.Connection
 import java.util.UUID
 
@@ -16,9 +17,17 @@ import java.util.UUID
  *   live likes only), drops out of the target's deck boost, and leaves the target's Likes You: its
  *   Activity row is hidden here, and an undelivered side effect that would write it is deleted (the
  *   delivery liveness check also skips one already claimed: JdbcMatchSideEffectLiveness).
+ * - Every Psync session the member takes part in that has not ended is cancelled, exactly as account
+ *   deletion does (cancelLivePsyncSessionsOf), FIRST: a cancelled session never resolves, so likes the
+ *   member swiped in it are never delivered (they would otherwise escape this retirement by landing
+ *   after it). Cancelling takes the session row lock, so a completion already delivering likes
+ *   finishes first and the retirement below then sees them. Unlike a retired like, a Pineapple Like
+ *   spent in a cancelled session is refunded by the usual sweep (claimUndeliveredPsyncPineappleRefunds):
+ *   it was never delivered. The linked partner's session ends too (it is one shared session).
  * - Every Playing Tonight session the member takes part in that is proposed, scheduled or active ends
- *   (the account-deletion statement), and any venue check-in on it is deleted (V141's trigger would
- *   drop it with the status change; deleting first does not rely on that).
+ *   (the account-deletion statement). Only the venue check-in on a session ending now is deleted
+ *   (V141's trigger would drop it with the status change; deleting first does not rely on that); a
+ *   check-in on any other session, anyone's, is untouched.
  *
  * Kind-based state elsewhere is read live from the profile (Grid, Swipe, Tonight feed), so nothing else
  * needs rewriting. Shared rank / candidate-pool caches are TTL-bounded and have no per-member
@@ -32,9 +41,11 @@ import java.util.UUID
 internal data class GenderChangeConsequences(
     val retiredLikeTargets: List<UUID>,
     val endedTonightSessions: Int,
+    val cancelledPsyncSessions: Int,
 )
 
 internal fun Connection.applyGenderChangeConsequences(userId: UUID): GenderChangeConsequences {
+    val cancelledPsync = cancelLivePsyncSessionsOf(userId)
     val targets =
         prepareStatement(
             """
@@ -100,7 +111,7 @@ internal fun Connection.applyGenderChangeConsequences(userId: UUID): GenderChang
         }
     }
 
-    deleteTonightCheckInsOf(userId)
+    deleteTonightCheckInsOnLiveSessionsOf(userId)
     val endedTonight =
         prepareStatement(
             """
@@ -113,5 +124,9 @@ internal fun Connection.applyGenderChangeConsequences(userId: UUID): GenderChang
             statement.setObject(1, userId)
             statement.executeUpdate()
         }
-    return GenderChangeConsequences(retiredLikeTargets = targets, endedTonightSessions = endedTonight)
+    return GenderChangeConsequences(
+        retiredLikeTargets = targets,
+        endedTonightSessions = endedTonight,
+        cancelledPsyncSessions = cancelledPsync,
+    )
 }

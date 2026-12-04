@@ -96,7 +96,7 @@ internal class JdbcProfileMutationActions(
                             }
                         if (write is GenderWrite.Record) {
                             connection.insertGenderChange(userId, write, changedBy = null)
-                            // A real change (never a first set): unanswered likes retired, Tonight ended.
+                            // A real change (never a first set): unanswered likes retired, Psync cancelled, Tonight ended.
                             if (write.fromGender != null) connection.applyGenderChangeConsequences(userId)
                         }
                         true

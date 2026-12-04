@@ -7,6 +7,7 @@ import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.profile.GenderLockFingerprints
+import com.pynapli.server.psync.cancelLivePsyncSessionsOf
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
 import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -135,18 +136,7 @@ internal class JdbcAccountDeletionActions(
                 statement.setObject(1, userId)
                 statement.executeUpdate()
             }
-        connection
-            .prepareStatement(
-                """
-                UPDATE psync_sessions
-                SET status = 'cancelled', ended_at = COALESCE(ended_at, now())
-                WHERE status IN ('invited', 'configuring', 'ready', 'active', 'paused')
-                  AND id IN (SELECT session_id FROM psync_session_participants WHERE user_id = ?)
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setObject(1, userId)
-                statement.executeUpdate()
-            }
+        connection.cancelLivePsyncSessionsOf(userId)
         connection.deleteSafetyCheckInDataOf(userId)
         // Tonight venue suggestions still pending under their name (T4a).
         connection.eraseTonightVenueDataOf(userId, tonightVenueReportTokens)
