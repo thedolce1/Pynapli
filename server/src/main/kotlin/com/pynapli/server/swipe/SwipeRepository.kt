@@ -410,7 +410,8 @@ data class SwipeCardRecord(
      */
     val pineappleLikedAt: java.time.Instant? = null,
     /** S2-3b: that Pineapple Like's note, shown on the card as `pineappleNote`. Never logged. */
-    val pineappleNote: String? = null,    /**
+    val pineappleNote: String? = null,
+    /**
      * S2-4b identity and "In common" fields (SwipeCardIdentity, hydrated per viewer for the page; never
      * pooled): gender key, Fresh, the Tonight pill, announced visiting dates, and the peek's tags. Tags
      * are never logged.

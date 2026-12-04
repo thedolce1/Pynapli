@@ -266,12 +266,16 @@ class SwipeCardIdentityIntegrationTest {
             }
 
         assertTrue(assertNotNull(dealtByService()).tonightActive)
-        runBlocking { JdbcSwipeRepository(dataSource).recordSwipeAction(UUID.randomUUID(), viewer, target, SwipeAction.PASS) }
-        assertTrue(assertNotNull(rewound()).tonightActive)
 
+        // Blocked before any swipe: not dealt, so no pill or any other field reaches the viewer.
         dataSource.insertBlock(blockerUserId = target, blockedUserId = viewer)
         assertNull(dealtByService())
+
+        // A pass from before the block never comes back either.
+        runBlocking { JdbcSwipeRepository(dataSource).recordSwipeAction(UUID.randomUUID(), viewer, target, SwipeAction.PASS) }
         assertNull(rewound())
+        identitySql("DELETE FROM user_blocks WHERE blocker_user_id = ?", target)
+        assertTrue(assertNotNull(rewound()).tonightActive)
     }
 
     @Test
@@ -287,15 +291,10 @@ class SwipeCardIdentityIntegrationTest {
         dataSource.setProfileIntents(target, listOf("chat_first"))
 
         val uncached = assertNotNull(dealt()).identity()
-        val pooled =
-            assertNotNull(
-                dealt(
-                    JdbcSwipeRepository(
-                        dataSource,
-                        candidatePoolCache = InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 16),
-                    ),
-                ),
-            ).identity()
+        val pool = CountingPoolCache(InMemorySwipeCandidatePoolCache(Duration.ofMinutes(5), maxEntries = 16))
+        val pooled = assertNotNull(dealt(JdbcSwipeRepository(dataSource, candidatePoolCache = pool))).identity()
+        // The pooled deck really went through the shared pool.
+        assertTrue(pool.loads.get() > 0)
         runBlocking { JdbcSwipeRepository(dataSource).recordSwipeAction(UUID.randomUUID(), viewer, target, SwipeAction.LIKE) }
         val rewoundIdentity = assertNotNull(rewound()).identity()
 
