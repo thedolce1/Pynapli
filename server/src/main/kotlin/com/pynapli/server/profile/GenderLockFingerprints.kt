@@ -56,8 +56,8 @@ class GenderLockFingerprints(
     /**
      * Account deletion, inside its transaction and BEFORE the identifiers are anonymised: the
      * fingerprints of every identifier of [userId] (its address and the address's canonical form, live
-     * Google / Apple identities, and an email identity's address hash), each with the account's gender. Nothing when the account
-     * has no valid stored gender. Returns how many rows were written.
+     * Google / Apple identities, and an email identity's address hash), each with the account's gender.
+     * Nothing when the account has no valid stored gender. Returns how many rows were written.
      */
     internal fun storeForDeletedAccount(
         connection: Connection,
