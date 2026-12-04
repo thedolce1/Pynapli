@@ -16,6 +16,7 @@ import com.pynapli.server.testsupport.QueuedSignupWork
 import com.pynapli.server.testsupport.TEST_CLIENT_IP
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.server.testsupport.testGenderLockFingerprints
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
@@ -59,7 +60,7 @@ class EmailSignupIntegrationTest {
     private val authService = AuthService(JdbcAuthRepository(dataSource), passwordHasher = hasher)
     private val mailer = CapturingSignupMailer()
     private val work = QueuedSignupWork()
-    private val repository = CountingSignupRepository(JdbcEmailSignupRepository(dataSource))
+    private val repository = CountingSignupRepository(JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()))
     private var nextCode = "123456"
     private var nextToken = "token-1"
 

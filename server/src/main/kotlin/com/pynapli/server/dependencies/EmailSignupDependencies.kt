@@ -7,6 +7,7 @@ import com.pynapli.server.auth.JdbcEmailSignupRepository
 import com.pynapli.server.auth.LocalFileSignupMailer
 import com.pynapli.server.auth.UnconfiguredSignupMailer
 import com.pynapli.server.config.ServerConfig
+import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.safety.RateLimitService
 import kotlinx.coroutines.CoroutineScope
 
@@ -32,11 +33,13 @@ internal fun buildEmailSignupDependencies(
     backgroundScope: CoroutineScope,
     // "Hide from people you know": binds rows naming the address before the first session exists.
     onAccountVerified: (suspend (userId: java.util.UUID, normalisedEmail: String) -> Unit)? = null,
+    // S2-4c: the deleted-account gender lock check at account creation (K2-keyed).
+    genderLockFingerprints: GenderLockFingerprints,
 ): EmailSignupDependencies {
     val localMailer = if (config.usesLocalFileMailer()) LocalFileSignupMailer() else null
     val service =
         EmailSignupService(
-            repository = JdbcEmailSignupRepository(database.dataSource),
+            repository = JdbcEmailSignupRepository(database.dataSource, genderLockFingerprints),
             mailer = localMailer ?: UnconfiguredSignupMailer,
             authService = authService,
             rateLimitService = rateLimitService,

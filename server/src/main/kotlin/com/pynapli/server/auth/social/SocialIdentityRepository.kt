@@ -7,6 +7,8 @@ import com.pynapli.server.auth.insertSocialAccount
 import com.pynapli.server.auth.insertSocialIdentity
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.profile.GenderLockFingerprints
+import com.pynapli.server.profile.restoreLockedGender
 import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.SQLException
@@ -122,6 +124,9 @@ interface SocialIdentityRepository {
 
 class JdbcSocialIdentityRepository(
     private val dataSource: DataSource,
+    // S2-4c: a new account (or the first Google / Apple link of an account with no gender yet) whose
+    // identifiers match a deleted account's gender lock fingerprint gets that gender. Required.
+    private val genderLockFingerprints: GenderLockFingerprints,
 ) : SocialIdentityRepository {
     override suspend fun findIdentity(
         provider: SocialProvider,
@@ -158,6 +163,12 @@ class JdbcSocialIdentityRepository(
                             termsVersion = termsVersion,
                             privacyVersion = privacyVersion,
                             emailVerifiedAt = emailVerifiedAt,
+                            genderLockFingerprints =
+                                genderLockFingerprints.of(
+                                    emailHash = emailHash,
+                                    socialProvider = identity.provider,
+                                    socialSubject = identity.subject,
+                                ),
                         )
                     }
                 SocialAccountCreation.Created(user)
@@ -255,6 +266,11 @@ class JdbcSocialIdentityRepository(
                         userHasProvider(userId, identity.provider) -> SocialLinkOutcome.ProviderAlreadyLinked
                         else -> {
                             insertSocialIdentity(userId, identity)
+                            // S2-4c: only fills a gender the account does not have yet; never changes one.
+                            restoreLockedGender(
+                                userId,
+                                genderLockFingerprints.of(emailHash = null, socialProvider = identity.provider, socialSubject = identity.subject),
+                            )
                             SocialLinkOutcome.Linked
                         }
                     }

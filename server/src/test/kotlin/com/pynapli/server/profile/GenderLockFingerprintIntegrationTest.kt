@@ -1,0 +1,186 @@
+package com.pynapli.server.profile
+
+import com.pynapli.server.account.JdbcAccountLifecycleRepository
+import com.pynapli.server.auth.AuthService
+import com.pynapli.server.auth.JdbcAuthRepository
+import com.pynapli.server.auth.security.PasswordHasher
+import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.db.inTransaction
+import com.pynapli.server.metinperson.MetInPersonAccountData
+import com.pynapli.server.retention.DataRetentionService
+import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.server.verification.insertVerificationUser
+import com.pynapli.shared.network.dto.UpdateProfileRequestDto
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
+import javax.sql.DataSource
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * S2-4c deletion fingerprint (founder decision 2026-12-03): deleting an account that has a gender keeps
+ * keyed one-way codes of its identifiers with that gender for 12 months; signing up again with the same
+ * address (or Google / Apple subject) starts with that gender, already locked. Different, expired or
+ * gender-less: a normal sign-up.
+ */
+class GenderLockFingerprintIntegrationTest {
+    private val dataSource: DataSource = PynapliTestDatabase.dataSource
+    private val auth = AuthService(JdbcAuthRepository(dataSource), passwordHasher = PasswordHasher(iterations = 1_000))
+    private val tokens = ContactBlockTokens.localDevelopment()
+
+    @BeforeTest
+    fun reset() {
+        PynapliTestDatabase.reset()
+    }
+
+    private fun profiles() = ProfileService(JdbcProfileRepository(dataSource))
+
+    private fun lifecycle() =
+        JdbcAccountLifecycleRepository(
+            dataSource,
+            tokens,
+            metInPersonAccountData = MetInPersonAccountData.localDevelopment(),
+        )
+
+    private suspend fun signUp(email: String): UUID = UUID.fromString(auth.signUpVerified(email, "gender-lock-password-1").user.userId)
+
+    private fun count(sql: String): Int =
+        dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(sql).use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
+            }
+        }
+
+    private fun execute(
+        sql: String,
+        vararg params: Any,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    @Test
+    fun reSigningUpWithTheSameAddressRestoresTheGenderAlreadyLocked() =
+        runBlocking {
+            val first = signUp("returning@example.com")
+            profiles().updateProfile(first, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(first))
+
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE kind = 'email' AND gender = 'man'"))
+            // Never the address or its plain hash, and no link back to the deleted account.
+            assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON u.email_hash = g.fingerprint"))
+            assertEquals(
+                0,
+                count("SELECT count(*) FROM gender_lock_fingerprints WHERE fingerprint LIKE '%returning%' OR expires_at < now() + interval '360 days'"),
+            )
+
+            val again = signUp("returning@example.com")
+            val me = requireNotNull(JdbcProfileRepository(dataSource).getMe(again)).profile
+            assertEquals("man", me.gender, "the gender comes back with the address")
+            assertFalse(me.genderChangeAvailable, "and the one in-app change is already used")
+            val history = JdbcProfileRepository(dataSource).genderChanges(again)
+            assertEquals(listOf(GENDER_SOURCE_RESTORED), history.map { it.source })
+            assertNull(history.single().changedBy)
+            assertNull(history.single().fromGender)
+
+            // The onboarding step re-sending the same gender is fine; a different one is locked.
+            profiles().updateProfile(again, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
+            val locked =
+                assertFailsWith<ProfileException> {
+                    profiles().updateProfile(again, UpdateProfileRequestDto(gender = "woman", genderSource = "onboarding"))
+                }
+            assertEquals("GENDER_CHANGE_LOCKED", locked.code)
+        }
+
+    @Test
+    fun aDifferentAddressAnExpiredRowAndAGenderlessDeletionAreNormal() =
+        runBlocking {
+            val withGender = signUp("one@example.com")
+            profiles().updateProfile(withGender, UpdateProfileRequestDto(gender = "woman", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(withGender))
+
+            // A different address: nothing restored.
+            val other = signUp("two@example.com")
+            val otherMe = requireNotNull(JdbcProfileRepository(dataSource).getMe(other)).profile
+            assertNull(otherMe.gender)
+            assertTrue(otherMe.genderChangeAvailable)
+
+            // Expired: never read, and the retention job purges it.
+            execute("UPDATE gender_lock_fingerprints SET expires_at = now() - interval '1 day'")
+            val afterExpiry = signUp("one@example.com")
+            assertNull(requireNotNull(JdbcProfileRepository(dataSource).getMe(afterExpiry)).profile.gender)
+            assertEquals(1, DataRetentionService(dataSource).runOnce().genderLockFingerprints)
+            assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints"))
+
+            // A deleted member who never had a gender leaves no row.
+            val genderless = signUp("three@example.com")
+            requireNotNull(lifecycle().deleteAccount(genderless))
+            assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints"))
+        }
+
+    @Test
+    fun aGoogleSubjectIsFingerprintedAndRestoresOnlyAMissingGender() =
+        runBlocking {
+            val first = signUp("google-user@example.com")
+            execute(
+                "INSERT INTO auth_identities (id, user_id, provider, provider_subject) VALUES (?, ?, 'google', 'google-subject-1')",
+                UUID.randomUUID(),
+                first,
+            )
+            profiles().updateProfile(first, UpdateProfileRequestDto(gender = "trans_woman", genderSource = "gate"))
+            requireNotNull(lifecycle().deleteAccount(first))
+            assertEquals(
+                setOf("email", "google"),
+                dataSource.connection.use { connection ->
+                    connection.createStatement().use { statement ->
+                        statement.executeQuery("SELECT kind FROM gender_lock_fingerprints").use { rs ->
+                            buildSet { while (rs.next()) add(rs.getString(1)) }
+                        }
+                    }
+                },
+            )
+
+            val fingerprints = GenderLockFingerprints(tokens).of(emailHash = null, socialProvider = "google", socialSubject = "google-subject-1")
+            val fresh = dataSource.insertVerificationUser("Fresh")
+            val withGender = dataSource.insertVerificationUser("Set")
+            execute("UPDATE profiles SET gender = 'man' WHERE user_id = ?", withGender)
+            dataSource.connection.use { connection ->
+                connection.inTransaction {
+                    assertEquals("trans_woman", connection.restoreLockedGender(fresh, fingerprints))
+                    assertNull(connection.restoreLockedGender(withGender, fingerprints), "a gender already set is never changed")
+                    assertNull(connection.restoreLockedGender(fresh, GenderLockFingerprints(tokens).of(null, "google", "someone-else")))
+                }
+            }
+            val repository = JdbcProfileRepository(dataSource)
+            assertFalse(requireNotNull(repository.getMe(fresh)).profile.genderChangeAvailable)
+            assertEquals("man", requireNotNull(repository.getMe(withGender)).profile.gender)
+            assertTrue(requireNotNull(repository.getMe(withGender)).profile.genderChangeAvailable)
+        }
+
+    @Test
+    fun deletingTwiceWithTheSameAddressOverwritesTheRow() =
+        runBlocking {
+            val first = signUp("twice@example.com")
+            profiles().updateProfile(first, UpdateProfileRequestDto(gender = "non_binary", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(first))
+            val second = signUp("twice@example.com")
+            // Support moved them on; the newest deletion's gender wins.
+            requireNotNull(JdbcProfileRepository(dataSource).adminSetGender(second, "woman", adminActorId = "ops-1", reason = "ticket"))
+            requireNotNull(lifecycle().deleteAccount(second))
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints"))
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE gender = 'woman'"))
+        }
+}

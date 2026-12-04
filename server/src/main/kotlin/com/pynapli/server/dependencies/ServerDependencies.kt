@@ -55,6 +55,7 @@ import com.pynapli.server.notifications.PushNotificationSender
 import com.pynapli.server.presence.PresenceBroadcaster
 import com.pynapli.server.presence.PresenceOfflineScanner
 import com.pynapli.server.presence.PresenceService
+import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.profile.JdbcProfileRepository
 import com.pynapli.server.profile.ProfileService
 import com.pynapli.server.profilelink.JdbcProfileLinkRepository
@@ -264,6 +265,7 @@ class ServerDependencies(
                     rateLimitService = core.rateLimitService,
                     backgroundScope = profileActivityScope,
                     onAccountVerified = core.contactBlockSettling::atVerify,
+                    genderLockFingerprints = GenderLockFingerprints(core.contactBlockTokens),
                 )
             val media =
                 buildMediaDependencies(
@@ -600,6 +602,7 @@ class ServerDependencies(
                         appleGrantRevoker = core.appleGrantRevoker,
                         onAccountVerified = core.contactBlockSettling::atVerify,
                         onSignInWithAccountAddress = core.contactBlockSettling::atSignIn,
+                        genderLockFingerprints = GenderLockFingerprints(core.contactBlockTokens),
                     ),
                 profileService = profileService,
                 favoriteService = favoriteService,

@@ -25,6 +25,7 @@ import com.pynapli.server.testsupport.RecordingAppleTokenClient
 import com.pynapli.server.testsupport.TEST_CLIENT_IP
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.server.testsupport.testGenderLockFingerprints
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.LinkSocialIdentityRequestDto
 import com.pynapli.shared.network.dto.LinkedIdentitiesDto
@@ -85,7 +86,7 @@ class SocialSignInIntegrationTest {
         SocialAuthService(
             verifiers = verifiers,
             nonceStore = nonces,
-            repository = JdbcSocialIdentityRepository(dataSource),
+            repository = JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()),
             authService = authService,
             tokenSeal = seal,
             appleTokenClient = apple,
@@ -286,10 +287,10 @@ class SocialSignInIntegrationTest {
             // An account whose users.email_hash is gone but whose email identity still holds the address.
             exec("UPDATE users SET email_hash = NULL WHERE id = ?", UUID.fromString(member.user.userId))
             val emailHash = Sha256.hash("legacy@gmail.com")
-            assertTrue(JdbcSocialIdentityRepository(dataSource).emailHasAccount(emailHash))
-            assertTrue(JdbcEmailSignupRepository(dataSource).addressHasAccount(emailHash), "the same predicate on both sides")
+            assertTrue(JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).emailHasAccount(emailHash))
+            assertTrue(JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()).addressHasAccount(emailHash), "the same predicate on both sides")
             assertEquals("SOCIAL_EMAIL_HAS_ACCOUNT", client.attempt(SocialProvider.GOOGLE, "g-legacy", email = "legacy@gmail.com", birthdate = ADULT).errorCode())
-            assertFalse(JdbcSocialIdentityRepository(dataSource).emailHasAccount(Sha256.hash("nobody@gmail.com")))
+            assertFalse(JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).emailHasAccount(Sha256.hash("nobody@gmail.com")))
         }
 
     @Test
@@ -506,7 +507,7 @@ class SocialSignInIntegrationTest {
         return SocialAuthService(
             verifiers = bothProviders,
             nonceStore = nonces,
-            repository = JdbcSocialIdentityRepository(dataSource),
+            repository = JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()),
             authService = authService,
             tokenSeal = seal,
             appleTokenClient = client,
@@ -606,7 +607,7 @@ class SocialSignInIntegrationTest {
             val signupWork = QueuedSignupWork()
             val signup =
                 EmailSignupService(
-                    repository = JdbcEmailSignupRepository(dataSource),
+                    repository = JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()),
                     mailer = mailer,
                     authService = authService,
                     passwordHasher = hasher,

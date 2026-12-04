@@ -6,6 +6,7 @@ import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
+import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
 import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -23,6 +24,9 @@ internal class JdbcAccountDeletionActions(
     // older tests) leaves them to the 90-day sweep.
     private val tonightVenueReportTokens: TonightVenueReportTokens? = null,
 ) {
+    // Same K2 key as the contact block tokens, with its own "gender-lock:" prefix (V154).
+    private val genderLockFingerprints = GenderLockFingerprints(contactBlockTokens)
+
     suspend fun deleteAccount(userId: UUID): AccountDeletionResult? =
         dataSource.withConnection { connection ->
             connection.inTransaction {
@@ -35,6 +39,10 @@ internal class JdbcAccountDeletionActions(
                 hideProfile(connection, userId)
                 removeFromDiscovery(connection, userId)
                 clearActiveTravelLocation(connection, userId)
+                // S2-4c gender lock: BEFORE the identifiers are anonymised, keep for 12 months a keyed
+                // one-way code of each sign-in identifier with the gender (only when it has one), so
+                // re-registering can't reset the lock. No user id is stored with it.
+                genderLockFingerprints.storeForDeletedAccount(connection, userId)
                 // GDPR/CCPA erasure: scrub PII while preserving safety/legal audit rows.
                 anonymizeUserIdentity(connection, userId)
                 // Read in the same transaction that scrubs them: revoked with Apple after the commit.

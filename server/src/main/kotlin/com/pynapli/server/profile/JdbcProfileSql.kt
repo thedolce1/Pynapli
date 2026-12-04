@@ -25,10 +25,11 @@ internal object JdbcProfileSql {
                p.visibility_status,
                (p.age_verified_at IS NOT NULL) AS age_verified,
                p.looking_for,
-               -- S2-4c gender lock: the one in-app change is still unused (own profile only).
+               -- S2-4c gender lock: the one in-app change is still unused (own profile only). An
+               -- 'editor' change or a gender 'restored' from a deleted account uses it (LOCKING_GENDER_SOURCES).
                NOT EXISTS (
                    SELECT 1 FROM profile_gender_changes pgc
-                   WHERE pgc.user_id = u.id AND pgc.source = 'editor'
+                   WHERE pgc.user_id = u.id AND pgc.source IN ($LOCKING_GENDER_SOURCES_SQL)
                ) AS gender_change_available,
                ds.grid_visible,
                ds.swipe_visible,

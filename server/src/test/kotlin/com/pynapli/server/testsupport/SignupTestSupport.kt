@@ -14,6 +14,8 @@ import com.pynapli.server.auth.SignupMailer
 import com.pynapli.server.auth.UserRecord
 import com.pynapli.server.auth.security.PasswordHash
 import com.pynapli.server.auth.security.PasswordHasher
+import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.shared.network.dto.AuthSessionDto
 import java.time.Instant
@@ -75,7 +77,7 @@ internal suspend fun AuthService.signUpVerified(
     deviceId: String? = null,
     platform: String? = null,
     appVersion: String? = null,
-    repository: EmailSignupRepository = JdbcEmailSignupRepository(PynapliTestDatabase.dataSource),
+    repository: EmailSignupRepository = JdbcEmailSignupRepository(PynapliTestDatabase.dataSource, testGenderLockFingerprints()),
     rateLimitService: RateLimitService? = null,
     passwordHasher: PasswordHasher = PasswordHasher(iterations = 1_000),
     confirmedAdult: Boolean = true,
@@ -120,6 +122,9 @@ internal suspend fun AuthService.signUpVerified(
 }
 
 internal const val TEST_CLIENT_IP = "203.0.113.10"
+
+/** S2-4c: the gender lock fingerprints with the local-dev K2 (what ContactBlockTokens.localDevelopment() deletes with). */
+internal fun testGenderLockFingerprints(): GenderLockFingerprints = GenderLockFingerprints(ContactBlockTokens.localDevelopment())
 
 /**
  * In-memory pending sign-ups, only for the in-memory AuthService unit tests; everything where the
