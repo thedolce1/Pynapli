@@ -1,5 +1,6 @@
 package com.pynapli.server.discovery
 
+import com.pynapli.shared.profile.ProfileTaxonomies
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.util.UUID
@@ -62,13 +63,13 @@ object PartnerFilterSql {
                 ?::boolean = false
                 OR $partnerMatches
             )
-            -- "No single men": not (declared man or trans man AND no partner shown to the viewer(s)).
-            -- Founder decision 2026-11-27: the shortcut follows gender identity, so trans_man counts as
-            -- a man. Non-binary and every other key, and no declared gender, are kept.
+            -- "No single men": a single (no partner shown to the viewer(s)) is kept only with a declared
+            -- gender that is not a man's. Founder decision 2026-11-27: the shortcut follows gender
+            -- identity, so trans_man counts as a man. S2-4c review: fails closed, so a single with no
+            -- gender (NULL, or a key outside the five) counts as a single man here.
             AND (
                 ?::boolean = false
-                OR $profile.gender IS NULL
-                OR $profile.gender NOT IN ('man', 'trans_man')
+                OR COALESCE($profile.gender IN ($NOT_SINGLE_MEN_GENDERS_SQL), false)
                 OR $anyVisiblePartner
             )
             """.trimIndent()
@@ -153,6 +154,15 @@ object PartnerFilterSql {
             }
         }
     }
+
+    /**
+     * The gender keys a single may have and still pass "No single men": the five keys minus man and
+     * trans man, generated from [ProfileTaxonomies.genderKeys] (an allow-list, so no gender, a legacy
+     * key or a future key never slips through). SQL literals; no binds.
+     */
+    internal val NOT_SINGLE_MEN_GENDERS: Set<String> = ProfileTaxonomies.genderKeys - setOf("man", "trans_man")
+
+    private val NOT_SINGLE_MEN_GENDERS_SQL: String = NOT_SINGLE_MEN_GENDERS.joinToString { "'$it'" }
 
     /** Whether [filters] carries any partner-derived predicate Psync must re-check for the partner. */
     fun appliesTo(filters: DiscoveryFilters): Boolean = filters.hasPartnerFilters || filters.excludeSingleMen
