@@ -187,6 +187,35 @@ class PsyncSessionScreenTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
+    fun aPsyncCardShowsWhoTheyAreButNeverInCommon() =
+        runComposeUiTest {
+            // S2-4b: identity fields show as on Swipe; In common is per viewer, never on the couple's deck.
+            val tagged =
+                PsyncDeckCardDto(
+                    card =
+                        SwipeCardDto(
+                            userId = "t-tagged",
+                            displayName = "Tagged",
+                            displayAge = 34,
+                            rankToken = "r",
+                            gender = "woman",
+                            tonightActive = true,
+                            lifestyleTags = listOf("soft_swap"),
+                            intents = listOf("dating"),
+                        ),
+                    cardToken = "tagged",
+                    viewerAction = null,
+                )
+            val repo = StaticPsyncRepository(current = session("active"), deck = listOf(tagged))
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(SwipeTestTags.TONIGHT_PILL, useUnmergedTree = true).assertExists()
+            onNodeWithTag(SwipeTestTags.IN_COMMON_ROW, useUnmergedTree = true).assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
     fun activeSessionShowsDeckCardAndSwipeActions() =
         runComposeUiTest {
             val repo = StaticPsyncRepository(current = session("active"), deck = listOf(card("a"), card("b")))
