@@ -36,7 +36,8 @@ For linked-together sessions:
 - Session ends if partner link ends.
 - Session ends if a participant's gender changes (S2-4c review, 2026-12-03): the editor or support
   change ends every proposed, scheduled or active session the member takes part in (a together
-  session ends for both), and any venue check-in goes with it. No push is sent; HTTP is canonical.
+  session ends for both), and the venue check-in on each session it ends goes with it (no other
+  check-in, on any other session, is touched). No push is sent; HTTP is canonical.
 - Structural changes require re-approval.
 
 For solo sessions:

@@ -776,7 +776,9 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
     retires the member's unanswered likes and Pineapple Likes as `gender_changed` (no refund; the data
     export says "withdrawn when you changed your gender"); their Likes You rows are hidden, undelivered
     `swipe_interest` side effects are dropped, and `JdbcMatchSideEffectLiveness` skips a claimed one
-    whose like was retired that way (PROFILE_SETTINGS_SPEC "Gender change lock").
+    whose like was retired that way (PROFILE_SETTINGS_SPEC "Gender change lock"). The change first
+    cancels the member's live Psync sessions (as account deletion does), so likes swiped there are never
+    delivered either.
   - Rewind is unchanged (24 hours, latest decision). Psync decks still exclude every live decision of
     either partner.
 - **Rank caching: the deck session's stored order.** The order and scores are per viewer and day, so
