@@ -285,8 +285,8 @@ class OnboardingStateHolderTest {
     @Test
     fun anAccountThatStartsWithARestoredGenderShowsItPickedAndLocked() =
         runTest {
-            // S2-4c: signed up with the identifier of a deleted account, so the server set its gender and
-            // the in-app change is already used. The Profile step must not ask for it again.
+            // S2-4c: the server preset the gender (gender lock) and the in-app change is already used. The
+            // Profile step must not ask for it again, and says nothing about why.
             val profiles =
                 FakeOnboardingProfileRepository(
                     getMeResult = { AppResult.Success(meDto(null, gender = "man", genderChangeAvailable = false)) },
@@ -299,6 +299,10 @@ class OnboardingStateHolderTest {
             val state = fixture.onboarding.state.value
             assertEquals("man", state.gender)
             assertTrue(state.genderLocked)
+            // Silent: only the standard locked copy, never a word about where the gender came from.
+            assertEquals("Contact support to change your gender.", onboardingGenderNote(state.genderLocked))
+            assertFalse(onboardingGenderNote(state.genderLocked).contains("deleted", ignoreCase = true))
+            assertFalse(onboardingGenderNote(state.genderLocked).contains("already", ignoreCase = true))
             assertTrue(state.profileStepComplete, "Done is on: the gender is already there")
             fixture.onboarding.selectGender("woman")
             assertEquals("man", fixture.onboarding.state.value.gender, "a locked gender ignores taps")

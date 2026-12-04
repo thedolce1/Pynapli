@@ -461,7 +461,7 @@ class OnboardingStateHolder(
 
     /**
      * The Profile step's gender chip (S2-4c: required, one of five). Anything else is ignored, and so is
-     * every tap while the gender is locked (restored from a deleted account: [OnboardingUiState.genderLocked]).
+     * every tap while the gender is locked (preset by the server: [OnboardingUiState.genderLocked]).
      */
     fun selectGender(key: String) {
         if (key !in ProfileTaxonomies.genderKeys || _state.value.genderLocked) return
@@ -705,8 +705,8 @@ class OnboardingStateHolder(
         val first = profileRepository.saveProfileStep(displayName = name, gender = current.gender, genderSource = GENDER_SOURCE_ONBOARDING)
         val result =
             if (first is AppResult.Failure && first.error.code == GENDER_CHANGE_LOCKED_CODE) {
-                // The account already has a locked gender (restored from a deleted account) that /me did
-                // not deliver in time: adopt it and save once more with it.
+                // The account already has a locked gender (preset by the server) that /me did not deliver
+                // in time: adopt it and save once more with it.
                 prefillSavedProfile()
                 val locked = _state.value
                 if (locked.genderLocked) {
@@ -1077,8 +1077,8 @@ data class OnboardingUiState(
     val displayName: String = "",
     // The Profile step's gender key ("" until one of the five is picked; required, S2-4c).
     val gender: String = "",
-    // S2-4c: the account already has a gender that cannot change in the app (restored from a deleted
-    // account's fingerprint): the chips show it picked and read-only.
+    // S2-4c: the account already has a gender that cannot change in the app (preset by the server's
+    // gender lock): the chips show it picked and read-only, with the standard locked copy and no reason.
     val genderLocked: Boolean = false,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,

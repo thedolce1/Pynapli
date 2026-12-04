@@ -131,9 +131,12 @@ class JdbcAccountDataExportArchiver(
                 "likesAndPasses" to
                     "SELECT id, target_user_id, action, note_text, created_at, CASE WHEN retired_reason IS NULL THEN rewound_at END AS rewound_at, CASE retired_reason WHEN 'pass_expired' THEN 'expired after 30 days' WHEN 'replaced_by_like_back' THEN 'replaced by a like' WHEN 'gender_changed' THEN 'withdrawn when you changed your gender' END AS ended, CASE WHEN retired_reason IS NOT NULL THEN rewound_at END AS ended_at, psync_session_id FROM swipe_actions WHERE actor_user_id = ? ORDER BY created_at",
                 // S2-4c: every time the person's gender was set or changed, and how. The admin who made
-                // a support change is moderator-internal and left out; the source says it was support.
+                // a support change is moderator-internal and left out; the source says it was support. A
+                // 'restored' gender (deletion fingerprint) is exported neutrally, never as coming from a
+                // deleted account: the address may be recycled or shared, and this archive must not tell
+                // its holder that someone else once had an account with it.
                 "genderChanges" to
-                    "SELECT from_gender, to_gender, CASE source WHEN 'onboarding' THEN 'Set when you signed up' WHEN 'gate' THEN 'Set when the app asked you to pick one' WHEN 'editor' THEN 'Changed by you in your profile' WHEN 'support' THEN 'Changed by Pynapli support' WHEN 'restored' THEN 'Restored from an account you deleted' ELSE source END AS source, created_at FROM profile_gender_changes WHERE user_id = ? ORDER BY created_at, id",
+                    "SELECT from_gender, to_gender, CASE source WHEN 'onboarding' THEN 'Set when you signed up' WHEN 'gate' THEN 'Set when the app asked you to pick one' WHEN 'editor' THEN 'Changed by you in your profile' WHEN 'support' THEN 'Changed by Pynapli support' WHEN 'restored' THEN 'Set by Pynapli' ELSE source END AS source, created_at FROM profile_gender_changes WHERE user_id = ? ORDER BY created_at, id",
                 "blocks" to
                     "SELECT blocked_user_id, reason, created_at FROM user_blocks WHERE blocker_user_id = ? ORDER BY created_at",
                 // Unmatch (S2-1): the people this person unmatched and when, as for blocks. Unmatches

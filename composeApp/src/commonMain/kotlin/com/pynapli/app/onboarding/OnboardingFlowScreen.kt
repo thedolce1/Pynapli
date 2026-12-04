@@ -73,6 +73,7 @@ import com.pynapli.app.media.BEING_REVIEWED_LABEL
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.media.ownPreviewPhotos
 import com.pynapli.app.media.primaryOwnerProfilePhotoUrl
+import com.pynapli.app.profilehub.GENDER_LOCKED_NOTE
 import com.pynapli.shared.core.config.LegalLinks
 import kotlinx.coroutines.delay
 
@@ -821,14 +822,10 @@ private fun ProfileStep(
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        // S2-4c: an account that starts with a locked gender (restored from a deleted account) shows it
-        // picked and read-only, and says why; support is the only way to change it.
-        text =
-            if (state.genderLocked) {
-                "Your gender is already set on this account. Contact support to change it."
-            } else {
-                "Needed for filters, Swipe and Playing Tonight."
-            },
+        // S2-4c: an account that starts with a locked gender shows it picked and read-only with the
+        // standard locked copy (the profile editor's). Deliberately silent about why: the address or
+        // sign-in may be recycled or shared, so nothing hints that another account ever existed.
+        text = onboardingGenderNote(state.genderLocked),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
         textAlign = TextAlign.Center,
@@ -981,3 +978,10 @@ private val socialProgressSteps =
         OnboardingStep.Location,
         OnboardingStep.Profile,
     )
+
+/**
+ * The Profile step's line under "Gender". Locked (S2-4c): the profile editor's standard locked copy and
+ * nothing else; never a reason, so a recycled or shared address learns nothing about an earlier account.
+ */
+internal fun onboardingGenderNote(genderLocked: Boolean): String =
+    if (genderLocked) GENDER_LOCKED_NOTE else "Needed for filters, Swipe and Playing Tonight."
