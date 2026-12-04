@@ -202,6 +202,7 @@ internal fun SwipeScreenContent(
                 onSwiped = onSwiped,
                 onLockedLike = onLockedLike,
                 onShowEveryone = onShowEveryone,
+                viewerTags = viewerTags,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -299,6 +300,7 @@ private fun SwipeDeckArea(
     modifier: Modifier = Modifier,
     onLockedLike: (SwipeCardDto) -> Unit = {},
     onShowEveryone: () -> Unit = {},
+    viewerTags: ProfileTagSet? = null,
 ) {
     Box(
         modifier = modifier,

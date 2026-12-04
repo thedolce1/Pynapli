@@ -10,7 +10,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -19,6 +21,7 @@ import com.pynapli.app.design.PynapliTheme
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.profile.ProfileTagSet
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /**
  * S2-4b: who this person is and why they fit, on the Swipe card: the age with their own gender mark,
