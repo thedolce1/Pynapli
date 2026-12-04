@@ -41,6 +41,7 @@ internal fun ProfileRecord.toDto(): ProfileDto =
         visibilityStatus = visibilityStatus,
         ageVerified = ageVerified,
         lookingFor = lookingFor,
+        genderChangeAvailable = genderChangeAvailable,
     )
 
 internal fun PublicProfileRecord.toDto(

@@ -15,6 +15,7 @@ import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.shared.network.dto.UpdateDiscoverySettingsRequestDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Instant
@@ -446,6 +447,33 @@ class ProfileServiceTest {
         }
 
     @Test
+    fun genderLockAllowsOneEditorChangeThenRefuses() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val repository = InMemoryProfileRepository(userId)
+            val service = ProfileService(repository, clock)
+
+            val first = service.updateProfile(userId, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
+            assertEquals(true, first.profile.genderChangeAvailable)
+            service.updateProfile(userId, UpdateProfileRequestDto(gender = "man"))
+            assertEquals(1, repository.genderChangeRows.size, "the same gender is not a change")
+
+            val changed = service.updateProfile(userId, UpdateProfileRequestDto(gender = "woman"))
+            assertEquals(false, changed.profile.genderChangeAvailable)
+
+            val calls = repository.updateProfileCalls
+            assertEquals(
+                "GENDER_CHANGE_LOCKED",
+                assertFailsWith<ProfileException> {
+                    service.updateProfile(userId, UpdateProfileRequestDto(gender = "trans_woman"))
+                }.code,
+            )
+            assertEquals(calls, repository.updateProfileCalls, "nothing written")
+            assertEquals(listOf("onboarding", "editor"), repository.genderChangeRows.map { it.source })
+            assertEquals("woman", service.getMe(userId).profile.gender)
+        }
+
+    @Test
     fun aLegacySelfDescribedGenderIsTreatedAsUnpicked() =
         runBlocking {
             val userId = UUID.randomUUID()
@@ -810,7 +838,15 @@ private class InMemoryProfileRepository(
         update: ProfileUpdate,
     ): MeRecord? {
         if (record.userId != userId) return null
+        // Mirrors JdbcProfileMutationActions' gender lock: decided before anything is written.
+        val stored = record.profile.gender
+        val from = stored?.takeIf { it in ProfileTaxonomies.genderKeys }
+        val newGender = (if (update.genderProvided) update.gender else null) ?: from
+        val write = decideMemberGenderWrite(stored, newGender, genderChangeRows.count { it.source == "editor" }, update.genderSourceHint)
         updateProfileCalls += 1
+        if (write is GenderWrite.Record) {
+            genderChangeRows += GenderChangeRecord(write.fromGender, write.toGender, write.source, null, Instant.now())
+        }
         record =
             record.copy(
                 profile =
@@ -818,7 +854,8 @@ private class InMemoryProfileRepository(
                         displayName = update.displayName,
                         birthdate = update.birthdate,
                         displayAge = update.displayAge,
-                        gender = update.gender,
+                        gender = newGender,
+                        genderChangeAvailable = genderChangeRows.none { it.source == "editor" },
                         orientation = update.orientation,
                         orientationDetail = update.orientationDetail,
                         relationshipContext = update.relationshipContext,
@@ -834,6 +871,24 @@ private class InMemoryProfileRepository(
             )
         return record
     }
+
+    val genderChangeRows = mutableListOf<GenderChangeRecord>()
+
+    override suspend fun adminSetGender(
+        userId: UUID,
+        gender: String,
+        adminActorId: String,
+    ): MeRecord? {
+        if (record.userId != userId) return null
+        val stored = record.profile.gender
+        if (stored == gender) return record
+        genderChangeRows +=
+            GenderChangeRecord(stored?.takeIf { it in ProfileTaxonomies.genderKeys }, gender, "support", adminActorId, Instant.now())
+        record = record.copy(profile = record.profile.copy(gender = gender))
+        return record
+    }
+
+    override suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> = genderChangeRows.toList()
 
     override suspend fun updateDiscoverySettings(
         userId: UUID,

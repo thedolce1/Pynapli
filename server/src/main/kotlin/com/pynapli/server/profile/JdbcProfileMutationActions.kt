@@ -1,7 +1,10 @@
 package com.pynapli.server.profile
 
+import com.pynapli.server.db.inTransaction
+import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.sql.Connection
 import java.sql.Date
 import java.util.UUID
 import javax.sql.DataSource
@@ -15,65 +18,84 @@ internal class JdbcProfileMutationActions(
         update: ProfileUpdate,
     ): MeRecord? =
         withContext(Dispatchers.IO) {
-            dataSource.connection.use { connection ->
-                connection
-                    .prepareStatement(
-                        """
-                        UPDATE profiles
-                        SET display_name = ?,
-                            birthdate = ?,
-                            display_age = ?,
-                            gender = ?,
-                            orientation = ?,
-                            orientation_detail = ?,
-                            relationship_context = ?,
-                            discovery_style = COALESCE(?, discovery_style),
-                            bio = CASE WHEN ? THEN ?::text ELSE bio END,
-                            lifestyle_tags = CASE WHEN ? THEN ?::text[] ELSE lifestyle_tags END,
-                            logistics_tags = CASE WHEN ? THEN ?::text[] ELSE logistics_tags END,
-                            intents = CASE WHEN ? THEN ?::text[] ELSE intents END,
-                            neighborhood = CASE WHEN ? THEN ?::text ELSE neighborhood END,
-                            experience_level = CASE WHEN ? THEN ?::text ELSE experience_level END,
-                            boundaries = CASE WHEN ? THEN ?::text[] ELSE boundaries END,
-                            -- S2-4a: never NULL (NOT NULL DEFAULT '{}'); an empty list = anyone.
-                            looking_for = CASE WHEN ? THEN ?::text[] ELSE looking_for END,
-                            profile_completeness_score = ?,
-                            updated_at = now()
-                        WHERE user_id = ?
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setString(1, update.displayName)
-                        statement.setDate(2, update.birthdate?.let { Date.valueOf(it) })
-                        update.displayAge?.let { statement.setInt(3, it) } ?: statement.setNull(3, java.sql.Types.INTEGER)
-                        statement.setString(4, update.gender)
-                        statement.setString(5, update.orientation)
-                        statement.setString(6, update.orientationDetail)
-                        statement.setString(7, update.relationshipContext)
-                        statement.setString(8, update.discoveryStyle)
-                        statement.setBoolean(9, update.bioProvided)
-                        statement.setString(10, update.bio)
-                        // Provided-but-empty tag lists store NULL: the V36 "opted out"
-                        // shape, so cleared profiles drop out of tag-filtered discovery.
-                        statement.setBoolean(11, update.lifestyleTags != null)
-                        statement.setArray(12, connection.toTextArrayOrNull(update.lifestyleTags))
-                        statement.setBoolean(13, update.logisticsTags != null)
-                        statement.setArray(14, connection.toTextArrayOrNull(update.logisticsTags))
-                        statement.setBoolean(15, update.intents != null)
-                        statement.setArray(16, connection.toTextArrayOrNull(update.intents))
-                        statement.setBoolean(17, update.neighborhoodProvided)
-                        statement.setString(18, update.neighborhood)
-                        statement.setBoolean(19, update.experienceLevelProvided)
-                        statement.setString(20, update.experienceLevel)
-                        statement.setBoolean(21, update.boundaries != null)
-                        statement.setArray(22, connection.toTextArrayOrNull(update.boundaries))
-                        statement.setBoolean(23, update.lookingFor != null)
-                        statement.setArray(24, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
-                        statement.setInt(25, update.profileCompletenessScore)
-                        statement.setObject(26, userId)
-                        if (statement.executeUpdate() == 0) return@withContext null
+            val updated =
+                dataSource.connection.use { connection ->
+                    connection.inTransaction {
+                        // S2-4c gender lock: decided on the row-locked stored gender, in this transaction,
+                        // so two concurrent edits cannot both use the one change.
+                        val stored = (connection.lockProfileGender(userId) ?: return@inTransaction false).gender
+                        val from = stored?.takeIf { it in ProfileTaxonomies.genderKeys }
+                        // Absent = the stored gender as read here (a legacy key is dropped); never cleared
+                        // once set, even if a request raced past the service's check.
+                        val newGender = (if (update.genderProvided) update.gender else null) ?: from
+                        val write =
+                            decideMemberGenderWrite(
+                                storedGender = stored,
+                                newGender = newGender,
+                                editorChanges = connection.editorGenderChanges(userId),
+                                sourceHint = update.genderSourceHint,
+                            )
+                        connection
+                            .prepareStatement(
+                                """
+                                UPDATE profiles
+                                SET display_name = ?,
+                                    birthdate = ?,
+                                    display_age = ?,
+                                    gender = ?,
+                                    orientation = ?,
+                                    orientation_detail = ?,
+                                    relationship_context = ?,
+                                    discovery_style = COALESCE(?, discovery_style),
+                                    bio = CASE WHEN ? THEN ?::text ELSE bio END,
+                                    lifestyle_tags = CASE WHEN ? THEN ?::text[] ELSE lifestyle_tags END,
+                                    logistics_tags = CASE WHEN ? THEN ?::text[] ELSE logistics_tags END,
+                                    intents = CASE WHEN ? THEN ?::text[] ELSE intents END,
+                                    neighborhood = CASE WHEN ? THEN ?::text ELSE neighborhood END,
+                                    experience_level = CASE WHEN ? THEN ?::text ELSE experience_level END,
+                                    boundaries = CASE WHEN ? THEN ?::text[] ELSE boundaries END,
+                                    -- S2-4a: never NULL (NOT NULL DEFAULT '{}'); an empty list = anyone.
+                                    looking_for = CASE WHEN ? THEN ?::text[] ELSE looking_for END,
+                                    profile_completeness_score = ?,
+                                    updated_at = now()
+                                WHERE user_id = ?
+                                """.trimIndent(),
+                            ).use { statement ->
+                                statement.setString(1, update.displayName)
+                                statement.setDate(2, update.birthdate?.let { Date.valueOf(it) })
+                                update.displayAge?.let { statement.setInt(3, it) } ?: statement.setNull(3, java.sql.Types.INTEGER)
+                                statement.setString(4, newGender)
+                                statement.setString(5, update.orientation)
+                                statement.setString(6, update.orientationDetail)
+                                statement.setString(7, update.relationshipContext)
+                                statement.setString(8, update.discoveryStyle)
+                                statement.setBoolean(9, update.bioProvided)
+                                statement.setString(10, update.bio)
+                                // Provided-but-empty tag lists store NULL: the V36 "opted out"
+                                // shape, so cleared profiles drop out of tag-filtered discovery.
+                                statement.setBoolean(11, update.lifestyleTags != null)
+                                statement.setArray(12, connection.toTextArrayOrNull(update.lifestyleTags))
+                                statement.setBoolean(13, update.logisticsTags != null)
+                                statement.setArray(14, connection.toTextArrayOrNull(update.logisticsTags))
+                                statement.setBoolean(15, update.intents != null)
+                                statement.setArray(16, connection.toTextArrayOrNull(update.intents))
+                                statement.setBoolean(17, update.neighborhoodProvided)
+                                statement.setString(18, update.neighborhood)
+                                statement.setBoolean(19, update.experienceLevelProvided)
+                                statement.setString(20, update.experienceLevel)
+                                statement.setBoolean(21, update.boundaries != null)
+                                statement.setArray(22, connection.toTextArrayOrNull(update.boundaries))
+                                statement.setBoolean(23, update.lookingFor != null)
+                                statement.setArray(24, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
+                                statement.setInt(25, update.profileCompletenessScore)
+                                statement.setObject(26, userId)
+                                statement.executeUpdate()
+                            }
+                        if (write is GenderWrite.Record) connection.insertGenderChange(userId, write, changedBy = null)
+                        true
                     }
-            }
-
+                }
+            if (!updated) return@withContext null
             readActions.getMe(userId)
         }
 
@@ -127,4 +149,111 @@ internal class JdbcProfileMutationActions(
 
             readActions.getMe(userId)
         }
+
+    /**
+     * Support's gender change (S2-4c): sets [gender] whatever the member's lock, records a 'support'
+     * row with [adminActorId]. The same gender again records nothing. Null when the member is missing.
+     */
+    suspend fun adminSetGender(
+        userId: UUID,
+        gender: String,
+        adminActorId: String,
+    ): MeRecord? =
+        withContext(Dispatchers.IO) {
+            val updated =
+                dataSource.connection.use { connection ->
+                    connection.inTransaction {
+                        val stored = (connection.lockProfileGender(userId) ?: return@inTransaction false).gender
+                        if (stored == gender) return@inTransaction true
+                        connection
+                            .prepareStatement("UPDATE profiles SET gender = ?, updated_at = now() WHERE user_id = ?")
+                            .use { statement ->
+                                statement.setString(1, gender)
+                                statement.setObject(2, userId)
+                                statement.executeUpdate()
+                            }
+                        val from = stored?.takeIf { it in ProfileTaxonomies.genderKeys }
+                        connection.insertGenderChange(
+                            userId,
+                            GenderWrite.Record(fromGender = from, toGender = gender, source = GENDER_SOURCE_SUPPORT),
+                            changedBy = adminActorId,
+                        )
+                        true
+                    }
+                }
+            if (!updated) return@withContext null
+            readActions.getMe(userId)
+        }
+
+    suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> =
+        withContext(Dispatchers.IO) {
+            dataSource.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        """
+                        SELECT from_gender, to_gender, source, changed_by, created_at
+                        FROM profile_gender_changes
+                        WHERE user_id = ?
+                        ORDER BY created_at, id
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, userId)
+                        statement.executeQuery().use { rs ->
+                            buildList {
+                                while (rs.next()) {
+                                    add(
+                                        GenderChangeRecord(
+                                            fromGender = rs.getString("from_gender"),
+                                            toGender = rs.getString("to_gender"),
+                                            source = rs.getString("source"),
+                                            changedBy = rs.getString("changed_by"),
+                                            createdAt = rs.getTimestamp("created_at").toInstant(),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+}
+
+/** The profile row's gender, read under a row lock for the rest of the transaction (S2-4c). */
+private data class LockedGender(
+    val gender: String?,
+)
+
+/** Null when the member has no profile row. */
+private fun Connection.lockProfileGender(userId: UUID): LockedGender? =
+    prepareStatement("SELECT gender FROM profiles WHERE user_id = ? FOR UPDATE").use { statement ->
+        statement.setObject(1, userId)
+        statement.executeQuery().use { rs -> if (rs.next()) LockedGender(rs.getString("gender")) else null }
+    }
+
+/** The member's in-app changes so far ('editor' rows); one means the gender is locked. */
+private fun Connection.editorGenderChanges(userId: UUID): Int =
+    prepareStatement("SELECT count(*) FROM profile_gender_changes WHERE user_id = ? AND source = ?").use { statement ->
+        statement.setObject(1, userId)
+        statement.setString(2, GENDER_SOURCE_EDITOR)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getInt(1)
+        }
+    }
+
+private fun Connection.insertGenderChange(
+    userId: UUID,
+    write: GenderWrite.Record,
+    changedBy: String?,
+) {
+    prepareStatement(
+        "INSERT INTO profile_gender_changes (user_id, from_gender, to_gender, source, changed_by) VALUES (?, ?, ?, ?, ?)",
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.setString(2, write.fromGender)
+        statement.setString(3, write.toGender)
+        statement.setString(4, write.source)
+        statement.setString(5, changedBy)
+        statement.executeUpdate()
+    }
 }

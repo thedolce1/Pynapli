@@ -31,6 +31,36 @@ data class AdminUserLookupDto(
     val activeSessionCount: Int,
     val activeDeviceCount: Int,
     val recentModerationActions: List<AdminUserModerationActionDto> = emptyList(),
+    // S2-4c gender lock: the member's gender, whether their one in-app change is unused, and every
+    // set/change (a moderation signal: TRUST_AND_SAFETY_SPEC).
+    val gender: String? = null,
+    val genderChangeAvailable: Boolean = true,
+    val genderChanges: List<AdminGenderChangeDto> = emptyList(),
+)
+
+@Serializable
+data class AdminGenderChangeDto(
+    val fromGender: String? = null,
+    val toGender: String,
+    // onboarding | gate | editor | support
+    val source: String,
+    // The admin (X-Admin-Id) for a support change; null otherwise.
+    val changedBy: String? = null,
+    val createdAt: String,
+)
+
+/** POST /v1/admin/users/{userId}/gender: support sets a member's gender, past the in-app lock. */
+@Serializable
+data class AdminSetGenderRequestDto(
+    val gender: String,
+)
+
+@Serializable
+data class AdminUserGenderDto(
+    val userId: String,
+    val gender: String? = null,
+    val genderChangeAvailable: Boolean,
+    val genderChanges: List<AdminGenderChangeDto> = emptyList(),
 )
 
 @Serializable

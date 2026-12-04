@@ -80,6 +80,7 @@ internal fun ResultSet.toMeRecord(): MeRecord {
                 visibilityStatus = getString("visibility_status"),
                 ageVerified = getBoolean("age_verified"),
                 lookingFor = getStringList("looking_for"),
+                genderChangeAvailable = getBoolean("gender_change_available"),
             ),
         discoverySettings =
             DiscoverySettingsRecord(

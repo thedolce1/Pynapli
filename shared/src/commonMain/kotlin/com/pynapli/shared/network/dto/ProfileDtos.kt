@@ -42,6 +42,10 @@ data class ProfileDto(
     // S2-4a "Looking for": the member kinds ([TonightMemberKinds]) this member wants to meet on Swipe;
     // empty = anyone. The member's OWN profile only: never on PublicProfileDto or a card.
     val lookingFor: List<String> = emptyList(),
+    // S2-4c gender lock: the member's one in-app gender change (profile editor) is still unused. After
+    // it, the server refuses further changes (GENDER_CHANGE_LOCKED) and only support can change it.
+    // The member's OWN profile only: never on PublicProfileDto or a card.
+    val genderChangeAvailable: Boolean = true,
 )
 
 @Serializable
@@ -150,8 +154,12 @@ data class UpdateProfileRequestDto(
     val birthdate: String? = null,
     // One of the five gender keys (ProfileTaxonomies.genderKeys). Null leaves it unchanged; once a
     // member has a gender it cannot be cleared ("" is rejected with INVALID_GENDER). An older
-    // client's genderDetail is ignored (the server's JSON ignores unknown keys).
+    // client's genderDetail is ignored (the server's JSON ignores unknown keys). Setting it from none
+    // is free; after that one change is allowed, then GENDER_CHANGE_LOCKED (see ProfileDto).
     val gender: String? = null,
+    // Where a first gender comes from, for the server's history only: "onboarding" (sign-up Profile
+    // step) or "gate" (the Pick-your-gender gate). Never decides anything; a change is always "editor".
+    val genderSource: String? = null,
     val orientation: String? = null,
     val orientationDetail: String? = null,
     val relationshipContext: String? = null,

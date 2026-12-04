@@ -1,5 +1,6 @@
 package com.pynapli.server.profile
 
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
@@ -20,7 +21,28 @@ interface ProfileRepository {
         userId: UUID,
         update: DiscoverySettingsUpdate,
     ): MeRecord?
+
+    /**
+     * Support's gender change (S2-4c): sets [gender] regardless of the member's lock and records a
+     * 'support' row with [adminActorId]. Null when the member does not exist.
+     */
+    suspend fun adminSetGender(
+        userId: UUID,
+        gender: String,
+        adminActorId: String,
+    ): MeRecord?
+
+    /** The member's gender history, oldest first (admin user lookup). */
+    suspend fun genderChanges(userId: UUID): List<GenderChangeRecord>
 }
+
+data class GenderChangeRecord(
+    val fromGender: String?,
+    val toGender: String,
+    val source: String,
+    val changedBy: String?,
+    val createdAt: Instant,
+)
 
 data class MeRecord(
     val userId: UUID,
@@ -52,6 +74,8 @@ data class ProfileRecord(
     val ageVerified: Boolean = false,
     // S2-4a "Looking for" (member kinds; empty = anyone). Own profile only.
     val lookingFor: List<String> = emptyList(),
+    // S2-4c gender lock: the one in-app gender change is still unused. Own profile only.
+    val genderChangeAvailable: Boolean = true,
 )
 
 data class DiscoverySettingsRecord(
@@ -148,6 +172,10 @@ data class ProfileUpdate(
     val intents: List<String>? = null,
     // S2-4a "Looking for": null leaves it unchanged; an empty list = anyone (stored '{}', never NULL).
     val lookingFor: List<String>? = null,
+    // S2-4c: whether the request named a gender at all (absent = the stored one is kept as the
+    // transaction reads it), and the client's label for a first set ("onboarding" | "gate").
+    val genderProvided: Boolean = true,
+    val genderSourceHint: String? = null,
 )
 
 data class DiscoverySettingsUpdate(

@@ -392,7 +392,7 @@ internal class JdbcAccountDeletionActions(
         }
     }
 
-    /** The durable partner-link record (V124) goes with the person, in either direction. */
+    /** The durable partner-link record (V124) and the gender change history (V151) go with the person. */
     private fun purgeLinkHistory(
         connection: Connection,
         userId: UUID,
@@ -400,6 +400,12 @@ internal class JdbcAccountDeletionActions(
         connection.prepareStatement("DELETE FROM profile_link_history WHERE user_id = ? OR linked_user_id = ?").use { statement ->
             statement.setObject(1, userId)
             statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+        // S2-4c: the gender change history (V151) goes with the person too (users is anonymised, not
+        // deleted, so the ON DELETE CASCADE alone would never fire).
+        connection.prepareStatement("DELETE FROM profile_gender_changes WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
             statement.executeUpdate()
         }
     }

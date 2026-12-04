@@ -2,6 +2,8 @@ package com.pynapli.server.admin
 
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.moderation.insertAdminAuditLog
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
@@ -41,6 +43,30 @@ internal class JdbcAdminUserLookupRepository(
                 targetId = userId,
                 reason = reason,
                 metadataJson = "{}",
+            )
+        }
+    }
+
+    override suspend fun recordGenderChangeAudit(
+        actorId: String,
+        userId: UUID,
+        reason: String,
+        fromGender: String?,
+        toGender: String,
+    ) {
+        val metadata =
+            buildJsonObject {
+                put("from", fromGender)
+                put("to", toGender)
+            }
+        dataSource.withConnection { connection ->
+            connection.insertAdminAuditLog(
+                actorId = actorId,
+                action = "user_gender_set",
+                targetType = "user",
+                targetId = userId,
+                reason = reason,
+                metadataJson = metadata.toString(),
             )
         }
     }

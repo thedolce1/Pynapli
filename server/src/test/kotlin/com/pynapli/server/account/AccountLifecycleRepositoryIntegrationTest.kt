@@ -164,6 +164,10 @@ class AccountLifecycleRepositoryIntegrationTest {
             dataSource.insertMediaAsset(userId)
             dataSource.insertActivePartnerLink(subscriberId = userId, beneficiaryId = reporterId)
             dataSource.insertSafetyReport(reporterId, userId)
+            connectionExecute(
+                "INSERT INTO profile_gender_changes (user_id, from_gender, to_gender, source) VALUES (?, NULL, 'woman', 'onboarding')",
+                userId,
+            )
             val repository =
                 JdbcAccountLifecycleRepository(
                     dataSource,
@@ -203,6 +207,9 @@ class AccountLifecycleRepositoryIntegrationTest {
             assertNull(dataSource.stringValue("SELECT lifestyle_tags::text FROM profiles WHERE user_id = ?", userId))
             assertNull(dataSource.stringValue("SELECT logistics_tags::text FROM profiles WHERE user_id = ?", userId))
             assertNull(dataSource.stringValue("SELECT intents::text FROM profiles WHERE user_id = ?", userId))
+
+            // S2-4c: the gender change history goes with the account.
+            assertEquals(0, dataSource.intValue("SELECT count(*) FROM profile_gender_changes WHERE user_id = ?", userId))
 
             // Exact location purged; media soft-deleted; partner link ended.
             assertEquals(0, dataSource.intValue("SELECT count(*) FROM user_locations WHERE user_id = ?", userId))
