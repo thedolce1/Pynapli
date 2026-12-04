@@ -199,7 +199,7 @@ internal class JdbcProfileMutationActions(
                             reason = reason,
                             metadataJson =
                                 buildJsonObject {
-                                    put("from", from)
+                                    put("from", stored)
                                     put("to", gender)
                                 }.toString(),
                         )

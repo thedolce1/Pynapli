@@ -772,7 +772,11 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
     `retired_reason = 'pass_expired'` (V146), so the data export says "expired after 30 days", not
     "rewound". A pass replaced by a like-back from Activity is marked `replaced_by_like_back` the same way.
     Passes retired before V146 keep `retired_reason` NULL and so still export as "rewound". V146 adds its
-    check `NOT VALID` and then validates it.
+    check `NOT VALID` and then validates it. S2-4c review (V152, same pattern): a real gender change
+    retires the member's unanswered likes and Pineapple Likes as `gender_changed` (no refund; the data
+    export says "withdrawn when you changed your gender"); their Likes You rows are hidden, undelivered
+    `swipe_interest` side effects are dropped, and `JdbcMatchSideEffectLiveness` skips a claimed one
+    whose like was retired that way (PROFILE_SETTINGS_SPEC "Gender change lock").
   - Rewind is unchanged (24 hours, latest decision). Psync decks still exclude every live decision of
     either partner.
 - **Rank caching: the deck session's stored order.** The order and scores are per viewer and day, so

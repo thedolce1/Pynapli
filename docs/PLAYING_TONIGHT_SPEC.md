@@ -34,6 +34,9 @@ For linked-together sessions:
 - Both partners must approve before it goes live.
 - Either partner can end it.
 - Session ends if partner link ends.
+- Session ends if a participant's gender changes (S2-4c review, 2026-12-03): the editor or support
+  change ends every proposed, scheduled or active session the member takes part in (a together
+  session ends for both), and any venue check-in goes with it. No push is sent; HTTP is canonical.
 - Structural changes require re-approval.
 
 For solo sessions:
