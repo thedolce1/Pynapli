@@ -103,11 +103,15 @@ every change must keep.
 - **Gender lock (S2-4c, 2026-12-03).** `profile_gender_changes` (V151; sources `onboarding`, `gate`,
   `editor`, `support`, `restored` since V153) holds every gender set or change and is purged on
   deletion. Before deletion anonymises the identifiers, a member with a valid gender leaves one
-  `gender_lock_fingerprints` row (V154) per identifier: `kind` (`email` | `google` | `apple`), a keyed
-  `fingerprint` (HMAC-SHA256 with the contact block target key K2 over `gender-lock:<kind>:<value>`,
-  the value being `users.email_hash` or the provider subject; never the address or subject), the
-  `gender` and `expires_at` (12 months). No user id; unique `(kind, fingerprint)`, a later deletion
-  overwrites. Account creation restores a matching unexpired row's gender as a `restored` change;
+  `gender_lock_fingerprints` row (V154) per identifier: `kind` (`email` | `email_canonical` (V155) |
+  `google` | `apple`), a keyed `fingerprint` (HMAC-SHA256 with the contact block target key K2 over
+  `gender-lock:<kind>:<value>`, the value being `users.email_hash`, `users.email_canonical_hash` or the
+  provider subject; never the address or subject), the `gender`, `created_at` (the UTC day of the
+  deletion, day-truncated so it can't be joined to `users.deleted_at`) and `expires_at` (that day + 365
+  days); a random `id`. No user id; unique `(kind, fingerprint)`, a later deletion overwrites.
+  `users.email_canonical_hash` (V155, nullable, not unique) is the SHA-256 of the address's canonical
+  form (`+tag` removed, Gmail dots removed, googlemail.com = gmail.com), set at account creation with
+  `email_hash` and nulled with it at deletion; never returned or logged. Account creation restores a matching unexpired row's gender as a `restored` change;
   `DataRetentionService` purges expired rows. A gender change retires the member's unanswered likes
   with `swipe_actions.retired_reason = 'gender_changed'` (V152).
 - Data export requests are created synchronously and server-side; the archive is built and delivered

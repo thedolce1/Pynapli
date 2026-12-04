@@ -108,9 +108,9 @@ data is collected):
    the one in-app change). Photo (previewed once chosen, honest nudge copy) and display name
    (15-char cap) stay optional; its button reads Done. A resume prefills a gender already saved.
    After the code (or the Google / Apple sign-up) the step reads `/me`: an account that starts with a
-   gender restored from a deleted account (deletion fingerprint, `genderChangeAvailable: false`)
-   shows it picked and read-only ("Your gender is already set on this account. Contact support to
-   change it.") and Done saves that gender; a `GENDER_CHANGE_LOCKED` answer at Done (when /me was
+   gender preset by the server (deletion fingerprint, `genderChangeAvailable: false`) shows it picked
+   and read-only with the standard locked copy ("Contact support to change your gender."), never
+   saying why (an address can be recycled or shared), and Done saves that gender; a `GENDER_CHANGE_LOCKED` answer at Done (when /me was
    late) adopts the server's gender and saves again.
 7. First grid.
 

@@ -156,18 +156,43 @@ Gender change lock (founder decision 2026-12-03, Bumble-style but stricter):
 - A real change (the editor change or a support change; never a first set)
   withdraws what was banked under the old gender, in the same transaction: the
   member's unanswered likes and Pineapple Likes are retired (they leave the
-  other person's Likes You; Pineapple Likes are not refunded) and their live or
-  scheduled Playing Tonight session ends. Likes that already became matches stay.
+  other person's Likes You; Pineapple Likes are not refunded), their live Psync
+  session is cancelled exactly as account deletion cancels it (a cancelled session
+  never resolves, so likes swiped in it are never delivered; a Pineapple Like spent
+  in it is refunded by the usual sweep because it was never delivered; the linked
+  partner's shared session ends too), and their live or scheduled Playing Tonight
+  session ends, deleting only the check-in on a session ending now (anyone's
+  check-in on any other session is untouched). Likes that already became matches
+  stay.
 - Deleting and re-registering does not reset the lock (founder decision
   2026-12-03): on deletion the server keeps, for 12 months, a keyed one-way code
-  of the account's email address and Google / Apple sign-in with its gender
-  (`gender_lock_fingerprints`, no user id). A new account (or a first Google /
-  Apple link to an account with no gender yet) that matches starts with that
-  gender, recorded as `restored`, which uses the one in-app change. The sign-up
-  "Your profile" step then shows it picked and read-only ("Your gender is
-  already set on this account. Contact support to change it.") and never asks
-  again. Only support and account deletion may ever clear or rewrite a stored
-  gender outside these rules (a stored value outside the five reads as none).
+  of the account's email address, of the address's canonical form, and of its
+  Google / Apple sign-in, each with its gender (`gender_lock_fingerprints`, no
+  user id). The canonical form (V155 `users.email_canonical_hash`, set at sign-up)
+  strips a `+tag` on every domain and, for gmail.com / googlemail.com, the dots in
+  the local part (googlemail.com reads as gmail.com), so `alex.smith+2@googlemail.com`
+  matches a deleted `alexsmith@gmail.com`; dots on other domains are kept. A new
+  account (or a first Google / Apple link to an account with no gender yet) that
+  matches starts with that gender, recorded as `restored`, which uses the one
+  in-app change.
+- The restore is silent (privacy: an address can be recycled or shared). The
+  sign-up "Your profile" step shows the gender picked and read-only with the
+  standard locked copy, "Contact support to change your gender.", and never asks
+  again; nothing in the app, the API or the data export says the gender came
+  from another account (the export labels a `restored` row "Set by Pynapli").
+  Only support and account deletion may ever clear or rewrite a stored gender
+  outside these rules (a stored value outside the five reads as none).
+- Fingerprint rows are not linkable to the deleted account by time: `created_at`
+  is the UTC day of the deletion and `expires_at` that day plus 365 days (never
+  the instant, which would equal `users.deleted_at`), and the row id is random.
+- Accepted residuals (S2-4c review): a brand-new address or a new Google / Apple
+  account starts fresh (photo verification and reports are the backstop); a like
+  sent concurrently with one's own gender change may survive it (the retirement is
+  set-based, without the per-pair lock); rotating K2 (the contact block target key)
+  silently invalidates every fingerprint, so the lock resets for everyone deleted
+  before the rotation; and a fresh account that later links a previously deleted
+  Google / Apple subject is not reconciled when it already has a gender (a link
+  restores only into an account with none).
 
 Rules:
 
@@ -685,6 +710,7 @@ Client-local:
 - [x] Gender change lock (S2-4c, 2026-12-03; V151 `profile_gender_changes`): first set free, one editor change with a confirm, then `GENDER_CHANGE_LOCKED` and read-only with a support link; support can change it (`POST /v1/admin/users/{userId}/gender`, audited in the change's transaction; the same gender writes nothing). `GenderLockIntegrationTest`, `ProfileServiceTest`, `AdminUserLookupServiceTest`, `ProfileHubStateHolderTest`. Written, not yet built or run.
 - [x] Gender change consequences (S2-4c review, 2026-12-03; V152): a real change retires unanswered likes / Pineapple Likes (`retired_reason = 'gender_changed'`, out of Likes You, no refund) and ends live Tonight sessions; matches untouched; first set retires nothing. `GenderChangeConsequencesIntegrationTest`. Written, not yet built or run.
 - [x] Deletion fingerprint (S2-4c review, founder decision 2026-12-03; V153 `restored`, V154 `gender_lock_fingerprints`, 12 months, purged by `DataRetentionService`): re-registering with the same address or Google / Apple sign-in restores the gender, already locked; the sign-up Profile step shows it read-only. `GenderLockFingerprintIntegrationTest`, `OnboardingStateHolderTest`. The data export lists the gender history (`genderChanges`). Written, not yet built or run.
+- [x] Fingerprint review fixes (S2-4c, 2026-12-03; V155): day-truncated UTC timestamps and random ids (not joinable to `deleted_at`); a canonical-address fingerprint kind (`email_canonical`, `+tag` / Gmail-dot aliases; `CanonicalEmailTest`); a silent restore (standard locked copy, export "Set by Pynapli"); a change also cancels live Psync and deletes only the check-ins of the Tonight sessions it ends (`GenderChangeConsequencesIntegrationTest`). Written, not yet built or run.
 - [x] Profile editor Lifestyle section is swinger-first and optional: one Experience level, Swap, Room, other terms (age-gated), plus a Boundaries section (ask first / not for me per curated item, not age-gated). Profile detail shows a grouped Lifestyle block; the partner preview shows the linked partner's own orientation, experience and swap/room (profile detail only, never Grid cards or the Tonight feed).
 - [x] Partner management exists.
 - [x] Private album management exists.

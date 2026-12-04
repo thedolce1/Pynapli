@@ -321,13 +321,17 @@ Written, not yet built or run. Rules: PROFILE_SETTINGS_SPEC (gender, change lock
   retires the member's unanswered outgoing likes and Pineapple Likes (no match and no live like back:
   `swipe_actions.retired_reason = 'gender_changed'`, V152; no Pineapple refund), so they leave the
   targets' Likes You (the Activity rows are hidden; an undelivered side effect is dropped), and ends
-  the member's proposed, scheduled or active Playing Tonight sessions (and any venue check-in). The
+  the member's proposed, scheduled or active Playing Tonight sessions (and only those sessions' venue
+  check-ins), and cancels their live Psync sessions (whose likes are then never delivered). The
   response is unchanged; no WebSocket event is sent (clients refetch over HTTP as usual).
 - Restored gender (deletion fingerprint, founder decision 2026-12-03): an account created by email
   sign-up or Google / Apple sign-up (or a first Google / Apple link to an account with no gender yet)
   whose address or provider subject matches a deleted account's unexpired gender lock fingerprint
   starts with that gender, recorded as source `restored` (V153); `GET /v1/me` then answers that gender
-  with `genderChangeAvailable: false`. Fingerprints are never returned by any endpoint.
+  with `genderChangeAvailable: false`. An address also matches through its canonical form (`+tag` and
+  Gmail-dot aliases, V155). Silent by design: no member-facing response or field says where the gender
+  came from (the data export labels the row "Set by Pynapli"; only the admin lookup shows `restored`).
+  Fingerprints and the canonical address hash are never returned by any endpoint.
 - `UpdateProfileRequestDto.genderSource: String?` (`onboarding` or `gate`): a history label for a first
   set only; it never decides whether a write is free (an unknown or absent value on a first set is
   recorded as `gate`).
