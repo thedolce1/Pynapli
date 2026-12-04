@@ -522,8 +522,9 @@ internal fun OrientationSection(
 ) = IdentityChips(options = ProfileTaxonomies.orientationOptions, selected = selected, onChange = onChange)
 
 /**
- * Multi-select chips for a structured identity taxonomy (gender / orientation). Self-describe is a
- * free-text profile value, not a structured filter option, so it is omitted (a self-describe profile
+ * Multi-select chips for a structured identity taxonomy (gender / orientation). Gender has only its five
+ * keys (S2-4c). Orientation self-describe is a free-text profile value, not a structured filter option,
+ * so it is omitted (a self-describe profile
  * never matches a structured filter — see PROFILE_FILTER_SYNC_SPEC). Selected keys feed the grid query.
  */
 @Composable

@@ -28,6 +28,7 @@ import javax.sql.DataSource
  *   signed-in-devices history and abuse investigations still see them).
  * - **Password reset codes** expired or used more than a day ago.
  * - **Pending email sign-ups** past their 24 hours (V118; sign-up writes also sweep a batch).
+ * - **Gender lock fingerprints** (V154, S2-4c) past their 12 months: never read once expired.
  * - **Play notification payloads** (`raw_payload`) older than [rtdnPayloadGrace]: the processed
  *   result is kept, the raw purchase JSON is not needed after that.
  *
@@ -48,6 +49,7 @@ class DataRetentionService(
                 passwordResetCodes = repeatBatches { it.deleteBatch(DELETE_OLD_RESET_CODES, Duration.ofDays(1).seconds) },
                 rtdnPayloads = repeatBatches { it.deleteBatch(CLEAR_OLD_RTDN_PAYLOADS, rtdnPayloadGrace.seconds) },
                 pendingSignups = repeatBatches { it.deleteBatch(DELETE_EXPIRED_PENDING_SIGNUPS, 0L) },
+                genderLockFingerprints = repeatBatches { it.deleteBatch(DELETE_EXPIRED_GENDER_LOCK_FINGERPRINTS, 0L) },
             )
         }
 
@@ -181,6 +183,16 @@ class DataRetentionService(
             )
             """.trimIndent()
 
+        val DELETE_EXPIRED_GENDER_LOCK_FINGERPRINTS =
+            """
+            DELETE FROM gender_lock_fingerprints
+            WHERE id IN (
+                SELECT id FROM gender_lock_fingerprints
+                WHERE expires_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
         val CLEAR_OLD_RTDN_PAYLOADS =
             """
             UPDATE play_store_rtdn_events
@@ -202,8 +214,9 @@ data class DataRetentionSummary(
     val passwordResetCodes: Int,
     val rtdnPayloads: Int,
     val pendingSignups: Int = 0,
+    val genderLockFingerprints: Int = 0,
 ) {
-    val total: Int get() = expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups
+    val total: Int get() = expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints
 }
 
 class DataRetentionWorker(
@@ -226,12 +239,13 @@ class DataRetentionWorker(
                             if (summary.total > 0) {
                                 val resetCodes = summary.passwordResetCodes // a count, not a secret
                                 logger.info(
-                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={}",
+                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
                                     summary.rtdnPayloads,
                                     summary.pendingSignups,
+                                    summary.genderLockFingerprints, // a count, never a fingerprint
                                 )
                             }
                         }

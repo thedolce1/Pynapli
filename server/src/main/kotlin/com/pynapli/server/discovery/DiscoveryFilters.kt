@@ -47,7 +47,8 @@ data class DiscoveryFilters(
     val intents: Set<String> = emptySet(),
     // Structured identity filters (PROFILE_FILTER_SYNC_SPEC: "orientation/gender compatibility" is
     // bidirectional). Hard match against profiles.gender / profiles.orientation, like the other grid
-    // filters; self-describe profiles store a free-text key and are excluded from structured matching.
+    // filters; orientation self-describe profiles store a free-text key and are excluded from
+    // structured matching. A member with no gender yet matches no gender filter.
     val genders: Set<String> = emptySet(),
     val orientations: Set<String> = emptySet(),
     // FILTERS_SPEC L344-352: Verified offers three modes — "Verified only" (hard, via
@@ -243,6 +244,7 @@ fun discoveryFiltersFrom(
     val genderValues =
         genders
             .map { it.trim().lowercase() }
+            .withoutRetiredGenders()
             .filter { it.isNotEmpty() }
             .onEach { value ->
                 if (value !in FILTERABLE_GENDERS) throw errorFactory("INVALID_DISCOVERY_FILTER")
@@ -267,7 +269,7 @@ fun discoveryFiltersFrom(
             if (age !in MIN_FILTER_AGE..MAX_FILTER_AGE) throw errorFactory("INVALID_DISCOVERY_FILTER")
         }
     if (partnerMin != null && partnerMax != null && partnerMin > partnerMax) throw errorFactory("INVALID_DISCOVERY_FILTER")
-    val partnerGenderValues = identityValues(partnerGenders, FILTERABLE_GENDERS, errorFactory)
+    val partnerGenderValues = identityValues(partnerGenders.withoutRetiredGenders(), FILTERABLE_GENDERS, errorFactory)
     val partnerOrientationValues = identityValues(partnerOrientations, FILTERABLE_ORIENTATIONS, errorFactory)
 
     return DiscoveryFilters(
@@ -349,8 +351,19 @@ private val ALLOWED_INTENTS = DiscoveryTagTaxonomies.intents
 
 private const val MAX_IDENTITY_FILTERS = 8
 
-// Self-describe is a free-text profile value, not a structured token, so it is not a filter
-// option (PROFILE_FILTER_SYNC_SPEC: self-describe profiles are excluded from structured filters).
-private val FILTERABLE_GENDERS = ProfileTaxonomies.genderKeys - ProfileTaxonomies.SELF_DESCRIBE
+// The five gender keys (gender has no self-describe since S2-4c).
+private val FILTERABLE_GENDERS = ProfileTaxonomies.genderKeys
+
+// Orientation self-describe is a free-text profile value, not a structured token, so it is not a
+// filter option (PROFILE_FILTER_SYNC_SPEC: self-describe profiles are excluded from structured filters).
 
 private val FILTERABLE_ORIENTATIONS = ProfileTaxonomies.orientationKeys - ProfileTaxonomies.SELF_DESCRIBE
+
+/**
+ * S2-4c: gender `self_describe` was retired (founder decision 2026-12-03). A saved filter or an older
+ * client may still carry it as a gender / partner-gender value; it is dropped silently rather than
+ * answered with a 400, so the rest of the filter still applies. Any other unknown value still fails.
+ */
+internal fun List<String>.withoutRetiredGenders(): List<String> = filterNot { it.trim().lowercase() == RETIRED_GENDER_SELF_DESCRIBE }
+
+private const val RETIRED_GENDER_SELF_DESCRIBE = "self_describe"

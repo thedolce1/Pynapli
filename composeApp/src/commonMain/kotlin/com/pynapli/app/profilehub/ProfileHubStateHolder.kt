@@ -63,8 +63,6 @@ class ProfileHubStateHolder(
 
     fun updateGender(value: String) = drafts.updateGender(value)
 
-    fun updateGenderDetail(value: String) = drafts.updateGenderDetail(value)
-
     fun updateOrientation(value: String) = drafts.updateOrientation(value)
 
     fun updateOrientationDetail(value: String) = drafts.updateOrientationDetail(value)
@@ -169,6 +167,10 @@ class ProfileHubStateHolder(
     }
 
     suspend fun saveDraft() = saves.saveDraft()
+
+    suspend fun confirmGenderChange() = saves.confirmGenderChange()
+
+    fun dismissGenderChangeConfirm() = saves.dismissGenderChangeConfirm()
 
     suspend fun savePrivacySettings() = saves.savePrivacySettings()
 

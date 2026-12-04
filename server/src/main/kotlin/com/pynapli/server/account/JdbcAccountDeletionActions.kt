@@ -6,6 +6,8 @@ import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
+import com.pynapli.server.profile.GenderLockFingerprints
+import com.pynapli.server.psync.cancelLivePsyncSessionsOf
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
 import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -23,8 +25,21 @@ internal class JdbcAccountDeletionActions(
     // older tests) leaves them to the 90-day sweep.
     private val tonightVenueReportTokens: TonightVenueReportTokens? = null,
 ) {
-    suspend fun deleteAccount(userId: UUID): AccountDeletionResult? =
+    // Same K2 key as the contact block tokens, with its own "gender-lock:" prefix (V154).
+    private val genderLockFingerprints = GenderLockFingerprints(contactBlockTokens)
+
+    suspend fun deleteAccount(userId: UUID): AccountDeletionResult? {
+        // S2-4c gender lock: keep for up to 12 months a keyed one-way code of each sign-in identifier with
+        // the gender (only when it has one, so a repeat call on a deleted account writes nothing), so
+        // re-registering can't reset the lock. In its OWN transaction committed before the deletion: rows
+        // written in the deletion transaction would share its transaction id (xmin) with the anonymised
+        // users row, linking the "anonymous" code back to the account. No user id is stored with it. If the
+        // deletion then fails, the code exists for a live account, which is harmless (it only presets the
+        // gender of a NEW account whose identifier matches, and a live account's identifiers can't sign up).
         dataSource.withConnection { connection ->
+            connection.inTransaction { genderLockFingerprints.storeForDeletedAccount(connection, userId) }
+        }
+        return dataSource.withConnection { connection ->
             connection.inTransaction {
                 val deleted = markUserDeleted(connection, userId)
                 if (!deleted) {
@@ -70,6 +85,7 @@ internal class JdbcAccountDeletionActions(
                 )
             }
         }
+    }
 
     private fun appleTokensOf(
         connection: Connection,
@@ -127,18 +143,7 @@ internal class JdbcAccountDeletionActions(
                 statement.setObject(1, userId)
                 statement.executeUpdate()
             }
-        connection
-            .prepareStatement(
-                """
-                UPDATE psync_sessions
-                SET status = 'cancelled', ended_at = COALESCE(ended_at, now())
-                WHERE status IN ('invited', 'configuring', 'ready', 'active', 'paused')
-                  AND id IN (SELECT session_id FROM psync_session_participants WHERE user_id = ?)
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setObject(1, userId)
-                statement.executeUpdate()
-            }
+        connection.cancelLivePsyncSessionsOf(userId)
         connection.deleteSafetyCheckInDataOf(userId)
         // Tonight venue suggestions still pending under their name (T4a).
         connection.eraseTonightVenueDataOf(userId, tonightVenueReportTokens)
@@ -257,6 +262,8 @@ internal class JdbcAccountDeletionActions(
                 """
                 UPDATE users
                 SET email_hash = NULL,
+                    -- S2-4c (V155): the canonical address hash goes with the address hash.
+                    email_canonical_hash = NULL,
                     phone_hash = NULL,
                     firebase_uid = NULL,
                     updated_at = now()
@@ -392,7 +399,7 @@ internal class JdbcAccountDeletionActions(
         }
     }
 
-    /** The durable partner-link record (V124) goes with the person, in either direction. */
+    /** The durable partner-link record (V124) and the gender change history (V151) go with the person. */
     private fun purgeLinkHistory(
         connection: Connection,
         userId: UUID,
@@ -400,6 +407,12 @@ internal class JdbcAccountDeletionActions(
         connection.prepareStatement("DELETE FROM profile_link_history WHERE user_id = ? OR linked_user_id = ?").use { statement ->
             statement.setObject(1, userId)
             statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+        // S2-4c: the gender change history (V151) goes with the person too (users is anonymised, not
+        // deleted, so the ON DELETE CASCADE alone would never fire).
+        connection.prepareStatement("DELETE FROM profile_gender_changes WHERE user_id = ?").use { statement ->
+            statement.setObject(1, userId)
             statement.executeUpdate()
         }
     }

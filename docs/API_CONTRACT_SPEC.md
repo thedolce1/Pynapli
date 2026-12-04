@@ -303,6 +303,44 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
   10/day (fail closed), plus at most 5 suggestions still pending under the account per 24 h. Bodies are
   validated before a unit is spent.
 
+### Profile gender (`PATCH /v1/me/profile`, S2-4c, 2026-12-03)
+
+Written, not yet built or run. Rules: PROFILE_SETTINGS_SPEC (gender, change lock).
+
+- `gender` is one of `man`, `woman`, `trans_man`, `trans_woman`, `non_binary` (trimmed, lowercased).
+  Anything else, `self_describe` included, is `400 INVALID_GENDER`. Absent (null) = unchanged. `""`
+  (clear) is `400 INVALID_GENDER` once a valid gender is stored; with none stored it stays none. A
+  partial write that omits `gender` never rewrites the stored one. `genderDetail` is gone from
+  `ProfileDto`, `PublicProfileDto` and `UpdateProfileRequestDto` (an old client's value is ignored).
+- Change lock: a write that sets a gender with none stored is free. With one stored, a different
+  gender is the member's one in-app change (recorded as `editor`); after that, any different gender is
+  `409 GENDER_CHANGE_LOCKED` ("Your gender can't be changed again in the app. Contact support to
+  change it.") and nothing in the request is written. The same gender is not a change. Concurrent
+  writes are serialised on the profile row, so only one can use the change.
+- A real change (editor here, or support below; never a first set) also, in the same transaction:
+  retires the member's unanswered outgoing likes and Pineapple Likes (no match and no live like back:
+  `swipe_actions.retired_reason = 'gender_changed'`, V152; no Pineapple refund), so they leave the
+  targets' Likes You (the Activity rows are hidden; an undelivered side effect is dropped), and ends
+  the member's proposed, scheduled or active Playing Tonight sessions (and only those sessions' venue
+  check-ins), and cancels their live Psync sessions (whose likes are then never delivered). The
+  response is unchanged; no WebSocket event is sent (clients refetch over HTTP as usual).
+- Restored gender (deletion fingerprint, founder decision 2026-12-03): an account created by email
+  sign-up or Google / Apple sign-up (or a first Google / Apple link to an account with no gender yet)
+  whose address or provider subject matches a deleted account's unexpired gender lock fingerprint
+  starts with that gender, recorded as source `restored` (V153); `GET /v1/me` then answers that gender
+  with `genderChangeAvailable: false`. An address also matches through its canonical form (`+tag` and
+  Gmail-dot aliases, V155). Silent by design: no member-facing response or field says where the gender
+  came from (the data export labels the row "Set by Pynapli"; only the admin lookup shows `restored`).
+  Fingerprints and the canonical address hash are never returned by any endpoint.
+- `UpdateProfileRequestDto.genderSource: String?` (`onboarding` or `gate`): a history label for a first
+  set only; it never decides whether a write is free (an unknown or absent value on a first set is
+  recorded as `gate`).
+- `ProfileDto.genderChangeAvailable: Boolean` (default true): own profile (`GET /v1/me`, the profile
+  update response) only; false once the one change is used. Never on `PublicProfileDto` or any other
+  member's payload.
+- Filters: a `self_describe` value in `genders` / `partnerGenders` (Grid, Swipe, Psync, saved filters)
+  is dropped silently; other unknown keys are still `400`.
+
 ### Grid (`POST /v1/grid/query`)
 
 - Cards stay minimal (id, name, thumbnail, online, distance label, linked-partner mini, `verified`,
@@ -713,6 +751,20 @@ link. Codes:
 TONIGHT_VENUE_SUGGESTION_NOT_PENDING`, `400 INVALID_TONIGHT_VENUE | INVALID_TONIGHT_VENUE_STATUS |
 TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED | INVALID_REVIEW_CURSOR`. OSM-driven moves back to review are
 audited as `tonight_venue.osm_changed_review` by `system:tonight-venue-loader`.
+
+Gender support (S2-4c, 2026-12-03, written, not yet built or run), under the user lookup's gate
+(registered when an admin token is configured; senior admin + step-up MFA + `X-Admin-Reason`):
+`POST /v1/admin/users/{userId}/gender` with `AdminSetGenderRequestDto {gender}` sets a member's gender
+past the in-app lock (one of the five, else `400 INVALID_GENDER`; `404 USER_NOT_FOUND`; `400
+INVALID_USER_ID`). The member's current gender again writes nothing (no history row, no audit row) and
+answers `changed: false`. A change writes, in ONE transaction, a `support` row in
+`profile_gender_changes` with the admin id as `changed_by` (it does not give the member a new in-app
+change), the `user_gender_set` admin audit row (reason, `from` = the row-locked stored value, `to`), and
+the change consequences above (likes retired, Tonight ended). It answers `AdminUserGenderDto {userId,
+gender, changed, genderChangeAvailable, genderChanges}`. History sources: `onboarding`, `gate`,
+`editor`, `support`, `restored`. `GET /v1/admin/users/{userId}` (`AdminUserLookupDto`) now also
+carries `gender`, `genderChangeAvailable` and `genderChanges` (oldest first: `fromGender`, `toGender`,
+`source`, `changedBy`, `createdAt`).
 
 ## Open items
 

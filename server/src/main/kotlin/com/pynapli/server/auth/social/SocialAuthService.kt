@@ -9,6 +9,7 @@ import com.pynapli.server.auth.NewSocialIdentity
 import com.pynapli.server.auth.UserRecord
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.TokenGenerator
+import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.shared.network.dto.AuthSessionDto
@@ -101,6 +102,8 @@ class SocialAuthService(
                 userId = UUID.randomUUID(),
                 identity = identity.toNewIdentity(identityId),
                 emailHash = emailHash,
+                // S2-4c (V155): only with an authoritative address, exactly like emailHash.
+                emailCanonicalHash = identity.authoritativeEmail?.let(::canonicalEmailHash),
                 birthdate = ageGate.birthdate,
                 displayAge = ageGate.displayAge,
                 acceptedAt = ageGate.acceptedAt,

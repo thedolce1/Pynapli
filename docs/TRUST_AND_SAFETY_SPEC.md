@@ -500,6 +500,51 @@ Signals that increase risk:
 - Repeated partner link/unlink cycles to exploit subscriptions
 - Payment fraud/chargeback signals
 - Scraping-like API usage
+- Gender changes (see below)
+
+### Gender change history (S2-4c, 2026-12-03)
+
+Written, not yet built or run. Gender decides member kinds, which drive filters, Swipe "Looking for" /
+"Who can like me" and Playing Tonight, so a member who keeps changing it could probe other people's
+preferences or slip past their filters. The app therefore allows a first set (free) and one change
+from the profile editor; after that only support can change it (PROFILE_SETTINGS_SPEC "Gender change
+lock"). Every set or change is a row in `profile_gender_changes` (V151): from, to, source
+(`onboarding`, `gate`, `editor`, `support`), the admin id for a support change, and when. Moderators
+read it in the admin user lookup (`genderChanges`); support changes need senior admin + MFA + a
+reason and also write a `user_gender_set` admin audit row. As a moderation signal: an editor change
+soon after reports, blocks or refused likes, or repeated support requests to change it, is worth a
+look alongside the other profile-change signals; it is not scored automatically (no risk-score input
+in this slice). The history is personal data: it goes with the account on deletion (purged by
+`JdbcAccountDeletionActions`, since `users` is anonymised rather than deleted) and is never shown to
+other members; the member sees their own in the data export (`genderChanges`, a support change shown as
+"Changed by Pynapli support", without the admin id).
+
+Closing the loopholes (S2-4c review, 2026-12-03, written, not yet built or run):
+
+- **Bank likes, then flip.** A real change (editor or support) retires, in the same transaction, the
+  member's unanswered likes and Pineapple Likes (`retired_reason = 'gender_changed'`, no refund) so they
+  leave the targets' Likes You and can never match, cancels their live Psync sessions first (as account
+  deletion does: a cancelled session never resolves, so likes swiped in it are never delivered), and
+  ends their live Playing Tonight sessions with those sessions' check-ins (no other check-in is
+  touched). Matches already made stay. Residual: a like sent concurrently with the member's own change
+  may survive it (set-based, without the per-pair lock).
+- **Delete and re-register.** On deletion the server keeps, for 12 months, a keyed one-way fingerprint
+  of each sign-in identifier (email address hash, the hash of the address's canonical form, Google /
+  Apple subject) with the gender (`gender_lock_fingerprints`, HMAC with the contact block target key K2
+  and a `gender-lock:` prefix; no user id; `created_at` / `expires_at` month-truncated in UTC, a random
+  id, and its own transaction before the deletion's (no shared `xmin`), so a row cannot be joined to the
+  deleted account; never returned or logged). The
+  canonical form (V155 `users.email_canonical_hash`) folds `+tag` aliases on every domain and Gmail dot
+  aliases (googlemail.com = gmail.com). A new account matching one starts with that gender as a
+  `restored` change, already locked, silently: the standard locked copy, nothing that reveals another
+  account existed (addresses get recycled or shared). Accepted residuals: a brand-new address or
+  provider account starts fresh (photo verification and reports are the backstop); a first Google /
+  Apple link restores only into an account with no gender yet, so a fresh account that links a
+  previously deleted subject is not reconciled; and K2 rotation silently invalidates every fingerprint
+  (see the K1/K2 note under Contact blocks).
+- **"No single men" fails closed.** A single with no gender counts as a single man for that filter.
+- **Support audit is atomic.** The `user_gender_set` audit row is written in the change's own
+  transaction (from = the row-locked stored value); a same-gender call writes nothing.
 
 ## Severe Hard-Ban Triggers
 
@@ -948,7 +993,10 @@ K2 = `PYNAPLI_CONTACT_BLOCK_TARGET_KEY`: fixed development values locally; stagi
 refuse to start without explicit, strong values distinct from each other and from the cursor/deck
 secrets (`CONTACT_BLOCK_KEYS_REQUIRED`, `CONTACT_BLOCK_KEYS_MUST_DIFFER`) and from the "Met in person"
 K3 (`MET_IN_PERSON_TOKEN_SECRET_REQUIRED`). Rotating a key orphans every
-stored code (all rows go inert); no rotation path exists.
+stored code (all rows go inert); no rotation path exists. Rotating K2 also silently invalidates every
+S2-4c gender lock fingerprint (`gender_lock_fingerprints`): nothing errors, but deleted accounts from
+before the rotation can re-register with a fresh gender lock until those rows would have expired
+anyway (12 months). A rotation runbook must accept that or wait out the retention window.
 
 **What a leak reveals.**
 - *The database alone* (both tables, no keys): how many addresses each member added and when, and that

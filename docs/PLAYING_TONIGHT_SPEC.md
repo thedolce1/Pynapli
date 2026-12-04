@@ -34,6 +34,10 @@ For linked-together sessions:
 - Both partners must approve before it goes live.
 - Either partner can end it.
 - Session ends if partner link ends.
+- Session ends if a participant's gender changes (S2-4c review, 2026-12-03): the editor or support
+  change ends every proposed, scheduled or active session the member takes part in (a together
+  session ends for both), and the venue check-in on each session it ends goes with it (no other
+  check-in, on any other session, is touched). No push is sent; HTTP is canonical.
 - Structural changes require re-approval.
 
 For solo sessions:
@@ -219,9 +223,10 @@ clients and this mapping can't drift): `couple`, `single_woman`, `single_man`, `
 - Gender to kinds: `woman` = single_woman; `man` = single_man; `non_binary` = single_other;
   `trans_woman` = single_woman AND single_other; `trans_man` = single_man AND single_other. Trans
   members follow their gender identity (as the 2026-11-27 "No single men" decision already counts a
-  trans man as a man) and also count for "Trans & non-binary". `self_describe` and no declared gender
-  have no kind: they match only sessions looking for anyone (self-describe never matches a structured
-  filter).
+  trans man as a man) and also count for "Trans & non-binary". No declared gender has no kind: such
+  a member matches only sessions looking for anyone. Since S2-4c (2026-12-03) gender is required and
+  the self-describe gender option is gone (V150 cleared legacy `self_describe`), so this is only a
+  member who has not yet answered the "Pick your gender" screen; a legacy key still maps to no kind.
 - The viewer's kind is always derived server-side; a client never says who it is.
 
 **Mutual match.** A session's `lookingFor` (empty = anyone). The feed defaults to "Matches you": a

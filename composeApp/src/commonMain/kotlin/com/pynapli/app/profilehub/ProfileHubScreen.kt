@@ -31,6 +31,7 @@ import com.pynapli.app.verification.PhotoVerificationSheet
 import com.pynapli.app.verification.PhotoVerificationStateHolder
 import com.pynapli.app.verification.hubSummary
 import com.pynapli.shared.network.dto.SupportContactDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.launch
 
 @Composable
@@ -104,7 +105,6 @@ fun ProfileHubScreen(
             onBioChanged = stateHolder::updateBio,
             onNeighborhoodChanged = stateHolder::updateNeighborhood,
             onGenderChanged = stateHolder::updateGender,
-            onGenderDetailChanged = stateHolder::updateGenderDetail,
             onOrientationChanged = stateHolder::updateOrientation,
             onOrientationDetailChanged = stateHolder::updateOrientationDetail,
             onRelationshipContextChanged = stateHolder::updateRelationshipContext,
@@ -121,7 +121,29 @@ fun ProfileHubScreen(
             onManagePhotos = onOpenAlbums,
             profilePhotos = mediaState.profileItems,
             modifier = modifier,
+            // S2-4c: the locked gender links to support: straight to the email when the contact is
+            // loaded, otherwise the Safety center, which loads it and has the same entry.
+            onContactSupport = {
+                val contact = state.supportContact
+                if (contact != null) {
+                    runCatching { uriHandler.openUri(contact.toMailtoUri()) }
+                } else {
+                    stateHolder.openSafetyCenter()
+                    scope.launch { stateHolder.loadSafetyLists() }
+                }
+            },
         )
+        if (state.genderChangeConfirmVisible) {
+            val label = ProfileTaxonomies.genderLabel(state.draft.gender) ?: state.draft.gender
+            PynapliConfirmDialog(
+                title = "Change your gender to $label?",
+                body = "You can't change it again in the app.",
+                confirmLabel = "Change",
+                onConfirm = { scope.launch { stateHolder.confirmGenderChange() } },
+                onDismiss = stateHolder::dismissGenderChangeConfirm,
+                isBusy = state.isSaving,
+            )
+        }
     } else if (state.privacyVisible) {
         PrivacyDiscoveryContent(
             state = state,

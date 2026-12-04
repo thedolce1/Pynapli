@@ -26,6 +26,31 @@ internal fun Connection.deleteTonightCheckInsOf(userId: UUID) {
 }
 
 /**
+ * A real gender change (S2-4c, GenderChangeConsequences), inside its transaction and BEFORE it ends the
+ * member's live sessions: the check-in on each session it is about to end (one the member takes part in
+ * that is proposed, scheduled or active) is deleted. Nothing else: a check-in on any other session,
+ * someone else's included, is untouched (unlike [deleteTonightCheckInsOf], which is for account
+ * deletion). V141's trigger would drop these with the status change; this does not rely on that.
+ */
+internal fun Connection.deleteTonightCheckInsOnLiveSessionsOf(userId: UUID) {
+    prepareStatement(
+        """
+        DELETE FROM tonight_venue_check_ins ci
+        WHERE ci.session_id IN (
+            SELECT s.id
+            FROM tonight_sessions s
+            JOIN tonight_session_participants p ON p.session_id = s.id
+            WHERE p.user_id = ?
+              AND s.status IN ('proposed', 'scheduled', 'active')
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.executeUpdate()
+    }
+}
+
+/**
  * The data export's only venue section: the member's CURRENT check-in, if any (venue name, city and
  * times). There is nothing older to export: a check-in is deleted when it ends.
  */

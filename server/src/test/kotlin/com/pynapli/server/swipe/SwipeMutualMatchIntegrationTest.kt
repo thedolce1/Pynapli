@@ -141,7 +141,8 @@ class SwipeMutualMatchIntegrationTest :
             val transWoman = id(11)
             val transMan = id(12)
             val nonBinary = id(13)
-            val selfDescribe = id(14)
+            // A retired key (gender self_describe, S2-4c) an older replica could still write: no kind.
+            val legacyKey = id(14)
             val noGender = id(15)
             val linkedOneWay = id(16)
             val linkedPartner = id(17)
@@ -151,7 +152,7 @@ class SwipeMutualMatchIntegrationTest :
             seed(transWoman, "trans_woman")
             seed(transMan, "trans_man")
             seed(nonBinary, "non_binary")
-            seed(selfDescribe, "self_describe")
+            seed(legacyKey, "self_describe")
             seed(noGender)
             seed(linkedOneWay, "woman")
             seed(linkedPartner, "man")
@@ -169,7 +170,7 @@ class SwipeMutualMatchIntegrationTest :
                 assertEquals(setOf("single_woman", "single_other"), kinds(transWoman))
                 assertEquals(setOf("single_man", "single_other"), kinds(transMan))
                 assertEquals(setOf("single_other"), kinds(nonBinary))
-                assertEquals(emptySet(), kinds(selfDescribe))
+                assertEquals(emptySet(), kinds(legacyKey))
                 assertEquals(emptySet(), kinds(noGender))
                 assertEquals(setOf("couple"), kinds(linkedOneWay))
                 assertEquals(setOf("couple"), kinds(linkedPartner))
@@ -189,7 +190,8 @@ class SwipeMutualMatchIntegrationTest :
                 val womanWantsCouples = id(22)
                 val womanWantsMen = id(23)
                 val transWoman = id(24)
-                val selfDescribe = id(25)
+                // Has not picked a gender yet (S2-4c): no kind, so dealt only where nobody's kind is asked.
+                val noGender = id(25)
                 seed(woman, "woman")
                 seed(manTarget, "man")
                 seed(womanWantsCouples, "woman")
@@ -197,7 +199,7 @@ class SwipeMutualMatchIntegrationTest :
                 seed(womanWantsMen, "woman")
                 lookingFor(womanWantsMen, "single_man", "couple")
                 seed(transWoman, "trans_woman")
-                seed(selfDescribe, "self_describe")
+                seed(noGender)
 
                 val matches = dealt()
                 assertEquals(setOf(woman, womanWantsMen, transWoman), matches, "Matches you")
@@ -208,11 +210,11 @@ class SwipeMutualMatchIntegrationTest :
                 assertFalse(relaxable.items.any { it.outsideYourFilters })
 
                 val everyone = dealt(request(showEveryone = true))
-                assertEquals(setOf(woman, manTarget, womanWantsCouples, womanWantsMen, transWoman, selfDescribe), everyone, "Everyone")
+                assertEquals(setOf(woman, manTarget, womanWantsCouples, womanWantsMen, transWoman, noGender), everyone, "Everyone")
 
                 // Looking for anyone: only the targets' side remains.
                 lookingFor(viewer)
-                assertEquals(setOf(woman, manTarget, womanWantsMen, transWoman, selfDescribe), dealt(), "viewer looks for anyone")
+                assertEquals(setOf(woman, manTarget, womanWantsMen, transWoman, noGender), dealt(), "viewer looks for anyone")
             }
         }
 

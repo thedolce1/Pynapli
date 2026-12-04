@@ -3,6 +3,8 @@ package com.pynapli.server.auth
 import com.pynapli.server.auth.security.PasswordHash
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.profile.GenderLockFingerprint
+import com.pynapli.server.profile.restoreLockedGender
 import java.sql.Connection
 import java.sql.Date
 import java.sql.Timestamp
@@ -42,6 +44,10 @@ internal class JdbcAuthUserActions(
                     privacyAcceptedAt = privacyAcceptedAt,
                     privacyVersion = privacyVersion,
                     emailVerifiedAt = null,
+                    emailCanonicalHash = null,
+                    // Test-only legacy path (AuthRepository.createEmailUser has no production caller):
+                    // the gender lock restore runs on the real sign-ups (JdbcEmailSignupRepository, social).
+                    genderLockFingerprints = emptyList(),
                 )
             }
         }
@@ -118,10 +124,13 @@ internal fun Connection.insertEmailAccount(
     privacyAcceptedAt: Instant,
     privacyVersion: String,
     emailVerifiedAt: Instant?,
+    emailCanonicalHash: String?,
+    genderLockFingerprints: List<GenderLockFingerprint>,
 ): UserRecord =
     insertAccount(
         userId = userId,
         emailHash = emailHash,
+        emailCanonicalHash = emailCanonicalHash,
         birthdate = birthdate,
         displayAge = displayAge,
         adultConfirmedAt = adultConfirmedAt,
@@ -130,6 +139,7 @@ internal fun Connection.insertEmailAccount(
         privacyAcceptedAt = privacyAcceptedAt,
         privacyVersion = privacyVersion,
         emailVerifiedAt = emailVerifiedAt,
+        genderLockFingerprints = genderLockFingerprints,
     ) { insertEmailIdentity(identityId, userId, emailHash, passwordHash) }
 
 /** A Google or Apple identity a new account starts with (no password). */
@@ -157,10 +167,13 @@ internal fun Connection.insertSocialAccount(
     termsVersion: String,
     privacyVersion: String,
     emailVerifiedAt: Instant?,
+    emailCanonicalHash: String?,
+    genderLockFingerprints: List<GenderLockFingerprint>,
 ): UserRecord =
     insertAccount(
         userId = userId,
         emailHash = emailHash,
+        emailCanonicalHash = emailCanonicalHash,
         birthdate = birthdate,
         displayAge = displayAge,
         adultConfirmedAt = acceptedAt,
@@ -169,6 +182,7 @@ internal fun Connection.insertSocialAccount(
         privacyAcceptedAt = acceptedAt,
         privacyVersion = privacyVersion,
         emailVerifiedAt = emailVerifiedAt,
+        genderLockFingerprints = genderLockFingerprints,
     ) { insertSocialIdentity(userId, identity) }
 
 /**
@@ -176,10 +190,16 @@ internal fun Connection.insertSocialAccount(
  * first identity ([insertIdentity]), the profile and the discovery settings. Must run inside a
  * transaction. The one place an account is created, so an account looks the same whichever path
  * (email sign-up, the dev shortcut, Google, Apple) made it.
+ *
+ * S2-4c gender lock: [genderLockFingerprints] are the new account's identifiers as gender lock
+ * fingerprints (GenderLockFingerprints.of); one matching an unexpired deleted account's row starts the
+ * account with that gender, as a 'restored' change that uses the one in-app change.
  */
 internal fun Connection.insertAccount(
     userId: UUID,
     emailHash: String?,
+    // S2-4c (V155): SHA-256 of canonicalEmail, set whenever [emailHash] is; never returned or logged.
+    emailCanonicalHash: String?,
     birthdate: LocalDate,
     displayAge: Int,
     adultConfirmedAt: Instant,
@@ -188,11 +208,13 @@ internal fun Connection.insertAccount(
     privacyAcceptedAt: Instant,
     privacyVersion: String,
     emailVerifiedAt: Instant?,
+    genderLockFingerprints: List<GenderLockFingerprint>,
     insertIdentity: Connection.() -> Unit,
 ): UserRecord {
     insertUser(
         userId = userId,
         emailHash = emailHash,
+        emailCanonicalHash = emailCanonicalHash?.takeIf { emailHash != null },
         adultConfirmedAt = adultConfirmedAt,
         termsAcceptedAt = termsAcceptedAt,
         termsVersion = termsVersion,
@@ -203,6 +225,7 @@ internal fun Connection.insertAccount(
     insertIdentity()
     insertProfile(userId, birthdate, displayAge)
     insertDiscoverySettings(userId)
+    restoreLockedGender(userId, genderLockFingerprints)
     return UserRecord(id = userId, status = "active")
 }
 
@@ -231,6 +254,7 @@ internal fun Connection.insertSocialIdentity(
 private fun Connection.insertUser(
     userId: UUID,
     emailHash: String?,
+    emailCanonicalHash: String?,
     adultConfirmedAt: Instant,
     termsAcceptedAt: Instant,
     termsVersion: String,
@@ -244,9 +268,9 @@ private fun Connection.insertUser(
             id, email_hash, status, adult_confirmed_at,
             terms_accepted_at, terms_version,
             privacy_accepted_at, privacy_version,
-            email_verified_at
+            email_verified_at, email_canonical_hash
         )
-        VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
@@ -257,6 +281,7 @@ private fun Connection.insertUser(
         statement.setTimestamp(6, Timestamp.from(privacyAcceptedAt))
         statement.setString(7, privacyVersion)
         statement.setTimestamp(8, emailVerifiedAt?.let(Timestamp::from))
+        statement.setString(9, emailCanonicalHash)
         statement.executeUpdate()
     }
 }

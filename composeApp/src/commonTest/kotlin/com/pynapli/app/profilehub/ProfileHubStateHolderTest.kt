@@ -29,7 +29,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ProfileHubStateHolderTest {
     @Test
@@ -530,6 +532,115 @@ class ProfileHubStateHolderTest {
             assertEquals(false, deleted)
             assertEquals("Type DELETE to confirm account deletion.", stateHolder.state.value.errorMessage)
         }
+
+    // S2-4c gender lock: available (note + confirm), confirm, locked.
+
+    @Test
+    fun changingASetGenderAsksFirstThenUsesTheOneChange() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    updateProfileResult = { request ->
+                        AppResult.Success(testMe(gender = request.gender, genderChangeAvailable = false))
+                    },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+            assertEquals("woman", stateHolder.state.value.savedGender)
+            assertFalse(stateHolder.state.value.genderLocked, "the one change is still available")
+
+            stateHolder.updateGender("man")
+            stateHolder.saveDraft()
+
+            assertTrue(stateHolder.state.value.genderChangeConfirmVisible, "a change asks first")
+            assertTrue(repository.updateRequests.isEmpty(), "nothing is saved before the confirm")
+
+            stateHolder.dismissGenderChangeConfirm()
+            assertFalse(stateHolder.state.value.genderChangeConfirmVisible)
+            assertTrue(repository.updateRequests.isEmpty())
+            assertEquals("man", stateHolder.state.value.draft.gender, "cancel keeps the draft")
+
+            stateHolder.saveDraft()
+            stateHolder.confirmGenderChange()
+
+            assertEquals(listOf("man"), repository.updateRequests.map { it.gender })
+            assertFalse(stateHolder.state.value.genderChangeConfirmVisible)
+            assertEquals("man", stateHolder.state.value.savedGender)
+            assertTrue(stateHolder.state.value.genderLocked, "the change is used: read-only from now on")
+        }
+
+    @Test
+    fun savingTheSameGenderOrAFirstGenderDoesNotAsk() =
+        runTest {
+            val repository = FakeProfileHubRepository(updateProfileResult = { AppResult.Success(testMe()) })
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+
+            stateHolder.saveDraft()
+
+            assertFalse(stateHolder.state.value.genderChangeConfirmVisible)
+            assertEquals(listOf("woman"), repository.updateRequests.map { it.gender })
+
+            // No gender yet (a legacy member): setting it is free, so no confirm either.
+            val unset = FakeProfileHubRepository(loadMeResult = AppResult.Success(testMe(gender = null)), updateProfileResult = { AppResult.Success(testMe()) })
+            val first = ProfileHubStateHolder(unset)
+            first.load()
+            first.openEditor()
+            first.updateGender("woman")
+            first.saveDraft()
+            assertFalse(first.state.value.genderChangeConfirmVisible)
+            assertEquals(listOf("woman"), unset.updateRequests.map { it.gender })
+        }
+
+    @Test
+    fun aLockedGenderIsReadOnly() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    loadMeResult = AppResult.Success(testMe(genderChangeAvailable = false)),
+                    updateProfileResult = { AppResult.Success(testMe(genderChangeAvailable = false)) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+
+            assertTrue(stateHolder.state.value.genderLocked)
+            stateHolder.updateGender("man")
+            assertEquals("woman", stateHolder.state.value.draft.gender, "a locked gender ignores a tap")
+
+            stateHolder.saveDraft()
+            assertFalse(stateHolder.state.value.genderChangeConfirmVisible)
+            assertEquals(listOf("woman"), repository.updateRequests.map { it.gender })
+        }
+
+    @Test
+    fun aServerLockRefusalShowsTheLockedState() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    updateProfileResult = {
+                        AppResult.Failure(
+                            AppError(GENDER_CHANGE_LOCKED, "Your gender can't be changed again in the app. Contact support to change it."),
+                        )
+                    },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+            stateHolder.updateGender("non_binary")
+            stateHolder.updateBio("Kept")
+
+            stateHolder.saveDraft()
+            stateHolder.confirmGenderChange()
+
+            val state = stateHolder.state.value
+            assertTrue(state.genderLocked)
+            assertEquals("woman", state.draft.gender)
+            assertEquals("Kept", state.draft.bio, "the rest of the draft is kept")
+            assertEquals("Your gender can't be changed again in the app. Contact support to change it.", state.errorMessage)
+        }
 }
 
 private class FakeProfileHubRepository(
@@ -584,7 +695,11 @@ private class FakeProfileHubRepository(
     private val beforeListHiddenProfiles: suspend () -> Unit = {},
     private val beforeListReportHistory: suspend () -> Unit = {},
     private val beforeGetSupportContact: suspend () -> Unit = {},
+    private val updateProfileResult: (UpdateProfileRequestDto) -> AppResult<MeDto> = {
+        AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
+    },
 ) : ProfileHubRepository {
+    val updateRequests = mutableListOf<UpdateProfileRequestDto>()
     var lastStartRequest: StartAgeVerificationRequestDto? = null
         private set
     var lastUnblockedUserId: String? = null
@@ -613,7 +728,10 @@ private class FakeProfileHubRepository(
         return startAgeResult
     }
 
-    override suspend fun updateProfile(request: UpdateProfileRequestDto): AppResult<MeDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
+    override suspend fun updateProfile(request: UpdateProfileRequestDto): AppResult<MeDto> {
+        updateRequests += request
+        return updateProfileResult(request)
+    }
 
     override suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
@@ -682,7 +800,10 @@ private fun testDataExport(): AccountDataExportDto =
         message = "Your data export request has been received.",
     )
 
-private fun testMe(): MeDto =
+private fun testMe(
+    gender: String? = "woman",
+    genderChangeAvailable: Boolean = true,
+): MeDto =
     MeDto(
         user = AuthUserDto(userId = "user-1", status = "active"),
         profile =
@@ -691,7 +812,8 @@ private fun testMe(): MeDto =
                 displayName = "Maya",
                 birthdate = "1990-01-01",
                 displayAge = 36,
-                gender = "woman",
+                gender = gender,
+                genderChangeAvailable = genderChangeAvailable,
                 orientation = "open",
                 relationshipContext = "linked",
                 discoveryStyle = "both",

@@ -481,7 +481,7 @@ class SwipeCandidatePoolIntegrationTest :
 
                 // Viewers: two plain men (one pool), a picky man, two women looking for couples (one pool;
                 // only one is verified, so a verified-only partner shows to her alone), a couple, and a
-                // self-described member (no kind).
+                // member who has not picked a gender yet (no kind).
                 val man = id(1)
                 val man2 = id(2)
                 val pickyMan = id(3)
@@ -489,11 +489,10 @@ class SwipeCandidatePoolIntegrationTest :
                 val woman = id(5)
                 val coupleViewer = id(6)
                 val coupleViewerPartner = id(7)
-                val selfDescribed = id(8)
-                listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, selfDescribed).forEach { seed(it, latitudeOffset = 0.0005) }
+                val noGender = id(8)
+                listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, noGender).forEach { seed(it, latitudeOffset = 0.0005) }
                 listOf(man, man2, pickyMan, coupleViewer).forEach { setGender(it, "man") }
                 listOf(verifiedWoman, woman).forEach { setGender(it, "woman") }
-                setGender(selfDescribed, "self_describe")
                 setLookingFor(pickyMan, kinds("single_woman", "couple"))
                 listOf(verifiedWoman, woman).forEach { setLookingFor(it, kinds("couple")) }
                 dataSource.markProfileVerified(verifiedWoman)
@@ -503,7 +502,7 @@ class SwipeCandidatePoolIntegrationTest :
 
                 // Targets: every gender, looking-for and who-can-like-me, some linked with a public,
                 // hidden or verified-only partner (partners far away, never in the deck).
-                val genders = listOf("woman", "man", "trans_woman", "trans_man", "non_binary", "self_describe", null)
+                val genders = listOf("woman", "man", "trans_woman", "trans_man", "non_binary", null, null)
                 val lookingFors = listOf("", kinds("couple"), kinds("single_man"), kinds("single_woman", "couple"), "", kinds("single_other"))
                 val likesFroms = listOf("", "", kinds("couple"), kinds("single_man", "single_woman"), "", kinds("single_woman"), "")
                 val visibilities = listOf("public", "hidden", "verified_only")
@@ -535,7 +534,7 @@ class SwipeCandidatePoolIntegrationTest :
                         }
                     }
                 }
-                val viewers = listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, selfDescribed)
+                val viewers = listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, noGender)
 
                 listOf(false, true).forEach { everyone ->
                     val base = request().copy(showEveryone = everyone)

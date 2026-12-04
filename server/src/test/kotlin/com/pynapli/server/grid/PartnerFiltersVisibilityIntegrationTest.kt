@@ -142,6 +142,33 @@ class PartnerFiltersVisibilityIntegrationTest {
         }
 
     @Test
+    fun noSingleMenFailsClosedForASingleWithNoGender() =
+        runBlocking {
+            val world = seedWorld()
+            // S2-4c review: a single with no gender (NULL, or a key outside the five) counts as a single
+            // man for "No single men"; a single woman stays, and a linked member with no gender (a
+            // partner shown) stays, as any couple does.
+            val noGender = person("NG", gender = "woman", orientation = "straight", age = 36)
+            runSql("UPDATE profiles SET gender = NULL WHERE user_id = ?", noGender)
+            val legacyKey = person("LK", gender = "woman", orientation = "straight", age = 37)
+            runSql("UPDATE profiles SET gender = 'self_describe' WHERE user_id = ?", legacyKey)
+            val (linkedNoGender, _) = couple("LNG")
+            runSql("UPDATE profiles SET gender = NULL WHERE user_id = ?", linkedNoGender)
+
+            val unfiltered = allGridCards(world.viewer).map { it.id() }.toSet()
+            assertTrue(noGender in unfiltered, "without the filter a member with no gender is listed")
+            val actual = gridIds(world.viewer, GridQueryRequestDto(excludeSingleMen = true))
+            assertFalse(noGender in actual, "a single with no gender is left out")
+            assertFalse(legacyKey in actual, "a single with a key outside the five is left out")
+            assertTrue(world.singleWoman in actual, "a single woman stays")
+            assertTrue(linkedNoGender in actual, "a member with a visible partner stays, gender or not")
+
+            val swipe = swipeIds(world.viewer, SwipeDeckRequestDto(excludeSingleMen = true))
+            assertFalse(noGender in swipe, "Swipe: a single with no gender is left out")
+            assertFalse(legacyKey in swipe, "Swipe: a single with a key outside the five is left out")
+        }
+
+    @Test
     fun gridMiniCarriesThePartnersAgeAndGenderOnlyWhenItShows() =
         runBlocking {
             val world = seedWorld()

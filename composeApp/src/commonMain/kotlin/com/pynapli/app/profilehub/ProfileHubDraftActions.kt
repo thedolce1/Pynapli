@@ -10,11 +10,14 @@ internal class ProfileHubDraftActions(
 
     fun updateBirthdate(value: String) = updateDraft { it.copy(birthdate = value) }
 
-    // Gender/orientation are chip-driven structured keys: tapping the selected chip
-    // clears the field (both are optional).
-    fun updateGender(value: String) = updateDraft { it.copy(gender = if (it.gender == value) "" else value) }
+    // Gender is required (S2-4c): a chip tap always selects; there is no "unset". Once the one in-app
+    // change is used (genderLocked) the chips are read-only, and a stray tap is ignored here too.
+    fun updateGender(value: String) {
+        if (state.value.genderLocked) return
+        updateDraft { it.copy(gender = value) }
+    }
 
-    fun updateGenderDetail(value: String) = updateDraft { it.copy(genderDetail = value) }
+    // Orientation is optional: tapping the selected chip clears it.
 
     fun updateOrientation(value: String) = updateDraft { it.copy(orientation = if (it.orientation == value) "" else value) }
 

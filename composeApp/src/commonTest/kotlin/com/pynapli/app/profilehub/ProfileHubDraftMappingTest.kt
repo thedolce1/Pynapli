@@ -9,12 +9,11 @@ import kotlin.test.assertNull
 
 class ProfileHubDraftMappingTest {
     @Test
-    fun draftRoundTripsBioTagsAndSelfDescribe() {
+    fun draftRoundTripsBioTagsAndIdentity() {
         val draft =
             testProfileDto(
                 bio = "Social-first couple-adjacent human.",
-                gender = "self_describe",
-                genderDetail = "Genderfluid",
+                gender = "trans_woman",
                 orientation = "queer",
                 lifestyleTags = listOf("enm", "soft_swap"),
                 logisticsTags = listOf("hosts"),
@@ -22,8 +21,7 @@ class ProfileHubDraftMappingTest {
             ).toDraft()
 
         assertEquals("Social-first couple-adjacent human.", draft.bio)
-        assertEquals("self_describe", draft.gender)
-        assertEquals("Genderfluid", draft.genderDetail)
+        assertEquals("trans_woman", draft.gender)
         assertEquals("queer", draft.orientation)
         assertEquals(setOf("enm", "soft_swap"), draft.lifestyleTags)
         assertEquals(setOf("hosts"), draft.logisticsTags)
@@ -31,8 +29,7 @@ class ProfileHubDraftMappingTest {
 
         val request = draft.toRequest()
         assertEquals("Social-first couple-adjacent human.", request.bio)
-        assertEquals("self_describe", request.gender)
-        assertEquals("Genderfluid", request.genderDetail)
+        assertEquals("trans_woman", request.gender)
         assertEquals(listOf("hosts"), request.logisticsTags)
         assertEquals(listOf("events"), request.intents)
         assertEquals(setOf("enm", "soft_swap"), request.lifestyleTags?.toSet())
@@ -44,6 +41,27 @@ class ProfileHubDraftMappingTest {
 
         assertEquals("", draft.gender)
         assertEquals("", draft.orientation)
+    }
+
+    @Test
+    fun legacySelfDescribedGenderMapsToUnsetAndForcesAPick() {
+        // S2-4c retired gender self-describe: an old value starts unset, and saving asks for a gender.
+        val draft = testProfileDto(gender = "self_describe").toDraft()
+
+        assertEquals("", draft.gender)
+        assertEquals(GENDER_REQUIRED_MESSAGE, draft.validationError())
+        assertNull(draft.copy(gender = "man").validationError())
+    }
+
+    @Test
+    fun genderIsRequiredAndOneOfTheFive() {
+        val base = testProfileDto(gender = null).toDraft()
+
+        assertEquals(GENDER_REQUIRED_MESSAGE, base.validationError())
+        assertEquals(GENDER_REQUIRED_MESSAGE, base.copy(gender = "self_describe").validationError())
+        listOf("man", "woman", "trans_man", "trans_woman", "non_binary").forEach { key ->
+            assertNull(base.copy(gender = key).validationError(), key)
+        }
     }
 
     @Test
@@ -110,14 +128,14 @@ class ProfileHubDraftMappingTest {
     }
 
     @Test
-    fun validationCatchesOverlongBioAndMissingSelfDescribeLabel() {
+    fun validationCatchesOverlongBioAndMissingOrientationSelfDescribeLabel() {
         val base = testProfileDto(displayName = "Alex").toDraft()
 
         assertNull(base.validationError())
         assertNotNull(base.copy(bio = "x".repeat(501)).validationError())
-        assertNotNull(base.copy(gender = "self_describe", genderDetail = " ").validationError())
+        assertNotNull(base.copy(orientation = "self_describe", orientationDetail = " ").validationError())
         assertNotNull(base.copy(orientation = "self_describe", orientationDetail = "y".repeat(41)).validationError())
-        assertNull(base.copy(gender = "self_describe", genderDetail = "Genderfluid").validationError())
+        assertNull(base.copy(orientation = "self_describe", orientationDetail = "Sapiosexual").validationError())
     }
 }
 
@@ -147,8 +165,7 @@ private fun testProfileDto(
     displayName: String = "Alex",
     bio: String? = null,
     neighborhood: String? = null,
-    gender: String? = null,
-    genderDetail: String? = null,
+    gender: String? = "woman",
     orientation: String? = null,
     lifestyleTags: List<String> = emptyList(),
     logisticsTags: List<String> = emptyList(),
@@ -160,7 +177,6 @@ private fun testProfileDto(
         bio = bio,
         neighborhood = neighborhood,
         gender = gender,
-        genderDetail = genderDetail,
         orientation = orientation,
         lifestyleTags = lifestyleTags,
         logisticsTags = logisticsTags,

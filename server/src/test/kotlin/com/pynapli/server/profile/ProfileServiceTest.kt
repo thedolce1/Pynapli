@@ -15,6 +15,7 @@ import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.shared.network.dto.UpdateDiscoverySettingsRequestDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Instant
@@ -345,7 +346,7 @@ class ProfileServiceTest {
         }
 
     @Test
-    fun updateProfileStoresBioTagsAndSelfDescribe() =
+    fun updateProfileStoresBioTagsAndIdentity() =
         runBlocking {
             val userId = UUID.randomUUID()
             val service = ProfileService(InMemoryProfileRepository(userId, ageVerified = true), clock)
@@ -356,8 +357,7 @@ class ProfileServiceTest {
                     UpdateProfileRequestDto(
                         displayName = "Alex",
                         bio = "  Friendly couple-adjacent human. ",
-                        gender = "Self_Describe",
-                        genderDetail = " Genderfluid ",
+                        gender = "Trans_Woman",
                         orientation = "Heteroflexible",
                         lifestyleTags = listOf("Soft_Swap", "enm", "enm"),
                         logisticsTags = listOf("hosts"),
@@ -366,8 +366,7 @@ class ProfileServiceTest {
                 )
 
             assertEquals("Friendly couple-adjacent human.", me.profile.bio)
-            assertEquals("self_describe", me.profile.gender)
-            assertEquals("Genderfluid", me.profile.genderDetail)
+            assertEquals("trans_woman", me.profile.gender)
             assertEquals("heteroflexible", me.profile.orientation)
             assertEquals(null, me.profile.orientationDetail)
             assertEquals(listOf("soft_swap", "enm"), me.profile.lifestyleTags)
@@ -402,22 +401,89 @@ class ProfileServiceTest {
         }
 
     @Test
-    fun updateProfileRequiresSelfDescribeLabelAndDropsStrayDetail() =
+    fun genderSelfDescribeIsRejected() =
         runBlocking {
             val userId = UUID.randomUUID()
             val service = ProfileService(InMemoryProfileRepository(userId), clock)
 
+            // S2-4c: gender is one of the five keys; self-describe was retired.
             assertEquals(
                 "INVALID_GENDER",
                 assertFailsWith<ProfileException> {
-                    service.updateProfile(userId, UpdateProfileRequestDto(gender = "self_describe", genderDetail = "  "))
+                    service.updateProfile(userId, UpdateProfileRequestDto(gender = "self_describe"))
                 }.code,
             )
-
-            // A structured key silently drops a stray detail so filters stay structured.
-            val me = service.updateProfile(userId, UpdateProfileRequestDto(gender = "man", genderDetail = "ignored"))
+            val me = service.updateProfile(userId, UpdateProfileRequestDto(gender = "man"))
             assertEquals("man", me.profile.gender)
-            assertEquals(null, me.profile.genderDetail)
+        }
+
+    @Test
+    fun genderCannotBeClearedOnceSet() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val repository = InMemoryProfileRepository(userId)
+            val service = ProfileService(repository, clock)
+
+            // No gender yet: a blank gender (what shipped editors always send) is accepted and changes nothing.
+            val unpicked = service.updateProfile(userId, UpdateProfileRequestDto(gender = "", bio = "Hi"))
+            assertEquals(null, unpicked.profile.gender)
+            assertEquals("Hi", unpicked.profile.bio)
+
+            service.updateProfile(userId, UpdateProfileRequestDto(gender = "woman"))
+            val callsBefore = repository.updateProfileCalls
+            listOf("", "   ").forEach { blank ->
+                assertEquals(
+                    "INVALID_GENDER",
+                    assertFailsWith<ProfileException> {
+                        service.updateProfile(userId, UpdateProfileRequestDto(gender = blank, bio = "Changed"))
+                    }.code,
+                )
+            }
+            assertEquals(callsBefore, repository.updateProfileCalls, "a rejected clear writes nothing")
+
+            // Absent = unchanged; changing to another key is fine.
+            assertEquals("woman", service.updateProfile(userId, UpdateProfileRequestDto(bio = "Hey")).profile.gender)
+            assertEquals("non_binary", service.updateProfile(userId, UpdateProfileRequestDto(gender = "non_binary")).profile.gender)
+        }
+
+    @Test
+    fun genderLockAllowsOneEditorChangeThenRefuses() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val repository = InMemoryProfileRepository(userId)
+            val service = ProfileService(repository, clock)
+
+            val first = service.updateProfile(userId, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
+            assertEquals(true, first.profile.genderChangeAvailable)
+            service.updateProfile(userId, UpdateProfileRequestDto(gender = "man"))
+            assertEquals(1, repository.genderChangeRows.size, "the same gender is not a change")
+
+            val changed = service.updateProfile(userId, UpdateProfileRequestDto(gender = "woman"))
+            assertEquals(false, changed.profile.genderChangeAvailable)
+
+            val calls = repository.updateProfileCalls
+            assertEquals(
+                "GENDER_CHANGE_LOCKED",
+                assertFailsWith<ProfileException> {
+                    service.updateProfile(userId, UpdateProfileRequestDto(gender = "trans_woman"))
+                }.code,
+            )
+            assertEquals(calls, repository.updateProfileCalls, "nothing written")
+            assertEquals(listOf("onboarding", "editor"), repository.genderChangeRows.map { it.source })
+            assertEquals("woman", service.getMe(userId).profile.gender)
+        }
+
+    @Test
+    fun aLegacySelfDescribedGenderIsTreatedAsUnpicked() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            // A row an older replica wrote during a rolling deploy (V150 cleared the rest).
+            val service = ProfileService(InMemoryProfileRepository(userId, storedGender = "self_describe"), clock)
+
+            // An unrelated save drops it instead of failing, and a blank gender is not a "clear".
+            val saved = service.updateProfile(userId, UpdateProfileRequestDto(gender = "", bio = "Hello"))
+            assertEquals(null, saved.profile.gender)
+            assertEquals("Hello", saved.profile.bio)
         }
 
     @Test
@@ -545,9 +611,9 @@ class ProfileServiceTest {
                     UpdateProfileRequestDto(
                         displayName = "Alex",
                         birthdate = "1990-04-12",
-                        gender = "self_describe",
-                        genderDetail = "Genderfluid",
-                        orientation = "bisexual",
+                        gender = "non_binary",
+                        orientation = "self_describe",
+                        orientationDetail = "Sapiosexual",
                         relationshipContext = "couple",
                     ),
                 )
@@ -556,9 +622,9 @@ class ProfileServiceTest {
             val renamed = service.updateProfile(userId, UpdateProfileRequestDto(displayName = "Alexis"))
             assertEquals("Alexis", renamed.profile.displayName)
             assertEquals("1990-04-12", renamed.profile.birthdate)
-            assertEquals("self_describe", renamed.profile.gender)
-            assertEquals("Genderfluid", renamed.profile.genderDetail)
-            assertEquals("bisexual", renamed.profile.orientation)
+            assertEquals("non_binary", renamed.profile.gender)
+            assertEquals("self_describe", renamed.profile.orientation)
+            assertEquals("Sapiosexual", renamed.profile.orientationDetail)
             assertEquals("couple", renamed.profile.relationshipContext)
             assertEquals(full.profile.profileCompletenessScore, renamed.profile.profileCompletenessScore)
 
@@ -571,13 +637,9 @@ class ProfileServiceTest {
             assertEquals("Alexis", cleared.profile.displayName)
             assertEquals("1990-04-12", cleared.profile.birthdate)
             assertEquals(null, cleared.profile.orientation)
+            assertEquals(null, cleared.profile.orientationDetail)
             assertEquals(null, cleared.profile.relationshipContext)
-            assertEquals("self_describe", cleared.profile.gender)
-
-            // Changing the key drops the detail that belonged to the old one.
-            val regendered = service.updateProfile(userId, UpdateProfileRequestDto(gender = "woman"))
-            assertEquals("woman", regendered.profile.gender)
-            assertEquals(null, regendered.profile.genderDetail)
+            assertEquals("non_binary", cleared.profile.gender)
         }
 
     @Test
@@ -776,7 +838,15 @@ private class InMemoryProfileRepository(
         update: ProfileUpdate,
     ): MeRecord? {
         if (record.userId != userId) return null
+        // Mirrors JdbcProfileMutationActions' gender lock: decided before anything is written.
+        val stored = record.profile.gender
+        val from = stored?.takeIf { it in ProfileTaxonomies.genderKeys }
+        val newGender = (if (update.genderProvided) update.gender else null) ?: from
+        val write = decideMemberGenderWrite(stored, newGender, genderChangeRows.count { it.source == "editor" }, update.genderSourceHint)
         updateProfileCalls += 1
+        if (write is GenderWrite.Record) {
+            genderChangeRows += GenderChangeRecord(write.fromGender, write.toGender, write.source, null, Instant.now())
+        }
         record =
             record.copy(
                 profile =
@@ -784,8 +854,8 @@ private class InMemoryProfileRepository(
                         displayName = update.displayName,
                         birthdate = update.birthdate,
                         displayAge = update.displayAge,
-                        gender = update.gender,
-                        genderDetail = update.genderDetail,
+                        gender = newGender,
+                        genderChangeAvailable = genderChangeRows.none { it.source == "editor" },
                         orientation = update.orientation,
                         orientationDetail = update.orientationDetail,
                         relationshipContext = update.relationshipContext,
@@ -801,6 +871,25 @@ private class InMemoryProfileRepository(
             )
         return record
     }
+
+    val genderChangeRows = mutableListOf<GenderChangeRecord>()
+
+    override suspend fun adminSetGender(
+        userId: UUID,
+        gender: String,
+        adminActorId: String,
+        reason: String,
+    ): AdminGenderSetResult? {
+        if (record.userId != userId) return null
+        val stored = record.profile.gender
+        if (stored == gender) return AdminGenderSetResult(AdminGenderSetOutcome.Unchanged, record)
+        genderChangeRows +=
+            GenderChangeRecord(stored?.takeIf { it in ProfileTaxonomies.genderKeys }, gender, "support", adminActorId, Instant.now())
+        record = record.copy(profile = record.profile.copy(gender = gender))
+        return AdminGenderSetResult(AdminGenderSetOutcome.Changed, record)
+    }
+
+    override suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> = genderChangeRows.toList()
 
     override suspend fun updateDiscoverySettings(
         userId: UUID,

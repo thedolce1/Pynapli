@@ -26,6 +26,7 @@ import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.media.MediaAlbumKindUi
 import com.pynapli.app.media.PhotoCropOverlay
+import com.pynapli.app.onboarding.GenderGateScreen
 import com.pynapli.app.onboarding.OnboardingFlowScreen
 import com.pynapli.app.onboarding.OnboardingStep
 import com.pynapli.app.perf.PynapliPerfMarks
@@ -234,6 +235,21 @@ fun PynapliApp(
                 ?.state
                 ?.collectAsState()
                 ?.value
+        // S2-4c "Pick your gender": decided once the session is settled and the sign-up stepper is not
+        // running (its Profile step asks for the gender itself; finishing it re-runs this with fresh
+        // /me). Runs alongside the main surfaces, never holding them; signed out, it resets.
+        val sessionUserId = authState.session?.userId
+        val stepperActive = onboardingState?.active == true
+        LaunchedEffect(sessionUserId, stepperActive, graph.genderGateStateHolder) {
+            val gate = graph.genderGateStateHolder ?: return@LaunchedEffect
+            // While the stepper runs (or signed out) nothing is decided: a resumed stepper's own gender
+            // pick must not leave a stale gate behind it.
+            if (sessionUserId == null || stepperActive) {
+                gate.reset()
+            } else {
+                gate.check(sessionUserId)
+            }
+        }
         if (graph.onboardingStateHolder != null && onboardingState != null && onboardingState.active) {
             val locationState by graph.locationStateHolder.state.collectAsState()
             val mediaAlbumsState by graph.mediaAlbumsStateHolder.state.collectAsState()
@@ -271,6 +287,7 @@ fun PynapliApp(
                 onDisplayNameChanged = graph.onboardingStateHolder::updateDisplayName,
                 onPickPhoto = { platform.onPickMediaForAlbum(MediaAlbumKindUi.Profile) },
                 onFinishProfile = { scope.launch { graph.onboardingStateHolder.finishProfile() } },
+                onGenderSelected = graph.onboardingStateHolder::selectGender,
                 onStepBack = { scope.launch { graph.onboardingStateHolder.stepBack() } },
                 onShowBirthdayWheel = graph.onboardingStateHolder::showBirthdayWheel,
                 onWheelDateChange = graph.onboardingStateHolder::selectWheelDate,
@@ -325,6 +342,19 @@ fun PynapliApp(
                     }
                 },
                 testerDiagnosticLabel = platform.testerDiagnosticLabel,
+            )
+            return@PynapliTheme
+        }
+
+        // S2-4c: a member without one of the five genders picks one before the main app (see the
+        // effect above). Full screen and not dismissable; the main shell is not composed meanwhile.
+        val genderGate = graph.genderGateStateHolder
+        val genderGateState = genderGate?.state?.collectAsState()?.value
+        if (genderGate != null && genderGateState != null && genderGateState.showsFor(authState.session?.userId)) {
+            GenderGateScreen(
+                state = genderGateState,
+                onSelect = genderGate::select,
+                onContinue = { scope.launch { genderGate.save() } },
             )
             return@PynapliTheme
         }

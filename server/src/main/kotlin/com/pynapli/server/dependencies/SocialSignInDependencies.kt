@@ -14,6 +14,7 @@ import com.pynapli.server.auth.social.SocialTokenSeal
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.config.appleSignInConfigured
 import com.pynapli.server.config.googleSignInConfigured
+import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.safety.RateLimitService
 import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
@@ -73,11 +74,13 @@ internal fun buildSocialAuthService(
     appleGrantRevoker: AppleGrantRevoker?,
     onAccountVerified: suspend (UUID, String) -> Unit,
     onSignInWithAccountAddress: suspend (UUID, String) -> Unit,
+    // S2-4c: the deleted-account gender lock check at account creation and first link (K2-keyed).
+    genderLockFingerprints: GenderLockFingerprints,
 ): SocialAuthService =
     SocialAuthService(
         verifiers = buildSocialVerifiers(config),
         nonceStore = RedisSocialNonceStore(redisCache),
-        repository = JdbcSocialIdentityRepository(database.dataSource),
+        repository = JdbcSocialIdentityRepository(database.dataSource, genderLockFingerprints),
         authService = authService,
         tokenSeal = tokenSeal,
         appleTokenClient = appleTokenClient,

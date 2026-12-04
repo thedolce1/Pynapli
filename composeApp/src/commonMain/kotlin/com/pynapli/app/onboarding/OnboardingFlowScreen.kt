@@ -73,6 +73,7 @@ import com.pynapli.app.media.BEING_REVIEWED_LABEL
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.media.ownPreviewPhotos
 import com.pynapli.app.media.primaryOwnerProfilePhotoUrl
+import com.pynapli.app.profilehub.GENDER_LOCKED_NOTE
 import com.pynapli.shared.core.config.LegalLinks
 import kotlinx.coroutines.delay
 
@@ -82,7 +83,7 @@ import kotlinx.coroutines.delay
  * (typed DD/MM/YYYY fields on wider windows, and on request), a
  * dedicated policies step with read links and one Accept, then email+password, the
  * emailed 6-digit code ("Check your email"; the account only exists once it checks out),
- * location, and a single consolidated "Your profile" step (photo + display name).
+ * location, and a single consolidated "Your profile" step (photo + display name + the required gender).
  * Driven entirely by [OnboardingStateHolder] state; platform work (OS location
  * prompt, photo picker) arrives via callbacks.
  */
@@ -113,6 +114,8 @@ fun OnboardingFlowScreen(
     onDisplayNameChanged: (String) -> Unit,
     onPickPhoto: () -> Unit,
     onFinishProfile: () -> Unit,
+    // The Profile step's required gender chip (OnboardingStateHolder.selectGender).
+    onGenderSelected: (String) -> Unit = {},
     // System back: one step back (OnboardingStateHolder.stepBack), never out of the app mid-sign-up.
     onStepBack: () -> Unit = {},
     // The phone birthday wheel (OnboardingStateHolder.showBirthdayWheel / selectWheelDate / useTypedBirthday).
@@ -225,6 +228,7 @@ fun OnboardingFlowScreen(
                     state = state,
                     mediaState = mediaState,
                     onDisplayNameChanged = onDisplayNameChanged,
+                    onGenderSelected = onGenderSelected,
                     onPickPhoto = onPickPhoto,
                     onFinishProfile = onFinishProfile,
                 )
@@ -717,17 +721,19 @@ private fun ProfileStep(
     state: OnboardingUiState,
     mediaState: MediaAlbumsUiState,
     onDisplayNameChanged: (String) -> Unit,
+    onGenderSelected: (String) -> Unit,
     onPickPhoto: () -> Unit,
     onFinishProfile: () -> Unit,
 ) {
-    // Everything here is optional (Grindr parity): a blank name and no photo still finish, and the
-    // grid shows either way (OnboardingStateHolder.finishProfile).
+    // Photo and name are optional (Grindr parity): a blank name and no photo still finish. Gender is
+    // required (S2-4c): Done waits for one of the five (OnboardingStateHolder.finishProfile).
+    val busy = state.isSubmitting || mediaState.isUploadingProfile
     val hasPhoto = mediaState.profileItems.isNotEmpty()
     // The owner's own copy of the chosen photo (visible to them while it is in review).
     val photoUrl = mediaState.primaryOwnerProfilePhotoUrl()
     StepTitle(
         title = "Your profile",
-        subtitle = "Add a photo and a display name — or skip and do it later.",
+        subtitle = "Pick your gender. Add a photo and a display name now, or later.",
     )
     Spacer(modifier = Modifier.height(20.dp))
     Box(
@@ -802,16 +808,42 @@ private fun ProfileStep(
         enabled = !state.isSubmitting,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions =
-            KeyboardActions(onDone = { if (!state.isSubmitting && !mediaState.isUploadingProfile) onFinishProfile() }),
+            KeyboardActions(onDone = { if (!busy) onFinishProfile() }),
         colors = onboardingTextFieldColors(),
         modifier = Modifier.fillMaxWidth(),
     )
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(
+        text = "Gender",
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.titleSmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        // S2-4c: an account that starts with a locked gender shows it picked and read-only with the
+        // standard locked copy (the profile editor's). Deliberately silent about why: the address or
+        // sign-in may be recycled or shared, so nothing hints that another account ever existed.
+        text = onboardingGenderNote(state.genderLocked),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    GenderChoiceChips(
+        selectedKey = state.gender,
+        enabled = !state.isSubmitting && !state.genderLocked,
+        onSelect = onGenderSelected,
+    )
     StepError(state.errorMessage)
     Spacer(modifier = Modifier.height(20.dp))
-    // The stepper's last button: it finishes, so it says so.
+    // The stepper's last button: it finishes, so it says so. Off until a gender is picked.
     SubmittingButton(
         text = "Done",
-        isSubmitting = state.isSubmitting || mediaState.isUploadingProfile,
+        isSubmitting = busy,
+        enabled = state.profileStepComplete,
         onClick = onFinishProfile,
     )
 }
@@ -898,11 +930,12 @@ private fun SubmittingButton(
     text: String,
     isSubmitting: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Button(
         onClick = onClick,
-        enabled = !isSubmitting,
-        modifier = Modifier.fillMaxWidth().handCursor(enabled = !isSubmitting),
+        enabled = enabled && !isSubmitting,
+        modifier = Modifier.fillMaxWidth().handCursor(enabled = enabled && !isSubmitting),
     ) {
         if (isSubmitting) {
             CircularProgressIndicator(
@@ -945,3 +978,9 @@ private val socialProgressSteps =
         OnboardingStep.Location,
         OnboardingStep.Profile,
     )
+
+/**
+ * The Profile step's line under "Gender". Locked (S2-4c): the profile editor's standard locked copy and
+ * nothing else; never a reason, so a recycled or shared address learns nothing about an earlier account.
+ */
+internal fun onboardingGenderNote(genderLocked: Boolean): String = if (genderLocked) GENDER_LOCKED_NOTE else "Needed for filters, Swipe and Playing Tonight."

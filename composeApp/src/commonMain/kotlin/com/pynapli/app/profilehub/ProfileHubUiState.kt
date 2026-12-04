@@ -9,6 +9,7 @@ import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.ReportHistoryItemDto
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SupportContactDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 
 @Immutable
 data class ProfileHubUiState(
@@ -53,7 +54,29 @@ data class ProfileHubUiState(
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val feedbackMessage: String? = null,
-)
+    // S2-4c gender lock: "Change your gender to X?" is up, waiting for the member to confirm the save.
+    val genderChangeConfirmVisible: Boolean = false,
+) {
+    /** The saved gender (one of the five), or "" while none is set (setting it is free). */
+    val savedGender: String
+        get() =
+            me
+                ?.profile
+                ?.gender
+                ?.takeIf { it in ProfileTaxonomies.genderKeys }
+                .orEmpty()
+
+    /**
+     * S2-4c: the one in-app change is used, so gender is read-only in the editor. The server decides
+     * (own ProfileDto.genderChangeAvailable) and refuses a change with GENDER_CHANGE_LOCKED anyway.
+     */
+    val genderLocked: Boolean
+        get() = savedGender.isNotEmpty() && me?.profile?.genderChangeAvailable == false
+
+    /** Saving this draft would use the one change, so it asks first. */
+    val genderChangeNeedsConfirm: Boolean
+        get() = savedGender.isNotEmpty() && !genderLocked && draft.gender.trim() != savedGender
+}
 
 @Immutable
 data class ProfileEditDraft(
@@ -63,10 +86,9 @@ data class ProfileEditDraft(
     // User-declared neighborhood / area label ("" = unset). Shown in the profile peek
     // meta row; self-declared, never derived from GPS.
     val neighborhood: String = "",
-    // Structured taxonomy key ("" = unset); the *Detail value only applies when the
-    // key is self_describe (ProfileTaxonomies).
+    // Structured taxonomy keys ("" = unset). Gender is required on save (one of the five);
+    // orientationDetail only applies when orientation is self_describe (ProfileTaxonomies).
     val gender: String = "",
-    val genderDetail: String = "",
     val orientation: String = "",
     val orientationDetail: String = "",
     val relationshipContext: String = "",

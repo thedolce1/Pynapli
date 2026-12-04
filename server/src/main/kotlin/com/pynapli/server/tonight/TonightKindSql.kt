@@ -11,7 +11,7 @@ import com.pynapli.shared.network.dto.TonightMemberKinds
  */
 internal object TonightKindSql {
     /**
-     * The single kinds of [profile]'s declared gender; empty for self-describe or no gender. Delegates to
+     * The single kinds of [profile]'s declared gender; empty while none is picked. Delegates to
      * the shared [MemberKindSql.singleKinds] (S2-4a: Swipe uses the same kinds), text unchanged.
      */
     fun singleKinds(profile: String): String = MemberKindSql.singleKinds(profile)

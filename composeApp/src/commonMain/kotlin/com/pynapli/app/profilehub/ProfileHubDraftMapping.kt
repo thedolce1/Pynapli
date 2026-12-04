@@ -13,9 +13,9 @@ internal fun ProfileDto.toDraft(): ProfileEditDraft =
         bio = bio.orEmpty(),
         neighborhood = neighborhood.orEmpty(),
         // Pre-taxonomy profiles may hold free text here; only structured keys map
-        // onto the chips, anything else starts unset rather than rendering a bogus chip.
+        // onto the chips, anything else starts unset rather than rendering a bogus chip. A legacy
+        // gender "self_describe" (retired in S2-4c) starts unset too, so saving asks for a pick.
         gender = gender.orEmpty().takeIf { it in ProfileTaxonomies.genderKeys }.orEmpty(),
-        genderDetail = genderDetail.orEmpty(),
         orientation = orientation.orEmpty().takeIf { it in ProfileTaxonomies.orientationKeys }.orEmpty(),
         orientationDetail = orientationDetail.orEmpty(),
         relationshipContext = relationshipContext.orEmpty(),
@@ -32,9 +32,9 @@ internal fun ProfileEditDraft.toRequest(): UpdateProfileRequestDto =
     UpdateProfileRequestDto(
         displayName = displayName.trim().emptyToNull(),
         birthdate = birthdate.trim().emptyToNull(),
-        // Sent even when empty: the editor holds the whole profile, and "" is how a field is cleared.
+        // Gender is required (validationError refuses a save without one), so it is always a key.
         gender = gender.trim(),
-        genderDetail = genderDetail.trim(),
+        // Sent even when empty: the editor holds the whole profile, and "" is how a field is cleared.
         orientation = orientation.trim(),
         orientationDetail = orientationDetail.trim(),
         relationshipContext = relationshipContext.trim(),
@@ -116,7 +116,10 @@ internal fun ProfileEditDraft.validationError(): String? {
         return "Neighborhood can be up to ${ProfileTaxonomies.NEIGHBORHOOD_MAX_LENGTH} characters."
     }
 
-    selfDescribeError(gender, genderDetail, "gender")?.let { return it }
+    // S2-4c: gender is required, one of the five (the server is still the authority).
+    if (gender.trim() !in ProfileTaxonomies.genderKeys) {
+        return GENDER_REQUIRED_MESSAGE
+    }
     selfDescribeError(orientation, orientationDetail, "orientation")?.let { return it }
 
     if (discoveryStyle.trim().lowercase() !in discoveryStyles) {
@@ -139,6 +142,8 @@ private fun selfDescribeError(
     }
     return null
 }
+
+internal const val GENDER_REQUIRED_MESSAGE = "Choose your gender. It's needed for filters, Swipe and Playing Tonight."
 
 private fun String.emptyToNull(): String? = takeIf { it.isNotEmpty() }
 

@@ -45,6 +45,18 @@ class ContactBlockTokens(
 
     fun exemptToken(userId: UUID): String = hmac(targetKeySpec, "exempt:$userId")
 
+    /**
+     * S2-4c gender lock fingerprint (V154 gender_lock_fingerprints): HMAC-SHA256(K2,
+     * "gender-lock:" + [kind] + ":" + [value]), where [value] is `users.email_hash` for kind `email`
+     * and the provider subject for `google` / `apple`. The "gender-lock:" prefix keeps it apart from
+     * every other K2 token, so a fingerprint never equals a contact or target token. Never stored with
+     * a user id, never returned by an API, never logged.
+     */
+    fun genderLockFingerprint(
+        kind: String,
+        value: String,
+    ): String = hmac(targetKeySpec, "gender-lock:$kind:$value")
+
     private fun hmac(
         key: SecretKeySpec,
         value: String,

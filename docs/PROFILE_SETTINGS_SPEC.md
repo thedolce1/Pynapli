@@ -112,14 +112,90 @@ structured-chips-plus-self-describe pattern, with option lists tuned for the
 swingers lifestyle community; accounts stay individual — couple dynamics come
 from partner linking and discovery style, never a "couple" gender):
 
-- Gender: Man, Woman, Trans Man, Trans Woman, Non-Binary, + free-text
-  self-describe.
+- Gender (required, founder decision 2026-12-03, S2-4c): Man, Woman, Trans Man,
+  Trans Woman, Non-Binary. No self-describe and no "unset": every member has one
+  of the five, because filters, Swipe "Looking for" / "Who can like me" and
+  Playing Tonight all read member kinds from it, and a member with no kind could
+  only be matched by "anyone". New members pick it on the sign-up "Your profile"
+  step (Done stays off until one is picked); an existing member without one (or
+  with a legacy self-described gender, cleared by V150) gets a full-screen,
+  non-dismissable "Pick your gender" screen before the main app on Android, iOS,
+  web and desktop. The server refuses any other key (`INVALID_GENDER`) and refuses
+  clearing a gender once set; `profiles.gender_detail` is no longer read or written
+  (the column stays).
 - Orientation: Straight, Heteroflexible, Bicurious, Bisexual, Pansexual, Gay,
-  Lesbian, Queer, + free-text self-describe.
+  Lesbian, Queer, + free-text self-describe (unchanged).
 
-Both fields store the structured key for filtering; self-describe stores the
-custom label alongside a `self_describe` key and is excluded from structured
-filters.
+Orientation stores the structured key for filtering; self-describe stores the
+custom label (`orientation_detail`) alongside a `self_describe` key and is
+excluded from structured filters.
+
+Gender change lock (founder decision 2026-12-03, Bumble-style but stricter):
+
+- Setting a gender from none (sign-up step or the Pick-your-gender screen) is free.
+- After that the member gets exactly one change in the app, from the profile
+  editor. The editor shows "You can change this once. After that, contact support."
+  and a save that changes it asks first: "Change your gender to X? You can't change
+  it again in the app."
+- Once used, gender is read-only in the editor with "Contact support to change your
+  gender." and a Contact support link. The server refuses any further member change
+  with `GENDER_CHANGE_LOCKED` (409); re-saving the same gender is not a change.
+- Why: gender drives who sees whom (filters, member kinds, "Who can like me"), so a
+  member cycling it could probe other people's preferences or dodge their filters.
+  One change covers a genuine correction or transition; anything after that goes
+  through support (`POST /v1/admin/users/{userId}/gender`, senior admin + MFA +
+  reason, audited).
+- Every set or change is a row in `profile_gender_changes` (V151: from, to, source
+  `onboarding` / `gate` / `editor` / `support`, plus `restored` since V153, the admin id for support). One
+  `editor` or `restored` row means locked; a support change does not give the member a new one.
+  The history goes with the account on deletion and is shown in the admin user
+  lookup (a moderation signal: TRUST_AND_SAFETY_SPEC).
+- The own profile (`GET /v1/me`) carries `genderChangeAvailable`; public profiles
+  never do. The rule is enforced atomically (the profile row is locked for the
+  write), so two concurrent changes cannot both use the one change.
+- A real change (the editor change or a support change; never a first set)
+  withdraws what was banked under the old gender, in the same transaction: the
+  member's unanswered likes and Pineapple Likes are retired (they leave the
+  other person's Likes You; Pineapple Likes are not refunded), their live Psync
+  session is cancelled exactly as account deletion cancels it (a cancelled session
+  never resolves, so likes swiped in it are never delivered; a Pineapple Like spent
+  in it is refunded by the usual sweep because it was never delivered; the linked
+  partner's shared session ends too), and their live or scheduled Playing Tonight
+  session ends, deleting only the check-in on a session ending now (anyone's
+  check-in on any other session is untouched). Likes that already became matches
+  stay.
+- Deleting and re-registering does not reset the lock (founder decision
+  2026-12-03): on deletion the server keeps, for 12 months, a keyed one-way code
+  of the account's email address, of the address's canonical form, and of its
+  Google / Apple sign-in, each with its gender (`gender_lock_fingerprints`, no
+  user id). The canonical form (V155 `users.email_canonical_hash`, set at sign-up)
+  strips a `+tag` on every domain and, for gmail.com / googlemail.com, the dots in
+  the local part (googlemail.com reads as gmail.com), so `alex.smith+2@googlemail.com`
+  matches a deleted `alexsmith@gmail.com`; dots on other domains are kept. A new
+  account (or a first Google / Apple link to an account with no gender yet) that
+  matches starts with that gender, recorded as `restored`, which uses the one
+  in-app change.
+- The restore is silent (privacy: an address can be recycled or shared). The
+  sign-up "Your profile" step shows the gender picked and read-only with the
+  standard locked copy, "Contact support to change your gender.", and never asks
+  again; nothing in the app, the API or the data export says the gender came
+  from another account (the export labels a `restored` row "Set by Pynapli").
+  Only support and account deletion may ever clear or rewrite a stored gender
+  outside these rules (a stored value outside the five reads as none).
+- Fingerprint rows are not linkable to the deleted account: `created_at` is the
+  start of the deletion's UTC month and `expires_at` that plus 12 months (never
+  the instant, which would equal `users.deleted_at`, nor the day, which could
+  single out a quiet day's one deletion); the row id is random; and the rows are
+  written in their own transaction before the deletion's, so they share no
+  transaction id (`xmin`) with the anonymised account.
+- Accepted residuals (S2-4c review): a brand-new address or a new Google / Apple
+  account starts fresh (photo verification and reports are the backstop); a like
+  sent concurrently with one's own gender change may survive it (the retirement is
+  set-based, without the per-pair lock); rotating K2 (the contact block target key)
+  silently invalidates every fingerprint, so the lock resets for everyone deleted
+  before the rotation; and a fresh account that later links a previously deleted
+  Google / Apple subject is not reconciled when it already has a gender (a link
+  restores only into an account with none).
 
 Rules:
 
@@ -633,6 +709,11 @@ Client-local:
 - [x] Bottom nav does not include Profile.
 - [x] Profile editing exists.
 - [x] `PATCH /v1/me/profile` is partial for every field: an unsent field keeps its stored value; an empty string or empty list clears an optional one; a name or birthdate can be changed but not cleared; a self-describe detail is kept only while its key is unchanged.
+- [x] Gender is required, one of five, with no self-describe (S2-4c, 2026-12-03; V150 clears legacy `self_describe`): sign-up Profile step requires it, existing members without one get the "Pick your gender" screen (`GenderGateStateHolder`), the server refuses other keys and clearing (`INVALID_GENDER`). Written, not yet built or run.
+- [x] Gender change lock (S2-4c, 2026-12-03; V151 `profile_gender_changes`): first set free, one editor change with a confirm, then `GENDER_CHANGE_LOCKED` and read-only with a support link; support can change it (`POST /v1/admin/users/{userId}/gender`, audited in the change's transaction; the same gender writes nothing). `GenderLockIntegrationTest`, `ProfileServiceTest`, `AdminUserLookupServiceTest`, `ProfileHubStateHolderTest`. Written, not yet built or run.
+- [x] Gender change consequences (S2-4c review, 2026-12-03; V152): a real change retires unanswered likes / Pineapple Likes (`retired_reason = 'gender_changed'`, out of Likes You, no refund) and ends live Tonight sessions; matches untouched; first set retires nothing. `GenderChangeConsequencesIntegrationTest`. Written, not yet built or run.
+- [x] Deletion fingerprint (S2-4c review, founder decision 2026-12-03; V153 `restored`, V154 `gender_lock_fingerprints`, 12 months, purged by `DataRetentionService`): re-registering with the same address or Google / Apple sign-in restores the gender, already locked; the sign-up Profile step shows it read-only. `GenderLockFingerprintIntegrationTest`, `OnboardingStateHolderTest`. The data export lists the gender history (`genderChanges`). Written, not yet built or run.
+- [x] Fingerprint review fixes (S2-4c, 2026-12-03; V155): month-truncated UTC timestamps, random ids and their own transaction (not joinable to the deleted account); a canonical-address fingerprint kind (`email_canonical`, `+tag` / Gmail-dot aliases; `CanonicalEmailTest`); a silent restore (standard locked copy, export "Set by Pynapli"); a change also cancels live Psync and deletes only the check-ins of the Tonight sessions it ends (`GenderChangeConsequencesIntegrationTest`). Written, not yet built or run.
 - [x] Profile editor Lifestyle section is swinger-first and optional: one Experience level, Swap, Room, other terms (age-gated), plus a Boundaries section (ask first / not for me per curated item, not age-gated). Profile detail shows a grouped Lifestyle block; the partner preview shows the linked partner's own orientation, experience and swap/room (profile detail only, never Grid cards or the Tonight feed).
 - [x] Partner management exists.
 - [x] Private album management exists.

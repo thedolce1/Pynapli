@@ -34,7 +34,6 @@ internal fun ResultSet.toPublicProfileRecord(): PublicProfileRecord {
         bio = getString("bio"),
         neighborhood = getString("neighborhood"),
         gender = getString("gender"),
-        genderDetail = getString("gender_detail"),
         orientation = getString("orientation"),
         orientationDetail = getString("orientation_detail"),
         relationshipContext = getString("relationship_context"),
@@ -67,7 +66,6 @@ internal fun ResultSet.toMeRecord(): MeRecord {
                 bio = getString("bio"),
                 neighborhood = getString("neighborhood"),
                 gender = getString("gender"),
-                genderDetail = getString("gender_detail"),
                 orientation = getString("orientation"),
                 orientationDetail = getString("orientation_detail"),
                 relationshipContext = getString("relationship_context"),
@@ -82,6 +80,7 @@ internal fun ResultSet.toMeRecord(): MeRecord {
                 visibilityStatus = getString("visibility_status"),
                 ageVerified = getBoolean("age_verified"),
                 lookingFor = getStringList("looking_for"),
+                genderChangeAvailable = getBoolean("gender_change_available"),
             ),
         discoverySettings =
             DiscoverySettingsRecord(

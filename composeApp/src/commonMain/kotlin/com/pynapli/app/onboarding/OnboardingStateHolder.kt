@@ -11,6 +11,7 @@ import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 import com.pynapli.shared.settings.InMemoryUnderageStopStore
 import com.pynapli.shared.settings.OnboardingProgressStore
 import com.pynapli.shared.settings.PendingSignup
@@ -33,14 +34,16 @@ import kotlin.time.ExperimentalTime
  * founder's Grindr reference capture (2026-06-10): the birthday is typed into
  * DD/MM/YYYY fields (DD/MM/YYYY ordering founder-confirmed for the future Europe
  * launch), policies are reviewed on a dedicated step with read links and a single
- * Accept, and photo + display name share one skippable "Your profile" step.
+ * Accept, and photo + display name + gender share one "Your profile" step. Photo and name are
+ * skippable; gender is required (S2-4c, founder decision 2026-12-03), so Done waits for it.
  *
  * Steps: Dob -> (UnderageStop) -> Policies -> Account -> VerifyEmail -> Location -> Profile -> grid.
  * An underage visitor is stopped before any account data is collected. Account starts the
  * sign-up without creating anything; VerifyEmail takes the emailed 6-digit code, and only then
  * does the account (and the session) exist ("Membership privacy": the server answers the same
  * whether or not the address already has an account, so the copy here never says which).
- * Everything after VerifyEmail is skippable — "do it all later" lands on the grid in seconds.
+ * Everything after VerifyEmail is skippable except the gender on the Profile step — "do it all
+ * later" still lands on the grid in seconds.
  * Sign-in mode bypasses the stepper entirely.
  *
  * Continue with Google / Apple ([continueWithSocial]): a known identity signs straight in. An
@@ -230,6 +233,7 @@ class OnboardingStateHolder(
                             ?.userId,
                     )
                     _state.update { it.copy(isSubmitting = false, errorMessage = null, step = OnboardingStep.Location) }
+                    prefillSavedProfile()
                 }
 
                 // The auth screen is already on the sign-in form with the neutral notice.
@@ -456,6 +460,15 @@ class OnboardingStateHolder(
     }
 
     /**
+     * The Profile step's gender chip (S2-4c: required, one of five). Anything else is ignored, and so is
+     * every tap while the gender is locked (preset by the server: [OnboardingUiState.genderLocked]).
+     */
+    fun selectGender(key: String) {
+        if (key !in ProfileTaxonomies.genderKeys || _state.value.genderLocked) return
+        _state.update { it.copy(gender = key, errorMessage = null) }
+    }
+
+    /**
      * Starts the sign-up; on success moves to the code step. Nothing exists on the server yet
      * and no session is created; the password is dropped from memory here.
      */
@@ -576,6 +589,7 @@ class OnboardingStateHolder(
                     step = OnboardingStep.Location,
                 )
             }
+            prefillSavedProfile()
         } else {
             failedCodeSubmissions++
             val spent = failedCodeSubmissions >= CODE_ATTEMPTS_PER_SIGNUP
@@ -674,23 +688,38 @@ class OnboardingStateHolder(
     }
 
     /**
-     * Finishes the consolidated "Your profile" step: saves the display name when
-     * one was typed (photo upload already ran through the media flow), then
-     * releases the user to the grid. A blank name just skips — the spec keeps
-     * every post-auth step optional.
+     * Finishes the consolidated "Your profile" step: saves the gender (required, S2-4c) and the
+     * display name when one was typed (photo upload already ran through the media flow) in one
+     * profile update, then releases the user to the grid. A blank name is simply not sent. Without a
+     * gender nothing is saved: Done is off, and the keyboard's Done lands here with a prompt.
      */
     suspend fun finishProfile() {
         val current = _state.value
         if (current.isSubmitting) return
-        val name = current.displayName.trim()
-        if (name.isEmpty()) {
-            finish()
+        if (!current.profileStepComplete) {
+            _state.update { it.copy(errorMessage = GENDER_REQUIRED_MESSAGE) }
             return
         }
+        val name = current.displayName.trim().takeIf { it.isNotEmpty() }
         _state.update { it.copy(isSubmitting = true, errorMessage = null) }
-        when (val result = profileRepository.updateDisplayName(name)) {
+        val first = profileRepository.saveProfileStep(displayName = name, gender = current.gender, genderSource = GENDER_SOURCE_ONBOARDING)
+        val result =
+            if (first is AppResult.Failure && first.error.code == GENDER_CHANGE_LOCKED_CODE) {
+                // The account already has a locked gender (preset by the server) that /me did not deliver
+                // in time: adopt it and save once more with it.
+                prefillSavedProfile()
+                val locked = _state.value
+                if (locked.genderLocked) {
+                    profileRepository.saveProfileStep(displayName = name, gender = locked.gender, genderSource = GENDER_SOURCE_ONBOARDING)
+                } else {
+                    first
+                }
+            } else {
+                first
+            }
+        when (result) {
             is AppResult.Success -> {
-                _state.update { it.copy(isSubmitting = false, displayName = name) }
+                _state.update { it.copy(isSubmitting = false, displayName = name.orEmpty()) }
                 finish()
             }
 
@@ -756,7 +785,7 @@ class OnboardingStateHolder(
         if (progress.userId != sessionUserId) return
 
         // Take the screen first (B3): the stepper holds it while /me is in flight, so the grid never
-        // shows in between. The saved name arrives after.
+        // shows in between. The saved name (and a gender already picked) arrive after.
         signupRanThisSession = true
         _state.update {
             it.copy(
@@ -765,16 +794,34 @@ class OnboardingStateHolder(
                 errorMessage = null,
             )
         }
-        val savedName =
+        prefillSavedProfile()
+    }
+
+    /**
+     * Fills the Profile step from the account's own profile (`/me`): the saved name and gender, without
+     * overwriting what the person already typed or picked while /me was in flight. S2-4c: an account
+     * created with an identifier of a deleted account starts with that account's gender, already
+     * locked (`genderChangeAvailable == false`); then the gender is shown picked and read-only
+     * ([OnboardingUiState.genderLocked]) and is never asked again. Offline: no prefill, which is harmless
+     * (saving again later is idempotent, and a locked gender is adopted at Done: [finishProfile]).
+     */
+    private suspend fun prefillSavedProfile() {
+        val saved =
             when (val me = profileRepository.getMe()) {
-                is AppResult.Success ->
-                    me.value.profile.displayName
-                        .orEmpty()
-                // Offline resume: no prefill, which is harmless (saving again later is idempotent).
-                is AppResult.Failure -> ""
-            }
-        // Never overwrite what the person started typing while /me was in flight.
-        _state.update { if (it.displayName.isEmpty()) it.copy(displayName = savedName) else it }
+                is AppResult.Success -> me.value.profile
+                is AppResult.Failure -> null
+            } ?: return
+        val savedName = saved.displayName.orEmpty()
+        val savedGender = saved.gender?.takeIf { it in ProfileTaxonomies.genderKeys }.orEmpty()
+        val locked = savedGender.isNotEmpty() && !saved.genderChangeAvailable
+        _state.update {
+            it.copy(
+                displayName = it.displayName.ifEmpty { savedName },
+                // A locked gender always wins over a chip picked meanwhile: the server would refuse it.
+                gender = if (locked) savedGender else it.gender.ifEmpty { savedGender },
+                genderLocked = locked,
+            )
+        }
     }
 
     /**
@@ -874,6 +921,10 @@ class OnboardingStateHolder(
         const val MIN_PASSWORD_LENGTH = PasswordRules.MIN_LENGTH
         const val MAX_PHOTO_NUDGE_SESSIONS = 3
         const val DISPLAY_NAME_MAX_LENGTH = 15
+        const val GENDER_REQUIRED_MESSAGE = "Choose your gender to finish."
+
+        // The server's refusal of a gender change once the in-app change is used (S2-4c).
+        private const val GENDER_CHANGE_LOCKED_CODE = "GENDER_CHANGE_LOCKED"
         const val SIGNUP_CODE_LENGTH = 6
 
         /** The server keeps a started sign-up this long (EmailSignupService.PENDING_LIFETIME). */
@@ -1024,6 +1075,11 @@ data class OnboardingUiState(
     // A Google / Apple sign-up in progress: which provider finishes it at Policies. Null for email.
     val socialProvider: SocialProvider? = null,
     val displayName: String = "",
+    // The Profile step's gender key ("" until one of the five is picked; required, S2-4c).
+    val gender: String = "",
+    // S2-4c: the account already has a gender that cannot change in the app (preset by the server's
+    // gender lock): the chips show it picked and read-only, with the standard locked copy and no reason.
+    val genderLocked: Boolean = false,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val photoNudgeEligible: Boolean = false,
@@ -1031,6 +1087,10 @@ data class OnboardingUiState(
     // [OnboardingStateHolder.holdsMainSurfaces].
     val sessionSettledFor: String? = null,
 ) {
+    /** The Profile step can finish: one of the five genders is picked (photo and name stay optional). */
+    val profileStepComplete: Boolean
+        get() = !ProfileTaxonomies.needsGender(gender)
+
     val dobComplete: Boolean
         get() = dobDay.isNotEmpty() && dobMonth.isNotEmpty() && dobYear.length == 4 && !dobWheelUntouched
 
@@ -1043,7 +1103,16 @@ data class OnboardingUiState(
 }
 
 interface OnboardingProfileRepository {
-    suspend fun updateDisplayName(displayName: String): AppResult<MeDto>
+    /**
+     * One profile update for the Profile step and the gender gate: the gender (required, one of
+     * five) and, when not null, the display name. A null name leaves the stored one unchanged.
+     * [genderSource] labels the server's gender history row ("onboarding" or "gate"; S2-4c lock).
+     */
+    suspend fun saveProfileStep(
+        displayName: String?,
+        gender: String,
+        genderSource: String,
+    ): AppResult<MeDto>
 
     suspend fun getMe(): AppResult<MeDto>
 }
@@ -1051,7 +1120,14 @@ interface OnboardingProfileRepository {
 class ApiOnboardingProfileRepository(
     private val apiClient: PynapliApiClient,
 ) : OnboardingProfileRepository {
-    override suspend fun updateDisplayName(displayName: String): AppResult<MeDto> = apiClient.updateProfile(UpdateProfileRequestDto(displayName = displayName))
+    override suspend fun saveProfileStep(
+        displayName: String?,
+        gender: String,
+        genderSource: String,
+    ): AppResult<MeDto> =
+        apiClient.updateProfile(
+            UpdateProfileRequestDto(displayName = displayName, gender = gender, genderSource = genderSource),
+        )
 
     override suspend fun getMe(): AppResult<MeDto> = apiClient.getMe()
 }

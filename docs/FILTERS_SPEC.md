@@ -179,8 +179,12 @@ Gender, Orientation, then Partner (`SwipePartnerFiltersTest`).
 
 Filters:
 
-- Partner's gender (multi-select, the same structured gender keys as Gender; self-describe is not an
-  option and never matches)
+- Partner's gender (multi-select, the same five gender keys as Gender). Since S2-4c (2026-12-03) the
+  self-describe gender is retired: a stale `self_describe` value in `genders` or `partnerGenders`
+  (sent by an old client or kept in a saved Grid/Swipe filter) is dropped silently by the server
+  (`withoutRetiredGenders`, also on saved-filter normalisation) and ignored by the clients when a saved
+  filter loads; any other unknown gender key is still `400`. Orientation's self-describe is unchanged
+  (not a filter option, rejected).
 - Partner's age range (18 to 99, like Age)
 - Partner's orientation (multi-select, the same structured keys as Orientation)
 - Partner photo verified
@@ -212,13 +216,16 @@ Rules:
 - "No single men" drops people whose **own** declared gender is `man` or `trans_man` and who have no
   linked partner shown to this viewer (same gate). The shortcuts follow gender identity (founder
   decision 2026-11-27): "Single men" selects `man` + `trans_man`, "Single women" selects `woman` +
-  `trans_woman`, on Grid, Swipe and Psync. Non-binary and every other gender key, and no declared
-  gender, are untouched by the shortcuts (reachable through the Gender section). Men visibly linked
+  `trans_woman`, on Grid, Swipe and Psync. Non-binary is untouched by the shortcuts (reachable
+  through the Gender section). **"No single men" fails closed** (S2-4c review, 2026-12-03): a single
+  with no gender (NULL, or a key outside the five) counts as a single man and is dropped; only a
+  single whose gender is `woman`, `trans_woman` or `non_binary` stays. Men visibly linked
   to a partner still show. A man whose partner is hidden from the viewer reads as single on his tile,
-  and is treated as single. The partner mini's letter marks are unchanged. SQL: `gender IS NULL OR
-  gender NOT IN ('man', 'trans_man') OR` a visible partner (`PartnerFilterSql`); proof:
-  `PartnerFiltersVisibilityIntegrationTest` (single trans man out, single trans woman and
-  non-binary in), `PartnerFiltersClientTest`. Quick row placement:
+  and is treated as single. The partner mini's letter marks are unchanged. SQL: `COALESCE(gender IN
+  ('woman', 'trans_woman', 'non_binary'), false) OR` a visible partner (`PartnerFilterSql`, the
+  allow-list generated from `ProfileTaxonomies`); proof: `PartnerFiltersVisibilityIntegrationTest`
+  (single trans man out, single trans woman and non-binary in; a single with no gender or a legacy key
+  out, a linked member with no gender in), `PartnerFiltersClientTest`. Quick row placement:
   last, after Verified (Filters · Online · Favorites · Fresh · Tonight · Verified · No single men),
   scrolling sideways.
 - Per viewer: never served from the shared rank cache (like Linked); in both rank-cache keys, the
@@ -718,7 +725,7 @@ Do not rely on bios for filtering.
 - [x] Swipe filters support flexible vs dealbreaker behavior. `SwipeDeckRequestDto.dealbreakers: Set<String>` accepts canonical keys via `SwipeDealbreakerKey` (`age`, `distance`, `verified`, `discoveryStyles`, `intents`, `linkedOnly`); unknown keys throw `INVALID_SWIPE_FILTER`. `SwipeService.queryDeck` runs a relaxed second pass when the first-pass result is below `max(limit/3, 3)` AND any non-dealbreaker filter could relax. Non-dealbreaker fields are cleared on the retry and radius widens (2x, capped at `MAX_RADIUS_METERS`) when distance is not a dealbreaker; dealbreaker fields are preserved on both passes. Coverage in `SwipeServiceTest` "deckQueryRelaxesNonDealbreakerFiltersWhenResultIsLow", "deckQueryDoesNotRelaxWhenAllFiltersAreDealbreakers", "deckQueryDoesNotRelaxWhenResultMeetsThreshold", "deckQueryRelaxationPreservesDealbreakerFiltersOnRetry", "deckQueryRelaxationWidensRadiusWhenDistanceIsNotDealbreaker", "deckQueryRelaxesViaRadiusWhenDistanceIsNotDealbreakerEvenIfOtherFiltersAre".
 - [x] Linked does not automatically imply together.
 - [x] No couple cards are generated from filters.
-- [x] Gender and orientation are discovery filters on both Grid and Swipe (founder decision 2026-06-14). The server filters `profiles.gender` / `profiles.orientation` with a hard match (`= ANY(selected)`), options sourced from the shared `ProfileTaxonomies` (self-describe is a free-text profile value and is not a filter option, so self-describe profiles never match a structured gender/orientation filter); on Grid the values feed the candidate-cache class. Surfaced as Gender/Orientation chip sections in both the Grid and Swipe filter sheets. Covered by `GridAndSwipeRepositoryIntegrationTest` "grid query with genders hard-filters to matching gender" + "...orientations..." + "swipe deck with genders hard-filters to matching gender", and client serialization round-trips (`GridStateHolderTest`, `SwipeFiltersTest`). This does not change the rule against inferring couple composition from gender alone.
+- [x] Gender and orientation are discovery filters on both Grid and Swipe (founder decision 2026-06-14). The server filters `profiles.gender` / `profiles.orientation` with a hard match (`= ANY(selected)`), options sourced from the shared `ProfileTaxonomies` (self-describe is a free-text profile value and is not a filter option, so self-describe profiles never match a structured gender/orientation filter; since S2-4c, 2026-12-03, gender has no self-describe and is required, and a stale `self_describe` gender filter value is dropped silently); on Grid the values feed the candidate-cache class. Surfaced as Gender/Orientation chip sections in both the Grid and Swipe filter sheets. Covered by `GridAndSwipeRepositoryIntegrationTest` "grid query with genders hard-filters to matching gender" + "...orientations..." + "swipe deck with genders hard-filters to matching gender", and client serialization round-trips (`GridStateHolderTest`, `SwipeFiltersTest`). This does not change the rule against inferring couple composition from gender alone.
 - [x] Basic intent/discovery controls exist for free users via the always-visible chip row (Online, Fresh, Tonight, Verified, plus the Favorites view chip; G2-1 removed the dead Singles/Linked quick-filter ids) and the Filters sheet (Distance, Age, Presence, Who = Singles / Linked, Trust, Intent). The Intent group surfaces both `profiles.discovery_style` values (Solo / Together / Open to both / Social) and `profiles.intents TEXT[]` values (Dating / Chat first / Events / Open to singles / Open to couples / Open to linked partners / Open to groups, V40 migration). Server coverage in `GridAndSwipeRepositoryIntegrationTest` "discoveryStyles filters to matching style" + "intents filters to overlapping intent and excludes empty profiles"; client coverage in `GridStateHolderTest.applyingDiscoveryStylesSerializesToServerValues` + `applyingIntentsSerializesToCanonicalTokens`.
 - [x] Safety filters are not paywalled.
 - [x] Lifestyle terms are documented and filterable; the filter sheet exposes a "Glossary" affordance next to the Lifestyle section title that opens a modal listing the canonical definitions sourced from `LANGUAGE_AND_TAXONOMY_SPEC` (LIFESTYLE_GLOSSARY in `GridFiltersSheet.kt`).

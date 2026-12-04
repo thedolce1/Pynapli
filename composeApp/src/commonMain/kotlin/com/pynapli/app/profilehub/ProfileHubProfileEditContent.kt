@@ -70,7 +70,6 @@ internal fun ProfileEditContent(
     onBioChanged: (String) -> Unit,
     onNeighborhoodChanged: (String) -> Unit,
     onGenderChanged: (String) -> Unit,
-    onGenderDetailChanged: (String) -> Unit,
     onOrientationChanged: (String) -> Unit,
     onOrientationDetailChanged: (String) -> Unit,
     onRelationshipContextChanged: (String) -> Unit,
@@ -88,6 +87,8 @@ internal fun ProfileEditContent(
     // S2-4a "Looking for".
     onToggleLookingFor: (String) -> Unit = {},
     onLookingForAnyone: () -> Unit = {},
+    // S2-4c: the locked gender's "Contact support" link.
+    onContactSupport: () -> Unit = {},
 ) {
     val ageVerified = state.me?.profile?.ageVerified == true
 
@@ -169,19 +170,30 @@ internal fun ProfileEditContent(
             }
 
             item {
+                // Required (S2-4c): one of the five, no unset; saving without one shows GENDER_REQUIRED_MESSAGE.
+                // Setting it is free; changing it is allowed once in the app, then it is read-only.
                 ProfileHubSection("Gender") {
-                    KeyChipFlow(
-                        options = ProfileTaxonomies.genderOptions,
-                        selectedKey = state.draft.gender,
-                        onSelected = onGenderChanged,
-                    )
-                    if (state.draft.gender == ProfileTaxonomies.SELF_DESCRIBE) {
-                        ProfileTextField(
-                            value = state.draft.genderDetail,
-                            onValueChange = onGenderDetailChanged,
-                            label = "Describe your gender",
-                            supportingText = "Shown on your profile; not used by filters.",
+                    if (state.genderLocked) {
+                        KeyChipFlow(
+                            options = ProfileTaxonomies.genderOptions.filter { it.key == state.savedGender },
+                            selectedKey = state.savedGender,
+                            onSelected = {},
+                            enabled = false,
                         )
+                        GenderNote(GENDER_LOCKED_NOTE)
+                        TextButton(
+                            onClick = onContactSupport,
+                            modifier = Modifier.padding(horizontal = 4.dp).handCursor(),
+                        ) {
+                            Text("Contact support")
+                        }
+                    } else {
+                        KeyChipFlow(
+                            options = ProfileTaxonomies.genderOptions,
+                            selectedKey = state.draft.gender,
+                            onSelected = onGenderChanged,
+                        )
+                        if (state.savedGender.isNotEmpty()) GenderNote(GENDER_CHANGE_ONCE_NOTE)
                     }
                 }
             }
@@ -321,10 +333,25 @@ private fun EditGroupLabel(text: String) {
 }
 
 @Composable
+private fun GenderNote(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    )
+}
+
+/** S2-4c gender lock copy. */
+internal const val GENDER_CHANGE_ONCE_NOTE = "You can change this once. After that, contact support."
+internal const val GENDER_LOCKED_NOTE = "Contact support to change your gender."
+
+@Composable
 private fun KeyChipFlow(
     options: List<ProfileTaxonomies.Option>,
     selectedKey: String,
     onSelected: (String) -> Unit,
+    enabled: Boolean = true,
 ) {
     FlowRow(
         modifier =
@@ -338,7 +365,7 @@ private fun KeyChipFlow(
             PynapliPill(
                 text = option.label,
                 selected = option.key == selectedKey,
-                onClick = { onSelected(option.key) },
+                onClick = if (enabled) ({ onSelected(option.key) }) else null,
             )
         }
     }

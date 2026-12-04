@@ -86,4 +86,49 @@ class AccountDataExportContentsIntegrationTest {
             listOf("secret-push-token-123", "access_token_hash", "refresh_token_hash", "password_hash", "device_token", "storage_object_key")
                 .forEach { secret -> assertFalse(text.contains(secret), "export must not contain $secret") }
         }
+
+    @Test
+    fun theExportListsGenderChangesAndLabelsLikesWithdrawnByAChange() =
+        runBlocking<Unit> {
+            val me = auth.signUpVerified("gender-export@example.com", "export-password-1")
+            val other = auth.signUpVerified("gender-other@example.com", "export-password-1")
+            val myId = UUID.fromString(me.user.userId)
+            val otherId = UUID.fromString(other.user.userId)
+            sql("INSERT INTO profile_gender_changes (user_id, from_gender, to_gender, source) VALUES (?, NULL, 'man', 'onboarding')", myId)
+            sql("INSERT INTO profile_gender_changes (user_id, from_gender, to_gender, source) VALUES (?, NULL, 'man', 'restored')", myId)
+            sql(
+                "INSERT INTO profile_gender_changes (user_id, from_gender, to_gender, source, changed_by) VALUES (?, 'man', 'woman', 'support', 'ops-internal-admin-7')",
+                myId,
+            )
+            sql(
+                "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, rewound_at, retired_reason) VALUES (?, ?, ?, 'like', now(), 'gender_changed')",
+                UUID.randomUUID(),
+                myId,
+                otherId,
+            )
+
+            val text =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                    metInPersonAccountData =
+                        com.pynapli.server.metinperson.MetInPersonAccountData
+                            .localDevelopment(),
+                ).buildArchive(myId).bytes.decodeToString()
+            val document = Json.parseToJsonElement(text).jsonObject
+
+            val changes = document["genderChanges"] as JsonArray
+            assertEquals(3, changes.size)
+            assertTrue(text.contains("Set when you signed up"))
+            // A restored gender reads neutrally: nothing says it came from a deleted account.
+            assertTrue(text.contains("Set by Pynapli"))
+            val changesText = changes.toString()
+            assertFalse(changesText.contains("deleted", ignoreCase = true), "a restored gender never mentions a deleted account")
+            assertFalse(changesText.contains("restored", ignoreCase = true))
+            assertTrue(text.contains("Changed by Pynapli support"))
+            assertFalse(text.contains("ops-internal-admin-7"), "the admin behind a support change is not exported")
+            assertTrue(text.contains("withdrawn when you changed your gender"))
+        }
 }

@@ -4,6 +4,7 @@ import com.pynapli.server.auth.security.PasswordHash
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.profile.GenderLockFingerprints
 import java.sql.Connection
 import java.sql.Date
 import java.sql.SQLException
@@ -16,6 +17,9 @@ import javax.sql.DataSource
 
 class JdbcEmailSignupRepository(
     private val dataSource: DataSource,
+    // S2-4c: a new account whose address matches a deleted account's gender lock fingerprint starts
+    // with that gender (GenderLockFingerprints). Required, so a dropped wiring fails the build.
+    private val genderLockFingerprints: GenderLockFingerprints,
 ) : EmailSignupRepository {
     private val users = JdbcAuthUserActions(dataSource)
     private val placeholderEnsured = AtomicBoolean(false)
@@ -172,6 +176,7 @@ class JdbcEmailSignupRepository(
     override suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -199,6 +204,9 @@ class JdbcEmailSignupRepository(
                             privacyAcceptedAt = pending.acceptedAt,
                             privacyVersion = pending.privacyVersion,
                             emailVerifiedAt = verifiedAt,
+                            emailCanonicalHash = emailCanonicalHash,
+                            genderLockFingerprints =
+                                genderLockFingerprints.of(emailHash = pending.emailHash, emailCanonicalHash = emailCanonicalHash),
                         )
                     // Every other sign-up of the address (other devices, other people) ends here.
                     prepareStatement("DELETE FROM pending_email_signups WHERE email_hash = ? AND $NOT_PLACEHOLDER").use { statement ->
@@ -229,6 +237,7 @@ class JdbcEmailSignupRepository(
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,
@@ -253,6 +262,8 @@ class JdbcEmailSignupRepository(
                         privacyAcceptedAt = acceptedAt,
                         privacyVersion = privacyVersion,
                         emailVerifiedAt = verifiedAt,
+                        emailCanonicalHash = emailCanonicalHash,
+                        genderLockFingerprints = genderLockFingerprints.of(emailHash = emailHash, emailCanonicalHash = emailCanonicalHash),
                     )
                 }
             }

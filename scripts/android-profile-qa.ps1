@@ -243,12 +243,16 @@ function Reset-DevProfileForEdit {
     $sql = @"
 UPDATE profiles
 SET display_name = 'Seb Dev',
-    gender = NULL, gender_detail = NULL,
+    gender = 'man', gender_detail = NULL,
     orientation = NULL, orientation_detail = NULL,
     bio = NULL,
     lifestyle_tags = NULL, logistics_tags = NULL, intents = NULL,
     age_verified_at = now(),
     updated_at = now()
+WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');
+-- S2-4c: gender is required (NULL would raise the Pick-your-gender gate) and can change once in
+-- the app; clearing the history gives every run its one change (man -> woman below).
+DELETE FROM profile_gender_changes
 WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');
 "@
     Invoke-DevSql $sql | Out-Null
@@ -256,6 +260,20 @@ WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');
     Invoke-DevSql "UPDATE discovery_settings SET partner_visibility = 'public' WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');" | Out-Null
     Set-DevViewerPartnerLink
     Write-Host "[ok] Reset + age-verified dev profile for a clean edit slate"
+}
+
+# S2-4c: the run uses the viewer's one in-app gender change (man -> woman). Put the seeded gender back
+# and clear the history so seed-dev-data.ps1 (which re-sends gender = man) is not refused with
+# GENDER_CHANGE_LOCKED afterwards.
+function Restore-DevViewerGender {
+    $viewerHash = Get-Sha256Base64Url $ViewerEmail
+    $sql = @"
+UPDATE profiles SET gender = 'man', updated_at = now()
+WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');
+DELETE FROM profile_gender_changes
+WHERE user_id = (SELECT id FROM users WHERE email_hash = '$viewerHash');
+"@
+    Invoke-DevSql $sql | Out-Null
 }
 
 function Get-ViewerSession {
@@ -397,9 +415,10 @@ $taxonomyXml = Capture-Stage "editTaxonomy" "02_edit_taxonomy"
 Assert-TextPresent $taxonomyXml "Orientation" "Edit taxonomy"
 
 # Stage 3: multi-select intents/logistics + the age-gated lifestyle chip.
+# In on-screen order (Intents, Lifestyle, Logistics): the helper only scrolls down.
 Scroll-And-Tap-Exact "Events"
-Scroll-And-Tap-Exact "Hosts"
 Scroll-And-Tap-Exact "ENM"
+Scroll-And-Tap-Exact "Hosts"
 $tagsXml = Capture-Stage "editTags" "03_edit_tags"
 Assert-TextPresent $tagsXml "Boundaries" "Edit tags"
 Assert-TextPresent $tagsXml "Logistics" "Edit tags"
@@ -408,6 +427,9 @@ Assert-TextPresent $tagsXml "Logistics" "Edit tags"
 # unique "Profile updated" band — not the edit screen's own "Edit profile" title —
 # signals a real save; a validation failure leaves the form open and times out here.
 Tap-Text "Save profile"
+# S2-4c: changing a set gender uses the one in-app change, so the save asks first.
+Wait-ForAnyText @("Change your gender to Woman?") 20 | Out-Null
+Tap-ExactText "Change"
 $savedWait = Wait-ForAnyText @("Profile updated") 45
 $savedXml = Capture-Stage "saved" "04_saved" $savedWait.Xml
 
@@ -430,6 +452,8 @@ Write-Host "[ok] Server confirmed the saved profile: gender=woman, orientation=b
 # Reopen the editor and confirm the saved chips render selected.
 Tap-Text "Edit profile"
 Wait-ForAnyText @("Display name") 45 | Out-Null
+# S2-4c: the one change is used, so gender is read-only with the support note.
+Scroll-Until-Text @("Contact support to change your gender.") | Out-Null
 Scroll-Until-Text @("Lifestyle") | Out-Null
 $reopenXml = Capture-Stage "editReopened" "05_edit_reopened"
 Assert-TextPresent $reopenXml "Lifestyle" "Edit reopened"
@@ -456,8 +480,10 @@ if ($partnerVisibility -ne "matches_only") {
 }
 Write-Host "[ok] Server confirmed partner visibility = matches_only"
 
-# Restore the shared dev environment: the viewer is single by default outside this QA.
+# Restore the shared dev environment: the viewer is single by default outside this QA, and keeps
+# the seeded gender with its one change unused.
 Clear-DevViewerPartnerLink
+Restore-DevViewerGender
 
 Write-Summary @{
     baseUrl = $BaseUrl

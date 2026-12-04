@@ -9,6 +9,7 @@ import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.JdbcEmailSignupRepository
 import com.pynapli.server.auth.security.PasswordHasher
 import com.pynapli.server.auth.security.Sha256
+import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
@@ -25,6 +26,7 @@ import com.pynapli.server.testsupport.RecordingAppleTokenClient
 import com.pynapli.server.testsupport.TEST_CLIENT_IP
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.server.testsupport.testGenderLockFingerprints
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.LinkSocialIdentityRequestDto
 import com.pynapli.shared.network.dto.LinkedIdentitiesDto
@@ -85,7 +87,7 @@ class SocialSignInIntegrationTest {
         SocialAuthService(
             verifiers = verifiers,
             nonceStore = nonces,
-            repository = JdbcSocialIdentityRepository(dataSource),
+            repository = JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()),
             authService = authService,
             tokenSeal = seal,
             appleTokenClient = apple,
@@ -210,6 +212,8 @@ class SocialSignInIntegrationTest {
             val userId = UUID.fromString(session(response).user.userId)
 
             assertEquals(Sha256.hash("jane@gmail.com"), string("SELECT email_hash FROM users WHERE id = ?", userId))
+            // S2-4c (V155): the canonical address hash for the gender lock is stored with it.
+            assertEquals(canonicalEmailHash("jane@gmail.com"), string("SELECT email_canonical_hash FROM users WHERE id = ?", userId))
             assertNotNull(string("SELECT email_verified_at::text FROM users WHERE id = ?", userId))
             assertEquals("google", string("SELECT provider FROM auth_identities WHERE user_id = ?", userId))
             assertEquals("j•••@gmail.com", string("SELECT provider_email_hint FROM auth_identities WHERE user_id = ?", userId))
@@ -286,10 +290,10 @@ class SocialSignInIntegrationTest {
             // An account whose users.email_hash is gone but whose email identity still holds the address.
             exec("UPDATE users SET email_hash = NULL WHERE id = ?", UUID.fromString(member.user.userId))
             val emailHash = Sha256.hash("legacy@gmail.com")
-            assertTrue(JdbcSocialIdentityRepository(dataSource).emailHasAccount(emailHash))
-            assertTrue(JdbcEmailSignupRepository(dataSource).addressHasAccount(emailHash), "the same predicate on both sides")
+            assertTrue(JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).emailHasAccount(emailHash))
+            assertTrue(JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()).addressHasAccount(emailHash), "the same predicate on both sides")
             assertEquals("SOCIAL_EMAIL_HAS_ACCOUNT", client.attempt(SocialProvider.GOOGLE, "g-legacy", email = "legacy@gmail.com", birthdate = ADULT).errorCode())
-            assertFalse(JdbcSocialIdentityRepository(dataSource).emailHasAccount(Sha256.hash("nobody@gmail.com")))
+            assertFalse(JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).emailHasAccount(Sha256.hash("nobody@gmail.com")))
         }
 
     @Test
@@ -317,6 +321,7 @@ class SocialSignInIntegrationTest {
             assertEquals(HttpStatusCode.OK, response.status)
             val userId = UUID.fromString(session(response).user.userId)
             assertNull(string("SELECT email_hash FROM users WHERE id = ?", userId))
+            assertNull(string("SELECT email_canonical_hash FROM users WHERE id = ?", userId))
             assertNull(string("SELECT email_verified_at::text FROM users WHERE id = ?", userId))
             assertTrue(verifiedAddresses.isEmpty(), "a relay address is nobody's known address")
         }
@@ -506,7 +511,7 @@ class SocialSignInIntegrationTest {
         return SocialAuthService(
             verifiers = bothProviders,
             nonceStore = nonces,
-            repository = JdbcSocialIdentityRepository(dataSource),
+            repository = JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()),
             authService = authService,
             tokenSeal = seal,
             appleTokenClient = client,
@@ -606,7 +611,7 @@ class SocialSignInIntegrationTest {
             val signupWork = QueuedSignupWork()
             val signup =
                 EmailSignupService(
-                    repository = JdbcEmailSignupRepository(dataSource),
+                    repository = JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()),
                     mailer = mailer,
                     authService = authService,
                     passwordHasher = hasher,

@@ -283,6 +283,76 @@ class OnboardingStateHolderTest {
         }
 
     @Test
+    fun anAccountThatStartsWithARestoredGenderShowsItPickedAndLocked() =
+        runTest {
+            // S2-4c: the server preset the gender (gender lock) and the in-app change is already used. The
+            // Profile step must not ask for it again, and says nothing about why.
+            val profiles =
+                FakeOnboardingProfileRepository(
+                    getMeResult = { AppResult.Success(meDto(null, gender = "man", genderChangeAvailable = false)) },
+                )
+            val fixture = Fixture(profileRepository = profiles)
+            fixture.startSignup()
+            fixture.onboarding.updateSignupCode("123456")
+            fixture.onboarding.verifySignupCode()
+
+            val state = fixture.onboarding.state.value
+            assertEquals("man", state.gender)
+            assertTrue(state.genderLocked)
+            // Silent: only the standard locked copy, never a word about where the gender came from.
+            assertEquals("Contact support to change your gender.", onboardingGenderNote(state.genderLocked))
+            assertFalse(onboardingGenderNote(state.genderLocked).contains("deleted", ignoreCase = true))
+            assertFalse(onboardingGenderNote(state.genderLocked).contains("already", ignoreCase = true))
+            assertTrue(state.profileStepComplete, "Done is on: the gender is already there")
+            fixture.onboarding.selectGender("woman")
+            assertEquals("man", fixture.onboarding.state.value.gender, "a locked gender ignores taps")
+
+            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.finishProfile()
+            assertEquals("man", profiles.lastGender)
+            assertEquals(1, profiles.saveCalls)
+        }
+
+    @Test
+    fun aLockedRefusalAtDoneAdoptsTheServerGenderAndSavesAgain() =
+        runTest {
+            // /me was unavailable after the code, so the person picked another chip; the server refuses
+            // it as a change. The step adopts the locked gender and saves once more.
+            var meCalls = 0
+            val profiles =
+                FakeOnboardingProfileRepository(
+                    saveResult = { name, gender ->
+                        if (gender == "man") {
+                            AppResult.Success(meDto(name, gender, genderChangeAvailable = false))
+                        } else {
+                            AppResult.Failure(AppError("GENDER_CHANGE_LOCKED", "Contact support to change your gender."))
+                        }
+                    },
+                    getMeResult = {
+                        meCalls++
+                        if (meCalls == 1) {
+                            AppResult.Failure(AppError("NETWORK", "Offline."))
+                        } else {
+                            AppResult.Success(meDto(null, gender = "man", genderChangeAvailable = false))
+                        }
+                    },
+                )
+            val fixture = Fixture(profileRepository = profiles)
+            fixture.startSignup()
+            fixture.onboarding.updateSignupCode("123456")
+            fixture.onboarding.verifySignupCode()
+            assertFalse(fixture.onboarding.state.value.genderLocked)
+
+            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.selectGender("woman")
+            fixture.onboarding.finishProfile()
+
+            assertEquals(2, profiles.saveCalls)
+            assertEquals("man", profiles.lastGender)
+            assertTrue(fixture.progressStore.progress.completed, "the sign-up finished")
+        }
+
+    @Test
     fun aShortCodeIsCaughtBeforeTheServer() =
         runTest {
             val fixture = Fixture()
@@ -443,7 +513,7 @@ class OnboardingStateHolderTest {
         }
 
     @Test
-    fun finishProfileWithBlankNameSkipsTheApiAndCompletes() =
+    fun finishProfileWithBlankNameSavesOnlyTheGenderAndCompletes() =
         runTest {
             val fixture =
                 Fixture(
@@ -453,10 +523,14 @@ class OnboardingStateHolderTest {
                         ),
                 )
             fixture.onboarding.startCreateAccount()
+            fixture.onboarding.selectGender("non_binary")
 
             fixture.onboarding.finishProfile()
 
+            assertEquals(1, fixture.profileRepository.saveCalls)
             assertNull(fixture.profileRepository.lastDisplayName)
+            assertEquals("non_binary", fixture.profileRepository.lastGender)
+            assertEquals("onboarding", fixture.profileRepository.lastGenderSource)
             assertFalse(fixture.onboarding.state.value.active)
             assertTrue(fixture.progressStore.progress.completed)
             assertNull(fixture.progressStore.progress.userId)
@@ -474,10 +548,12 @@ class OnboardingStateHolderTest {
                 )
             fixture.onboarding.startCreateAccount()
             fixture.onboarding.updateDisplayName(" Alex ")
+            fixture.onboarding.selectGender("man")
 
             fixture.onboarding.finishProfile()
 
             assertEquals("Alex", fixture.profileRepository.lastDisplayName)
+            assertEquals("man", fixture.profileRepository.lastGender)
             assertFalse(fixture.onboarding.state.value.active)
             assertTrue(fixture.progressStore.progress.completed)
         }
@@ -493,17 +569,50 @@ class OnboardingStateHolderTest {
                         ),
                     profileRepository =
                         FakeOnboardingProfileRepository(
-                            updateDisplayNameResult = { AppResult.Failure(AppError("NETWORK", "Offline.")) },
+                            saveResult = { _, _ -> AppResult.Failure(AppError("NETWORK", "Offline.")) },
                         ),
                 )
             fixture.onboarding.startCreateAccount()
             fixture.onboarding.updateDisplayName("Alex")
+            fixture.onboarding.selectGender("woman")
 
             fixture.onboarding.finishProfile()
 
             assertTrue(fixture.onboarding.state.value.active)
             assertEquals("Offline.", fixture.onboarding.state.value.errorMessage)
             assertFalse(fixture.progressStore.progress.completed)
+        }
+
+    @Test
+    fun doneStaysOffUntilAGenderIsPicked() =
+        runTest {
+            val fixture =
+                Fixture(
+                    progressStore =
+                        InMemoryProgressStore(
+                            OnboardingProgress(completed = false, userId = "user-1"),
+                        ),
+                )
+            fixture.onboarding.startCreateAccount()
+            fixture.onboarding.updateDisplayName("Alex")
+            assertFalse(fixture.onboarding.state.value.profileStepComplete, "Done is off without a gender")
+
+            // The keyboard's Done reaches finishProfile anyway: nothing is saved, the step stays.
+            fixture.onboarding.finishProfile()
+            assertEquals(0, fixture.profileRepository.saveCalls)
+            assertTrue(fixture.onboarding.state.value.active)
+            assertEquals(OnboardingStateHolder.GENDER_REQUIRED_MESSAGE, fixture.onboarding.state.value.errorMessage)
+            assertFalse(fixture.progressStore.progress.completed)
+
+            // Retired or unknown keys are not a pick.
+            fixture.onboarding.selectGender("self_describe")
+            fixture.onboarding.selectGender("couple")
+            assertEquals("", fixture.onboarding.state.value.gender)
+            assertFalse(fixture.onboarding.state.value.profileStepComplete)
+
+            fixture.onboarding.selectGender("trans_man")
+            assertTrue(fixture.onboarding.state.value.profileStepComplete, "Done is on once one of the five is picked")
+            assertNull(fixture.onboarding.state.value.errorMessage)
         }
 
     @Test
@@ -555,13 +664,15 @@ class OnboardingStateHolderTest {
                 Fixture(
                     progressStore = InMemoryProgressStore(armedProgress),
                     profileRepository =
-                        FakeOnboardingProfileRepository(getMeResult = { AppResult.Success(meDto("Alex")) }),
+                        FakeOnboardingProfileRepository(getMeResult = { AppResult.Success(meDto("Alex", gender = "woman")) }),
                 )
             namedAlready.signIn()
             namedAlready.onboarding.resumeIfNeeded()
             assertTrue(namedAlready.onboarding.state.value.active)
             assertEquals(OnboardingStep.Profile, namedAlready.onboarding.state.value.step)
             assertEquals("Alex", namedAlready.onboarding.state.value.displayName)
+            // A gender saved before the app closed is picked again (S2-4c).
+            assertEquals("woman", namedAlready.onboarding.state.value.gender)
 
             // Offline profile fetch -> still resumes with an empty prefill.
             val offline =
@@ -795,6 +906,7 @@ class OnboardingStateHolderTest {
             fixture.onboarding.verifySignupCode()
             fixture.onboarding.continueFromLocation()
             fixture.onboarding.updateDisplayName("Alex")
+            fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
 
             // Finishing already forgets A's answers...
@@ -892,6 +1004,7 @@ class OnboardingStateHolderTest {
             saveGate.complete(Unit)
             verifying.join()
             fixture.onboarding.continueFromLocation()
+            fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
 
             // Spec: the first nudge lands a session later, never in the session the stepper ran.
@@ -1315,12 +1428,13 @@ class OnboardingStateHolderTest {
             onboarding.submitAccount()
         }
 
-        /** Runs the whole stepper (blank name, no photo) to the grid with a live session. */
+        /** Runs the whole stepper (blank name, no photo, the required gender) to the grid with a live session. */
         suspend fun completeSignupToGrid() {
             startSignup()
             onboarding.updateSignupCode("123456")
             onboarding.verifySignupCode()
             onboarding.continueFromLocation()
+            onboarding.selectGender("woman")
             onboarding.finishProfile()
             assertNotNull(auth.state.value.session)
             assertFalse(onboarding.state.value.active)
@@ -1341,36 +1455,41 @@ private fun testSessionDto(userId: String = "user-1") =
         user = AuthUserDto(userId = userId, status = "active"),
     )
 
-private fun meDto(displayName: String?) =
-    MeDto(
-        user = AuthUserDto(userId = "user-1", status = "active"),
-        profile =
-            ProfileDto(
-                userId = "user-1",
-                displayName = displayName,
-                discoveryStyle = "solo",
-                profileCompletenessScore = 10,
-                moderationStatus = "approved",
-                visibilityStatus = "visible",
-            ),
-        discoverySettings =
-            DiscoverySettingsDto(
-                gridVisible = true,
-                swipeVisible = true,
-                eventsVisible = true,
-                showDistance = true,
-                showInViewedLists = true,
-                incognito = false,
-                allowGridMessages = true,
-                gridMessagePolicy = "everyone",
-                allowFlirts = true,
-                allowIntroNotes = true,
-                allowAlbumRequests = true,
-                soloEnabled = true,
-                togetherEnabled = false,
-                socialEnabled = false,
-            ),
-    )
+private fun meDto(
+    displayName: String?,
+    gender: String? = null,
+    genderChangeAvailable: Boolean = true,
+) = MeDto(
+    user = AuthUserDto(userId = "user-1", status = "active"),
+    profile =
+        ProfileDto(
+            userId = "user-1",
+            displayName = displayName,
+            gender = gender,
+            genderChangeAvailable = genderChangeAvailable,
+            discoveryStyle = "solo",
+            profileCompletenessScore = 10,
+            moderationStatus = "approved",
+            visibilityStatus = "visible",
+        ),
+    discoverySettings =
+        DiscoverySettingsDto(
+            gridVisible = true,
+            swipeVisible = true,
+            eventsVisible = true,
+            showDistance = true,
+            showInViewedLists = true,
+            incognito = false,
+            allowGridMessages = true,
+            gridMessagePolicy = "everyone",
+            allowFlirts = true,
+            allowIntroNotes = true,
+            allowAlbumRequests = true,
+            soloEnabled = true,
+            togetherEnabled = false,
+            socialEnabled = false,
+        ),
+)
 
 private val unimplemented = AppError("UNIMPLEMENTED", "Not implemented.")
 
@@ -1461,17 +1580,30 @@ private class InMemoryProgressStore(
 }
 
 private class FakeOnboardingProfileRepository(
-    private val updateDisplayNameResult: (String) -> AppResult<MeDto> = { AppResult.Success(meDto(it)) },
+    private val saveResult: (String?, String) -> AppResult<MeDto> = { name, gender -> AppResult.Success(meDto(name, gender)) },
     private val getMeResult: () -> AppResult<MeDto> = { AppResult.Success(meDto(null)) },
     // When set, getMe waits for it first: lets a test look at the state while /me is in flight.
     private val getMeGate: CompletableDeferred<Unit>? = null,
 ) : OnboardingProfileRepository {
     var lastDisplayName: String? = null
         private set
+    var lastGender: String? = null
+        private set
+    var saveCalls = 0
+        private set
+    var lastGenderSource: String? = null
+        private set
 
-    override suspend fun updateDisplayName(displayName: String): AppResult<MeDto> {
+    override suspend fun saveProfileStep(
+        displayName: String?,
+        gender: String,
+        genderSource: String,
+    ): AppResult<MeDto> {
+        saveCalls++
+        lastGenderSource = genderSource
         lastDisplayName = displayName
-        return updateDisplayNameResult(displayName)
+        lastGender = gender
+        return saveResult(displayName, gender)
     }
 
     override suspend fun getMe(): AppResult<MeDto> {

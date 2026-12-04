@@ -4,6 +4,7 @@ import com.pynapli.server.auth.security.PasswordHash
 import com.pynapli.server.auth.security.PasswordHasher
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.TokenGenerator
+import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.auth.security.normalizeEmail
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
@@ -159,6 +160,9 @@ class EmailSignupService(
             repository.completeSignup(
                 pendingId = attempt.id,
                 emailHash = emailHash,
+                // S2-4c: the address's canonical form, for the gender lock (computed here: the pending
+                // sign-up holds only the hash of the exact address).
+                emailCanonicalHash = canonicalEmailHash(account),
                 expectedCodeHash = attempt.codeHash,
                 maxAttempts = MAX_ATTEMPTS,
                 userId = UUID.randomUUID(),
@@ -207,6 +211,7 @@ class EmailSignupService(
                 userId = UUID.randomUUID(),
                 identityId = UUID.randomUUID(),
                 emailHash = Sha256.hash(account),
+                emailCanonicalHash = canonicalEmailHash(account),
                 passwordHash = passwordHasher.hash(password),
                 birthdate = ageGate.birthdate,
                 displayAge = ageGate.displayAge,
@@ -462,6 +467,9 @@ interface EmailSignupRepository {
     suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        // S2-4c (V155): SHA-256 of the address's canonical form (canonicalEmailHash); stored on the
+        // account and matched against deleted accounts' gender lock fingerprints. Never logged.
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -475,6 +483,7 @@ interface EmailSignupRepository {
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,

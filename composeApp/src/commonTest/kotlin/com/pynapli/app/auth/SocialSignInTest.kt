@@ -17,6 +17,7 @@ import com.pynapli.shared.network.ProfileApi
 import com.pynapli.shared.network.dto.AppealDto
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.AuthUserDto
+import com.pynapli.shared.network.dto.DiscoverySettingsDto
 import com.pynapli.shared.network.dto.EmailLoginRequestDto
 import com.pynapli.shared.network.dto.EmailSignupRequestDto
 import com.pynapli.shared.network.dto.EmailSignupStartedDto
@@ -25,6 +26,7 @@ import com.pynapli.shared.network.dto.LinkedIdentitiesDto
 import com.pynapli.shared.network.dto.LinkedIdentityDto
 import com.pynapli.shared.network.dto.LogoutResponseDto
 import com.pynapli.shared.network.dto.MeDto
+import com.pynapli.shared.network.dto.ProfileDto
 import com.pynapli.shared.network.dto.PublicProfileDto
 import com.pynapli.shared.network.dto.RefreshSessionRequestDto
 import com.pynapli.shared.network.dto.SocialAccountAppealRequestDto
@@ -554,6 +556,8 @@ class SocialSignInTest {
             fixture.onboarding.confirmDob()
             fixture.onboarding.acceptPoliciesAndContinue()
             fixture.onboarding.continueFromLocation()
+            // S2-4c: the Profile step needs a gender to finish.
+            fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
 
             fixture.auth.logout()
@@ -853,7 +857,44 @@ private class NoProfileApi : ProfileApi {
 }
 
 private class NoOnboardingProfileRepository : OnboardingProfileRepository {
-    override suspend fun updateDisplayName(displayName: String): AppResult<MeDto> = AppResult.Failure(unimplemented)
+    // The Profile step's save succeeds (S2-4c always saves the gender); the result is not read here.
+    override suspend fun saveProfileStep(
+        displayName: String?,
+        gender: String,
+        genderSource: String,
+    ): AppResult<MeDto> =
+        AppResult.Success(
+            MeDto(
+                user = AuthUserDto(userId = "user-1", status = "active"),
+                profile =
+                    ProfileDto(
+                        userId = "user-1",
+                        displayName = displayName,
+                        gender = gender,
+                        discoveryStyle = "solo",
+                        profileCompletenessScore = 10,
+                        moderationStatus = "approved",
+                        visibilityStatus = "visible",
+                    ),
+                discoverySettings =
+                    DiscoverySettingsDto(
+                        gridVisible = true,
+                        swipeVisible = true,
+                        eventsVisible = true,
+                        showDistance = true,
+                        showInViewedLists = true,
+                        incognito = false,
+                        allowGridMessages = true,
+                        gridMessagePolicy = "everyone",
+                        allowFlirts = true,
+                        allowIntroNotes = true,
+                        allowAlbumRequests = true,
+                        soloEnabled = true,
+                        togetherEnabled = false,
+                        socialEnabled = false,
+                    ),
+            ),
+        )
 
     override suspend fun getMe(): AppResult<MeDto> = AppResult.Failure(unimplemented)
 }

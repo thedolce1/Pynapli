@@ -16,6 +16,7 @@ import com.pynapli.server.testsupport.QueuedSignupWork
 import com.pynapli.server.testsupport.TEST_CLIENT_IP
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.server.testsupport.testGenderLockFingerprints
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
@@ -59,7 +60,7 @@ class EmailSignupIntegrationTest {
     private val authService = AuthService(JdbcAuthRepository(dataSource), passwordHasher = hasher)
     private val mailer = CapturingSignupMailer()
     private val work = QueuedSignupWork()
-    private val repository = CountingSignupRepository(JdbcEmailSignupRepository(dataSource))
+    private val repository = CountingSignupRepository(JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()))
     private var nextCode = "123456"
     private var nextToken = "token-1"
 
@@ -950,6 +951,7 @@ private class CountingSignupRepository(
     override suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -958,13 +960,14 @@ private class CountingSignupRepository(
         verifiedAt: Instant,
     ): UserRecord? {
         calls += "completeSignup"
-        return inner.completeSignup(pendingId, emailHash, expectedCodeHash, maxAttempts, userId, identityId, displayAge, verifiedAt)
+        return inner.completeSignup(pendingId, emailHash, emailCanonicalHash, expectedCodeHash, maxAttempts, userId, identityId, displayAge, verifiedAt)
     }
 
     override suspend fun createVerifiedAccount(
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,
@@ -974,7 +977,19 @@ private class CountingSignupRepository(
         verifiedAt: Instant,
     ): UserRecord? {
         calls += "createVerifiedAccount"
-        return inner.createVerifiedAccount(userId, identityId, emailHash, passwordHash, birthdate, displayAge, acceptedAt, termsVersion, privacyVersion, verifiedAt)
+        return inner.createVerifiedAccount(
+            userId,
+            identityId,
+            emailHash,
+            emailCanonicalHash,
+            passwordHash,
+            birthdate,
+            displayAge,
+            acceptedAt,
+            termsVersion,
+            privacyVersion,
+            verifiedAt,
+        )
     }
 
     override suspend fun markVerifiedForLocalDev(

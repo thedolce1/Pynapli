@@ -551,6 +551,7 @@ Recommended nudge cooldown:
 | Partner ignores invite | Invite expires |
 | Partner goes offline | Session pauses |
 | Partner link ends | Active session cancelled |
+| A partner changes gender (S2-4c review) | Every not-ended session they are in is cancelled, started or not, exactly as account deletion does: it never resolves, so no like swiped in it is delivered (spent Pineapple Likes are refunded by the usual sweep). No push; HTTP is canonical |
 | One partner blocks target | Target removed/invalidated |
 | Target blocks one partner | Target removed/invalidated |
 | One partner reports target | Session can continue, target removed |

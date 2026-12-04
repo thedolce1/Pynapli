@@ -330,10 +330,11 @@ function Invoke-DeniedLocationPath {
     Assert-NoAppErrorText $resumeXml "Resume after force-stop"
     $shots.resumeProfile = Save-Screen "07_resume_profile"
 
-    # --- Profile step: finish via the everything-skippable path (blank name, no
-    # --- photo). The typed-name save path is unit-tested; post-relaunch text
-    # --- injection is unreliable on emulators, so QA exercises the skip flow.
+    # --- Profile step: gender is required (S2-4c, Done stays off until one of the five is
+    # --- picked); name and photo stay skippable. The typed-name save path is unit-tested;
+    # --- post-relaunch text injection is unreliable on emulators, so QA skips the name.
     $shots.profile = Save-Screen "08_profile"
+    Tap-ExactText "Woman"
     Tap-ExactText "Done"
 
     # --- First grid (location denied -> useful empty state, no error text) ---
@@ -453,6 +454,8 @@ function Invoke-AllowedLocationPath {
     $profileXml = Dump-Ui "a07_profile" -Keep
     Assert-NoAppErrorText $profileXml "Profile step (location allowed)"
     $shots.profile = Save-Screen "a07_profile"
+    # Gender is required on this step (S2-4c).
+    Tap-ExactText "Man"
     Tap-ExactText "Done"
 
     # --- First grid: real faces, not the location empty state ---

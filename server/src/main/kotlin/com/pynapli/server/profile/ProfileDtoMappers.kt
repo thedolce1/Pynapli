@@ -27,7 +27,6 @@ internal fun ProfileRecord.toDto(): ProfileDto =
         bio = bio,
         neighborhood = neighborhood,
         gender = gender,
-        genderDetail = genderDetail,
         orientation = orientation,
         orientationDetail = orientationDetail,
         relationshipContext = relationshipContext,
@@ -42,6 +41,7 @@ internal fun ProfileRecord.toDto(): ProfileDto =
         visibilityStatus = visibilityStatus,
         ageVerified = ageVerified,
         lookingFor = lookingFor,
+        genderChangeAvailable = genderChangeAvailable,
     )
 
 internal fun PublicProfileRecord.toDto(
@@ -60,7 +60,6 @@ internal fun PublicProfileRecord.toDto(
         bio = bio,
         neighborhood = neighborhood,
         gender = gender,
-        genderDetail = genderDetail,
         orientation = orientation,
         orientationDetail = orientationDetail,
         relationshipContext = relationshipContext,

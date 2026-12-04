@@ -37,4 +37,13 @@ class JdbcProfileRepository(
             userId = userId,
             update = update,
         )
+
+    override suspend fun adminSetGender(
+        userId: UUID,
+        gender: String,
+        adminActorId: String,
+        reason: String,
+    ): AdminGenderSetResult? = mutationActions.adminSetGender(userId = userId, gender = gender, adminActorId = adminActorId, reason = reason)
+
+    override suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> = mutationActions.genderChanges(userId)
 }

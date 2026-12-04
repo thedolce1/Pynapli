@@ -64,7 +64,8 @@ internal fun ProfileFacts(profileState: ProfileDetailUiState) {
                 // Age now lives next to the name in the hero; keep it out of the chip row.
                 add(discoveryTagLabel(profile.discoveryStyle))
                 profile.relationshipContext?.let { add(it.toDisplayLabel()) }
-                profile.gender?.let { add(selfDescribableLabel(it, profile.genderDetail)) }
+                // One of the five keys (S2-4c); a legacy or unknown value shows nothing.
+                profile.gender?.takeIf { it in ProfileTaxonomies.genderKeys }?.let { add(it.toDisplayLabel()) }
                 profile.orientation?.let { add(selfDescribableLabel(it, profile.orientationDetail)) }
                 if (profile.linkedPartner != null || card.linkedPartner != null) add("Linked")
                 // A "linked" relationship context and an actual linked partner both surface the
