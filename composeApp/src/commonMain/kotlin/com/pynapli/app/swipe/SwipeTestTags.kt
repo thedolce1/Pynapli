@@ -17,6 +17,9 @@ internal object SwipeTestTags {
     const val EMPTY_DECK = "swipe-empty-deck"
     const val EMPTY_WIDEN_FILTERS = "swipe-empty-widen-filters"
     const val EMPTY_TRAVEL = "swipe-empty-travel"
+
+    // S2-4a: "Show everyone" on a "Matches you" deck that came back empty.
+    const val EMPTY_SHOW_EVERYONE = "swipe-empty-show-everyone"
     const val OFFLINE_DECK = "swipe-offline-deck"
     const val LOADING_DECK = "swipe-loading-deck"
     const val OPEN_PROFILE = "swipe-card-open-profile"

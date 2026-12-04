@@ -9,6 +9,18 @@ import kotlin.test.assertTrue
 
 class SwipeFiltersTest {
     @Test
+    fun showEveryoneDefaultsToMatchesYouRoundTripsAndIsNotAFilter() {
+        // S2-4a: "Matches you" is the default deck; "Everyone" is a mode, not counted as a filter.
+        assertFalse(SwipeFilters().toSwipeDeckRequest().showEveryone)
+        val request = SwipeFilters(showEveryone = true).toSwipeDeckRequest()
+        assertTrue(request.showEveryone)
+        assertTrue(SwipeFilters.fromSwipeDeckRequest(request).showEveryone)
+        assertFalse(SwipeFilters.fromSwipeDeckRequest(SwipeDeckRequestDto()).showEveryone)
+        assertEquals(0, SwipeFilters(showEveryone = true).activeCount)
+        assertFalse(SwipeFilters(showEveryone = true).isAnyActive)
+    }
+
+    @Test
     fun genderAndOrientationSerializeToTokensAndRoundTrip() {
         val filters =
             SwipeFilters(

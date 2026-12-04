@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,8 +52,15 @@ internal fun EmptyDeck(
     onOpenFilters: () -> Unit,
     onOpenTravel: () -> Unit = {},
     verifiedCouplesOnly: Boolean = false,
+    // S2-4a: set when this "Matches you" deck is empty but "Everyone" would not be.
+    onShowEveryone: (() -> Unit)? = null,
 ) {
-    val copy = emptyDeckCopy(filtersActive = filtersActive, verifiedCouplesOnly = verifiedCouplesOnly)
+    val copy =
+        emptyDeckCopy(
+            filtersActive = filtersActive,
+            verifiedCouplesOnly = verifiedCouplesOnly,
+            everyoneWouldShowMore = onShowEveryone != null,
+        )
     SwipeDeckStatus(
         icon = Icons.Filled.Style,
         iconTint = MaterialTheme.colorScheme.primary,
@@ -60,17 +68,36 @@ internal fun EmptyDeck(
         message = copy.message,
         modifier = Modifier.testTag(SwipeTestTags.EMPTY_DECK),
     ) {
-        Button(
-            onClick = onOpenFilters,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .handCursor()
-                    .testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
-        ) {
+        if (onShowEveryone != null) {
+            Button(
+                onClick = onShowEveryone,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .handCursor()
+                        .testTag(SwipeTestTags.EMPTY_SHOW_EVERYONE),
+            ) {
+                Text(SHOW_EVERYONE_LABEL)
+            }
+        }
+        val widenContent: @Composable RowScope.() -> Unit = {
             Icon(imageVector = Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text(if (filtersActive) "Widen filters" else "Widen your search")
+        }
+        // One primary action: when "Show everyone" is offered it leads, and widening steps down.
+        if (onShowEveryone != null) {
+            OutlinedButton(
+                onClick = onOpenFilters,
+                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
+                content = widenContent,
+            )
+        } else {
+            Button(
+                onClick = onOpenFilters,
+                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
+                content = widenContent,
+            )
         }
         OutlinedButton(
             onClick = onOpenTravel,
@@ -92,6 +119,8 @@ internal fun EmptyDeck(
     }
 }
 
+internal const val SHOW_EVERYONE_LABEL = "Show everyone"
+
 internal data class EmptyDeckCopy(
     val title: String,
     val message: String,
@@ -104,8 +133,16 @@ internal data class EmptyDeckCopy(
 internal fun emptyDeckCopy(
     filtersActive: Boolean,
     verifiedCouplesOnly: Boolean,
+    everyoneWouldShowMore: Boolean = false,
 ): EmptyDeckCopy =
     when {
+        // S2-4a: people are here (home, Travel or a browsed city: so the words never say "nearby"), just not
+        // looking for someone like you (or not who you're looking for).
+        everyoneWouldShowMore ->
+            EmptyDeckCopy(
+                title = "Nobody here is looking for someone like you yet",
+                message = "There are other people here. See everyone instead, or swipe another city with Travel mode.",
+            )
         verifiedCouplesOnly ->
             EmptyDeckCopy(
                 title = "No verified couples nearby yet",

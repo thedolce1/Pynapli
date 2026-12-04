@@ -32,6 +32,12 @@ interface SwipeRepository {
         // S2-3 review: the stored order's keyed cell; when the viewer's cell differs, return no cards (and
         // the current cell key) without ranking, so the caller ranks the whole radius once.
         expectedCellKey: String? = null,
+        // S2-4a mutual match: true = "Everyone" (drops "Matches you"). "Who can like me" always applies,
+        // and the viewer's kinds and looking-for are derived by the implementation, never passed in.
+        showEveryone: Boolean = false,
+        // S2-4a "Who can like me": ids the reversed partner gate treats as hidden from the viewer's partner.
+        // Callers pass empty by design: contact blocks are never read for this gate (see SwipeDeckQueryAction).
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeDeckResult
 
     /**
@@ -122,6 +128,9 @@ interface SwipeRepository {
         // G3-C: the deck's browse centre, so a destination card stays actionable (a pass; a like then
         // meets DestinationReachPolicy). Ignored by this default.
         browseCenter: com.pynapli.server.location.BrowseCenter? = null,
+        // S2-4a "Who can like me" (targetAdmitsLike): whom the viewer's linked partner hides from, for the
+        // reversed partner gate (as the deck). Ignored by this default.
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeActionPreconditionCheck =
         SwipeActionPreconditionCheck(
             deckCardActionable =
@@ -149,6 +158,9 @@ interface SwipeRepository {
     suspend fun findLatestRewindableAction(
         viewerUserId: UUID,
         radiusMeters: Int,
+        // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate,
+        // as the deck), so a rewind never re-deals someone the deck would not deal.
+        likerPartnerHidesFrom: Set<UUID> = emptySet(),
     ): SwipeRewindCandidateRecord?
 
     /**
@@ -312,6 +324,13 @@ data class SwipeActionPreconditionCheck(
     val targetAcceptsNotes: Boolean,
     /** The dealt card exists but a swipe was already recorded on it (a second device raced this one). */
     val deckCardAlreadyUsed: Boolean = false,
+    /**
+     * S2-4a "Who can like me": the target admits the viewer's kinds as that target may know them (a linked
+     * viewer is a couple only when their partner is shown to the target). No exemption for a target who
+     * already likes the viewer (that like is answered from Likes You). Read for likes and Pineapple Likes
+     * only. Defaults true for fakes that predate it.
+     */
+    val targetAdmitsLike: Boolean = true,
 )
 
 data class SwipeDeckSessionState(

@@ -256,6 +256,9 @@ class SwipeDeckTokenCodec(
             // G3-C "Browse a city": the destination cell the deck is dealt from, so a browse deck's
             // cursor never continues the nearby deck or the reverse. Appended only when set.
             browseCellKey: String? = null,
+            // S2-4a "Everyone": a cursor (and its stored natural order) never crosses Matches you and
+            // Everyone. Appended only when set, so Matches-you decks keep their hash.
+            showEveryone: Boolean = false,
         ): String {
             val normalized =
                 buildString {
@@ -304,6 +307,7 @@ class SwipeDeckTokenCodec(
                         append("|dealbreakers=").append(dealbreakers.sorted().joinToString(","))
                     }
                     browseCellKey?.let { append("|browse=").append(it) }
+                    if (showEveryone) append("|everyone=true")
                 }
             return sha256Base64Url(normalized)
         }

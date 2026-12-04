@@ -38,6 +38,9 @@ data class ProfileDto(
     val moderationStatus: String,
     val visibilityStatus: String,
     val ageVerified: Boolean = false,
+    // S2-4a "Looking for": the member kinds ([TonightMemberKinds]) this member wants to meet on Swipe;
+    // empty = anyone. The member's OWN profile only: never on PublicProfileDto or a card.
+    val lookingFor: List<String> = emptyList(),
 )
 
 @Serializable
@@ -136,6 +139,9 @@ data class DiscoverySettingsDto(
     val partnerVisibility: String = "public",
     // "Show my Met in person badge". Off by default; the badge is never shown without it.
     val showMetInPersonBadge: Boolean = false,
+    // S2-4a "Who can like me": the member kinds ([TonightMemberKinds]) allowed to like this member on
+    // Swipe; empty = anyone. Always enforced by the server; never sent to anyone else.
+    val likesFrom: List<String> = emptyList(),
 )
 
 @Serializable
@@ -159,6 +165,8 @@ data class UpdateProfileRequestDto(
     val boundaries: List<String>? = null,
     val logisticsTags: List<String>? = null,
     val intents: List<String>? = null,
+    // S2-4a "Looking for" ([TonightMemberKinds]). Partial: null leaves it unchanged; empty = anyone.
+    val lookingFor: List<String>? = null,
 )
 
 @Serializable
@@ -177,4 +185,6 @@ data class UpdateDiscoverySettingsRequestDto(
     val sharePsyncSoloMatches: Boolean? = null,
     val partnerVisibility: String? = null,
     val showMetInPersonBadge: Boolean? = null,
+    // S2-4a "Who can like me" ([TonightMemberKinds]). Partial: null leaves it unchanged; empty = anyone.
+    val likesFrom: List<String>? = null,
 )

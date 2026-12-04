@@ -75,6 +75,12 @@ internal fun Connection.queryDeckRank(
     relaxation: List<SwipeRelaxationStep> = emptyList(),
     // S2-3b: look up live Pineapple Likes on the viewer from the candidates (false on a Psync deck).
     pineappleLikes: Boolean = false,
+    // S2-4a mutual match: "Who can like me" (always) and "Matches you" (unless Everyone). Required, so no
+    // caller can rank without it. Never relaxed: the same in every rung.
+    mutual: SwipeMutualMatch,
+    // S2-4a "Who can like me": ids the reversed partner gate treats as hidden from the viewer's partner.
+    // Always empty by design (contact blocks are never read for this gate; see SwipeDeckQueryAction).
+    likerPartnerHidesFrom: Set<UUID>,
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
@@ -168,6 +174,12 @@ $candidateSource
               -- for every viewer (both session partners on a Psync deck). Kept on the linked-only
               -- forced-id path too (only linkedOnly is cleared there). Never relaxed.
               ${PartnerFilterSql.predicates(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
+              -- S2-4a "Matches you", the viewer's side, exact for these viewers: a target counts as a couple
+              -- only when their partner is shown (the partner-mini gate). Never relaxed.
+              ${SwipeMutualMatchSql.exactViewerSideSql(viewerCount = partnerViewers.size)}
+              -- S2-4a "Who can like me", exact for this viewer as the liker: a linked viewer counts as a
+              -- couple toward a target only when their partner is shown to that target. Never relaxed.
+              ${SwipeMutualMatchSql.exactLikesFromSql()}
               -- Already swiped (live decisions, pass recycling: SwipeDeckViewerSql), as one anti-join.
               AND NOT ${SwipeDeckViewerSql.stillSwiped("u.id")}
               AND (
@@ -270,11 +282,13 @@ $candidateSource
         statement.setNullableUuid(index++, userSpecificViewerId)
         statement.setNullableUuid(index++, userSpecificViewerId)
         // The viewer-free eligibility (the widest rung's filters and radius).
-        index = bindDeckCandidateEligibility(statement, this, index, widestFilters, widestRadius)
+        index = bindDeckCandidateEligibility(statement, this, index, widestFilters, widestRadius, mutual)
         // Never relaxed: the same in every rung.
         index = CoupleVerifiedFilterSql.bind(statement, this, index, widestFilters.verifiedCouplesOnly, partnerViewers, hiddenFromViewerIds)
         index = LinkedPartnerFilterSql.bind(statement, this, index, widestFilters.linkedOnly, partnerViewers, hiddenFromViewerIds)
         index = PartnerFilterSql.bind(statement, this, index, widestFilters, partnerViewers, hiddenFromViewerIds)
+        index = SwipeMutualMatchSql.bindExactViewerSide(statement, this, index, mutual, partnerViewers, hiddenFromViewerIds)
+        index = SwipeMutualMatchSql.bindExactLikesFrom(statement, this, index, mutual, viewerUserId, likerPartnerHidesFrom)
         statement.setBoolean(index++, excludedTargetUserIds.isNotEmpty())
         statement.setArray(index++, excludedIds)
         // pineapple_likes (S2-3b): on or off, the viewer (the Pineapple Likes' target), the bound.
@@ -504,15 +518,24 @@ internal fun deckCandidateEligibilitySql(): String =
               AND has_private_m.moderation_status = 'approved'
         )
     )
+    -- S2-4a mutual match, the part that reads only the candidate and the viewer's kinds, liker kinds,
+    -- liker-linked switch and looking-for (all in the S2-5 pool key): never relaxed. Supersets where a
+    -- partner gate decides; exact per viewer in the rank (exactViewerSideSql, exactLikesFromSql).
+    ${SwipeMutualMatchSql.eligibilitySql()}
     """.trimIndent()
 
-/** Binds [deckCandidateEligibilitySql] for [filters] (the widest rung's) and [radiusMeters]; returns the next index. */
+/**
+ * Binds [deckCandidateEligibilitySql] for [filters] (the widest rung's), [radiusMeters] and the S2-4a
+ * [mutual] match; returns the next index.
+ */
 internal fun bindDeckCandidateEligibility(
     statement: java.sql.PreparedStatement,
     connection: Connection,
     startIndex: Int,
     filters: DiscoveryFilters,
     radiusMeters: Int,
+    // S2-4a: the viewer's kinds, liker kinds / linked and looking-for (SwipeMutualMatchSql.eligibilitySql).
+    mutual: SwipeMutualMatch,
 ): Int {
     val styles = connection.createArrayOf("text", filters.discoveryStyles.toTypedArray())
     val intents = connection.createArrayOf("text", filters.intents.toTypedArray())
@@ -541,6 +564,7 @@ internal fun bindDeckCandidateEligibility(
     statement.setArray(index++, orientations)
     statement.setBoolean(index++, filters.withPhotosOnly)
     statement.setBoolean(index++, filters.hasPrivateAlbumOnly)
+    index = SwipeMutualMatchSql.bindEligibility(statement, connection, index, mutual)
     return index
 }
 

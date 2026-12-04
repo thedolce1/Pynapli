@@ -41,6 +41,7 @@ internal fun ProfileRecord.toDto(): ProfileDto =
         moderationStatus = moderationStatus,
         visibilityStatus = visibilityStatus,
         ageVerified = ageVerified,
+        lookingFor = lookingFor,
     )
 
 internal fun PublicProfileRecord.toDto(
@@ -133,4 +134,5 @@ internal fun DiscoverySettingsRecord.toDto(): DiscoverySettingsDto =
         sharePsyncSoloMatches = sharePsyncSoloMatches,
         partnerVisibility = partnerVisibility,
         showMetInPersonBadge = showMetInPersonBadge,
+        likesFrom = likesFrom,
     )

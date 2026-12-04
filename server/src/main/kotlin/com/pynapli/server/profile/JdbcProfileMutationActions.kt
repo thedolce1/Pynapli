@@ -36,6 +36,8 @@ internal class JdbcProfileMutationActions(
                             neighborhood = CASE WHEN ? THEN ?::text ELSE neighborhood END,
                             experience_level = CASE WHEN ? THEN ?::text ELSE experience_level END,
                             boundaries = CASE WHEN ? THEN ?::text[] ELSE boundaries END,
+                            -- S2-4a: never NULL (NOT NULL DEFAULT '{}'); an empty list = anyone.
+                            looking_for = CASE WHEN ? THEN ?::text[] ELSE looking_for END,
                             profile_completeness_score = ?,
                             updated_at = now()
                         WHERE user_id = ?
@@ -66,8 +68,10 @@ internal class JdbcProfileMutationActions(
                         statement.setString(21, update.experienceLevel)
                         statement.setBoolean(22, update.boundaries != null)
                         statement.setArray(23, connection.toTextArrayOrNull(update.boundaries))
-                        statement.setInt(24, update.profileCompletenessScore)
-                        statement.setObject(25, userId)
+                        statement.setBoolean(24, update.lookingFor != null)
+                        statement.setArray(25, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
+                        statement.setInt(26, update.profileCompletenessScore)
+                        statement.setObject(27, userId)
                         if (statement.executeUpdate() == 0) return@withContext null
                     }
             }
@@ -98,6 +102,8 @@ internal class JdbcProfileMutationActions(
                             share_psync_solo_matches = COALESCE(?::boolean, share_psync_solo_matches),
                             partner_visibility = COALESCE(?::text, partner_visibility),
                             show_met_in_person_badge = COALESCE(?::boolean, show_met_in_person_badge),
+                            -- S2-4a "Who can like me": null = unchanged; never NULL in the column.
+                            likes_from = COALESCE(?::text[], likes_from),
                             updated_at = now()
                         WHERE user_id = ?
                         """.trimIndent(),
@@ -115,7 +121,8 @@ internal class JdbcProfileMutationActions(
                         statement.setObject(11, update.sharePsyncSoloMatches)
                         statement.setString(12, update.partnerVisibility)
                         statement.setObject(13, update.showMetInPersonBadge)
-                        statement.setObject(14, userId)
+                        statement.setArray(14, update.likesFrom?.let { connection.createArrayOf("text", it.toTypedArray()) })
+                        statement.setObject(15, userId)
                         if (statement.executeUpdate() == 0) return@withContext null
                     }
             }

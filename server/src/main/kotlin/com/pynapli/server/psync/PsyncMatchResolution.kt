@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
+import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.isPairUnmatched
 import java.sql.Connection
 import java.util.UUID
@@ -44,11 +45,9 @@ internal fun Connection.resolveMatches(
     val matches =
         buildList {
             for (target in targets) {
-                val aLike = likedByInitiator[target]
-                val bLike = likedByPartner[target]
-                val aLiked = aLike != null
-                val bLiked = bLike != null
-                if (!aLiked && !bLiked) continue
+                val aLikeSent = likedByInitiator[target]
+                val bLikeSent = likedByPartner[target]
+                if (aLikeSent == null && bLikeSent == null) continue
                 // Blocks override all match state, and a blocked like is never delivered.
                 if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
 
@@ -58,6 +57,25 @@ internal fun Connection.resolveMatches(
                 val unmatchedB = isPairUnmatched(partner, target)
                 val tLikesA = targetLikesPartner(target, initiator) && !unmatchedA
                 val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
+
+                // S2-4a "Who can like me" (always, every plan): a partner's like counts only if the target
+                // takes likes from that partner's own kind (a linked partner is a couple: the two swipe
+                // together, so Psync has no partner gate), or the target already likes that partner. The
+                // latter is a match path, not an exemption to probe with: the like becomes a match (or
+                // part of a together match), which tells the couple nothing a match does not. The deck
+                // never deals a target who refuses couples; this catches a setting changed mid-session. A refused like is never delivered and
+                // never makes a match, together or solo, exactly as if it had not been sent (like a block,
+                // a Pineapple Like's unit is not refunded).
+                // When BOTH partners liked, the delivered likes name each other, so reading them as a couple
+                // reveals nothing. A LONE partner's like arrives as an ordinary like from that individual, so it
+                // gets solo Swipe's rule: a couple only if their partner is shown to the target. Otherwise a
+                // couples-only target could infer a partner hidden from them.
+                val together = aLikeSent != null && bLikeSent != null
+                val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator, together) }
+                val bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner, together) }
+                val aLiked = aLike != null
+                val bLiked = bLike != null
+                if (!aLiked && !bLiked) continue
 
                 // Deliver each partner's like as a normal swipe like so the target can see it and
                 // like back later. A like the target has not answered yet goes to their Likes You.
@@ -93,6 +111,46 @@ internal fun Connection.resolveMatches(
     // liked individually) is not also announced as a pending like.
     val matchedPairs = matches.map { it.partnerUserId to it.targetUserId }.toSet()
     return PsyncResolution(matches, delivered.filterNot { (it.actorUserId to it.targetUserId) in matchedPairs })
+}
+
+/**
+ * S2-4a "Who can like me" for a Psync like: [targetUserId] takes likes from [actorUserId]'s own kinds
+ * (SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql: `couple` while linked). No live-like exemption here;
+ * [resolveMatches] keeps the "target already likes this partner" match path itself.
+ */
+internal fun Connection.targetAdmitsLikeFrom(
+    targetUserId: UUID,
+    actorUserId: UUID,
+    together: Boolean,
+): Boolean {
+    val admits =
+        if (together) {
+            SwipeMutualMatchSql.likesFromAdmitsOwnKindsSql(settings = "ds", actorId = "me.id")
+        } else {
+            // Solo Swipe's rule (reversed partner gate); its one placeholder, the gate's id array, is bound
+            // empty by design (contact blocks are never read for this gate).
+            SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ds.user_id", actorId = "me.id")
+        }
+    return prepareStatement(
+        """
+        WITH me AS (SELECT ?::uuid AS id, ?::uuid AS target_id)
+        -- No settings row means the defaults: likes from anyone.
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM me
+            JOIN discovery_settings ds ON ds.user_id = me.target_id
+            WHERE NOT $admits
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, actorUserId)
+        statement.setObject(2, targetUserId)
+        if (!together) statement.setArray(3, createArrayOf("uuid", emptyArray<UUID>()))
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
 }
 
 /**

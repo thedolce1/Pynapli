@@ -84,6 +84,10 @@ data class SwipeDeckRequestDto(
     // G3-C "Browse a city": the sealed token from POST /v1/location/browse; the deck is dealt from that
     // destination for this viewer only (same meaning as GridQueryRequestDto.browseToken).
     val browseToken: String? = null,
+    // S2-4a mutual match: false (default, "Matches you") deals only people who are one of the kinds the
+    // viewer is looking for AND who are looking for someone like the viewer; true ("Everyone") drops
+    // that rule. "Who can like me" applies either way. Older clients omit it: Matches you.
+    val showEveryone: Boolean = false,
 )
 
 @Serializable
@@ -150,6 +154,9 @@ data class SwipeDeckResponseDto(
     // radius), 100 km in Travel mode), the Grid's `contactReachMeters` value. Null on Select, on a Psync
     // deck, and from an older server. Only the viewer's own reach, nothing about the people dealt.
     val contactReachMeters: Int? = null,
+    // S2-4a: true only on an empty first page of a "Matches you" deck when "Everyone" would deal someone
+    // ("Nobody here is looking for someone like you yet" + "Show everyone"). Says nothing about who.
+    val everyoneWouldShowMore: Boolean = false,
 )
 
 @Serializable

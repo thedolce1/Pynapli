@@ -21,4 +21,12 @@ class SwipeEmptyDeckCopyTest {
         assertEquals("No one else matches your filters", emptyDeckCopy(filtersActive = true, verifiedCouplesOnly = false).title)
         assertEquals("You've seen everyone nearby", emptyDeckCopy(filtersActive = false, verifiedCouplesOnly = false).title)
     }
+
+    @Test
+    fun anEmptyMatchesYouDeckThatEveryoneWouldFillSaysNobodyIsLookingForYouYet() {
+        // S2-4a: wins over the filter words, since dropping filters would not be the fix.
+        val copy = emptyDeckCopy(filtersActive = true, verifiedCouplesOnly = false, everyoneWouldShowMore = true)
+        assertEquals("Nobody here is looking for someone like you yet", copy.title)
+        assertEquals("Show everyone", SHOW_EVERYONE_LABEL)
+    }
 }

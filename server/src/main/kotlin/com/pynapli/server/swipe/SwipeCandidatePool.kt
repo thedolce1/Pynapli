@@ -37,6 +37,29 @@ data class SwipePoolRow(
      * shown to THIS viewer) is tested per viewer after the pool.
      */
     val coupleCandidate: Boolean,
+    /**
+     * S2-4a: an active partner link in either direction, whatever the partner's state: a viewer-free
+     * superset of "their partner is shown to this viewer", the only way a candidate counts as `couple`
+     * for "Matches you". Decided per viewer after the pool, only when it changes the answer.
+     */
+    val linked: Boolean = false,
+    /**
+     * S2-4a: the key's looking-for is empty or meets this candidate's gender single kinds (viewer-free:
+     * the looking-for is in the key). The candidate's answer when no partner is shown.
+     */
+    val singleMatch: Boolean = true,
+    /**
+     * S2-4a "Who can like me": this candidate's likes_from is empty or admits the key's liker kinds (the
+     * viewer's gender single kinds). The answer for an unlinked viewer, or a linked viewer whose partner
+     * is not shown to this candidate.
+     */
+    val admitsSingle: Boolean = true,
+    /**
+     * S2-4a "Who can like me": this candidate's likes_from is empty or admits couples. The answer for a
+     * linked viewer whose partner is shown to this candidate (decided per viewer, only when it differs
+     * from [admitsSingle]).
+     */
+    val admitsCouple: Boolean = true,
 ) {
     init {
         require(relaxLevel in 0..MAX_RELAX_LEVEL) { "relaxLevel out of range" }
@@ -74,6 +97,11 @@ data class SwipeCandidatePool(
  *   candidate alone are ever pooled ([isSwipePoolEligible]).
  * - [relaxation]: the ladder rungs (filters and snapped radius each). The radius rung is capped by the
  *   viewer's reach, which differs by plan and Travel, so two viewers share a pool only with one ladder.
+ * - [mutual] (S2-4a): the viewer's kinds, looking-for and "Everyone" switch, each a tiny enumeration of
+ *   the four member kinds (looking-for blanked under Everyone), so most viewers still share a pool.
+ *   They are facts the viewer is, never who they are: the pool rows stay viewer-free. "Who can like me"
+ *   and "Matches you" as far as they read only the candidate and these sets are applied in the pool
+ *   load; whether a linked candidate's partner is shown to THIS viewer is decided per viewer.
  *
  * Equality is the data-class equality (sets compare as sets). [canonical] is the same identity as text,
  * for the Redis key.
@@ -84,6 +112,7 @@ data class SwipePoolKey(
     val radiusMeters: Int,
     val filters: DiscoveryFilters,
     val relaxation: List<SwipeRelaxationStep>,
+    val mutual: SwipeMutualMatch = SwipeMutualMatch.NONE,
 ) {
     /** The keyed cell string the rank seeds the hidden pseudo-band from ("lon:lat"). */
     val cellKey: String get() = "$cellLongitude:$cellLatitude"
@@ -105,16 +134,21 @@ data class SwipePoolKey(
                     .append('}')
             }
             append(']')
+            append("|mm={").append(mutual.keyText()).append('}')
         }
 
     /**
-     * `swipe:pool:v1:<hmac>`: the canonical key, keyed (SwipeRankingKey), so no cell or filter is
+     * `swipe:pool:v3:<hmac>`: the canonical key, keyed (SwipeRankingKey), so no cell or filter is
      * readable in Redis key names.
      */
     fun redisKey(): String = "$REDIS_PREFIX${SwipeRankingKey.hmacHex(canonical()).take(REDIS_KEY_HASH_CHARS)}"
 
     companion object {
-        const val VERSION = "v1"
+        // v2 (S2-4a): the key gained the mutual match and the rows `linked` / `single_match`; a v1 pool
+        // (which applied neither rule) is never read. v3 (S2-4a review): the key gained the liker kinds
+        // and liker-linked switch and the rows `admits_single` / `admits_couple`; a v2 pool (whose
+        // eligibility read a linked viewer as a couple toward everyone) is never read.
+        const val VERSION = "v3"
         const val REDIS_PREFIX = "swipe:pool:$VERSION:"
         private const val REDIS_KEY_HASH_CHARS = 40
     }

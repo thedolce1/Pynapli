@@ -40,7 +40,9 @@ function Find-ContentDescriptionNodes {
     $screen = Get-ScreenSize $Xml
     @(
         foreach ($node in Get-UiTextNodes $Xml) {
-            if ($node.GetAttribute("content-desc") -ne $Description) {
+            # Exact match, or the label followed by ", details" (e.g. "Linked partner, 36, woman").
+            $desc = $node.GetAttribute("content-desc")
+            if ($desc -ne $Description -and -not $desc.StartsWith("$Description, ")) {
                 continue
             }
 

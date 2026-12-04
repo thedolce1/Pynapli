@@ -313,6 +313,8 @@ internal class JdbcAccountDeletionActions(
                     boundaries = NULL,
                     logistics_tags = NULL,
                     intents = NULL,
+                    -- S2-4a "Looking for" (NOT NULL): back to anyone.
+                    looking_for = '{}',
                     updated_at = now()
                 WHERE user_id = ?
                 """.trimIndent(),

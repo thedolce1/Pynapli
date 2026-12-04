@@ -74,6 +74,16 @@ class SwipeDeckTokenCodecTest {
     }
 
     @Test
+    fun deckScopeHashSplitsMatchesYouAndEveryoneAndKeepsOlderHashes() {
+        val filters = DiscoveryFilters()
+        val matchesYou = SwipeDeckTokenCodec.deckScopeHash(viewer, radiusMeters = 50_000, limit = 30, filters = filters)
+        // S2-4a: a Matches-you cursor (and its stored order) never continues an Everyone deck.
+        assertNotEquals(matchesYou, SwipeDeckTokenCodec.deckScopeHash(viewer, radiusMeters = 50_000, limit = 30, filters = filters, showEveryone = true))
+        // Appended only when set: a deck dealt before S2-4a keeps its hash.
+        assertEquals(matchesYou, SwipeDeckTokenCodec.deckScopeHash(viewer, radiusMeters = 50_000, limit = 30, filters = filters, showEveryone = false))
+    }
+
+    @Test
     fun deckScopeHashChangesWithTheLockedFiltersAndIgnoresTheirOrder() {
         val filters = DiscoveryFilters(minimumAge = 25)
 

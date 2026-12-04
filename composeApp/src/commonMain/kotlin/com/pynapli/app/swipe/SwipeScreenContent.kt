@@ -71,6 +71,8 @@ internal fun SwipeScreenContent(
     // Something covers the deck (the match moment, a sheet): keys stay with it, and the stage takes
     // focus back when it closes so the arrow keys keep working without a click.
     deckCovered: Boolean = false,
+    // S2-4a: the empty "Matches you" deck's "Show everyone".
+    onShowEveryone: () -> Unit = {},
 ) {
     // Desktop stage (WEB_PWA_GAMEPLAN.md W4): wide panes center the deck at a card-
     // comfortable width instead of stretching one hero card across a monitor, and the
@@ -196,6 +198,7 @@ internal fun SwipeScreenContent(
                 onLinkedPartnerTap = onLinkedPartnerTap,
                 onSwiped = onSwiped,
                 onLockedLike = onLockedLike,
+                onShowEveryone = onShowEveryone,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -292,6 +295,7 @@ private fun SwipeDeckArea(
     onSwiped: (SwipeCardDto, String) -> Unit,
     modifier: Modifier = Modifier,
     onLockedLike: (SwipeCardDto) -> Unit = {},
+    onShowEveryone: () -> Unit = {},
 ) {
     Box(
         modifier = modifier,
@@ -318,6 +322,10 @@ private fun SwipeDeckArea(
                     onRefresh = onRetryDeck,
                     onOpenFilters = onOpenFilters,
                     onOpenTravel = onOpenTravel,
+                    onShowEveryone =
+                        onShowEveryone.takeIf {
+                            state.everyoneWouldShowMore && !state.swipeFilters.showEveryone
+                        },
                 )
             }
             else -> {

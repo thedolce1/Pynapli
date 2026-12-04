@@ -1,6 +1,7 @@
 package com.pynapli.server.tonight
 
 import com.pynapli.server.discovery.LinkedPartnerFilterSql
+import com.pynapli.server.discovery.MemberKindSql
 import com.pynapli.shared.network.dto.TonightMemberKinds
 
 /**
@@ -9,14 +10,11 @@ import com.pynapli.shared.network.dto.TonightMemberKinds
  * the documented mapping can never drift. Every expression is a `text[]`.
  */
 internal object TonightKindSql {
-    /** The single kinds of [profile]'s declared gender; empty for self-describe or no gender. */
-    fun singleKinds(profile: String): String {
-        val branches =
-            TonightMemberKinds.singleKindsByGender.entries.joinToString("\n") { (gender, kinds) ->
-                "WHEN '$gender' THEN ARRAY[${kinds.joinToString { "'$it'" }}]::text[]"
-            }
-        return "(CASE $profile.gender\n$branches\nELSE ARRAY[]::text[]\nEND)"
-    }
+    /**
+     * The single kinds of [profile]'s declared gender; empty for self-describe or no gender. Delegates to
+     * the shared [MemberKindSql.singleKinds] (S2-4a: Swipe uses the same kinds), text unchanged.
+     */
+    fun singleKinds(profile: String): String = MemberKindSql.singleKinds(profile)
 
     /**
      * A session OWNER's kinds as THIS viewer may know them: `couple` for a together session, or when

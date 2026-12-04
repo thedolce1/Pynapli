@@ -806,6 +806,92 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   tail and not after it; Psync unaffected), `SwipeDeckPineapplePlacementTest`,
   `SwipeDeckNaturalOrderTest`, client `SwipePineappleBadgeTest`, `ProfileDetailPineappleLikeTest`.
 
+### Mutual match (S2-4a, 2026-12-03; written, not yet built or run)
+
+Founder decision (2026-12-03): Swipe deals "Matches you" by default, with an "Everyone" toggle, and a
+member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `SwipeMutualMatchSql`,
+`MemberKindSql`, V149.
+
+- **Member kinds** reuse Playing Tonight's (`TonightMemberKinds`: `couple`, `single_woman`,
+  `single_man`, `single_other`), always derived by the server, never sent by a client:
+  - the **viewer**: `couple` when they have an active link (either direction) to an active, undeleted
+    partner, else their gender's kinds (`MemberKindSql.ownKinds`); self-describe or no gender: no kind.
+    A Psync deck's viewer is the couple. Used for the target's side of "Matches you".
+  - the **viewer as a liker** (every "Who can like me" check: deck, like, Pineapple Like, rewind): a
+    linked member counts as `couple` toward a target **only when their partner is shown to that target**,
+    the same partner-mini gate with the roles reversed (owner = the liker, viewer = the target:
+    `SwipeMutualMatchSql.partnerShownToTargetSql` over `LinkedPartnerFilterSql.visiblePartnerExists` /
+    `CoupleVerifiedFilterSql.partnerShownToViewer`, not a copy: partner status, visibility, incognito and
+    risk tier, blocks between the target and the partner, the target hiding the partner, the liker's
+    `partner_visibility` against the target (verified only, matches only, hidden)). Otherwise they count
+    as their gender's kinds. So a target's "Who can like me" can never tell them that a liker has a
+    partner the liker's card hides. **Contact blocks are deliberately not read for this gate** (decided
+    2026-12-03): reading the partner's contact blocks would let a couple confirm whose address a block
+    names by watching which kind-restricted profiles the member is dealt, breaking the contact-block
+    rule that nothing the blocker observes depends on a block. Accepted residual: a target the partner
+    contact-blocks, who admits couples but not the liker's gender, can receive the liker's like and infer
+    a partner they cannot see (never who). The same residual holds, more weakly, for an ordinary block or
+    hide between the target and the partner (the gate reads them as the partner-mini does), which the
+    liker could notice only by already knowing the target's rule. Psync: when both partners like a
+    target they count as `couple` (the delivered likes name each other); a LONE partner's like arrives as
+    an ordinary like from that individual, so it gets the solo rule above (a couple only if their partner
+    is shown to the target).
+  - a **target**, as this viewer may know them: `couple` only when their partner is shown to this
+    viewer (`LinkedPartnerFilterSql.visiblePartnerExists`, the gate behind the partner mini), else their
+    gender's kinds. So matching never reveals a partner hidden from the viewer.
+- **"Looking for"** (`profiles.looking_for text[]`, profile editor, chips Anyone / Couples / Single women /
+  Single men / Trans & non-binary; empty = anyone). **"Who can like me"** (`discovery_settings.likes_from
+  text[]`, ProfileHub Privacy, same chips; empty = anyone). Both are returned only on the member's own
+  `MeDto`, never on `PublicProfileDto`, `SwipeCardDto` or any other member's payload, and never logged.
+- **"Who can like me"**, always (every plan, "Matches you" or "Everyone", solo and Psync, never relaxed):
+  - Deck: a target whose `likes_from` is non-empty and shares no kind with the viewer's liker kinds (as
+    that target may know them, above) is never dealt.
+  - Like and Pineapple Like (`POST /v1/swipe/actions`): refused with `INVALID_SWIPE_TARGET`, the same
+    answer as any ineligible target, before notes, inventory and reach are looked at (nothing spent). A
+    pass is always allowed. The check reads the liker's kinds live, by exactly the deck's rule, so a
+    stale card never answers differently from the deck. **No like-back exemption**: a target who already
+    likes the viewer is refused the same way (with one, the later answers, Pineapple inventory and note
+    refusal, would tell the viewer for free whether that person liked them). Answering a like from
+    someone whose rule excludes you is only possible from Likes You (like-back).
+  - Like-back (`POST /v1/swipe/like-back`): needs the target's live like on the viewer and never reads
+    "Who can like me" (the person acted first); unchanged.
+  - Rewind never re-deals someone the deck would not deal: a pass, a like or a Pineapple Like toward
+    someone whose rule no longer admits the viewer has nothing to rewind (`NOTHING_TO_REWIND`), whether or
+    not that person likes the viewer.
+  - Psync: a partner's like on a target that does not admit that partner's own kinds is not delivered
+    and makes no match, unless the target already likes that partner: that is a match path (the like
+    becomes a solo or together match), not an exemption to probe with. The Psync deck itself deals only
+    targets that admit `couple`.
+  - Accepted: likes already received are not withdrawn when someone narrows "Who can like me" (they
+    stay in Likes You and can match by like-back).
+  - Accepted, documented residual: the rule is the founder's "Who can like me" by kind, so a member who
+    cycles their own gender (or links and unlinks) can infer another member's "Who can like me" and
+    "Looking for" kinds from what they are dealt and which likes are refused. Inherent to the rule; not a
+    partner or like leak.
+  - **Self-describe / no gender:** founder decision 2026-12-03: remove both (gender becomes required, the self-describe gender option goes). Ships as S2-4c; until then such members have no kind and any non-empty `likes_from` or `looking_for` excludes them.
+- **"Matches you"** (`SwipeDeckRequestDto.showEveryone = false`, the default): the target's
+  `looking_for` is empty or meets the viewer's kinds, AND the viewer's `looking_for` is empty or meets the
+  target's kinds. A hard filter: never relaxed, never `outsideYourFilters`, and not on the relaxation
+  ladder. "Everyone" (`showEveryone = true`) drops it. `showEveryone` is part of the deck scope hash
+  (appended only when true), so a cursor never crosses the toggle. Psync decks are always "Everyone"
+  (their own filters say who the couple wants).
+- **Empty state**: when a solo "Matches you" first page comes back empty, the server ranks once more as
+  "Everyone" (a few cards, `EVERYONE_PROBE_LIMIT` = 5, so the blocked / hidden backstop can't zero it;
+  same filters and ladder, blocks and hides applied) and sets `SwipeDeckResponseDto.everyoneWouldShowMore`.
+  The client then says "Nobody here is looking for someone like you yet" (never "nearby": the deck may be
+  Travel or a browsed city) with a "Show everyone" button, which switches the deck to "Everyone".
+- **Client**: a "Show: Matches you / Everyone" control at the top of the Swipe filter sheet
+  (`SwipeFilters.showEveryone`; a deck mode, not counted as an active filter, kept across the quick
+  presets, saved with filter presets, NOT reset by "Clear all" (`SwipeStateHolder.clearFilters`); hidden on Psync's filter sheet, since a Psync
+  deck is always "Everyone"). The Psync deck scope hash is unchanged.
+- **Shared pool**: see the S2-4a rows of the classification table under "Shared candidate pool (S2-5)".
+- Tests: `SwipeMutualMatchIntegrationTest` (incl. the no-oracle like test, rewind parity, the liker-side
+  partner gate in both deck modes, on a like and in `selectFromSwipePool`), the S2-4a case of
+  `PsyncSessionServiceIntegrationTest`, `MutualMatchProfileFieldsTest`, the S2-4a case of
+  `SwipeCandidatePoolIntegrationTest`, `SwipeCandidatePoolTest`, `SwipeDeckTokenCodecTest`,
+  `SwipeServiceTest`, `MutualMatchDtosTest`; client `SwipeFiltersTest`, `SwipeStateHolderTest`,
+  `SwipeEmptyDeckCopyTest`, `SwipeShowEveryoneEmptyStateTest`, `ProfileHubDraftMappingTest`.
+
 ### Shared candidate pool (S2-5, 2026-12-03)
 
 Why: since S2-3 every deck order is per viewer, so the old cross-viewer window cache could not serve it,
@@ -861,6 +947,9 @@ Classification of every viewer-derived input of the rank:
 | Dealt in this session, blocks both ways, hides, contact blocks, unmatches | eligibility | POST-FILTER (exclusion set) |
 | Keyed daily tiebreak (viewer, day) | order | POST-FILTER (per viewer order) |
 | Pineapple Likes on the viewer (S2-3b) | badge, note, front placement | POST-FILTER (looked up per viewer; never in the pool) |
+| S2-4a viewer kinds (`couple` or gender kinds), liker kinds (gender kinds; `couple` on Psync), whether the viewer is linked, the viewer's "Looking for", "Matches you / Everyone" | "Who can like me" (exact for an unlinked viewer; for a linked one the superset "admits their gender kinds or couples"), the target's side of "Matches you", the single-kind half of the viewer's side | KEY (`mm=` part of the canonical key: sorted kinds, sorted looking-for, blanked under Everyone, the switch, sorted liker kinds, the linked bit; four kinds, so few distinct pools) |
+| S2-4a whether a linked VIEWER counts as `couple` toward a candidate (the viewer's partner shown to that candidate) | "Who can like me" for a linked viewer | POST-FILTER (the pool keeps viewer-free `admits_single` / `admits_couple` per row; `selectFromSwipePool` runs the reversed partner gate per viewer, with the viewer's partner's contact-block set, only for a linked viewer and a row whose two answers differ; the forced-id re-rank applies the exact rule, `exactLikesFromSql`, on live data) |
+| S2-4a whether a linked target counts as `couple` for this viewer (partner shown to them) | the couple half of the viewer's side of "Matches you" | POST-FILTER (the pool keeps the viewer-free superset `linked` = any active link, and `single_match`; `selectFromSwipePool` runs the partner gate per viewer only for a linked row whose two answers differ; the forced-id re-rank applies the exact rule on live data) |
 | Psync co-viewer (both partners' partner gate, the couple seed) | everything | BYPASS |
 | Forced-id ranks (later pages from the stored order, linked-only decks) | candidate set | BYPASS (already bounded) |
 | Lifestyle tags need an age-verified viewer | request gate before the rank | n/a (not in SQL) |
@@ -876,7 +965,11 @@ Size, TTL and Redis:
   kept: an oversize marker is cached for the TTL and that key ranks uncached.
 - **TTL:** `PYNAPLI_SWIPE_POOL_CACHE_TTL_MS` (default 15,000, 0 to 120,000; 0 = off, the kill switch). A
   pool expires TTL after it was read from the database, wherever it is held.
-- **Redis** (production, wired when Redis is present): key `swipe:pool:v1:<40 hex>`, the HMAC
+- **Redis** (production, wired when Redis is present): key `swipe:pool:v3:<40 hex>` (v2 since S2-4a:
+  the key gained the `mm=` part and rows gained the `linked` / `single_match` flags, codec version 2;
+  v3 since the S2-4a review: the key gained the liker kinds and linked bit and rows the `admits_single` /
+  `admits_couple` flags, codec version 3; row size unchanged; an older blob is refused and falls open to
+  the database), the HMAC
   (`SwipeRankingKey`) of the canonical key, so no cell or filter is readable in key names; value a
   binary codec in Base64 (`SwipePoolCodec`: 14-byte header, 24 bytes a row; about 160 KB for 5,000
   candidates, 640 KB at the 20,000 cap), on its own Lettuce connection so large values never queue
@@ -1266,6 +1359,11 @@ used to browse someone else without leaving a view, and it can never add a view.
   live; the uncached swiped check as one anti-join (see "Shared candidate pool (S2-5)"). Tests:
   `SwipeCandidatePoolIntegrationTest`, `SwipeCandidatePoolTest`, the S2-3 / S2-3b ITs in both modes.
   Open: the dense-cell load test.
+- [ ] S2-4a mutual match (2026-12-03; written, not yet built or run): "Looking for" and "Who can like
+  me" (V149), "Matches you" by default with an "Everyone" toggle and the "Show everyone" empty state;
+  "Who can like me" enforced on the deck, likes, Pineapple Likes, rewind and Psync, with no like-back
+  exemption on the deck and a linked liker a couple to a target only when their partner is shown to it;
+  pool key and codec v3 (see "Mutual match (S2-4a)").
 - [ ] S2-5b card-size images (2026-12-03; written, not yet built or run): the Swipe card and the
   profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
   job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,

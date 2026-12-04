@@ -145,6 +145,7 @@ fun SwipeScreen(
         onOpenPsync = onOpenPsync,
         onFilterSelected = { filter -> scope.launch { stateHolder.selectFilter(filter) } },
         onRetryDeck = { scope.launch { stateHolder.load() } },
+        onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },
         onOpenProfile = { card ->
             profileActionMode = ProfileDetailActionMode.SwipeUnmatched
@@ -338,7 +339,7 @@ fun SwipeScreen(
             },
             onClearAll = {
                 filtersSheetVisible = false
-                scope.launch { stateHolder.applyFilters(SwipeFilters.defaults) }
+                scope.launch { stateHolder.clearFilters() }
             },
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
             onOpenAgeVerification = onOpenAgeVerification,

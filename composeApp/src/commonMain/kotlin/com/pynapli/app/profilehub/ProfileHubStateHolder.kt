@@ -86,6 +86,14 @@ class ProfileHubStateHolder(
 
     fun toggleIntent(value: String) = drafts.toggleIntent(value)
 
+    fun toggleLookingFor(value: String) = drafts.toggleLookingFor(value)
+
+    fun clearLookingFor() = drafts.clearLookingFor()
+
+    fun toggleLikesFrom(value: String) = drafts.toggleLikesFrom(value)
+
+    fun clearLikesFrom() = drafts.clearLikesFrom()
+
     fun updateRelationshipContext(value: String) = drafts.updateRelationshipContext(value)
 
     fun updateDiscoveryStyle(value: String) = drafts.updateDiscoveryStyle(value)

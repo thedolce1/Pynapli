@@ -420,6 +420,13 @@ Swipe filters are strategic, lighter, and mostly soft.
 
 Swipe is a recommendation deck. It should not feel like a database search.
 
+**Show: Matches you / Everyone** (S2-4a, 2026-12-03; written, not yet built or run): the top of the Swipe
+filter sheet. "Matches you" (the default) deals only people who fit the viewer's profile "Looking for"
+and are looking for someone like the viewer; "Everyone" drops that. It is a deck mode, not a filter: not
+counted in the active-filter badge, never relaxed, kept across the quick presets, saved with presets,
+and kept by "Clear all". The recipient's "Who can like me" is always enforced in both modes. Rules:
+SWIPE_IMPLEMENTATION_SPEC "Mutual match (S2-4a)".
+
 ### Swipe Filter Groups
 
 Recommended top-level groups:
@@ -584,7 +591,8 @@ If recommendations are low:
   viewer's cap is their contact reach). The whole ladder is one ranking (S2-3 review): each person is
   placed by the first step they pass, so every card of an earlier step comes before any card of a later
   one, and the deck takes as many as the page needs. Locked filters, gender, orientation, "Verified
-  couples only", the partner filters, "No single men", "Has photos" and "Has private album" never relax.
+  couples only", the partner filters, "No single men", "Has photos" and "Has private album" never relax;
+  nor do "Matches you" and "Who can like me" (S2-4a).
 - Mark every card a relaxation step dealt: `SwipeCardDto.outsideYourFilters`, shown as a small
   "Outside your filters" tag.
 - Show a clear empty/low-state.

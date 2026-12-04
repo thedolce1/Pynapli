@@ -11,6 +11,8 @@ data class SwipeDeckUi(
     val advancedFiltersApplied: Boolean = false,
     // S2-2: how far the viewer may like without Select (null on Select or from an older server).
     val contactReachMeters: Int? = null,
+    // S2-4a: this "Matches you" deck is empty, and "Everyone" would not be.
+    val everyoneWouldShowMore: Boolean = false,
 )
 
 @Immutable

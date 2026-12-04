@@ -48,11 +48,19 @@ internal class SwipeRewindAction(
             throw SwipeException("RATE_LIMITED")
         }
 
+        // S2-4a "Who can like me": a rewind never re-deals someone the deck would not deal, by the deck's
+        // rule (the viewer is a couple to a target only when their partner is shown to that target).
+        // S2-4a "Who can like me", the reversed partner gate: contact blocks are deliberately NOT read here
+        // (always empty). Reading the partner's contact blocks would let a couple confirm whose email an
+        // address is by watching this member's deck (ContactBlockVisibility: nothing the blocker observes may
+        // depend on a block). Accepted residual: a target the partner contact-blocks still reads them as a couple.
+        val likerPartnerHidesFrom = emptySet<UUID>()
         val candidate =
             profile("swipe.rewind.findCandidate") {
                 repository.findLatestRewindableAction(
                     viewerUserId = viewerUserId,
                     radiusMeters = SWIPE_MAX_RADIUS_METERS,
+                    likerPartnerHidesFrom = likerPartnerHidesFrom,
                 )
             } ?: return SwipeRewindResponseDto(rewound = false, code = NOTHING_TO_REWIND)
         if (profile("swipe.rewind.blocks") {

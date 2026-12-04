@@ -67,6 +67,11 @@ internal class SwipeSubmitAction(
             }
         val browseCenter =
             browseCenters.centerFor(viewerUserId, request.browseToken) { throw SwipeException("INVALID_BROWSE_TOKEN") }
+        // S2-4a "Who can like me", the reversed partner gate: contact blocks are deliberately NOT read here
+        // (always empty). Reading the partner's contact blocks would let a couple confirm whose email an
+        // address is by watching this member's deck (ContactBlockVisibility: nothing the blocker observes may
+        // depend on a block). Accepted residual: a target the partner contact-blocks still reads them as a couple.
+        val likerPartnerHidesFrom = emptySet<UUID>()
         val preconditions =
             profile("swipe.action.preconditions") {
                 repository.checkActionPreconditions(
@@ -77,6 +82,7 @@ internal class SwipeSubmitAction(
                     radiusMeters = SWIPE_MAX_RADIUS_METERS,
                     now = now,
                     browseCenter = browseCenter,
+                    likerPartnerHidesFrom = likerPartnerHidesFrom,
                 )
             }
         if (!preconditions.deckCardActionable) {
@@ -96,6 +102,16 @@ internal class SwipeSubmitAction(
         }
 
         if (!preconditions.targetEligible) {
+            throw SwipeException("INVALID_SWIPE_TARGET")
+        }
+        // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
+        // not take likes from the viewer's kind (as that person may know it) is refused with the SAME
+        // answer as any ineligible target, here, before the note, inventory and reach decisions, so it
+        // costs nothing and says nothing more. No exemption for a target who already likes the viewer:
+        // with one, the later answers (inventory, note) would tell the viewer who liked them for free.
+        // Their like is answered from Likes You (like-back), which never reads this. A pass is never
+        // refused for it.
+        if (action != SwipeAction.PASS && !preconditions.targetAdmitsLike) {
             throw SwipeException("INVALID_SWIPE_TARGET")
         }
         // "Hide from people you know": a card dealt before the block was bound can't be used to like

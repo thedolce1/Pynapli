@@ -293,6 +293,8 @@ private fun SetupPhase(
 
     if (editingFilters) {
         SwipeFiltersSheet(
+            // Psync decks are always "Everyone" on the server.
+            showMatchMode = false,
             initial = filters,
             onDismiss = { editingFilters = false },
             onApply = { updated ->
@@ -359,6 +361,8 @@ private fun NegotiationPhase(
 
     if (suggesting) {
         SwipeFiltersSheet(
+            // Psync decks are always "Everyone" on the server.
+            showMatchMode = false,
             initial = SwipeFilters.fromSwipeDeckRequest(session.filters),
             onDismiss = { suggesting = false },
             onApply = { updated ->

@@ -85,6 +85,9 @@ internal fun ProfileEditContent(
     onManagePhotos: () -> Unit,
     profilePhotos: List<MediaAlbumItemUi>,
     modifier: Modifier = Modifier,
+    // S2-4a "Looking for".
+    onToggleLookingFor: (String) -> Unit = {},
+    onLookingForAnyone: () -> Unit = {},
 ) {
     val ageVerified = state.me?.profile?.ageVerified == true
 
@@ -211,6 +214,18 @@ internal fun ProfileEditContent(
                             onSelected = onDiscoveryStyleChanged,
                         )
                     }
+                }
+            }
+
+            item {
+                // S2-4a: who you want to meet; Swipe's "Matches you" uses it both ways.
+                ProfileHubSection(LOOKING_FOR_TITLE) {
+                    MemberKindChips(
+                        selected = state.draft.lookingFor,
+                        onToggle = onToggleLookingFor,
+                        onAnyone = onLookingForAnyone,
+                        helper = LOOKING_FOR_HELPER,
+                    )
                 }
             }
 

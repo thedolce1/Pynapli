@@ -50,6 +50,9 @@ internal class SwipeDeckQueryAction(
             )
         val limit = deckRequest.limit
         val filters = deckRequest.filters
+        // S2-4a mutual match: "Matches you" by default, "Everyone" on request. A Psync deck is always
+        // dealt as Everyone with the couple's kind (SwipeMutualMatch.psync: who-can-like-me still holds).
+        val showEveryone = psyncPartnerUserId != null || request.showEveryone
         // Founder decision 2 (2026-11-26): every Swipe filter is free. Lifestyle tags still need age
         // verification. A Psync deck is gated when the session is created or its filters re-suggested
         // (PsyncLifecycleActions), never mid-deal, so it skips this check.
@@ -81,6 +84,9 @@ internal class SwipeDeckQueryAction(
                 filters = filters,
                 dealbreakers = deckRequest.dealbreakers,
                 browseCellKey = browseCenter?.cellKey(),
+                // Only the solo toggle: a Psync deck is always Everyone, so its scope (and its cursors from
+                // before S2-4a) stays as it was.
+                showEveryone = psyncPartnerUserId == null && request.showEveryone,
             )
         val cursor =
             request.cursor?.trim()?.takeIf { it.isNotEmpty() }?.let { token ->
@@ -132,6 +138,11 @@ internal class SwipeDeckQueryAction(
             profile("swipe.deck.contactBlocks") {
                 if (applyContactBlocks) contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty() else emptySet()
             }
+        // S2-4a "Who can like me", the reversed partner gate: contact blocks are deliberately NOT read here
+        // (always empty). Reading the partner's contact blocks would let a couple confirm whose email an
+        // address is by watching this member's deck (ContactBlockVisibility: nothing the blocker observes may
+        // depend on a block). Accepted residual: a target the partner contact-blocks still reads them as a couple.
+        val likerPartnerHidesFrom = emptySet<UUID>()
         // Whose partner is never shown (nor counted for Linked / verified couples): people hiding from this
         // viewer; on a Psync deck, from EITHER partner, so neither can infer a partner hidden from them.
         val partnerHiddenIds =
@@ -204,11 +215,13 @@ internal class SwipeDeckQueryAction(
             candidates: Set<UUID>?,
             orderWindow: Int,
             expectedCellKey: String? = null,
+            everyone: Boolean = showEveryone,
+            limitOverride: Int? = null,
         ): SwipeDeckResult =
             repository.queryDeck(
                 viewerUserId = viewerUserId,
                 radiusMeters = radiusMeters,
-                limit = pageTarget,
+                limit = limitOverride ?: pageTarget,
                 filters = filters,
                 excludedTargetUserIds = excluded,
                 // "Linked" treats a partner hiding from the viewer as not shown, as the card does.
@@ -220,6 +233,8 @@ internal class SwipeDeckQueryAction(
                 candidateUserIds = candidates,
                 orderWindow = orderWindow,
                 expectedCellKey = expectedCellKey,
+                showEveryone = everyone,
+                likerPartnerHidesFrom = likerPartnerHidesFrom,
             )
 
         // A whole-radius rank: the strict pass, then (when it comes back thin) ONE rank over the whole
@@ -399,6 +414,27 @@ internal class SwipeDeckQueryAction(
                 null
             }
 
+        // S2-4a honest empty state: a "Matches you" first page that came back empty (after relaxation)
+        // asks ONE cheap question, whether "Everyone" would deal anyone (one rank, a few cards, the whole
+        // ladder; who-can-like-me still applies). A few, not one: the blocked / hidden backstop below may
+        // drop a card, and one dropped card must not read as "nobody". Solo decks only; never on later
+        // pages. Says nothing about who.
+        val everyoneWouldShowMore =
+            if (psyncPartnerUserId == null && !showEveryone && cursor == null && pageItems.isEmpty()) {
+                profile("swipe.deck.everyoneProbe") {
+                    rank(
+                        relaxation = relaxationSteps(),
+                        excluded = excludedTargetUserIds,
+                        candidates = null,
+                        orderWindow = 1,
+                        everyone = true,
+                        limitOverride = EVERYONE_PROBE_LIMIT,
+                    ).cards.any { it.userId !in blockedRelatedIds && it.userId !in hiddenFromViewerIds }
+                }
+            } else {
+                false
+            }
+
         return SwipeDeckResponseDto(
             deckSessionId = deckSession.deckSessionId,
             generatedAt = deckSession.generatedAt.toString(),
@@ -408,9 +444,13 @@ internal class SwipeDeckQueryAction(
             advancedFiltersAllowed = true,
             advancedFiltersApplied = false,
             contactReachMeters = contactReachMeters,
+            everyoneWouldShowMore = everyoneWouldShowMore,
         )
     }
 }
+
+/** S2-4a: cards the empty-state "Everyone" probe asks for (a few, so the backstop filter can't zero it). */
+internal const val EVERYONE_PROBE_LIMIT = 5
 
 /**
  * S2-2: the farthest a thin home deck of a Free or Social viewer relaxes: their contact reach, or the

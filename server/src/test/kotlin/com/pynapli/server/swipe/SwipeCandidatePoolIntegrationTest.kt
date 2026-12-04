@@ -459,6 +459,108 @@ class SwipeCandidatePoolIntegrationTest :
                 assertEquals(service().dealAll(viewerB, holding).map { it.view() }, b.map { it.view() })
             }
         }
+
+        "S2-4a mutual match: pooled decks equal uncached for viewers of every kind, and a hidden partner never makes a couple" {
+            runBlocking {
+                fun kinds(vararg kinds: String) = kinds.joinToString(",")
+
+                fun setLookingFor(
+                    user: UUID,
+                    value: String,
+                ) = dataSource.poolTestExec("UPDATE profiles SET looking_for = string_to_array(?, ',')::text[] WHERE user_id = ?", value, user)
+
+                fun setLikesFrom(
+                    user: UUID,
+                    value: String,
+                ) = dataSource.poolTestExec("UPDATE discovery_settings SET likes_from = string_to_array(?, ',')::text[] WHERE user_id = ?", value, user)
+
+                fun setGender(
+                    user: UUID,
+                    gender: String,
+                ) = dataSource.poolTestExec("UPDATE profiles SET gender = ? WHERE user_id = ?", gender, user)
+
+                // Viewers: two plain men (one pool), a picky man, two women looking for couples (one pool;
+                // only one is verified, so a verified-only partner shows to her alone), a couple, and a
+                // self-described member (no kind).
+                val man = id(1)
+                val man2 = id(2)
+                val pickyMan = id(3)
+                val verifiedWoman = id(4)
+                val woman = id(5)
+                val coupleViewer = id(6)
+                val coupleViewerPartner = id(7)
+                val selfDescribed = id(8)
+                listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, selfDescribed).forEach { seed(it, latitudeOffset = 0.0005) }
+                listOf(man, man2, pickyMan, coupleViewer).forEach { setGender(it, "man") }
+                listOf(verifiedWoman, woman).forEach { setGender(it, "woman") }
+                setGender(selfDescribed, "self_describe")
+                setLookingFor(pickyMan, kinds("single_woman", "couple"))
+                listOf(verifiedWoman, woman).forEach { setLookingFor(it, kinds("couple")) }
+                dataSource.markProfileVerified(verifiedWoman)
+                seed(coupleViewerPartner, latitudeOffset = 1.0)
+                dataSource.insertActiveProfileLink(coupleViewer, coupleViewerPartner)
+                dataSource.insertActiveProfileLink(coupleViewerPartner, coupleViewer)
+
+                // Targets: every gender, looking-for and who-can-like-me, some linked with a public,
+                // hidden or verified-only partner (partners far away, never in the deck).
+                val genders = listOf("woman", "man", "trans_woman", "trans_man", "non_binary", "self_describe", null)
+                val lookingFors = listOf("", kinds("couple"), kinds("single_man"), kinds("single_woman", "couple"), "", kinds("single_other"))
+                val likesFroms = listOf("", "", kinds("couple"), kinds("single_man", "single_woman"), "", kinds("single_woman"), "")
+                val visibilities = listOf("public", "hidden", "verified_only")
+                val targets = (0 until 63).map { id(4_000 + it) }
+                val hiddenCouples = mutableSetOf<UUID>()
+                val verifiedOnlyCouples = mutableSetOf<UUID>()
+                targets.forEachIndexed { i, target ->
+                    seed(target, latitudeOffset = listOf(0.001, 0.035, 0.07)[i % 3] + (i % 4) * 0.0002)
+                    genders[i % genders.size]?.let { setGender(target, it) }
+                    setLookingFor(target, lookingFors[i % lookingFors.size])
+                    setLikesFrom(target, likesFroms[(i / 2) % likesFroms.size])
+                    if (i % 2 == 0) dataSource.insertApprovedProfilePhoto(target)
+                    if (i % 3 == 0) dataSource.markProfileVerified(target)
+                    if (i % 4 == 1) {
+                        val partner = id(6_000 + i)
+                        seed(partner, latitudeOffset = 1.0)
+                        dataSource.markProfileVerified(partner)
+                        dataSource.insertActiveProfileLink(target, partner)
+                        dataSource.insertActiveProfileLink(partner, target)
+                        // Couples look for anyone (some for single men) and take likes from anyone, so who
+                        // counts as a couple decides the women's decks below.
+                        setLookingFor(target, if (i % 8 == 5) kinds("single_man") else "")
+                        setLikesFrom(target, "")
+                        val visibility = visibilities[(i / 4) % visibilities.size]
+                        dataSource.poolTestExec("UPDATE discovery_settings SET partner_visibility = ? WHERE user_id = ?", visibility, target)
+                        when (visibility) {
+                            "hidden" -> hiddenCouples += target
+                            "verified_only" -> verifiedOnlyCouples += target
+                        }
+                    }
+                }
+                val viewers = listOf(man, man2, pickyMan, verifiedWoman, woman, coupleViewer, selfDescribed)
+
+                listOf(false, true).forEach { everyone ->
+                    val base = request().copy(showEveryone = everyone)
+                    val uncached = viewers.associateWith { v -> service().dealAll(v, base).map { it.view() } }
+                    val pool = counting()
+                    viewers.forEach { v ->
+                        assertEquals(uncached.getValue(v), service(pool).dealAll(v, base).map { it.view() }, "viewer $v, everyone=$everyone")
+                    }
+                    // Kinds and looking-for are tiny enumerations: the two plain men share a pool, and so do the
+                    // two women (the partner each may see is decided per viewer, after the pool).
+                    // (An empty Matches-you first page may also probe an Everyone pool; only this mode's count.)
+                    val distinctViewerKeys = if (everyone) 4 else 5
+                    assertEquals(distinctViewerKeys, pool.keys.count { it.mutual.showEveryone == everyone }, "pools: ${pool.keys.map { it.mutual }}")
+                }
+
+                // Matches you, women looking for couples: a hidden partner never makes a couple, and a
+                // verified-only partner does only for the verified viewer.
+                val womanDeck = service(counting()).dealAll(woman, request()).mapTo(mutableSetOf()) { UUID.fromString(it.userId) }
+                val verifiedDeck = service(counting()).dealAll(verifiedWoman, request()).mapTo(mutableSetOf()) { UUID.fromString(it.userId) }
+                assertTrue(womanDeck.none { it in hiddenCouples || it in verifiedOnlyCouples }, "a partner hidden from her counted as a couple")
+                assertTrue(verifiedDeck.none { it in hiddenCouples }, "a hidden partner counted as a couple")
+                assertTrue(verifiedDeck.any { it in verifiedOnlyCouples }, "test data: no verified-only couple matched her")
+                assertTrue(womanDeck.isNotEmpty(), "test data: her deck is empty")
+            }
+        }
     })
 
 /** Counts pool lookups ([loads]), database loads ([misses]) and the keys asked for. */

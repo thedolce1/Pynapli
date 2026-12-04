@@ -477,6 +477,25 @@ depth".
   is null without one and never sent without the flag. Ordinary likes set nothing. Older clients ignore
   both fields. The rewound card (`SwipeRewindResponseDto.card`) sends false and null: a Pineapple card
   the viewer passes and rewinds comes back unbadged (it is badged again on a later deck).
+- S2-4a mutual match (2026-12-03; written, not yet built or run): `SwipeDeckRequestDto.showEveryone`
+  (Boolean, default false = "Matches you": only people who fit the viewer's "Looking for" and are looking
+  for someone like the viewer; true = "Everyone"). Part of the deck scope, so a cursor from the other mode
+  is refused like any changed filter; ignored on Psync decks (always "Everyone").
+  `SwipeDeckResponseDto.everyoneWouldShowMore` (Boolean, default false): this was a solo "Matches you"
+  first page with no cards and "Everyone" would deal at least one; clients offer "Show everyone".
+  "Who can like me" is enforced on every deck, and a Like or Pineapple Like toward someone who does not
+  admit the viewer's kinds answers `INVALID_SWIPE_TARGET` (the same as any ineligible target, whether or
+  not that person already likes the viewer; a pass is allowed). A linked viewer counts as a couple to a
+  target only when their partner is shown to that target. Answering a like from someone whose rule
+  excludes the viewer is only `POST /v1/swipe/like-back` (Likes You), which never reads "Who can like me".
+  Rewind never brings back a card the deck would not deal. Older clients send no
+  `showEveryone` and get "Matches you"; members who set neither field see no change.
+  Own-profile fields: `ProfileDto.lookingFor` / `UpdateProfileRequestDto.lookingFor` and
+  `DiscoverySettingsDto.likesFrom` / `UpdateDiscoverySettingsRequestDto.likesFrom` (lists of
+  `couple`, `single_woman`, `single_man`, `single_other`; empty = anyone; on update null = unchanged,
+  empty = anyone; stored trimmed, lowercased, de-duplicated and sorted; anything else is
+  `INVALID_LOOKING_FOR` / `INVALID_LIKES_FROM`). Neither is on `PublicProfileDto`, `SwipeCardDto` or any
+  other member's payload. Rules: SWIPE_IMPLEMENTATION_SPEC "Mutual match (S2-4a)".
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
 ### Activity

@@ -33,6 +33,9 @@ data class SwipeUiState(
     // the far-attempt cap). The next like on one of them upsells without a request; cleared on a new
     // deck. A `beyondReach` card not in here still sends its like (founder decision 2026-12-02).
     val reachRefusedUserIds: Set<String> = emptySet(),
+    // S2-4a: the "Matches you" deck came back empty but "Everyone" would deal people, so the empty
+    // state offers "Show everyone". Set by a fresh deck only.
+    val everyoneWouldShowMore: Boolean = false,
 ) {
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null

@@ -86,6 +86,7 @@ class SwipeStateHolder(
                 nextCursor = null,
                 errorCode = null,
                 errorMessage = null,
+                everyoneWouldShowMore = false,
             )
         }
         val token = browseToken()
@@ -103,6 +104,7 @@ class SwipeStateHolder(
                         paywallMessage = null,
                         isLoading = false,
                         contactReachMeters = result.value.contactReachMeters,
+                        everyoneWouldShowMore = result.value.everyoneWouldShowMore && !swipeFilters.showEveryone,
                         // A fresh deck: a refusal on an earlier deck no longer holds back a like.
                         reachRefusedUserIds = emptySet(),
                         browsing = token != null,
@@ -235,13 +237,40 @@ class SwipeStateHolder(
         _state.update {
             it.copy(
                 filters = it.filters.withActiveFilter(type),
-                swipeFilters = type.toPresetFilters(),
+                // "Matches you / Everyone" is a deck mode, kept across the quick presets.
+                swipeFilters = type.toPresetFilters().copy(showEveryone = it.swipeFilters.showEveryone),
                 paywallMessage = null,
                 errorCode = null,
                 errorMessage = null,
             )
         }
         load()
+    }
+
+    /**
+     * S2-4a "Matches you / Everyone": switches the deck mode, keeping every other filter, and deals a
+     * fresh deck. The empty state's "Show everyone" calls this with true.
+     */
+    suspend fun setShowEveryone(showEveryone: Boolean) {
+        val current = _state.value.swipeFilters
+        if (current.showEveryone == showEveryone) return
+        _state.update {
+            it.copy(
+                swipeFilters = current.copy(showEveryone = showEveryone),
+                paywallMessage = null,
+                errorCode = null,
+                errorMessage = null,
+            )
+        }
+        load()
+    }
+
+    /**
+     * The filter sheet's "Clear all": every filter back to its default, but "Matches you / Everyone" is a
+     * deck mode, not a filter, so it stays as it was (S2-4a review).
+     */
+    suspend fun clearFilters() {
+        applyFilters(SwipeFilters.defaults.copy(showEveryone = _state.value.swipeFilters.showEveryone))
     }
 
     /**

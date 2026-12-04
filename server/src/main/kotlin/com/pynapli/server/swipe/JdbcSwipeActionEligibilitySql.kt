@@ -108,6 +108,8 @@ internal fun Connection.checkSwipeActionPreconditions(
     now: Instant,
     // G3-C: the browse centre the card was dealt from (inlined, so the positional binds are unchanged).
     browseCenter: BrowseCenter? = null,
+    // S2-4a "Who can like me": whom the viewer's linked partner hides from (the reversed partner gate).
+    likerPartnerHidesFrom: Set<UUID> = emptySet(),
 ): SwipeActionPreconditionCheck =
     prepareStatement(
         """
@@ -204,6 +206,20 @@ internal fun Connection.checkSwipeActionPreconditions(
                   )
                   ${SwipeUnmatchSql.notUnmatchedClause("v.viewer_id", "target.id")}
             ) AS target_eligible,
+            -- S2-4a "Who can like me": the target admits the viewer's kinds as the target may know them
+            -- (derived here, live; a linked viewer is a couple only when their partner is shown to the
+            -- target), the deck's rule exactly. No exemption for a target who already likes the viewer:
+            -- that like is answered from Likes You (like-back), and an exemption here would make the
+            -- answers below an oracle for "did they like me". Read for likes only (a pass is never refused
+            -- for it); a "no" answers INVALID_SWIPE_TARGET exactly like target_eligible, before reach and
+            -- inventory.
+            EXISTS (
+                SELECT 1
+                FROM viewer_location v
+                JOIN discovery_settings target_settings
+                  ON target_settings.user_id = ?
+                WHERE ${SwipeMutualMatchSql.likesFromAdmitsSql(settings = "target_settings", targetId = "target_settings.user_id", actorId = "v.viewer_id")}
+            ) AS target_admits_like,
             -- "Allow notes with Pineapple Likes": only decides whether a note may ride along.
             COALESCE(
                 (SELECT allow_intro_notes FROM discovery_settings WHERE user_id = ?),
@@ -226,7 +242,12 @@ internal fun Connection.checkSwipeActionPreconditions(
         statement.setObject(13, viewerUserId)
         statement.setObject(14, viewerUserId)
         statement.setObject(15, viewerUserId)
+        // In SQL order (both 16 and 18 are the target; keep them pinned if either column moves): 16 is
+        // target_admits_like's settings row, 17 its liker-partner array (the one placeholder of
+        // SwipeMutualMatchSql.likesFromAdmitsSql), 18 target_accepts_notes' settings row.
         statement.setObject(16, targetUserId)
+        statement.setArray(17, createArrayOf("uuid", likerPartnerHidesFrom.toTypedArray()))
+        statement.setObject(18, targetUserId)
         statement.executeQuery().use { rs ->
             rs.next()
             val cardUnused = rs.getObject("deck_card_unused") as? Boolean
@@ -236,6 +257,7 @@ internal fun Connection.checkSwipeActionPreconditions(
                 targetEligible = rs.getBoolean("target_eligible"),
                 viewerTravelLocationId = rs.getObject("viewer_travel_location_id", UUID::class.java),
                 targetAcceptsNotes = rs.getBoolean("target_accepts_notes"),
+                targetAdmitsLike = rs.getBoolean("target_admits_like"),
             )
         }
     }

@@ -36,14 +36,22 @@ object LinkedPartnerFilterSql {
      * [partnerCondition] (PartnerFilterSql) is ANDed inside the same EXISTS, after every viewer's gate,
      * against the partner's `lp_profile` row, so a partner filter only ever tests a partner the gate
      * shows. Its placeholders follow the gate's.
+     *
+     * [viewer] (S2-4a, the reversed gate: is a fixed ACTOR's partner shown to each TARGET row?): the one
+     * viewer as an SQL expression instead of bound ids. The same rule; the only placeholder left is the
+     * contact-block array, tested as `viewer <> ALL(...)`. Swipe's "Who can like me" binds it EMPTY on
+     * purpose: reading the partner's contact blocks there would make a block observable to the couple
+     * (see SwipeDeckQueryAction). Needs `viewerCount = 1`; bind the array only.
      */
     fun visiblePartnerExists(
         user: String,
         settings: String,
         viewerCount: Int = 1,
         partnerCondition: String = "",
+        viewer: String? = null,
     ): String {
         require(viewerCount >= 1)
+        require(viewer == null || viewerCount == 1)
         val partnerShown =
             CoupleVerifiedFilterSql.partnerShownToViewer(
                 partnerUser = "lp_user",
@@ -52,8 +60,11 @@ object LinkedPartnerFilterSql {
                 partnerRisk = "lp_risk",
                 ownerSettings = settings,
                 owner = "$user.id",
+                viewer = viewer ?: CoupleVerifiedFilterSql.VIEWER_PLACEHOLDER,
             )
         val everyViewer = List(viewerCount) { "AND $partnerShown" }.joinToString("\n")
+        // Contact blocks: one placeholder either way (who hides from the viewer, or whom the owner's partner hides from).
+        val contactBlocks = if (viewer == null) "lp_user.id <> ALL(?::uuid[])" else "$viewer <> ALL(?::uuid[])"
         return """
             EXISTS (
                 SELECT 1
@@ -66,7 +77,7 @@ object LinkedPartnerFilterSql {
                   AND lp_upl.status = 'active'
                   AND lp_upl.unlinked_at IS NULL
                   -- Contact blocks: a partner hiding from a viewer is never shown to them.
-                  AND lp_user.id <> ALL(?::uuid[])
+                  AND $contactBlocks
                   $everyViewer
                   $partnerCondition
             )
