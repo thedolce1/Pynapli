@@ -201,6 +201,54 @@ class SwipeCardIdentityIntegrationTest {
     }
 
     @Test
+    fun aMemberOffTheGridShowsNoPillOnSwipe() {
+        seedPair()
+        dataSource.insertTonightSession(target, verifiedOnly = false)
+        assertTrue(assertNotNull(dealt()).tonightActive)
+
+        // Still dealt on Swipe, but off the Grid: the Tonight feed would never list their session.
+        identitySql("UPDATE discovery_settings SET grid_visible = false WHERE user_id = ?", target)
+        assertFalse(assertNotNull(dealt()).tonightActive)
+    }
+
+    @Test
+    fun aSessionKeptOffTheMapShowsNoPillOnSwipeAndNoGridBadge() {
+        seedPair()
+        val sessionId = dataSource.insertTonightSession(target, verifiedOnly = false)
+        assertTrue(gridTonight())
+        assertTrue(assertNotNull(dealt()).tonightActive)
+
+        identitySql("UPDATE tonight_sessions SET map_visible = false WHERE id = ?", sessionId)
+        assertFalse(gridTonight())
+        assertFalse(assertNotNull(dealt()).tonightActive)
+    }
+
+    @Test
+    fun aScheduledSessionShowsItsPillFromItsStartAsOnTheGrid() {
+        seedPair()
+        val sessionId = dataSource.insertTonightSession(target, verifiedOnly = false)
+        // Planned, already started, not yet flipped to active by the worker.
+        identitySql(
+            "UPDATE tonight_sessions SET status = 'scheduled', started_at = NULL, starts_at = now() - interval '1 minute' WHERE id = ?",
+            sessionId,
+        )
+        assertTrue(gridTonight())
+        assertTrue(assertNotNull(dealt()).tonightActive)
+    }
+
+    @Test
+    fun anAnnouncedTripShowsAtTwentyKilometresButNotAtThirty() {
+        seedPair()
+        // The viewer is at 43.65, -79.38; 0.18 degrees of latitude is about 20 km, 0.27 about 30 km.
+        val tripId = dataSource.insertTrip(target, today.plusDays(2), today.plusDays(3), announce = true)
+        identitySql("UPDATE travel_trips SET latitude = 43.83 WHERE id = ?", tripId)
+        assertEquals(today.plusDays(2), assertNotNull(dealt()).visitingFrom)
+
+        identitySql("UPDATE travel_trips SET latitude = 43.92 WHERE id = ?", tripId)
+        assertNull(assertNotNull(dealt()).visitingFrom)
+    }
+
+    @Test
     fun visitingDatesFollowTheGridsVisitingSoonRuleAndGates() {
         seedPair()
         val tripId = dataSource.insertTrip(target, today.plusDays(3), today.plusDays(5), announce = true)
@@ -250,8 +298,9 @@ class SwipeCardIdentityIntegrationTest {
         assertEquals(listOf("full_swap", "separate_room", "enm"), card.lifestyleTags)
     }
 
+    // Regression guard: blocks are deck and rewind exclusions upstream of the identity hydration.
     @Test
-    fun aBlockedPersonIsNeitherDealtNorRewoundSoNothingAboutThemShows() {
+    fun regressionGuardABlockedPersonIsNeitherDealtNorRewound() {
         seedPair()
         dataSource.insertTonightSession(target, verifiedOnly = false)
         val service = SwipeService(repository = JdbcSwipeRepository(dataSource), blockRepository = JdbcBlockRepository(dataSource))
