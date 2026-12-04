@@ -28,8 +28,18 @@ internal class JdbcAccountDeletionActions(
     // Same K2 key as the contact block tokens, with its own "gender-lock:" prefix (V154).
     private val genderLockFingerprints = GenderLockFingerprints(contactBlockTokens)
 
-    suspend fun deleteAccount(userId: UUID): AccountDeletionResult? =
+    suspend fun deleteAccount(userId: UUID): AccountDeletionResult? {
+        // S2-4c gender lock: keep for up to 12 months a keyed one-way code of each sign-in identifier with
+        // the gender (only when it has one, so a repeat call on a deleted account writes nothing), so
+        // re-registering can't reset the lock. In its OWN transaction committed before the deletion: rows
+        // written in the deletion transaction would share its transaction id (xmin) with the anonymised
+        // users row, linking the "anonymous" code back to the account. No user id is stored with it. If the
+        // deletion then fails, the code exists for a live account, which is harmless (it only presets the
+        // gender of a NEW account whose identifier matches, and a live account's identifiers can't sign up).
         dataSource.withConnection { connection ->
+            connection.inTransaction { genderLockFingerprints.storeForDeletedAccount(connection, userId) }
+        }
+        return dataSource.withConnection { connection ->
             connection.inTransaction {
                 val deleted = markUserDeleted(connection, userId)
                 if (!deleted) {
@@ -40,10 +50,6 @@ internal class JdbcAccountDeletionActions(
                 hideProfile(connection, userId)
                 removeFromDiscovery(connection, userId)
                 clearActiveTravelLocation(connection, userId)
-                // S2-4c gender lock: BEFORE the identifiers are anonymised, keep for 12 months a keyed
-                // one-way code of each sign-in identifier with the gender (only when it has one), so
-                // re-registering can't reset the lock. No user id is stored with it.
-                genderLockFingerprints.storeForDeletedAccount(connection, userId)
                 // GDPR/CCPA erasure: scrub PII while preserving safety/legal audit rows.
                 anonymizeUserIdentity(connection, userId)
                 // Read in the same transaction that scrubs them: revoked with Apple after the commit.
@@ -79,6 +85,7 @@ internal class JdbcAccountDeletionActions(
                 )
             }
         }
+    }
 
     private fun appleTokensOf(
         connection: Connection,

@@ -206,26 +206,28 @@ class GenderLockFingerprintIntegrationTest {
                 0,
                 count(
                     "SELECT count(*) FROM gender_lock_fingerprints g JOIN users u " +
-                        "ON g.created_at = u.deleted_at OR g.expires_at = u.deleted_at + interval '365 days' " +
+                        "ON g.created_at = u.deleted_at OR g.expires_at = u.deleted_at + interval '12 months' " +
                         "OR g.created_at = u.updated_at",
                 ),
             )
-            // Day-truncated in UTC, and the expiry is that day plus 365 days.
+            // Month-truncated in UTC (a quiet day can't single out one deletion), expiry that month + 12 months.
             assertEquals(
                 0,
                 count(
                     "SELECT count(*) FROM gender_lock_fingerprints " +
-                        "WHERE created_at <> (date_trunc('day', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') " +
-                        "OR expires_at <> created_at + interval '365 days'",
+                        "WHERE created_at <> (date_trunc('month', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') " +
+                        "OR expires_at <> created_at + interval '12 months'",
                 ),
             )
             assertEquals(
                 3,
                 count(
                     "SELECT count(*) FROM gender_lock_fingerprints " +
-                        "WHERE created_at = (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')",
+                        "WHERE created_at = (date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')",
                 ),
             )
+            // Written in its own transaction: no fingerprint shares a transaction id with the users row.
+            assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON g.xmin = u.xmin"))
             // Random ids: not sequential, nothing in common with the deleted user's id.
             assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON u.id = g.id"))
         }

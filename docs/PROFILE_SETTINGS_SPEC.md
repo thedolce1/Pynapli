@@ -182,9 +182,12 @@ Gender change lock (founder decision 2026-12-03, Bumble-style but stricter):
   from another account (the export labels a `restored` row "Set by Pynapli").
   Only support and account deletion may ever clear or rewrite a stored gender
   outside these rules (a stored value outside the five reads as none).
-- Fingerprint rows are not linkable to the deleted account by time: `created_at`
-  is the UTC day of the deletion and `expires_at` that day plus 365 days (never
-  the instant, which would equal `users.deleted_at`), and the row id is random.
+- Fingerprint rows are not linkable to the deleted account: `created_at` is the
+  start of the deletion's UTC month and `expires_at` that plus 12 months (never
+  the instant, which would equal `users.deleted_at`, nor the day, which could
+  single out a quiet day's one deletion); the row id is random; and the rows are
+  written in their own transaction before the deletion's, so they share no
+  transaction id (`xmin`) with the anonymised account.
 - Accepted residuals (S2-4c review): a brand-new address or a new Google / Apple
   account starts fresh (photo verification and reports are the backstop); a like
   sent concurrently with one's own gender change may survive it (the retirement is
@@ -710,7 +713,7 @@ Client-local:
 - [x] Gender change lock (S2-4c, 2026-12-03; V151 `profile_gender_changes`): first set free, one editor change with a confirm, then `GENDER_CHANGE_LOCKED` and read-only with a support link; support can change it (`POST /v1/admin/users/{userId}/gender`, audited in the change's transaction; the same gender writes nothing). `GenderLockIntegrationTest`, `ProfileServiceTest`, `AdminUserLookupServiceTest`, `ProfileHubStateHolderTest`. Written, not yet built or run.
 - [x] Gender change consequences (S2-4c review, 2026-12-03; V152): a real change retires unanswered likes / Pineapple Likes (`retired_reason = 'gender_changed'`, out of Likes You, no refund) and ends live Tonight sessions; matches untouched; first set retires nothing. `GenderChangeConsequencesIntegrationTest`. Written, not yet built or run.
 - [x] Deletion fingerprint (S2-4c review, founder decision 2026-12-03; V153 `restored`, V154 `gender_lock_fingerprints`, 12 months, purged by `DataRetentionService`): re-registering with the same address or Google / Apple sign-in restores the gender, already locked; the sign-up Profile step shows it read-only. `GenderLockFingerprintIntegrationTest`, `OnboardingStateHolderTest`. The data export lists the gender history (`genderChanges`). Written, not yet built or run.
-- [x] Fingerprint review fixes (S2-4c, 2026-12-03; V155): day-truncated UTC timestamps and random ids (not joinable to `deleted_at`); a canonical-address fingerprint kind (`email_canonical`, `+tag` / Gmail-dot aliases; `CanonicalEmailTest`); a silent restore (standard locked copy, export "Set by Pynapli"); a change also cancels live Psync and deletes only the check-ins of the Tonight sessions it ends (`GenderChangeConsequencesIntegrationTest`). Written, not yet built or run.
+- [x] Fingerprint review fixes (S2-4c, 2026-12-03; V155): month-truncated UTC timestamps, random ids and their own transaction (not joinable to the deleted account); a canonical-address fingerprint kind (`email_canonical`, `+tag` / Gmail-dot aliases; `CanonicalEmailTest`); a silent restore (standard locked copy, export "Set by Pynapli"); a change also cancels live Psync and deletes only the check-ins of the Tonight sessions it ends (`GenderChangeConsequencesIntegrationTest`). Written, not yet built or run.
 - [x] Profile editor Lifestyle section is swinger-first and optional: one Experience level, Swap, Room, other terms (age-gated), plus a Boundaries section (ask first / not for me per curated item, not age-gated). Profile detail shows a grouped Lifestyle block; the partner preview shows the linked partner's own orientation, experience and swap/room (profile detail only, never Grid cards or the Tonight feed).
 - [x] Partner management exists.
 - [x] Private album management exists.

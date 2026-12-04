@@ -8,7 +8,7 @@ import java.util.UUID
 /**
  * S2-4c deletion fingerprint (founder decision 2026-12-03; PROFILE_SETTINGS_SPEC "Gender change lock").
  * Deleting the account and registering again must not reset the gender lock, so account deletion keeps,
- * for [GENDER_LOCK_FINGERPRINT_RETENTION_DAYS] days, one keyed one-way code per sign-in identifier
+ * for up to [GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS] months, one keyed one-way code per sign-in identifier
  * together with the deleted account's gender (V154 `gender_lock_fingerprints`, no user id). A new
  * account whose email address or Google / Apple sign-in matches an unexpired row starts with that
  * gender, recorded as a 'restored' change, which uses the one in-app change.
@@ -21,7 +21,7 @@ import java.util.UUID
  * returned by an API and never logged.
  *
  * Not linkable to the deleted account by time: a row's `created_at` is the UTC day of the deletion and
- * its `expires_at` that day plus [GENDER_LOCK_FINGERPRINT_RETENTION_DAYS] (never the instant, which
+ * its `expires_at` that month's start plus [GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS] months (never the instant, which
  * would equal `users.deleted_at`), and its id is a random UUID.
  */
 data class GenderLockFingerprint(
@@ -54,7 +54,7 @@ class GenderLockFingerprints(
         }
 
     /**
-     * Account deletion, inside its transaction and BEFORE the identifiers are anonymised: the
+     * Account deletion, in its OWN transaction committed just BEFORE the deletion transaction (so the rows share no transaction id with the deleted account's rows): the
      * fingerprints of every identifier of [userId] (its address and the address's canonical form, live
      * Google / Apple identities, and an email identity's address hash), each with the account's gender.
      * Nothing when the account has no valid stored gender. Returns how many rows were written.
@@ -99,7 +99,7 @@ class GenderLockFingerprints(
             .prepareStatement(
                 """
                 INSERT INTO gender_lock_fingerprints (id, fingerprint, kind, gender, created_at, expires_at)
-                VALUES (?, ?, ?, ?, $DELETION_DAY_SQL, $DELETION_DAY_SQL + make_interval(days => ?))
+                VALUES (?, ?, ?, ?, $DELETION_MONTH_SQL, $DELETION_MONTH_SQL + make_interval(months => ?))
                 ON CONFLICT (kind, fingerprint)
                 DO UPDATE SET gender = EXCLUDED.gender, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at
                 """.trimIndent(),
@@ -110,7 +110,7 @@ class GenderLockFingerprints(
                     statement.setString(2, fingerprint.fingerprint)
                     statement.setString(3, fingerprint.kind)
                     statement.setString(4, gender)
-                    statement.setInt(5, GENDER_LOCK_FINGERPRINT_RETENTION_DAYS)
+                    statement.setInt(5, GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS)
                     statement.addBatch()
                 }
                 statement.executeBatch()
@@ -125,15 +125,16 @@ class GenderLockFingerprints(
     }
 }
 
-/** 12 months (founder decision 2026-12-03; PRIVACY_POLICY_DRAFT retention). */
-internal const val GENDER_LOCK_FINGERPRINT_RETENTION_DAYS = 365
+/** Up to 12 months from the start of the deletion's month (founder decision 2026-12-03; PRIVACY_POLICY_DRAFT). */
+internal const val GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS = 12
 
 /**
- * The start of the current UTC day, as a timestamptz: a fingerprint's `created_at` (and the base of its
- * `expires_at`), so neither can be joined to the deleted account's `users.deleted_at`. Explicitly UTC,
- * so the session's TimeZone setting never moves the day boundary.
+ * The start of the current UTC month, as a timestamptz: a fingerprint's `created_at` (and the base of its
+ * `expires_at`). A month, not a day, so the date can't single out the one account deleted on a quiet day,
+ * and never the instant, which would join to `users.deleted_at`. Explicitly UTC, so the session's
+ * TimeZone setting never moves the boundary.
  */
-private const val DELETION_DAY_SQL = "(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
+private const val DELETION_MONTH_SQL = "(date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
 
 /**
  * Sign-up (inside the account-creating transaction, after the profile row exists), and the first link

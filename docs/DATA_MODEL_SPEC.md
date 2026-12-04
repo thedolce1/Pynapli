@@ -106,9 +106,10 @@ every change must keep.
   `gender_lock_fingerprints` row (V154) per identifier: `kind` (`email` | `email_canonical` (V155) |
   `google` | `apple`), a keyed `fingerprint` (HMAC-SHA256 with the contact block target key K2 over
   `gender-lock:<kind>:<value>`, the value being `users.email_hash`, `users.email_canonical_hash` or the
-  provider subject; never the address or subject), the `gender`, `created_at` (the UTC day of the
-  deletion, day-truncated so it can't be joined to `users.deleted_at`) and `expires_at` (that day + 365
-  days); a random `id`. No user id; unique `(kind, fingerprint)`, a later deletion overwrites.
+  provider subject; never the address or subject), the `gender`, `created_at` (the start of the
+  deletion's UTC month, so it can't be joined to `users.deleted_at` nor single out a quiet day's one
+  deletion) and `expires_at` (that + 12 months); a random `id`; written in its own transaction committed
+  before the deletion's, so it shares no transaction id (`xmin`) with the anonymised rows. No user id; unique `(kind, fingerprint)`, a later deletion overwrites.
   `users.email_canonical_hash` (V155, nullable, not unique) is the SHA-256 of the address's canonical
   form (`+tag` removed, Gmail dots removed, googlemail.com = gmail.com), set at account creation with
   `email_hash` and nulled with it at deletion; never returned or logged. Account creation restores a matching unexpired row's gender as a `restored` change;

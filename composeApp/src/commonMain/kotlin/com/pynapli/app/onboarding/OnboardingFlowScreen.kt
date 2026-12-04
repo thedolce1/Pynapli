@@ -983,5 +983,4 @@ private val socialProgressSteps =
  * The Profile step's line under "Gender". Locked (S2-4c): the profile editor's standard locked copy and
  * nothing else; never a reason, so a recycled or shared address learns nothing about an earlier account.
  */
-internal fun onboardingGenderNote(genderLocked: Boolean): String =
-    if (genderLocked) GENDER_LOCKED_NOTE else "Needed for filters, Swipe and Playing Tonight."
+internal fun onboardingGenderNote(genderLocked: Boolean): String = if (genderLocked) GENDER_LOCKED_NOTE else "Needed for filters, Swipe and Playing Tonight."

@@ -531,8 +531,9 @@ Closing the loopholes (S2-4c review, 2026-12-03, written, not yet built or run):
 - **Delete and re-register.** On deletion the server keeps, for 12 months, a keyed one-way fingerprint
   of each sign-in identifier (email address hash, the hash of the address's canonical form, Google /
   Apple subject) with the gender (`gender_lock_fingerprints`, HMAC with the contact block target key K2
-  and a `gender-lock:` prefix; no user id; `created_at` / `expires_at` day-truncated in UTC and a random
-  id, so a row cannot be joined to the deleted account's `deleted_at`; never returned or logged). The
+  and a `gender-lock:` prefix; no user id; `created_at` / `expires_at` month-truncated in UTC, a random
+  id, and its own transaction before the deletion's (no shared `xmin`), so a row cannot be joined to the
+  deleted account; never returned or logged). The
   canonical form (V155 `users.email_canonical_hash`) folds `+tag` aliases on every domain and Gmail dot
   aliases (googlemail.com = gmail.com). A new account matching one starts with that gender as a
   `restored` change, already locked, silently: the standard locked copy, nothing that reveals another
