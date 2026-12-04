@@ -317,6 +317,17 @@ Written, not yet built or run. Rules: PROFILE_SETTINGS_SPEC (gender, change lock
   `409 GENDER_CHANGE_LOCKED` ("Your gender can't be changed again in the app. Contact support to
   change it.") and nothing in the request is written. The same gender is not a change. Concurrent
   writes are serialised on the profile row, so only one can use the change.
+- A real change (editor here, or support below; never a first set) also, in the same transaction:
+  retires the member's unanswered outgoing likes and Pineapple Likes (no match and no live like back:
+  `swipe_actions.retired_reason = 'gender_changed'`, V152; no Pineapple refund), so they leave the
+  targets' Likes You (the Activity rows are hidden; an undelivered side effect is dropped), and ends
+  the member's proposed, scheduled or active Playing Tonight sessions (and any venue check-in). The
+  response is unchanged; no WebSocket event is sent (clients refetch over HTTP as usual).
+- Restored gender (deletion fingerprint, founder decision 2026-12-03): an account created by email
+  sign-up or Google / Apple sign-up (or a first Google / Apple link to an account with no gender yet)
+  whose address or provider subject matches a deleted account's unexpired gender lock fingerprint
+  starts with that gender, recorded as source `restored` (V153); `GET /v1/me` then answers that gender
+  with `genderChangeAvailable: false`. Fingerprints are never returned by any endpoint.
 - `UpdateProfileRequestDto.genderSource: String?` (`onboarding` or `gate`): a history label for a first
   set only; it never decides whether a write is free (an unknown or absent value on a first set is
   recorded as `gate`).
@@ -741,10 +752,13 @@ Gender support (S2-4c, 2026-12-03, written, not yet built or run), under the use
 (registered when an admin token is configured; senior admin + step-up MFA + `X-Admin-Reason`):
 `POST /v1/admin/users/{userId}/gender` with `AdminSetGenderRequestDto {gender}` sets a member's gender
 past the in-app lock (one of the five, else `400 INVALID_GENDER`; `404 USER_NOT_FOUND`; `400
-INVALID_USER_ID`). Same gender is a no-op. It writes a `support` row in `profile_gender_changes` with the
-admin id as `changed_by` (it does not give the member a new in-app change) and a `user_gender_set`
-admin audit row (reason, from, to), and answers `AdminUserGenderDto {userId, gender,
-genderChangeAvailable, genderChanges}`. `GET /v1/admin/users/{userId}` (`AdminUserLookupDto`) now also
+INVALID_USER_ID`). The member's current gender again writes nothing (no history row, no audit row) and
+answers `changed: false`. A change writes, in ONE transaction, a `support` row in
+`profile_gender_changes` with the admin id as `changed_by` (it does not give the member a new in-app
+change), the `user_gender_set` admin audit row (reason, `from` = the row-locked stored value, `to`), and
+the change consequences above (likes retired, Tonight ended). It answers `AdminUserGenderDto {userId,
+gender, changed, genderChangeAvailable, genderChanges}`. History sources: `onboarding`, `gate`,
+`editor`, `support`, `restored`. `GET /v1/admin/users/{userId}` (`AdminUserLookupDto`) now also
 carries `gender`, `genderChangeAvailable` and `genderChanges` (oldest first: `fromGender`, `toGender`,
 `source`, `changedBy`, `createdAt`).
 

@@ -182,6 +182,7 @@ Retention should be defined by category:
 - Messages: retained unless deleted/expired, subject to safety/legal retention.
 - Reports/moderation: retained for safety/legal period.
 - Verification raw data: deleted as soon as possible after result.
+- Gender lock record after deletion: when you delete your account, we keep for 12 months a one-way coded form of your email address and sign-in account together with the gender on your profile, only to stop the gender lock being reset by re-registering; it cannot be turned back into your email.
 
 ## Account Deletion
 

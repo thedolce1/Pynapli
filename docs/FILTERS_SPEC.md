@@ -216,13 +216,16 @@ Rules:
 - "No single men" drops people whose **own** declared gender is `man` or `trans_man` and who have no
   linked partner shown to this viewer (same gate). The shortcuts follow gender identity (founder
   decision 2026-11-27): "Single men" selects `man` + `trans_man`, "Single women" selects `woman` +
-  `trans_woman`, on Grid, Swipe and Psync. Non-binary and every other gender key, and no declared
-  gender, are untouched by the shortcuts (reachable through the Gender section). Men visibly linked
+  `trans_woman`, on Grid, Swipe and Psync. Non-binary is untouched by the shortcuts (reachable
+  through the Gender section). **"No single men" fails closed** (S2-4c review, 2026-12-03): a single
+  with no gender (NULL, or a key outside the five) counts as a single man and is dropped; only a
+  single whose gender is `woman`, `trans_woman` or `non_binary` stays. Men visibly linked
   to a partner still show. A man whose partner is hidden from the viewer reads as single on his tile,
-  and is treated as single. The partner mini's letter marks are unchanged. SQL: `gender IS NULL OR
-  gender NOT IN ('man', 'trans_man') OR` a visible partner (`PartnerFilterSql`); proof:
-  `PartnerFiltersVisibilityIntegrationTest` (single trans man out, single trans woman and
-  non-binary in), `PartnerFiltersClientTest`. Quick row placement:
+  and is treated as single. The partner mini's letter marks are unchanged. SQL: `COALESCE(gender IN
+  ('woman', 'trans_woman', 'non_binary'), false) OR` a visible partner (`PartnerFilterSql`, the
+  allow-list generated from `ProfileTaxonomies`); proof: `PartnerFiltersVisibilityIntegrationTest`
+  (single trans man out, single trans woman and non-binary in; a single with no gender or a legacy key
+  out, a linked member with no gender in), `PartnerFiltersClientTest`. Quick row placement:
   last, after Verified (Filters · Online · Favorites · Fresh · Tonight · Verified · No single men),
   scrolling sideways.
 - Per viewer: never served from the shared rank cache (like Linked); in both rank-cache keys, the

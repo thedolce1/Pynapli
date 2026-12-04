@@ -516,7 +516,24 @@ soon after reports, blocks or refused likes, or repeated support requests to cha
 look alongside the other profile-change signals; it is not scored automatically (no risk-score input
 in this slice). The history is personal data: it goes with the account on deletion (purged by
 `JdbcAccountDeletionActions`, since `users` is anonymised rather than deleted) and is never shown to
-other members.
+other members; the member sees their own in the data export (`genderChanges`, a support change shown as
+"Changed by Pynapli support", without the admin id).
+
+Closing the loopholes (S2-4c review, 2026-12-03, written, not yet built or run):
+
+- **Bank likes, then flip.** A real change (editor or support) retires, in the same transaction, the
+  member's unanswered likes and Pineapple Likes (`retired_reason = 'gender_changed'`, no refund) so they
+  leave the targets' Likes You and can never match, and ends their live Playing Tonight sessions and
+  check-ins. Matches already made stay.
+- **Delete and re-register.** On deletion the server keeps, for 12 months, a keyed one-way fingerprint
+  of each sign-in identifier (email address hash, Google / Apple subject) with the gender
+  (`gender_lock_fingerprints`, HMAC with the contact block target key K2 and a `gender-lock:` prefix;
+  no user id; never returned or logged). A new account matching one starts with that gender as a
+  `restored` change, already locked. Residual: a new address and a new provider account are not
+  linked to the old one; a first Google / Apple link restores only for an account with no gender yet.
+- **"No single men" fails closed.** A single with no gender counts as a single man for that filter.
+- **Support audit is atomic.** The `user_gender_set` audit row is written in the change's own
+  transaction (from = the row-locked stored value); a same-gender call writes nothing.
 
 ## Severe Hard-Ban Triggers
 

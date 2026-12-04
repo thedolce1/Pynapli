@@ -100,6 +100,16 @@ every change must keep.
   orientation), **hard-deletes the `user_locations` row**, soft-deletes owned `media_assets`, and ends
   `user_profile_links` (and any `linked_partner_benefits`) on both sides. Reports and the
   `account_deletion_events` audit are retained where required.
+- **Gender lock (S2-4c, 2026-12-03).** `profile_gender_changes` (V151; sources `onboarding`, `gate`,
+  `editor`, `support`, `restored` since V153) holds every gender set or change and is purged on
+  deletion. Before deletion anonymises the identifiers, a member with a valid gender leaves one
+  `gender_lock_fingerprints` row (V154) per identifier: `kind` (`email` | `google` | `apple`), a keyed
+  `fingerprint` (HMAC-SHA256 with the contact block target key K2 over `gender-lock:<kind>:<value>`,
+  the value being `users.email_hash` or the provider subject; never the address or subject), the
+  `gender` and `expires_at` (12 months). No user id; unique `(kind, fingerprint)`, a later deletion
+  overwrites. Account creation restores a matching unexpired row's gender as a `restored` change;
+  `DataRetentionService` purges expired rows. A gender change retires the member's unanswered likes
+  with `swipe_actions.retired_reason = 'gender_changed'` (V152).
 - Data export requests are created synchronously and server-side; the archive is built and delivered
   asynchronously.
 
