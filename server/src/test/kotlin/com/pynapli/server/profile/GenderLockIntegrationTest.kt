@@ -120,8 +120,10 @@ class GenderLockIntegrationTest {
             service().updateProfile(userId, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
             service().updateProfile(userId, UpdateProfileRequestDto(gender = "woman"))
 
-            val updated = requireNotNull(repository.adminSetGender(userId, "trans_woman", adminActorId = "ops-1"))
+            val result = requireNotNull(repository.adminSetGender(userId, "trans_woman", adminActorId = "ops-1", reason = "ticket 7"))
+            val updated = result.me
 
+            assertEquals(AdminGenderSetOutcome.Changed, result.outcome)
             assertEquals("trans_woman", updated.profile.gender)
             val support = repository.genderChanges(userId).last()
             assertEquals("support", support.source)
@@ -129,6 +131,64 @@ class GenderLockIntegrationTest {
             assertEquals("woman", support.fromGender)
             // Support does not hand the member a new in-app change.
             assertFalse(updated.profile.genderChangeAvailable)
-            assertNull(repository.adminSetGender(UUID.randomUUID(), "man", adminActorId = "ops-1"))
+            assertNull(repository.adminSetGender(UUID.randomUUID(), "man", adminActorId = "ops-1", reason = "x"))
+
+            // The audit row was written with the change, from the row-locked stored value.
+            assertEquals(1, auditRows(userId))
+            assertEquals("woman", auditMetadata(userId, "from"))
+            assertEquals("trans_woman", auditMetadata(userId, "to"))
+
+            // The same gender again writes nothing: no history row, no audit row.
+            val same = requireNotNull(repository.adminSetGender(userId, "trans_woman", adminActorId = "ops-2", reason = "dup"))
+            assertEquals(AdminGenderSetOutcome.Unchanged, same.outcome)
+            assertEquals(3, repository.genderChanges(userId).size)
+            assertEquals(1, auditRows(userId))
         }
+
+    private fun auditRows(userId: UUID): Int =
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement("SELECT count(*) FROM admin_audit_log WHERE action = 'user_gender_set' AND target_id = ?")
+                .use { statement ->
+                    statement.setObject(1, userId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        rs.getInt(1)
+                    }
+                }
+        }
+
+    private fun auditMetadata(
+        userId: UUID,
+        key: String,
+    ): String? =
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement("SELECT metadata->>? FROM admin_audit_log WHERE action = 'user_gender_set' AND target_id = ?")
+                .use { statement ->
+                    statement.setString(1, key)
+                    statement.setObject(2, userId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+                }
+        }
+
+    @Test
+    fun aStoredValueOutsideTheFiveReadsAsNoneSoOnlySupportOrDeletionMayWriteOne() {
+        // Pinned (GenderLock.kt): a stored legacy key or NULL is "none", so the next member write is a
+        // free first set. That is why nothing but support and account deletion may null or rewrite it.
+        val write = decideMemberGenderWrite(storedGender = "self_describe", newGender = "man", editorChanges = 0, sourceHint = null)
+        assertEquals(GenderWrite.Record(fromGender = null, toGender = "man", source = GENDER_SOURCE_GATE), write)
+        assertEquals(
+            GenderWrite.Record(fromGender = null, toGender = "woman", source = GENDER_SOURCE_GATE),
+            decideMemberGenderWrite(storedGender = null, newGender = "woman", editorChanges = 1, sourceHint = "gate"),
+        )
+        // A restored gender counts like an editor change: the next different gender is locked.
+        assertEquals(
+            "GENDER_CHANGE_LOCKED",
+            assertFailsWith<ProfileException> {
+                decideMemberGenderWrite(storedGender = "man", newGender = "woman", editorChanges = 1, sourceHint = "onboarding")
+            }.code,
+        )
+        assertTrue(GENDER_SOURCE_RESTORED in LOCKING_GENDER_SOURCES && GENDER_SOURCE_EDITOR in LOCKING_GENDER_SOURCES)
+    }
 }

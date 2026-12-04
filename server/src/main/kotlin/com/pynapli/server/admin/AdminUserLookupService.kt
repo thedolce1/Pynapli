@@ -1,6 +1,7 @@
 package com.pynapli.server.admin
 
 import com.pynapli.server.moderation.ModerationException
+import com.pynapli.server.profile.AdminGenderSetOutcome
 import com.pynapli.server.profile.GenderChangeRecord
 import com.pynapli.server.profile.ProfileRepository
 import com.pynapli.shared.network.dto.ProfileLinksSummaryDto
@@ -83,7 +84,9 @@ class AdminUserLookupService(
 
     /**
      * Support's gender change (S2-4c): one of the five keys, applied whatever the member's in-app
-     * lock, recorded as a 'support' row with the admin, and audited with the reason.
+     * lock, recorded as a 'support' row with the admin and audited (`user_gender_set`, with the reason
+     * and the row-locked previous value) in the same transaction as the change. The member's current
+     * gender again is not a change: nothing is written or audited, and the answer says `changed: false`.
      */
     suspend fun setGender(
         actorId: String,
@@ -93,18 +96,14 @@ class AdminUserLookupService(
     ): AdminUserGenderDto {
         val key = gender.trim().lowercase()
         if (key !in ProfileTaxonomies.genderKeys) throw ModerationException("INVALID_GENDER")
-        val before = profileRepository.getMe(userId) ?: throw ModerationException("USER_NOT_FOUND")
-        val after = profileRepository.adminSetGender(userId, key, actorId) ?: throw ModerationException("USER_NOT_FOUND")
-        repository.recordGenderChangeAudit(
-            actorId = actorId,
-            userId = userId,
-            reason = reason,
-            fromGender = before.profile.gender,
-            toGender = key,
-        )
+        val result =
+            profileRepository.adminSetGender(userId = userId, gender = key, adminActorId = actorId, reason = reason)
+                ?: throw ModerationException("USER_NOT_FOUND")
+        val after = result.me
         return AdminUserGenderDto(
             userId = userId.toString(),
             gender = after.profile.gender,
+            changed = result.outcome == AdminGenderSetOutcome.Changed,
             genderChangeAvailable = after.profile.genderChangeAvailable,
             genderChanges = profileRepository.genderChanges(userId).map { it.toDto() },
         )

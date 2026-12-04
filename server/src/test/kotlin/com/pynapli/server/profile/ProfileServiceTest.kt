@@ -878,14 +878,15 @@ private class InMemoryProfileRepository(
         userId: UUID,
         gender: String,
         adminActorId: String,
-    ): MeRecord? {
+        reason: String,
+    ): AdminGenderSetResult? {
         if (record.userId != userId) return null
         val stored = record.profile.gender
-        if (stored == gender) return record
+        if (stored == gender) return AdminGenderSetResult(AdminGenderSetOutcome.Unchanged, record)
         genderChangeRows +=
             GenderChangeRecord(stored?.takeIf { it in ProfileTaxonomies.genderKeys }, gender, "support", adminActorId, Instant.now())
         record = record.copy(profile = record.profile.copy(gender = gender))
-        return record
+        return AdminGenderSetResult(AdminGenderSetOutcome.Changed, record)
     }
 
     override suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> = genderChangeRows.toList()

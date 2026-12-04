@@ -23,14 +23,17 @@ interface ProfileRepository {
     ): MeRecord?
 
     /**
-     * Support's gender change (S2-4c): sets [gender] regardless of the member's lock and records a
-     * 'support' row with [adminActorId]. Null when the member does not exist.
+     * Support's gender change (S2-4c): sets [gender] regardless of the member's lock, records a
+     * 'support' row with [adminActorId] and the `user_gender_set` admin audit row with [reason], all
+     * in one transaction. The same gender again writes nothing ([AdminGenderSetOutcome.Unchanged]).
+     * Null when the member does not exist.
      */
     suspend fun adminSetGender(
         userId: UUID,
         gender: String,
         adminActorId: String,
-    ): MeRecord?
+        reason: String,
+    ): AdminGenderSetResult?
 
     /** The member's gender history, oldest first (admin user lookup). */
     suspend fun genderChanges(userId: UUID): List<GenderChangeRecord>

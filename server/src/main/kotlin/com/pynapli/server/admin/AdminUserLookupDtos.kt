@@ -42,7 +42,7 @@ data class AdminUserLookupDto(
 data class AdminGenderChangeDto(
     val fromGender: String? = null,
     val toGender: String,
-    // onboarding | gate | editor | support
+    // onboarding | gate | editor | support | restored
     val source: String,
     // The admin (X-Admin-Id) for a support change; null otherwise.
     val changedBy: String? = null,
@@ -59,6 +59,8 @@ data class AdminSetGenderRequestDto(
 data class AdminUserGenderDto(
     val userId: String,
     val gender: String? = null,
+    // False when the member already had this gender: nothing was written or audited.
+    val changed: Boolean = true,
     val genderChangeAvailable: Boolean,
     val genderChanges: List<AdminGenderChangeDto> = emptyList(),
 )

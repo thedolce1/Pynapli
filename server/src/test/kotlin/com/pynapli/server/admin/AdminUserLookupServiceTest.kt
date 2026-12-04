@@ -1,6 +1,8 @@
 package com.pynapli.server.admin
 
 import com.pynapli.server.moderation.ModerationException
+import com.pynapli.server.profile.AdminGenderSetOutcome
+import com.pynapli.server.profile.AdminGenderSetResult
 import com.pynapli.server.profile.DiscoverySettingsRecord
 import com.pynapli.server.profile.DiscoverySettingsUpdate
 import com.pynapli.server.profile.GenderChangeRecord
@@ -74,7 +76,13 @@ class AdminUserLookupServiceTest {
             assertEquals("trans_woman", changed.gender)
             assertEquals("support", changed.genderChanges.last().source)
             assertEquals("ops-1", changed.genderChanges.last().changedBy)
-            assertEquals(listOf("ops-1", userId, "ticket 42", "man", "trans_woman"), repository.genderAudit)
+            assertTrue(changed.changed)
+            assertEquals(listOf("ops-1", userId, "ticket 42", "man", "trans_woman"), profiles.genderAudit)
+
+            // The same gender again is not a change: answered as unchanged, nothing recorded.
+            val again = service.setGender(actorId = "ops-1", userId = userId, gender = "trans_woman", reason = "ticket 43")
+            assertEquals(false, again.changed)
+            assertEquals(3, again.genderChanges.size)
 
             assertEquals(
                 "INVALID_GENDER",
@@ -154,18 +162,6 @@ class AdminUserLookupServiceTest {
         ) {
             audited = Triple(actorId, userId, reason)
         }
-
-        var genderAudit: List<Any?>? = null
-
-        override suspend fun recordGenderChangeAudit(
-            actorId: String,
-            userId: UUID,
-            reason: String,
-            fromGender: String?,
-            toGender: String,
-        ) {
-            genderAudit = listOf(actorId, userId, reason, fromGender, toGender)
-        }
     }
 
     private inner class FakeProfileRepository(
@@ -178,15 +174,21 @@ class AdminUserLookupServiceTest {
                 GenderChangeRecord("woman", "man", "editor", null, Instant.parse("2026-12-02T00:00:00Z")),
             )
 
+        // The (actor, user, reason, from, to) the repository was asked to audit in its transaction.
+        var genderAudit: List<Any?>? = null
+
         override suspend fun adminSetGender(
             userId: UUID,
             gender: String,
             adminActorId: String,
-        ): MeRecord? {
+            reason: String,
+        ): AdminGenderSetResult? {
             if (!present) return null
+            if (gender == this.gender) return AdminGenderSetResult(AdminGenderSetOutcome.Unchanged, requireNotNull(getMe(userId)))
             changes += GenderChangeRecord(this.gender, gender, "support", adminActorId, Instant.parse("2026-12-03T00:00:00Z"))
+            genderAudit = listOf(adminActorId, userId, reason, this.gender, gender)
             this.gender = gender
-            return getMe(userId)
+            return AdminGenderSetResult(AdminGenderSetOutcome.Changed, requireNotNull(getMe(userId)))
         }
 
         override suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> = changes.toList()

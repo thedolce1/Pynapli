@@ -1,9 +1,12 @@
 package com.pynapli.server.profile
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.moderation.insertAdminAuditLog
 import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.sql.Connection
 import java.sql.Date
 import java.util.UUID
@@ -91,7 +94,11 @@ internal class JdbcProfileMutationActions(
                                 statement.setObject(26, userId)
                                 statement.executeUpdate()
                             }
-                        if (write is GenderWrite.Record) connection.insertGenderChange(userId, write, changedBy = null)
+                        if (write is GenderWrite.Record) {
+                            connection.insertGenderChange(userId, write, changedBy = null)
+                            // A real change (never a first set): unanswered likes retired, Tonight ended.
+                            if (write.fromGender != null) connection.applyGenderChangeConsequences(userId)
+                        }
                         true
                     }
                 }
@@ -152,19 +159,24 @@ internal class JdbcProfileMutationActions(
 
     /**
      * Support's gender change (S2-4c): sets [gender] whatever the member's lock, records a 'support'
-     * row with [adminActorId]. The same gender again records nothing. Null when the member is missing.
+     * row with [adminActorId] and, in the SAME transaction, the `user_gender_set` admin audit row with
+     * [reason] (from = the row-locked stored value, NULL when it was none or outside the five). A real
+     * change also applies [applyGenderChangeConsequences]. The same gender again writes nothing at all
+     * (no history, no audit) and answers [AdminGenderSetOutcome.Unchanged]. Null when the member is
+     * missing.
      */
     suspend fun adminSetGender(
         userId: UUID,
         gender: String,
         adminActorId: String,
-    ): MeRecord? =
+        reason: String,
+    ): AdminGenderSetResult? =
         withContext(Dispatchers.IO) {
-            val updated =
+            val outcome =
                 dataSource.connection.use { connection ->
-                    connection.inTransaction {
-                        val stored = (connection.lockProfileGender(userId) ?: return@inTransaction false).gender
-                        if (stored == gender) return@inTransaction true
+                    connection.inTransaction<AdminGenderSetOutcome?> {
+                        val stored = (connection.lockProfileGender(userId) ?: return@inTransaction null).gender
+                        if (stored == gender) return@inTransaction AdminGenderSetOutcome.Unchanged
                         connection
                             .prepareStatement("UPDATE profiles SET gender = ?, updated_at = now() WHERE user_id = ?")
                             .use { statement ->
@@ -178,11 +190,24 @@ internal class JdbcProfileMutationActions(
                             GenderWrite.Record(fromGender = from, toGender = gender, source = GENDER_SOURCE_SUPPORT),
                             changedBy = adminActorId,
                         )
-                        true
+                        if (from != null) connection.applyGenderChangeConsequences(userId)
+                        connection.insertAdminAuditLog(
+                            actorId = adminActorId,
+                            action = ADMIN_AUDIT_USER_GENDER_SET,
+                            targetType = "user",
+                            targetId = userId,
+                            reason = reason,
+                            metadataJson =
+                                buildJsonObject {
+                                    put("from", from)
+                                    put("to", gender)
+                                }.toString(),
+                        )
+                        AdminGenderSetOutcome.Changed
                     }
-                }
-            if (!updated) return@withContext null
-            readActions.getMe(userId)
+                } ?: return@withContext null
+            val me = readActions.getMe(userId) ?: return@withContext null
+            AdminGenderSetResult(outcome = outcome, me = me)
         }
 
     suspend fun genderChanges(userId: UUID): List<GenderChangeRecord> =
@@ -230,11 +255,11 @@ private fun Connection.lockProfileGender(userId: UUID): LockedGender? =
         statement.executeQuery().use { rs -> if (rs.next()) LockedGender(rs.getString("gender")) else null }
     }
 
-/** The member's in-app changes so far ('editor' rows); one means the gender is locked. */
+/** The member's lock-using rows so far ('editor' or 'restored': [LOCKING_GENDER_SOURCES]); one means locked. */
 private fun Connection.editorGenderChanges(userId: UUID): Int =
-    prepareStatement("SELECT count(*) FROM profile_gender_changes WHERE user_id = ? AND source = ?").use { statement ->
+    prepareStatement("SELECT count(*) FROM profile_gender_changes WHERE user_id = ? AND source = ANY(?::text[])").use { statement ->
         statement.setObject(1, userId)
-        statement.setString(2, GENDER_SOURCE_EDITOR)
+        statement.setArray(2, createArrayOf("text", LOCKING_GENDER_SOURCES.toTypedArray()))
         statement.executeQuery().use { rs ->
             rs.next()
             rs.getInt(1)
@@ -257,3 +282,18 @@ private fun Connection.insertGenderChange(
         statement.executeUpdate()
     }
 }
+
+/** The admin audit action for a support gender change (S2-4c). */
+internal const val ADMIN_AUDIT_USER_GENDER_SET = "user_gender_set"
+
+enum class AdminGenderSetOutcome {
+    Changed,
+
+    /** The member already had this gender: nothing was written (no history row, no audit row). */
+    Unchanged,
+}
+
+data class AdminGenderSetResult(
+    val outcome: AdminGenderSetOutcome,
+    val me: MeRecord,
+)
