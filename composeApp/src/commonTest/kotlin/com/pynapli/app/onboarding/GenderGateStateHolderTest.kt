@@ -76,6 +76,7 @@ class GenderGateStateHolderTest {
             gate.save()
 
             assertEquals("woman", repository.savedGender)
+            assertEquals("gate", repository.savedSource, "the history row is labelled as the gate")
             assertNull(repository.savedName, "the gate never touches the display name")
             assertFalse(gate.state.value.showsFor("user-1"))
             // Started again (the next app start): the profile now has a gender, so no gate.
@@ -119,11 +120,16 @@ class GenderGateStateHolderTest {
         var savedName: String? = null
             private set
 
+        var savedSource: String? = null
+            private set
+
         override suspend fun saveProfileStep(
             displayName: String?,
             gender: String,
+            genderSource: String,
         ): AppResult<MeDto> {
             if (saveFails) return AppResult.Failure(AppError("NETWORK", "Offline."))
+            savedSource = genderSource
             savedName = displayName
             savedGender = gender
             storedGender = gender

@@ -697,7 +697,7 @@ class OnboardingStateHolder(
         }
         val name = current.displayName.trim().takeIf { it.isNotEmpty() }
         _state.update { it.copy(isSubmitting = true, errorMessage = null) }
-        when (val result = profileRepository.saveProfileStep(displayName = name, gender = current.gender)) {
+        when (val result = profileRepository.saveProfileStep(displayName = name, gender = current.gender, genderSource = GENDER_SOURCE_ONBOARDING)) {
             is AppResult.Success -> {
                 _state.update { it.copy(isSubmitting = false, displayName = name.orEmpty()) }
                 finish()
@@ -1067,10 +1067,12 @@ interface OnboardingProfileRepository {
     /**
      * One profile update for the Profile step and the gender gate: the gender (required, one of
      * five) and, when not null, the display name. A null name leaves the stored one unchanged.
+     * [genderSource] labels the server's gender history row ("onboarding" or "gate"; S2-4c lock).
      */
     suspend fun saveProfileStep(
         displayName: String?,
         gender: String,
+        genderSource: String,
     ): AppResult<MeDto>
 
     suspend fun getMe(): AppResult<MeDto>
@@ -1082,7 +1084,11 @@ class ApiOnboardingProfileRepository(
     override suspend fun saveProfileStep(
         displayName: String?,
         gender: String,
-    ): AppResult<MeDto> = apiClient.updateProfile(UpdateProfileRequestDto(displayName = displayName, gender = gender))
+        genderSource: String,
+    ): AppResult<MeDto> =
+        apiClient.updateProfile(
+            UpdateProfileRequestDto(displayName = displayName, gender = gender, genderSource = genderSource),
+        )
 
     override suspend fun getMe(): AppResult<MeDto> = apiClient.getMe()
 }

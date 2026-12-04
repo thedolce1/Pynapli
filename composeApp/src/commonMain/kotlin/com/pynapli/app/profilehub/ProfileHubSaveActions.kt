@@ -5,11 +5,19 @@ import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
+/** Server error code: the one in-app gender change is used (S2-4c, 409). */
+internal const val GENDER_CHANGE_LOCKED = "GENDER_CHANGE_LOCKED"
+
 internal class ProfileHubSaveActions(
     private val repository: ProfileHubRepository,
     private val state: MutableStateFlow<ProfileHubUiState>,
 ) {
-    suspend fun saveDraft() {
+    /**
+     * Saves the profile editor. S2-4c: a save that changes an already-set gender uses the member's one
+     * in-app change, so it first raises "Change your gender to X?" ([confirmedGenderChange] false) and
+     * only goes through once they confirm ([confirmGenderChange]).
+     */
+    suspend fun saveDraft(confirmedGenderChange: Boolean = false) {
         val current = state.value
         if (current.isSaving) return
 
@@ -19,9 +27,15 @@ internal class ProfileHubSaveActions(
             return
         }
 
+        if (current.genderChangeNeedsConfirm && !confirmedGenderChange) {
+            state.update { it.copy(genderChangeConfirmVisible = true, errorMessage = null, feedbackMessage = null) }
+            return
+        }
+
         state.update {
             it.copy(
                 isSaving = true,
+                genderChangeConfirmVisible = false,
                 errorMessage = null,
                 feedbackMessage = null,
             )
@@ -45,13 +59,37 @@ internal class ProfileHubSaveActions(
 
             is AppResult.Failure -> {
                 state.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = result.error.message,
-                    )
+                    if (result.error.code == GENDER_CHANGE_LOCKED) {
+                        // The change was used elsewhere (another device): show the locked state and
+                        // put the saved gender back in the draft; the rest of the draft is kept.
+                        val me = it.me
+                        val lockedMe = me?.copy(profile = me.profile.copy(genderChangeAvailable = false))
+                        it.copy(
+                            me = lockedMe,
+                            draft = it.draft.copy(gender = it.savedGender),
+                            isSaving = false,
+                            errorMessage = result.error.message,
+                        )
+                    } else {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = result.error.message,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    /** "Change your gender to X?" confirmed: save, using the one in-app change. */
+    suspend fun confirmGenderChange() {
+        if (!state.value.genderChangeConfirmVisible) return
+        saveDraft(confirmedGenderChange = true)
+    }
+
+    /** "Change your gender to X?" cancelled: nothing is saved; the draft is kept to edit further. */
+    fun dismissGenderChangeConfirm() {
+        state.update { it.copy(genderChangeConfirmVisible = false) }
     }
 
     suspend fun savePrivacySettings() {

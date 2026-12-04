@@ -58,7 +58,7 @@ class GenderGateStateHolder(
             return
         }
         _state.update { it.copy(isSubmitting = true, errorMessage = null) }
-        when (val result = repository.saveProfileStep(displayName = null, gender = current.selected)) {
+        when (val result = repository.saveProfileStep(displayName = null, gender = current.selected, genderSource = GENDER_SOURCE_GATE)) {
             is AppResult.Success ->
                 _state.update {
                     if (ProfileTaxonomies.needsGender(result.value.profile.gender)) {
@@ -82,6 +82,11 @@ class GenderGateStateHolder(
         const val GENDER_PICK_MESSAGE = "Choose your gender to continue."
     }
 }
+
+// History labels for the server's profile_gender_changes rows (S2-4c lock). Only a label: the server
+// decides whether a write is a first set (free) or the one change, whatever the client sends.
+internal const val GENDER_SOURCE_ONBOARDING = "onboarding"
+internal const val GENDER_SOURCE_GATE = "gate"
 
 @Immutable
 data class GenderGateUiState(

@@ -10,8 +10,12 @@ internal class ProfileHubDraftActions(
 
     fun updateBirthdate(value: String) = updateDraft { it.copy(birthdate = value) }
 
-    // Gender is required (S2-4c): a chip tap always selects; there is no "unset".
-    fun updateGender(value: String) = updateDraft { it.copy(gender = value) }
+    // Gender is required (S2-4c): a chip tap always selects; there is no "unset". Once the one in-app
+    // change is used (genderLocked) the chips are read-only, and a stray tap is ignored here too.
+    fun updateGender(value: String) {
+        if (state.value.genderLocked) return
+        updateDraft { it.copy(gender = value) }
+    }
 
     // Orientation is optional: tapping the selected chip clears it.
 

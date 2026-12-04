@@ -28,6 +28,7 @@ internal class ProfileHubPanelActions(
             existing.copy(
                 editVisible = false,
                 draft = existing.me?.profile?.toDraft() ?: existing.draft,
+                genderChangeConfirmVisible = false,
                 errorMessage = null,
             )
         }

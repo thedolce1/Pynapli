@@ -460,6 +460,7 @@ class OnboardingStateHolderTest {
             assertEquals(1, fixture.profileRepository.saveCalls)
             assertNull(fixture.profileRepository.lastDisplayName)
             assertEquals("non_binary", fixture.profileRepository.lastGender)
+            assertEquals("onboarding", fixture.profileRepository.lastGenderSource)
             assertFalse(fixture.onboarding.state.value.active)
             assertTrue(fixture.progressStore.progress.completed)
             assertNull(fixture.progressStore.progress.userId)
@@ -1518,12 +1519,16 @@ private class FakeOnboardingProfileRepository(
         private set
     var saveCalls = 0
         private set
+    var lastGenderSource: String? = null
+        private set
 
     override suspend fun saveProfileStep(
         displayName: String?,
         gender: String,
+        genderSource: String,
     ): AppResult<MeDto> {
         saveCalls++
+        lastGenderSource = genderSource
         lastDisplayName = displayName
         lastGender = gender
         return saveResult(displayName, gender)

@@ -168,6 +168,10 @@ class ProfileHubStateHolder(
 
     suspend fun saveDraft() = saves.saveDraft()
 
+    suspend fun confirmGenderChange() = saves.confirmGenderChange()
+
+    fun dismissGenderChangeConfirm() = saves.dismissGenderChangeConfirm()
+
     suspend fun savePrivacySettings() = saves.savePrivacySettings()
 
     suspend fun savePartner() = saves.savePartner()
