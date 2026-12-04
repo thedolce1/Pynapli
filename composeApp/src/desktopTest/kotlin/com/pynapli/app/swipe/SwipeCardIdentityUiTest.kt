@@ -182,4 +182,17 @@ class SwipeCardIdentityUiTest {
 
             onNodeWithTag(SwipeTestTags.IN_COMMON_ROW, useUnmergedTree = true).assertDoesNotExist()
         }
+
+    @Test
+    fun theCardsMergedDescriptionReadsEveryNewLabel() =
+        runComposeUiTest {
+            val everything = card(gender = "woman", fresh = true, tonightActive = true, visitingFrom = "2026-12-05", visitingUntil = "2026-12-07")
+            setDeck(everything, viewerTags = ProfileTagSet(lifestyleTags = listOf("soft_swap")))
+
+            // Merged tree: the footer reads as one item, so each label must reach it, not just its own node.
+            listOf("Playing tonight", "New", "Visiting 5–7 Dec", "In common", "Soft swap").forEach { label ->
+                assertTrue(onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty(), "merged card misses $label")
+            }
+            assertTrue(onAllNodesWithContentDescription("34, woman").fetchSemanticsNodes().isNotEmpty())
+        }
 }

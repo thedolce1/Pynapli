@@ -271,7 +271,7 @@ class SwipeCardIdentityIntegrationTest {
         dataSource.insertBlock(blockerUserId = target, blockedUserId = viewer)
         assertNull(dealtByService())
 
-        // A pass from before the block never comes back either.
+        // A pass recorded while blocked is not rewound; it comes back once the block is lifted.
         runBlocking { JdbcSwipeRepository(dataSource).recordSwipeAction(UUID.randomUUID(), viewer, target, SwipeAction.PASS) }
         assertNull(rewound())
         identitySql("DELETE FROM user_blocks WHERE blocker_user_id = ?", target)
