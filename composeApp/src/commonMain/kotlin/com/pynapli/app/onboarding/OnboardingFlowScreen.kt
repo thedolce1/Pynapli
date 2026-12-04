@@ -821,7 +821,14 @@ private fun ProfileStep(
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        text = "Needed for filters, Swipe and Playing Tonight.",
+        // S2-4c: an account that starts with a locked gender (restored from a deleted account) shows it
+        // picked and read-only, and says why; support is the only way to change it.
+        text =
+            if (state.genderLocked) {
+                "Your gender is already set on this account. Contact support to change it."
+            } else {
+                "Needed for filters, Swipe and Playing Tonight."
+            },
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
         textAlign = TextAlign.Center,
@@ -830,7 +837,7 @@ private fun ProfileStep(
     Spacer(modifier = Modifier.height(10.dp))
     GenderChoiceChips(
         selectedKey = state.gender,
-        enabled = !state.isSubmitting,
+        enabled = !state.isSubmitting && !state.genderLocked,
         onSelect = onGenderSelected,
     )
     StepError(state.errorMessage)

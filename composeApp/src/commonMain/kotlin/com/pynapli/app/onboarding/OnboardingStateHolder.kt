@@ -233,6 +233,7 @@ class OnboardingStateHolder(
                             ?.userId,
                     )
                     _state.update { it.copy(isSubmitting = false, errorMessage = null, step = OnboardingStep.Location) }
+                    prefillSavedProfile()
                 }
 
                 // The auth screen is already on the sign-in form with the neutral notice.
@@ -458,9 +459,12 @@ class OnboardingStateHolder(
         _state.update { it.copy(displayName = value.take(DISPLAY_NAME_MAX_LENGTH), errorMessage = null) }
     }
 
-    /** The Profile step's gender chip (S2-4c: required, one of five). Anything else is ignored. */
+    /**
+     * The Profile step's gender chip (S2-4c: required, one of five). Anything else is ignored, and so is
+     * every tap while the gender is locked (restored from a deleted account: [OnboardingUiState.genderLocked]).
+     */
     fun selectGender(key: String) {
-        if (key !in ProfileTaxonomies.genderKeys) return
+        if (key !in ProfileTaxonomies.genderKeys || _state.value.genderLocked) return
         _state.update { it.copy(gender = key, errorMessage = null) }
     }
 
@@ -585,6 +589,7 @@ class OnboardingStateHolder(
                     step = OnboardingStep.Location,
                 )
             }
+            prefillSavedProfile()
         } else {
             failedCodeSubmissions++
             val spent = failedCodeSubmissions >= CODE_ATTEMPTS_PER_SIGNUP
@@ -697,7 +702,22 @@ class OnboardingStateHolder(
         }
         val name = current.displayName.trim().takeIf { it.isNotEmpty() }
         _state.update { it.copy(isSubmitting = true, errorMessage = null) }
-        when (val result = profileRepository.saveProfileStep(displayName = name, gender = current.gender, genderSource = GENDER_SOURCE_ONBOARDING)) {
+        val first = profileRepository.saveProfileStep(displayName = name, gender = current.gender, genderSource = GENDER_SOURCE_ONBOARDING)
+        val result =
+            if (first is AppResult.Failure && first.error.code == GENDER_CHANGE_LOCKED_CODE) {
+                // The account already has a locked gender (restored from a deleted account) that /me did
+                // not deliver in time: adopt it and save once more with it.
+                prefillSavedProfile()
+                val locked = _state.value
+                if (locked.genderLocked) {
+                    profileRepository.saveProfileStep(displayName = name, gender = locked.gender, genderSource = GENDER_SOURCE_ONBOARDING)
+                } else {
+                    first
+                }
+            } else {
+                first
+            }
+        when (result) {
             is AppResult.Success -> {
                 _state.update { it.copy(isSubmitting = false, displayName = name.orEmpty()) }
                 finish()
@@ -774,19 +794,32 @@ class OnboardingStateHolder(
                 errorMessage = null,
             )
         }
+        prefillSavedProfile()
+    }
+
+    /**
+     * Fills the Profile step from the account's own profile (`/me`): the saved name and gender, without
+     * overwriting what the person already typed or picked while /me was in flight. S2-4c: an account
+     * created with an identifier of a deleted account starts with that account's gender, already
+     * locked (`genderChangeAvailable == false`); then the gender is shown picked and read-only
+     * ([OnboardingUiState.genderLocked]) and is never asked again. Offline: no prefill, which is harmless
+     * (saving again later is idempotent, and a locked gender is adopted at Done: [finishProfile]).
+     */
+    private suspend fun prefillSavedProfile() {
         val saved =
             when (val me = profileRepository.getMe()) {
                 is AppResult.Success -> me.value.profile
-                // Offline resume: no prefill, which is harmless (saving again later is idempotent).
                 is AppResult.Failure -> null
-            }
-        val savedName = saved?.displayName.orEmpty()
-        val savedGender = saved?.gender?.takeIf { it in ProfileTaxonomies.genderKeys }.orEmpty()
-        // Never overwrite what the person started typing (or picked) while /me was in flight.
+            } ?: return
+        val savedName = saved.displayName.orEmpty()
+        val savedGender = saved.gender?.takeIf { it in ProfileTaxonomies.genderKeys }.orEmpty()
+        val locked = savedGender.isNotEmpty() && !saved.genderChangeAvailable
         _state.update {
             it.copy(
                 displayName = it.displayName.ifEmpty { savedName },
-                gender = it.gender.ifEmpty { savedGender },
+                // A locked gender always wins over a chip picked meanwhile: the server would refuse it.
+                gender = if (locked) savedGender else it.gender.ifEmpty { savedGender },
+                genderLocked = locked,
             )
         }
     }
@@ -889,6 +922,9 @@ class OnboardingStateHolder(
         const val MAX_PHOTO_NUDGE_SESSIONS = 3
         const val DISPLAY_NAME_MAX_LENGTH = 15
         const val GENDER_REQUIRED_MESSAGE = "Choose your gender to finish."
+
+        // The server's refusal of a gender change once the in-app change is used (S2-4c).
+        private const val GENDER_CHANGE_LOCKED_CODE = "GENDER_CHANGE_LOCKED"
         const val SIGNUP_CODE_LENGTH = 6
 
         /** The server keeps a started sign-up this long (EmailSignupService.PENDING_LIFETIME). */
@@ -1041,6 +1077,9 @@ data class OnboardingUiState(
     val displayName: String = "",
     // The Profile step's gender key ("" until one of the five is picked; required, S2-4c).
     val gender: String = "",
+    // S2-4c: the account already has a gender that cannot change in the app (restored from a deleted
+    // account's fingerprint): the chips show it picked and read-only.
+    val genderLocked: Boolean = false,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val photoNudgeEligible: Boolean = false,

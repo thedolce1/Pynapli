@@ -283,6 +283,72 @@ class OnboardingStateHolderTest {
         }
 
     @Test
+    fun anAccountThatStartsWithARestoredGenderShowsItPickedAndLocked() =
+        runTest {
+            // S2-4c: signed up with the identifier of a deleted account, so the server set its gender and
+            // the in-app change is already used. The Profile step must not ask for it again.
+            val profiles =
+                FakeOnboardingProfileRepository(
+                    getMeResult = { AppResult.Success(meDto(null, gender = "man", genderChangeAvailable = false)) },
+                )
+            val fixture = Fixture(profileRepository = profiles)
+            fixture.startSignup()
+            fixture.onboarding.updateSignupCode("123456")
+            fixture.onboarding.verifySignupCode()
+
+            val state = fixture.onboarding.state.value
+            assertEquals("man", state.gender)
+            assertTrue(state.genderLocked)
+            assertTrue(state.profileStepComplete, "Done is on: the gender is already there")
+            fixture.onboarding.selectGender("woman")
+            assertEquals("man", fixture.onboarding.state.value.gender, "a locked gender ignores taps")
+
+            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.finishProfile()
+            assertEquals("man", profiles.lastGender)
+            assertEquals(1, profiles.saveCalls)
+        }
+
+    @Test
+    fun aLockedRefusalAtDoneAdoptsTheServerGenderAndSavesAgain() =
+        runTest {
+            // /me was unavailable after the code, so the person picked another chip; the server refuses
+            // it as a change. The step adopts the locked gender and saves once more.
+            var meCalls = 0
+            val profiles =
+                FakeOnboardingProfileRepository(
+                    saveResult = { name, gender ->
+                        if (gender == "man") {
+                            AppResult.Success(meDto(name, gender, genderChangeAvailable = false))
+                        } else {
+                            AppResult.Failure(AppError("GENDER_CHANGE_LOCKED", "Contact support to change your gender."))
+                        }
+                    },
+                    getMeResult = {
+                        meCalls++
+                        if (meCalls == 1) {
+                            AppResult.Failure(AppError("NETWORK", "Offline."))
+                        } else {
+                            AppResult.Success(meDto(null, gender = "man", genderChangeAvailable = false))
+                        }
+                    },
+                )
+            val fixture = Fixture(profileRepository = profiles)
+            fixture.startSignup()
+            fixture.onboarding.updateSignupCode("123456")
+            fixture.onboarding.verifySignupCode()
+            assertFalse(fixture.onboarding.state.value.genderLocked)
+
+            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.selectGender("woman")
+            fixture.onboarding.finishProfile()
+
+            assertEquals(2, profiles.saveCalls)
+            assertEquals("man", profiles.lastGender)
+            assertTrue(fixture.progressStore.progress.completed, "the sign-up finished")
+        }
+
+    @Test
     fun aShortCodeIsCaughtBeforeTheServer() =
         runTest {
             val fixture = Fixture()
@@ -1388,6 +1454,7 @@ private fun testSessionDto(userId: String = "user-1") =
 private fun meDto(
     displayName: String?,
     gender: String? = null,
+    genderChangeAvailable: Boolean = true,
 ) = MeDto(
     user = AuthUserDto(userId = "user-1", status = "active"),
     profile =
@@ -1395,6 +1462,7 @@ private fun meDto(
             userId = "user-1",
             displayName = displayName,
             gender = gender,
+            genderChangeAvailable = genderChangeAvailable,
             discoveryStyle = "solo",
             profileCompletenessScore = 10,
             moderationStatus = "approved",
