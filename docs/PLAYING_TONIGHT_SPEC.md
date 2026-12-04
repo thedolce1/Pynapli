@@ -219,9 +219,10 @@ clients and this mapping can't drift): `couple`, `single_woman`, `single_man`, `
 - Gender to kinds: `woman` = single_woman; `man` = single_man; `non_binary` = single_other;
   `trans_woman` = single_woman AND single_other; `trans_man` = single_man AND single_other. Trans
   members follow their gender identity (as the 2026-11-27 "No single men" decision already counts a
-  trans man as a man) and also count for "Trans & non-binary". `self_describe` and no declared gender
-  have no kind: they match only sessions looking for anyone (self-describe never matches a structured
-  filter).
+  trans man as a man) and also count for "Trans & non-binary". No declared gender has no kind: such
+  a member matches only sessions looking for anyone. Since S2-4c (2026-12-03) gender is required and
+  the self-describe gender option is gone (V150 cleared legacy `self_describe`), so this is only a
+  member who has not yet answered the "Pick your gender" screen; a legacy key still maps to no kind.
 - The viewer's kind is always derived server-side; a client never says who it is.
 
 **Mutual match.** A session's `lookingFor` (empty = anyone). The feed defaults to "Matches you": a

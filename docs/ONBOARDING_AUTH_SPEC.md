@@ -101,8 +101,12 @@ data is collected):
    countdown, the same for every address), "Use a different email" and "Already have an account?
    Sign in" are always there.
 5. Location permission, after value is explained; skippable.
-6. "Your profile": one consolidated step where every field is optional — photo (previewed once
-   chosen, honest nudge copy) plus display name (15-char cap); its button reads Done.
+6. "Your profile": one consolidated step. Gender is required (S2-4c, founder decision 2026-12-03):
+   five chips (Man, Woman, Trans Man, Trans Woman, Non-Binary), no self-describe, and Done stays
+   off until one is picked; it is saved with the display name in one profile update (labelled
+   `genderSource = onboarding` for the server's gender history; setting it is free and does not use
+   the one in-app change). Photo (previewed once chosen, honest nudge copy) and display name
+   (15-char cap) stay optional; its button reads Done. A resume prefills a gender already saved.
 7. First grid.
 
 Back (Android system back, Esc on desktop, browser back on the web, where every step has its own
@@ -115,8 +119,18 @@ Keyboard and autofill: every field declares its autofill content type (email, ne
 password, one-time code, birth date parts), Next/Done move through the fields, Enter on a
 hardware keyboard does the same, and each step's first field takes focus.
 
-Gender/orientation basics, lifestyle tags, and looking-for are deferred entirely to
-profile edit — the stepper collects only what the first grid needs. Notifications
+Orientation, lifestyle tags, and looking-for are deferred entirely to profile edit — the stepper
+collects only what the first grid needs (gender is the one profile field it requires, since
+filters, Swipe and Playing Tonight read member kinds from it).
+
+Existing members without a gender (signed up before S2-4c, or self-described before V150 cleared
+it) get a full-screen "Pick your gender" screen (`GenderGateScreen`, decided by
+`GenderGateStateHolder` from their own `/me` with `ProfileTaxonomies.needsGender`). It is the same
+composable on Android, iOS, web and desktop (App.kt), shown after sign-in and never while the
+sign-up stepper runs; it has no close, no Esc and no back of its own, and lifts once a gender is
+saved (`genderSource = gate`). It fails open: the check runs alongside the main app (holding every
+cold start on `/me` would undo the instant cached Grid), a failed `/me` shows nothing and the next
+start asks again, so a legacy member may see the Grid for a moment before it takes the screen. Notifications
 permission is requested after the first grid (see Permissions), never inside the stepper.
 
 ## Continue with Google / Apple: client
@@ -625,6 +639,7 @@ Do not:
 - [x] Continue with Google / Apple, client (2026-11-26, behind the server flag; see "Continue with Google / Apple: client"): `:shared` DTOs, `AuthApi`/`AuthRepository`/`SocialIdentityRepository`; the `SocialSignInProvider` seam in every shell graph (Android Credential Manager for Google; web GIS + Apple JS; iOS and desktop unavailable); welcome and sign-in buttons; the social sign-up path through Birthday and Policies; Settings > Sign-in methods; `SocialSignInTest` (composeApp) and `KtorSocialAuthApiTest` (shared). Open: live runs need the founder's OAuth clients (PATH_TO_TESTERS A10); iOS waits for D1/D2; no provider button shows until the founder drops in Google's and Apple's official logo files and flips their guards; social-only appeals go through a fresh provider sign-in (`POST /v1/auth/account-appeal/social/{provider}`).
 - [x] Android secure token storage: the persisted session is encrypted at rest with a non-exportable AndroidKeyStore AES-256-GCM key (`SessionTokenCipher` expect/actual; `enc1:` format), legacy plaintext rows upgrade on first read, and an undecryptable value surfaces as a signed-out session. Proven on-device by `scripts/android-secure-token-qa.ps1` (ciphertext in the SQLite DB+WAL, no plaintext token JSON, session survives restart). iOS Keychain actual lands with the iOS phase (pass-through until then, per the Android production gameplan scope, now [archived](archive/ANDROID_PRODUCTION_GAMEPLAN.md)).
 - [x] Signup progress saved: signup arms a device-local resume flag pinned to the signing-up account (`OnboardingProgressStore`, deliberately separate from the server-synced `AppSettings` blob); next launch re-enters the stepper at the consolidated "Your profile" step with the saved display name prefilled. A different account signing in on the same device never inherits the stepper.
+- [x] Gender is required on the "Your profile" step and existing members without one get the "Pick your gender" screen (S2-4c, 2026-12-03; `OnboardingStateHolderTest`, `GenderGateStateHolderTest`; onboarding QA picks a gender). Written, not yet built or run.
 - [x] Skippable photo (the consolidated "Your profile" step uploads to the profile album with moderation-pending honesty copy, or skips). Tags/looking-for are deferred entirely to profile edit by design — nothing to skip at signup.
 - [x] Membership-private, verified email sign-up (see Email Sign-up): same answer and request work for every address, emailed 6-digit code, token-bound verify, equalised failures and resend, silent per-address email caps, fail-closed without a mailer, `users.email_verified_at` for new accounts, resume at the code step, local-only dev shortcuts for seeds/QA. Needs a real email provider before anyone can sign up outside local development (PATH_TO_TESTERS).
 - [x] Age gate before access for email signup: birthday (phone wheel, or typed DD/MM/YYYY) before any account data is collected (calendar-strict validation, underage stop screen), explicit 18+ confirmation, and Terms+Privacy acceptance on the dedicated Policies step required before the session is created.

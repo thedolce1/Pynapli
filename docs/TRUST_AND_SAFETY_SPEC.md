@@ -500,6 +500,23 @@ Signals that increase risk:
 - Repeated partner link/unlink cycles to exploit subscriptions
 - Payment fraud/chargeback signals
 - Scraping-like API usage
+- Gender changes (see below)
+
+### Gender change history (S2-4c, 2026-12-03)
+
+Written, not yet built or run. Gender decides member kinds, which drive filters, Swipe "Looking for" /
+"Who can like me" and Playing Tonight, so a member who keeps changing it could probe other people's
+preferences or slip past their filters. The app therefore allows a first set (free) and one change
+from the profile editor; after that only support can change it (PROFILE_SETTINGS_SPEC "Gender change
+lock"). Every set or change is a row in `profile_gender_changes` (V151): from, to, source
+(`onboarding`, `gate`, `editor`, `support`), the admin id for a support change, and when. Moderators
+read it in the admin user lookup (`genderChanges`); support changes need senior admin + MFA + a
+reason and also write a `user_gender_set` admin audit row. As a moderation signal: an editor change
+soon after reports, blocks or refused likes, or repeated support requests to change it, is worth a
+look alongside the other profile-change signals; it is not scored automatically (no risk-score input
+in this slice). The history is personal data: it goes with the account on deletion (purged by
+`JdbcAccountDeletionActions`, since `users` is anonymised rather than deleted) and is never shown to
+other members.
 
 ## Severe Hard-Ban Triggers
 

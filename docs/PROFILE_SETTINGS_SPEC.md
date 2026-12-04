@@ -112,14 +112,47 @@ structured-chips-plus-self-describe pattern, with option lists tuned for the
 swingers lifestyle community; accounts stay individual — couple dynamics come
 from partner linking and discovery style, never a "couple" gender):
 
-- Gender: Man, Woman, Trans Man, Trans Woman, Non-Binary, + free-text
-  self-describe.
+- Gender (required, founder decision 2026-12-03, S2-4c): Man, Woman, Trans Man,
+  Trans Woman, Non-Binary. No self-describe and no "unset": every member has one
+  of the five, because filters, Swipe "Looking for" / "Who can like me" and
+  Playing Tonight all read member kinds from it, and a member with no kind could
+  only be matched by "anyone". New members pick it on the sign-up "Your profile"
+  step (Done stays off until one is picked); an existing member without one (or
+  with a legacy self-described gender, cleared by V150) gets a full-screen,
+  non-dismissable "Pick your gender" screen before the main app on Android, iOS,
+  web and desktop. The server refuses any other key (`INVALID_GENDER`) and refuses
+  clearing a gender once set; `profiles.gender_detail` is no longer read or written
+  (the column stays).
 - Orientation: Straight, Heteroflexible, Bicurious, Bisexual, Pansexual, Gay,
-  Lesbian, Queer, + free-text self-describe.
+  Lesbian, Queer, + free-text self-describe (unchanged).
 
-Both fields store the structured key for filtering; self-describe stores the
-custom label alongside a `self_describe` key and is excluded from structured
-filters.
+Orientation stores the structured key for filtering; self-describe stores the
+custom label (`orientation_detail`) alongside a `self_describe` key and is
+excluded from structured filters.
+
+Gender change lock (founder decision 2026-12-03, Bumble-style but stricter):
+
+- Setting a gender from none (sign-up step or the Pick-your-gender screen) is free.
+- After that the member gets exactly one change in the app, from the profile
+  editor. The editor shows "You can change this once. After that, contact support."
+  and a save that changes it asks first: "Change your gender to X? You can't change
+  it again in the app."
+- Once used, gender is read-only in the editor with "Contact support to change your
+  gender." and a Contact support link. The server refuses any further member change
+  with `GENDER_CHANGE_LOCKED` (409); re-saving the same gender is not a change.
+- Why: gender drives who sees whom (filters, member kinds, "Who can like me"), so a
+  member cycling it could probe other people's preferences or dodge their filters.
+  One change covers a genuine correction or transition; anything after that goes
+  through support (`POST /v1/admin/users/{userId}/gender`, senior admin + MFA +
+  reason, audited).
+- Every set or change is a row in `profile_gender_changes` (V151: from, to, source
+  `onboarding` / `gate` / `editor` / `support`, the admin id for support). One
+  `editor` row means locked; a support change does not give the member a new one.
+  The history goes with the account on deletion and is shown in the admin user
+  lookup (a moderation signal: TRUST_AND_SAFETY_SPEC).
+- The own profile (`GET /v1/me`) carries `genderChangeAvailable`; public profiles
+  never do. The rule is enforced atomically (the profile row is locked for the
+  write), so two concurrent changes cannot both use the one change.
 
 Rules:
 
@@ -633,6 +666,8 @@ Client-local:
 - [x] Bottom nav does not include Profile.
 - [x] Profile editing exists.
 - [x] `PATCH /v1/me/profile` is partial for every field: an unsent field keeps its stored value; an empty string or empty list clears an optional one; a name or birthdate can be changed but not cleared; a self-describe detail is kept only while its key is unchanged.
+- [x] Gender is required, one of five, with no self-describe (S2-4c, 2026-12-03; V150 clears legacy `self_describe`): sign-up Profile step requires it, existing members without one get the "Pick your gender" screen (`GenderGateStateHolder`), the server refuses other keys and clearing (`INVALID_GENDER`). Written, not yet built or run.
+- [x] Gender change lock (S2-4c, 2026-12-03; V151 `profile_gender_changes`): first set free, one editor change with a confirm, then `GENDER_CHANGE_LOCKED` and read-only with a support link; support can change it (`POST /v1/admin/users/{userId}/gender`). `GenderLockIntegrationTest`, `ProfileServiceTest`, `AdminUserLookupServiceTest`, `ProfileHubStateHolderTest`. Written, not yet built or run.
 - [x] Profile editor Lifestyle section is swinger-first and optional: one Experience level, Swap, Room, other terms (age-gated), plus a Boundaries section (ask first / not for me per curated item, not age-gated). Profile detail shows a grouped Lifestyle block; the partner preview shows the linked partner's own orientation, experience and swap/room (profile detail only, never Grid cards or the Tonight feed).
 - [x] Partner management exists.
 - [x] Private album management exists.

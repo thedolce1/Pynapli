@@ -815,7 +815,8 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
 - **Member kinds** reuse Playing Tonight's (`TonightMemberKinds`: `couple`, `single_woman`,
   `single_man`, `single_other`), always derived by the server, never sent by a client:
   - the **viewer**: `couple` when they have an active link (either direction) to an active, undeleted
-    partner, else their gender's kinds (`MemberKindSql.ownKinds`); self-describe or no gender: no kind.
+    partner, else their gender's kinds (`MemberKindSql.ownKinds`); no gender (only a member who has not
+    yet answered the S2-4c "Pick your gender" screen) or a legacy key: no kind.
     A Psync deck's viewer is the couple. Used for the target's side of "Matches you".
   - the **viewer as a liker** (every "Who can like me" check: deck, like, Pineapple Like, rewind): a
     linked member counts as `couple` toward a target **only when their partner is shown to that target**,
@@ -865,10 +866,19 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
   - Accepted: likes already received are not withdrawn when someone narrows "Who can like me" (they
     stay in Likes You and can match by like-back).
   - Accepted, documented residual: the rule is the founder's "Who can like me" by kind, so a member who
-    cycles their own gender (or links and unlinks) can infer another member's "Who can like me" and
-    "Looking for" kinds from what they are dealt and which likes are refused. Inherent to the rule; not a
-    partner or like leak.
-  - **Self-describe / no gender:** founder decision 2026-12-03: remove both (gender becomes required, the self-describe gender option goes). Ships as S2-4c; until then such members have no kind and any non-empty `likes_from` or `looking_for` excludes them.
+    changes their own kinds can infer another member's "Who can like me" and "Looking for" kinds from
+    what they are dealt and which likes are refused. Inherent to the rule; not a partner or like leak.
+    Since S2-4c (2026-12-03) cycling one's **own gender** is bounded by the gender lock: one in-app
+    change after the first set, then only through support (`GENDER_CHANGE_LOCKED`, every change in
+    `profile_gender_changes`; PROFILE_SETTINGS_SPEC), so a member gets at most two gender views of
+    anyone. **Linking and unlinking** still cycles `couple` against the gender kinds and is not bounded
+    by this slice (it remains the residual).
+  - **Self-describe / no gender (S2-4c, founder decision 2026-12-03, written, not yet built or run):**
+    both are gone. Gender is required, one of five; V150 cleared legacy `self_describe`, and members
+    without a gender get the "Pick your gender" screen before the main app. Until they answer it (or on
+    a client from before S2-4c) such a member still has no kind, and any non-empty `likes_from` or
+    `looking_for` excludes them; discovery visibility is otherwise unchanged. A stale saved or sent
+    `self_describe` gender filter value is dropped silently.
 - **"Matches you"** (`SwipeDeckRequestDto.showEveryone = false`, the default): the target's
   `looking_for` is empty or meets the viewer's kinds, AND the viewer's `looking_for` is empty or meets the
   target's kinds. A hard filter: never relaxed, never `outsideYourFilters`, and not on the relaxation
