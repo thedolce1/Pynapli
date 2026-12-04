@@ -951,7 +951,8 @@ Filter correctness (2026-11-26, G2-1):
 - Visiting soon applies every filter, lists the soonest arrival first (then L-08 bucket, then id),
   pages by keyset and is sealed into the cursor scope (`VisitingSoonDiscoveryTest`).
   Its trip rule (`announcedTripSoonSql`) and the tile's Tonight badge rule (`TonightBadgeSql`) are
-  shared with the Swipe card's visiting dates and "Playing tonight" pill (S2-4b).
+  shared with the Swipe card's visiting dates and "Playing tonight" pill (S2-4b). The badge counts a
+  session only when it is on the map and its owner is Grid-visible, as in the Tonight feed.
 - Active today, the activeAgo caption and Fresh read one source, `user_last_active`
   (`GridActivitySql.activeToday`).
 

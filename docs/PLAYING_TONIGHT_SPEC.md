@@ -73,8 +73,12 @@ Grid:
 
 - Individual grid tile can show a subtle Playing Tonight indicator.
 - The Swipe card shows the same signal as a small "Playing tonight" pill (S2-4b): one SQL rule,
-  `TonightBadgeSql`, serves the Grid tile badge, the Grid filter and the Swipe card, including the T2
-  verified-only gate; a Psync card shows it only when both partners are photo-verified.
+  `TonightBadgeSql`, serves the Grid tile badge, the Grid filter and the Swipe card. It counts a live
+  or due session only when, as in the feed, the session is on the map (`map_visible`) and both its
+  owner and the member are Grid-visible (someone on Swipe only shows no pill), plus the T2 verified-only
+  gate. A Psync card shows it only when both partners are photo-verified, re-checked on every deck read.
+- Open item: the badge shows to every viewer who can see the person; the feed additionally matches the
+  session's looking-for against the viewer. The badge does not apply looking-for yet.
 - No couple card on the grid.
 - If both linked partners are active, each tile shows its own distance and a linked icon.
 
