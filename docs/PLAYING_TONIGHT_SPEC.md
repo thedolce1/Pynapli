@@ -72,6 +72,9 @@ No explicit content.
 Grid:
 
 - Individual grid tile can show a subtle Playing Tonight indicator.
+- The Swipe card shows the same signal as a small "Playing tonight" pill (S2-4b): one SQL rule,
+  `TonightBadgeSql`, serves the Grid tile badge, the Grid filter and the Swipe card, including the T2
+  verified-only gate; a Psync card shows it only when both partners are photo-verified.
 - No couple card on the grid.
 - If both linked partners are active, each tile shows its own distance and a linked icon.
 
@@ -259,7 +262,7 @@ default now. Status model: a new `scheduled` status between approval and live:
 
 **Verified only.** Owner switch "Only photo-verified members can see this" (`verifiedOnly`). A viewer
 sees the session (feed row, bubble count and thumbnail, Grid moon badge, Grid "Playing tonight"
-filter) only when photo-verified (`profiles.face_photo_verified_at`, the Grid's "Face photo verified"
+filter, the Swipe card's pill) only when photo-verified (`profiles.face_photo_verified_at`, the Grid's "Face photo verified"
 column; photo verification writes it together with `verified_at`). Unverified viewers get no hint.
 The owner must be photo-verified (`TONIGHT_PHOTO_VERIFICATION_REQUIRED`); the start sheet shows the
 switch off with "Verify your photo to use this" and a link to the Hub's photo verification. The Grid
