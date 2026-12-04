@@ -1,5 +1,6 @@
 package com.pynapli.server.grid
 
+import com.pynapli.server.tonight.TonightBadgeSql
 import java.sql.Connection
 import java.util.UUID
 
@@ -35,24 +36,8 @@ internal fun Connection.hydrateGridCards(
                -- PLAYING_TONIGHT_SPEC: a live session is the only Tonight signal. Per-tile signal only.
                -- T2: a session planned for later counts only from its start (never a "later" badge),
                -- and a verified-only session only for a photo-verified viewer (no hint otherwise).
-               EXISTS (
-                   SELECT 1
-                   FROM tonight_session_participants tsp
-                   JOIN tonight_sessions ts ON ts.id = tsp.session_id
-                   WHERE tsp.user_id = pc.user_id
-                     AND (
-                         (ts.status = 'active' AND ts.paused_at IS NULL)
-                         OR (ts.status = 'scheduled' AND ts.starts_at <= now())
-                     )
-                     AND ts.expires_at > now()
-                     AND (
-                         ts.verified_only = false
-                         OR EXISTS (
-                             SELECT 1 FROM profiles tv
-                             WHERE tv.user_id = ?::uuid AND tv.face_photo_verified_at IS NOT NULL
-                         )
-                     )
-               ) AS tonight_active,
+               -- TonightBadgeSql: the one rule, shared with the Grid filter and the Swipe card.
+               ${TonightBadgeSql.liveSessionVisible(userId = "pc.user_id", tag = "htn")} AS tonight_active,
                -- Plan G4 "New" marker: the same Fresh rule as the freshOnly filter.
                COALESCE(${GridActivitySql.fresh(user = "hu", tag = "hfresh")}, false) AS fresh,
                -- Plan G11: only ever bucketed in Kotlin (GridActiveAgo); never returned as a time.

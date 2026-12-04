@@ -32,7 +32,6 @@ internal fun ResultSet.readDeckRankRow(): DeckRankRow =
         displayName = getString("display_name"),
         displayAge = getInt("display_age").takeUnless { wasNull() },
         bio = getString("bio"),
-        tags = readStringArray("profile_tags"),
         verified = getBoolean("verified"),
         visiting = getBoolean("visiting"),
         showDistance = getBoolean("show_distance"),

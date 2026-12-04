@@ -63,10 +63,7 @@ internal fun Connection.queryVisitingSoonRank(
                    pynapli_coarse_distance_m(v.geom, ST_SetSRID(ST_MakePoint(t.longitude, t.latitude), 4326)::geography) AS distance_meters
             FROM viewer_location v
             JOIN travel_trips t
-              ON t.status = 'planned'
-             AND t.announce_to_locals = true
-             AND t.ends_on >= current_date
-             AND t.starts_on <= current_date + $VISITING_SOON_WINDOW_DAYS
+              ON ${announcedTripSoonSql("t")}
         ),
         -- Each member's soonest trip into the area, so a member appears once.
         next_trip AS (
@@ -175,3 +172,12 @@ internal fun Connection.queryVisitingSoonRank(
 
 /** How far ahead an announced trip counts as "visiting soon". */
 internal const val VISITING_SOON_WINDOW_DAYS = 14
+
+/**
+ * The "Visiting soon" trip rule, on the `travel_trips` alias [trip]: planned, announced to locals by its
+ * owner (opt-in per trip), not over, and starting within [VISITING_SOON_WINDOW_DAYS]. Shared by the
+ * Grid's Visiting soon rank and the Swipe card's visiting dates (S2-4b). No bind parameters.
+ */
+internal fun announcedTripSoonSql(trip: String): String =
+    "($trip.status = 'planned' AND $trip.announce_to_locals = true AND $trip.ends_on >= current_date " +
+        "AND $trip.starts_on <= current_date + $VISITING_SOON_WINDOW_DAYS)"

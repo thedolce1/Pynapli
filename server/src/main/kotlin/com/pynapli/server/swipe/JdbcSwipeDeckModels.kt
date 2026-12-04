@@ -8,7 +8,6 @@ internal data class DeckRankRow(
     val displayName: String,
     val displayAge: Int?,
     val bio: String?,
-    val tags: List<String>,
     val verified: Boolean,
     val visiting: Boolean,
     val showDistance: Boolean,

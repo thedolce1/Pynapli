@@ -111,6 +111,8 @@ data class SwipeCardDto(
     val rankToken: String,
     val online: Boolean = false,
     val shortBio: String? = null,
+    // Legacy display tags (experience, lifestyle and logistics, first three). No client ever read them;
+    // since S2-4b the server sends none and the structured tag fields below carry what the card needs.
     val tags: List<String> = emptyList(),
     val verified: Boolean = false,
     // Both this person and their visible linked partner are photo-verified (mirrors the Grid).
@@ -138,6 +140,26 @@ data class SwipeCardDto(
     // S2-3b: the note sent with that Pineapple Like (140 characters max), shown on the card. Null
     // without a note, and whenever [pineappleLike] is false.
     val pineappleNote: String? = null,
+    // S2-4b identity: the person's own gender key (one of ProfileTaxonomies.genderKeys; null when unset
+    // or legacy), public on their profile peek too. The card shows it as a short mark beside the age.
+    val gender: String? = null,
+    // S2-4b: the Grid's server-computed Fresh rule (GridCardDto.fresh, plan G4): the card's "New" marker.
+    val fresh: Boolean = false,
+    // S2-4b: a live Playing Tonight session, exactly the Grid tile's moon badge for this viewer
+    // (GridCardDto.tonightActive, incl. the T2 verified-only gate). On a Psync card, only when both
+    // partners would see it.
+    val tonightActive: Boolean = false,
+    // S2-4b: an announced planned trip into the viewer's own area (the Grid's "Visiting soon" rule),
+    // yyyy-MM-dd. Null without one. Active travel stays [visiting].
+    val visitingFrom: String? = null,
+    val visitingUntil: String? = null,
+    // S2-4b "In common": the tags the profile peek shows this viewer (lifestyle, experience, logistics,
+    // intents; never boundaries), for the client's in-common chips (shared InCommonTags). Empty on a
+    // Psync card and from an older server.
+    val lifestyleTags: List<String> = emptyList(),
+    val experienceLevel: String? = null,
+    val logisticsTags: List<String> = emptyList(),
+    val intents: List<String> = emptyList(),
 )
 
 @Serializable
