@@ -364,7 +364,6 @@ private val FILTERABLE_ORIENTATIONS = ProfileTaxonomies.orientationKeys - Profil
  * client may still carry it as a gender / partner-gender value; it is dropped silently rather than
  * answered with a 400, so the rest of the filter still applies. Any other unknown value still fails.
  */
-internal fun List<String>.withoutRetiredGenders(): List<String> =
-    filterNot { it.trim().lowercase() == RETIRED_GENDER_SELF_DESCRIBE }
+internal fun List<String>.withoutRetiredGenders(): List<String> = filterNot { it.trim().lowercase() == RETIRED_GENDER_SELF_DESCRIBE }
 
 private const val RETIRED_GENDER_SELF_DESCRIBE = "self_describe"

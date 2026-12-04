@@ -59,7 +59,12 @@ data class ProfileHubUiState(
 ) {
     /** The saved gender (one of the five), or "" while none is set (setting it is free). */
     val savedGender: String
-        get() = me?.profile?.gender?.takeIf { it in ProfileTaxonomies.genderKeys }.orEmpty()
+        get() =
+            me
+                ?.profile
+                ?.gender
+                ?.takeIf { it in ProfileTaxonomies.genderKeys }
+                .orEmpty()
 
     /**
      * S2-4c: the one in-app change is used, so gender is read-only in the editor. The server decides

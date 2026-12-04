@@ -136,8 +136,7 @@ class GenderGateStateHolderTest {
             return AppResult.Success(me(userId, storedGender))
         }
 
-        override suspend fun getMe(): AppResult<MeDto> =
-            if (meFails) AppResult.Failure(AppError("NETWORK", "Offline.")) else AppResult.Success(me(userId, storedGender))
+        override suspend fun getMe(): AppResult<MeDto> = if (meFails) AppResult.Failure(AppError("NETWORK", "Offline.")) else AppResult.Success(me(userId, storedGender))
     }
 }
 
