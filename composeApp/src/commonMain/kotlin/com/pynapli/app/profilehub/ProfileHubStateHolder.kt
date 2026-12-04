@@ -63,8 +63,6 @@ class ProfileHubStateHolder(
 
     fun updateGender(value: String) = drafts.updateGender(value)
 
-    fun updateGenderDetail(value: String) = drafts.updateGenderDetail(value)
-
     fun updateOrientation(value: String) = drafts.updateOrientation(value)
 
     fun updateOrientationDetail(value: String) = drafts.updateOrientationDetail(value)

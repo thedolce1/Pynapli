@@ -5,6 +5,7 @@ import com.pynapli.shared.distance.DiscoveryRadiusSteps
 import com.pynapli.shared.network.dto.GridCardDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.serialization.Serializable
 
 @Immutable
@@ -66,7 +67,7 @@ data class GridFilters(
     val boundaryItems: Set<Boundary> = emptySet(),
     val logisticsTags: Set<LogisticsTag> = emptySet(),
     val intents: Set<Intent> = emptySet(),
-    // Structured gender/orientation keys from ProfileTaxonomies (self-describe excluded).
+    // Structured gender/orientation keys from ProfileTaxonomies (orientation self-describe excluded).
     val genders: Set<String> = emptySet(),
     val orientations: Set<String> = emptySet(),
     // FILTERS_SPEC "Has photos": only show profiles with at least one approved public photo.
@@ -302,7 +303,8 @@ data class GridFilters(
                 boundaryItems = Boundary.fromServerValues(request.boundaryItems),
                 logisticsTags = request.logisticsTags.mapNotNull { logisticsByValue[it] }.toSet(),
                 intents = request.intents.mapNotNull { intentByValue[it] }.toSet(),
-                genders = request.genders.toSet(),
+                // S2-4c: only the five gender keys; a stale saved "self_describe" is ignored.
+                genders = request.genders.filter { it in ProfileTaxonomies.genderKeys }.toSet(),
                 orientations = request.orientations.toSet(),
                 withPhotos = request.withPhotosOnly,
                 hasPrivateAlbum = request.hasPrivateAlbumOnly,
@@ -318,7 +320,7 @@ data class GridFilters(
                 minimumAge = request.minimumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 maximumAge = request.maximumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 verifiedCouples = request.verifiedCouplesOnly,
-                partnerGenders = request.partnerGenders.toSet(),
+                partnerGenders = request.partnerGenders.filter { it in ProfileTaxonomies.genderKeys }.toSet(),
                 partnerMinimumAge = request.partnerMinimumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 partnerMaximumAge = request.partnerMaximumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 partnerOrientations = request.partnerOrientations.toSet(),
@@ -592,9 +594,7 @@ internal fun partnerMiniDescription(
         gender
             ?.takeIf { it in PARTNER_GENDER_MARKS }
             ?.let {
-                com.pynapli.shared.profile.ProfileTaxonomies
-                    .genderLabel(it)
-                    ?.lowercase()
+                ProfileTaxonomies.genderLabel(it)?.lowercase()
             }
     return listOfNotNull("Linked partner", age?.toString(), genderLabel).joinToString(", ")
 }

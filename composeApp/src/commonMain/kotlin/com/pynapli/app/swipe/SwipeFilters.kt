@@ -8,6 +8,7 @@ import com.pynapli.app.grid.LifestyleTag
 import com.pynapli.app.grid.LogisticsTag
 import com.pynapli.shared.network.dto.SwipeDealbreakerKey
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import com.pynapli.shared.profile.ProfileTaxonomies
 
 /**
  * Canonical client-side filter state for the swipe deck.
@@ -212,13 +213,14 @@ data class SwipeFilters(
                 lifestyleTags = request.lifestyleTags.mapNotNull { lifestyleByValue[it] }.toSet(),
                 boundaryItems = Boundary.fromServerValues(request.boundaryItems),
                 logisticsTags = request.logisticsTags.mapNotNull { logisticsByValue[it] }.toSet(),
-                genders = request.genders.toSet(),
+                // S2-4c: only the five gender keys; a stale saved "self_describe" is ignored.
+                genders = request.genders.filter { it in ProfileTaxonomies.genderKeys }.toSet(),
                 orientations = request.orientations.toSet(),
                 withPhotos = request.withPhotosOnly,
                 hasPrivateAlbum = request.hasPrivateAlbumOnly,
                 dealbreakers = dealbreakers,
                 verifiedCouples = request.verifiedCouplesOnly,
-                partnerGenders = request.partnerGenders.toSet(),
+                partnerGenders = request.partnerGenders.filter { it in ProfileTaxonomies.genderKeys }.toSet(),
                 partnerMinimumAge = request.partnerMinimumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 partnerMaximumAge = request.partnerMaximumAge?.coerceIn(MIN_FILTER_AGE, MAX_FILTER_AGE),
                 partnerOrientations = request.partnerOrientations.toSet(),

@@ -30,6 +30,8 @@ import com.pynapli.app.media.MediaAlbumsStateHolder
 import com.pynapli.app.messages.ApiMessagesRepository
 import com.pynapli.app.messages.MessagesRealtimeCoordinator
 import com.pynapli.app.messages.MessagesStateHolder
+import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
+import com.pynapli.app.onboarding.GenderGateStateHolder
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.presence.PresenceHeartbeat
 import com.pynapli.app.profile.ApiPublicProfileRepository
@@ -167,6 +169,9 @@ class PynapliCommonGraph(
     val psyncRepository = ApiPsyncRepository(apiClient)
 
     val profileHubStateHolder = ProfileHubStateHolder(ApiProfileHubRepository(apiClient))
+
+    /** S2-4c: members without one of the five genders pick one before the main app (every shell). */
+    val genderGateStateHolder = GenderGateStateHolder(ApiOnboardingProfileRepository(apiClient))
 
     // The peek's "in common" tags read the viewer's own profile from the Hub's loaded state.
     val profileDetailStateHolder =
@@ -345,6 +350,7 @@ class PynapliCommonGraph(
             contactBlocksStateHolder = contactBlocksStateHolder,
             signInMethodsStateHolder = signInMethodsStateHolder,
             boostStateHolder = boostStateHolder,
+            genderGateStateHolder = genderGateStateHolder,
         )
     }
 

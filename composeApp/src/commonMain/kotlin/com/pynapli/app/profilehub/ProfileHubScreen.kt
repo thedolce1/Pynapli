@@ -104,7 +104,6 @@ fun ProfileHubScreen(
             onBioChanged = stateHolder::updateBio,
             onNeighborhoodChanged = stateHolder::updateNeighborhood,
             onGenderChanged = stateHolder::updateGender,
-            onGenderDetailChanged = stateHolder::updateGenderDetail,
             onOrientationChanged = stateHolder::updateOrientation,
             onOrientationDetailChanged = stateHolder::updateOrientationDetail,
             onRelationshipContextChanged = stateHolder::updateRelationshipContext,

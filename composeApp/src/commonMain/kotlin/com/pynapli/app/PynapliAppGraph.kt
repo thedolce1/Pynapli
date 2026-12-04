@@ -77,6 +77,8 @@ class PynapliAppGraph(
     val signInMethodsStateHolder: com.pynapli.app.profilehub.SignInMethodsStateHolder? = null,
     /** The Grid header's Boost control (G3-B); absent, the control is hidden. */
     val boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
+    /** The existing-member "Pick your gender" gate (S2-4c); absent, never shown. */
+    val genderGateStateHolder: com.pynapli.app.onboarding.GenderGateStateHolder? = null,
 )
 
 /**

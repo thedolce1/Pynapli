@@ -63,10 +63,9 @@ data class ProfileEditDraft(
     // User-declared neighborhood / area label ("" = unset). Shown in the profile peek
     // meta row; self-declared, never derived from GPS.
     val neighborhood: String = "",
-    // Structured taxonomy key ("" = unset); the *Detail value only applies when the
-    // key is self_describe (ProfileTaxonomies).
+    // Structured taxonomy keys ("" = unset). Gender is required on save (one of the five);
+    // orientationDetail only applies when orientation is self_describe (ProfileTaxonomies).
     val gender: String = "",
-    val genderDetail: String = "",
     val orientation: String = "",
     val orientationDetail: String = "",
     val relationshipContext: String = "",

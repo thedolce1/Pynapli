@@ -88,7 +88,7 @@ class PartnerFiltersClientTest {
         assertEquals("34 · W", partnerMiniCaption(GridLinkedPartnerUi("p", age = 34, gender = "woman")))
         assertEquals("M", partnerMiniCaption(GridLinkedPartnerUi("p", gender = "man")))
         assertEquals("41", partnerMiniCaption(GridLinkedPartnerUi("p", age = 41)))
-        // Self-describe and unknown keys get no mark.
+        // A legacy self_describe and other unknown keys get no mark.
         assertEquals("29", partnerMiniCaption(GridLinkedPartnerUi("p", age = 29, gender = "self_describe")))
         assertNull(partnerMiniCaption(GridLinkedPartnerUi("p", gender = "self_describe")))
         assertNull(partnerMiniCaption(GridLinkedPartnerUi("p")))

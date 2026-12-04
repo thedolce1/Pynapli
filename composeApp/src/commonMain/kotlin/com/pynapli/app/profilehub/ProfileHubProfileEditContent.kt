@@ -70,7 +70,6 @@ internal fun ProfileEditContent(
     onBioChanged: (String) -> Unit,
     onNeighborhoodChanged: (String) -> Unit,
     onGenderChanged: (String) -> Unit,
-    onGenderDetailChanged: (String) -> Unit,
     onOrientationChanged: (String) -> Unit,
     onOrientationDetailChanged: (String) -> Unit,
     onRelationshipContextChanged: (String) -> Unit,
@@ -169,20 +168,13 @@ internal fun ProfileEditContent(
             }
 
             item {
+                // Required (S2-4c): one of the five, no unset; saving without one shows GENDER_REQUIRED_MESSAGE.
                 ProfileHubSection("Gender") {
                     KeyChipFlow(
                         options = ProfileTaxonomies.genderOptions,
                         selectedKey = state.draft.gender,
                         onSelected = onGenderChanged,
                     )
-                    if (state.draft.gender == ProfileTaxonomies.SELF_DESCRIBE) {
-                        ProfileTextField(
-                            value = state.draft.genderDetail,
-                            onValueChange = onGenderDetailChanged,
-                            label = "Describe your gender",
-                            supportingText = "Shown on your profile; not used by filters.",
-                        )
-                    }
                 }
             }
 
