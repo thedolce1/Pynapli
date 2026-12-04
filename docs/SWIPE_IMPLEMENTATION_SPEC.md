@@ -1394,7 +1394,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
   job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
   `MediaThumbnailIntegrationTest`, `MediaImageSetCardTest`, `PsyncCardPhotoRefreshTest`.
-- [ ] S2-4b identity and In common on the card (2026-12-04; built, suites green; awaiting QA): gender
+- [x] S2-4b identity and In common on the card (2026-12-04; suites green; emulator QA passed: Playing tonight pill, gender mark, In common chips with +N): gender
   mark, "New", "Playing tonight", "Visiting <dates>", up to 3 In common chips and "+N" (see "Swipe Card
   Design"); Grid-parity Tonight and Visiting soon rules shared in SQL; the legacy `tags` list dropped.
   Tests: `SwipeCardIdentityIntegrationTest`, `PsyncCardIdentityIntegrationTest`, `SwipeCardIdentityLabelsTest`,
