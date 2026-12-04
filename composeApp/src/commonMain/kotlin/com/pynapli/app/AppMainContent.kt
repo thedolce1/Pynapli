@@ -48,6 +48,7 @@ import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.onboarding.PhotoNudgeBanner
 import com.pynapli.app.profile.ProfileDetailSheet
 import com.pynapli.app.profile.ProfileDetailStateHolder
+import com.pynapli.app.profile.toProfileTagSet
 import com.pynapli.app.profilehub.ProfileHubScreen
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ProfileLinksStateHolder
@@ -697,5 +698,7 @@ private fun ColumnScope.SwipeTabContent(
         travelLocationStateHolder = travelLocationStateHolder,
         profileLinksStateHolder = profileLinksStateHolder,
         deckCovered = deckCovered,
+        // S2-4b "In common" on cards: the viewer's own saved tags, as the profile peek reads them.
+        viewerTags = profileHubState.me?.profile?.toProfileTagSet(),
     )
 }

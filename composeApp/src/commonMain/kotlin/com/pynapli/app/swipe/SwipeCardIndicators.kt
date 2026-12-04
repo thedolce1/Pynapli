@@ -97,12 +97,17 @@ internal fun SwipeVerifiedBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun SwipeVisitingPill(modifier: Modifier = Modifier) {
+internal fun SwipeVisitingPill(
+    modifier: Modifier = Modifier,
+    // "Visiting" for active travel, "Visiting 3–5 Dec" for an announced trip (S2-4b, visitingLabel).
+    text: String = "Visiting",
+) {
     // SWIPE_IMPLEMENTATION_SPEC L348: marks targets who are in the viewer's
     // area via travel mode, not physically local. Subtle pill rather than a
     // hard badge so it reads as context, not a tier signal.
     Text(
-        text = "Visiting",
+        text = text,
+        maxLines = 1,
         color = PynapliColors.OnPhotoPrimary,
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,

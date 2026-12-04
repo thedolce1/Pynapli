@@ -49,4 +49,12 @@ internal object SwipeTestTags {
     // S2-3b: the "Pineapple Like" badge and its note on a card whose person sent the viewer one.
     const val PINEAPPLE_BADGE = "swipe-card-pineapple-badge"
     const val PINEAPPLE_NOTE = "swipe-card-pineapple-note"
+
+    // S2-4b identity: age with the gender mark ("34 · W"), Playing tonight, New, and "In common".
+    const val AGE_GENDER = "swipe-card-age-gender"
+    const val TONIGHT_PILL = "swipe-card-tonight-pill"
+    const val NEW_MARKER = "swipe-card-new-marker"
+    const val IN_COMMON_ROW = "swipe-card-in-common"
+    const val IN_COMMON_CHIP = "swipe-card-in-common-chip"
+    const val IN_COMMON_MORE = "swipe-card-in-common-more"
 }
