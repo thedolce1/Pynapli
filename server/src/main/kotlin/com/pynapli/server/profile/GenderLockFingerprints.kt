@@ -20,9 +20,10 @@ import java.util.UUID
  * [ContactBlockTokens.genderLockFingerprint] (K2, "gender-lock:" prefix). Fingerprints are never
  * returned by an API and never logged.
  *
- * Not linkable to the deleted account by time: a row's `created_at` is the UTC day of the deletion and
- * its `expires_at` that month's start plus [GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS] months (never the instant, which
- * would equal `users.deleted_at`), and its id is a random UUID.
+ * Not linkable to the deleted account by time: a row's `created_at` is the start of the deletion's UTC
+ * month and its `expires_at` that plus [GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS] months (never the
+ * instant, which would equal `users.deleted_at`), it is written in its own transaction (no shared
+ * xmin), and its id is a random UUID.
  */
 data class GenderLockFingerprint(
     val kind: String,
@@ -54,8 +55,8 @@ class GenderLockFingerprints(
         }
 
     /**
-     * Account deletion, in its OWN transaction committed just BEFORE the deletion transaction (so the rows share no transaction id with the deleted account's rows): the
-     * fingerprints of every identifier of [userId] (its address and the address's canonical form, live
+     * Account deletion, in its OWN transaction committed just BEFORE the deletion transaction (so the
+     * rows share no transaction id with the deleted account's rows): the fingerprints of every identifier of [userId] (its address and the address's canonical form, live
      * Google / Apple identities, and an email identity's address hash), each with the account's gender.
      * Nothing when the account has no valid stored gender. Returns how many rows were written.
      */
@@ -139,8 +140,9 @@ private const val DELETION_MONTH_SQL = "(date_trunc('month', now() AT TIME ZONE 
 /**
  * Sign-up (inside the account-creating transaction, after the profile row exists), and the first link
  * of a Google / Apple identity: when any of [fingerprints] matches an unexpired row, and the account
- * has no valid gender yet, its gender is set to that row's gender (the newest day's row when several
- * match; an exact identifier before a canonical-address alias on the same day) and a 'restored' change is recorded (changed_by NULL), which uses the one in-app change.
+ * has no valid gender yet, its gender is set to that row's gender (the newest month's row when several
+ * match; an exact identifier before a canonical-address alias in the same month) and a 'restored'
+ * change is recorded (changed_by NULL), which uses the one in-app change.
  * Returns the restored gender, or null.
  */
 internal fun Connection.restoreLockedGender(
@@ -156,7 +158,7 @@ internal fun Connection.restoreLockedGender(
             JOIN unnest(?::text[], ?::text[]) AS f(kind, fingerprint)
               ON f.kind = glf.kind AND f.fingerprint = glf.fingerprint
             WHERE glf.expires_at > now()
-            -- The newest deletion's day first; on the same day an exact identifier beats an alias
+            -- The newest deletion's month first; in the same month an exact identifier beats an alias
             -- (email_canonical), then a fixed order, so the answer never depends on the plan.
             ORDER BY glf.created_at DESC, (glf.kind = 'email_canonical') ASC, glf.kind ASC, glf.gender ASC
             LIMIT 1

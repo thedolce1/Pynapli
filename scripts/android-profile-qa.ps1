@@ -415,9 +415,10 @@ $taxonomyXml = Capture-Stage "editTaxonomy" "02_edit_taxonomy"
 Assert-TextPresent $taxonomyXml "Orientation" "Edit taxonomy"
 
 # Stage 3: multi-select intents/logistics + the age-gated lifestyle chip.
+# In on-screen order (Intents, Lifestyle, Logistics): the helper only scrolls down.
 Scroll-And-Tap-Exact "Events"
-Scroll-And-Tap-Exact "Hosts"
 Scroll-And-Tap-Exact "ENM"
+Scroll-And-Tap-Exact "Hosts"
 $tagsXml = Capture-Stage "editTags" "03_edit_tags"
 Assert-TextPresent $tagsXml "Boundaries" "Edit tags"
 Assert-TextPresent $tagsXml "Logistics" "Edit tags"
