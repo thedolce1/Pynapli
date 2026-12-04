@@ -202,6 +202,7 @@ internal class InMemoryEmailSignupRepository(
     override suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -221,6 +222,7 @@ internal class InMemoryEmailSignupRepository(
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,

@@ -14,9 +14,15 @@ import java.util.UUID
  * gender, recorded as a 'restored' change, which uses the one in-app change.
  *
  * The inputs are what the server still has at deletion: `users.email_hash` (the SHA-256 of the
- * normalised address; the raw address is never stored) and the provider subject. The code is
+ * normalised address; the raw address is never stored), `users.email_canonical_hash` (V155: the SHA-256
+ * of its canonical form, auth.security.canonicalEmail, so `+tag` and Gmail-dot aliases of one mailbox
+ * match; NULL for accounts made before V155) and the provider subject. The code is
  * [ContactBlockTokens.genderLockFingerprint] (K2, "gender-lock:" prefix). Fingerprints are never
  * returned by an API and never logged.
+ *
+ * Not linkable to the deleted account by time: a row's `created_at` is the UTC day of the deletion and
+ * its `expires_at` that day plus [GENDER_LOCK_FINGERPRINT_RETENTION_DAYS] (never the instant, which
+ * would equal `users.deleted_at`), and its id is a random UUID.
  */
 data class GenderLockFingerprint(
     val kind: String,
@@ -26,14 +32,21 @@ data class GenderLockFingerprint(
 class GenderLockFingerprints(
     private val tokens: ContactBlockTokens,
 ) {
-    /** The fingerprints of an account's identifiers: its address ([emailHash]) and a Google / Apple subject. */
+    /**
+     * The fingerprints of an account's identifiers: its address ([emailHash]), the address's canonical
+     * form ([emailCanonicalHash], auth.security.canonicalEmailHash) and a Google / Apple subject.
+     */
     fun of(
         emailHash: String?,
         socialProvider: String? = null,
         socialSubject: String? = null,
+        emailCanonicalHash: String? = null,
     ): List<GenderLockFingerprint> =
         buildList {
             emailHash?.takeIf { it.isNotBlank() }?.let { add(GenderLockFingerprint(KIND_EMAIL, tokens.genderLockFingerprint(KIND_EMAIL, it))) }
+            emailCanonicalHash?.takeIf { it.isNotBlank() }?.let {
+                add(GenderLockFingerprint(KIND_EMAIL_CANONICAL, tokens.genderLockFingerprint(KIND_EMAIL_CANONICAL, it)))
+            }
             val kind = socialProvider?.trim()?.lowercase()?.takeIf { it in SOCIAL_KINDS }
             if (kind != null && !socialSubject.isNullOrBlank()) {
                 add(GenderLockFingerprint(kind, tokens.genderLockFingerprint(kind, socialSubject)))
@@ -42,8 +55,8 @@ class GenderLockFingerprints(
 
     /**
      * Account deletion, inside its transaction and BEFORE the identifiers are anonymised: the
-     * fingerprints of every identifier of [userId] (its address, live Google / Apple identities, and
-     * an email identity's address hash), each with the account's gender. Nothing when the account
+     * fingerprints of every identifier of [userId] (its address and the address's canonical form, live
+     * Google / Apple identities, and an email identity's address hash), each with the account's gender. Nothing when the account
      * has no valid stored gender. Returns how many rows were written.
      */
     internal fun storeForDeletedAccount(
@@ -59,11 +72,11 @@ class GenderLockFingerprints(
                 }?.takeIf { it in ProfileTaxonomies.genderKeys } ?: return 0
         val fingerprints = linkedSetOf<GenderLockFingerprint>()
         connection
-            .prepareStatement("SELECT email_hash FROM users WHERE id = ?")
+            .prepareStatement("SELECT email_hash, email_canonical_hash FROM users WHERE id = ?")
             .use { statement ->
                 statement.setObject(1, userId)
                 statement.executeQuery().use { rs ->
-                    if (rs.next()) fingerprints.addAll(of(emailHash = rs.getString(1)))
+                    if (rs.next()) fingerprints.addAll(of(emailHash = rs.getString(1), emailCanonicalHash = rs.getString(2)))
                 }
             }
         connection
@@ -85,17 +98,19 @@ class GenderLockFingerprints(
         connection
             .prepareStatement(
                 """
-                INSERT INTO gender_lock_fingerprints (fingerprint, kind, gender, expires_at)
-                VALUES (?, ?, ?, now() + make_interval(days => ?))
+                INSERT INTO gender_lock_fingerprints (id, fingerprint, kind, gender, created_at, expires_at)
+                VALUES (?, ?, ?, ?, $DELETION_DAY_SQL, $DELETION_DAY_SQL + make_interval(days => ?))
                 ON CONFLICT (kind, fingerprint)
-                DO UPDATE SET gender = EXCLUDED.gender, expires_at = EXCLUDED.expires_at, created_at = now()
+                DO UPDATE SET gender = EXCLUDED.gender, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at
                 """.trimIndent(),
             ).use { statement ->
                 for (fingerprint in fingerprints) {
-                    statement.setString(1, fingerprint.fingerprint)
-                    statement.setString(2, fingerprint.kind)
-                    statement.setString(3, gender)
-                    statement.setInt(4, GENDER_LOCK_FINGERPRINT_RETENTION_DAYS)
+                    // Random, so the id says nothing about when or in what order rows were written.
+                    statement.setObject(1, UUID.randomUUID())
+                    statement.setString(2, fingerprint.fingerprint)
+                    statement.setString(3, fingerprint.kind)
+                    statement.setString(4, gender)
+                    statement.setInt(5, GENDER_LOCK_FINGERPRINT_RETENTION_DAYS)
                     statement.addBatch()
                 }
                 statement.executeBatch()
@@ -105,6 +120,7 @@ class GenderLockFingerprints(
 
     companion object {
         const val KIND_EMAIL = "email"
+        const val KIND_EMAIL_CANONICAL = "email_canonical"
         private val SOCIAL_KINDS = setOf("google", "apple")
     }
 }
@@ -113,10 +129,17 @@ class GenderLockFingerprints(
 internal const val GENDER_LOCK_FINGERPRINT_RETENTION_DAYS = 365
 
 /**
+ * The start of the current UTC day, as a timestamptz: a fingerprint's `created_at` (and the base of its
+ * `expires_at`), so neither can be joined to the deleted account's `users.deleted_at`. Explicitly UTC,
+ * so the session's TimeZone setting never moves the day boundary.
+ */
+private const val DELETION_DAY_SQL = "(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
+
+/**
  * Sign-up (inside the account-creating transaction, after the profile row exists), and the first link
  * of a Google / Apple identity: when any of [fingerprints] matches an unexpired row, and the account
- * has no valid gender yet, its gender is set to that row's gender (the newest row when several
- * match) and a 'restored' change is recorded (changed_by NULL), which uses the one in-app change.
+ * has no valid gender yet, its gender is set to that row's gender (the newest day's row when several
+ * match; an exact identifier before a canonical-address alias on the same day) and a 'restored' change is recorded (changed_by NULL), which uses the one in-app change.
  * Returns the restored gender, or null.
  */
 internal fun Connection.restoreLockedGender(
@@ -132,7 +155,9 @@ internal fun Connection.restoreLockedGender(
             JOIN unnest(?::text[], ?::text[]) AS f(kind, fingerprint)
               ON f.kind = glf.kind AND f.fingerprint = glf.fingerprint
             WHERE glf.expires_at > now()
-            ORDER BY glf.created_at DESC
+            -- The newest deletion's day first; on the same day an exact identifier beats an alias
+            -- (email_canonical), then a fixed order, so the answer never depends on the plan.
+            ORDER BY glf.created_at DESC, (glf.kind = 'email_canonical') ASC, glf.kind ASC, glf.gender ASC
             LIMIT 1
             """.trimIndent(),
         ).use { statement ->

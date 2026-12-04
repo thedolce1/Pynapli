@@ -951,6 +951,7 @@ private class CountingSignupRepository(
     override suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -959,13 +960,14 @@ private class CountingSignupRepository(
         verifiedAt: Instant,
     ): UserRecord? {
         calls += "completeSignup"
-        return inner.completeSignup(pendingId, emailHash, expectedCodeHash, maxAttempts, userId, identityId, displayAge, verifiedAt)
+        return inner.completeSignup(pendingId, emailHash, emailCanonicalHash, expectedCodeHash, maxAttempts, userId, identityId, displayAge, verifiedAt)
     }
 
     override suspend fun createVerifiedAccount(
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,
@@ -975,7 +977,19 @@ private class CountingSignupRepository(
         verifiedAt: Instant,
     ): UserRecord? {
         calls += "createVerifiedAccount"
-        return inner.createVerifiedAccount(userId, identityId, emailHash, passwordHash, birthdate, displayAge, acceptedAt, termsVersion, privacyVersion, verifiedAt)
+        return inner.createVerifiedAccount(
+            userId,
+            identityId,
+            emailHash,
+            emailCanonicalHash,
+            passwordHash,
+            birthdate,
+            displayAge,
+            acceptedAt,
+            termsVersion,
+            privacyVersion,
+            verifiedAt,
+        )
     }
 
     override suspend fun markVerifiedForLocalDev(

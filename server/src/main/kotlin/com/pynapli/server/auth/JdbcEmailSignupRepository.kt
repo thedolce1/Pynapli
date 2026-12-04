@@ -176,6 +176,7 @@ class JdbcEmailSignupRepository(
     override suspend fun completeSignup(
         pendingId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         expectedCodeHash: String,
         maxAttempts: Int,
         userId: UUID,
@@ -203,7 +204,9 @@ class JdbcEmailSignupRepository(
                             privacyAcceptedAt = pending.acceptedAt,
                             privacyVersion = pending.privacyVersion,
                             emailVerifiedAt = verifiedAt,
-                            genderLockFingerprints = genderLockFingerprints.of(emailHash = pending.emailHash),
+                            emailCanonicalHash = emailCanonicalHash,
+                            genderLockFingerprints =
+                                genderLockFingerprints.of(emailHash = pending.emailHash, emailCanonicalHash = emailCanonicalHash),
                         )
                     // Every other sign-up of the address (other devices, other people) ends here.
                     prepareStatement("DELETE FROM pending_email_signups WHERE email_hash = ? AND $NOT_PLACEHOLDER").use { statement ->
@@ -234,6 +237,7 @@ class JdbcEmailSignupRepository(
         userId: UUID,
         identityId: UUID,
         emailHash: String,
+        emailCanonicalHash: String,
         passwordHash: PasswordHash,
         birthdate: LocalDate,
         displayAge: Int,
@@ -258,7 +262,8 @@ class JdbcEmailSignupRepository(
                         privacyAcceptedAt = acceptedAt,
                         privacyVersion = privacyVersion,
                         emailVerifiedAt = verifiedAt,
-                        genderLockFingerprints = genderLockFingerprints.of(emailHash = emailHash),
+                        emailCanonicalHash = emailCanonicalHash,
+                        genderLockFingerprints = genderLockFingerprints.of(emailHash = emailHash, emailCanonicalHash = emailCanonicalHash),
                     )
                 }
             }

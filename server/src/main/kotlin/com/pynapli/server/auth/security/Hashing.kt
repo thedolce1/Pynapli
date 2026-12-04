@@ -99,3 +99,30 @@ object Sha256 {
 }
 
 fun normalizeEmail(email: String): String = email.trim().lowercase()
+
+/**
+ * S2-4c gender lock: the canonical form of an address, so aliases of one mailbox share a gender lock
+ * fingerprint (`users.email_canonical_hash`, V155). [normalizeEmail] first (trimmed, lower-cased); then
+ * any `+tag` is removed from the local part for every domain; and for gmail.com / googlemail.com the
+ * dots in the local part are removed and googlemail.com becomes gmail.com (Gmail ignores both). Dots
+ * on other domains are kept: elsewhere they can name different mailboxes. Only ever hashed
+ * ([canonicalEmailHash]); never stored, returned or logged in this form, and never used for sign-in
+ * or `email_hash`.
+ */
+fun canonicalEmail(email: String): String {
+    val normalised = normalizeEmail(email)
+    val at = normalised.lastIndexOf('@')
+    if (at <= 0 || at == normalised.length - 1) return normalised
+    val domain = normalised.substring(at + 1).let { if (it == GOOGLEMAIL_DOMAIN) GMAIL_DOMAIN else it }
+    var local = normalised.substring(0, at).substringBefore('+')
+    if (domain == GMAIL_DOMAIN) local = local.replace(".", "")
+    // "+tag@x" or ".@gmail.com" would canonicalise to nothing: keep the address as it was.
+    if (local.isEmpty()) return normalised
+    return "$local@$domain"
+}
+
+/** SHA-256 of [canonicalEmail], encoded like `users.email_hash` ([Sha256]). */
+fun canonicalEmailHash(email: String): String = Sha256.hash(canonicalEmail(email))
+
+private const val GMAIL_DOMAIN = "gmail.com"
+private const val GOOGLEMAIL_DOMAIN = "googlemail.com"

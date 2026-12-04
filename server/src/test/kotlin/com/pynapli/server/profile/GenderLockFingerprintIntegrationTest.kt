@@ -4,6 +4,7 @@ import com.pynapli.server.account.JdbcAccountLifecycleRepository
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.security.PasswordHasher
+import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.metinperson.MetInPersonAccountData
@@ -122,7 +123,8 @@ class GenderLockFingerprintIntegrationTest {
             execute("UPDATE gender_lock_fingerprints SET expires_at = now() - interval '1 day'")
             val afterExpiry = signUp("one@example.com")
             assertNull(requireNotNull(JdbcProfileRepository(dataSource).getMe(afterExpiry)).profile.gender)
-            assertEquals(1, DataRetentionService(dataSource).runOnce().genderLockFingerprints)
+            // The address and its canonical form: two rows, both expired.
+            assertEquals(2, DataRetentionService(dataSource).runOnce().genderLockFingerprints)
             assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints"))
 
             // A deleted member who never had a gender leaves no row.
@@ -143,7 +145,7 @@ class GenderLockFingerprintIntegrationTest {
             profiles().updateProfile(first, UpdateProfileRequestDto(gender = "trans_woman", genderSource = "gate"))
             requireNotNull(lifecycle().deleteAccount(first))
             assertEquals(
-                setOf("email", "google"),
+                setOf("email", "email_canonical", "google"),
                 dataSource.connection.use { connection ->
                     connection.createStatement().use { statement ->
                         statement.executeQuery("SELECT kind FROM gender_lock_fingerprints").use { rs ->
@@ -180,7 +182,89 @@ class GenderLockFingerprintIntegrationTest {
             // Support moved them on; the newest deletion's gender wins.
             requireNotNull(JdbcProfileRepository(dataSource).adminSetGender(second, "woman", adminActorId = "ops-1", reason = "ticket"))
             requireNotNull(lifecycle().deleteAccount(second))
-            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints"))
-            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE gender = 'woman'"))
+            // One row per kind (the address and its canonical form), each overwritten.
+            assertEquals(2, count("SELECT count(*) FROM gender_lock_fingerprints"))
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE kind = 'email' AND gender = 'woman'"))
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE kind = 'email_canonical' AND gender = 'woman'"))
+        }
+
+    @Test
+    fun aFingerprintCannotBeJoinedToTheDeletedAccountByTime() =
+        runBlocking {
+            val first = signUp("timing@example.com")
+            execute(
+                "INSERT INTO auth_identities (id, user_id, provider, provider_subject) VALUES (?, ?, 'apple', 'apple-subject-timing')",
+                UUID.randomUUID(),
+                first,
+            )
+            profiles().updateProfile(first, UpdateProfileRequestDto(gender = "woman", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(first))
+
+            assertEquals(3, count("SELECT count(*) FROM gender_lock_fingerprints"))
+            // No fingerprint time equals the account's deleted_at (or any other time on the users row).
+            assertEquals(
+                0,
+                count(
+                    "SELECT count(*) FROM gender_lock_fingerprints g JOIN users u " +
+                        "ON g.created_at = u.deleted_at OR g.expires_at = u.deleted_at + interval '365 days' " +
+                        "OR g.created_at = u.updated_at",
+                ),
+            )
+            // Day-truncated in UTC, and the expiry is that day plus 365 days.
+            assertEquals(
+                0,
+                count(
+                    "SELECT count(*) FROM gender_lock_fingerprints " +
+                        "WHERE created_at <> (date_trunc('day', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') " +
+                        "OR expires_at <> created_at + interval '365 days'",
+                ),
+            )
+            assertEquals(
+                3,
+                count(
+                    "SELECT count(*) FROM gender_lock_fingerprints " +
+                        "WHERE created_at = (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')",
+                ),
+            )
+            // Random ids: not sequential, nothing in common with the deleted user's id.
+            assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON u.id = g.id"))
+        }
+
+    @Test
+    fun aPlusTagOrGmailDotAliasOfTheDeletedAddressRestoresTheGender() =
+        runBlocking {
+            val first = signUp("Alex.Smith+old@gmail.com")
+            assertEquals(
+                1,
+                count("SELECT count(*) FROM users WHERE email_canonical_hash IS NOT NULL AND email_canonical_hash <> email_hash"),
+                "an account made by email sign-up stores its canonical address hash",
+            )
+            profiles().updateProfile(first, UpdateProfileRequestDto(gender = "trans_man", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(first))
+            assertEquals(0, count("SELECT count(*) FROM users WHERE email_canonical_hash IS NOT NULL"), "nulled with email_hash")
+            assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE kind = 'email_canonical'"))
+            // The canonical hash itself is never stored in the fingerprint table.
+            assertEquals(
+                0,
+                count(
+                    "SELECT count(*) FROM gender_lock_fingerprints WHERE fingerprint = '" +
+                        canonicalEmailHash("alexsmith@gmail.com") + "'",
+                ),
+            )
+
+            val alias = signUp("alexsmith@googlemail.com")
+            val me = requireNotNull(JdbcProfileRepository(dataSource).getMe(alias)).profile
+            assertEquals("trans_man", me.gender, "an alias of the same mailbox gets the gender back")
+            assertFalse(me.genderChangeAvailable)
+
+            // Dots on another domain name another mailbox: nothing restored.
+            val dotted = signUp("jo.doe@example.com")
+            profiles().updateProfile(dotted, UpdateProfileRequestDto(gender = "man", genderSource = "onboarding"))
+            requireNotNull(lifecycle().deleteAccount(dotted))
+            val undotted = signUp("jodoe@example.com")
+            assertNull(requireNotNull(JdbcProfileRepository(dataSource).getMe(undotted)).profile.gender)
+            // But a plus tag there is the same mailbox.
+            val tagged = signUp("jo.doe+again@example.com")
+            assertEquals("man", requireNotNull(JdbcProfileRepository(dataSource).getMe(tagged)).profile.gender)
         }
 }

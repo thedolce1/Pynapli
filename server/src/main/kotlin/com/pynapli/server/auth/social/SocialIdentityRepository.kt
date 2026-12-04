@@ -85,6 +85,8 @@ interface SocialIdentityRepository {
         userId: UUID,
         identity: NewSocialIdentity,
         emailHash: String?,
+        /** S2-4c (V155): SHA-256 of the canonical form of the authoritative address; null exactly when [emailHash] is. */
+        emailCanonicalHash: String?,
         birthdate: LocalDate,
         displayAge: Int,
         acceptedAt: Instant,
@@ -142,6 +144,7 @@ class JdbcSocialIdentityRepository(
         userId: UUID,
         identity: NewSocialIdentity,
         emailHash: String?,
+        emailCanonicalHash: String?,
         birthdate: LocalDate,
         displayAge: Int,
         acceptedAt: Instant,
@@ -163,11 +166,13 @@ class JdbcSocialIdentityRepository(
                             termsVersion = termsVersion,
                             privacyVersion = privacyVersion,
                             emailVerifiedAt = emailVerifiedAt,
+                            emailCanonicalHash = emailCanonicalHash,
                             genderLockFingerprints =
                                 genderLockFingerprints.of(
                                     emailHash = emailHash,
                                     socialProvider = identity.provider,
                                     socialSubject = identity.subject,
+                                    emailCanonicalHash = emailCanonicalHash?.takeIf { emailHash != null },
                                 ),
                         )
                     }

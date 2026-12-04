@@ -9,6 +9,7 @@ import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.JdbcEmailSignupRepository
 import com.pynapli.server.auth.security.PasswordHasher
 import com.pynapli.server.auth.security.Sha256
+import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
@@ -211,6 +212,8 @@ class SocialSignInIntegrationTest {
             val userId = UUID.fromString(session(response).user.userId)
 
             assertEquals(Sha256.hash("jane@gmail.com"), string("SELECT email_hash FROM users WHERE id = ?", userId))
+            // S2-4c (V155): the canonical address hash for the gender lock is stored with it.
+            assertEquals(canonicalEmailHash("jane@gmail.com"), string("SELECT email_canonical_hash FROM users WHERE id = ?", userId))
             assertNotNull(string("SELECT email_verified_at::text FROM users WHERE id = ?", userId))
             assertEquals("google", string("SELECT provider FROM auth_identities WHERE user_id = ?", userId))
             assertEquals("j•••@gmail.com", string("SELECT provider_email_hint FROM auth_identities WHERE user_id = ?", userId))
@@ -318,6 +321,7 @@ class SocialSignInIntegrationTest {
             assertEquals(HttpStatusCode.OK, response.status)
             val userId = UUID.fromString(session(response).user.userId)
             assertNull(string("SELECT email_hash FROM users WHERE id = ?", userId))
+            assertNull(string("SELECT email_canonical_hash FROM users WHERE id = ?", userId))
             assertNull(string("SELECT email_verified_at::text FROM users WHERE id = ?", userId))
             assertTrue(verifiedAddresses.isEmpty(), "a relay address is nobody's known address")
         }

@@ -255,6 +255,8 @@ internal class JdbcAccountDeletionActions(
                 """
                 UPDATE users
                 SET email_hash = NULL,
+                    -- S2-4c (V155): the canonical address hash goes with the address hash.
+                    email_canonical_hash = NULL,
                     phone_hash = NULL,
                     firebase_uid = NULL,
                     updated_at = now()
