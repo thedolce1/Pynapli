@@ -398,11 +398,6 @@ private fun Connection.targetHasActivePositiveSwipe(
     }
 
 /**
- * Like-back target rule: the person who liked the viewer is still an active, undeleted, visible member
- * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
- * not apply, since the like is answered from Activity).
- */
-/**
  * The viewer already has an unrewound like or Pineapple Like on the target, so a like-back records
  * nothing new (the insert below meets the live-decision index) and must count nothing.
  */
@@ -424,6 +419,11 @@ private fun Connection.viewerHasStandingLike(
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
+/**
+ * Like-back target rule: the person who liked the viewer is still an active, undeleted, visible member
+ * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
+ * not apply, since the like is answered from Activity).
+ */
 private fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
     prepareStatement(
         """

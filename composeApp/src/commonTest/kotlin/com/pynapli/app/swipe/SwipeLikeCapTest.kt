@@ -98,7 +98,12 @@ class SwipeLikeCapTest {
             holder.like()
 
             assertTrue(repository.submitted.isEmpty(), "no request")
-            assertEquals("first", holder.state.value.topCard?.userId, "the card stays")
+            assertEquals(
+                "first",
+                holder.state.value.topCard
+                    ?.userId,
+                "the card stays",
+            )
             assertEquals(OutOfLikesUi(resetAtMillis = resetAt), holder.state.value.outOfLikes)
 
             holder.dismissOutOfLikes()
@@ -192,8 +197,7 @@ private class CapFakeRepository(
 
     override suspend fun loadDeck(request: SwipeDeckRequestDto): AppResult<SwipeDeckUi> = deckResult
 
-    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> =
-        error("the state holder submits through submitActionOutcome")
+    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> = error("the state holder submits through submitActionOutcome")
 
     override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> {
         if (holdFirst) return AppResult.Failure(AppError("NETWORK_ERROR", "Offline.", recoverable = true))

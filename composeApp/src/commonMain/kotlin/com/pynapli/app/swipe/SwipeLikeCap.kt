@@ -38,8 +38,7 @@ data class SwipeActionOutcome(
 
 /** "2026-12-04T21:40:00Z" to epoch millis; null for null or anything unparseable. */
 @OptIn(ExperimentalTime::class)
-internal fun parseInstantMillis(iso: String?): Long? =
-    iso?.let { value -> runCatching { Instant.parse(value).toEpochMilliseconds() }.getOrNull() }
+internal fun parseInstantMillis(iso: String?): Long? = iso?.let { value -> runCatching { Instant.parse(value).toEpochMilliseconds() }.getOrNull() }
 
 /**
  * A plain like must be stopped on the device: none left in a window that has not reset yet. A window

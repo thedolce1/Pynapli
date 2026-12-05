@@ -14,8 +14,7 @@ interface SwipeRepository {
      * S2-6a: the swipe with the like allowance the server answered with. This default knows only the
      * match ([SwipeActionOutcome.allowanceReported] false); [ApiSwipeRepository] reports the allowance.
      */
-    suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> =
-        submitAction(action).map { match -> SwipeActionOutcome(match = match) }
+    suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> = submitAction(action).map { match -> SwipeActionOutcome(match = match) }
 
     suspend fun rewind(): AppResult<SwipeRewindUi?>
 }

@@ -191,8 +191,7 @@ internal class PsyncActiveSessionActions(
         }
 
     /** S2-6a review: a participant's like cap (Free), counted for a like they sent alone. Null: unlimited. */
-    private suspend fun likeCapFor(userId: UUID): com.pynapli.server.swipe.SwipeLikeCap? =
-        subscriptionService?.getPolicy(userId)?.swipeLikeCap()
+    private suspend fun likeCapFor(userId: UUID): com.pynapli.server.swipe.SwipeLikeCap? = subscriptionService?.getPolicy(userId)?.swipeLikeCap()
 
     /** Post-commit fan-out for a resolved session. Every step is idempotent on a re-complete. */
     private suspend fun announceResolved(completed: PsyncSessionRepository.CompleteOutcome.Completed) {

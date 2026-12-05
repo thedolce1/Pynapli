@@ -22,8 +22,7 @@ class DebugFaultInjectingSwipeRepository(
     override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> = injectedFailure() ?: delegate.submitAction(action)
 
     // S2-6a: the state holder submits through this, so the like allowance the server answers reaches it.
-    override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> =
-        injectedFailure() ?: delegate.submitActionOutcome(action)
+    override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> = injectedFailure() ?: delegate.submitActionOutcome(action)
 
     private fun injectedFailure(): AppResult.Failure? {
         if (DebugQaFlags.isDebuggable(appContext)) {
