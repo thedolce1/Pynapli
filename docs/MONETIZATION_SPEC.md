@@ -719,7 +719,7 @@ Do not experiment with:
 - [x] Activity gating is implemented.
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
-- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is written, not yet built or run).
+- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.
