@@ -46,13 +46,9 @@ internal fun Connection.isSwipeActionTargetEligible(
             LEFT JOIN account_risk_states target_risk
               ON target_risk.user_id = target.id
             WHERE target.id = ?
-              AND target.status = 'active'
-              AND target.deleted_at IS NULL
-              AND target_profile.visibility_status = 'visible'
-              AND target_settings.swipe_visible = true
-              AND target_settings.incognito = false
-              AND (target_travel.id IS NULL OR target_settings.visible_while_traveling = true)
-              AND COALESCE(target_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+              -- The shared rule (SwipeTargetEligibilitySql), also read by Psync.
+              AND ${SwipeTargetEligibilitySql.accountStandingSql(user = "target", risk = "target_risk")}
+              AND ${SwipeTargetEligibilitySql.swipeVisibilitySql(profile = "target_profile", settings = "target_settings", travel = "target_travel")}
               -- Index pre-filter padded by the cell slack, then the deck's exact membership: the
               -- effective location's cell within the radius step.
               AND (
@@ -172,13 +168,9 @@ internal fun Connection.checkSwipeActionPreconditions(
                 LEFT JOIN account_risk_states target_risk
                   ON target_risk.user_id = target.id
                 WHERE target.id = ?
-                  AND target.status = 'active'
-                  AND target.deleted_at IS NULL
-                  AND target_profile.visibility_status = 'visible'
-                  AND target_settings.swipe_visible = true
-                  AND target_settings.incognito = false
-                  AND (target_travel.id IS NULL OR target_settings.visible_while_traveling = true)
-                  AND COALESCE(target_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+                  -- The shared rule (SwipeTargetEligibilitySql), also read by Psync.
+                  AND ${SwipeTargetEligibilitySql.accountStandingSql(user = "target", risk = "target_risk")}
+                  AND ${SwipeTargetEligibilitySql.swipeVisibilitySql(profile = "target_profile", settings = "target_settings", travel = "target_travel")}
                   AND (
                       ST_DWithin(v.geom, target_location.geom, ?)
                       OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))
