@@ -16,6 +16,8 @@ internal suspend fun DataSource.completePsyncSession(
     userId: UUID,
     now: Instant,
     matchIdFactory: () -> UUID,
+    // S2-6a review: each participant's like cap (Free; null when unlimited), for a lone partner's like.
+    likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
 ): CompleteOutcome =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -35,7 +37,11 @@ internal suspend fun DataSource.completePsyncSession(
                     return@inTransaction CompleteOutcome.InvalidState
                 }
 
-                val resolved = connection.resolveMatches(session, matchIdFactory)
+                val likeCaps =
+                    session.participants
+                        .mapNotNull { participant -> likeCapFor(participant.userId)?.let { participant.userId to it } }
+                        .toMap()
+                val resolved = connection.resolveMatches(session, matchIdFactory, now, likeCaps)
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_COMPLETED, endedAt = now)
                 // Crash-safe side effects: the matches' announcements and the delivered likes are
                 // written in this same transaction, so a crash before delivery can't lose them.

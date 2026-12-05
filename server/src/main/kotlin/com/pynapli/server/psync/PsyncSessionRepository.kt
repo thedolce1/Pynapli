@@ -231,13 +231,15 @@ interface PsyncSessionRepository {
      * solo / no-match outcome, persist the canonical `matches` rows + `psync_session_matches`
      * provenance, set status='completed' and ended_at, all under a `FOR UPDATE` lock. Requires
      * the session to be `active` or `paused`; if it is already `completed` this is an idempotent
-     * no-op (no re-resolution) that returns the current session.
+     * no-op (no re-resolution) that returns the current session. [likeCapFor] gives a participant's
+     * like cap (S2-6a review, Free): a like one partner sent alone counts against it at resolution.
      */
     suspend fun complete(
         sessionId: UUID,
         userId: UUID,
         now: Instant,
         matchIdFactory: () -> UUID = UUID::randomUUID,
+        likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
     ): CompleteOutcome
 
     /** Marks match side-effect outbox rows delivered by the fast path. No-op without an outbox. */

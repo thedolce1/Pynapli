@@ -2,9 +2,13 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
+import com.pynapli.server.swipe.SwipeLikeCap
 import com.pynapli.server.swipe.SwipeMutualMatchSql
+import com.pynapli.server.swipe.consumeSwipeLike
 import com.pynapli.server.swipe.isPairUnmatched
+import com.pynapli.shared.network.dto.SwipeAction
 import java.sql.Connection
+import java.time.Instant
 import java.util.UUID
 
 /*
@@ -20,10 +24,17 @@ import java.util.UUID
  * Together: both partners liked + target is together-open + target reciprocated (liked >=1
  * partner). Otherwise each partner who liked a target that liked them back gets a solo
  * passthrough match. Blocks (either direction, either partner) skip the target entirely.
+ *
+ * S2-6a review: [likeCaps] holds each participant's like cap (Free; absent when unlimited). A plain like
+ * a partner sent ALONE is delivered as an ordinary like from that person, so it counts against their own
+ * cap here, at resolution; with none left it is not delivered at all (nothing recorded, no Likes You row,
+ * no push, no match from it). Likes the couple sent together are never counted.
  */
 internal fun Connection.resolveMatches(
     session: PsyncSession,
     matchIdFactory: () -> UUID,
+    now: Instant = Instant.now(),
+    likeCaps: Map<UUID, SwipeLikeCap> = emptyMap(),
 ): PsyncResolution {
     val initiator = session.initiatorUserId
     val partner =
@@ -71,18 +82,36 @@ internal fun Connection.resolveMatches(
                 // gets solo Swipe's rule: a couple only if their partner is shown to the target. Otherwise a
                 // couples-only target could infer a partner hidden from them.
                 val together = aLikeSent != null && bLikeSent != null
-                val aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator, together) }
-                val bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner, together) }
+                var aLike = aLikeSent?.takeIf { tLikesA || targetAdmitsLikeFrom(target, initiator, together) }
+                var bLike = bLikeSent?.takeIf { tLikesB || targetAdmitsLikeFrom(target, partner, together) }
+                // S2-6a review: a lone partner's plain like is delivered (and counted) here, first, so a used-up
+                // cap drops it before it can make a match. Null: not delivered.
+                var aDelivered: Boolean? = null
+                var bDelivered: Boolean? = null
+                if (!together && aLike != null) {
+                    aDelivered = deliverLonePsyncLike(session, initiator, target, aLike, likeCaps[initiator], now)
+                    if (aDelivered == null) aLike = null
+                }
+                if (!together && bLike != null) {
+                    bDelivered = deliverLonePsyncLike(session, partner, target, bLike, likeCaps[partner], now)
+                    if (bDelivered == null) bLike = null
+                }
                 val aLiked = aLike != null
                 val bLiked = bLike != null
                 if (!aLiked && !bLiked) continue
 
                 // Deliver each partner's like as a normal swipe like so the target can see it and
                 // like back later. A like the target has not answered yet goes to their Likes You.
-                if (aLike != null && deliverPsyncLike(session.id, session.travelLocationId, initiator, target, aLike) && !tLikesA) {
+                if (aLike != null && aDelivered == null) {
+                    aDelivered = deliverPsyncLike(session.id, session.travelLocationId, initiator, target, aLike)
+                }
+                if (bLike != null && bDelivered == null) {
+                    bDelivered = deliverPsyncLike(session.id, session.travelLocationId, partner, target, bLike)
+                }
+                if (aLike != null && aDelivered == true && !tLikesA) {
                     delivered += PsyncDeliveredLike(initiator, target, aLike.action)
                 }
-                if (bLike != null && deliverPsyncLike(session.id, session.travelLocationId, partner, target, bLike) && !tLikesB) {
+                if (bLike != null && bDelivered == true && !tLikesB) {
                     delivered += PsyncDeliveredLike(partner, target, bLike.action)
                 }
 
@@ -186,6 +215,36 @@ internal fun Connection.deliverPsyncLike(
         statement.setObject(7, travelLocationId)
         statement.executeUpdate() > 0
     }
+
+/**
+ * S2-6a review: deliver a like one partner sent alone. A plain like with [cap] (the actor's Free cap)
+ * counts against it when it lands: under a savepoint, so with no like left the insert is undone and the
+ * answer is null (not delivered). True: delivered (and counted); false: the actor's earlier live
+ * decision on the target stands, nothing new was written or counted. A Pineapple Like is never counted.
+ */
+internal fun Connection.deliverLonePsyncLike(
+    session: PsyncSession,
+    actorUserId: UUID,
+    targetUserId: UUID,
+    like: PsyncLike,
+    cap: SwipeLikeCap?,
+    now: Instant,
+): Boolean? {
+    if (cap == null || like.action != SwipeAction.LIKE) {
+        return deliverPsyncLike(session.id, session.travelLocationId, actorUserId, targetUserId, like)
+    }
+    val savepoint = setSavepoint()
+    if (!deliverPsyncLike(session.id, session.travelLocationId, actorUserId, targetUserId, like)) {
+        releaseSavepoint(savepoint)
+        return false
+    }
+    if (!consumeSwipeLike(actorUserId, cap, now)) {
+        rollback(savepoint)
+        return null
+    }
+    releaseSavepoint(savepoint)
+    return true
+}
 
 /** A partner's like on a deck target: `like` or `pineapple_like`, plus the inventory row it spent. */
 internal data class PsyncLike(
