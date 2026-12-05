@@ -153,7 +153,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - Destructive actions require confirmation (`design/PynapliConfirmDialog.kt`). Important actions get
   haptic feedback where the platform supports it.
 - Background refresh never moves cards or jumps the user to the top: a quiet Grid refresh updates
-  presence in place and holds new people behind an "N new nearby" pill. Applying a new order (the
+  presence in place and holds new people behind a "New people nearby" pill (no number). Applying a new order (the
   pill, pull-to-refresh, the wide-window Refresh button) returns to the top. No full-screen spinner
   over cached content.
 - Every production screen has empty, loading, error, offline and gated states, and works with

@@ -42,6 +42,9 @@ Users can message from the grid without matching, subject to the recipient's mes
 8. Distance and presence updates must not constantly reshuffle the grid.
 9. Grid messaging is allowed without matching.
 10. Battery usage must be conservative.
+11. No count of people anywhere on the Grid (founder rule 2026-12-04): not on the filter sheet's
+    apply button ("Apply"), the refresh pill ("New people nearby"), the context strip or the
+    Favorites header. Counts that are not people on the Grid (active filters, Boost inventory) stay.
 
 ## Grid Card Design
 
@@ -158,9 +161,6 @@ A Grindr-style paywall on tap. Server side only so far; the client half is a sep
   Grindr's grid is an endless scroll; even a Free viewer can scroll for a long time, and a tap on a
   card past the limit opens the paywall. The old window ends (Free 600, Social 1,200) are gone. These
   come from `EntitlementPolicy` (`gridResultDepthLimit`, `gridLockedPreviewDepth`, `gridUnlockTier`).
-  The filter sheet's count (`POST /v1/grid/count`) keeps its 500 cap: for an opted-in client it
-  counts up to 500 people on every plan, locked ones included ("Show 500+ people"); a client that
-  doesn't opt in still counts up to its tier depth (Free 60).
 - **Decided per page on the server.** Locked or not is a function of the sealed cursor's seen count
   and the entitlement read on that request; nothing from the client. An upgrade or downgrade applies
   on the next page under the same cursor (the scope binds the opt-in, not the tier). A cursor issued
@@ -651,7 +651,7 @@ Current implementation:
   - Desktop dev shell: none (fixed coordinate).
   - Every fix goes through `ForegroundLocationFollower` (common): the eligibility check again, then the silent submit (cell only, only when the cell changed and the move passed 250 m), at most one send every 45 s counted from each attempt, failed ones included. Fixes inside the window are conflated and the newest is sent when it ends, so the last cell of a trip is never lost. That is at most 80 sends an hour on a highway, under the server's `LOCATION_UPDATE` 360 an hour. Fixes are never logged.
   - When a send moved the cell, the Grid follows with `GridStateHolder.followMovement`, never `load()`: whatever the distance, no spinner and no full reload. In Travel mode the Grid is centred on the travel place, so the home cell is still sent silently but the Grid is not refetched. (No city-browse mode exists on this base; when one lands it joins Travel in `movementMovesGrid`.)
-  - `followMovement` fetches page one for the current filters, updates the shown tiles in place (distances and presence of everyone still on page one), then holds the new order. If the viewer is settled at the top (first row showing, no scroll or fling, no profile open, Nearby showing; off screen, the remembered scroll is at the top), it swaps in at once: `GridScreen`'s top keeper calls `requestScrollToItem(0, offset)` first, so the viewport stays put and tiles animate into their new slots (`animateItem`) instead of the lazy grid following the old first card. Otherwise the pill reads "Updated for where you are" (`GridUiState.movedOrderReady`, which outranks the "N new nearby" count) and the order applies on tap or once the viewer is back at the top. The same people in the same order (a short hop) needs no pill. A liveness refresh keeps a held movement order; one asked before the move is dropped; a load, filter change, travel change or sign-out drops it.
+  - `followMovement` fetches page one for the current filters, updates the shown tiles in place (distances and presence of everyone still on page one), then holds the new order. If the viewer is settled at the top (first row showing, no scroll or fling, no profile open, Nearby showing; off screen, the remembered scroll is at the top), it swaps in at once: `GridScreen`'s top keeper calls `requestScrollToItem(0, offset)` first, so the viewport stays put and tiles animate into their new slots (`animateItem`) instead of the lazy grid following the old first card. Otherwise the pill reads "Updated for where you are" (`GridUiState.movedOrderReady`, which outranks "New people nearby") and the order applies on tap or once the viewer is back at the top. The same people in the same order (a short hop) needs no pill. A liveness refresh keeps a held movement order; one asked before the move is dropped; a load, filter change, travel change or sign-out drops it.
   - What others see lags on purpose: the server keeps a member's public cell about 5 minutes behind
     their latest one ("Location privacy", V134), while their own Grid uses the latest cell at once.
   - Watched app-wide while in front, not only on Grid and Swipe: the cost is one balanced-power request with a 200 m floor, the throttle caps sends, and the server's cell also serves Swipe, Messages and profile distances. A per-tab start/stop would add churn on every tab switch for little battery gain.
@@ -766,7 +766,8 @@ as its state.
   `activeAgo`, New marker, photo); a shown card from page one that the fresh page no longer holds
   stays in its slot with presence unknown (no stale green dot for someone who went hidden), while
   cards from later pages are left as they were (only page one is fetched),
-  and people not on screen are held back behind an "N new nearby" pill (`GridNewNearbyPill`).
+  and people not on screen are held back behind a "New people nearby" pill (`GridNewNearbyPill`;
+  no number, `GridUiState.newNearbyReady`).
   Tapping the pill, pull-to-refresh or the wide-window Refresh button applies the held-back order and
   scrolls to the top. A move to another cell while scrolled down holds the order for the new place
   behind the same pill, reading "Updated for where you are" (G3-E; "Location Strategy").
@@ -868,7 +869,7 @@ is sent and keeps locked cards away from everything that needs a real person.
   de-duplicated by id): shown tiles keep their slots and objects, so nothing reorders or reloads.
   Proof: `GridEndlessScrollTest`.
 - Never for locked cards: the presence subscription (`visibleUserIds`), the cold-start snapshot
-  (saved without them, and filtered on read), the "N new nearby" count, Favorites (dropped at
+  (saved without them, and filtered on read), the "New people nearby" pill, Favorites (dropped at
   mapping; a `locked_` favourite change is ignored), or a profile fetch
   (`ProfileDetailStateHolder.open` refuses a locked card, so block, hide, favourite and message have
   no target). A quiet refresh may still update a locked tile in place when the server reuses its
@@ -1394,7 +1395,7 @@ updates when the app pauses, prefer event deltas over polling.
 - [x] A failed next page stops auto-paging and offers Retry; an unfiltered empty Grid shows an empty state
   (`GridPagingAndEmptyStateTest`, `GridPhaseTest`: "No one nearby yet" only with no cards, filters or
   error).
-- [x] Liveness (plan G7): 60 s quiet in-place refresh while visible and in front, "N new nearby" pill,
+- [x] Liveness (plan G7): 60 s quiet in-place refresh while visible and in front, "New people nearby" pill,
   60 s resume refresh, cached presence unknown (`GridLivenessTest`, virtual clock).
 - [x] Header (plan G8): Filters count + Online/Favorites/Fresh/Tonight/Verified chips; Nearby or
   Travel-city pill opens Travel mode from the Grid.
