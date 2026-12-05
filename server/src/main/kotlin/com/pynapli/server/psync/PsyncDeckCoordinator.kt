@@ -243,16 +243,29 @@ internal class PsyncDeckCoordinator(
         return deckTargetIds.filterTo(HashSet()) { it in dropped }
     }
 
+    /** Everyone hiding from [userId] ("Hide from people you know"); empty when that feature is not wired. */
+    suspend fun hiddenFrom(userId: UUID): Set<UUID> = contactBlockVisibility?.hiddenFrom(userId).orEmpty()
+
     /**
      * How many cards of [sessionId]'s deck [userId] never gets and never answered (every dropped card:
      * blocks, hides, reports, ineligibility, people hiding from them). A card they answered before it
      * dropped stays counted, since their acted count holds it. Zero before a deck is dealt.
+     *
+     * Live only while the session is active or paused. Once it has ended the count is the one frozen at
+     * completion (PsyncSessionParticipant.finalDroppedUnanswered), or zero for a session that never
+     * completed (cancelled), so re-fetching an old session can't reveal what later happened to its targets.
      */
     suspend fun droppedUnansweredCount(
         sessionId: UUID,
+        status: String,
         participantIds: List<UUID>,
         userId: UUID,
     ): Int {
+        if (status !in PSYNC_STARTED_STATUSES) {
+            if (status != PSYNC_STATUS_COMPLETED) return 0
+            val session = repository.findById(sessionId, withDisplayNames = false) ?: return 0
+            return session.participants.firstOrNull { it.userId == userId }?.finalDroppedUnanswered ?: 0
+        }
         val deckTargetIds = repository.listDeckCards(sessionId).map { it.targetUserId }
         if (deckTargetIds.isEmpty()) return 0
         val dropped = droppedForCouple(participantIds, deckTargetIds) + contactBlockVisibility?.hiddenFrom(userId).orEmpty()

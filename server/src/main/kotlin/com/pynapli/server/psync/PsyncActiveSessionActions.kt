@@ -178,7 +178,7 @@ internal class PsyncActiveSessionActions(
         session: PsyncSession,
         userId: UUID,
     ): Boolean {
-        val finish = repository.complete(session.id, userId, clock.instant(), likeCapFor = ::likeCapFor)
+        val finish = repository.complete(session.id, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom)
         if (finish is PsyncSessionRepository.CompleteOutcome.Completed && finish.session.status == PSYNC_STATUS_COMPLETED) {
             announceResolved(finish)
             return true
@@ -190,7 +190,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncRecapDto {
-        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor).completedOrThrow()
+        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom).completedOrThrow()
         announceResolved(completed)
         return recapBuilder.buildRecap(completed.session, userId)
     }
@@ -204,7 +204,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
-        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor).completedOrThrow()
+        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom).completedOrThrow()
         announceResolved(completed)
         return completed.session.toDto()
     }
@@ -216,7 +216,7 @@ internal class PsyncActiveSessionActions(
     suspend fun resolveOverdue(): Int =
         repository.listOverdueStartedSessions(clock.instant()).count { overdue ->
             runCatching {
-                val outcome = repository.complete(overdue.sessionId, overdue.initiatorUserId, clock.instant(), likeCapFor = ::likeCapFor)
+                val outcome = repository.complete(overdue.sessionId, overdue.initiatorUserId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom)
                 if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome)
                 outcome is PsyncSessionRepository.CompleteOutcome.Completed
             }.getOrDefault(false)

@@ -243,6 +243,8 @@ interface PsyncSessionRepository {
      * the session to be `active` or `paused`; if it is already `completed` this is an idempotent
      * no-op (no re-resolution) that returns the current session. [likeCapFor] gives a participant's
      * like cap (S2-6a review, Free): a like one partner sent alone counts against it at resolution.
+     * [hiddenFromFor] gives the people hiding from a participant, so the completion can freeze each
+     * participant's dropped-and-unanswered count (P-1, PsyncSessionParticipant.finalDroppedUnanswered).
      */
     suspend fun complete(
         sessionId: UUID,
@@ -250,6 +252,7 @@ interface PsyncSessionRepository {
         now: Instant,
         matchIdFactory: () -> UUID = UUID::randomUUID,
         likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
+        hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
     ): CompleteOutcome
 
     /** Marks match side-effect outbox rows delivered by the fast path. No-op without an outbox. */

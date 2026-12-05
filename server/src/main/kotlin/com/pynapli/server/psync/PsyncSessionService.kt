@@ -187,12 +187,13 @@ class PsyncSessionService(
     /**
      * The deck size this person sees is their own deck's: one less per unanswered card dropped for them
      * (P-1: blocks, hides, reports, ineligibility, and "Hide from people you know"), the same count the
-     * deck read and completion use, so no count anywhere says a profile was left out.
+     * deck read and completion use, so no count anywhere says a profile was left out. Live while the
+     * session is active or paused; frozen once it has ended (PsyncDeckCoordinator.droppedUnansweredCount).
      */
     private suspend fun PsyncSessionDto.forViewer(userId: UUID): PsyncSessionDto {
         val sessionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return this
         val participantIds = participants.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
-        val dropped = deckCoordinator.droppedUnansweredCount(sessionId, participantIds, userId)
+        val dropped = deckCoordinator.droppedUnansweredCount(sessionId, status, participantIds, userId)
         return if (dropped == 0) this else copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
     }
 }

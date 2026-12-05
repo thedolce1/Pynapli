@@ -569,6 +569,32 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
+        "an ended session's deck size is frozen at completion: a target turning incognito later changes nothing" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val a = seedTarget("A")
+                val b = seedTarget("B")
+                val gone = seedTarget("Gone")
+                val svc = service(listOf(a, b, gone))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, a, "pass")
+                svc.actOn(sessionId, partner, a, "pass")
+                dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
+                assertEquals(24, svc.get(sessionId, partner).deckSize)
+
+                // Ended early: b is unanswered by both and still valid, gone dropped while unanswered.
+                svc.complete(sessionId, initiator)
+                assertEquals("completed", dataSource.p1StatusOf(sessionId))
+                assertEquals(24, svc.get(sessionId, partner).deckSize)
+                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+
+                // A live count would drop b now and say 23, telling the couple what b did after the session.
+                dataSource.p1Exec(ineligibleBy.getValue("incognito"), b)
+                assertEquals(24, svc.get(sessionId, partner).deckSize)
+                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+            }
+        }
+
         // ---- L6: a Psync rank writes no solo Swipe deck rows ---------------------------------------------
 
         "ranking a Psync deck writes no solo Swipe deck session or cards for the initiator" {
