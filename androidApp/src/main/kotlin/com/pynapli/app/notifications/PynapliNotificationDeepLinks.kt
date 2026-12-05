@@ -76,6 +76,8 @@ object PynapliNotificationDeepLinks {
             "match",
             -> AppDeepLinkStateHolder.TARGET_MESSAGES
             "flirt",
+            "like",
+            "pineapple_like",
             "profile_view",
             "album_request",
             "partner_chat_invite",
@@ -107,7 +109,8 @@ object PynapliNotificationDeepLinks {
     fun activityTabForKind(kind: String?): String? =
         when (kind) {
             "profile_view" -> ActivityTabUi.Views.apiValue
-            "flirt" -> ActivityTabUi.Flirts.apiValue
+            // S2-6a: likes and Pineapple Likes land in the Flirts tab (Likes You).
+            "flirt", "like", "pineapple_like" -> ActivityTabUi.Flirts.apiValue
             "album_request",
             "album_granted",
             "partner_chat_invite",

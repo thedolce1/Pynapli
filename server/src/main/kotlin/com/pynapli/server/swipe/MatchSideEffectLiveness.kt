@@ -13,6 +13,13 @@ import javax.sql.DataSource
  */
 fun interface MatchSideEffectLiveness {
     suspend fun isLive(effect: MatchSideEffect): Boolean
+
+    /**
+     * S2-6a: whether a [MatchSideEffectKind.SWIPE_INTEREST] effect still owes its like push at delivery:
+     * the like is still live (not rewound or retired), the pair has no match (the MATCH push covers that),
+     * and the recipient's account is still active. Defaults to true (nothing to check against).
+     */
+    suspend fun isLikePushLive(effect: MatchSideEffect): Boolean = true
 }
 
 class JdbcMatchSideEffectLiveness(
@@ -29,7 +36,45 @@ class JdbcMatchSideEffectLiveness(
             if (effect.kind != MatchSideEffectKind.MATCH || matchId == null) return@withConnection true
             connection.matchRowExists(matchId)
         }
+
+    override suspend fun isLikePushLive(effect: MatchSideEffect): Boolean =
+        dataSource.withConnection { connection ->
+            val action = if (effect.eventType == "pineapple_like") "pineapple_like" else "like"
+            connection.likePushStillOwed(effect.actorUserId, effect.targetUserId, action)
+        }
 }
+
+private fun java.sql.Connection.likePushStillOwed(
+    actorUserId: UUID,
+    targetUserId: UUID,
+    action: String,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+                   SELECT 1 FROM swipe_actions
+                   WHERE actor_user_id = ? AND target_user_id = ? AND action = ? AND rewound_at IS NULL
+               )
+           AND NOT EXISTS (
+                   SELECT 1 FROM matches
+                   WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?)
+               )
+           AND EXISTS (
+                   SELECT 1 FROM users
+                   WHERE id = ? AND status = 'active' AND deleted_at IS NULL
+               )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, actorUserId)
+        statement.setObject(2, targetUserId)
+        statement.setString(3, action)
+        statement.setObject(4, actorUserId)
+        statement.setObject(5, targetUserId)
+        statement.setObject(6, targetUserId)
+        statement.setObject(7, actorUserId)
+        statement.setObject(8, targetUserId)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
 
 private fun java.sql.Connection.matchRowExists(matchId: UUID): Boolean =
     prepareStatement("SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?)").use { statement ->

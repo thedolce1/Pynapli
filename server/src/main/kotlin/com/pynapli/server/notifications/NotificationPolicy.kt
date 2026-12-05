@@ -10,6 +10,10 @@ internal fun NotificationPreferencesRecord.allows(kind: String): Boolean =
         NotificationKind.MESSAGE -> messagesEnabled
         NotificationKind.MATCH -> matchesEnabled
         NotificationKind.FLIRT -> activityEnabled && flirtsEnabled
+        // S2-6a: likes land in Activity's Flirts tab, so they follow the same switches as flirts.
+        NotificationKind.LIKE,
+        NotificationKind.PINEAPPLE_LIKE,
+        -> activityEnabled && flirtsEnabled
         NotificationKind.PROFILE_VIEW -> activityEnabled
         NotificationKind.ALBUM_REQUEST,
         NotificationKind.ALBUM_GRANTED,
@@ -54,6 +58,8 @@ internal fun notificationCopy(
         NotificationKind.MESSAGE -> NotificationCopy("New message", "Someone sent you a message.")
         NotificationKind.MATCH -> NotificationCopy("New match", "You have a new match.")
         NotificationKind.FLIRT -> NotificationCopy("New flirt", "Someone flirted with you.")
+        NotificationKind.LIKE -> NotificationCopy("New like", "Someone liked you.")
+        NotificationKind.PINEAPPLE_LIKE -> NotificationCopy("New Pineapple Like", "Someone sent you a Pineapple Like.")
         NotificationKind.PROFILE_VIEW -> NotificationCopy("New activity", "Someone viewed your profile.")
         NotificationKind.ALBUM_REQUEST ->
             NotificationCopy(
@@ -176,6 +182,19 @@ internal fun NotificationEventDraft.throttlePolicy(kind: String): NotificationTh
                 key = "profile_view:$recipientUserId",
                 windowSeconds = PROFILE_VIEW_WINDOW_SECONDS,
             )
+        // S2-6a: likes are batched per recipient (whoever liked); Pineapple Likes per sender, like flirts.
+        NotificationKind.LIKE ->
+            NotificationThrottlePolicy(
+                key = "like:$recipientUserId",
+                windowSeconds = LIKE_RECIPIENT_WINDOW_SECONDS,
+            )
+        NotificationKind.PINEAPPLE_LIKE ->
+            actorUserId?.let { actorUserId ->
+                NotificationThrottlePolicy(
+                    key = "pineapple_like:$recipientUserId:actor:$actorUserId",
+                    windowSeconds = SOCIAL_ACTOR_WINDOW_SECONDS,
+                )
+            }
         NotificationKind.ALBUM_REQUEST ->
             actorUserId?.let { actorUserId ->
                 NotificationThrottlePolicy(

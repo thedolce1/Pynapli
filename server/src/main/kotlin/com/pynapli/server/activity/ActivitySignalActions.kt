@@ -200,15 +200,17 @@ internal class ActivitySignalActions(
         targetUserId: UUID,
         eventType: String,
         metadataJson: String = "{}",
-    ) {
-        if (actorUserId == targetUserId) return
+    ): Boolean {
+        if (actorUserId == targetUserId) return false
         if (eventType !in ACTIVITY_SWIPE_INTEREST_EVENT_TYPES) throw ActivityException("INVALID_ACTIVITY_EVENT_TYPE")
-        if (blockRepository?.isBlockedEitherWay(actorUserId, targetUserId) == true) return
-        if (isUnmatched(actorUserId, targetUserId)) return
-        if (riskPolicyService?.isSocialActionRestricted(actorUserId) == true) return
+        if (blockRepository?.isBlockedEitherWay(actorUserId, targetUserId) == true) return false
+        if (isUnmatched(actorUserId, targetUserId)) return false
+        if (riskPolicyService?.isSocialActionRestricted(actorUserId) == true) return false
         if (repository.recordSwipeInterest(actorUserId, targetUserId, eventType, metadataJson)) {
             publishDelta(recipientUserId = targetUserId, actorUserId = actorUserId, eventType = eventType)
         }
+        // S2-6a: the like may be shown (a repeat row is still a like the recipient has): its push may go.
+        return true
     }
 
     suspend fun recordMatch(

@@ -1,6 +1,7 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.activity.ActivityService
+import com.pynapli.server.activity.activityNotificationPayload
 import com.pynapli.server.messaging.MatchConversationOpener
 import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
@@ -25,23 +26,35 @@ class MatchSideEffectDelivery(
 ) {
     private val logger = LoggerFactory.getLogger(MatchSideEffectDelivery::class.java)
 
-    /** Delivers one effect; throws when a step fails, so the outbox keeps it for a retry. */
-    suspend fun deliver(effect: MatchSideEffect) {
+    /**
+     * Delivers one effect; throws when a step fails, so the outbox keeps it for a retry. [likePushOwed]
+     * false: a like whose match is announced in the same batch, so the MATCH push covers it (the drainer
+     * leaves it true and [MatchSideEffectLiveness.isLikePushLive] finds the match row instead).
+     */
+    suspend fun deliver(
+        effect: MatchSideEffect,
+        likePushOwed: Boolean = true,
+    ) {
         if (liveness?.isLive(effect) == false) {
             logger.info("Match side effect {} ({}) skipped: no longer live", effect.id, effect.kind)
             return
         }
         when (effect.kind) {
-            MatchSideEffectKind.SWIPE_INTEREST ->
-                profile("swipe.action.activity") {
-                    activityService?.recordSwipeInterest(
-                        actorUserId = effect.actorUserId,
-                        targetUserId = effect.targetUserId,
-                        eventType = requireNotNull(effect.eventType) { "swipe_interest side effect without an event type" },
-                        pairUserId = effect.pairUserId,
-                        pairSessionId = effect.pairSessionId,
-                    )
-                }
+            MatchSideEffectKind.SWIPE_INTEREST -> {
+                val eventType = requireNotNull(effect.eventType) { "swipe_interest side effect without an event type" }
+                val shown =
+                    profile("swipe.action.activity") {
+                        activityService?.recordSwipeInterest(
+                            actorUserId = effect.actorUserId,
+                            targetUserId = effect.targetUserId,
+                            eventType = eventType,
+                            pairUserId = effect.pairUserId,
+                            pairSessionId = effect.pairSessionId,
+                        )
+                    }
+                // S2-6a: the like push follows the Likes You row's gate (block, unmatch, risk hold).
+                if (likePushOwed && shown != false) deliverLikePush(effect, eventType)
+            }
             MatchSideEffectKind.MATCH -> deliverMatch(effect, requireNotNull(effect.matchId) { "match side effect without a match" })
         }
     }
@@ -82,6 +95,35 @@ class MatchSideEffectDelivery(
     }
 
     /**
+     * S2-6a like push, for a Swipe or Psync like (Likes You row just written). Skipped when the like made
+     * a match (the MATCH push covers it, like-backs included), or no longer holds at delivery (rewound or
+     * retired, the recipient gone or banned: [MatchSideEffectLiveness.isLikePushLive]). LIKE is batched
+     * per recipient and PINEAPPLE_LIKE throttled per sender (NotificationPolicy), so the idempotency key
+     * below is replaced by the throttle bucket's. The payload routes to Activity's Flirts tab and never
+     * names the liker (paid Likes You reveal): no actor id, no subject; the sender drops `actorUserId`.
+     */
+    private suspend fun deliverLikePush(
+        effect: MatchSideEffect,
+        eventType: String,
+    ) {
+        val publisher = notificationPublisher ?: return
+        if (liveness?.isLikePushLive(effect) == false) return
+        val kind = if (eventType == "pineapple_like") NotificationKind.PINEAPPLE_LIKE else NotificationKind.LIKE
+        profile("swipe.action.notify") {
+            publisher.enqueueOrThrow(
+                NotificationEventDraft(
+                    recipientUserId = effect.targetUserId,
+                    actorUserId = effect.actorUserId,
+                    kind = kind,
+                    subjectId = null,
+                    idempotencyKey = "$kind:${effect.id}",
+                    payload = activityNotificationPayload(eventType = eventType),
+                ),
+            )
+        }
+    }
+
+    /**
      * The fast path: delivers [effects] in order straight after the commit that recorded them, then
      * reports the delivered ones to [markDelivered]. A failure is logged and left in the outbox for
      * the drainer; it never fails the request, whose like or match already stands.
@@ -92,9 +134,14 @@ class MatchSideEffectDelivery(
     ) {
         if (effects.isEmpty()) return
         val delivered = mutableListOf<UUID>()
+        val matchedPairs =
+            effects
+                .filter { it.kind == MatchSideEffectKind.MATCH }
+                .flatMap { listOf(it.actorUserId to it.targetUserId, it.targetUserId to it.actorUserId) }
+                .toSet()
         for (effect in effects) {
             try {
-                deliver(effect)
+                deliver(effect, likePushOwed = effect.actorUserId to effect.targetUserId !in matchedPairs)
                 delivered += effect.id
             } catch (cancelled: CancellationException) {
                 throw cancelled

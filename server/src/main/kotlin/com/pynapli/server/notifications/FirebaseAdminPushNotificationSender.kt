@@ -75,7 +75,8 @@ class FirebaseAdminPushNotificationSender private constructor(
             put("platform", target.platform)
             put("createdAt", createdAt.toString())
             subjectId?.let { put("subjectId", it.toString()) }
-            actorUserId?.let { put("actorUserId", it.toString()) }
+            // S2-6a: a like's sender is a paid Likes You reveal; it never rides on the push.
+            actorUserId?.takeIf { kind !in NotificationKind.ANONYMOUS_ACTOR_KINDS }?.let { put("actorUserId", it.toString()) }
             put("payload", payloadJson)
         }
 

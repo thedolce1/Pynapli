@@ -13,6 +13,9 @@ internal const val MESSAGE_THREAD_WINDOW_SECONDS = 90L
 internal const val SOCIAL_ACTOR_WINDOW_SECONDS = 6L * 60L * 60L
 internal const val PROFILE_VIEW_WINDOW_SECONDS = 6L * 60L * 60L
 
+// S2-6a: likes are batched, at most one LIKE push per recipient per 4 hours.
+internal const val LIKE_RECIPIENT_WINDOW_SECONDS = 4L * 60L * 60L
+
 internal val NOTIFICATION_DETAIL_LEVELS =
     setOf(
         NotificationDetailLevel.DISCREET,
@@ -23,6 +26,8 @@ internal val NOTIFICATION_KINDS =
     setOf(
         NotificationKind.MESSAGE,
         NotificationKind.MATCH,
+        NotificationKind.LIKE,
+        NotificationKind.PINEAPPLE_LIKE,
         NotificationKind.FLIRT,
         NotificationKind.PROFILE_VIEW,
         NotificationKind.ALBUM_REQUEST,
