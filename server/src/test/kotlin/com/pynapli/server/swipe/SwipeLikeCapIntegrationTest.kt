@@ -374,8 +374,6 @@ private fun assertNoRefillTimeIn(element: JsonElement) {
     assertTrue(leaked.isEmpty(), "a refill time leaked: $leaked in $element")
 }
 
-internal fun assertSaysNoRefillTime(response: SwipeActionResponseDto) =
-    assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeActionResponseDto.serializer(), response))
+internal fun assertSaysNoRefillTime(response: SwipeActionResponseDto) = assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeActionResponseDto.serializer(), response))
 
-internal fun assertSaysNoRefillTime(deck: SwipeDeckResponseDto) =
-    assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeDeckResponseDto.serializer(), deck))
+internal fun assertSaysNoRefillTime(deck: SwipeDeckResponseDto) = assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeDeckResponseDto.serializer(), deck))

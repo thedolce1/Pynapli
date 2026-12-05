@@ -30,8 +30,7 @@ class SwipeLikeCapTest {
     private val offline: AppResult<SwipeActionOutcome> =
         AppResult.Failure(AppError("NETWORK_ERROR", "Offline.", recoverable = true))
 
-    private fun accepted(likesRemaining: Int?): AppResult<SwipeActionOutcome> =
-        AppResult.Success(SwipeActionOutcome(match = null, likesRemaining = likesRemaining, allowanceReported = true))
+    private fun accepted(likesRemaining: Int?): AppResult<SwipeActionOutcome> = AppResult.Success(SwipeActionOutcome(match = null, likesRemaining = likesRemaining, allowanceReported = true))
 
     private fun deck(
         vararg cards: SwipeCardDto,
@@ -128,7 +127,11 @@ class SwipeLikeCapTest {
 
             holder.like()
             assertEquals(listOf("first", "second"), repository.submitted.map { it.card.userId }, "the next like goes as usual")
-            assertEquals("third", holder.state.value.topCard?.userId)
+            assertEquals(
+                "third",
+                holder.state.value.topCard
+                    ?.userId,
+            )
         }
 
     @Test
@@ -140,7 +143,11 @@ class SwipeLikeCapTest {
 
             holder.like()
             assertTrue(holder.state.value.plainLikeLocked)
-            assertEquals("first", holder.state.value.topCard?.userId)
+            assertEquals(
+                "first",
+                holder.state.value.topCard
+                    ?.userId,
+            )
             assertEquals(0, holder.state.value.pendingActionCount, "not queued for a retry")
 
             holder.like()
@@ -205,7 +212,12 @@ class SwipeLikeCapTest {
 
             holder.like()
             assertEquals(2, repository.submitted.size, "the held like is checked with the server")
-            assertEquals("second", holder.state.value.topCard?.userId, "and the card stays")
+            assertEquals(
+                "second",
+                holder.state.value.topCard
+                    ?.userId,
+                "and the card stays",
+            )
             assertTrue(holder.state.value.outOfLikesSheetVisible)
         }
 
@@ -245,11 +257,9 @@ private class CapFakeRepository(
     var holdFirst = false
 
     // Each deck request gets the next result; the last one repeats.
-    override suspend fun loadDeck(request: SwipeDeckRequestDto): AppResult<SwipeDeckUi> =
-        if (decks.size > 1) decks.removeFirst() else decks.first()
+    override suspend fun loadDeck(request: SwipeDeckRequestDto): AppResult<SwipeDeckUi> = if (decks.size > 1) decks.removeFirst() else decks.first()
 
-    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> =
-        error("the state holder submits through submitActionOutcome")
+    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> = error("the state holder submits through submitActionOutcome")
 
     override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> {
         if (holdFirst) return AppResult.Failure(AppError("NETWORK_ERROR", "Offline.", recoverable = true))
