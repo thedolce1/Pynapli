@@ -6,6 +6,7 @@ import com.pynapli.server.swipe.insertMatchSideEffects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -71,9 +72,9 @@ internal suspend fun Connection.freezeDroppedUnanswered(
 ) {
     val targets = deckTargetIds(session.id)
     val participantIds = session.participants.map { it.userId }
-    val invalid = if (targets.isEmpty()) emptySet() else psyncInvalidTargets(participantIds, targets)
+    val invalid: Set<UUID> = if (targets.isEmpty()) emptySet() else psyncInvalidTargets(participantIds, targets)
     for (participantId in participantIds) {
-        val hidden = if (targets.isEmpty()) emptySet() else hiddenFromFor(participantId)
+        val hidden: Set<UUID> = if (targets.isEmpty()) emptySet() else hiddenFromFor(participantId)
         val answered = answeredTargets(session.id, participantId)
         val dropped = targets.count { (it in invalid || it in hidden) && it !in answered }
         prepareStatement(

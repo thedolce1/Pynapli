@@ -595,6 +595,25 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
+        "a cancelled session's deck size is never live: it stays the configured size whatever its targets do" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val b = seedTarget("B")
+                val gone = seedTarget("Gone")
+                val svc = service(listOf(b, gone))
+                val sessionId = svc.activeSession(initiator, partner)
+                dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
+                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+
+                assertNotNull(JdbcAdminRiskRepository(dataSource).banAccount(partner, "moderator-1", "confirmed abuse"))
+                assertEquals("cancelled", dataSource.p1StatusOf(sessionId))
+                assertEquals(25, svc.get(sessionId, initiator).deckSize)
+
+                dataSource.p1Exec(ineligibleBy.getValue("incognito"), b)
+                assertEquals(25, svc.get(sessionId, initiator).deckSize)
+            }
+        }
+
         // ---- L6: a Psync rank writes no solo Swipe deck rows ---------------------------------------------
 
         "ranking a Psync deck writes no solo Swipe deck session or cards for the initiator" {
