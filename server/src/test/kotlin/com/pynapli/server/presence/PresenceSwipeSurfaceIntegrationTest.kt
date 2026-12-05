@@ -459,12 +459,10 @@ class PresenceSwipeSurfaceIntegrationTest {
         }
 
     @Test
-    fun aLongLivedSwipeWatchStopsFollowingACardOnceItsDayRunsOut() =
-        liveSwipeWatchDropsACard { viewer, card -> ageDeal(viewer, card, hoursAgo = 25) }
+    fun aLongLivedSwipeWatchStopsFollowingACardOnceItsDayRunsOut() = liveSwipeWatchDropsACard { viewer, card -> ageDeal(viewer, card, hoursAgo = 25) }
 
     @Test
-    fun aLongLivedSwipeWatchStopsFollowingACardOnceThePairUnmatched() =
-        liveSwipeWatchDropsACard { viewer, card -> unmatch(viewer, card, by = card) }
+    fun aLongLivedSwipeWatchStopsFollowingACardOnceThePairUnmatched() = liveSwipeWatchDropsACard { viewer, card -> unmatch(viewer, card, by = card) }
 
     /**
      * A Swipe socket watches [card] and a control; both are live. [change] makes [card] no longer
