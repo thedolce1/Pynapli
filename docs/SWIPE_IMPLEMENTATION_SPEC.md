@@ -1340,30 +1340,39 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   via `complete(likeCapFor)`). With none left it is not delivered: no `swipe_actions` row, no Likes You
   row, no push and no match from it (a solo match it would have made is dropped too). Likes both
   partners sent to the same person are never counted, and a Pineapple Like never is.
-- Refusal: `OUT_OF_LIKES`, HTTP 409 (not 429: clients treat 429 as "retry later"), with
-  `ApiErrorDto.details.likesResetAt` (ISO instant). Checked from the viewer's own window straight after
+- Refusal: `OUT_OF_LIKES`, HTTP 409 (not 429: clients treat 429 as "retry later"), with no details:
+  founder rule 2026-12-04, nothing the server sends says when or how soon the likes refill. Checked from the viewer's own window straight after
   the deck's own eligibility check (S2-6a review), before every answer that depends on what the target
   allows ("Who can like me", hiding, notes) and before the reach decision, so at 0 nothing about the
   target can be probed and a far person who liked the viewer and one who didn't get the same refusal.
   If a racing like takes the last one between that check and the
   record, a reach-conditional (ALLOWED_IF_MATCH) like answers `DESTINATION_SELECT_REQUIRED`, as any far
   like would, so even the race says nothing about who liked whom.
-- DTOs: `SwipeDeckResponseDto` and `SwipeActionResponseDto` carry `likesRemaining` and `likesResetAt`
-  (null: unlimited, a Psync deck, or an older server). Every action answer on a capped plan carries
-  them (also for passes and replays), so the app knows it is at 0 without a refusal.
+- DTOs: `SwipeDeckResponseDto` and `SwipeActionResponseDto` (the swipe and like-back answers) carry
+  `likesRemaining` only (null: unlimited, a Psync deck, or an older server). Every action answer on a
+  capped plan carries it (also for passes and replays), and so does every deck page, so the app knows
+  it is at 0 without a refusal and learns when likes are back. It is never shown as a number. No reset
+  time exists in any DTO or error body (`likesResetAt` was removed before release; the ITs assert the
+  serialized deck, swipe and like-back answers and the `OUT_OF_LIKES` body name no reset or refill time).
 - Window boundary: a window started at T is used up until T + 12 h exactly; at T + 12 h the next like
   starts a new window (the consume and the allowance both treat `started <= now - 12 h` as expired).
-- App: a plain like at 0 in a window that has not reset springs back with no request and opens the
-  "You're out of likes" sheet (`SwipeOutOfLikesSheet.kt`, PynapliSheet): "Your likes refill at 9:40 pm."
-  (or "tomorrow at ..."), "Get unlimited likes" (the plans sheet) and "Keep browsing". An
-  `OUT_OF_LIKES` refusal is never retried: every queued plain like leaves the offline queue and its
-  card comes back on top, while queued passes and Pineapple Likes keep flushing. Pass and the
-  Pineapple Like stay available at 0. No running counter on the card. The card's lock is clock-aware
-  (S2-6a review): it holds only while the clock is before the reset time, read at the gesture itself,
-  and a locked like whose window has reset (the state holder finds likes again) is sent, so the first
-  like after the reset is never swallowed.
-- Tests: `SwipeLikeCapIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `SwipeLikeCapTest`,
-  `SwipeOutOfLikesSheetTest`, `SwipeLikeLockGestureTest`.
+- App: the "You're out of likes" sheet (`SwipeOutOfLikesSheet.kt`, PynapliSheet) says only "Your likes
+  refill soon. Check back in a little while, or get unlimited likes now.", with "Get unlimited likes"
+  (the plans sheet) and "Keep browsing". No time, countdown or number, and no client timer.
+- App lock (hold and check): the app is locked while the last `likesRemaining` it heard is 0
+  (`SwipeUiState.plainLikeLocked`). A plain like then (drag, button or key) springs the card back and
+  opens the sheet at once, and `SwipeStateHolder.holdLikeWhenOutOfLikes` sends that same like to the
+  server once, outside the offline queue, one check at a time. Accepted (the server's window has
+  reset): the like has landed, so the card leaves the deck, the sheet closes and the reported allowance
+  unlocks. `OUT_OF_LIKES`: nothing changes. Offline or a server error: nothing changes and nothing is
+  retried; the next attempt checks again. Any other refusal drops the lock, so the next like takes the
+  normal path. Any deck page or swipe answer (a pass too) reporting likes left also unlocks. So the
+  member is never stuck after a reset, and the device never decides on its own.
+- An `OUT_OF_LIKES` refusal on a queued like is never retried: every queued plain like leaves the
+  offline queue and its card comes back on top, while queued passes and Pineapple Likes keep flushing.
+  Pass and the Pineapple Like stay available at 0. No running counter on the card.
+- Tests: `SwipeLikeCapIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `OutOfLikesErrorBodyTest`,
+  `SwipeLikeCapTest`, `SwipeOutOfLikesSheetTest`, `SwipeLikeLockGestureTest`.
 
 ## Safety And Consent
 
@@ -1535,7 +1544,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
 - [x] S2-6a like cap and like pushes (2026-12-04; suites green, emulator QA passed): Free 50 likes per
-  12 hours, `OUT_OF_LIKES` with the reset time, out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
+  12 hours, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
   ("Like cap" above, NOTIFICATIONS_SPEC).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop

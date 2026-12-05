@@ -155,8 +155,13 @@ Free limits:
   Social 10, Select all; the Activity feed's own rule). Anyone else answers as if they had not liked.
 - Rewind gives no like back (Tinder behaviour).
 - At 0 the like is refused (`OUT_OF_LIKES`) and the card stays; the "You're out of likes" sheet says
-  when the likes refill (on the device's clock) and offers "Get unlimited likes" (the plans) and "Keep
-  browsing". Pass and the Pineapple Like stay available. No running counter is shown.
+  only "Your likes refill soon. Check back in a little while, or get unlimited likes now." and offers
+  "Get unlimited likes" (the plans) and "Keep browsing". Pass and the Pineapple Like stay available. No
+  running counter is shown.
+- Founder rule (2026-12-04): we never tell anyone when or how soon they can like again. No refill time,
+  countdown or number is shown in any app, and the server never sends one (no reset time in the deck,
+  the swipe or like-back answer, or the `OUT_OF_LIKES` refusal). The copy stays vague so members keep
+  coming back. The window itself (50 per 12 hours from the first like) is unchanged and server-only.
 - Server-authoritative: `EntitlementPolicy.swipeLikeLimit`, the `swipe_like_windows` row (V156), counted
   inside the like's own transaction. Implementation: SWIPE_IMPLEMENTATION_SPEC "Like cap".
 
@@ -714,7 +719,7 @@ Do not experiment with:
 - [x] Activity gating is implemented.
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
-- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` with the reset time, out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed).
+- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed).
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.
