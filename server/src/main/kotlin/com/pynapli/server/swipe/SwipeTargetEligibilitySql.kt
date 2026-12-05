@@ -39,6 +39,8 @@ internal object SwipeTargetEligibilitySql {
  * visibility. No radius, location or decision clauses: those belong to the deal and the solo action. A
  * member with no `discovery_settings` row has the column defaults (all visible), as everywhere else that
  * reads settings optionally. Anyone not returned (no user or profile row included) is not eligible.
+ * Solo's action checks (JdbcSwipeActionEligibilitySql) inner-JOIN `discovery_settings` instead; the LEFT
+ * JOIN here is deliberate (Psync test fixtures seed no settings row) and harmless, as signup always creates it.
  */
 internal fun Connection.swipeEligibleTargetsAmong(targetUserIds: Collection<UUID>): Set<UUID> {
     val ids = targetUserIds.distinct()

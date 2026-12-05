@@ -27,7 +27,7 @@ import java.util.UUID
  * passthrough match.
  *
  * P-1 eligibility: a target that no longer holds for the couple (psyncInvalidTargets: Swipe's eligibility
- * rule, blocks either way, hides or reports by either partner; read under the pair locks) is skipped
+ * rule, blocks either way, hides or reports by either partner; read after the pair locks are taken) is skipped
  * entirely, nothing delivered and no match. A participant no longer in good standing (banned, suspended,
  * deleted, quarantined or terminated: membersInGoodStandingAmong, read before the locks, as the session
  * row lock already serialises completion) has no likes delivered and makes no match; their partner's likes are then lone likes, exactly as if the gated partner had passed.
@@ -61,7 +61,9 @@ internal fun Connection.resolveMatches(
         SWIPE_PAIR_LOCK_NAMESPACE,
         likedByInitiator.keys.map { initiator to it } + likedByPartner.keys.map { partner to it },
     )
-    // P-1: read after the locks, so a block, hide, report or ineligibility that landed first is seen.
+    // P-1: read after the pair locks are taken, so anything committed before this point is seen. Blocks,
+    // hides, reports and eligibility changes don't take the pair lock, so one committing during the rest
+    // of this resolution can still miss it: the same race solo Swipe has between its check and its insert.
     val invalidTargets = psyncInvalidTargets(listOf(initiator, partner), targets)
     val delivered = mutableListOf<PsyncDeliveredLike>()
 
