@@ -225,7 +225,8 @@ internal class PsyncDeckCoordinator(
     /** P-1: [session]'s dealt cards and which of them no longer hold for the couple, in one read each. */
     suspend fun dropsFor(session: PsyncSession): PsyncDeckDrops {
         val deckCards = repository.listDeckCards(session.id)
-        return PsyncDeckDrops(deckCards, droppedForCouple(session.participants.map { it.userId }, deckCards.map { it.targetUserId }))
+        val invalidated = droppedForCouple(session.participants.map { it.userId }, deckCards.map { it.targetUserId })
+        return PsyncDeckDrops(deckCards, invalidated)
     }
 
     /**

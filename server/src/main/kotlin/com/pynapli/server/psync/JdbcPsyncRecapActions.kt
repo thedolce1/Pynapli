@@ -91,10 +91,14 @@ private fun Connection.answeredTargets(
     sessionId: UUID,
     actorUserId: UUID,
 ): Set<UUID> =
-    prepareStatement("SELECT target_user_id FROM psync_session_actions WHERE session_id = ? AND actor_user_id = ?").use { statement ->
+    prepareStatement(
+        "SELECT target_user_id FROM psync_session_actions WHERE session_id = ? AND actor_user_id = ?",
+    ).use { statement ->
         statement.setObject(1, sessionId)
         statement.setObject(2, actorUserId)
-        statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+        statement.executeQuery().use { rs ->
+            buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
+        }
     }
 
 internal suspend fun DataSource.listPsyncSessionMatches(sessionId: UUID): List<PsyncSessionMatch> =

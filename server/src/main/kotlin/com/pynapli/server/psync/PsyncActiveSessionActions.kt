@@ -178,7 +178,7 @@ internal class PsyncActiveSessionActions(
         session: PsyncSession,
         userId: UUID,
     ): Boolean {
-        val finish = repository.complete(session.id, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom)
+        val finish = resolveAs(session.id, userId)
         if (finish is PsyncSessionRepository.CompleteOutcome.Completed && finish.session.status == PSYNC_STATUS_COMPLETED) {
             announceResolved(finish)
             return true
@@ -190,7 +190,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncRecapDto {
-        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom).completedOrThrow()
+        val completed = resolveAs(sessionId, userId).completedOrThrow()
         announceResolved(completed)
         return recapBuilder.buildRecap(completed.session, userId)
     }
@@ -204,7 +204,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
-        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom).completedOrThrow()
+        val completed = resolveAs(sessionId, userId).completedOrThrow()
         announceResolved(completed)
         return completed.session.toDto()
     }
@@ -216,11 +216,24 @@ internal class PsyncActiveSessionActions(
     suspend fun resolveOverdue(): Int =
         repository.listOverdueStartedSessions(clock.instant()).count { overdue ->
             runCatching {
-                val outcome = repository.complete(overdue.sessionId, overdue.initiatorUserId, clock.instant(), likeCapFor = ::likeCapFor, hiddenFromFor = deckCoordinator::hiddenFrom)
+                val outcome = resolveAs(overdue.sessionId, overdue.initiatorUserId)
                 if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome)
                 outcome is PsyncSessionRepository.CompleteOutcome.Completed
             }.getOrDefault(false)
         }
+
+    /** Every completion path: like caps for lone likes, and contact hides for the frozen deck count (P-1). */
+    private suspend fun resolveAs(
+        sessionId: UUID,
+        userId: UUID,
+    ): PsyncSessionRepository.CompleteOutcome =
+        repository.complete(
+            sessionId,
+            userId,
+            clock.instant(),
+            likeCapFor = ::likeCapFor,
+            hiddenFromFor = deckCoordinator::hiddenFrom,
+        )
 
     /** S2-6a review: a participant's like cap (Free), counted for a like they sent alone. Null: unlimited. */
     private suspend fun likeCapFor(userId: UUID): com.pynapli.server.swipe.SwipeLikeCap? = subscriptionService?.getPolicy(userId)?.swipeLikeCap()
