@@ -28,6 +28,7 @@ import com.pynapli.server.contactblocks.ContactBlockVisibility
 import com.pynapli.server.contactblocks.JdbcContactBlockRepository
 import com.pynapli.server.contactblocks.JdbcContactBlockResolverRepository
 import com.pynapli.server.contactblocks.JdbcContactBlockVisibility
+import com.pynapli.server.contactblocks.hidesFromAnyone
 import com.pynapli.server.db.PostgresJobLock
 import com.pynapli.server.location.JdbcLocationRepository
 import com.pynapli.server.location.JdbcTravelLocationRepository
@@ -220,6 +221,7 @@ internal fun buildCoreDependencies(
                     presenceService = presenceService,
                     broadcaster = presenceBroadcaster,
                     scope = backgroundScope,
+                    hidesFromAnyone = { userId -> database.dataSource.hidesFromAnyone(userId) },
                 ),
         )
     // Plan G2: every authenticated request (and a socket opening) marks the caller online. The

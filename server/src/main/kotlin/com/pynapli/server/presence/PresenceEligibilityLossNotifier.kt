@@ -29,6 +29,13 @@ class PresenceEligibilityLossNotifier(
     private val jitterMillis: () -> Long = {
         kotlin.random.Random.nextLong(0, PresenceOfflineScanner.MAX_OFFLINE_JITTER_MILLIS + 1)
     },
+    /**
+     * Whether [userId] hides from anyone ("Hide from people you know"). The deletion releases those
+     * rules before its "went offline" goes out, so the stream's contact-block filter would no longer
+     * hold it back from the very people they hid from (S2-7 third review). Such a member gets no
+     * deletion "offline" at all. Null (tests) means nobody hides.
+     */
+    private val hidesFromAnyone: (suspend (UUID) -> Boolean)? = null,
 ) {
     /** The surfaces [userId] could be shown on before a change; empty when unknown (nothing follows). */
     suspend fun surfacesBefore(userId: UUID): Set<PresenceSurface> = presenceSurfacesFor(userId, eligibility::surfacesOf)
@@ -61,15 +68,17 @@ class PresenceEligibilityLossNotifier(
      * "went offline" is gated out (no surface shows a deleted account). Empty when offline or unknown.
      */
     suspend fun liveSurfacesBeforeDeletion(userId: UUID): Set<PresenceSurface> {
-        val online =
+        val sendable =
             try {
-                userId in presenceService.onlineUserIds(listOf(userId))
+                userId in presenceService.onlineUserIds(listOf(userId)) &&
+                    hidesFromAnyone?.invoke(userId) != true
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                // Unknown (online or hiding): send nothing; a stale dot is safer than a leak.
                 false
             }
-        return if (online) surfacesBefore(userId) else emptySet()
+        return if (sendable) surfacesBefore(userId) else emptySet()
     }
 
     /** After a deletion: "went offline" on every surface in [liveBefore], after the same random delay. */

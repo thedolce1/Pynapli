@@ -270,6 +270,21 @@ suspend fun DataSource.viewerTokenIfTargeted(
     viewerUserId: UUID,
 ): String = withConnection { connection -> connection.viewerTokenIfTargeted(tokens, viewerUserId) }
 
+/**
+ * Whether [blockerUserId] has any active "Hide from people you know" rule (bound or not). Used before an
+ * account deletion releases those rules (PresenceEligibilityLossNotifier): conservative on purpose.
+ */
+suspend fun DataSource.hidesFromAnyone(blockerUserId: UUID): Boolean =
+    withConnection { connection ->
+        connection
+            .prepareStatement(
+                "SELECT EXISTS (SELECT 1 FROM contact_blocks WHERE blocker_user_id = ? AND released_at IS NULL)",
+            ).use { statement ->
+                statement.setObject(1, blockerUserId)
+                statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+            }
+    }
+
 /** The viewer's token, or the no-op token when the feature isn't wired (unit tests). */
 fun ContactBlockVisibility?.viewerTokenOrNone(viewerUserId: UUID): String = this?.viewerToken(viewerUserId) ?: ContactBlockSql.NO_VIEWER_TOKEN
 

@@ -46,6 +46,9 @@ const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
  */
 const val PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS: Long = 1_000L
 
+/** After a failed snapshot (a read failed), the socket tries again on its own this much later. */
+const val PRESENCE_SNAPSHOT_RETRY_MILLIS: Long = 30_000L
+
 /**
  * Most ids one Swipe presence subscription may watch (S2-7). The app watches the top card and the next
  * two, plus their linked partners (six ids); the tighter cap keeps the Swipe surface, whose gate admits
@@ -293,14 +296,27 @@ fun Application.configurePresenceStreamRoutes(
                             // ...and for the live status it was given under: an id that left or joined
                             // the live set since (a re-resolved Swipe watch) is answered again.
                             answered.removeAll((answeredLive - watch.live) + (watch.live - answeredLive))
-                            answeredLive = watch.live
                             val entering = presenceIdsEntering(watch.userIds, answered)
-                            if (entering.isEmpty()) continue
+                            if (entering.isEmpty()) {
+                                answeredLive = watch.live
+                                continue
+                            }
                             // Ids outside watch.live (a Swipe id never dealt to this viewer) read "offline".
                             val frames = service.snapshot(viewerId, entering, watch.surface, liveIds = watch.live)
-                            // A failed snapshot answers nothing; leave its ids unanswered so the next
-                            // subscription frame tries them again.
-                            if (frames.isNotEmpty()) answered += entering
+                            // A failed snapshot answers nothing; leave its ids unanswered, and keep the live
+                            // set they were last answered under, so the next pass still sees an id that left
+                            // scope as changed and answers it "offline" (S2-7 third review).
+                            if (frames.isNotEmpty()) {
+                                answered += entering
+                                answeredLive = watch.live
+                            } else {
+                                // Retry on its own, slowly: nothing else may signal (the watch is fresh and
+                                // unchanged), and a card that left scope must not keep its "online" dot.
+                                launch {
+                                    delay(PRESENCE_SNAPSHOT_RETRY_MILLIS)
+                                    snapshotSignal.trySend(Unit)
+                                }
+                            }
                             for (frame in frames) {
                                 runCatching {
                                     send(streamJson.encodeToString(PresenceDeltaDto.serializer(), frame))

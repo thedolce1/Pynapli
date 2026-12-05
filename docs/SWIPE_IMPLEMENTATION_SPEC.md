@@ -1160,7 +1160,11 @@ offline while the deck is on screen.
   online, one ordinary "went offline" flagged for that surface only, after the offline scanner's random
   0-60 s delay (`PresenceEligibilityLossNotifier`). Account deletion likewise (second review): the
   surfaces the member is live on are read before the deletion (afterwards they are on none and the
-  route ends their presence), and each gets the same delayed "offline". Residual: turning incognito on, a quarantine, hiding
+  route ends their presence), and each gets the same delayed "offline". A member with any active
+  "Hide from people you know" rule gets no deletion "offline" at all: the deletion releases those rules
+  first, so the stream could no longer hold the frame back from the people they hid from (third
+  review). A failed presence snapshot is retried by the socket on its own after 30 s, so a card that
+  left the Swipe watch does not keep an "online" dot. Residual: turning incognito on, a quarantine, hiding
   the profile or a trip starting are not hooked; a watcher keeps the stale "online" dot until that card
   is snapshotted again (it re-enters the window, the socket reopens, or the page is refetched).
 - **Residual: comparing surfaces.** A Grid socket and a Swipe socket asked about the same id can tell

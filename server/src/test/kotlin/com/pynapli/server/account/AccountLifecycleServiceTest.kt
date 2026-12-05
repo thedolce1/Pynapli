@@ -180,6 +180,37 @@ class AccountLifecycleServiceTest {
         }
 
     @Test
+    fun deletingAnOnlineAccountThatHidesFromSomeoneSendsNothing() =
+        runBlocking {
+            // The deletion releases "Hide from people you know" before the offline would go out, so the
+            // stream could no longer hold it back from the people hidden from (S2-7 third review).
+            val userId = UUID.randomUUID()
+            val presence = DeletionTestPresence(online = mutableSetOf(userId))
+            val broadcaster = PresenceBroadcaster()
+            val received = mutableListOf<PresenceTransition>()
+            coroutineScope {
+                val collector = broadcaster.transitions.onEach { received += it }.launchIn(this)
+                withTimeoutOrNull(2_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                AccountLifecycleService(
+                    repository = FakeAccountLifecycleRepository(),
+                    presenceEligibilityLoss =
+                        PresenceEligibilityLossNotifier(
+                            eligibility = PresenceSurfaceEligibility { PresenceSurface.entries.toSet() },
+                            presenceService = PresenceService(presence),
+                            broadcaster = broadcaster,
+                            scope = this,
+                            jitterMillis = { 0 },
+                            hidesFromAnyone = { it == userId },
+                        ),
+                ).deleteAccount(userId, "DELETE")
+                presence.online.clear()
+                delay(200)
+                collector.cancel()
+            }
+            assertEquals(emptyList(), received)
+        }
+
+    @Test
     fun deletingAnOfflineAccountSendsNothing() =
         runBlocking {
             val broadcaster = PresenceBroadcaster()
