@@ -278,7 +278,7 @@ private suspend fun SwipeService.dealtRequests(
     }
 }
 
-private fun DataSource.setLikeWindow(
+internal fun DataSource.setLikeWindow(
     userId: UUID,
     startedAt: Instant,
     used: Int,
@@ -299,7 +299,7 @@ private fun DataSource.setLikeWindow(
     }
 }
 
-private fun DataSource.likeWindow(userId: UUID): Pair<Instant, Int>? =
+internal fun DataSource.likeWindow(userId: UUID): Pair<Instant, Int>? =
     connection.use { c ->
         c.prepareStatement("SELECT window_started_at, used FROM swipe_like_windows WHERE user_id = ?").use { s ->
             s.setObject(1, userId)
@@ -318,7 +318,7 @@ private fun DataSource.hideProfile(userId: UUID) {
     }
 }
 
-private fun DataSource.insertPlan(
+internal fun DataSource.insertPlan(
     userId: UUID,
     tier: String,
 ) {

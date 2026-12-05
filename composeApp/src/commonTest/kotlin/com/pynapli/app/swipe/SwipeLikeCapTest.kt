@@ -93,7 +93,7 @@ class SwipeLikeCapTest {
             val repository = CapFakeRepository(deck(first, second, likesRemaining = 0, likesResetAt = resetIso))
             val holder = SwipeStateHolder(repository, nowMillis = { now })
             holder.load()
-            assertTrue(holder.state.value.plainLikeLocked)
+            assertTrue(holder.state.value.plainLikeLockedAt(now))
 
             holder.like()
 
@@ -161,7 +161,7 @@ class SwipeLikeCapTest {
             holder.like()
 
             assertEquals(2, repository.submitted.size)
-            assertFalse(holder.state.value.plainLikeLocked)
+            assertFalse(holder.state.value.plainLikeLockedAt(now))
         }
 
     @Test

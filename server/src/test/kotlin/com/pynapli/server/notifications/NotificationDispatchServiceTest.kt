@@ -116,6 +116,68 @@ class NotificationDispatchServiceTest {
         }
 
     @Test
+    fun aLikePushThatNoLongerHoldsIsSkippedNotHeldForQuietHoursOrSent() =
+        runBlocking {
+            val recipient = uuid(31)
+            val notification = notification(recipientUserId = recipient, attemptCount = 1, kind = NotificationKind.LIKE)
+            val repository =
+                DispatchRepository(
+                    claimed = mutableListOf(notification),
+                    preferencesByUser = mapOf(recipient to preferences(userId = recipient, quietHoursEnabled = true)),
+                    targetsByUser = mapOf(recipient to listOf(target(recipient))),
+                )
+            val checked = mutableListOf<NotificationDeliveryRecord>()
+            val service =
+                NotificationDispatchService(
+                    repository = repository,
+                    sender = StaticPushSender(PushSendResult.accepted()),
+                    clock = fixedClock,
+                    liveness =
+                        object : NotificationDispatchLiveness {
+                            override suspend fun stillOwed(notification: NotificationDeliveryRecord): Boolean {
+                                checked += notification
+                                return false
+                            }
+                        },
+                )
+
+            val summary = service.dispatchPending(limit = 10)
+
+            assertEquals(NotificationDispatchSummary(claimed = 1, sent = 0, skipped = 1, retried = 0, failed = 0), summary)
+            assertEquals(listOf(notification.notificationId to "NO_LONGER_LIVE"), repository.skipped)
+            assertEquals(emptyList(), repository.sent)
+            assertEquals(emptyList(), repository.retried)
+            assertEquals(listOf(notification), checked)
+        }
+
+    @Test
+    fun aLikePushReleasedAfterQuietHoursIsCheckedAgainAndSentWhileItHolds() =
+        runBlocking {
+            val recipient = uuid(32)
+            val notification = notification(recipientUserId = recipient, attemptCount = 2, kind = NotificationKind.LIKE)
+            val repository =
+                DispatchRepository(
+                    claimed = mutableListOf(notification),
+                    targetsByUser = mapOf(recipient to listOf(target(recipient))),
+                )
+            val service =
+                NotificationDispatchService(
+                    repository = repository,
+                    sender = StaticPushSender(PushSendResult.accepted()),
+                    clock = fixedClock,
+                    liveness =
+                        object : NotificationDispatchLiveness {
+                            override suspend fun stillOwed(notification: NotificationDeliveryRecord): Boolean = true
+                        },
+                )
+
+            val summary = service.dispatchPending(limit = 10)
+
+            assertEquals(NotificationDispatchSummary(claimed = 1, sent = 1, skipped = 0, retried = 0, failed = 0), summary)
+            assertEquals(listOf(notification.notificationId), repository.sent)
+        }
+
+    @Test
     fun dispatchPendingDefersSocialNotificationDuringQuietHours() =
         runBlocking {
             val recipient = uuid(30)
