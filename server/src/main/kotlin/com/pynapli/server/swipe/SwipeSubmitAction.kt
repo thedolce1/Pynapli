@@ -36,7 +36,7 @@ internal class SwipeSubmitAction(
         if (likeCap == null) return response
         // Every answer on a capped plan says what is left, so the app knows it is at 0 without a refusal.
         val allowance = repository.findLikeAllowance(viewerUserId, likeCap, clock.instant())
-        return response.copy(likesRemaining = allowance.remaining, likesResetAt = allowance.resetsAt?.toString())
+        return response.copy(likesRemaining = allowance.remaining)
     }
 
     private suspend fun recordAction(
@@ -127,7 +127,7 @@ internal class SwipeSubmitAction(
         val countedLikeCap = likeCap?.takeIf { action == SwipeAction.LIKE }
         if (countedLikeCap != null) {
             val allowance = repository.findLikeAllowance(viewerUserId, countedLikeCap, clock.instant())
-            if (allowance.remaining <= 0) throw outOfLikes(allowance.resetsAt)
+            if (allowance.remaining <= 0) throw outOfLikes()
         }
         // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
         // not take likes from the viewer's kind (as that person may know it) is refused with the SAME
@@ -220,7 +220,7 @@ internal class SwipeSubmitAction(
             // allowed only because the target liked the viewer, answer as for any far like (a non-liker
             // never gets this far), so the refusal can't say "they liked you".
             if (onlyIfMatch) throw SwipeException("DESTINATION_SELECT_REQUIRED")
-            throw outOfLikes(repository.findLikeAllowance(viewerUserId, checkNotNull(countedLikeCap), clock.instant()).resetsAt)
+            throw outOfLikes()
         }
         if (onlyIfMatch && result.match == null) {
             // A far like allowed only if it matched did not: the target's like went between the check
@@ -241,7 +241,7 @@ internal class SwipeSubmitAction(
         }
         if (result.likeCapReached) {
             // The second record above (a tie or reach appeared meanwhile) found the cap used up.
-            throw outOfLikes(repository.findLikeAllowance(viewerUserId, checkNotNull(countedLikeCap), clock.instant()).resetsAt)
+            throw outOfLikes()
         }
         // A like the target can see: if the target hides from the viewer (a bind that raced this like), the pair is now exempt.
         if (action != SwipeAction.PASS) contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)

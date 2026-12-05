@@ -8,9 +8,12 @@ import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.shared.network.dto.SubscriptionTier
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeActionRequestDto
+import com.pynapli.shared.network.dto.SwipeActionResponseDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import com.pynapli.shared.network.dto.SwipeDeckResponseDto
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -19,19 +22,20 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * S2-6a, the Free like cap (founder 2026-12-04): 50 Swipe likes per 12 hours, the window starting at the
- * first counted like. Only an accepted plain like counts; Social and Select are unlimited; a refusal says
- * when the likes refill; rewind refunds nothing; two likes racing at 49 let exactly one through.
+ * first counted like. Only an accepted plain like counts; Social and Select are unlimited; rewind refunds
+ * nothing; two likes racing at 49 let exactly one through. Founder rule 2026-12-04: no answer ever says
+ * when the likes refill (no reset time in the deck, the swipe answer, the like-back or the refusal).
  */
 class SwipeLikeCapIntegrationTest :
     StringSpec({
         val dataSource = PynapliTestDatabase.dataSource
-        val twelveHours = Duration.ofHours(12)
 
         beforeTest {
             PynapliTestDatabase.reset()
@@ -61,7 +65,7 @@ class SwipeLikeCapIntegrationTest :
             return viewer to targets
         }
 
-        "the 50th like of a window lands and the 51st is refused with the reset time" {
+        "the 50th like of a window lands and the 51st is refused, without a reset time" {
             runBlocking {
                 val service = swipeService()
                 val (viewer, targets) = seed(2)
@@ -71,14 +75,14 @@ class SwipeLikeCapIntegrationTest :
                 val fiftieth = service.submitAction(viewer, service.dealtRequest(viewer, targets[0], SwipeAction.LIKE, UUID.randomUUID()))
                 assertTrue(fiftieth.recorded)
                 assertEquals(0, fiftieth.likesRemaining)
-                assertEquals(startedAt.plus(twelveHours).toString(), fiftieth.likesResetAt)
+                assertSaysNoRefillTime(fiftieth)
 
                 val refused =
                     assertFailsWith<SwipeException> {
                         service.submitAction(viewer, service.dealtRequest(viewer, targets[1], SwipeAction.LIKE, UUID.randomUUID()))
                     }
                 assertEquals("OUT_OF_LIKES", refused.code)
-                assertEquals(startedAt.plus(twelveHours).toString(), refused.details["likesResetAt"])
+                assertEquals("OUT_OF_LIKES", refused.message, "the refusal carries its code and nothing else")
                 assertEquals(0, dataSource.liveActionCount(viewer, targets[1]))
                 assertEquals(startedAt to 50, dataSource.likeWindow(viewer))
             }
@@ -91,17 +95,21 @@ class SwipeLikeCapIntegrationTest :
 
                 val fresh = service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5))
                 assertEquals(50, fresh.likesRemaining)
-                assertNull(fresh.likesResetAt, "no window runs before the first like")
+                assertNull(dataSource.likeWindow(viewer), "no window runs before the first like")
+                assertSaysNoRefillTime(fresh)
 
                 val before = Instant.now().truncatedTo(ChronoUnit.SECONDS)
                 val response = service.submitAction(viewer, service.dealtRequest(viewer, targets[0], SwipeAction.LIKE, UUID.randomUUID()))
                 assertEquals(49, response.likesRemaining)
-                val resetAt = Instant.parse(assertNotNull(response.likesResetAt))
-                assertTrue(!resetAt.isBefore(before.plus(twelveHours)) && resetAt.isBefore(Instant.now().plus(twelveHours).plusSeconds(1)))
+                assertSaysNoRefillTime(response)
+                // The window is kept on the server only.
+                val (startedAt, used) = assertNotNull(dataSource.likeWindow(viewer))
+                assertEquals(1, used)
+                assertTrue(!startedAt.isBefore(before) && !startedAt.isAfter(Instant.now()))
 
                 val deck = service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5))
                 assertEquals(49, deck.likesRemaining)
-                assertEquals(response.likesResetAt, deck.likesResetAt)
+                assertSaysNoRefillTime(deck)
             }
         }
 
@@ -133,12 +141,10 @@ class SwipeLikeCapIntegrationTest :
 
                     val deck = service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5))
                     assertNull(deck.likesRemaining)
-                    assertNull(deck.likesResetAt)
                     val request = service.dealtRequest(viewer, targets[0], SwipeAction.LIKE, UUID.randomUUID())
                     val response = service.submitAction(viewer, request)
                     assertTrue(response.recorded, "$tier likes without a cap")
                     assertNull(response.likesRemaining)
-                    assertNull(response.likesResetAt)
                 }
             }
         }
@@ -344,3 +350,21 @@ internal fun DataSource.insertPlan(
             }
     }
 }
+
+// Every field, defaults and nulls included, so a reset time can't hide behind a default.
+private val everyFieldJson =
+    Json {
+        encodeDefaults = true
+        explicitNulls = true
+    }
+
+/** S2-6a, founder rule 2026-12-04: the serialized answer names no reset or refill time. */
+private fun assertNoRefillTimeIn(json: String) {
+    assertFalse(json.contains("reset", ignoreCase = true) || json.contains("refill", ignoreCase = true), "a refill time leaked: $json")
+}
+
+internal fun assertSaysNoRefillTime(response: SwipeActionResponseDto) =
+    assertNoRefillTimeIn(everyFieldJson.encodeToString(SwipeActionResponseDto.serializer(), response))
+
+internal fun assertSaysNoRefillTime(deck: SwipeDeckResponseDto) =
+    assertNoRefillTimeIn(everyFieldJson.encodeToString(SwipeDeckResponseDto.serializer(), deck))

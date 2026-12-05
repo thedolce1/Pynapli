@@ -320,7 +320,7 @@ class SwipeReachHonestyIntegrationTest :
                             actorUserId: UUID,
                             cap: SwipeLikeCap,
                             now: Instant,
-                        ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = 1, resetsAt = null)
+                        ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = 1)
                     }
                 val swipe = service(repository = racing)
 

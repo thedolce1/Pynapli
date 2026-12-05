@@ -459,7 +459,6 @@ internal class SwipeDeckQueryAction(
             contactReachMeters = contactReachMeters,
             everyoneWouldShowMore = everyoneWouldShowMore,
             likesRemaining = likeAllowance?.remaining,
-            likesResetAt = likeAllowance?.resetsAt?.toString(),
         )
     }
 }

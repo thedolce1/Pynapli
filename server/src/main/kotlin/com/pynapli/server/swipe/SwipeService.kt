@@ -164,7 +164,7 @@ class SwipeService(
         val likeCap = policy?.swipeLikeCap()
         if (likeCap != null) {
             val allowance = repository.findLikeAllowance(viewerUserId, likeCap, clock.instant())
-            if (allowance.remaining <= 0) throw outOfLikes(allowance.resetsAt)
+            if (allowance.remaining <= 0) throw outOfLikes()
         }
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("INVALID_SWIPE_TARGET")
         // Someone hiding from the viewer: the same answer as when there is no like to answer.
@@ -178,7 +178,7 @@ class SwipeService(
             repository.likeBack(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId, likeCap = likeCap, now = clock.instant())
                 ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         if (result.likeCapReached) {
-            throw outOfLikes(repository.findLikeAllowance(viewerUserId, checkNotNull(likeCap), clock.instant()).resetsAt)
+            throw outOfLikes()
         }
         contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)
         sideEffects.deliver(result, actorUserId = viewerUserId, targetUserId = targetUserId, action = com.pynapli.shared.network.dto.SwipeAction.LIKE)
@@ -189,7 +189,6 @@ class SwipeService(
             recorded = true,
             match = match?.toDto(viewerUserId),
             likesRemaining = allowance?.remaining,
-            likesResetAt = allowance?.resetsAt?.toString(),
         )
     }
 
@@ -228,6 +227,4 @@ class SwipeService(
 
 class SwipeException(
     val code: String,
-    // Extra, non-identifying data for the client, sent as ApiErrorDto.details (OUT_OF_LIKES: `likesResetAt`).
-    val details: Map<String, String> = emptyMap(),
 ) : RuntimeException(code)

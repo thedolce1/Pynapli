@@ -21,25 +21,21 @@ data class SwipeLikeCap(
     val window: Duration,
 )
 
-/** What is left of the viewer's like window. [resetsAt] is null when no window is running (a full allowance). */
+/**
+ * What is left of the viewer's like window. Only the count: when the window resets stays on the server
+ * and is never sent (founder rule 2026-12-04: never tell anyone when or how soon they can like again).
+ */
 data class SwipeLikeAllowance(
     val remaining: Int,
-    val resetsAt: Instant?,
 )
 
 /** The viewer's plan caps likes (Free); null when likes are unlimited (Social, Select). */
 internal fun EntitlementPolicy.swipeLikeCap(): SwipeLikeCap? = swipeLikeLimit?.let { SwipeLikeCap(it, EntitlementPolicy.SWIPE_LIKE_WINDOW) }
 
-/** The Free cap is used up. The error body carries `likesResetAt` (ISO instant) in its details. */
+/** The Free cap is used up. The error body says nothing about when the likes refill (founder rule 2026-12-04). */
 internal const val OUT_OF_LIKES = "OUT_OF_LIKES"
 
-internal const val LIKES_RESET_AT_DETAIL = "likesResetAt"
-
-internal fun outOfLikes(resetsAt: Instant?): SwipeException =
-    SwipeException(
-        code = OUT_OF_LIKES,
-        details = resetsAt?.let { mapOf(LIKES_RESET_AT_DETAIL to it.toString()) }.orEmpty(),
-    )
+internal fun outOfLikes(): SwipeException = SwipeException(OUT_OF_LIKES)
 
 /**
  * Counts one like against [cap], inside the caller's transaction. A conditional upsert on the actor's
@@ -84,13 +80,12 @@ internal fun Connection.findSwipeLikeAllowance(
     prepareStatement("SELECT window_started_at, used FROM swipe_like_windows WHERE user_id = ?").use { statement ->
         statement.setObject(1, actorUserId)
         statement.executeQuery().use { rs ->
-            if (!rs.next()) return@use SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
-            val startedAt = rs.getTimestamp("window_started_at").toInstant()
-            val resetsAt = startedAt.plus(cap.window)
-            if (!resetsAt.isAfter(now)) {
-                SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
+            if (!rs.next()) return@use SwipeLikeAllowance(remaining = cap.limit)
+            val windowEndsAt = rs.getTimestamp("window_started_at").toInstant().plus(cap.window)
+            if (!windowEndsAt.isAfter(now)) {
+                SwipeLikeAllowance(remaining = cap.limit)
             } else {
-                SwipeLikeAllowance(remaining = (cap.limit - rs.getInt("used")).coerceAtLeast(0), resetsAt = resetsAt)
+                SwipeLikeAllowance(remaining = (cap.limit - rs.getInt("used")).coerceAtLeast(0))
             }
         }
     }

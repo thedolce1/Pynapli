@@ -1993,9 +1993,9 @@ private class InMemorySwipeRepository(
     ): SwipeLikeAllowance {
         val window = likeWindows[actorUserId]?.takeIf { it.first.plus(cap.window).isAfter(now) }
         return if (window == null) {
-            SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
+            SwipeLikeAllowance(remaining = cap.limit)
         } else {
-            SwipeLikeAllowance(remaining = (cap.limit - window.second).coerceAtLeast(0), resetsAt = window.first.plus(cap.window))
+            SwipeLikeAllowance(remaining = (cap.limit - window.second).coerceAtLeast(0))
         }
     }
 

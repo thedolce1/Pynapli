@@ -80,7 +80,6 @@ class SwipeLikeCapReviewIntegrationTest :
                 for (target in listOf(liker, stranger)) {
                     val refused = assertFailsWith<SwipeException> { service.likeBack(viewer, LikeBackRequestDto(target.toString())) }
                     assertEquals("OUT_OF_LIKES", refused.code, "toward $target")
-                    assertEquals(startedAt.plus(Duration.ofHours(12)).toString(), refused.details["likesResetAt"])
                 }
                 assertEquals(0, dataSource.liveActionCount(viewer, liker))
                 assertEquals(startedAt to 50, dataSource.likeWindow(viewer))
@@ -97,6 +96,7 @@ class SwipeLikeCapReviewIntegrationTest :
 
                 assertNotNull(response.match)
                 assertEquals(49, response.likesRemaining)
+                assertSaysNoRefillTime(response)
                 assertEquals(1, dataSource.likeWindow(viewer)?.second)
                 service.likeBack(viewer, LikeBackRequestDto(liker.toString()))
                 assertEquals(1, dataSource.likeWindow(viewer)?.second, "the like already stands")
@@ -155,8 +155,8 @@ class SwipeLikeCapReviewIntegrationTest :
 
                 val justBefore = swipeService(Clock.fixed(resetAt.minusMillis(1), ZoneOffset.UTC))
                 val refused = assertFailsWith<SwipeException> { justBefore.like(viewer, first) }
-                assertEquals("OUT_OF_LIKES", refused.code)
-                assertEquals(resetAt.toString(), refused.details["likesResetAt"])
+                assertEquals("OUT_OF_LIKES", refused.code, "1 ms before the window ends the like is still refused")
+                assertEquals(startedAt to 50, dataSource.likeWindow(viewer))
 
                 val atReset = swipeService(Clock.fixed(resetAt, ZoneOffset.UTC))
                 val response = atReset.like(viewer, second)

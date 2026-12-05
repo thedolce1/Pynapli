@@ -267,7 +267,7 @@ interface SwipeRepository {
         actorUserId: UUID,
         cap: SwipeLikeCap,
         now: Instant,
-    ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
+    ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = cap.limit)
 
     /**
      * Reverses a previously-recorded swipe action. If the action consumed a
