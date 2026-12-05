@@ -54,7 +54,7 @@ internal fun GridScreenContent(
     onShowFavorites: () -> Unit = {},
     onRefreshFavorites: () -> Unit = {},
     onLoadMoreFavorites: () -> Unit = {},
-    // The "N new nearby" pill: apply the held-back order and return to the top.
+    // The "New people nearby" pill: apply the held-back order and return to the top.
     onShowNewNearby: () -> Unit = {},
     // The location pill opens Travel mode; null leaves it a plain label.
     onOpenTravel: (() -> Unit)? = null,
@@ -249,7 +249,7 @@ private fun ColumnScope.NearbyGridSections(
             )
             // Floats over the cards; they never move until it is tapped (or the Grid is refreshed).
             GridNewNearbyPill(
-                count = state.newNearbyCount,
+                newNearbyReady = state.newNearbyReady,
                 movedOrderReady = state.movedOrderReady,
                 onClick = onShowNewNearby,
                 modifier = Modifier.align(Alignment.TopCenter),

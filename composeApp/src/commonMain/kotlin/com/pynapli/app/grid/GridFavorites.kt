@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pynapli.app.design.PynapliColors
@@ -53,17 +52,12 @@ internal fun FavoritesBody(
         }
     Column(modifier = modifier) {
         if (state.cards.isNotEmpty()) {
+            // No count of favourites: the Grid never shows a number of people (founder rule, 2026-12-04).
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = state.cards.size.toString(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                )
                 Text(
                     text = "FAVORITES",
                     color = PynapliColors.TextTertiary,

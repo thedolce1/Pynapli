@@ -231,7 +231,8 @@ function Assert-NoAppErrorText {
       below the app bar. That row grows every time a filter ships — the Trust chips
       (Photo verified / Age verified) are the current tail — and any chip left of the first
       card sorts ahead of it, so a lower floor resolves a chip as "the first grid card".
-    - Bare integers are the density/context-strip count; card names are never purely numeric.
+    - Bare integers are skipped (the context strip and Favorites header once showed a people count;
+      since 2026-12-04 the Grid shows none, the filter stays as a guard). Card names are never numeric.
 #>
 function Get-GridCardSnapshot {
     param(

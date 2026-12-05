@@ -27,7 +27,7 @@ class GridFollowMovementTest {
             assertEquals(listOf("d", "a", "b"), shown.cards.map { it.id }, "page one for where the viewer is now")
             assertEquals(1, pinned, "the viewport is pinned to the top before the swap")
             assertFalse(shown.movedOrderReady, "nothing waits behind the pill")
-            assertEquals(0, shown.newNearbyCount)
+            assertFalse(shown.newNearbyReady)
             assertFalse(shown.isRefreshing, "never a spinner")
         }
 
@@ -202,10 +202,15 @@ class GridFollowMovementTest {
         }
 
     @Test
-    fun thePillNamesAMoveBeforeACount() {
-        assertEquals("Updated for where you are", gridPillLabel(count = 3, movedOrderReady = true))
-        assertEquals("3 new nearby", gridPillLabel(count = 3, movedOrderReady = false))
-        assertNull(gridPillLabel(count = 0, movedOrderReady = false))
+    fun thePillNamesAMoveBeforeNewPeopleAndNeverShowsANumber() {
+        assertEquals("Updated for where you are", gridPillLabel(newNearbyReady = true, movedOrderReady = true))
+        assertEquals("New people nearby", gridPillLabel(newNearbyReady = true, movedOrderReady = false))
+        assertNull(gridPillLabel(newNearbyReady = false, movedOrderReady = false))
+        // Founder rule (2026-12-04): no number of people anywhere on the Grid.
+        for (moved in listOf(true, false)) {
+            val label = gridPillLabel(newNearbyReady = true, movedOrderReady = moved).orEmpty()
+            assertFalse(label.any { it.isDigit() }, "pill text must hold no digits: $label")
+        }
     }
 }
 
