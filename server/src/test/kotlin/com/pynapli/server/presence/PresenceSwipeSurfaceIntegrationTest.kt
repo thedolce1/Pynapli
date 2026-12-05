@@ -67,7 +67,7 @@ class PresenceSwipeSurfaceIntegrationTest {
         PynapliTestDatabase.reset()
     }
 
-    private fun member(): UUID = UUID.randomUUID().also { dataSource.insertDiscoverableUser(it, "Member", age = 30, longitude = -122.08, latitude = 37.42) }
+    private fun member(id: UUID = UUID.randomUUID()): UUID = id.also { dataSource.insertDiscoverableUser(it, "Member", age = 30, longitude = -122.08, latitude = 37.42) }
 
     private fun DataSource.exec(
         sql: String,
@@ -439,11 +439,13 @@ class PresenceSwipeSurfaceIntegrationTest {
     @Test
     fun theBatchedDealtLookupLeavesOutUnmatchedPairsEitherWay() =
         runBlocking {
-            val viewer = member()
-            val unmatchedOwner = member()
+            // Fixed ids, so one pair is stored (viewer, other) and the other (other, viewer): SQL that
+            // handled only one order fails every run, not a third of them.
+            val viewer = member(UUID.fromString("80000000-0000-4000-8000-000000000001"))
+            val unmatchedOwner = member(UUID.fromString("f0000000-0000-4000-8000-000000000002"))
             val partnerOnUnmatchedCard = member()
             val owner = member()
-            val unmatchedPartner = member()
+            val unmatchedPartner = member(UUID.fromString("10000000-0000-4000-8000-000000000003"))
             val untouched = member()
             deal(viewer, unmatchedOwner, shownPartner = partnerOnUnmatchedCard)
             deal(viewer, owner, shownPartner = unmatchedPartner)

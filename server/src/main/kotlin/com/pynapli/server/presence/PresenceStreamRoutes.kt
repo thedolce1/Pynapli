@@ -87,7 +87,8 @@ const val SWIPE_PRESENCE_WATCH_REFRESH_MILLIS: Long = 5 * 60_000L
 /**
  * Which of [userIds] a viewer may follow live on the Swipe surface (S2-7 review): only members actually
  * dealt to them recently, as a card's owner or as the partner shown on it (production: the batched
- * RecentlyDealtLookup over swipe_deck_cards, 24 hours). Without this bound a Swipe watch would follow
+ * RecentlyDealtLookup over swipe_deck_cards, 24 hours, never an unmatched pair; re-read every
+ * [SWIPE_PRESENCE_WATCH_REFRESH_MILLIS] on a long-lived socket). Without this bound a Swipe watch would follow
  * any member id, at any distance, including someone who turned the Grid off.
  */
 fun interface SwipePresenceWatchScope {
