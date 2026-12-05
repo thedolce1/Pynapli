@@ -154,12 +154,6 @@ internal fun buildCoreDependencies(
         appleTokenClient?.let { client ->
             AppleGrantRevoker(client, socialTokenSeal, BoundedWorkLauncher(backgroundScope, label = "apple-revocation")::launch)
         }
-    val accountLifecycleService =
-        AccountLifecycleService(
-            repository = accountLifecycleRepository,
-            exportStorage = accountExportStorage,
-            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
-        )
     val accountDataExportWorker =
         if (config.accountDataExportEnabled) {
             AccountDataExportWorker(
@@ -213,6 +207,20 @@ internal fun buildCoreDependencies(
                     .LastActiveRecorder(lastActiveRepository),
             broadcaster = presenceBroadcaster,
             broadcastSurfaces = presenceBroadcastSurfaces,
+        )
+    // After the presence objects: a deletion while online tells the surfaces that showed the member.
+    val accountLifecycleService =
+        AccountLifecycleService(
+            repository = accountLifecycleRepository,
+            exportStorage = accountExportStorage,
+            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
+            presenceEligibilityLoss =
+                com.pynapli.server.presence.PresenceEligibilityLossNotifier(
+                    eligibility = presenceSurfaceEligibility,
+                    presenceService = presenceService,
+                    broadcaster = presenceBroadcaster,
+                    scope = backgroundScope,
+                ),
         )
     // Plan G2: every authenticated request (and a socket opening) marks the caller online. The
     // in-memory claim keeps it to one Redis + one DB write per user a minute, and the write runs off

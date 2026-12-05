@@ -14,6 +14,9 @@ class AccountLifecycleService(
      * off the request path and best-effort ([com.pynapli.server.auth.social.AppleGrantRevoker]).
      */
     private val revokeAppleGrants: ((List<com.pynapli.server.auth.social.SealedAppleToken>) -> Unit)? = null,
+    // S2-7 second review: a member deleted while online sends the surfaces that showed them an ordinary
+    // "went offline", so no watcher keeps their dot on "online" (null: no hook).
+    private val presenceEligibilityLoss: com.pynapli.server.presence.PresenceEligibilityLossNotifier? = null,
 ) {
     suspend fun latestDataExportRequest(userId: UUID): AccountDataExportDto? = repository.latestDataExportRequest(userId)?.toDto()
 
@@ -43,10 +46,13 @@ class AccountLifecycleService(
             throw AccountLifecycleException("INVALID_ACCOUNT_DELETE_CONFIRMATION")
         }
 
+        // Read before the deletion: afterwards the account is on no surface and its presence is ended.
+        val liveSurfaces = presenceEligibilityLoss?.liveSurfacesBeforeDeletion(userId)
         val result =
             repository.deleteAccount(userId)
                 ?: throw AccountLifecycleException("ACCOUNT_ALREADY_DELETED")
         if (result.appleTokens.isNotEmpty()) runCatching { revokeAppleGrants?.invoke(result.appleTokens) }
+        liveSurfaces?.let { presenceEligibilityLoss?.afterDeletion(userId, it) }
 
         return DeleteAccountResponseDto(
             deleted = true,

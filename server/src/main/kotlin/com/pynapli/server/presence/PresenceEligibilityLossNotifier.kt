@@ -16,6 +16,7 @@ import java.util.UUID
  * surface they lost, only if they are online, after the offline scanner's random delay so it reads like
  * any other offline. Best effort and fire-and-forget: a failure never fails the settings write.
  *
+ * Account deletion is hooked too ([liveSurfacesBeforeDeletion] / [afterDeletion], S2-7 second review).
  * Other ways to become ineligible (incognito, quarantine, a profile hidden, a trip starting) are not
  * hooked; their watchers correct on the next snapshot (SWIPE_IMPLEMENTATION_SPEC "Live presence").
  */
@@ -48,17 +49,56 @@ class PresenceEligibilityLossNotifier(
                 val after = runCatching { eligibility.surfacesOf(userId) }.getOrDefault(emptySet())
                 val lost = before - after
                 if (lost.isEmpty()) return@launch
-                broadcaster.emit(
-                    PresenceTransition.of(
-                        PresenceDeltaDto(
-                            userId = userId.toString(),
-                            online = false,
-                            lastActiveAt = clock.instant().truncatedTo(ChronoUnit.MINUTES).toString(),
-                        ),
-                        lost,
-                    ),
-                )
+                emitOffline(userId, lost)
             }
         }
+    }
+
+    /**
+     * Account deletion (S2-7 second review): the surfaces [userId] is live on now (online and showable),
+     * read BEFORE the deletion. Afterwards both are gone at once: the deletion removes every surface and
+     * the route ends presence right after it, so neither can be read then, and the scanner's later
+     * "went offline" is gated out (no surface shows a deleted account). Empty when offline or unknown.
+     */
+    suspend fun liveSurfacesBeforeDeletion(userId: UUID): Set<PresenceSurface> {
+        val online =
+            try {
+                userId in presenceService.onlineUserIds(listOf(userId))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        return if (online) surfacesBefore(userId) else emptySet()
+    }
+
+    /** After a deletion: "went offline" on every surface in [liveBefore], after the same random delay. */
+    fun afterDeletion(
+        userId: UUID,
+        liveBefore: Set<PresenceSurface>,
+    ) {
+        if (liveBefore.isEmpty()) return
+        scope.launch {
+            runCatching {
+                delay(jitterMillis().coerceAtLeast(0))
+                emitOffline(userId, liveBefore)
+            }
+        }
+    }
+
+    private suspend fun emitOffline(
+        userId: UUID,
+        surfaces: Set<PresenceSurface>,
+    ) {
+        broadcaster.emit(
+            PresenceTransition.of(
+                PresenceDeltaDto(
+                    userId = userId.toString(),
+                    online = false,
+                    lastActiveAt = clock.instant().truncatedTo(ChronoUnit.MINUTES).toString(),
+                ),
+                surfaces,
+            ),
+        )
     }
 }
