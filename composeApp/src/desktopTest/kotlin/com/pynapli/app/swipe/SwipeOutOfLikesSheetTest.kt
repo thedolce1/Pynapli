@@ -41,7 +41,7 @@ class SwipeOutOfLikesSheetTest {
             }
 
             onNodeWithText("You're out of likes").assertExists()
-            onNodeWithTag(SwipeOutOfLikesTags.BODY).assertTextEquals("Your likes refill at 9:40 pm.")
+            onNodeWithTag(SwipeOutOfLikesTags.BODY, useUnmergedTree = true).assertTextEquals("Your likes refill at 9:40 pm.")
             onNodeWithTag(SwipeOutOfLikesTags.GET_UNLIMITED).performClick()
             onNodeWithTag(SwipeOutOfLikesTags.KEEP_BROWSING).performClick()
 
