@@ -154,7 +154,7 @@ After completion, Pynapli creates a session recap and any eligible matches.
 
 ### Eligibility and enforcement (P-1)
 
-Written 2026-12-05; not yet built or run.
+Built 2026-12-05: one independent review, all suites green, `android-psync-qa.ps1` passes both roles.
 
 A dealt card is checked again on every deck read, on every swipe and at resolution, with one rule (`psyncInvalidTargets`):
 
@@ -664,7 +664,7 @@ Avoid:
 - [x] Either partner can pause/leave. (PS-1: `leave` before the deck starts → `cancelled`; leaving a started session resolves it, see below. PS-2: `pause`/`resume` round-trip `active↔paused`; actions are refused while paused.)
 - [x] Partner link ending cancels active session. (PS-6c: `JdbcProfileLinkRepository.unlinkCurrent` atomically ends any non-terminal `psync_sessions` for the unlinked `partner_link_id` via a data-modifying CTE: one that never started is cancelled, a started one has its deadline moved into the past so it is resolved.)
 - [x] Blocks/reports invalidate targets. (PS-2: deck generation drops anyone blocked/hidden by either partner. PS-3: match resolution skips a blocked target. PS-6b: a block applied MID-SESSION removes the target from the live deck for both partners — `getDeck` filters anyone blocked/hidden by either partner — so it can no longer be acted on.)
-- [ ] Eligibility and enforcement hold for the whole session (P-1, written 2026-12-05; not yet built or run; see "Eligibility and enforcement (P-1)"). Implemented:
+- [x] Eligibility and enforcement hold for the whole session (P-1, built 2026-12-05; see "Eligibility and enforcement (P-1)"). Implemented:
   - Swipe's eligibility rule plus blocks, hides and reports, applied on deck read, submit and resolution.
   - Counts and completion over valid cards only.
   - The solo risk and rate-limit checks on submit.
