@@ -4,7 +4,8 @@ import java.sql.Connection
 import java.util.UUID
 
 /**
- * Account deletion and a real gender change (S2-4c, GenderChangeConsequences), inside their
+ * Account deletion, a real gender change (S2-4c, GenderChangeConsequences), and an admin ban, lock or
+ * restricted-tier set (P-1: enforceAccountStatusWithAudit, setRiskTierWithAudit), inside their
  * transaction: every Psync session the member takes part in that has not ended is cancelled. A
  * cancelled session never resolves (completion answers InvalidState), so the likes swiped in it are
  * never delivered; spent Pineapple Likes in it are refunded by the usual sweep

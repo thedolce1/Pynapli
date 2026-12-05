@@ -21,7 +21,7 @@ internal fun Connection.psyncInvalidTargets(
     val targets = targetUserIds.distinct()
     if (targets.isEmpty()) return emptySet()
     val eligible = swipeEligibleTargetsAmong(targets)
-    val severed =
+    val severed: Set<UUID> =
         if (partnerUserIds.isEmpty()) {
             emptySet()
         } else {

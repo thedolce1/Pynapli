@@ -234,7 +234,7 @@ internal class PsyncDeckCoordinator(
     ): Set<UUID> {
         if (deckTargetIds.isEmpty()) return emptySet()
         val dropped =
-            buildSet {
+            buildSet<UUID> {
                 participantIds.forEach { participantId ->
                     blockRepository?.let { addAll(it.listBlockedRelatedUserIds(participantId)) }
                     hiddenProfileRepository?.let { addAll(it.listHiddenProfileIds(participantId)) }

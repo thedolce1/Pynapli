@@ -26,11 +26,11 @@ import java.util.UUID
  * partner). Otherwise each partner who liked a target that liked them back gets a solo
  * passthrough match.
  *
- * P-1 eligibility, read here under the pair locks: a target that no longer holds for the couple
- * (psyncInvalidTargets: Swipe's eligibility rule, blocks either way, hides or reports by either partner) is
- * skipped entirely, nothing delivered and no match. A participant no longer in good standing (banned,
- * suspended, deleted, quarantined or terminated: membersInGoodStandingAmong) has no likes delivered and
- * makes no match; their partner's likes are then lone likes, exactly as if the gated partner had passed.
+ * P-1 eligibility: a target that no longer holds for the couple (psyncInvalidTargets: Swipe's eligibility
+ * rule, blocks either way, hides or reports by either partner; read under the pair locks) is skipped
+ * entirely, nothing delivered and no match. A participant no longer in good standing (banned, suspended,
+ * deleted, quarantined or terminated: membersInGoodStandingAmong, read before the locks, as the session
+ * row lock already serialises completion) has no likes delivered and makes no match; their partner's likes are then lone likes, exactly as if the gated partner had passed.
  * A skipped Pineapple Like has no `swipe_actions` row, so the refund sweep returns it.
  *
  * S2-6a review: [likeCaps] holds each participant's like cap (Free; absent when unlimited). A plain like
