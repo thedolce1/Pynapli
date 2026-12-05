@@ -87,6 +87,9 @@ internal fun SwipeCard(
     // `beyondReach` is NOT locked: its like is sent (founder decision 2026-12-02, "try it, match if
     // mutual"); it just shows the "Needs Select" hint.
     likeLocked: Boolean = false,
+    // S2-6a: out of likes (Free cap). Only a plain Like springs back (calling [onLockedLike]); a Pineapple
+    // Like (its own inventory) and Pass still leave.
+    plainLikeLocked: Boolean = false,
     // S2-4b: the viewer's own tags, for the "In common" row. Null (Psync, or not loaded) shows none.
     viewerTags: ProfileTagSet? = null,
 ) {
@@ -107,6 +110,9 @@ internal fun SwipeCard(
     val currentOnSwiped by rememberUpdatedState(onSwiped)
     val currentOnPineappleGesture by rememberUpdatedState(onPineappleGesture)
     val currentOnLockedLike by rememberUpdatedState(onLockedLike)
+    // S2-6a: read live by the drag handler, which outlives a recomposition (the allowance can reach 0
+    // while this card is already on top).
+    val currentPlainLikeLocked by rememberUpdatedState(plainLikeLocked)
 
     // A card coming back (Rewind) starts off screen on the side it left and springs in.
     if (isTop) {
@@ -149,7 +155,7 @@ internal fun SwipeCard(
         // S2-2 backstop: the screen upsells before asking for a like on a card already refused for
         // reach; if one still arrives, the card stays put rather than leaving for a like that won't
         // be sent.
-        if (action != SwipeAction.PASS && likeLocked) {
+        if ((action != SwipeAction.PASS && likeLocked) || (action == SwipeAction.LIKE && plainLikeLocked)) {
             currentOnLockedLike(card)
             return@LaunchedEffect
         }
@@ -198,7 +204,7 @@ internal fun SwipeCard(
                                 currentOnPineappleGesture(card)
                             }
                             SwipeAction.LIKE ->
-                                if (likeLocked) {
+                                if (likeLocked || currentPlainLikeLocked) {
                                     // S2-2: the server already refused this like for reach. Snap back
                                     // (no request) and let the screen show why; Pass stays free.
                                     scope.launch { dragState.offset.animateTo(Offset.Zero, SettleSpring, velocity.toOffset()) }

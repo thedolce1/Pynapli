@@ -79,6 +79,9 @@ internal fun SwipeCardStack(
     // deck) snaps back and calls this instead of onSwiped.
     onLockedLike: (SwipeCardDto) -> Unit = {},
     likeLockedUserIds: Set<String> = emptySet(),
+    // S2-6a: no like left (Free cap): a plain Like on any card snaps back and calls [onLockedLike];
+    // the Pineapple Like and Pass still go.
+    plainLikeLocked: Boolean = false,
     // S2-4b: the viewer's own tags for the cards' "In common" row. Psync leaves it null (no chips).
     viewerTags: ProfileTagSet? = null,
 ) {
@@ -124,6 +127,7 @@ internal fun SwipeCardStack(
                         onPineappleGesture = onPineappleGesture,
                         onLockedLike = onLockedLike,
                         likeLocked = card.userId in likeLockedUserIds,
+                        plainLikeLocked = plainLikeLocked,
                         viewerTags = viewerTags,
                     )
                 }

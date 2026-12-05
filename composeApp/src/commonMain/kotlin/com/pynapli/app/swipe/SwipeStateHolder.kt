@@ -114,6 +114,9 @@ class SwipeStateHolder(
                         reachRefusedUserIds = emptySet(),
                         browsing = token != null,
                         browsePlaceLabel = if (token != null) browsePlaceLabel() else null,
+                        // S2-6a: the like allowance this deck was dealt with (null: unlimited).
+                        likesRemaining = result.value.likesRemaining,
+                        likesResetAtMillis = parseInstantMillis(result.value.likesResetAt),
                     )
                 }
                 noticeAfterReload?.let { notice ->
@@ -405,6 +408,8 @@ class SwipeStateHolder(
         // S2-2: a card the server already refused for reach in this deck upsells instead (no request),
         // so the same card never hammers the server.
         if (stopLikeAfterReachRefusal(card, action)) return
+        // S2-6a: no like left in this window: the card stays, the "out of likes" sheet opens, nothing is sent.
+        if (stopLikeWhenOutOfLikes(action)) return
         if (pendingActions.size >= MAX_PENDING_ACTIONS) {
             _state.update {
                 it.copy(
@@ -529,12 +534,13 @@ class SwipeStateHolder(
         try {
             while (pendingActions.isNotEmpty()) {
                 val queued = pendingActions.first()
-                when (val result = repository.submitAction(queued)) {
+                when (val result = repository.submitActionOutcome(queued)) {
                     is AppResult.Success -> {
                         pendingActions.removeAt(0)
                         persistPendingActions()
+                        noteLikeAllowance(result.value)
                         // The swipe response carries ids only; the card the person just swiped has the rest.
-                        val match = result.value?.withCardDetails(queued.card)
+                        val match = result.value.match?.withCardDetails(queued.card)
                         val handOff = onMatch
                         if (match != null && handOff != null) handOff(match)
                         _state.update { current ->
@@ -549,6 +555,12 @@ class SwipeStateHolder(
                     }
                     is AppResult.Failure -> {
                         val code = result.error.code
+                        // S2-6a: out of likes. Never retried: every queued plain like comes back to the deck
+                        // and the sheet opens; queued passes and Pineapple Likes keep going.
+                        if (code == OUT_OF_LIKES && queued.action == SwipeAction.LIKE) {
+                            restoreLikesRefusedForCap(parseInstantMillis(result.error.details[LIKES_RESET_AT_DETAIL]))
+                            continue
+                        }
                         // S2-2: a like refused for reach. DESTINATION_SELECT_REQUIRED, or RATE_LIMITED on a
                         // card marked beyond reach (the server's far-attempt cap; the general swipe cap
                         // answers the same code, so this is a best guess on such a card). Either way the
@@ -674,6 +686,63 @@ class SwipeStateHolder(
             } finally {
                 isRedealing = false
             }
+        }
+    }
+
+    /**
+     * S2-6a: a plain like with none left in this window (as the server last said) is stopped here: the
+     * card stays on top and the "out of likes" sheet opens. Pass and the Pineapple Like are never
+     * stopped. A window whose reset time has passed is forgotten and the like goes to the server, which
+     * answers for the new window. True when the like was stopped.
+     */
+    fun stopLikeWhenOutOfLikes(action: String): Boolean {
+        if (action != SwipeAction.LIKE) return false
+        val current = _state.value
+        if (current.likesRemaining == null) return false
+        if (!likesExhausted(current.likesRemaining, current.likesResetAtMillis, nowMillis())) {
+            if (current.plainLikeLocked) _state.update { it.copy(likesRemaining = null, likesResetAtMillis = null) }
+            return false
+        }
+        _state.update { it.copy(outOfLikes = OutOfLikesUi(resetAtMillis = it.likesResetAtMillis)) }
+        return true
+    }
+
+    /** "Keep browsing" (or the sheet closed): the sheet goes; likes stay stopped until the window resets. */
+    fun dismissOutOfLikes() {
+        _state.update { it.copy(outOfLikes = null) }
+    }
+
+    /** S2-6a: the allowance a swipe answered with, when the repository could say. */
+    private fun noteLikeAllowance(outcome: SwipeActionOutcome) {
+        if (!outcome.allowanceReported) return
+        _state.update {
+            it.copy(likesRemaining = outcome.likesRemaining, likesResetAtMillis = parseInstantMillis(outcome.likesResetAt))
+        }
+    }
+
+    /**
+     * S2-6a: the server refused a queued like as OUT_OF_LIKES. That like, and every other plain like
+     * still queued (they would be refused the same), leave the queue (never retried) and their cards go
+     * back on top, the first refused one first, with the session they were dealt in. The sheet opens.
+     */
+    private suspend fun restoreLikesRefusedForCap(resetAtMillis: Long?) {
+        val refused = pendingActions.filter { it.action == SwipeAction.LIKE }
+        pendingActions.removeAll { it.action == SwipeAction.LIKE }
+        persistPendingActions()
+        refused.forEach(::restoreCardSession)
+        _state.update { current ->
+            val inDeck = current.cards.mapTo(mutableSetOf()) { it.userId }
+            val returning = refused.map { it.card }.filter { it.userId !in inDeck }.distinctBy { it.userId }
+            val resetAt = resetAtMillis ?: current.likesResetAtMillis
+            current
+                .copy(
+                    cards = returning + current.cards,
+                    pendingActionCount = pendingActions.size,
+                    isSubmitting = pendingActions.isNotEmpty(),
+                    likesRemaining = 0,
+                    likesResetAtMillis = resetAt,
+                    outOfLikes = OutOfLikesUi(resetAtMillis = resetAt),
+                ).withoutStaleRetryNotice()
         }
     }
 

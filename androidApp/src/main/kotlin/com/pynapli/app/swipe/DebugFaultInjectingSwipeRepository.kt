@@ -19,7 +19,13 @@ class DebugFaultInjectingSwipeRepository(
 
     override suspend fun loadDeck(request: SwipeDeckRequestDto): AppResult<SwipeDeckUi> = delegate.loadDeck(request)
 
-    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> {
+    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> = injectedFailure() ?: delegate.submitAction(action)
+
+    // S2-6a: the state holder submits through this, so the like allowance the server answers reaches it.
+    override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> =
+        injectedFailure() ?: delegate.submitActionOutcome(action)
+
+    private fun injectedFailure(): AppResult.Failure? {
         if (DebugQaFlags.isDebuggable(appContext)) {
             val remainingFailures = preferences.getInt(DebugQaFlags.KEY_FAIL_NEXT_SWIPE_ACTIONS, 0)
             if (remainingFailures > 0) {
@@ -38,8 +44,7 @@ class DebugFaultInjectingSwipeRepository(
                 )
             }
         }
-
-        return delegate.submitAction(action)
+        return null
     }
 
     override suspend fun rewind(): AppResult<SwipeRewindUi?> = delegate.rewind()
