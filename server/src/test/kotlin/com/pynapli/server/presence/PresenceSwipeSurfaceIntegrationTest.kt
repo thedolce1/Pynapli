@@ -8,6 +8,7 @@ import com.pynapli.server.grid.insertBlock
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.setVisibleWhileTraveling
 import com.pynapli.server.safety.JdbcBlockRepository
+import com.pynapli.server.swipe.JdbcRecentlyDealtLookup
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.SingleSessionAuthRepository
 import com.pynapli.shared.network.dto.PresenceDeltaDto
@@ -212,6 +213,8 @@ class PresenceSwipeSurfaceIntegrationTest {
             val incognito = incognitoMember()
             val blocked = member().also { dataSource.insertBlock(blockerUserId = viewer, blockedUserId = it) }
             val gridOnly = gridOnlyMember()
+            // All four were dealt to the viewer, so only the surface and privacy rules decide.
+            listOf(swipeOnly, incognito, blocked, gridOnly).forEach { deal(viewer, it) }
             val broadcaster = PresenceBroadcaster()
             val token = "swipe-viewer"
             application {
@@ -221,6 +224,7 @@ class PresenceSwipeSurfaceIntegrationTest {
                     blockRepository = JdbcBlockRepository(dataSource),
                     snapshots = snapshotService(online = setOf(swipeOnly, incognito, blocked, gridOnly)),
                     snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = dealtScope,
                 )
             }
             val client = createClient { install(ClientWebSockets) }
@@ -263,9 +267,223 @@ class PresenceSwipeSurfaceIntegrationTest {
         assertEquals(ids.size, grid?.userIds?.size)
         assertEquals(PresenceSurface.GRID, presenceWatchFor(PresenceStreamSubscribeDto(userIds = ids, surface = "grid"))?.surface)
 
+        // A Swipe watch starts with nothing live until the dealt cards are resolved (fail closed).
+        assertEquals(emptySet(), swipe?.live)
+        assertEquals(grid?.userIds, grid?.live)
         assertEquals(null, presenceWatchFor(PresenceStreamSubscribeDto(userIds = ids, surface = "tonight")))
         assertTrue(PresenceSurface.entries.all { PresenceSurface.fromWire(it.wire) == it })
     }
+
+    // --- S2-7 review: a Swipe watch follows only cards dealt to this viewer -------------------------
+
+    @Test
+    fun theBatchedDealtLookupCoversOwnersAndShownPartnersWithinTheDay() =
+        runBlocking {
+            val viewer = member()
+            val owner = member()
+            val shownPartner = member()
+            val stale = member().also { deal(viewer, it, hoursAgo = 25) }
+            val dealtToSomeoneElse = member().also { deal(member(), it) }
+            val stranger = member()
+            deal(viewer, owner, shownPartner = shownPartner)
+            val lookup = JdbcRecentlyDealtLookup(dataSource)
+            val asked = listOf(owner, shownPartner, stale, dealtToSomeoneElse, stranger)
+
+            assertEquals(setOf(owner, shownPartner), lookup.recentlyDealtAmong(viewer, asked))
+            // The batched read and the single read never disagree.
+            assertEquals(asked.filter { lookup.wasRecentlyDealt(viewer, it) }.toSet(), lookup.recentlyDealtAmong(viewer, asked))
+            assertEquals(emptySet(), lookup.recentlyDealtAmong(viewer, emptyList()))
+        }
+
+    @Test
+    fun aSwipeWatchOfAnIdNeverDealtReadsOfflineAndCarriesNoTransitions() =
+        testApplication {
+            val viewer = member()
+            val owner = swipeOnlyMember()
+            val shownPartner = swipeOnlyMember()
+            // Off the Grid and never dealt to the viewer: before the review, any id could be watched here.
+            val stranger = swipeOnlyMember()
+            val stale = swipeOnlyMember().also { deal(viewer, it, hoursAgo = 25) }
+            deal(viewer, owner, shownPartner = shownPartner)
+            val broadcaster = PresenceBroadcaster()
+            val token = "swipe-dealt-viewer"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = broadcaster,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(owner, shownPartner, stranger, stale)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = dealtScope,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    val watched = listOf(owner, shownPartner, stranger, stale)
+                    send(Frame.Text(subscribeJson(watched, surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
+                    val snapshot = watched.map { next() }.associate { it.userId to it.online }
+                    assertEquals(
+                        mapOf(
+                            owner.toString() to true,
+                            shownPartner.toString() to true,
+                            // The very same "offline" frame as an ineligible member.
+                            stranger.toString() to false,
+                            stale.toString() to false,
+                        ),
+                        snapshot,
+                    )
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                    broadcaster.emitGated(stranger, online = false)
+                    broadcaster.emitGated(stale, online = false)
+                    broadcaster.emitGated(shownPartner, online = false)
+                    val delta = next()
+                    assertEquals(shownPartner.toString(), delta.userId, "a never-dealt id's transition leaked")
+                    assertEquals(false, delta.online)
+                }
+            }
+        }
+
+    @Test
+    fun aSwipeWatchWithoutADealtScopeHasNothingLive() =
+        testApplication {
+            val viewer = member()
+            val dealt = swipeOnlyMember().also { deal(viewer, it) }
+            val token = "swipe-no-scope"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(dealt)),
+                    snapshotMinIntervalMillis = 0,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    send(Frame.Text(subscribeJson(listOf(dealt), surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
+                    assertEquals(false, next().online)
+                }
+            }
+        }
+
+    @Test
+    fun aFailingDealtLookupLeavesTheSwipeWatchWithNothingLive() =
+        runBlocking {
+            val id = UUID.randomUUID()
+            val requested = presenceWatchFor(PresenceStreamSubscribeDto(listOf(id.toString()), PresenceStreamSubscribeDto.SURFACE_SWIPE))!!
+            val failing = SwipePresenceWatchScope { _, _ -> error("db down") }
+            assertEquals(emptySet(), resolveSwipeWatch(requested, UUID.randomUUID(), failing).live)
+            assertEquals(emptySet(), resolveSwipeWatch(requested, UUID.randomUUID(), null).live)
+            // A scope can never widen the watch beyond the ids asked for.
+            val greedy = SwipePresenceWatchScope { _, _ -> setOf(id, UUID.randomUUID()) }
+            assertEquals(setOf(id), resolveSwipeWatch(requested, UUID.randomUUID(), greedy).live)
+            // A Grid watch is untouched by the scope.
+            val grid = presenceWatchFor(PresenceStreamSubscribeDto(listOf(id.toString())))!!
+            assertEquals(setOf(id), resolveSwipeWatch(grid, UUID.randomUUID(), failing).live)
+        }
+
+    @Test
+    fun oneSocketSwitchingGridSwipeGridReSnapshotsAndFiltersByItsCurrentSurface() =
+        testApplication {
+            val viewer = member()
+            val gridOnly = gridOnlyMember()
+            val swipeOnly = swipeOnlyMember()
+            // Both dealt, so on Swipe only the surface flag tells them apart.
+            listOf(gridOnly, swipeOnly).forEach { deal(viewer, it) }
+            val broadcaster = PresenceBroadcaster()
+            val token = "switching-viewer"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = broadcaster,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(gridOnly, swipeOnly)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = dealtScope,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            val watched = listOf(gridOnly, swipeOnly)
+            // (surface, the member live on it, the member it must drop), in the order one socket switches.
+            val phases =
+                listOf(
+                    Triple(PresenceStreamSubscribeDto.SURFACE_GRID, gridOnly, swipeOnly),
+                    Triple(PresenceStreamSubscribeDto.SURFACE_SWIPE, swipeOnly, gridOnly),
+                    Triple(PresenceStreamSubscribeDto.SURFACE_GRID, gridOnly, swipeOnly),
+                )
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    for ((surface, live, dropped) in phases) {
+                        send(Frame.Text(subscribeJson(watched, surface = surface)))
+                        // Same ids, new surface: answered again, by the new surface's rules.
+                        val snapshot = watched.map { next() }.associate { it.userId to it.online }
+                        assertEquals(mapOf(live.toString() to true, dropped.toString() to false), snapshot, "snapshot on $surface")
+                        withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                        broadcaster.emitGated(dropped, online = false)
+                        broadcaster.emitGated(live, online = false)
+                        val delta = next()
+                        assertEquals(live.toString(), delta.userId, "transition on $surface")
+                    }
+                }
+            }
+        }
+
+    /** Deals [owner]'s card (with [shownPartner]'s mini, if any) to [viewer], [hoursAgo] hours ago. */
+    private fun deal(
+        viewer: UUID,
+        owner: UUID,
+        shownPartner: UUID? = null,
+        hoursAgo: Int = 0,
+    ) {
+        val sessionId = UUID.randomUUID()
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    INSERT INTO swipe_deck_sessions (
+                        id, deck_session_token, deck_session_token_hash, viewer_user_id, scope_hash,
+                        radius_meters, page_limit, generated_at, expires_at
+                    )
+                    VALUES (?, ?, ?, ?, 'scope', 50000, 10, now() - (? * interval '1 hour'),
+                            now() - (? * interval '1 hour') + interval '30 minutes')
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, sessionId)
+                    statement.setString(2, "token-$sessionId")
+                    statement.setString(3, "hash-$sessionId")
+                    statement.setObject(4, viewer)
+                    statement.setInt(5, hoursAgo)
+                    statement.setInt(6, hoursAgo)
+                    statement.executeUpdate()
+                }
+            connection
+                .prepareStatement(
+                    """
+                    INSERT INTO swipe_deck_cards (
+                        id, deck_session_id, viewer_user_id, target_user_id, card_token_hash, position, dealt_at,
+                        shown_partner_user_id
+                    )
+                    VALUES (?, ?, ?, ?, ?, 0, now() - (? * interval '1 hour'), ?)
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, UUID.randomUUID())
+                    statement.setObject(2, sessionId)
+                    statement.setObject(3, viewer)
+                    statement.setObject(4, owner)
+                    statement.setString(5, "card-$sessionId")
+                    statement.setInt(6, hoursAgo)
+                    statement.setObject(7, shownPartner)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    private val dealtScope =
+        JdbcRecentlyDealtLookup(dataSource).let { lookup ->
+            SwipePresenceWatchScope { viewerId, userIds -> lookup.recentlyDealtAmong(viewerId, userIds) }
+        }
 
     private fun snapshotService(online: Set<UUID>) =
         PresenceSnapshotService(

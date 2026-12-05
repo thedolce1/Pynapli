@@ -43,6 +43,15 @@ fun interface RecentlyDealtLookup {
         viewerUserId: UUID,
         targetUserId: UUID,
     ): Boolean
+
+    /**
+     * The members of [targetUserIds] [wasRecentlyDealt] to [viewerUserId], in one read: who a Swipe
+     * presence watch may follow live (S2-7 review). The default asks one at a time; JDBC is one query.
+     */
+    suspend fun recentlyDealtAmong(
+        viewerUserId: UUID,
+        targetUserIds: Collection<UUID>,
+    ): Set<UUID> = targetUserIds.filterTo(mutableSetOf()) { wasRecentlyDealt(viewerUserId, it) }
 }
 
 class JdbcRecentlyDealtLookup(
@@ -82,4 +91,43 @@ class JdbcRecentlyDealtLookup(
                     statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
                 }
         }
+
+    override suspend fun recentlyDealtAmong(
+        viewerUserId: UUID,
+        targetUserIds: Collection<UUID>,
+    ): Set<UUID> {
+        val asked = targetUserIds.distinct()
+        if (asked.isEmpty()) return emptySet()
+        return dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    -- Same rule and window as wasRecentlyDealt, for a whole watch at once; each half
+                    -- uses its own index (V44 viewer/target, V144 viewer/shown partner).
+                    SELECT c.target_user_id
+                    FROM swipe_deck_cards c
+                    WHERE c.viewer_user_id = ?
+                      AND c.target_user_id = ANY(?::uuid[])
+                      AND c.dealt_at > now() - INTERVAL '24 hours'
+                    UNION
+                    SELECT c.shown_partner_user_id
+                    FROM swipe_deck_cards c
+                    WHERE c.viewer_user_id = ?
+                      AND c.shown_partner_user_id = ANY(?::uuid[])
+                      AND c.dealt_at > now() - INTERVAL '24 hours'
+                    """.trimIndent(),
+                ).use { statement ->
+                    val ids = connection.createArrayOf("uuid", asked.toTypedArray())
+                    statement.setObject(1, viewerUserId)
+                    statement.setArray(2, ids)
+                    statement.setObject(3, viewerUserId)
+                    statement.setArray(4, ids)
+                    statement.executeQuery().use { rs ->
+                        val dealt = mutableSetOf<UUID>()
+                        while (rs.next()) dealt += rs.getObject(1, UUID::class.java)
+                        dealt
+                    }
+                }
+        }
+    }
 }

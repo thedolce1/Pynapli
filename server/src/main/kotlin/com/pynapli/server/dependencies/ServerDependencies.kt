@@ -152,6 +152,8 @@ class ServerDependencies(
     val presenceBroadcaster: PresenceBroadcaster,
     // Cards entering a viewer's presence window get their current state (GRID_IMPLEMENTATION_SPEC).
     val presenceSnapshotService: com.pynapli.server.presence.PresenceSnapshotService? = null,
+    // S2-7 review: a Swipe presence watch follows live only cards dealt to the viewer (null: none live).
+    val swipePresenceWatchScope: com.pynapli.server.presence.SwipePresenceWatchScope? = null,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val hiddenProfileRepository: HiddenProfileRepository,
@@ -669,6 +671,14 @@ class ServerDependencies(
                         contactBlockVisibility = core.contactBlockVisibility,
                         swipeVisibility = core.presenceSwipeVisibility,
                     ),
+                swipePresenceWatchScope =
+                    com.pynapli.server.swipe
+                        .JdbcRecentlyDealtLookup(database.dataSource)
+                        .let { dealt ->
+                            com.pynapli.server.presence.SwipePresenceWatchScope { viewerId, userIds ->
+                                dealt.recentlyDealtAmong(viewerId, userIds)
+                            }
+                        },
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,
                 hiddenProfileRepository = core.hiddenProfileRepository,

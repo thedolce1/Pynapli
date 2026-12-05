@@ -3,6 +3,7 @@ package com.pynapli.server.presence
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.SessionRecord
 import com.pynapli.server.auth.security.Sha256
+import com.pynapli.server.realtime.MAX_STREAMS_PER_USER
 import com.pynapli.server.safety.BlockRecord
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.BlockSummaryRecord
@@ -11,10 +12,12 @@ import com.pynapli.server.testsupport.receiveWhileEmitting
 import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.PresenceStreamSubscribeDto
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
+import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -262,6 +265,37 @@ class PresenceStreamRouteTest {
                         streamJson.decodeFromString(PresenceDeltaDto.serializer(), text),
                     )
                 }
+            }
+        }
+
+    // S2-7 review: the Grid and the Swipe deck each hold a presence socket on this one path, so its cap
+    // is higher than the other streams' (a member on three devices must not evict their own sockets).
+    @Test
+    fun presenceKeepsMoreSocketsPerAccountThanTheOtherStreams() =
+        testApplication {
+            val viewerId = UUID.randomUUID()
+            val viewerToken = "many-devices"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(viewerToken, viewerId),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = NoopBlockRepository(),
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+
+            runBlocking {
+                // One more than every other stream allows: the oldest presence socket stays open.
+                val sockets =
+                    (0..MAX_STREAMS_PER_USER).map {
+                        client
+                            .webSocketSession("/v1/presence/stream") { header(HttpHeaders.Authorization, "Bearer $viewerToken") }
+                            .also { delay(200) }
+                    }
+                delay(500)
+                assertFalse(sockets.first().closeReason.isCompleted, "the oldest presence socket was evicted")
+                assertTrue(MAX_PRESENCE_STREAMS_PER_USER > MAX_STREAMS_PER_USER)
+                sockets.forEach { runCatching { it.close() } }
             }
         }
 

@@ -44,6 +44,9 @@ class PresenceSnapshotService(
         viewerId: UUID,
         userIds: Collection<UUID>,
         surface: PresenceSurface = PresenceSurface.GRID,
+        // S2-7 review: when set, only these ids may read "online" (a Swipe watch's dealt cards); every
+        // other asked id gets the same "offline" frame as an ineligible member.
+        liveIds: Set<UUID>? = null,
     ): List<PresenceDeltaDto> {
         // Re-reading is harmless: the online key's lapse is jittered at its source
         // (RedisPresenceRepository, 0-60 s per refresh), so no reader, this one included, can time a
@@ -57,7 +60,7 @@ class PresenceSnapshotService(
                 val excluded =
                     blockRepository.listBlockedRelatedUserIds(viewerId) +
                         contactBlockVisibility?.hiddenFrom(viewerId).orEmpty()
-                val candidates = asked.filterNot { it == viewerId || it in excluded }
+                val candidates = asked.filter { it != viewerId && it !in excluded && (liveIds == null || it in liveIds) }
                 val broadcastable = if (candidates.isEmpty()) emptySet() else gate.broadcastableAmong(candidates)
                 val eligible = candidates.filter { it in broadcastable }
                 if (eligible.isEmpty()) emptySet() else presenceService.onlineUserIds(eligible)

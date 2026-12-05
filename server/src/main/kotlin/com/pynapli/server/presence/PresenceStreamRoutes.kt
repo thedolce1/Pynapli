@@ -49,6 +49,26 @@ const val PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS: Long = 1_000L
  */
 const val MAX_SWIPE_PRESENCE_SUBSCRIPTION: Int = 12
 
+/**
+ * Presence sockets one account may hold per replica (S2-7 review). Higher than the other streams'
+ * MAX_STREAMS_PER_USER: the Grid and the Swipe deck each open their own presence socket on the same
+ * path, so a member on a few devices would otherwise evict their own sockets in a loop.
+ */
+const val MAX_PRESENCE_STREAMS_PER_USER: Int = 10
+
+/**
+ * Which of [userIds] a viewer may follow live on the Swipe surface (S2-7 review): only members actually
+ * dealt to them recently, as a card's owner or as the partner shown on it (production: the batched
+ * RecentlyDealtLookup over swipe_deck_cards, 24 hours). Without this bound a Swipe watch would follow
+ * any member id, at any distance, including someone who turned the Grid off.
+ */
+fun interface SwipePresenceWatchScope {
+    suspend fun watchableAmong(
+        viewerId: UUID,
+        userIds: Set<UUID>,
+    ): Set<UUID>
+}
+
 internal fun parseSubscription(
     userIds: List<String>,
     cap: Int = MAX_PRESENCE_SUBSCRIPTION,
@@ -60,24 +80,56 @@ internal fun parseSubscription(
         .take(cap)
         .toSet()
 
-/** What one presence socket watches: one surface (S2-7) and its ids, replaced whole by each frame. */
+/**
+ * What one presence socket watches: one surface (S2-7) and its ids, replaced whole by each frame.
+ * [live] is the part of [userIds] whose live state this socket may be told: every id on the Grid; on
+ * Swipe only the ids dealt to the viewer ([SwipePresenceWatchScope]), resolved once per frame and kept
+ * here for the watch. Every other id reads "offline" in the snapshot and gets no transitions, exactly
+ * like an ineligible member.
+ */
 internal data class PresenceWatch(
     val surface: PresenceSurface,
     val userIds: Set<UUID>,
+    val live: Set<UUID>,
 ) {
     companion object {
-        val NOTHING = PresenceWatch(PresenceSurface.GRID, emptySet())
+        val NOTHING = PresenceWatch(PresenceSurface.GRID, emptySet(), emptySet())
     }
 }
 
 /**
  * The watch a subscribe frame asks for, or null for a frame to ignore (an unknown surface keeps the
- * previous watch). A missing surface is the Grid, as before S2-7.
+ * previous watch). A missing surface is the Grid, as before S2-7. A Swipe watch starts with nothing
+ * live (fail closed); [resolveSwipeWatch] fills it in.
  */
 internal fun presenceWatchFor(payload: PresenceStreamSubscribeDto): PresenceWatch? {
     val surface = PresenceSurface.fromWire(payload.surface) ?: return null
-    val cap = if (surface == PresenceSurface.SWIPE) MAX_SWIPE_PRESENCE_SUBSCRIPTION else MAX_PRESENCE_SUBSCRIPTION
-    return PresenceWatch(surface, parseSubscription(payload.userIds, cap))
+    return when (surface) {
+        PresenceSurface.GRID -> parseSubscription(payload.userIds).let { ids -> PresenceWatch(surface, ids, ids) }
+        PresenceSurface.SWIPE -> PresenceWatch(surface, parseSubscription(payload.userIds, MAX_SWIPE_PRESENCE_SUBSCRIPTION), emptySet())
+    }
+}
+
+/**
+ * [watch] with its live ids resolved: a Grid watch as is; a Swipe watch keeps live only the ids
+ * [scope] says were dealt to [viewerId], in one batched read. No scope or a failed read: nothing live.
+ */
+internal suspend fun resolveSwipeWatch(
+    watch: PresenceWatch,
+    viewerId: UUID,
+    scope: SwipePresenceWatchScope?,
+): PresenceWatch {
+    if (watch.surface != PresenceSurface.SWIPE) return watch
+    if (scope == null || watch.userIds.isEmpty()) return watch.copy(live = emptySet())
+    val dealt =
+        try {
+            scope.watchableAmong(viewerId, watch.userIds)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
+    return watch.copy(live = watch.userIds intersect dealt)
 }
 
 /**
@@ -103,6 +155,8 @@ fun Application.configurePresenceStreamRoutes(
     // Cards entering the window get their current state (null: transitions only, as before).
     snapshots: PresenceSnapshotService? = null,
     snapshotMinIntervalMillis: Long = PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS,
+    // S2-7 review: who a Swipe watch may follow live (cards dealt to the viewer). Null: nobody (fail closed).
+    swipeWatchScope: SwipePresenceWatchScope? = null,
 ) {
     installRealtimeWebSocketsIfNeeded()
 
@@ -110,7 +164,7 @@ fun Application.configurePresenceStreamRoutes(
 
     routing {
         webSocket("/v1/presence/stream") {
-            val viewerId = authenticateStream(authService) ?: return@webSocket
+            val viewerId = authenticateStream(authService, maxStreamsPerUser = MAX_PRESENCE_STREAMS_PER_USER) ?: return@webSocket
 
             val subscription = AtomicReference(PresenceWatch.NOTHING)
 
@@ -127,7 +181,7 @@ fun Application.configurePresenceStreamRoutes(
                             // own surface's without a query per delta. Unflagged: dropped (fail closed).
                             if (!transition.liveOn(watch.surface)) return@filter false
                             val targetId = runCatching { UUID.fromString(transition.userId) }.getOrNull() ?: return@filter false
-                            targetId in watch.userIds &&
+                            targetId in watch.live &&
                                 !blockRepository.isBlockedEitherWay(viewerId, targetId) &&
                                 contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true
                         }.collect { transition ->
@@ -157,7 +211,8 @@ fun Application.configurePresenceStreamRoutes(
                             }
                             val entering = presenceIdsEntering(watch.userIds, answered)
                             if (entering.isEmpty()) continue
-                            val frames = service.snapshot(viewerId, entering, watch.surface)
+                            // Ids outside watch.live (a Swipe id never dealt to this viewer) read "offline".
+                            val frames = service.snapshot(viewerId, entering, watch.surface, liveIds = watch.live)
                             // A failed snapshot answers nothing; leave its ids unanswered so the next
                             // subscription frame tries them again.
                             if (frames.isNotEmpty()) answered += entering
@@ -181,7 +236,9 @@ fun Application.configurePresenceStreamRoutes(
                         runCatching {
                             streamJson.decodeFromString(PresenceStreamSubscribeDto.serializer(), frame.readText())
                         }.getOrNull() ?: continue
-                    subscription.set(presenceWatchFor(payload) ?: continue)
+                    val requested = presenceWatchFor(payload) ?: continue
+                    // Resolved before it is set: the emitter and the snapshot never see unchecked ids.
+                    subscription.set(resolveSwipeWatch(requested, viewerId, swipeWatchScope))
                     snapshotSignal.trySend(Unit)
                 }
             } catch (_: ClosedReceiveChannelException) {
