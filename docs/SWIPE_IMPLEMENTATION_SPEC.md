@@ -1658,13 +1658,13 @@ used to browse someone else without leaving a view, and it can never add a view.
   rework is built, suites green, emulator QA passed): Free 50 likes per
   12 hours, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
   ("Like cap" above, NOTIFICATIONS_SPEC).
-- [ ] S2-7 live presence on the deck (2026-12-05; written, not yet built or run; emulator walk owed): a Swipe
+- [ ] S2-7 live presence on the deck (2026-12-05; built, three independent reviews, all suites green, emulator-verified: dot appears and clears live, Swipe-only member live on Swipe): a Swipe
   surface on the presence stream with its own eligibility (`swipe_visible`), the top three cards and
   their partners live while Swipe is on screen, deal-time dots through the same gate (see "Live presence
-  on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05, written, not yet run): a
+  on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05): a
   Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
   emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
-  offline. Second review (2026-12-05, written, not yet run): the dealt answer is read again every 5
+  offline. Second review (2026-12-05): the dealt answer is read again every 5
   minutes and leaves out unmatched pairs, 5 presence sockets per surface, deletion while online sends
   an offline.
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
