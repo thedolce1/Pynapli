@@ -578,6 +578,7 @@ class ServerDependencies(
                     browseCenters = commerceTravel.destinationBrowseService.asResolver(),
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
                     redisCache = redisCache,
+                    presenceVisibility = core.presenceSwipeVisibility,
                 )
             return ServerDependencies(
                 config = config,
@@ -666,6 +667,7 @@ class ServerDependencies(
                         visibility = core.presenceVisibility,
                         blockRepository = core.blockRepository,
                         contactBlockVisibility = core.contactBlockVisibility,
+                        swipeVisibility = core.presenceSwipeVisibility,
                     ),
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,

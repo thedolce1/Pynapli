@@ -30,6 +30,8 @@ internal class SwipeDeckQueryAction(
     // S2-2: a thin deck at home relaxes no farther than the contact reach; Travel decks keep relaxing
     // as before, so the relaxation needs to know whether the viewer is travelling.
     private val travelLocationRepository: com.pynapli.server.location.TravelLocationRepository? = null,
+    // S2-7: dots only for members the Swipe deck could show (onlineSwipeUserIdsFor).
+    private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     suspend fun queryDeck(
         viewerUserId: UUID,
@@ -364,7 +366,7 @@ internal class SwipeDeckQueryAction(
             }
         val onlineUserIds =
             profile("swipe.deck.presence") {
-                onlineSwipeUserIdsFor(presenceService, presenceLookupIds)
+                onlineSwipeUserIdsFor(presenceService, presenceLookupIds, presenceVisibility)
             }
         // S2-2: the cards this viewer would be refused a like on, so the app shows the Select upsell
         // before the swipe instead of bouncing the card. Same rule as the like (ties, discoverable

@@ -29,6 +29,8 @@ internal class SwipeRewindAction(
     private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
     // S2-2: the rewound card says whether liking it needs Select, as every dealt card does.
     private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // S2-7: dots only for members the Swipe deck could show (onlineSwipeUserIdsFor).
+    private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     suspend fun rewind(viewerUserId: UUID): SwipeRewindResponseDto {
         if (profile("swipe.rewind.risk") { riskPolicyService?.isSocialActionRestricted(viewerUserId) == true }) {
@@ -144,7 +146,7 @@ internal class SwipeRewindAction(
                 }
             val online =
                 profile("swipe.rewind.presence") {
-                    onlineSwipeUserIdsFor(presenceService, presenceLookupIds)
+                    onlineSwipeUserIdsFor(presenceService, presenceLookupIds, presenceVisibility)
                 }
             // S2-2: a rewound pass on someone beyond reach (a city browse, a wide step) comes back
             // marked, so the app shows the Select upsell instead of a refused like.

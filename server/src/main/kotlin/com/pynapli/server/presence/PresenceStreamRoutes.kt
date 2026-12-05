@@ -28,8 +28,9 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Most ids one presence socket may watch. A Grid screen subscribes to its visible cards (a few pages at
  * most); a longer list is cut to the first [MAX_PRESENCE_SUBSCRIPTION] distinct valid ids, so the
- * stream can't be used to watch a large list of members at once. The stream carries transitions, only
- * for broadcastable members (PresenceVisibility), plus, with a [PresenceSnapshotService], the current
+ * stream can't be used to watch a large list of members at once. Each socket watches one surface
+ * (S2-7: the Grid, or the Swipe deck with [MAX_SWIPE_PRESENCE_SUBSCRIPTION]). The stream carries
+ * transitions, only for members that surface could show (PresenceVisibility), plus, with a [PresenceSnapshotService], the current
  * state of the ids each subscription adds (at most one snapshot per [PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS]).
  */
 const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
@@ -41,13 +42,43 @@ const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
  */
 const val PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS: Long = 1_000L
 
-internal fun parseSubscription(userIds: List<String>): Set<UUID> =
+/**
+ * Most ids one Swipe presence subscription may watch (S2-7). The app watches the top card and the next
+ * two, plus their linked partners (six ids); the tighter cap keeps the Swipe surface, whose gate admits
+ * members the Grid never shows, from being used to watch a list of members.
+ */
+const val MAX_SWIPE_PRESENCE_SUBSCRIPTION: Int = 12
+
+internal fun parseSubscription(
+    userIds: List<String>,
+    cap: Int = MAX_PRESENCE_SUBSCRIPTION,
+): Set<UUID> =
     userIds
         .asSequence()
         .mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
         .distinct()
-        .take(MAX_PRESENCE_SUBSCRIPTION)
+        .take(cap)
         .toSet()
+
+/** What one presence socket watches: one surface (S2-7) and its ids, replaced whole by each frame. */
+internal data class PresenceWatch(
+    val surface: PresenceSurface,
+    val userIds: Set<UUID>,
+) {
+    companion object {
+        val NOTHING = PresenceWatch(PresenceSurface.GRID, emptySet())
+    }
+}
+
+/**
+ * The watch a subscribe frame asks for, or null for a frame to ignore (an unknown surface keeps the
+ * previous watch). A missing surface is the Grid, as before S2-7.
+ */
+internal fun presenceWatchFor(payload: PresenceStreamSubscribeDto): PresenceWatch? {
+    val surface = PresenceSurface.fromWire(payload.surface) ?: return null
+    val cap = if (surface == PresenceSurface.SWIPE) MAX_SWIPE_PRESENCE_SUBSCRIPTION else MAX_PRESENCE_SUBSCRIPTION
+    return PresenceWatch(surface, parseSubscription(payload.userIds, cap))
+}
 
 /**
  * The ids of [current] that still need a snapshot: those not answered on this socket since they last
@@ -81,7 +112,7 @@ fun Application.configurePresenceStreamRoutes(
         webSocket("/v1/presence/stream") {
             val viewerId = authenticateStream(authService) ?: return@webSocket
 
-            val subscription = AtomicReference<Set<UUID>>(emptySet())
+            val subscription = AtomicReference(PresenceWatch.NOTHING)
 
             val emitterJob =
                 launch {
@@ -91,9 +122,14 @@ fun Application.configurePresenceStreamRoutes(
                         .buffer(RealtimeFanout.PER_CONNECTION_BUFFER, BufferOverflow.DROP_OLDEST)
                         .filter { delta ->
                             val targetId = runCatching { UUID.fromString(delta.userId) }.getOrNull() ?: return@filter false
-                            targetId in subscription.get() &&
+                            val watch = subscription.get()
+                            targetId in watch.userIds &&
                                 !blockRepository.isBlockedEitherWay(viewerId, targetId) &&
-                                contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true
+                                contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true &&
+                                // S2-7: transitions are emitted for anyone SOME surface could show, so each
+                                // socket keeps only the members its own surface could show. Without a
+                                // snapshot service (tests) the Grid passes as before and Swipe fails closed.
+                                (snapshots?.broadcastableOn(watch.surface, targetId) ?: (watch.surface == PresenceSurface.GRID))
                         }.collect { delta ->
                             runCatching {
                                 send(streamJson.encodeToString(PresenceDeltaDto.serializer(), delta))
@@ -110,10 +146,17 @@ fun Application.configurePresenceStreamRoutes(
                 snapshots?.let { service ->
                     launch {
                         val answered = mutableSetOf<UUID>()
+                        var answeredSurface = PresenceSurface.GRID
                         for (signal in snapshotSignal) {
-                            val entering = presenceIdsEntering(subscription.get(), answered)
+                            val watch = subscription.get()
+                            // An answer holds only for the surface it was given on (S2-7).
+                            if (watch.surface != answeredSurface) {
+                                answered.clear()
+                                answeredSurface = watch.surface
+                            }
+                            val entering = presenceIdsEntering(watch.userIds, answered)
                             if (entering.isEmpty()) continue
-                            val frames = service.snapshot(viewerId, entering)
+                            val frames = service.snapshot(viewerId, entering, watch.surface)
                             // A failed snapshot answers nothing; leave its ids unanswered so the next
                             // subscription frame tries them again.
                             if (frames.isNotEmpty()) answered += entering
@@ -137,7 +180,7 @@ fun Application.configurePresenceStreamRoutes(
                         runCatching {
                             streamJson.decodeFromString(PresenceStreamSubscribeDto.serializer(), frame.readText())
                         }.getOrNull() ?: continue
-                    subscription.set(parseSubscription(payload.userIds))
+                    subscription.set(presenceWatchFor(payload) ?: continue)
                     snapshotSignal.trySend(Unit)
                 }
             } catch (_: ClosedReceiveChannelException) {

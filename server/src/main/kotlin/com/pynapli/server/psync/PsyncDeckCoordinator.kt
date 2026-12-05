@@ -29,6 +29,8 @@ internal class PsyncDeckCoordinator(
     // S2-5b review: which stored deck photos are still eligible, and which renditions ready. Null (tests
     // that don't wire it) re-issues every stored photo URL as before.
     private val photoEligibility: MediaThumbnailRepository? = null,
+    // S2-7: a Psync card's dot shows only for members the Swipe deck could show (the Swipe presence gate).
+    private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     suspend fun activateWithGeneratedDeck(
         sessionId: UUID,
@@ -265,5 +267,7 @@ internal class PsyncDeckCoordinator(
         return repository.eligibleRenditionsAmong(ids, MediaThumbnails.VARIANT)
     }
 
-    private suspend fun onlineFor(userIds: List<UUID>): Set<UUID> = runCatching { presenceService?.onlineUserIds(userIds).orEmpty() }.getOrDefault(emptySet())
+    private suspend fun onlineFor(userIds: List<UUID>): Set<UUID> =
+        com.pynapli.server.swipe
+            .onlineSwipeUserIdsFor(presenceService, userIds, presenceVisibility)
 }

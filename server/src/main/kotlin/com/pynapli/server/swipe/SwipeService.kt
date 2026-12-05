@@ -45,6 +45,9 @@ class SwipeService(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
     // S2-1: match side effects that no longer hold (an unmatch raced them) are skipped.
     matchSideEffectLiveness: MatchSideEffectLiveness? = null,
+    // S2-7: a dealt or rewound card's online dots (owner and partner mini) show only for members the
+    // Swipe deck could show, the same rule as the live presence stream's Swipe surface.
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val dtoMapper = SwipeDtoMapper(mediaAssetUrlResolver, mediaImages)
     private val sideEffects =
@@ -68,6 +71,7 @@ class SwipeService(
             browseCenters = browseCenters,
             destinationReachPolicy = destinationReachPolicy,
             travelLocationRepository = travelLocationRepository,
+            presenceVisibility = presenceVisibility,
         )
     private val submitAction =
         SwipeSubmitAction(
@@ -96,6 +100,7 @@ class SwipeService(
             contactBlockVisibility = contactBlockVisibility,
             hiddenProfileRepository = hiddenProfileRepository,
             destinationReachPolicy = destinationReachPolicy,
+            presenceVisibility = presenceVisibility,
         )
 
     suspend fun queryDeck(

@@ -78,6 +78,8 @@ internal class CoreDependencies(
     val presenceService: PresenceService,
     val presenceBroadcaster: PresenceBroadcaster,
     val presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
+    // S2-7: the Swipe surface's presence gate (live and deal-time Swipe and Psync dots).
+    val presenceSwipeVisibility: com.pynapli.server.presence.PresenceVisibility,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val blockService: BlockService,
@@ -182,12 +184,27 @@ internal fun buildCoreDependencies(
     val lastActiveRepository =
         com.pynapli.server.presence
             .JdbcLastActiveRepository(database.dataSource)
-    // Online/offline transitions go out on the presence stream only for people the Grid could show
-    // (active, visible, Grid-visible, not incognito, not hidden while travelling, not quarantined).
+    // Presence gates per surface (S2-7): who the Grid could show (active, visible, Grid-visible, not
+    // incognito, not hidden while travelling, not quarantined) and who the Swipe deck could show (the
+    // same with swipe_visible). Transitions are emitted for anyone either surface could show; each
+    // socket then keeps only the members its own surface could show (PresenceStreamRoutes).
     val presenceVisibility =
         com.pynapli.server.presence
             .JdbcPresenceVisibility(database.dataSource)
-    val presenceBroadcastAllowed: suspend (java.util.UUID) -> Boolean = presenceVisibility::broadcastable
+    val presenceSwipeVisibility =
+        com.pynapli.server.presence.JdbcPresenceVisibility(
+            database.dataSource,
+            setOf(com.pynapli.server.presence.PresenceSurface.SWIPE),
+        )
+    val presenceAnySurfaceVisibility =
+        com.pynapli.server.presence.JdbcPresenceVisibility(
+            database.dataSource,
+            setOf(
+                com.pynapli.server.presence.PresenceSurface.GRID,
+                com.pynapli.server.presence.PresenceSurface.SWIPE,
+            ),
+        )
+    val presenceBroadcastAllowed: suspend (java.util.UUID) -> Boolean = presenceAnySurfaceVisibility::broadcastable
     val presenceService =
         PresenceService(
             repository = presenceRepository,
@@ -336,6 +353,7 @@ internal fun buildCoreDependencies(
         presenceService = presenceService,
         presenceBroadcaster = presenceBroadcaster,
         presenceVisibility = presenceVisibility,
+        presenceSwipeVisibility = presenceSwipeVisibility,
         presenceOfflineScanner = presenceOfflineScanner,
         blockRepository = blockRepository,
         blockService = blockService,
