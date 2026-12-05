@@ -1118,7 +1118,19 @@ offline while the deck is on screen.
 - **Dealt cards only (S2-7 review).** A Swipe watch follows live only ids dealt to this viewer in the
   last 24 hours, as a card's owner or as the partner whose mini was on it (`swipe_deck_cards`
   `target_user_id` / `shown_partner_user_id`, `JdbcRecentlyDealtLookup.recentlyDealtAmong`, one batched
-  read per subscribe frame, kept with the socket's watch). 24 hours is the card-token acceptance window
+  read when a frame changes the watch, kept with the socket's watch), and never an unmatched pair
+  (second review, `swipe_unmatches` either way): not a card's owner the viewer unmatched or was
+  unmatched by, nor the partner mini on that card, nor a shown partner the viewer unmatched. (The
+  single `wasRecentlyDealt`, Viewed Me from Swipe, keeps unmatched pairs: it only ever removes a view.)
+- **Re-read on a long-lived socket (second review).** The answer is stamped when read and read again
+  once older than 5 minutes (`SWIPE_PRESENCE_WATCH_REFRESH_MILLIS`): before the socket forwards its next
+  transition, and when its snapshot worker runs (so a repeated identical frame picks up a card dealt
+  since). So a card stops being live at most 5 minutes after its 24 hours or an unmatch, for at most one
+  indexed query per Swipe socket per 5 minutes, none per delta (the stamp moves on a failed read too,
+  which leaves nothing live). An id that leaves the live set is re-answered with the identical
+  "offline" snapshot frame (so its dot doesn't stay "online"; it says nothing new: the card was dealt to
+  this viewer and the frame is the one any ineligible id gets), and one that joins gets its current
+  state. The route takes a `clock` and the bound, so tests move time instead of sleeping. 24 hours is the card-token acceptance window
   and the rewind bound, so every card the app can still show or act on is covered; a rewind writes a
   fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
   id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
@@ -1138,11 +1150,17 @@ offline while the deck is on screen.
   Switching a socket's surface answers its ids again under the new surface's rules.
 - **Cap.** A Swipe watch holds at most 12 ids (`MAX_SWIPE_PRESENCE_SUBSCRIPTION`); the Grid's stays 200.
   An account may hold 10 presence sockets per replica (`MAX_PRESENCE_STREAMS_PER_USER`; the other
-  streams 5), since the Grid and the Swipe deck each open one on the same path.
+  streams 5), since the Grid and the Swipe deck each open one on the same path, and at most 5 watching
+  each surface (`MAX_PRESENCE_STREAMS_PER_SURFACE`, second review), so the higher total never lets one
+  account watch more Grid ids than before S2-7 (5 x 200). A socket counts against a surface from its
+  first subscribe frame (it watches nothing before, so a Swipe socket opening never evicts a Grid one),
+  moves with a surface switch, and the oldest socket of that surface closes over the cap.
 - **Losing eligibility while online.** A discovery-settings write that turns `grid_visible`,
   `swipe_visible` or `visible_while_traveling` off sends, for each surface lost while the member is
   online, one ordinary "went offline" flagged for that surface only, after the offline scanner's random
-  0-60 s delay (`PresenceEligibilityLossNotifier`). Residual: turning incognito on, a quarantine, hiding
+  0-60 s delay (`PresenceEligibilityLossNotifier`). Account deletion likewise (second review): the
+  surfaces the member is live on are read before the deletion (afterwards they are on none and the
+  route ends their presence), and each gets the same delayed "offline". Residual: turning incognito on, a quarantine, hiding
   the profile or a trip starting are not hooked; a watcher keeps the stale "online" dot until that card
   is snapshotted again (it re-enters the window, the socket reopens, or the page is refetched).
 - **Residual: comparing surfaces.** A Grid socket and a Swipe socket asked about the same id can tell
@@ -1151,8 +1169,12 @@ offline while the deck is on screen.
   viewer in the last 24 hours (that the person is on Swipe is already known from the deal); for anyone
   else the Swipe socket only ever answers "offline".
 - **Residual: lookup cost.** The dealt lookup runs once per subscribe frame that changes the watch (a
-  repeat of the same watch reuses it); a client flooding different frames costs one indexed query per
-  frame on its own socket, sequentially. Not throttled further.
+  repeat of the same watch reuses it until it is 5 minutes old); a client flooding different frames
+  costs one indexed query per frame on its own socket, sequentially. Not throttled further.
+- **Residual: quiet sockets.** The re-read is lazy: a Swipe socket that receives no transition and no
+  frame keeps its last answer (nothing is forwarded on it meanwhile, so nothing leaks); a dropped id's
+  "offline" arrives with the next transition or frame. Without a snapshot service nothing is re-answered
+  (production always has one). Grid sockets are never re-read (every Grid-eligible id is watchable).
 - **Rollout.** Deploy the server before clients ship `surface`: an older server ignores the unknown key
   (`ignoreUnknownKeys`) and would treat a Swipe watch as a Grid watch. During a rolling deploy presence
   transitions don't relay between old and new replicas (the new relay topic); deltas are convenience and
@@ -1170,8 +1192,11 @@ offline while the deck is on screen.
 - **Not applied:** "Who can like me" (`likes_from`) is a dealing rule, not a visibility rule, and is not
   read by the presence gate (the Grid never reads it either).
 - Tests: `PresenceSwipeSurfaceIntegrationTest` (surfaces, dealt-only Swipe watch, one socket switching
-  Grid to Swipe to Grid), `PresenceStreamRouteTest` (surface flags, presence socket cap),
-  `PresenceEligibilityLossNotifierTest`, `SwipeDealtPresenceTest`, `PsyncSessionServiceIntegrationTest`
+  Grid to Swipe to Grid; second review: unmatched pairs, a card aged past 24 h or unmatched on a live
+  socket, the same frame resent after a new deal, once-per-bound and failed re-reads),
+  `PresenceStreamRouteTest` (surface flags, presence socket caps, an unflagged payload through the real
+  relay decoder), `PresenceEligibilityLossNotifierTest`, `ProfileServiceTest` (surfaces read before the
+  settings write), `AccountLifecycleServiceTest` (deletion while online), `SwipeDealtPresenceTest`, `PsyncSessionServiceIntegrationTest`
   (Psync dots through the gate), `SwipePresenceTest`, `PresenceStreamClientTest`.
 
 Why deck sessions matter:
@@ -1635,7 +1660,9 @@ used to browse someone else without leaving a view, and it can never add a view.
   on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05, written, not yet run): a
   Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
   emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
-  offline.
+  offline. Second review (2026-12-05, written, not yet run): the dealt answer is read again every 5
+  minutes and leaves out unmatched pairs, 5 presence sockets per surface, deletion while online sends
+  an offline.
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
   (`KeyValueSwipeActionQueueStore`, S2-6b); iPhone process-death QA needs a Mac.

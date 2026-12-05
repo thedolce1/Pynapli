@@ -56,7 +56,8 @@ const val MAX_SWIPE_PRESENCE_SUBSCRIPTION: Int = 12
 /**
  * Presence sockets one account may hold per replica (S2-7 review). Higher than the other streams'
  * MAX_STREAMS_PER_USER: the Grid and the Swipe deck each open their own presence socket on the same
- * path, so a member on a few devices would otherwise evict their own sockets in a loop.
+ * path, so a member on a few devices would otherwise evict their own sockets in a loop. Each surface has
+ * its own cap inside it ([MAX_PRESENCE_STREAMS_PER_SURFACE]).
  */
 const val MAX_PRESENCE_STREAMS_PER_USER: Int = 10
 

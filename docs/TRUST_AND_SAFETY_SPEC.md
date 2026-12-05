@@ -878,7 +878,7 @@ Rules that must hold (implemented; numbers live in `RateLimitService.POLICIES`):
   activity, exports), or are membership-checked by an unguessable id (message threads, Psync
   sessions, export downloads), so walking ids reveals nothing.
 - **Realtime sockets.** Frames over 64 KiB close the socket (1009); the pre-auth token frame is
-  refused unparsed over 4 KiB. One account may hold 5 sockets per stream per replica (10 on the presence stream, where the Grid and the Swipe deck each open one, S2-7 review): one more closes
+  refused unparsed over 4 KiB. One account may hold 5 sockets per stream per replica (10 on the presence stream, where the Grid and the Swipe deck each open one, S2-7 review; at most 5 of them watching each surface, so one account never watches more Grid ids than before S2-7, second review): one more closes
   the *oldest* (`TOO_MANY_STREAMS`), because refusing the newest would lock out a user whose old
   socket is still half-open after a network change. Sockets re-check their session at once when the
   account's sessions are revoked (ban, lock, sign out everywhere), on every replica.
