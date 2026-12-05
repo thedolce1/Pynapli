@@ -28,9 +28,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -430,6 +434,261 @@ class PresenceSwipeSurfaceIntegrationTest {
             }
         }
 
+    // --- S2-7 second review: the dealt answer is read again on a long-lived socket -----------------
+
+    @Test
+    fun theBatchedDealtLookupLeavesOutUnmatchedPairsEitherWay() =
+        runBlocking {
+            val viewer = member()
+            val unmatchedOwner = member()
+            val partnerOnUnmatchedCard = member()
+            val owner = member()
+            val unmatchedPartner = member()
+            val untouched = member()
+            deal(viewer, unmatchedOwner, shownPartner = partnerOnUnmatchedCard)
+            deal(viewer, owner, shownPartner = unmatchedPartner)
+            deal(viewer, untouched)
+            // One unmatched by the other side, one by the viewer: both directions count.
+            unmatch(viewer, unmatchedOwner, by = unmatchedOwner)
+            unmatch(viewer, unmatchedPartner, by = viewer)
+            val asked = listOf(unmatchedOwner, partnerOnUnmatchedCard, owner, unmatchedPartner, untouched)
+
+            assertEquals(setOf(owner, untouched), JdbcRecentlyDealtLookup(dataSource).recentlyDealtAmong(viewer, asked))
+        }
+
+    @Test
+    fun aLongLivedSwipeWatchStopsFollowingACardOnceItsDayRunsOut() =
+        liveSwipeWatchDropsACard { viewer, card -> ageDeal(viewer, card, hoursAgo = 25) }
+
+    @Test
+    fun aLongLivedSwipeWatchStopsFollowingACardOnceThePairUnmatched() =
+        liveSwipeWatchDropsACard { viewer, card -> unmatch(viewer, card, by = card) }
+
+    /**
+     * A Swipe socket watches [card] and a control; both are live. [change] makes [card] no longer
+     * watchable without any new frame; once the bound has passed, [card]'s next transition is dropped
+     * and the socket re-answers it with the ordinary "offline" frame, while the control stays live.
+     */
+    private fun liveSwipeWatchDropsACard(change: (viewer: UUID, card: UUID) -> Unit) =
+        testApplication {
+            val viewer = member()
+            val card = swipeOnlyMember().also { deal(viewer, it) }
+            val control = swipeOnlyMember().also { deal(viewer, it) }
+            val broadcaster = PresenceBroadcaster()
+            val clock = SwipeWatchTestClock()
+            val token = "long-lived-swipe-${UUID.randomUUID()}"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = broadcaster,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(card, control)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = dealtScope,
+                    clock = clock,
+                    swipeWatchRefreshMillis = BOUND_MILLIS,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    send(Frame.Text(subscribeJson(listOf(card, control), surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
+                    val snapshot = (1..2).map { next() }.associate { it.userId to it.online }
+                    assertEquals(mapOf(card.toString() to true, control.toString() to true), snapshot)
+
+                    change(viewer, card)
+                    clock.advance(BOUND_MILLIS)
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                    // No new frame: only the bound makes the socket read the dealt answer again.
+                    broadcaster.emitGated(card, online = true)
+                    broadcaster.emitGated(control, online = false)
+                    val seen =
+                        receiveUntil { frames ->
+                            frames.any { it.userId == control.toString() && !it.online } &&
+                                frames.any { it.userId == card.toString() }
+                        }
+                    assertFalse(seen.any { it.userId == card.toString() && it.online }, "a card no longer watchable went live: $seen")
+                    assertTrue(seen.any { it.userId == card.toString() && !it.online }, "the dropped card was not re-answered offline")
+                }
+            }
+        }
+
+    @Test
+    fun theSameFrameResentAfterANewDealGoesLiveOnceTheBoundHasPassed() =
+        testApplication {
+            val viewer = member()
+            val card = swipeOnlyMember()
+            val clock = SwipeWatchTestClock()
+            val token = "resent-frame-${UUID.randomUUID()}"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(card)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = dealtScope,
+                    clock = clock,
+                    swipeWatchRefreshMillis = BOUND_MILLIS,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    val frame = subscribeJson(listOf(card), surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)
+                    send(Frame.Text(frame))
+                    val first = next()
+                    assertEquals(card.toString(), first.userId)
+                    assertFalse(first.online, "never dealt yet: offline")
+
+                    deal(viewer, card)
+                    clock.advance(BOUND_MILLIS)
+                    // The identical frame, no transition emitted: the re-read answers the card's real state.
+                    send(Frame.Text(frame))
+                    val answer = next()
+                    assertEquals(card.toString(), answer.userId)
+                    assertTrue(answer.online, "a card dealt since the last answer never went live")
+                }
+            }
+        }
+
+    @Test
+    fun aStaleSwipeWatchIsReadAgainOncePerBoundNotOncePerDelta() =
+        testApplication {
+            val viewer = member()
+            val card = swipeOnlyMember().also { deal(viewer, it) }
+            val control = swipeOnlyMember().also { deal(viewer, it) }
+            val broadcaster = PresenceBroadcaster()
+            val clock = SwipeWatchTestClock()
+            val calls = AtomicInteger()
+            val counting =
+                SwipePresenceWatchScope { viewerId, ids ->
+                    calls.incrementAndGet()
+                    dealtScope.watchableAmong(viewerId, ids)
+                }
+            val token = "once-per-bound-${UUID.randomUUID()}"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = broadcaster,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(card, control)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = counting,
+                    clock = clock,
+                    swipeWatchRefreshMillis = BOUND_MILLIS,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    send(Frame.Text(subscribeJson(listOf(card, control), surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
+                    (1..2).map { next() }
+                    assertEquals(1, calls.get())
+
+                    clock.advance(BOUND_MILLIS)
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                    repeat(3) { broadcaster.emitGated(card, online = it % 2 == 0) }
+                    broadcaster.emitGated(control, online = false)
+                    // Deltas are forwarded in order, so once the control's arrives every card delta was filtered.
+                    receiveUntil { frames -> frames.any { it.userId == control.toString() && !it.online } }
+                    assertEquals(2, calls.get(), "the dealt lookup ran per delta instead of once per bound")
+                }
+            }
+        }
+
+    @Test
+    fun aFailedReReadLeavesNothingLiveAndIsNotRetriedPerDelta() =
+        testApplication {
+            val viewer = member()
+            val card = swipeOnlyMember().also { deal(viewer, it) }
+            val broadcaster = PresenceBroadcaster()
+            val clock = SwipeWatchTestClock()
+            val calls = AtomicInteger()
+            val failingAfterFirst =
+                SwipePresenceWatchScope { viewerId, ids ->
+                    if (calls.incrementAndGet() == 1) dealtScope.watchableAmong(viewerId, ids) else error("db down")
+                }
+            val token = "failed-reread-${UUID.randomUUID()}"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(token, viewer),
+                    broadcaster = broadcaster,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    snapshots = snapshotService(online = setOf(card)),
+                    snapshotMinIntervalMillis = 0,
+                    swipeWatchScope = failingAfterFirst,
+                    clock = clock,
+                    swipeWatchRefreshMillis = BOUND_MILLIS,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    send(Frame.Text(subscribeJson(listOf(card), surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
+                    assertTrue(next().online)
+
+                    clock.advance(BOUND_MILLIS)
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                    repeat(3) { broadcaster.emitGated(card, online = true) }
+                    // Fail closed: the card's transitions are dropped and it is re-answered "offline".
+                    val answer = next()
+                    assertEquals(card.toString(), answer.userId)
+                    assertFalse(answer.online, "a failed re-read kept the card live")
+                    delay(300)
+                    assertEquals(2, calls.get(), "a failed re-read was retried per delta")
+                }
+            }
+        }
+
+    private fun ageDeal(
+        viewer: UUID,
+        owner: UUID,
+        hoursAgo: Int,
+    ) {
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE swipe_deck_cards SET dealt_at = now() - (? * interval '1 hour') WHERE viewer_user_id = ? AND target_user_id = ?",
+                ).use { statement ->
+                    statement.setInt(1, hoursAgo)
+                    statement.setObject(2, viewer)
+                    statement.setObject(3, owner)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    /** Records the pair as unmatched; ordered in SQL (Kotlin and Postgres order UUIDs differently). */
+    private fun unmatch(
+        a: UUID,
+        b: UUID,
+        by: UUID,
+    ) {
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "INSERT INTO swipe_unmatches (user_a, user_b, unmatched_by_user_id) " +
+                        "VALUES (LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), ?)",
+                ).use { statement ->
+                    statement.setObject(1, a)
+                    statement.setObject(2, b)
+                    statement.setObject(3, a)
+                    statement.setObject(4, b)
+                    statement.setObject(5, by)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    private suspend fun io.ktor.client.plugins.websocket.DefaultClientWebSocketSession.receiveUntil(
+        done: (List<PresenceDeltaDto>) -> Boolean,
+    ): List<PresenceDeltaDto> {
+        val seen = mutableListOf<PresenceDeltaDto>()
+        while (!done(seen)) seen += next()
+        return seen
+    }
+
     /** Deals [owner]'s card (with [shownPartner]'s mini, if any) to [viewer], [hoursAgo] hours ago. */
     private fun deal(
         viewer: UUID,
@@ -542,7 +801,27 @@ class PresenceSwipeSurfaceIntegrationTest {
 
     private companion object {
         const val MINUTE = "2026-12-05T10:00:00Z"
+
+        // The re-read bound the S2-7 second-review tests inject; their clock jumps past it, never sleeps.
+        const val BOUND_MILLIS = 60_000L
     }
+}
+
+/** A clock the Swipe-watch tests move by hand (the presence route reads `millis()`). */
+private class SwipeWatchTestClock(
+    @Volatile private var nowMillis: Long = Instant.parse("2026-12-05T10:00:00Z").toEpochMilli(),
+) : Clock() {
+    fun advance(millis: Long) {
+        nowMillis += millis
+    }
+
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId?): Clock = this
+
+    override fun instant(): Instant = Instant.ofEpochMilli(nowMillis)
+
+    override fun millis(): Long = nowMillis
 }
 
 private class SurfaceTestPresence(

@@ -46,7 +46,10 @@ fun interface RecentlyDealtLookup {
 
     /**
      * The members of [targetUserIds] [wasRecentlyDealt] to [viewerUserId], in one read: who a Swipe
-     * presence watch may follow live (S2-7 review). The default asks one at a time; JDBC is one query.
+     * presence watch may follow live (S2-7 review). JDBC is one query and also leaves out unmatched
+     * pairs (S2-7 second review: an unmatched card's owner, its partner mini, or a shown partner the
+     * viewer unmatched), which [wasRecentlyDealt] (Viewed Me from Swipe) keeps. The default asks one
+     * at a time and does not know about unmatches.
      */
     suspend fun recentlyDealtAmong(
         viewerUserId: UUID,
@@ -102,19 +105,34 @@ class JdbcRecentlyDealtLookup(
             connection
                 .prepareStatement(
                     """
-                    -- Same rule and window as wasRecentlyDealt, for a whole watch at once; each half
-                    -- uses its own index (V44 viewer/target, V144 viewer/shown partner).
+                    -- wasRecentlyDealt's rule and window, for a whole watch at once; each half uses its
+                    -- own index (V44 viewer/target, V144 viewer/shown partner). Minus unmatched pairs
+                    -- (S2-7 second review): a card whose owner the viewer unmatched, or was unmatched
+                    -- by, is over, so neither its owner nor the partner mini shown on it stays live,
+                    -- and nor does a shown partner the viewer unmatched themselves.
                     SELECT c.target_user_id
                     FROM swipe_deck_cards c
                     WHERE c.viewer_user_id = ?
                       AND c.target_user_id = ANY(?::uuid[])
                       AND c.dealt_at > now() - INTERVAL '24 hours'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM swipe_unmatches su
+                          WHERE su.user_a = LEAST(c.viewer_user_id, c.target_user_id)
+                            AND su.user_b = GREATEST(c.viewer_user_id, c.target_user_id)
+                      )
                     UNION
                     SELECT c.shown_partner_user_id
                     FROM swipe_deck_cards c
                     WHERE c.viewer_user_id = ?
                       AND c.shown_partner_user_id = ANY(?::uuid[])
                       AND c.dealt_at > now() - INTERVAL '24 hours'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM swipe_unmatches su
+                          WHERE (su.user_a = LEAST(c.viewer_user_id, c.target_user_id)
+                                 AND su.user_b = GREATEST(c.viewer_user_id, c.target_user_id))
+                             OR (su.user_a = LEAST(c.viewer_user_id, c.shown_partner_user_id)
+                                 AND su.user_b = GREATEST(c.viewer_user_id, c.shown_partner_user_id))
+                      )
                     """.trimIndent(),
                 ).use { statement ->
                     val ids = connection.createArrayOf("uuid", asked.toTypedArray())
