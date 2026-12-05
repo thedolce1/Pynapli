@@ -15,7 +15,6 @@ data class SwipeDeckUi(
     val everyoneWouldShowMore: Boolean = false,
     // S2-6a: the Free like allowance (null on Social / Select, or from an older server).
     val likesRemaining: Int? = null,
-    val likesResetAt: String? = null,
 )
 
 @Immutable

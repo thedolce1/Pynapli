@@ -20,7 +20,6 @@ class ApiSwipeRepository(
                 contactReachMeters = value.contactReachMeters,
                 everyoneWouldShowMore = value.everyoneWouldShowMore,
                 likesRemaining = value.likesRemaining,
-                likesResetAt = value.likesResetAt,
             )
         }
 
@@ -42,7 +41,6 @@ class ApiSwipeRepository(
                 SwipeActionOutcome(
                     match = value.match,
                     likesRemaining = value.likesRemaining,
-                    likesResetAt = value.likesResetAt,
                     allowanceReported = true,
                 )
             }

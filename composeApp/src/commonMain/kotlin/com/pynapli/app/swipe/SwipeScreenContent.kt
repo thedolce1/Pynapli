@@ -354,7 +354,7 @@ private fun SwipeDeckArea(
                 SwipeCardStack(
                     cards = state.cards,
                     likeLockedUserIds = state.reachRefusedUserIds,
-                    plainLikeLockedUntilMillis = state.plainLikeLockedUntilMillis,
+                    plainLikeLocked = state.plainLikeLocked,
                     enabled = !state.actionQueueFull,
                     requestedAction = requestedAction,
                     distanceUnit = distanceUnit,

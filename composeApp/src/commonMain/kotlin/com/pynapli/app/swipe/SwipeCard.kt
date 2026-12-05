@@ -87,10 +87,10 @@ internal fun SwipeCard(
     // `beyondReach` is NOT locked: its like is sent (founder decision 2026-12-02, "try it, match if
     // mutual"); it just shows the "Needs Select" hint.
     likeLocked: Boolean = false,
-    // S2-6a: out of likes (Free cap) until this time. Only a plain Like springs back (calling
-    // [onLockedLike]), and only while the clock is before it; a Pineapple Like (its own inventory) and Pass
-    // still leave. Null: likes are not locked.
-    plainLikeLockedUntilMillis: Long? = null,
+    // S2-6a: out of likes (Free cap) as last known. Only a plain Like springs back (calling
+    // [onLockedLike], which still lets the server decide); a Pineapple Like (its own inventory) and Pass
+    // still leave.
+    plainLikeLocked: Boolean = false,
     // S2-4b: the viewer's own tags, for the "In common" row. Null (Psync, or not loaded) shows none.
     viewerTags: ProfileTagSet? = null,
 ) {
@@ -113,11 +113,7 @@ internal fun SwipeCard(
     val currentOnLockedLike by rememberUpdatedState(onLockedLike)
     // S2-6a: read live by the drag handler, which outlives a recomposition (the allowance can reach 0
     // while this card is already on top).
-    val currentPlainLikeLockedUntil by rememberUpdatedState(plainLikeLockedUntilMillis)
-
-    // S2-6a review: read the clock at the gesture itself, so the first like after the window resets is
-    // not swallowed by a lock nothing has recomposed away yet.
-    fun plainLikeLockedNow(): Boolean = currentPlainLikeLockedUntil?.let { until -> swipeNowMillis() < until } == true
+    val currentPlainLikeLocked by rememberUpdatedState(plainLikeLocked)
 
     // A card coming back (Rewind) starts off screen on the side it left and springs in.
     if (isTop) {
@@ -160,7 +156,7 @@ internal fun SwipeCard(
         // S2-2 backstop: the screen upsells before asking for a like on a card already refused for
         // reach; if one still arrives, the card stays put rather than leaving for a like that won't
         // be sent.
-        if ((action != SwipeAction.PASS && likeLocked) || (action == SwipeAction.LIKE && plainLikeLockedNow())) {
+        if ((action != SwipeAction.PASS && likeLocked) || (action == SwipeAction.LIKE && currentPlainLikeLocked)) {
             currentOnLockedLike(card)
             return@LaunchedEffect
         }
@@ -209,9 +205,10 @@ internal fun SwipeCard(
                                 currentOnPineappleGesture(card)
                             }
                             SwipeAction.LIKE ->
-                                if (likeLocked || plainLikeLockedNow()) {
-                                    // S2-2: the server already refused this like for reach. Snap back
-                                    // (no request) and let the screen show why; Pass stays free.
+                                if (likeLocked || currentPlainLikeLocked) {
+                                    // S2-2: the server already refused this like for reach, or S2-6a: out
+                                    // of likes as last known. Snap back and let the screen show why (out of
+                                    // likes still checks with the server); Pass stays free.
                                     scope.launch { dragState.offset.animateTo(Offset.Zero, SettleSpring, velocity.toOffset()) }
                                     currentOnLockedLike(card)
                                 } else {

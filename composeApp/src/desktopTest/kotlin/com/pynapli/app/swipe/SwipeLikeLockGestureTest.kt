@@ -23,9 +23,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * S2-6a review: the out-of-likes lock on the card reads the clock at the gesture. While the window runs
- * a like drag springs back; once its reset time has passed, the first drag likes, even though nothing
- * recomposed the lock away.
+ * S2-6a: the out-of-likes lock on the card. Locked (0 likes left as last known), a like drag springs back
+ * and calls onLockedLike (where the screen still lets the server decide); once a response reports likes
+ * left, the lock lifts on the card already on top and the next drag likes. No clock is involved.
  */
 @OptIn(ExperimentalTestApi::class)
 class SwipeLikeLockGestureTest {
@@ -33,7 +33,7 @@ class SwipeLikeLockGestureTest {
         listOf("a", "b").map { id -> SwipeCardDto(userId = id, displayName = "Sam $id", displayAge = 30, rankToken = "t-$id") }
 
     private fun ComposeUiTest.setStack(
-        lockedUntilMillis: Long?,
+        locked: () -> Boolean,
         swiped: MutableList<Pair<String, String>>,
         lockedLikes: MutableList<String>,
     ) {
@@ -55,7 +55,7 @@ class SwipeLikeLockGestureTest {
                         },
                         onPineappleGesture = {},
                         onLockedLike = { lockedLikes += it.userId },
-                        plainLikeLockedUntilMillis = lockedUntilMillis,
+                        plainLikeLocked = locked(),
                     )
                 }
             }
@@ -71,11 +71,11 @@ class SwipeLikeLockGestureTest {
     }
 
     @Test
-    fun aLikeDragWhileTheWindowRunsSpringsBack() =
+    fun aLikeDragWhileLockedSpringsBack() =
         runComposeUiTest {
             val swiped = mutableListOf<Pair<String, String>>()
             val lockedLikes = mutableListOf<String>()
-            setStack(lockedUntilMillis = swipeNowMillis() + 60 * 60 * 1000L, swiped = swiped, lockedLikes = lockedLikes)
+            setStack(locked = { true }, swiped = swiped, lockedLikes = lockedLikes)
 
             flickRight()
 
@@ -84,16 +84,22 @@ class SwipeLikeLockGestureTest {
         }
 
     @Test
-    fun theFirstLikeDragAfterTheResetLikes() =
+    fun theFirstLikeDragAfterTheLockLiftsLikes() =
         runComposeUiTest {
             val swiped = mutableListOf<Pair<String, String>>()
             val lockedLikes = mutableListOf<String>()
-            // The lock as last drawn: its reset time has already passed.
-            setStack(lockedUntilMillis = swipeNowMillis() - 1, swiped = swiped, lockedLikes = lockedLikes)
+            var locked by mutableStateOf(true)
+            setStack(locked = { locked }, swiped = swiped, lockedLikes = lockedLikes)
 
+            flickRight()
+            assertEquals(listOf("a"), lockedLikes)
+
+            // A response reported likes left: the lock lifts on the card already on top.
+            locked = false
+            waitForIdle()
             flickRight()
 
             assertEquals(listOf("a" to SwipeAction.LIKE), swiped)
-            assertTrue(lockedLikes.isEmpty())
+            assertEquals(listOf("a"), lockedLikes)
         }
 }

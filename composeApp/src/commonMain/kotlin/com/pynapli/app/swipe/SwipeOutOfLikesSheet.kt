@@ -12,19 +12,16 @@ import com.pynapli.app.design.PynapliSheetActionRow
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.PynapliSheetTitle
 import com.pynapli.app.design.handCursor
-import kotlinx.datetime.TimeZone
 
 /**
- * S2-6a: the Free like cap is used up. Says when the likes refill (on the device's clock), offers the
- * plans for unlimited likes, and "Keep browsing" (Pass and the Pineapple Like stay available).
+ * S2-6a: the Free like cap is used up. Says only that the likes refill soon (founder rule 2026-12-04: never
+ * when or how long), offers the plans for unlimited likes, and "Keep browsing" (Pass and the Pineapple
+ * Like stay available).
  */
 @Composable
 internal fun OutOfLikesSheet(
-    resetAtMillis: Long?,
-    nowMillis: Long,
     onGetUnlimitedLikes: () -> Unit,
     onKeepBrowsing: () -> Unit,
-    timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ) {
     PynapliBottomSheet(
         onDismiss = onKeepBrowsing,
@@ -33,7 +30,7 @@ internal fun OutOfLikesSheet(
         PynapliSheetColumn {
             PynapliSheetTitle(text = "You're out of likes")
             Text(
-                text = outOfLikesRefillText(resetAtMillis = resetAtMillis, nowMillis = nowMillis, timeZone = timeZone),
+                text = OUT_OF_LIKES_BODY,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag(SwipeOutOfLikesTags.BODY),
