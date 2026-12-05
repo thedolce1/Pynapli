@@ -214,7 +214,11 @@ fun SwipeScreen(
             if (!stopped) requestedAction = SwipeAction.LIKE
         },
         onLockedLike = { card ->
-            if (!upsellIfReachRefused(card, SwipeAction.LIKE)) stateHolder.stopLikeWhenOutOfLikes(SwipeAction.LIKE)
+            // S2-6a review: the like window has reset since the lock was drawn (the stop finds likes again):
+            // the like goes, through the same exit as the Like button.
+            if (!upsellIfReachRefused(card, SwipeAction.LIKE) && !stateHolder.stopLikeWhenOutOfLikes(SwipeAction.LIKE)) {
+                requestedAction = SwipeAction.LIKE
+            }
         },
         modifier = modifier,
         deckCovered =

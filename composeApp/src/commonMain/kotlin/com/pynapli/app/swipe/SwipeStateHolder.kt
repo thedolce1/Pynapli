@@ -700,7 +700,7 @@ class SwipeStateHolder(
         val current = _state.value
         if (current.likesRemaining == null) return false
         if (!likesExhausted(current.likesRemaining, current.likesResetAtMillis, nowMillis())) {
-            if (current.plainLikeLocked) _state.update { it.copy(likesRemaining = null, likesResetAtMillis = null) }
+            if (current.plainLikeLockedUntilMillis != null) _state.update { it.copy(likesRemaining = null, likesResetAtMillis = null) }
             return false
         }
         _state.update { it.copy(outOfLikes = OutOfLikesUi(resetAtMillis = it.likesResetAtMillis)) }

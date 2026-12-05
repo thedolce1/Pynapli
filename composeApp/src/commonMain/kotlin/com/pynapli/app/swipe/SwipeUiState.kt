@@ -43,9 +43,16 @@ data class SwipeUiState(
 ) {
     // S2-6b: the quick chips' active states come from the filters, never from a stored chip.
     val filters: List<SwipeFilterUi> get() = swipeFilters.quickChips()
-    // S2-6a: a plain like springs back and opens the sheet instead of leaving the deck. The clock check
-    // (a window that has reset) is the state holder's; this only says no like is left as last known.
-    val plainLikeLocked: Boolean get() = likesRemaining != null && likesRemaining <= 0 && likesResetAtMillis != null
+
+    // S2-6a: no like left as last known: until this time a plain like springs back and opens the sheet
+    // instead of leaving the deck. Null: likes are not locked. Clock-aware by design (S2-6a review): the
+    // card compares it with the clock at the moment of the gesture, so the first like after the window
+    // resets goes through even if nothing has recomposed since.
+    val plainLikeLockedUntilMillis: Long?
+        get() = likesResetAtMillis?.takeIf { likesRemaining != null && likesRemaining <= 0 }
+
+    /** S2-6a: a plain like is locked at [nowMillis] (none left, and the window has not reset yet). */
+    fun plainLikeLockedAt(nowMillis: Long): Boolean = likesExhausted(likesRemaining, likesResetAtMillis, nowMillis)
 
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null
