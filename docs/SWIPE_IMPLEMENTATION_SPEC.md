@@ -1146,9 +1146,13 @@ offline while the deck is on screen.
   the profile or a trip starting are not hooked; a watcher keeps the stale "online" dot until that card
   is snapshotted again (it re-enters the window, the socket reopens, or the page is refetched).
 - **Residual: comparing surfaces.** A Grid socket and a Swipe socket asked about the same id can tell
-  `grid_visible` from `swipe_visible`. Since the review a Swipe socket answers only for cards dealt to
-  the viewer, and a dealt card is known to be Swipe-visible anyway (it was dealt), so the comparison
-  reveals nothing a viewer doesn't already have.
+  `grid_visible` from `swipe_visible`: for someone dealt to the viewer, "online" on Swipe with "offline"
+  on the Grid shows they turned the Grid off. Since the review this is limited to cards dealt to the
+  viewer in the last 24 hours (that the person is on Swipe is already known from the deal); for anyone
+  else the Swipe socket only ever answers "offline".
+- **Residual: lookup cost.** The dealt lookup runs once per subscribe frame that changes the watch (a
+  repeat of the same watch reuses it); a client flooding different frames costs one indexed query per
+  frame on its own socket, sequentially. Not throttled further.
 - **Rollout.** Deploy the server before clients ship `surface`: an older server ignores the unknown key
   (`ignoreUnknownKeys`) and would treat a Swipe watch as a Grid watch. During a rolling deploy presence
   transitions don't relay between old and new replicas (the new relay topic); deltas are convenience and

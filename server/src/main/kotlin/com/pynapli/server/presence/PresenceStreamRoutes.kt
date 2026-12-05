@@ -237,8 +237,13 @@ fun Application.configurePresenceStreamRoutes(
                             streamJson.decodeFromString(PresenceStreamSubscribeDto.serializer(), frame.readText())
                         }.getOrNull() ?: continue
                     val requested = presenceWatchFor(payload) ?: continue
-                    // Resolved before it is set: the emitter and the snapshot never see unchecked ids.
-                    subscription.set(resolveSwipeWatch(requested, viewerId, swipeWatchScope))
+                    val current = subscription.get()
+                    // A repeat of the current watch keeps it (and its resolved live ids): the dealt
+                    // lookup runs only when the watch changes. Otherwise resolved before it is set, so
+                    // the emitter and the snapshot never see unchecked ids.
+                    if (requested.surface != current.surface || requested.userIds != current.userIds) {
+                        subscription.set(resolveSwipeWatch(requested, viewerId, swipeWatchScope))
+                    }
                     snapshotSignal.trySend(Unit)
                 }
             } catch (_: ClosedReceiveChannelException) {
