@@ -20,6 +20,14 @@ internal object SwipeTestTags {
 
     // S2-4a: "Show everyone" on a "Matches you" deck that came back empty.
     const val EMPTY_SHOW_EVERYONE = "swipe-empty-show-everyone"
+
+    // S2-6b: the empty deck's "Browse the Grid", its Boost suggestion and "Check again".
+    const val EMPTY_BROWSE_GRID = "swipe-empty-browse-grid"
+    const val EMPTY_USE_BOOST = "swipe-empty-use-boost"
+    const val EMPTY_CHECK_AGAIN = "swipe-empty-check-again"
+
+    // S2-6b: the Likes You and Boost entries at the end of the quick-chip row.
+    const val OPEN_LIKES_YOU = "swipe-open-likes-you"
     const val OFFLINE_DECK = "swipe-offline-deck"
     const val LOADING_DECK = "swipe-loading-deck"
     const val OPEN_PROFILE = "swipe-card-open-profile"

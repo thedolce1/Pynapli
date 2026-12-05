@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,7 +35,9 @@ import com.pynapli.app.design.PynapliErrorState
 import com.pynapli.app.design.SwipeCardTokens
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
+import com.pynapli.app.design.icons.filled.Bolt
 import com.pynapli.app.design.icons.filled.CloudOff
+import com.pynapli.app.design.icons.filled.GridView
 import com.pynapli.app.design.icons.filled.Place
 import com.pynapli.app.design.icons.filled.Refresh
 import com.pynapli.app.design.icons.filled.Style
@@ -43,7 +46,9 @@ import com.pynapli.app.design.icons.filled.Tune
 /**
  * The end of the deck is a destination, not a dead end: it says why it is empty and offers the next
  * move. The server has already run its relaxation pass (FILTERS_SPEC L487-489), so the useful
- * moves are widening filters or swiping somewhere else with Travel mode.
+ * moves are widening filters, swiping somewhere else with Travel mode, or the Grid (S2-6b). At most
+ * three buttons ([emptyDeckActions]); "Check again" and, when a Boost is ready, "Use a Boost" are
+ * text links under them.
  */
 @Composable
 internal fun EmptyDeck(
@@ -54,12 +59,21 @@ internal fun EmptyDeck(
     verifiedCouplesOnly: Boolean = false,
     // S2-4a: set when this "Matches you" deck is empty but "Everyone" would not be.
     onShowEveryone: (() -> Unit)? = null,
+    // S2-6b: switch to the Grid tab; null where there is no Grid to switch to.
+    onBrowseGrid: (() -> Unit)? = null,
+    // S2-6b: set only while the member has a Boost to spend and none is running (opens the Boost sheet).
+    onUseBoost: (() -> Unit)? = null,
 ) {
     val copy =
         emptyDeckCopy(
             filtersActive = filtersActive,
             verifiedCouplesOnly = verifiedCouplesOnly,
             everyoneWouldShowMore = onShowEveryone != null,
+        )
+    val actions =
+        emptyDeckActions(
+            showEveryoneOffered = onShowEveryone != null,
+            gridAvailable = onBrowseGrid != null,
         )
     SwipeDeckStatus(
         icon = Icons.Filled.Style,
@@ -68,56 +82,102 @@ internal fun EmptyDeck(
         message = copy.message,
         modifier = Modifier.testTag(SwipeTestTags.EMPTY_DECK),
     ) {
-        if (onShowEveryone != null) {
-            Button(
-                onClick = onShowEveryone,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .handCursor()
-                        .testTag(SwipeTestTags.EMPTY_SHOW_EVERYONE),
+        actions.forEachIndexed { index, action ->
+            // One primary action, the first; the rest step down.
+            EmptyDeckButton(
+                primary = index == 0,
+                onClick =
+                    when (action) {
+                        EmptyDeckAction.ShowEveryone -> onShowEveryone ?: {}
+                        EmptyDeckAction.Widen -> onOpenFilters
+                        EmptyDeckAction.Travel -> onOpenTravel
+                        EmptyDeckAction.BrowseGrid -> onBrowseGrid ?: {}
+                    },
+                testTag = action.testTag,
             ) {
-                Text(SHOW_EVERYONE_LABEL)
+                action.icon?.let { icon ->
+                    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text(action.label(filtersActive))
             }
         }
-        val widenContent: @Composable RowScope.() -> Unit = {
-            Icon(imageVector = Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(if (filtersActive) "Widen filters" else "Widen your search")
-        }
-        // One primary action: when "Show everyone" is offered it leads, and widening steps down.
-        if (onShowEveryone != null) {
-            OutlinedButton(
-                onClick = onOpenFilters,
-                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
-                content = widenContent,
-            )
-        } else {
-            Button(
-                onClick = onOpenFilters,
-                modifier = Modifier.fillMaxWidth().handCursor().testTag(SwipeTestTags.EMPTY_WIDEN_FILTERS),
-                content = widenContent,
-            )
-        }
-        OutlinedButton(
-            onClick = onOpenTravel,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .handCursor()
-                    .testTag(SwipeTestTags.EMPTY_TRAVEL),
-        ) {
-            Icon(imageVector = Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text("Try Travel mode")
-        }
-        TextButton(onClick = onRefresh, modifier = Modifier.handCursor()) {
-            Icon(imageVector = Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(6.dp))
-            Text("Check again")
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onRefresh, modifier = Modifier.handCursor().testTag(SwipeTestTags.EMPTY_CHECK_AGAIN)) {
+                Icon(imageVector = Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("Check again")
+            }
+            onUseBoost?.let { useBoost ->
+                TextButton(onClick = useBoost, modifier = Modifier.handCursor().testTag(SwipeTestTags.EMPTY_USE_BOOST)) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = PynapliColors.Accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(USE_BOOST_LABEL)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun EmptyDeckButton(
+    primary: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (primary) {
+        Button(onClick = onClick, modifier = Modifier.fillMaxWidth().handCursor().testTag(testTag), content = content)
+    } else {
+        OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth().handCursor().testTag(testTag), content = content)
+    }
+}
+
+/** The empty deck's buttons, in order (S2-6b). */
+internal enum class EmptyDeckAction(
+    val testTag: String,
+    val icon: ImageVector?,
+) {
+    ShowEveryone(SwipeTestTags.EMPTY_SHOW_EVERYONE, null),
+    Widen(SwipeTestTags.EMPTY_WIDEN_FILTERS, Icons.Filled.Tune),
+    Travel(SwipeTestTags.EMPTY_TRAVEL, Icons.Filled.Place),
+    BrowseGrid(SwipeTestTags.EMPTY_BROWSE_GRID, Icons.Filled.GridView),
+    ;
+
+    fun label(filtersActive: Boolean): String =
+        when (this) {
+            ShowEveryone -> SHOW_EVERYONE_LABEL
+            Widen -> if (filtersActive) "Widen filters" else "Widen your search"
+            Travel -> "Try Travel mode"
+            BrowseGrid -> BROWSE_GRID_LABEL
+        }
+}
+
+/**
+ * At most three buttons (S2-6b): "Show everyone" when offered, else "Widen"; then Travel; then
+ * "Browse the Grid". "Widen" stays reachable from the header's Filters, so it only comes back as the
+ * third button when "Show everyone" leads and there is no Grid to offer.
+ */
+internal fun emptyDeckActions(
+    showEveryoneOffered: Boolean,
+    gridAvailable: Boolean,
+): List<EmptyDeckAction> =
+    buildList {
+        add(if (showEveryoneOffered) EmptyDeckAction.ShowEveryone else EmptyDeckAction.Widen)
+        add(EmptyDeckAction.Travel)
+        when {
+            gridAvailable -> add(EmptyDeckAction.BrowseGrid)
+            showEveryoneOffered -> add(EmptyDeckAction.Widen)
+        }
+    }
+
+internal const val BROWSE_GRID_LABEL = "Browse the Grid"
+internal const val USE_BOOST_LABEL = "Use a Boost"
 
 internal const val SHOW_EVERYONE_LABEL = "Show everyone"
 

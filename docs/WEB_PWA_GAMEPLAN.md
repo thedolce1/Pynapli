@@ -51,6 +51,7 @@ Every surface is designed per window size class. Large screens get desktop-nativ
 | Push | FCM | Deferred (Web Push is post-v1) |
 | Deep links | Android intents | URL routes + history (`PynapliRoutes`, `WebUrlRouter`, webpack `historyApiFallback`); deep links queue until authenticated |
 | Install | Play Store | Manifest + `beforeinstallprompt` + in-app install pill |
+| Swipe filters and offline swipe queue | SQLDelight `app_meta` | S2-6b: filters in `localStorage` (`localStorageSwipeFilterStore`), owner-bound and cleared on sign-out like the Grid's; queued swipes in `sessionStorage` (`sessionStorageSwipeActionQueueStore`), like the Grid card cache: owner-keyed, survive a reload but not a closed tab, nothing about the swiped person lingers on a shared computer; a corrupted payload is deleted |
 
 ### Window size classes (the "not a stretched phone app" contract)
 

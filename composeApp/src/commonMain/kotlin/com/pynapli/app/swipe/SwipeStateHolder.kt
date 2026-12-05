@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class SwipeStateHolder(
     private val repository: SwipeRepository,
@@ -28,6 +30,8 @@ class SwipeStateHolder(
     private val browsePlaceLabel: () -> String? = { null },
     // Wall clock (survives device sleep, unlike a monotonic mark) for the deck's age (S2-1).
     private val nowMillis: () -> Long = ::swipeNowMillis,
+    // S2-6b: the solo deck's filters across cold starts, bound to the signed-in account.
+    private val filterStore: SwipeFilterStore = NoOpSwipeFilterStore,
 ) {
     private val _state = MutableStateFlow(SwipeUiState())
     val state: StateFlow<SwipeUiState> = _state.asStateFlow()
@@ -77,6 +81,7 @@ class SwipeStateHolder(
         _deckStale.value = false
         val effectiveOwnerUserId = ownerUserId.normalizedOwnerUserId() ?: restoredQueueOwnerUserId
         restorePendingActions(effectiveOwnerUserId)
+        restoreFiltersOnce()
         val current = _state.value
         val swipeFilters = current.swipeFilters
         _state.update {
@@ -137,6 +142,8 @@ class SwipeStateHolder(
                     )
                 }
                 if (ageGated) {
+                    // Remembered without them, so a cold start does not ask (and get refused) again.
+                    persistFilters(_state.value.swipeFilters)
                     load(ownerUserId)
                     // Say why the lifestyle tags went, as the inline notice over the deck, unless the re-ask failed
                     // for another reason or came back empty (an error there would replace the empty deck).
@@ -228,23 +235,19 @@ class SwipeStateHolder(
         }
     }
 
-    suspend fun selectFilter(type: SwipeFilterType) {
-        val selected = _state.value.filters.firstOrNull { it.type == type } ?: return
-        if (selected.active) {
-            _state.update { it.copy(paywallMessage = null) }
-            return
+    /**
+     * A quick chip (S2-6b): a toggle on the member's own filters (SwipeFilterPresets.kt `chipTap`).
+     * Returns [SwipeChipTap.OpenAgeFilter] when "Age" has no range to clear, so the screen opens the
+     * filter sheet on its Age section; nothing changes here then.
+     */
+    suspend fun selectFilter(type: SwipeFilterType): SwipeChipTap {
+        restoreFiltersOnce()
+        val tap = _state.value.swipeFilters.chipTap(type)
+        when (tap) {
+            is SwipeChipTap.Apply -> applyFilters(tap.filters)
+            SwipeChipTap.OpenAgeFilter, SwipeChipTap.NoChange -> _state.update { it.copy(paywallMessage = null) }
         }
-        _state.update {
-            it.copy(
-                filters = it.filters.withActiveFilter(type),
-                // "Matches you / Everyone" is a deck mode, kept across the quick presets.
-                swipeFilters = type.toPresetFilters().copy(showEveryone = it.swipeFilters.showEveryone),
-                paywallMessage = null,
-                errorCode = null,
-                errorMessage = null,
-            )
-        }
-        load()
+        return tap
     }
 
     /**
@@ -254,14 +257,16 @@ class SwipeStateHolder(
     suspend fun setShowEveryone(showEveryone: Boolean) {
         val current = _state.value.swipeFilters
         if (current.showEveryone == showEveryone) return
+        val updated = current.copy(showEveryone = showEveryone)
         _state.update {
             it.copy(
-                swipeFilters = current.copy(showEveryone = showEveryone),
+                swipeFilters = updated,
                 paywallMessage = null,
                 errorCode = null,
                 errorMessage = null,
             )
         }
+        persistFilters(updated)
         load()
     }
 
@@ -280,16 +285,63 @@ class SwipeStateHolder(
      * for changes").
      */
     suspend fun applyFilters(filters: SwipeFilters) {
+        // A choice made before the stored filters came back wins over them.
+        filtersRestored = true
         _state.update {
             it.copy(
                 swipeFilters = filters,
-                filters = it.filters.withActiveFilter(SwipeFilterType.ForYou),
                 paywallMessage = null,
                 errorCode = null,
                 errorMessage = null,
             )
         }
+        persistFilters(filters)
         load()
+    }
+
+    // S2-6b filter persistence, the Grid's mechanics (GridStateHolder.restoreFiltersOnce).
+    private var filtersRestored = false
+    private var persistedFilters: SwipeFilters? = null
+
+    /** Bumped by [clearFiltersForSignOut]: a read or write begun before it belongs to the old account. */
+    private var filterAccountEpoch = 0
+
+    /** Serialises store reads, writes and the sign-out clear, so a clear always lands last. */
+    private val filterStoreLock = Mutex()
+
+    /** Cold start: the member's last filters come back before the first deck query asks with them. */
+    private suspend fun restoreFiltersOnce() {
+        if (filtersRestored) return
+        filtersRestored = true
+        val epoch = filterAccountEpoch
+        val saved = filterStoreLock.withLock { runCatchingCancellable { filterStore.load() }.getOrNull() } ?: return
+        if (epoch != filterAccountEpoch) return
+        persistedFilters = saved
+        // Only into untouched filters: a choice made meanwhile wins over the stored one.
+        _state.update { if (it.swipeFilters == SwipeFilters.defaults) it.copy(swipeFilters = saved) else it }
+    }
+
+    private suspend fun persistFilters(filters: SwipeFilters) {
+        val epoch = filterAccountEpoch
+        if (filters == persistedFilters) return
+        persistedFilters = filters
+        filterStoreLock.withLock {
+            // Signed out while waiting: never write the previous account's choices back.
+            if (epoch == filterAccountEpoch) runCatchingCancellable { filterStore.save(filters) }
+        }
+    }
+
+    /**
+     * Signed out (or the session died): forget this account's Swipe filters, in memory and on the
+     * device, so the next account starts from its own. The deck and the swipe queue are not touched
+     * here (the queue is owner-keyed already).
+     */
+    suspend fun clearFiltersForSignOut() {
+        filterAccountEpoch += 1
+        filtersRestored = false
+        persistedFilters = null
+        _state.update { it.copy(swipeFilters = SwipeFilters.defaults, everyoneWouldShowMore = false) }
+        filterStoreLock.withLock { runCatchingCancellable { filterStore.clear() } }
     }
 
     suspend fun like() = act(SwipeAction.LIKE)

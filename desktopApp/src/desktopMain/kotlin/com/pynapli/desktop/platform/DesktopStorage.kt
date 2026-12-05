@@ -10,8 +10,8 @@ import java.nio.file.Paths
  * Plain files, not SQLDelight, and deliberately so — the web shell already established that a
  * non-SQLDelight store is fine for a shell whose job is not offline-first, and adding a SQLDelight
  * JVM driver would pull a new dependency into the version catalog for a target that exists to
- * iterate on UI. `NoOpGridSnapshotStore` / `NoOpSwipeActionQueueStore` cover the caches the mobile
- * shells persist, exactly as they do on web.
+ * iterate on UI. `NoOpGridSnapshotStore` covers the Grid card cache the mobile shells persist, as on
+ * web; the Grid and Swipe filters and the offline swipe queue (S2-6b) are blobs here.
  *
  * NOT a secure store. Values land in a normal file with no encryption, which is why
  * [DesktopSessionStore] is gated to local/dev config only — see the guard in `DesktopRuntimeConfig`.

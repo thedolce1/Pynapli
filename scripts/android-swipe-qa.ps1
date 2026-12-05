@@ -523,6 +523,11 @@ Wait-ForAnyText @("For You", "Like") 20 | Out-Null
 # No Wait-ForAnyText @("For You", "Like") here: both strings are permanently on screen, so that
 # "wait" returned instantly and let the next tap fire mid-switch. Tap-DeckTab polls for the tab row
 # itself, and the assertion below waits on partner names, which are real Linked-deck content.
+# S2-6b: the chips are toggles and Swipe filters persist, so with -KeepAppData a previous run can
+# leave Linked on and this tap would turn it off. "For You" first clears the chip filters (a no-op
+# when they are already clear), then "Linked" turns it on.
+Tap-DeckTab "For You"
+Start-Sleep -Milliseconds 1500
 Tap-DeckTab "Linked"
 Wait-ForAnyText @("Maya", "Alex", "Jules", "Rae") 45 | Out-Null
 Start-Sleep -Milliseconds 1000

@@ -76,6 +76,14 @@ internal fun SwipeScreenContent(
     onShowEveryone: () -> Unit = {},
     // S2-4b: the viewer's own tags (Profile Hub state), for the cards' "In common" row.
     viewerTags: ProfileTagSet? = null,
+    // S2-6b: Likes You (Activity's Flirts) with its unseen-like count, and the shared Boost control,
+    // at the end of the chip row; null hides each.
+    likesYouCount: Int = 0,
+    onOpenLikesYou: (() -> Unit)? = null,
+    boostControl: (@Composable () -> Unit)? = null,
+    // S2-6b: the empty deck's "Browse the Grid" and, while a Boost is ready, "Use a Boost".
+    onBrowseGrid: (() -> Unit)? = null,
+    onUseBoost: (() -> Unit)? = null,
 ) {
     // Desktop stage (WEB_PWA_GAMEPLAN.md W4): wide panes center the deck at a card-
     // comfortable width instead of stretching one hero card across a monitor, and the
@@ -162,6 +170,9 @@ internal fun SwipeScreenContent(
             SwipeFilterRow(
                 filters = state.filters,
                 onFilterSelected = onFilterSelected,
+                likesYouCount = likesYouCount,
+                onOpenLikesYou = onOpenLikesYou,
+                boostControl = boostControl,
             )
             state.paywallMessage?.let { message ->
                 SwipePaywallRow(
@@ -203,6 +214,8 @@ internal fun SwipeScreenContent(
                 onLockedLike = onLockedLike,
                 onShowEveryone = onShowEveryone,
                 viewerTags = viewerTags,
+                onBrowseGrid = onBrowseGrid,
+                onUseBoost = onUseBoost,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -301,6 +314,8 @@ private fun SwipeDeckArea(
     onLockedLike: (SwipeCardDto) -> Unit = {},
     onShowEveryone: () -> Unit = {},
     viewerTags: ProfileTagSet? = null,
+    onBrowseGrid: (() -> Unit)? = null,
+    onUseBoost: (() -> Unit)? = null,
 ) {
     Box(
         modifier = modifier,
@@ -331,6 +346,8 @@ private fun SwipeDeckArea(
                         onShowEveryone.takeIf {
                             state.everyoneWouldShowMore && !state.swipeFilters.showEveryone
                         },
+                    onBrowseGrid = onBrowseGrid,
+                    onUseBoost = onUseBoost,
                 )
             }
             else -> {

@@ -175,11 +175,8 @@ data class SwipeFilters(
 
         val defaults: SwipeFilters = SwipeFilters()
 
-        // Quick chip presets the screen currently exposes. The sheet (Phase C2+)
-        // will mutate SwipeFilters directly; presets stay as one-tap shortcuts.
-        val forYou: SwipeFilters = defaults
-        val linkedOnly: SwipeFilters = defaults.copy(linked = true)
-        val ageRange: SwipeFilters = defaults.copy(minimumAge = 30, maximumAge = 55)
+        // The quick chips (For You / Linked / Age) are toggles on these filters, not presets that
+        // replace them (S2-6b): SwipeFilterPresets.kt `chipTap`.
 
         /**
          * Inverse of `toSwipeDeckRequest`. Unknown discovery_style / intent /

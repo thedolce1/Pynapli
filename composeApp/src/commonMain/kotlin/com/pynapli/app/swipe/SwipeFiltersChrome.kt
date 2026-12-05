@@ -169,6 +169,7 @@ internal fun SwipeSheetChip(
 
 internal object SwipeFilterTags {
     const val SHEET = "swipe-filters-sheet"
+    const val AGE_SECTION = "swipe-filters-age-section"
     const val APPLY = "swipe-filters-sheet-apply"
     const val CLEAR_ALL = "swipe-filters-sheet-clear-all"
     const val OPEN_SHEET = "swipe-filters-open-sheet"

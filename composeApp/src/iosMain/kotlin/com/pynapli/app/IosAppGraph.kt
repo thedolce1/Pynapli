@@ -16,6 +16,7 @@ import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
 import com.pynapli.app.swipe.ApiSwipeRepository
 import com.pynapli.app.swipe.SqlDelightSwipeActionQueueStore
+import com.pynapli.app.swipe.sqlDelightSwipeFilterStore
 import com.pynapli.shared.auth.AuthRepository
 import com.pynapli.shared.auth.KeychainSessionTokenCipher
 import com.pynapli.shared.auth.SessionInvalidationBus
@@ -177,6 +178,12 @@ class IosAppGraph(
                         ?.userId
                 },
             swipeQueueStore = SqlDelightSwipeActionQueueStore(database),
+            // S2-6b: the Swipe filters, bound to the signed-in account like the Grid's.
+            swipeFilterStore =
+                sqlDelightSwipeFilterStore(database) {
+                    authStateHolder.state.value.session
+                        ?.userId
+                },
             swipeRepository = ApiSwipeRepository(apiClient),
             // Read-only Store for the first iOS release; StoreKit 2 is a later slice.
             storePurchaseGateway = UnavailableStorePurchaseGateway(),

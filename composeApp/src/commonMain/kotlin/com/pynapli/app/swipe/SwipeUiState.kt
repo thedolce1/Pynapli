@@ -8,7 +8,6 @@ import com.pynapli.shared.network.dto.SwipeCardDto
 data class SwipeUiState(
     val deckSessionId: String? = null,
     val cards: List<SwipeCardDto> = emptyList(),
-    val filters: List<SwipeFilterUi> = defaultSwipeFilters,
     val swipeFilters: SwipeFilters = SwipeFilters.defaults,
     val isLoading: Boolean = false,
     val isSubmitting: Boolean = false,
@@ -37,6 +36,9 @@ data class SwipeUiState(
     // state offers "Show everyone". Set by a fresh deck only.
     val everyoneWouldShowMore: Boolean = false,
 ) {
+    // S2-6b: the quick chips' active states come from the filters, never from a stored chip.
+    val filters: List<SwipeFilterUi> get() = swipeFilters.quickChips()
+
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null
     val actionQueueFull: Boolean get() = pendingActionCount >= pendingActionLimit
