@@ -171,6 +171,16 @@ interface PsyncSessionRepository {
         targetUserIds: List<UUID>,
     ): Set<UUID>
 
+    /**
+     * P-1: of [targetUserIds], the dealt cards no longer valid for the couple [partnerUserIds]: the target
+     * fails Swipe's eligibility rule, or either partner blocks, is blocked by, hid or reported them
+     * (psyncInvalidTargets). Abstract on purpose, with no default, so nothing can fail open.
+     */
+    suspend fun invalidDeckTargets(
+        partnerUserIds: List<UUID>,
+        targetUserIds: List<UUID>,
+    ): Set<UUID>
+
     /** The shared ordered deck cards for a session (position ascending). */
     suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard>
 
@@ -233,6 +243,8 @@ interface PsyncSessionRepository {
      * the session to be `active` or `paused`; if it is already `completed` this is an idempotent
      * no-op (no re-resolution) that returns the current session. [likeCapFor] gives a participant's
      * like cap (S2-6a review, Free): a like one partner sent alone counts against it at resolution.
+     * [hiddenFromFor] gives the people hiding from a participant, so the completion can freeze each
+     * participant's dropped-and-unanswered count (P-1, PsyncSessionParticipant.finalDroppedUnanswered).
      */
     suspend fun complete(
         sessionId: UUID,
@@ -240,6 +252,7 @@ interface PsyncSessionRepository {
         now: Instant,
         matchIdFactory: () -> UUID = UUID::randomUUID,
         likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
+        hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
     ): CompleteOutcome
 
     /** Marks match side-effect outbox rows delivered by the fast path. No-op without an outbox. */

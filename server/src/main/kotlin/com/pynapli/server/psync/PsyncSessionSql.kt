@@ -69,4 +69,5 @@ internal fun ResultSet.toParticipant(): PsyncSessionParticipant =
         approved = getBoolean("approved"),
         started = getBoolean("started"),
         displayName = getString("display_name"),
+        finalDroppedUnanswered = getInt("final_dropped_unanswered").takeUnless { wasNull() },
     )

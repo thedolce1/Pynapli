@@ -174,7 +174,9 @@ internal fun psyncStatusFor(code: String): HttpStatusCode =
         "PSYNC_DECK_EMPTY",
         "PSYNC_LOCATION_CHANGED",
         -> HttpStatusCode.Conflict
-        "PSYNC_NUDGE_COOLDOWN" -> HttpStatusCode.TooManyRequests
+        "PSYNC_NUDGE_COOLDOWN",
+        "RATE_LIMITED",
+        -> HttpStatusCode.TooManyRequests
         "PSYNC_NOT_PARTICIPANT",
         "PSYNC_DECK_SIZE_NOT_ALLOWED",
         "AGE_VERIFICATION_REQUIRED",

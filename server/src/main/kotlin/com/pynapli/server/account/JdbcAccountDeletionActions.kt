@@ -46,6 +46,14 @@ internal class JdbcAccountDeletionActions(
                     connection.rollback()
                     return@withConnection null
                 }
+                // P-1: Psync sessions are cancelled FIRST, before anything below takes a key-strength lock on
+                // the users row (anonymizeUserIdentity nulls the UNIQUE email_hash, phone_hash and
+                // firebase_uid, which takes FOR UPDATE; markUserDeleted above changes no key column, so it
+                // holds only FOR NO KEY UPDATE). A Psync completion holds its session row while its
+                // swipe_actions / matches inserts take FOR KEY SHARE on this user: cancelling after the
+                // anonymisation would wait on that session row while the completion waits on this user row,
+                // a deadlock. Session rows first, users key lock second, the order the completion takes.
+                connection.cancelLivePsyncSessionsOf(userId)
 
                 hideProfile(connection, userId)
                 removeFromDiscovery(connection, userId)
@@ -67,9 +75,9 @@ internal class JdbcAccountDeletionActions(
                 val softDeletedMediaCount = softDeleteOwnedMedia(connection, userId)
                 val revokedSessionCount = revokeSessions(connection, userId)
                 disablePushDevices(connection, userId)
-                // Nothing they started keeps running for other people: live Tonight sessions end,
-                // Psync sessions are cancelled (their likes are never delivered), and pushes still
-                // queued to or about them are dropped.
+                // Nothing they started keeps running for other people: live Tonight sessions end
+                // (Psync sessions were cancelled first, above: their likes are never delivered), and
+                // pushes still queued to or about them are dropped.
                 endLiveSessions(connection, userId)
                 dropPendingNotifications(connection, userId)
                 recordDeletionEvent(connection, userId, revokedSessionCount)
@@ -143,7 +151,7 @@ internal class JdbcAccountDeletionActions(
                 statement.setObject(1, userId)
                 statement.executeUpdate()
             }
-        connection.cancelLivePsyncSessionsOf(userId)
+        // Psync sessions were already cancelled at the start of the transaction (deleteAccount, P-1).
         connection.deleteSafetyCheckInDataOf(userId)
         // Tonight venue suggestions still pending under their name (T4a).
         connection.eraseTonightVenueDataOf(userId, tonightVenueReportTokens)

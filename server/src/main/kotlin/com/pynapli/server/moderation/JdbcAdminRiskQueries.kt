@@ -101,6 +101,15 @@ internal fun Connection.activeOrPausedUserExists(userId: UUID): Boolean =
         }
     }
 
+/**
+ * The member's status, row-locked for a status change. FOR NO KEY UPDATE, not FOR UPDATE: the lock only
+ * serialises status writes (and the UPDATE that follows changes no key column, so it takes this same
+ * mode), while FOR UPDATE would also block every FK check on the row (FOR KEY SHARE). That mattered once a
+ * ban started cancelling Psync sessions (P-1): a Psync completion holds its session row and inserts
+ * `swipe_actions` and `matches` rows whose FK takes KEY SHARE on this user, while the ban, holding this
+ * lock, waits for that session row. With FOR UPDATE each waited on the other (a deadlock); with FOR NO KEY
+ * UPDATE the completion's FK checks pass, it commits, and the ban then cancels nothing that is ended.
+ */
 internal fun Connection.lockUserStatus(userId: UUID): String? =
     prepareStatement(
         """
@@ -109,7 +118,7 @@ internal fun Connection.lockUserStatus(userId: UUID): String? =
         WHERE id = ?
           AND deleted_at IS NULL
           AND status <> 'deleted'
-        FOR UPDATE
+        FOR NO KEY UPDATE
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)

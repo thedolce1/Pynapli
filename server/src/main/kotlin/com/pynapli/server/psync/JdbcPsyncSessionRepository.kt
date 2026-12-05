@@ -115,6 +115,11 @@ class JdbcPsyncSessionRepository(
         targetUserIds: List<UUID>,
     ): Set<UUID> = dataSource.psyncLiveTonightTargets(viewers, targetUserIds)
 
+    override suspend fun invalidDeckTargets(
+        partnerUserIds: List<UUID>,
+        targetUserIds: List<UUID>,
+    ): Set<UUID> = dataSource.psyncInvalidDeckTargets(partnerUserIds, targetUserIds)
+
     override suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard> = dataSource.listPsyncDeckCards(json, sessionId)
 
     override suspend fun listActionsForActor(
@@ -157,7 +162,8 @@ class JdbcPsyncSessionRepository(
         now: Instant,
         matchIdFactory: () -> UUID,
         likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap?,
-    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory, likeCapFor)
+        hiddenFromFor: suspend (UUID) -> Set<UUID>,
+    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory, likeCapFor, hiddenFromFor)
 
     override suspend fun markSideEffectsDelivered(
         ids: List<UUID>,

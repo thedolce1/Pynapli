@@ -79,6 +79,18 @@ class SocialActionRiskCoverageTest {
             val acceptError =
                 runCatching { service.accept(UUID.randomUUID(), userId) }.exceptionOrNull()
             assertEquals("RISK_RESTRICTED", (acceptError as PsyncException).code)
+
+            // Psync P-1 (M7): a swipe in a session is an outbound social action too, as in solo Swipe.
+            val submitError =
+                runCatching {
+                    service.submitAction(
+                        UUID.randomUUID(),
+                        userId,
+                        com.pynapli.shared.network.dto
+                            .SubmitPsyncActionRequestDto(cardToken = "any", action = "like"),
+                    )
+                }.exceptionOrNull()
+            assertEquals("RISK_RESTRICTED", (submitError as PsyncException).code)
         }
 
     @Test

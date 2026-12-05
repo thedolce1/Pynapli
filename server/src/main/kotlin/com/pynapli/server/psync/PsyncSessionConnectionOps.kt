@@ -147,7 +147,7 @@ internal fun Connection.loadParticipants(
     val sql =
         if (withDisplayNames) {
             """
-            SELECT p.user_id, p.role, p.consent_status, p.approved, p.started,
+            SELECT p.user_id, p.role, p.consent_status, p.approved, p.started, p.final_dropped_unanswered,
                    COALESCE(NULLIF(TRIM(pr.display_name), ''), 'New member') AS display_name
             FROM psync_session_participants p
             LEFT JOIN profiles pr ON pr.user_id = p.user_id
@@ -156,7 +156,7 @@ internal fun Connection.loadParticipants(
             """.trimIndent()
         } else {
             """
-            SELECT user_id, role, consent_status, approved, started, NULL AS display_name
+            SELECT user_id, role, consent_status, approved, started, final_dropped_unanswered, NULL AS display_name
             FROM psync_session_participants
             WHERE session_id = ?
             ORDER BY role ASC, user_id ASC
