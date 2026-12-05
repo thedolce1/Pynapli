@@ -200,6 +200,11 @@ function Open-SwipeTab {
 function Open-LinkedSwipeCards {
     # Tap-DeckTab, not Tap-Text: "Linked" is also a badge on linked-partner cards, so a substring
     # tap can hit the card instead of the tab before the tab row settles (see the module comment).
+    # S2-6b: the chips are toggles and Swipe filters persist, so with -KeepAppData a previous run can
+    # leave Linked on and this tap would turn it off. "For You" first clears the chip filters (a no-op
+    # when they are already clear), then "Linked" turns it on.
+    Tap-DeckTab "For You"
+    Start-Sleep -Milliseconds 1500
     Tap-DeckTab "Linked"
     $linkedWait = Wait-ForAnyText @("Maya", "Alex", "Jules", "Rae") 45
     Start-Sleep -Milliseconds 900
