@@ -47,7 +47,7 @@ internal object SubscriptionCatalog {
                 features =
                     listOf(
                         "Expanded grid",
-                        "More swipe likes",
+                        "Unlimited likes",
                         "Rewind",
                         "More Activity reveal",
                         "Saved filters",
@@ -63,6 +63,7 @@ internal object SubscriptionCatalog {
                 playStoreProductId = SubscriptionProductId.PLAY_SELECT_MONTHLY,
                 features =
                     listOf(
+                        "Unlimited likes",
                         "Full activity reveal",
                         "Incognito",
                         "Travel mode",
