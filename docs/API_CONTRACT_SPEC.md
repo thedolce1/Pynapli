@@ -305,7 +305,7 @@ Written 2026-11-30, not yet built or run. Bearer-authed, free for photo-verified
 
 ### Profile gender (`PATCH /v1/me/profile`, S2-4c, 2026-12-03)
 
-Written, not yet built or run. Rules: PROFILE_SETTINGS_SPEC (gender, change lock).
+Shipped #266. Rules: PROFILE_SETTINGS_SPEC (gender, change lock).
 
 - `gender` is one of `man`, `woman`, `trans_man`, `trans_woman`, `non_binary` (trimmed, lowercased).
   Anything else, `self_describe` included, is `400 INVALID_GENDER`. Absent (null) = unchanged. `""`
@@ -506,7 +506,7 @@ depth".
   is null without one and never sent without the flag. Ordinary likes set nothing. Older clients ignore
   both fields. The rewound card (`SwipeRewindResponseDto.card`) sends false and null: a Pineapple card
   the viewer passes and rewinds comes back unbadged (it is badged again on a later deck).
-- S2-4a mutual match (2026-12-03; written, not yet built or run): `SwipeDeckRequestDto.showEveryone`
+- S2-4a mutual match (2026-12-03; shipped #265): `SwipeDeckRequestDto.showEveryone`
   (Boolean, default false = "Matches you": only people who fit the viewer's "Looking for" and are looking
   for someone like the viewer; true = "Everyone"). Part of the deck scope, so a cursor from the other mode
   is refused like any changed filter; ignored on Psync decks (always "Everyone").
@@ -701,6 +701,18 @@ WebSockets are never the sole authority; clients refetch canonical state on reco
 full grid reorders or a partner's individual Psync swipes. Auth rules:
 [BACKEND_ARCHITECTURE_SPEC.md](BACKEND_ARCHITECTURE_SPEC.md#realtime).
 
+Presence subscribe frame (client to server): `PresenceStreamSubscribeDto { userIds, surface? }`. Each
+frame replaces the socket's watch. `surface` missing (or `"grid"`) watches with the Grid's eligibility,
+at most 200 ids; `"swipe"` (S2-7) with the Swipe deck's (`swipe_visible`), at most 12 ids, and live only
+for ids dealt to the viewer in the last 24 hours and not unmatched (a card's owner or the partner shown
+on it; S2-7 reviews; read again every 5 minutes on a long-lived socket, and an id that drops out is sent
+the ordinary "offline" frame); any other value is ignored. Non-eligible, never-dealt, blocked or hiding ids answer the same
+"offline" snapshot frame as anyone offline and get no transitions (SWIPE_IMPLEMENTATION_SPEC "Live
+presence on the deck"). Deltas to clients stay `PresenceDeltaDto`; the surfaces a transition is live on
+are server-internal. An account may hold 10 presence sockets per replica, at most 5 watching each surface
+(counted from a socket's first frame; other streams 5). Deploy the server before clients that send `surface`: an older server ignores the
+unknown key and would treat a Swipe watch as a Grid watch.
+
 Presence (plan G2, 2026-11-24; privacy review 2026-11-25): any authenticated HTTP request and a
 realtime socket **opening** mark the caller online for 15 minutes; a socket's periodic re-auth does not.
 `POST /v1/presence/heartbeat` (re-added; bearer auth, no body, `204` with no body, echoes nobody's
@@ -743,7 +755,7 @@ TONIGHT_VENUE_SUGGESTION_NOT_PENDING`, `400 INVALID_TONIGHT_VENUE | INVALID_TONI
 TONIGHT_VENUE_PUBLIC_BUSINESS_REQUIRED | INVALID_REVIEW_CURSOR`. OSM-driven moves back to review are
 audited as `tonight_venue.osm_changed_review` by `system:tonight-venue-loader`.
 
-Gender support (S2-4c, 2026-12-03, written, not yet built or run), under the user lookup's gate
+Gender support (S2-4c, 2026-12-03, shipped #266), under the user lookup's gate
 (registered when an admin token is configured; senior admin + step-up MFA + `X-Admin-Reason`):
 `POST /v1/admin/users/{userId}/gender` with `AdminSetGenderRequestDto {gender}` sets a member's gender
 past the in-app lock (one of the five, else `400 INVALID_GENDER`; `404 USER_NOT_FOUND`; `400

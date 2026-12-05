@@ -2,6 +2,7 @@ package com.pynapli.server.presence
 
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.realtime.RealtimeFanout
+import com.pynapli.server.realtime.StreamConnectionLimiter
 import com.pynapli.server.realtime.authenticateStream
 import com.pynapli.server.realtime.installRealtimeWebSocketsIfNeeded
 import com.pynapli.server.realtime.streamJson
@@ -21,15 +22,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
+import java.time.Clock
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Most ids one presence socket may watch. A Grid screen subscribes to its visible cards (a few pages at
  * most); a longer list is cut to the first [MAX_PRESENCE_SUBSCRIPTION] distinct valid ids, so the
- * stream can't be used to watch a large list of members at once. The stream carries transitions, only
- * for broadcastable members (PresenceVisibility), plus, with a [PresenceSnapshotService], the current
+ * stream can't be used to watch a large list of members at once. Each socket watches one surface
+ * (S2-7: the Grid, or the Swipe deck with [MAX_SWIPE_PRESENCE_SUBSCRIPTION]). The stream carries
+ * transitions, only for members that surface could show (PresenceVisibility), plus, with a [PresenceSnapshotService], the current
  * state of the ids each subscription adds (at most one snapshot per [PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS]).
  */
 const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
@@ -41,13 +46,133 @@ const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
  */
 const val PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS: Long = 1_000L
 
-internal fun parseSubscription(userIds: List<String>): Set<UUID> =
+/** After a failed snapshot (a read failed), the socket tries again on its own this much later. */
+const val PRESENCE_SNAPSHOT_RETRY_MILLIS: Long = 30_000L
+
+/**
+ * Most ids one Swipe presence subscription may watch (S2-7). The app watches the top card and the next
+ * two, plus their linked partners (six ids); the tighter cap keeps the Swipe surface, whose gate admits
+ * members the Grid never shows, from being used to watch a list of members.
+ */
+const val MAX_SWIPE_PRESENCE_SUBSCRIPTION: Int = 12
+
+/**
+ * Presence sockets one account may hold per replica (S2-7 review). Higher than the other streams'
+ * MAX_STREAMS_PER_USER: the Grid and the Swipe deck each open their own presence socket on the same
+ * path, so a member on a few devices would otherwise evict their own sockets in a loop. Each surface has
+ * its own cap inside it ([MAX_PRESENCE_STREAMS_PER_SURFACE]).
+ */
+const val MAX_PRESENCE_STREAMS_PER_USER: Int = 10
+
+/**
+ * Presence sockets one account may hold per surface per replica (S2-7 second review), inside the total
+ * above: 5 watching the Grid and 5 watching the Swipe deck, the other streams' per-account cap each. So
+ * the higher total never lets one account watch more Grid ids than before S2-7 (5 x 200). A socket is
+ * counted against a surface from its first subscribe frame (it watches nothing before), and moves to
+ * the other count when a frame switches its surface; over the cap, that surface's oldest socket closes
+ * (TOO_MANY_STREAMS), as for the total.
+ */
+const val MAX_PRESENCE_STREAMS_PER_SURFACE: Int = 5
+
+/** The connection limiter's key for [surface]'s presence sockets (separate from the path's total). */
+private fun presenceSurfaceStreamKey(surface: PresenceSurface): String = "/v1/presence/stream#${surface.wire}"
+
+/**
+ * How long a Swipe watch's resolved live ids are trusted (S2-7 second review). The dealt lookup reads
+ * "dealt in the last 24 hours, not unmatched" at one moment, and a socket can stay open for days with
+ * the same watch, so it is read again once the answer is older than this: before the next transition
+ * is forwarded, and on a repeated frame. Five minutes: a card stays live at most 5 minutes past its 24
+ * hours (0.35%) and an unmatch stops the dots within 5 minutes, for at most one indexed query per Swipe
+ * socket per 5 minutes (the app's watch changes as the deck advances, which resolves it afresh anyway).
+ */
+const val SWIPE_PRESENCE_WATCH_REFRESH_MILLIS: Long = 5 * 60_000L
+
+/**
+ * Which of [userIds] a viewer may follow live on the Swipe surface (S2-7 review): only members actually
+ * dealt to them recently, as a card's owner or as the partner shown on it (production: the batched
+ * RecentlyDealtLookup over swipe_deck_cards, 24 hours, never an unmatched pair; re-read every
+ * [SWIPE_PRESENCE_WATCH_REFRESH_MILLIS] on a long-lived socket). Without this bound a Swipe watch would follow
+ * any member id, at any distance, including someone who turned the Grid off.
+ */
+fun interface SwipePresenceWatchScope {
+    suspend fun watchableAmong(
+        viewerId: UUID,
+        userIds: Set<UUID>,
+    ): Set<UUID>
+}
+
+internal fun parseSubscription(
+    userIds: List<String>,
+    cap: Int = MAX_PRESENCE_SUBSCRIPTION,
+): Set<UUID> =
     userIds
         .asSequence()
         .mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }
         .distinct()
-        .take(MAX_PRESENCE_SUBSCRIPTION)
+        .take(cap)
         .toSet()
+
+/**
+ * What one presence socket watches: one surface (S2-7) and its ids, replaced whole by each frame.
+ * [live] is the part of [userIds] whose live state this socket may be told: every id on the Grid; on
+ * Swipe only the ids dealt to the viewer ([SwipePresenceWatchScope]), resolved when the watch changes
+ * and again once [resolvedAtMillis] is older than [SWIPE_PRESENCE_WATCH_REFRESH_MILLIS]. Every other id
+ * reads "offline" in the snapshot and gets no transitions, exactly like an ineligible member.
+ */
+internal data class PresenceWatch(
+    val surface: PresenceSurface,
+    val userIds: Set<UUID>,
+    val live: Set<UUID>,
+    // When [live] was resolved (clock millis); stamped on every outcome, a failed read included.
+    val resolvedAtMillis: Long = 0L,
+) {
+    companion object {
+        val NOTHING = PresenceWatch(PresenceSurface.GRID, emptySet(), emptySet())
+    }
+}
+
+/**
+ * The watch a subscribe frame asks for, or null for a frame to ignore (an unknown surface keeps the
+ * previous watch). A missing surface is the Grid, as before S2-7. A Swipe watch starts with nothing
+ * live (fail closed); [resolveSwipeWatch] fills it in.
+ */
+internal fun presenceWatchFor(payload: PresenceStreamSubscribeDto): PresenceWatch? {
+    val surface = PresenceSurface.fromWire(payload.surface) ?: return null
+    return when (surface) {
+        PresenceSurface.GRID -> parseSubscription(payload.userIds).let { ids -> PresenceWatch(surface, ids, ids) }
+        PresenceSurface.SWIPE -> PresenceWatch(surface, parseSubscription(payload.userIds, MAX_SWIPE_PRESENCE_SUBSCRIPTION), emptySet())
+    }
+}
+
+/**
+ * [watch] with its live ids resolved at [nowMillis]: a Grid watch as is; a Swipe watch keeps live only
+ * the ids [scope] says were dealt to [viewerId], in one batched read. No scope or a failed read: nothing
+ * live. Every outcome is stamped, so a failing read is retried once per bound, never once per delta.
+ */
+internal suspend fun resolveSwipeWatch(
+    watch: PresenceWatch,
+    viewerId: UUID,
+    scope: SwipePresenceWatchScope?,
+    nowMillis: Long = 0L,
+): PresenceWatch {
+    if (watch.surface != PresenceSurface.SWIPE) return watch.copy(resolvedAtMillis = nowMillis)
+    if (scope == null || watch.userIds.isEmpty()) return watch.copy(live = emptySet(), resolvedAtMillis = nowMillis)
+    val dealt =
+        try {
+            scope.watchableAmong(viewerId, watch.userIds)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
+    return watch.copy(live = watch.userIds intersect dealt, resolvedAtMillis = nowMillis)
+}
+
+/** True when this is a Swipe watch whose live ids were resolved [boundMillis] or more before [nowMillis]. */
+internal fun PresenceWatch.isStaleAt(
+    nowMillis: Long,
+    boundMillis: Long,
+): Boolean = surface == PresenceSurface.SWIPE && nowMillis - resolvedAtMillis >= boundMillis
 
 /**
  * The ids of [current] that still need a snapshot: those not answered on this socket since they last
@@ -72,6 +197,11 @@ fun Application.configurePresenceStreamRoutes(
     // Cards entering the window get their current state (null: transitions only, as before).
     snapshots: PresenceSnapshotService? = null,
     snapshotMinIntervalMillis: Long = PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS,
+    // S2-7 review: who a Swipe watch may follow live (cards dealt to the viewer). Null: nobody (fail closed).
+    swipeWatchScope: SwipePresenceWatchScope? = null,
+    // S2-7 second review: a Swipe watch's live ids are read again once older than the bound.
+    clock: Clock = Clock.systemUTC(),
+    swipeWatchRefreshMillis: Long = SWIPE_PRESENCE_WATCH_REFRESH_MILLIS,
 ) {
     installRealtimeWebSocketsIfNeeded()
 
@@ -79,44 +209,114 @@ fun Application.configurePresenceStreamRoutes(
 
     routing {
         webSocket("/v1/presence/stream") {
-            val viewerId = authenticateStream(authService) ?: return@webSocket
+            val viewerId = authenticateStream(authService, maxStreamsPerUser = MAX_PRESENCE_STREAMS_PER_USER) ?: return@webSocket
 
-            val subscription = AtomicReference<Set<UUID>>(emptySet())
+            val session = this
+            // The surface this socket is counted against (MAX_PRESENCE_STREAMS_PER_SURFACE); none until
+            // its first frame. Only the frame loop below and its finally touch it.
+            var countedSurface: PresenceSurface? = null
+
+            fun countAgainst(surface: PresenceSurface) {
+                if (countedSurface == surface) return
+                countedSurface?.let { previous -> StreamConnectionLimiter.unregister(presenceSurfaceStreamKey(previous), viewerId, session) }
+                countedSurface = surface
+                StreamConnectionLimiter
+                    .register(presenceSurfaceStreamKey(surface), viewerId, session, MAX_PRESENCE_STREAMS_PER_SURFACE)
+                    ?.let(StreamConnectionLimiter::evict)
+            }
+
+            val subscription = AtomicReference(PresenceWatch.NOTHING)
+            // One resolve at a time per socket (a frame's or a refresh's), so a slow refresh never
+            // overwrites a newer frame's watch.
+            val watchLock = Mutex()
+            // One snapshot worker per socket: a conflated signal, so subscribe frames that arrive while
+            // a snapshot runs (or during the pause after it) collapse into one pass over the latest set.
+            val snapshotSignal = Channel<Unit>(Channel.CONFLATED)
+
+            // S2-7 second review: the watch, with a Swipe watch's live ids read again first once they are
+            // older than the bound. At most one dealt lookup per bound per socket (the stamp moves on
+            // success and failure alike). Ids whose live status changed are answered again by the
+            // snapshot worker: the identical "offline" frame for an id that left (its 24 hours ran out,
+            // an unmatch, a failed read), the current state for one that joined (a card dealt since).
+            suspend fun currentWatch(): PresenceWatch {
+                val seen = subscription.get()
+                if (!seen.isStaleAt(clock.millis(), swipeWatchRefreshMillis)) return seen
+                return watchLock.withLock {
+                    val current = subscription.get()
+                    if (!current.isStaleAt(clock.millis(), swipeWatchRefreshMillis)) return@withLock current
+                    val refreshed = resolveSwipeWatch(current, viewerId, swipeWatchScope, clock.millis())
+                    if (!subscription.compareAndSet(current, refreshed)) return@withLock subscription.get()
+                    if (refreshed.live != current.live) snapshotSignal.trySend(Unit)
+                    refreshed
+                }
+            }
 
             val emitterJob =
                 launch {
-                    broadcaster.deltas
+                    broadcaster.transitions
                         // Own bounded buffer: the block check below is a DB read, and a slow socket
                         // must drop its oldest presence deltas rather than hold up everyone else's.
                         .buffer(RealtimeFanout.PER_CONNECTION_BUFFER, BufferOverflow.DROP_OLDEST)
-                        .filter { delta ->
-                            val targetId = runCatching { UUID.fromString(delta.userId) }.getOrNull() ?: return@filter false
-                            targetId in subscription.get() &&
+                        .filter { transition ->
+                            // Re-resolved first when stale, so an expired or unmatched card never passes
+                            // on an old answer; while fresh this is one clock read.
+                            val watch = currentWatch()
+                            // S2-7 review: the surfaces the member could be shown on were read once at
+                            // emission and travel with the transition, so this socket keeps only its
+                            // own surface's without a query per delta. Unflagged: dropped (fail closed).
+                            if (!transition.liveOn(watch.surface)) return@filter false
+                            val targetId = runCatching { UUID.fromString(transition.userId) }.getOrNull() ?: return@filter false
+                            targetId in watch.live &&
                                 !blockRepository.isBlockedEitherWay(viewerId, targetId) &&
                                 contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true
-                        }.collect { delta ->
+                        }.collect { transition ->
                             runCatching {
-                                send(streamJson.encodeToString(PresenceDeltaDto.serializer(), delta))
+                                // The wire delta only: the surface flags never reach a client.
+                                send(streamJson.encodeToString(PresenceDeltaDto.serializer(), transition.toDto()))
                             }.onFailure { error ->
                                 logger.debug("Failed to send presence delta to viewer={}: {}", viewerId, error.message)
                             }
                         }
                 }
 
-            // One snapshot worker per socket: a conflated signal, so subscribe frames that arrive while
-            // a snapshot runs (or during the pause after it) collapse into one pass over the latest set.
-            val snapshotSignal = Channel<Unit>(Channel.CONFLATED)
             val snapshotJob =
                 snapshots?.let { service ->
                     launch {
                         val answered = mutableSetOf<UUID>()
+                        var answeredSurface = PresenceSurface.GRID
+                        var answeredLive = emptySet<UUID>()
                         for (signal in snapshotSignal) {
-                            val entering = presenceIdsEntering(subscription.get(), answered)
-                            if (entering.isEmpty()) continue
-                            val frames = service.snapshot(viewerId, entering)
-                            // A failed snapshot answers nothing; leave its ids unanswered so the next
-                            // subscription frame tries them again.
-                            if (frames.isNotEmpty()) answered += entering
+                            // Never answers "online" on a stale Swipe answer either.
+                            val watch = currentWatch()
+                            // An answer holds only for the surface it was given on (S2-7).
+                            if (watch.surface != answeredSurface) {
+                                answered.clear()
+                                answeredSurface = watch.surface
+                            }
+                            // ...and for the live status it was given under: an id that left or joined
+                            // the live set since (a re-resolved Swipe watch) is answered again.
+                            answered.removeAll((answeredLive - watch.live) + (watch.live - answeredLive))
+                            val entering = presenceIdsEntering(watch.userIds, answered)
+                            if (entering.isEmpty()) {
+                                answeredLive = watch.live
+                                continue
+                            }
+                            // Ids outside watch.live (a Swipe id never dealt to this viewer) read "offline".
+                            val frames = service.snapshot(viewerId, entering, watch.surface, liveIds = watch.live)
+                            // A failed snapshot answers nothing; leave its ids unanswered, and keep the live
+                            // set they were last answered under, so the next pass still sees an id that left
+                            // scope as changed and answers it "offline" (S2-7 third review).
+                            if (frames.isNotEmpty()) {
+                                answered += entering
+                                answeredLive = watch.live
+                            } else {
+                                // Retry on its own, slowly: nothing else may signal (the watch is fresh and
+                                // unchanged), and a card that left scope must not keep its "online" dot.
+                                launch {
+                                    delay(PRESENCE_SNAPSHOT_RETRY_MILLIS)
+                                    snapshotSignal.trySend(Unit)
+                                }
+                            }
                             for (frame in frames) {
                                 runCatching {
                                     send(streamJson.encodeToString(PresenceDeltaDto.serializer(), frame))
@@ -137,12 +337,24 @@ fun Application.configurePresenceStreamRoutes(
                         runCatching {
                             streamJson.decodeFromString(PresenceStreamSubscribeDto.serializer(), frame.readText())
                         }.getOrNull() ?: continue
-                    subscription.set(parseSubscription(payload.userIds))
+                    val requested = presenceWatchFor(payload) ?: continue
+                    countAgainst(requested.surface)
+                    // A changed watch is resolved before it is set, so the emitter and the snapshot never
+                    // see unchecked ids. A repeat of the current watch keeps its resolved live ids until
+                    // they are older than the bound; then the snapshot worker (and the emitter) resolve it
+                    // again through currentWatch, so a card dealt since goes live on a repeated frame too.
+                    watchLock.withLock {
+                        val current = subscription.get()
+                        if (requested.surface != current.surface || requested.userIds != current.userIds) {
+                            subscription.set(resolveSwipeWatch(requested, viewerId, swipeWatchScope, clock.millis()))
+                        }
+                    }
                     snapshotSignal.trySend(Unit)
                 }
             } catch (_: ClosedReceiveChannelException) {
                 // Client disconnected; fall through.
             } finally {
+                countedSurface?.let { surface -> StreamConnectionLimiter.unregister(presenceSurfaceStreamKey(surface), viewerId, session) }
                 snapshotSignal.close()
                 snapshotJob?.cancel()
                 emitterJob.cancel()

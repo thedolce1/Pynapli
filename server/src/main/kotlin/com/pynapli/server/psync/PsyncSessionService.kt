@@ -48,6 +48,8 @@ class PsyncSessionService(
     matchSideEffectLiveness: com.pynapli.server.swipe.MatchSideEffectLiveness? = null,
     // S2-5b review: deck reads re-issue only photos that are still eligible (null: re-issue all, as before).
     photoEligibility: com.pynapli.server.media.MediaThumbnailRepository? = null,
+    // S2-7: Psync card dots follow the Swipe surface's presence rule (null: the plain Redis answer).
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
@@ -63,6 +65,7 @@ class PsyncSessionService(
             clock = clock,
             contactBlockVisibility = contactBlockVisibility,
             photoEligibility = photoEligibility,
+            presenceVisibility = presenceVisibility,
         )
     private val activeSessions =
         PsyncActiveSessionActions(

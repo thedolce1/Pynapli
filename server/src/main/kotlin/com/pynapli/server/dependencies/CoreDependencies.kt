@@ -28,6 +28,7 @@ import com.pynapli.server.contactblocks.ContactBlockVisibility
 import com.pynapli.server.contactblocks.JdbcContactBlockRepository
 import com.pynapli.server.contactblocks.JdbcContactBlockResolverRepository
 import com.pynapli.server.contactblocks.JdbcContactBlockVisibility
+import com.pynapli.server.contactblocks.hidesFromAnyone
 import com.pynapli.server.db.PostgresJobLock
 import com.pynapli.server.location.JdbcLocationRepository
 import com.pynapli.server.location.JdbcTravelLocationRepository
@@ -78,6 +79,10 @@ internal class CoreDependencies(
     val presenceService: PresenceService,
     val presenceBroadcaster: PresenceBroadcaster,
     val presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
+    // S2-7: the Swipe surface's presence gate (live and deal-time Swipe and Psync dots).
+    val presenceSwipeVisibility: com.pynapli.server.presence.PresenceVisibility,
+    // S2-7 review: the emission gate (which surfaces a member's transitions may go out on).
+    val presenceSurfaceEligibility: com.pynapli.server.presence.PresenceSurfaceEligibility,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val blockService: BlockService,
@@ -150,12 +155,6 @@ internal fun buildCoreDependencies(
         appleTokenClient?.let { client ->
             AppleGrantRevoker(client, socialTokenSeal, BoundedWorkLauncher(backgroundScope, label = "apple-revocation")::launch)
         }
-    val accountLifecycleService =
-        AccountLifecycleService(
-            repository = accountLifecycleRepository,
-            exportStorage = accountExportStorage,
-            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
-        )
     val accountDataExportWorker =
         if (config.accountDataExportEnabled) {
             AccountDataExportWorker(
@@ -182,12 +181,24 @@ internal fun buildCoreDependencies(
     val lastActiveRepository =
         com.pynapli.server.presence
             .JdbcLastActiveRepository(database.dataSource)
-    // Online/offline transitions go out on the presence stream only for people the Grid could show
-    // (active, visible, Grid-visible, not incognito, not hidden while travelling, not quarantined).
+    // Presence gates per surface (S2-7): who the Grid could show (active, visible, Grid-visible, not
+    // incognito, not hidden while travelling, not quarantined) and who the Swipe deck could show (the
+    // same with swipe_visible); these answer snapshots and deal-time dots. Live transitions are gated
+    // once at emission (S2-7 review): one read of the surfaces the member could be shown on, carried
+    // with the transition, and each socket keeps only those flagged for its own surface.
     val presenceVisibility =
         com.pynapli.server.presence
             .JdbcPresenceVisibility(database.dataSource)
-    val presenceBroadcastAllowed: suspend (java.util.UUID) -> Boolean = presenceVisibility::broadcastable
+    val presenceSwipeVisibility =
+        com.pynapli.server.presence.JdbcPresenceVisibility(
+            database.dataSource,
+            setOf(com.pynapli.server.presence.PresenceSurface.SWIPE),
+        )
+    val presenceSurfaceEligibility =
+        com.pynapli.server.presence
+            .JdbcPresenceSurfaceEligibility(database.dataSource)
+    val presenceBroadcastSurfaces: suspend (java.util.UUID) -> Set<com.pynapli.server.presence.PresenceSurface> =
+        presenceSurfaceEligibility::surfacesOf
     val presenceService =
         PresenceService(
             repository = presenceRepository,
@@ -196,7 +207,22 @@ internal fun buildCoreDependencies(
                 com.pynapli.server.presence
                     .LastActiveRecorder(lastActiveRepository),
             broadcaster = presenceBroadcaster,
-            broadcastAllowed = presenceBroadcastAllowed,
+            broadcastSurfaces = presenceBroadcastSurfaces,
+        )
+    // After the presence objects: a deletion while online tells the surfaces that showed the member.
+    val accountLifecycleService =
+        AccountLifecycleService(
+            repository = accountLifecycleRepository,
+            exportStorage = accountExportStorage,
+            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
+            presenceEligibilityLoss =
+                com.pynapli.server.presence.PresenceEligibilityLossNotifier(
+                    eligibility = presenceSurfaceEligibility,
+                    presenceService = presenceService,
+                    broadcaster = presenceBroadcaster,
+                    scope = backgroundScope,
+                    hidesFromAnyone = { userId -> database.dataSource.hidesFromAnyone(userId) },
+                ),
         )
     // Plan G2: every authenticated request (and a socket opening) marks the caller online. The
     // in-memory claim keeps it to one Redis + one DB write per user a minute, and the write runs off
@@ -220,7 +246,7 @@ internal fun buildCoreDependencies(
             tracker = onlinePresenceTracker,
             repository = presenceRepository,
             broadcaster = presenceBroadcaster,
-            broadcastAllowed = presenceBroadcastAllowed,
+            broadcastSurfaces = presenceBroadcastSurfaces,
         )
     val blockRepository = JdbcBlockRepository(database.dataSource)
     val blockService = BlockService(blockRepository)
@@ -336,6 +362,8 @@ internal fun buildCoreDependencies(
         presenceService = presenceService,
         presenceBroadcaster = presenceBroadcaster,
         presenceVisibility = presenceVisibility,
+        presenceSwipeVisibility = presenceSwipeVisibility,
+        presenceSurfaceEligibility = presenceSurfaceEligibility,
         presenceOfflineScanner = presenceOfflineScanner,
         blockRepository = blockRepository,
         blockService = blockService,

@@ -110,6 +110,46 @@ class PresenceStreamClientTest {
             val secondSubscribe = json.decodeFromString(PresenceStreamSubscribeDto.serializer(), session.sentMessages[1])
             assertEquals(listOf("u1"), firstSubscribe.userIds)
             assertEquals(setOf("u1", "u2"), secondSubscribe.userIds.toSet())
+            // The Grid's frames name no surface: the server reads that as the Grid (pre-S2-7 shape).
+            assertEquals(null, firstSubscribe.surface)
+        }
+
+    @Test
+    fun aSwipeConnectionNamesItsSurfaceOnEveryFrame() =
+        runTest {
+            val session = ScriptedSession(scriptedReceives = listOf("__hold_open__"))
+            val factory = ScriptedSessionFactory(sessions = listOf(session))
+            val client =
+                PresenceStreamClient(
+                    JsonStreamClient(
+                        deserializer = PresenceDeltaDto.serializer(),
+                        sessionFactory = factory,
+                        tokenProvider = StaticAccessTokenProvider("test-token"),
+                        json = json,
+                    ),
+                    json = json,
+                )
+
+            val userIds = MutableStateFlow(setOf("top"))
+            coroutineScope {
+                val collectorJob =
+                    client
+                        .connect(userIds, surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)
+                        .onEach { /* ignore */ }
+                        .launchIn(this)
+                withTimeout(1_000) {
+                    while (session.sentMessages.size < 1) delay(5)
+                }
+                userIds.value = setOf("next")
+                withTimeout(1_000) {
+                    while (session.sentMessages.size < 2) delay(5)
+                }
+                collectorJob.cancel()
+            }
+
+            val frames = session.sentMessages.map { json.decodeFromString(PresenceStreamSubscribeDto.serializer(), it) }
+            assertEquals(listOf("swipe", "swipe"), frames.map { it.surface })
+            assertEquals(listOf(listOf("top"), listOf("next")), frames.map { it.userIds })
         }
 
     @Test

@@ -53,7 +53,7 @@ Show:
 - Name
 - Age, with the person's own gender mark ("34 · W", S2-4b)
 - Distance or city
-- Online/recent state, if appropriate
+- Online dot (live on the top cards, S2-7; see "Live presence on the deck")
 - "Playing tonight" and "New" (S2-4b)
 - "Visiting" (active travel) or "Visiting 3–5 Dec" (an announced trip into the viewer's area; S2-4b)
 - Linked-partner mini avatar/module, if linked
@@ -88,7 +88,7 @@ Current MVP implementation:
   - The client computes In common with the shared `inCommonTags` against the viewer's own saved tags (Profile Hub state, passed down through `SwipeScreen`), swinger-first: swap/room/other, experience, intents, logistics; unknown lifestyle tokens dropped as on the peek. The viewer's tags are cleaned as the server cleans the card's (trimmed, blanks dropped). Psync passes no viewer tags, so its cards never show In common.
   - The footer's merged description reads Playing tonight, New, the age with the gender in words ("34, woman"), the visiting label and "In common, …" with "N more in common".
 - The photo region is a `HorizontalPager` with `userScrollEnabled = false` so the pager's own horizontal drag never competes with the like/pass drag. Tap zones on the top card route by x-fraction: tap-left (< 30%) advances to the previous photo if available, tap-right (> 70%) advances to the next, and any other tap opens the profile sheet — matching the standard tap-edges-to-advance pattern. Slim page indicator bars are overlaid at the top of the card. Non-top cards render only the cover image (no pager).
-- Image prefetch: the top card preloads up to all 5 carousel photos; the next visible cards in the prefetch window preload only their cover plus the linked-partner thumbnail.
+- Image prefetch (`SwipeImagePrefetchPlanner`): the top card and the one under it preload their whole carousel (up to 5 photos each, `SWIPE_FULL_CAROUSEL_CARDS = 2`), so tapping through the next card is instant too; the rest of the 6-card prefetch window preloads only its cover plus the linked-partner thumbnail.
 - Verified status is hydrated from `profiles.verified_at IS NOT NULL` (the same signal as the `verifiedOnly` discovery filter) and shown as a small accent check icon next to the displayed user's name in the bottom gradient. `verified_at` and `face_photo_verified_at` are both written when a reviewer approves a selfie photo verification (TRUST_AND_SAFETY_SPEC "Photo Verification"); `age_verified_at` is the separate age check.
 - Couple verified: `coupleVerified = verified && linkedPartnerUserId != null && linkedPartnerVerified` (the visible partner's `verified_at`, from the deck hydration's partner lateral), as on the Grid.
 
@@ -112,7 +112,7 @@ Partner preview can show:
 Current MVP implementation:
 
 - Tapping the linked-partner badge on the top swipe card opens a lightweight `LinkedPartnerPreviewDialog` showing "Linked with [partner]", partner photo (or avatar fallback), and a clarifying line that swipe stays on the displayed user.
-- Partner active state is hydrated server-side from `PresenceService` (a single presence call covers both target and partner user IDs per page) and shown as a small green dot with "Active now" in the dialog when the partner is online.
+- Partner active state is hydrated server-side from `PresenceService` (a single presence call covers both target and partner user IDs per page) and shown as a small green dot with "Active now" in the dialog when the partner is online. Since S2-7 it follows the Swipe surface's presence rule (the partner is shown online only when the Swipe deck could show the partner themselves: Swipe-visible, not incognito, not hidden while travelling, not quarantined), at deal time and live; the dialog reads the deck's current value, so it updates while open.
 - "View profile" routes through the existing `ProfileDetailStateHolder.openLinkedPartner` flow with `ProfileDetailActionMode.Grid`, so the partner is shown without swipe-style action buttons.
 - Partner distance is deliberately not shown in the preview (location privacy).
 
@@ -236,7 +236,8 @@ Possible names:
 
 Behavior:
 
-- Prioritizes the sender in the recipient's Activity.
+- In the recipient's Activity (Flirts) it is listed in time order like any like, with its note; it is
+  not lifted above newer rows (no Activity priority is built).
 - **Front of the recipient's Swipe deck, openly (S2-3b, founder decision 2026-12-02, "what would Tinder
   do": the Super Like model).** The sender chose to be seen, so nothing
   hidden is revealed. Every plan sees it, Free included. Ordinary likes still never change the deck
@@ -278,11 +279,12 @@ Behavior:
     Notes stay subject to the recipient's "Allow notes with Pineapple Likes" at send. The note is never
     logged.
   - Psync decks (the couple's shared deck): no lookup, no badge, no front placement.
-- May show a distinct visual treatment.
-- May allow an attached note for premium users.
-- Can be included weekly in higher tiers.
-- Can be sold in packs.
-- Expires if granted as subscription inventory and unused.
+- Distinct visual treatment: the gold-star pill on the card (above).
+- Any Pineapple Like can carry a note; the note itself has no plan gate (see "Pineapple Like note").
+  Free has Pineapple Likes only from promo or purchased units.
+- Included weekly: Social 1, Select 5 (MONETIZATION_SPEC "Included allowances", V117).
+- Purchased units exist in `premium_inventory` and are spent after the included ones.
+- An included unit expires at its period's end, unused (use it or lose it); no rollover, downgrade or lapse removes a purchased unit.
 
 Do not make Super Likes unlimited. Scarcity is what gives them meaning.
 
@@ -706,23 +708,24 @@ Candidate generation inputs:
 - linked-partner context
 - verified status
 - activity recency
-- prior actions/cooldowns
+- prior actions (a solo pass expires after 30 days; likes, unmatches, blocks and reports never expire)
 - blocks/reports/hides
 
-Ranking inputs:
+Ranking inputs, as built (S2-3; details in "Ranking (S2-3)"):
 
-- Mutual intent
-- Distance
-- Activity/recency
-- Profile quality
-- Verification
-- Response likelihood
-- Like-back likelihood
-- Shared interests/events
-- Good standing
-- Linked-partner clarity
-- Boost priority (built in S2-3: Boost slots). Likes do not affect the order (S2-3 review, founder
-  decision 2026-12-02); a Pineapple Like's disclosed front placement (S2-3b) is placement, not a rank key.
+- Relaxation rung (in-filter people first)
+- Activity and profile quality, as the Grid's tiers: boosted, active with an approved public photo,
+  dormant or photo-less
+- Verification, only with "Prefer verified" (photo-verified, couple-verified)
+- Distance, as the public distance band the card shows
+- A keyed per-viewer daily tiebreak (`SwipeRankingKey`, `SwipeDeckRotation`)
+- Boost slots (at most one boosted card in four). Likes do not affect the order, for any plan (S2-3
+  review, founder decision 2026-12-02); a Pineapple Like's disclosed front placement (S2-3b) is
+  placement, not a rank key.
+- Mutual intent is a filter, not a rank key ("Matches you", S2-4a).
+
+Not built (no rank key reads them): response or like-back likelihood, shared interests or events,
+good standing beyond the risk-tier exclusion, linked-partner clarity.
 
 Ranking should avoid:
 
@@ -835,7 +838,7 @@ What the deck does (`JdbcSwipeDeckRankSql`, `SwipeDeckPlacement`, `SwipeDeckRela
   tail and not after it; Psync unaffected), `SwipeDeckPineapplePlacementTest`,
   `SwipeDeckNaturalOrderTest`, client `SwipePineappleBadgeTest`, `ProfileDetailPineappleLikeTest`.
 
-### Mutual match (S2-4a, 2026-12-03; written, not yet built or run)
+### Mutual match (S2-4a, 2026-12-03; shipped #265)
 
 Founder decision (2026-12-03): Swipe deals "Matches you" by default, with an "Everyone" toggle, and a
 member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `SwipeMutualMatchSql`,
@@ -902,7 +905,7 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     `profile_gender_changes`; PROFILE_SETTINGS_SPEC), so a member gets at most two gender views of
     anyone. **Linking and unlinking** still cycles `couple` against the gender kinds and is not bounded
     by this slice (it remains the residual).
-  - **Self-describe / no gender (S2-4c, founder decision 2026-12-03, written, not yet built or run):**
+  - **Self-describe / no gender (S2-4c, founder decision 2026-12-03, shipped #266):**
     both are gone. Gender is required, one of five; V150 cleared legacy `self_describe`, and members
     without a gender get the "Pick your gender" screen before the main app. Until they answer it (or on
     a client from before S2-4c) such a member still has no kind, and any non-empty `likes_from` or
@@ -1043,7 +1046,7 @@ Size, TTL and Redis:
 A fresh deck never feels dead because filters were left at defaults or the area is sparse:
 
 1. **Default = all nearby, ranked.** With no filters, only non-negotiable exclusions apply
-   (privacy/block/safety, visibility, prior-action cooldowns). Empty filter sets add no predicate.
+   (privacy/block/safety, visibility, prior actions; a solo pass expires after 30 days). Empty filter sets add no predicate.
 2. **Relaxation when the pool runs low** (`SwipeDeckRelaxation`, S2-3). Below the low-water mark
    (`(limit/3).coerceAtLeast(3)`) the server walks a fixed ladder, one rung at a time, each rung
    cumulative and skipped when it changes nothing, and stops as soon as the page is full:
@@ -1097,7 +1100,108 @@ data class SwipeCardDto(
 )
 ```
 
-The MVP card DTO already carries `online`, populated from the presence service alongside the rest of the deck mapping; the Compose card surfaces it as a small dot next to the displayed name (matching the Grid card's visual language).
+The card DTO carries `online` (and the partner mini's `online`), populated at deal time from the presence service through the Swipe presence gate (S2-7, below); the Compose card surfaces it as a small dot next to the displayed name (matching the Grid card's visual language).
+
+### Live presence on the deck (S2-7, 2026-12-05)
+
+The Grid's live dots (G3-A) on Swipe: the dots on the top cards follow people coming online and going
+offline while the deck is on screen.
+
+- **Surface.** `/v1/presence/stream` subscribe frames carry `surface` (`PresenceStreamSubscribeDto`):
+  missing is the Grid (unchanged for older clients), `"swipe"` the Swipe deck, anything else is ignored.
+  Each socket watches one surface; each frame replaces the socket's whole watch.
+- **Swipe eligibility.** A member is live on Swipe only while the Swipe deck could show them:
+  active, not deleted, profile visible, `swipe_visible`, not incognito, not hidden while travelling,
+  not quarantined or terminated (`JdbcPresenceVisibility(surfaces = {SWIPE})`, the same predicate as the
+  Grid's with `swipe_visible` for `grid_visible`). So a Swipe-only member (Grid off) has a live dot on
+  Swipe and never through the Grid surface, and a Grid-only member none on Swipe.
+- **Dealt cards only (S2-7 review).** A Swipe watch follows live only ids dealt to this viewer in the
+  last 24 hours, as a card's owner or as the partner whose mini was on it (`swipe_deck_cards`
+  `target_user_id` / `shown_partner_user_id`, `JdbcRecentlyDealtLookup.recentlyDealtAmong`, one batched
+  read when a frame changes the watch, kept with the socket's watch), and never an unmatched pair
+  (second review, `swipe_unmatches` either way): not a card's owner the viewer unmatched or was
+  unmatched by, nor the partner mini on that card, nor a shown partner the viewer unmatched. (The
+  single `wasRecentlyDealt`, Viewed Me from Swipe, keeps unmatched pairs: it only ever removes a view.)
+- **Re-read on a long-lived socket (second review).** The answer is stamped when read and read again
+  once older than 5 minutes (`SWIPE_PRESENCE_WATCH_REFRESH_MILLIS`): before the socket forwards its next
+  transition, and when its snapshot worker runs (so a repeated identical frame picks up a card dealt
+  since). So a card stops being live at most 5 minutes after its 24 hours or an unmatch, for at most one
+  indexed query per Swipe socket per 5 minutes, none per delta (the stamp moves on a failed read too,
+  which leaves nothing live). An id that leaves the live set is re-answered with the identical
+  "offline" snapshot frame (so its dot doesn't stay "online"; it says nothing new: the card was dealt to
+  this viewer and the frame is the one any ineligible id gets), and one that joins gets its current
+  state. The route takes a `clock` and the bound, so tests move time instead of sleeping. 24 hours is the card-token acceptance window
+  and the rewind bound, so every card the app can still show or act on is covered; a rewind writes a
+  fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
+  id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
+  no lookup or a failed one leaves nothing live. Without this a Swipe watch could follow any member id at
+  any distance, including someone who turned the Grid off. Psync cards are not watched (not live), so
+  Psync decks are not in the lookup.
+- **Emission.** Each transition is gated once, at emission: one read of the surfaces the member could be
+  shown on (`JdbcPresenceSurfaceEligibility`, in `PresenceService` and `PresenceOfflineScanner`),
+  carried with it through the broadcaster and the Redis relay (`PresenceTransition`, topic
+  `presence.v2`; nothing emitted when no surface could show them). Each socket forwards only
+  transitions flagged for its own surface (no eligibility query per delta per socket; an unflagged
+  relayed payload fails to decode and is dropped), after the existing blocks-either-way and "Hide from
+  people you know" filters. Clients receive the unchanged `PresenceDeltaDto`.
+- **Snapshot.** Ids entering a Swipe watch get the same snapshot as the Grid's: every non-eligible id
+  (incognito, hidden, off Swipe, never dealt, blocked, hiding) answers the identical "offline" frame,
+  `lastActiveAt` is the answer minute, never real activity; at most one snapshot a second per socket.
+  Switching a socket's surface answers its ids again under the new surface's rules.
+- **Cap.** A Swipe watch holds at most 12 ids (`MAX_SWIPE_PRESENCE_SUBSCRIPTION`); the Grid's stays 200.
+  An account may hold 10 presence sockets per replica (`MAX_PRESENCE_STREAMS_PER_USER`; the other
+  streams 5), since the Grid and the Swipe deck each open one on the same path, and at most 5 watching
+  each surface (`MAX_PRESENCE_STREAMS_PER_SURFACE`, second review), so the higher total never lets one
+  account watch more Grid ids than before S2-7 (5 x 200). A socket counts against a surface from its
+  first subscribe frame (it watches nothing before, so a Swipe socket opening never evicts a Grid one),
+  moves with a surface switch, and the oldest socket of that surface closes over the cap.
+- **Losing eligibility while online.** A discovery-settings write that turns `grid_visible`,
+  `swipe_visible` or `visible_while_traveling` off sends, for each surface lost while the member is
+  online, one ordinary "went offline" flagged for that surface only, after the offline scanner's random
+  0-60 s delay (`PresenceEligibilityLossNotifier`). Account deletion likewise (second review): the
+  surfaces the member is live on are read before the deletion (afterwards they are on none and the
+  route ends their presence), and each gets the same delayed "offline". A member with any active
+  "Hide from people you know" rule gets no deletion "offline" at all: the deletion releases those rules
+  first, so the stream could no longer hold the frame back from the people they hid from (third
+  review). A failed presence snapshot is retried by the socket on its own after 30 s, so a card that
+  left the Swipe watch does not keep an "online" dot. Residual: turning incognito on, a quarantine, hiding
+  the profile or a trip starting are not hooked; a watcher keeps the stale "online" dot until that card
+  is snapshotted again (it re-enters the window, the socket reopens, or the page is refetched).
+- **Residual: comparing surfaces.** A Grid socket and a Swipe socket asked about the same id can tell
+  `grid_visible` from `swipe_visible`: for someone dealt to the viewer, "online" on Swipe with "offline"
+  on the Grid shows they turned the Grid off. Since the review this is limited to cards dealt to the
+  viewer in the last 24 hours (that the person is on Swipe is already known from the deal); for anyone
+  else the Swipe socket only ever answers "offline".
+- **Residual: lookup cost.** The dealt lookup runs once per subscribe frame that changes the watch (a
+  repeat of the same watch reuses it until it is 5 minutes old); a client flooding different frames
+  costs one indexed query per frame on its own socket, sequentially. Not throttled further.
+- **Residual: quiet sockets.** The re-read is lazy: a Swipe socket that receives no transition and no
+  frame keeps its last answer (nothing is forwarded on it meanwhile, so nothing leaks); a dropped id's
+  "offline" arrives with the next transition or frame. Without a snapshot service nothing is re-answered
+  (production always has one). Grid sockets are never re-read (every Grid-eligible id is watchable).
+- **Rollout.** Deploy the server before clients ship `surface`: an older server ignores the unknown key
+  (`ignoreUnknownKeys`) and would treat a Swipe watch as a Grid watch. During a rolling deploy presence
+  transitions don't relay between old and new replicas (the new relay topic); deltas are convenience and
+  every client resnapshots on reconnect.
+- **Deal time agrees.** Dealt, rewound and Psync cards compute `online` and the partner mini's `online`
+  through the same Swipe gate (`onlineSwipeUserIdsFor`), so a partner who is hidden while travelling or
+  off Swipe never shows online (before S2-7 the partner mini's dot was the raw Redis answer).
+- **Client.** `SwipePresenceStreamCoordinator` (started with the other realtime coordinators in
+  `PynapliCommonGraph.startRealtime`, so Android, iOS, web and desktop) watches the top card and the next
+  two plus their linked partners (`swipePresenceWindowIds`, at most six ids), resubscribes as the deck
+  advances, and flips the owner's and the partner mini's dot in place (`SwipeStateHolder.applyPresenceDelta`).
+  Its own socket: open only while the Swipe screen is composed (`SwipeStateHolder.setOnScreen`) and the
+  app is visible, closed otherwise; the Grid's socket keeps its own window whatever tab shows.
+- **Psync cards** keep their deal-time dot (now through the Swipe gate); they are not live.
+- **Not applied:** "Who can like me" (`likes_from`) is a dealing rule, not a visibility rule, and is not
+  read by the presence gate (the Grid never reads it either).
+- Tests: `PresenceSwipeSurfaceIntegrationTest` (surfaces, dealt-only Swipe watch, one socket switching
+  Grid to Swipe to Grid; second review: unmatched pairs, a card aged past 24 h or unmatched on a live
+  socket, the same frame resent after a new deal, once-per-bound and failed re-reads),
+  `PresenceStreamRouteTest` (surface flags, presence socket caps, an unflagged payload through the real
+  relay decoder), `PresenceEligibilityLossNotifierTest`, `ProfileServiceTest` (surfaces read before the
+  settings write), `AccountLifecycleServiceTest` (deletion while online), `SwipeDealtPresenceTest`, `PsyncSessionServiceIntegrationTest`
+  (Psync dots through the gate), `SwipePresenceTest`, `PresenceStreamClientTest`.
 
 Why deck sessions matter:
 
@@ -1209,10 +1313,10 @@ Swipe is photo-heavy, so preloading matters.
 
 Rules:
 
-- Preload all photos for the top two cards.
-- Preload the first photo for the rest of the next few cards.
-- Use CDN image sizes appropriate to card dimensions.
-- Avoid original images in swipe deck.
+- Preload all photos (up to 5) for the top two cards.
+- Preload the first photo and the partner thumbnail for the rest of a 6-card window.
+- Card-sized images: the `v1-card-1080` rendition (below), not a thumbnail.
+- The original is used only until a photo's card rendition is ready.
 
 Card photos are the server-made `v1-card-1080` rendition when ready (1080 px long side, JPEG q0.82,
 EXIF stripped), else the original, each with its stable cache key (`"<assetId>:v1-card-1080"` or
@@ -1490,8 +1594,10 @@ used to browse someone else without leaving a view, and it can never add a view.
   paging cached and uncached).
 - [x] Travel mode for Swipe and Grid (`travel_locations`, `TravelLocationService`; Select unlimited,
   Social one activation per 30 days); planned trips and "Visiting soon" (`travel_trips`).
-- [ ] Browse a city on every plan (G3-C, "Browse a city" above): written 2026-11-27, not yet built or
-  run; emulator and browser walk owed.
+- [x] Browse a city on every plan (G3-C, "Browse a city" above; shipped #245): the browse token rides
+  on deck requests and queued actions, an expired token falls back to nearby (`SwipeBrowseCityTest`).
+- [x] S2-2 reach honesty (shipped #259): deck `contactReachMeters`, per-card `beyondReach`, far likes
+  sent and a refusal re-stacking the card with the Select upsell; reach ties only the visible ones (#261).
 - [x] Dealbreakers (`SwipeDealbreakerKey`: `age`, `distance`, `verified`, `discoveryStyles`,
   `intents`, `linkedOnly`, `swap`, `room`, `experience`, `boundaries`) are hard gates and never
   relaxed; the filters sheet has a per-section lock. The locks are part of the deck scope hash, so a
@@ -1507,18 +1613,23 @@ used to browse someone else without leaving a view, and it can never add a view.
   it; later pages re-rank the session's stored natural order (V145) (see "Ranking (S2-3)"). Tests:
   `SwipeRankingIntegrationTest`, `SwipeDeckPlacementTest`, `SwipeServiceTest`,
   `SwipeOutsideFiltersTagTest`.
+- [x] S2-3b Pineapple Like placement (shipped #262): a live Pineapple Like deals its sender at the
+  front of the recipient's deck, newest first, at most three a page, badged with the note, on the
+  viewer's own filters only (never relaxed, never on Psync); V147 (see "Super Like / Pineapple Like").
 - [x] S2-5 Swipe scale (2026-12-03): a shared, viewer-free candidate
   pool (cell, radius, filters, ladder; Redis, 15 s TTL, 20,000-row cap, TTL 0 = off) with each viewer's
   exclusions, keyed order, couple score and Pineapple senders applied after it and the top re-ranked
   live; the uncached swiped check as one anti-join (see "Shared candidate pool (S2-5)"). Tests:
   `SwipeCandidatePoolIntegrationTest`, `SwipeCandidatePoolTest`, the S2-3 / S2-3b ITs in both modes.
   Open: the dense-cell load test.
-- [ ] S2-4a mutual match (2026-12-03; written, not yet built or run): "Looking for" and "Who can like
+- [x] S2-4a mutual match (2026-12-03; shipped #265): "Looking for" and "Who can like
   me" (V149), "Matches you" by default with an "Everyone" toggle and the "Show everyone" empty state;
   "Who can like me" enforced on the deck, likes, Pineapple Likes, rewind and Psync, with no like-back
   exemption on the deck and a linked liker a couple to a target only when their partner is shown to it;
   pool key and codec v3 (see "Mutual match (S2-4a)").
-- [ ] S2-5b card-size images (2026-12-03; written, not yet built or run): the Swipe card and the
+- [x] S2-4c gender required (2026-12-03; shipped #266): one of five genders, no self-describe, the
+  "Pick your gender" screen, the gender change lock (PROFILE_SETTINGS_SPEC).
+- [x] S2-5b card-size images (2026-12-03; shipped #264): the Swipe card and the
   profile pager load a server-made `v1-card-1080` rendition (made with the Grid thumbnail by the same
   job, V148 `card_variant` / `card_ready_at`) when ready, else the original. Tests: `ThumbnailRendererTest`,
   `MediaThumbnailIntegrationTest`, `MediaImageSetCardTest`, `PsyncCardPhotoRefreshTest`.
@@ -1547,6 +1658,15 @@ used to browse someone else without leaving a view, and it can never add a view.
   rework is built, suites green, emulator QA passed): Free 50 likes per
   12 hours, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
   ("Like cap" above, NOTIFICATIONS_SPEC).
+- [ ] S2-7 live presence on the deck (2026-12-05; built, three independent reviews, all suites green, emulator-verified: dot appears and clears live, Swipe-only member live on Swipe): a Swipe
+  surface on the presence stream with its own eligibility (`swipe_visible`), the top three cards and
+  their partners live while Swipe is on screen, deal-time dots through the same gate (see "Live presence
+  on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05): a
+  Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
+  emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
+  offline. Second review (2026-12-05): the dealt answer is read again every 5
+  minutes and leaves out unmatched pairs, 5 presence sockets per surface, deletion while online sends
+  an offline.
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
   (`KeyValueSwipeActionQueueStore`, S2-6b); iPhone process-death QA needs a Mac.

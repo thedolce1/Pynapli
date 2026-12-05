@@ -7,16 +7,27 @@ import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.activity.ActivitySummaryRecord
 import com.pynapli.server.activity.AlbumRequestEventRecord
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.presence.PresenceBroadcaster
+import com.pynapli.server.presence.PresenceEligibilityLossNotifier
 import com.pynapli.server.presence.PresenceRepository
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.presence.PresenceState
+import com.pynapli.server.presence.PresenceSurface
+import com.pynapli.server.presence.PresenceSurfaceEligibility
+import com.pynapli.server.presence.PresenceTransition
 import com.pynapli.server.safety.AccountRiskStateRecord
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.shared.network.dto.UpdateDiscoverySettingsRequestDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
 import com.pynapli.shared.profile.ProfileTaxonomies
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -24,7 +35,10 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class ProfileServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-04-24T00:00:00Z"), ZoneOffset.UTC)
@@ -102,6 +116,54 @@ class ProfileServiceTest {
             assertEquals(false, me.discoverySettings.gridVisible)
             assertEquals(true, me.discoverySettings.swipeVisible)
             assertEquals(false, me.discoverySettings.showDistance)
+        }
+
+    // S2-7 second review: the presence hook reads the surfaces BEFORE the write and reports the loss after
+    // it. Deleting the hook, or moving the read after the write, sends nothing and fails this test.
+    @Test
+    fun turningTheGridOffWhileOnlineSendsGridWatchersAnOffline() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val repository = InMemoryProfileRepository(userId)
+            // Surfaces straight from the stored settings, so a read after the write sees the Grid gone.
+            val surfacesFromStore =
+                PresenceSurfaceEligibility { id ->
+                    val settings = repository.getMe(id)?.discoverySettings ?: return@PresenceSurfaceEligibility emptySet()
+                    buildSet {
+                        if (settings.gridVisible) add(PresenceSurface.GRID)
+                        if (settings.swipeVisible) add(PresenceSurface.SWIPE)
+                    }
+                }
+            val broadcaster = PresenceBroadcaster()
+            val received = mutableListOf<PresenceTransition>()
+            coroutineScope {
+                val collector = broadcaster.transitions.onEach { received += it }.launchIn(this)
+                withTimeoutOrNull(2_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                val service =
+                    ProfileService(
+                        repository = repository,
+                        clock = clock,
+                        presenceEligibilityLoss =
+                            PresenceEligibilityLossNotifier(
+                                eligibility = surfacesFromStore,
+                                presenceService = PresenceService(StaticPresenceRepository(setOf(userId))),
+                                broadcaster = broadcaster,
+                                scope = this,
+                                jitterMillis = { 0 },
+                            ),
+                    )
+
+                service.updateDiscoverySettings(userId, UpdateDiscoverySettingsRequestDto(gridVisible = false))
+                withTimeoutOrNull(2_000) { while (received.isEmpty()) delay(5) }
+                delay(100)
+                collector.cancel()
+            }
+
+            val transition = received.singleOrNull() ?: fail("expected one offline for the lost Grid, got $received")
+            assertEquals(userId.toString(), transition.userId)
+            assertEquals(false, transition.online)
+            assertTrue(transition.grid, "Grid watchers must be told")
+            assertFalse(transition.swipe, "Swipe still shows them; nothing to correct there")
         }
 
     @Test

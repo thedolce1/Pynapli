@@ -501,9 +501,10 @@ Recommended:
 
 Rules:
 
-- Prioritizes sender in recipient's Activity, and (S2-3b) at the front of the recipient's Swipe deck,
-  openly badged with the note (see "Priority Likes"). Ordinary likes never reorder the deck (founder
-  decision 2026-12-02, SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)").
+- Puts the sender at the front of the recipient's Swipe deck (S2-3b), openly badged with the note
+  (see "Priority Likes"). In Activity it is listed in time order with its note, not lifted
+  above newer rows. Ordinary likes never reorder the deck (founder decision 2026-12-02,
+  SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)").
 - Can be dismissed.
 - Does not guarantee match.
 - Should not be unlimited.
@@ -719,7 +720,7 @@ Do not experiment with:
 - [x] Activity gating is implemented.
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
-- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
+- [x] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.

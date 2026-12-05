@@ -176,7 +176,8 @@ class AuthService(
     /**
      * Ends the member's presence now (logout, account deletion): their online key is deleted, so the dot
      * goes at once and nothing about the sign-out is broadcast beyond the scanner's ordinary, jittered,
-     * eligibility-gated "went offline". Best-effort.
+     * eligibility-gated "went offline" (for a deletion, the same jittered offline is sent by
+     * AccountLifecycleService, since no surface shows a deleted account any more). Best-effort.
      */
     suspend fun endPresence(userId: UUID) {
         onPresenceEnded?.let { hook -> runCatching { hook(userId) } }

@@ -70,6 +70,10 @@ internal fun buildSwipeDependencies(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
     // S2-5: shares the Swipe candidate pool across instances when present (fails open to the database).
     redisCache: RedisCache? = null,
+    // S2-7: the Swipe surface's presence gate, so a dealt card's dot (Swipe and Psync) follows the live
+    // stream's rule. Required, never null (S2-7 review): without it Swipe and Psync dots would fall back
+    // to the plain Redis answer, showing members the Swipe deck could not show.
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
 ): SwipeDependencies {
     // S2-5: the shared, viewer-free candidate pool. PYNAPLI_SWIPE_POOL_CACHE_TTL_MS (default 15 s, 0 = off)
     // and PYNAPLI_SWIPE_POOL_MAX_ROWS (default 20,000). Redis when present, else per instance.
@@ -114,6 +118,7 @@ internal fun buildSwipeDependencies(
             browseCenters = browseCenters,
             destinationReachPolicy = destinationReachPolicy,
             matchSideEffectLiveness = matchSideEffectLiveness,
+            presenceVisibility = presenceVisibility,
         )
     val psyncSessionService =
         PsyncSessionService(
@@ -138,6 +143,7 @@ internal fun buildSwipeDependencies(
             photoEligibility =
                 com.pynapli.server.media
                     .JdbcMediaThumbnailRepository(dataSource),
+            presenceVisibility = presenceVisibility,
         )
     return SwipeDependencies(
         swipeService = swipeService,

@@ -1301,6 +1301,45 @@ class SwipeServiceTest {
         }
 
     @Test
+    fun deckDotsGoThroughTheSwipePresenceGate() =
+        runBlocking {
+            // S2-7: an online partner the Swipe deck could not show (hidden while travelling, off Swipe)
+            // reads offline on the dealt card; the card owner, admitted by the gate, reads online.
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000290")
+            val owner = UUID.fromString("00000000-0000-0000-0000-000000000291")
+            val hiddenPartner = UUID.fromString("00000000-0000-0000-0000-000000000292")
+            val repository =
+                InMemorySwipeRepository(
+                    seededCards =
+                        listOf(
+                            SwipeCardRecord(
+                                userId = owner,
+                                displayName = "Alex",
+                                displayAge = 30,
+                                thumbnailMediaAssetId = null,
+                                showDistance = true,
+                                distanceMeters = 800.0,
+                                linkedPartnerUserId = hiddenPartner,
+                                linkedPartnerDisplayName = "Jamie",
+                            ),
+                        ),
+                )
+            val service =
+                SwipeService(
+                    repository,
+                    presenceService = PresenceService(StaticPresenceRepository(setOf(owner, hiddenPartner))),
+                    presenceVisibility =
+                        com.pynapli.server.presence
+                            .PresenceVisibility { it != hiddenPartner },
+                )
+
+            val card = service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5)).items.single()
+
+            assertEquals(true, card.online)
+            assertEquals(false, card.linkedPartner?.online)
+        }
+
+    @Test
     fun deckQueryPropagatesVerifiedFlag() =
         runBlocking {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000320")

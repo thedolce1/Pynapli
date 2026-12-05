@@ -43,6 +43,18 @@ fun interface RecentlyDealtLookup {
         viewerUserId: UUID,
         targetUserId: UUID,
     ): Boolean
+
+    /**
+     * The members of [targetUserIds] [wasRecentlyDealt] to [viewerUserId], in one read: who a Swipe
+     * presence watch may follow live (S2-7 review). JDBC is one query and also leaves out unmatched
+     * pairs (S2-7 second review: an unmatched card's owner, its partner mini, or a shown partner the
+     * viewer unmatched), which [wasRecentlyDealt] (Viewed Me from Swipe) keeps. The default asks one
+     * at a time and does not know about unmatches.
+     */
+    suspend fun recentlyDealtAmong(
+        viewerUserId: UUID,
+        targetUserIds: Collection<UUID>,
+    ): Set<UUID> = targetUserIds.filterTo(mutableSetOf()) { wasRecentlyDealt(viewerUserId, it) }
 }
 
 class JdbcRecentlyDealtLookup(
@@ -82,4 +94,58 @@ class JdbcRecentlyDealtLookup(
                     statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
                 }
         }
+
+    override suspend fun recentlyDealtAmong(
+        viewerUserId: UUID,
+        targetUserIds: Collection<UUID>,
+    ): Set<UUID> {
+        val asked = targetUserIds.distinct()
+        if (asked.isEmpty()) return emptySet()
+        return dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    -- wasRecentlyDealt's rule and window, for a whole watch at once; each half uses its
+                    -- own index (V44 viewer/target, V144 viewer/shown partner). Minus unmatched pairs
+                    -- (S2-7 second review): a card whose owner the viewer unmatched, or was unmatched
+                    -- by, is over, so neither its owner nor the partner mini shown on it stays live,
+                    -- and nor does a shown partner the viewer unmatched themselves.
+                    SELECT c.target_user_id
+                    FROM swipe_deck_cards c
+                    WHERE c.viewer_user_id = ?
+                      AND c.target_user_id = ANY(?::uuid[])
+                      AND c.dealt_at > now() - INTERVAL '24 hours'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM swipe_unmatches su
+                          WHERE su.user_a = LEAST(c.viewer_user_id, c.target_user_id)
+                            AND su.user_b = GREATEST(c.viewer_user_id, c.target_user_id)
+                      )
+                    UNION
+                    SELECT c.shown_partner_user_id
+                    FROM swipe_deck_cards c
+                    WHERE c.viewer_user_id = ?
+                      AND c.shown_partner_user_id = ANY(?::uuid[])
+                      AND c.dealt_at > now() - INTERVAL '24 hours'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM swipe_unmatches su
+                          WHERE (su.user_a = LEAST(c.viewer_user_id, c.target_user_id)
+                                 AND su.user_b = GREATEST(c.viewer_user_id, c.target_user_id))
+                             OR (su.user_a = LEAST(c.viewer_user_id, c.shown_partner_user_id)
+                                 AND su.user_b = GREATEST(c.viewer_user_id, c.shown_partner_user_id))
+                      )
+                    """.trimIndent(),
+                ).use { statement ->
+                    val ids = connection.createArrayOf("uuid", asked.toTypedArray())
+                    statement.setObject(1, viewerUserId)
+                    statement.setArray(2, ids)
+                    statement.setObject(3, viewerUserId)
+                    statement.setArray(4, ids)
+                    statement.executeQuery().use { rs ->
+                        val dealt = mutableSetOf<UUID>()
+                        while (rs.next()) dealt += rs.getObject(1, UUID::class.java)
+                        dealt
+                    }
+                }
+        }
+    }
 }

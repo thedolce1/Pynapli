@@ -19,8 +19,9 @@ class PresenceOfflineScanner(
     private val broadcaster: PresenceBroadcaster,
     private val intervalMillis: Long = DEFAULT_INTERVAL_MILLIS,
     private val clock: Clock = Clock.systemUTC(),
-    // Same gate as PresenceService (PresenceVisibility): only members the Grid could show. Fails closed.
-    private val broadcastAllowed: (suspend (UUID) -> Boolean)? = null,
+    // Same gate as PresenceService (PresenceSurfaceEligibility): the surfaces the member could be shown
+    // on, carried with the transition (S2-7 review); none emits nothing. Fails closed.
+    private val broadcastSurfaces: (suspend (UUID) -> Set<PresenceSurface>)? = null,
     // Random delay before each "went offline" (privacy review F2); tests pass { 0 } for immediacy.
     private val offlineJitterMillis: () -> Long = { kotlin.random.Random.nextLong(0, MAX_OFFLINE_JITTER_MILLIS + 1) },
 ) : AutoCloseable {
@@ -71,18 +72,22 @@ class PresenceOfflineScanner(
         // Back within the delay: no offline delta (their refresh sent "came online" only if the key had
         // lapsed, which it had, so the stream is consistent either way).
         if (recheck && userId in repository.onlineUserIds(listOf(userId))) return
-        // Fails closed: only members the Grid could show (PresenceVisibility).
-        if (!runCatching { broadcastAllowed?.invoke(userId) ?: true }.getOrDefault(false)) return
+        // Fails closed: only on the surfaces that could show the member (PresenceSurfaceEligibility).
+        val surfaces = presenceSurfacesFor(userId, broadcastSurfaces)
+        if (surfaces.isEmpty()) return
         broadcaster.emit(
-            PresenceDeltaDto(
-                userId = userId.toString(),
-                online = false,
-                // The emission minute, so the field adds nothing to the arrival time.
-                lastActiveAt =
-                    clock
-                        .instant()
-                        .truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
-                        .toString(),
+            PresenceTransition.of(
+                PresenceDeltaDto(
+                    userId = userId.toString(),
+                    online = false,
+                    // The emission minute, so the field adds nothing to the arrival time.
+                    lastActiveAt =
+                        clock
+                            .instant()
+                            .truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+                            .toString(),
+                ),
+                surfaces,
             ),
         )
     }

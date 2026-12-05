@@ -49,6 +49,8 @@ const val MAX_STREAMS_PER_USER: Int = 5
 suspend fun DefaultWebSocketServerSession.authenticateStream(
     authService: AuthService,
     recheckEveryMillis: Long = STREAM_SESSION_RECHECK_MS,
+    // Presence passes its own, higher cap (MAX_PRESENCE_STREAMS_PER_USER: Grid and Swipe sockets share its path).
+    maxStreamsPerUser: Int = MAX_STREAMS_PER_USER,
 ): UUID? {
     val token = awaitStreamToken()
     if (token == null) {
@@ -62,9 +64,9 @@ suspend fun DefaultWebSocketServerSession.authenticateStream(
             close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, e.code))
             return null
         }
-    // At most MAX_STREAMS_PER_USER sockets per account per stream: the oldest goes (StreamConnectionLimiter).
+    // At most maxStreamsPerUser sockets per account per stream: the oldest goes (StreamConnectionLimiter).
     val stream = call.request.path()
-    StreamConnectionLimiter.register(stream, viewerId, this, MAX_STREAMS_PER_USER)?.let(StreamConnectionLimiter::evict)
+    StreamConnectionLimiter.register(stream, viewerId, this, maxStreamsPerUser)?.let(StreamConnectionLimiter::evict)
     launch {
         try {
             awaitCancellation()
