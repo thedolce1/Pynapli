@@ -358,6 +358,7 @@ class PsyncEligibilityEnforcementIntegrationTest :
         "admin ban, lock and a restricted tier cancel the member's live session; a milder tier does not" {
             runBlocking {
                 val admin = JdbcAdminRiskRepository(dataSource)
+
                 suspend fun act(
                     name: String,
                     user: UUID,
