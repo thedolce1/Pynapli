@@ -98,6 +98,8 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
         when (kind) {
             "message" -> "New message"
             "match" -> "New match"
+            "like" -> "New like"
+            "pineapple_like" -> "New Pineapple Like"
             "flirt" -> "New activity"
             "profile_view" -> "New activity"
             "album_request" -> "Album request"
@@ -111,6 +113,8 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
         when (kind) {
             "message" -> "Open messages"
             "match",
+            "like",
+            "pineapple_like",
             "flirt",
             "profile_view",
             "album_request",

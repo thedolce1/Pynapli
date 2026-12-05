@@ -108,7 +108,9 @@ class ActivityService(
         eventType: String,
         pairUserId: UUID? = null,
         pairSessionId: UUID? = null,
-    ) {
+    ): Boolean =
+        // True when the like may be shown to the target (no block, unmatch or risk hold): the like push
+        // follows the same gate (MatchSideEffectDelivery).
         signalActions.recordSwipeInterest(
             actorUserId = actorUserId,
             targetUserId = targetUserId,
@@ -120,7 +122,6 @@ class ActivityService(
                     "{}"
                 },
         )
-    }
 
     suspend fun recordMatch(
         userA: UUID,

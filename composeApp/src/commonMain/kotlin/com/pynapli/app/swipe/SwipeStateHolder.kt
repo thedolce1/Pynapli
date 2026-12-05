@@ -46,6 +46,9 @@ class SwipeStateHolder(
     private val cardDeckSessionIds = mutableMapOf<String, String>()
     private var isRedealing = false
 
+    // S2-6a: a held like's server check is under way (one at a time).
+    private var likeCheckInFlight = false
+
     // A dropped-swipe notice to show again after the next deal (an ended city browse reloads the deck).
     private var noticeAfterReload: String? = null
 
@@ -114,6 +117,8 @@ class SwipeStateHolder(
                         reachRefusedUserIds = emptySet(),
                         browsing = token != null,
                         browsePlaceLabel = if (token != null) browsePlaceLabel() else null,
+                        // S2-6a: the like allowance this deck was dealt with (null: unlimited).
+                        likesRemaining = result.value.likesRemaining,
                     )
                 }
                 noticeAfterReload?.let { notice ->
@@ -185,6 +190,8 @@ class SwipeStateHolder(
                         nextCursor = result.value.nextCursor,
                         isPaging = false,
                         contactReachMeters = result.value.contactReachMeters ?: state.contactReachMeters,
+                        // S2-6a: every page says what is left, so a window the server has reset unlocks here.
+                        likesRemaining = result.value.likesRemaining,
                     )
                 }
             }
@@ -405,6 +412,9 @@ class SwipeStateHolder(
         // S2-2: a card the server already refused for reach in this deck upsells instead (no request),
         // so the same card never hammers the server.
         if (stopLikeAfterReachRefusal(card, action)) return
+        // S2-6a: no like left as last known: the card stays and the "out of likes" sheet opens; the like
+        // goes to the server only as an unqueued check (never into the offline queue).
+        if (holdLikeWhenOutOfLikes(card, action)) return
         if (pendingActions.size >= MAX_PENDING_ACTIONS) {
             _state.update {
                 it.copy(
@@ -529,12 +539,13 @@ class SwipeStateHolder(
         try {
             while (pendingActions.isNotEmpty()) {
                 val queued = pendingActions.first()
-                when (val result = repository.submitAction(queued)) {
+                when (val result = repository.submitActionOutcome(queued)) {
                     is AppResult.Success -> {
                         pendingActions.removeAt(0)
                         persistPendingActions()
+                        noteLikeAllowance(result.value)
                         // The swipe response carries ids only; the card the person just swiped has the rest.
-                        val match = result.value?.withCardDetails(queued.card)
+                        val match = result.value.match?.withCardDetails(queued.card)
                         val handOff = onMatch
                         if (match != null && handOff != null) handOff(match)
                         _state.update { current ->
@@ -549,6 +560,12 @@ class SwipeStateHolder(
                     }
                     is AppResult.Failure -> {
                         val code = result.error.code
+                        // S2-6a: out of likes. Never retried: every queued plain like comes back to the deck
+                        // and the sheet opens; queued passes and Pineapple Likes keep going.
+                        if (code == OUT_OF_LIKES && queued.action == SwipeAction.LIKE) {
+                            restoreLikesRefusedForCap()
+                            continue
+                        }
                         // S2-2: a like refused for reach. DESTINATION_SELECT_REQUIRED, or RATE_LIMITED on a
                         // card marked beyond reach (the server's far-attempt cap; the general swipe cap
                         // answers the same code, so this is a best guess on such a card). Either way the
@@ -674,6 +691,102 @@ class SwipeStateHolder(
             } finally {
                 isRedealing = false
             }
+        }
+    }
+
+    /**
+     * S2-6a: a plain like while the server last said 0 likes are left. The card stays on top (no
+     * fly-out-and-back) and the "out of likes" sheet opens at once, but the device never decides on its
+     * own: the same like goes to the server as an unqueued check ([checkLikeWithServer]), because there
+     * is no reset time on the device (founder rule 2026-12-04). Pass and the Pineapple Like are never
+     * held. True when the like was held.
+     */
+    suspend fun holdLikeWhenOutOfLikes(
+        card: SwipeCardDto,
+        action: String,
+    ): Boolean {
+        if (action != SwipeAction.LIKE || !_state.value.plainLikeLocked) return false
+        _state.update { it.copy(outOfLikesSheetVisible = true) }
+        checkLikeWithServer(card)
+        return true
+    }
+
+    /**
+     * S2-6a: the held like, sent straight to the server, never through the offline queue (so an
+     * OUT_OF_LIKES is never retried) and one at a time. Accepted (the server's window has reset): the
+     * like landed, so its card leaves the deck, the sheet closes and the allowance the server answered
+     * with unlocks the next likes. OUT_OF_LIKES: nothing changes. Offline or a server error: nothing
+     * changes either; the next like attempt or deck page asks again. Any other refusal says nothing
+     * about the cap: the lock is dropped so the next like takes the normal path and the server answers.
+     */
+    private suspend fun checkLikeWithServer(card: SwipeCardDto) {
+        if (likeCheckInFlight) return
+        likeCheckInFlight = true
+        try {
+            val check =
+                QueuedSwipeAction(
+                    actionId = actionIdFactory(),
+                    deckSessionId = cardDeckSessionIds[card.userId] ?: _state.value.deckSessionId,
+                    card = card,
+                    action = SwipeAction.LIKE,
+                    browseToken = browseToken(),
+                )
+            when (val result = repository.submitActionOutcome(check)) {
+                is AppResult.Success -> {
+                    noteLikeAllowance(result.value)
+                    val match = result.value.match?.withCardDetails(card)
+                    val handOff = onMatch
+                    if (match != null && handOff != null) handOff(match)
+                    _state.update { current ->
+                        current.copy(
+                            cards = current.cards.filterNot { it.userId == card.userId },
+                            outOfLikesSheetVisible = false,
+                            pendingMatch = match.takeIf { handOff == null } ?: current.pendingMatch,
+                        )
+                    }
+                }
+                is AppResult.Failure -> {
+                    val error = result.error
+                    if (error.code != OUT_OF_LIKES && !error.recoverable) _state.update { it.copy(likesRemaining = null) }
+                }
+            }
+        } finally {
+            likeCheckInFlight = false
+        }
+    }
+
+    /** "Keep browsing" (or the sheet closed): the sheet goes; a like still checks with the server first. */
+    fun dismissOutOfLikes() {
+        _state.update { it.copy(outOfLikesSheetVisible = false) }
+    }
+
+    /** S2-6a: the allowance a swipe answered with, when the repository could say. */
+    private fun noteLikeAllowance(outcome: SwipeActionOutcome) {
+        if (!outcome.allowanceReported) return
+        _state.update { it.copy(likesRemaining = outcome.likesRemaining) }
+    }
+
+    /**
+     * S2-6a: the server refused a queued like as OUT_OF_LIKES. That like, and every other plain like
+     * still queued (they would be refused the same), leave the queue (never retried) and their cards go
+     * back on top, the first refused one first, with the session they were dealt in. The sheet opens.
+     */
+    private suspend fun restoreLikesRefusedForCap() {
+        val refused = pendingActions.filter { it.action == SwipeAction.LIKE }
+        pendingActions.removeAll { it.action == SwipeAction.LIKE }
+        persistPendingActions()
+        refused.forEach(::restoreCardSession)
+        _state.update { current ->
+            val inDeck = current.cards.mapTo(mutableSetOf()) { it.userId }
+            val returning = refused.map { it.card }.filter { it.userId !in inDeck }.distinctBy { it.userId }
+            current
+                .copy(
+                    cards = returning + current.cards,
+                    pendingActionCount = pendingActions.size,
+                    isSubmitting = pendingActions.isNotEmpty(),
+                    likesRemaining = 0,
+                    outOfLikesSheetVisible = true,
+                ).withoutStaleRetryNotice()
         }
     }
 

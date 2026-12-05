@@ -22,6 +22,9 @@ class NotificationDispatchService(
     private val clock: Clock = Clock.systemUTC(),
     private val maxAttempts: Int = 5,
     private val metrics: NotificationMetrics = NotificationMetrics(),
+    // S2-6a review: re-checks at send time that a queued push still holds (like pushes held for quiet
+    // hours or a retry can outlive their like). Null: nothing is re-checked.
+    private val liveness: NotificationDispatchLiveness? = null,
 ) {
     private val logger = LoggerFactory.getLogger(NotificationDispatchService::class.java)
 
@@ -61,6 +64,12 @@ class NotificationDispatchService(
     }
 
     private suspend fun dispatchOne(notification: NotificationDeliveryRecord): DispatchOutcome {
+        // First, so a push that no longer holds is neither held for quiet hours nor sent after them.
+        if (liveness?.stillOwed(notification) == false) {
+            repository.markNotificationSkipped(notification.notificationId, NO_LONGER_LIVE)
+            metrics.record(NotificationMetrics.Outcome.SKIPPED, notification.kind)
+            return DispatchOutcome.Skipped
+        }
         val quietHoursRelease =
             repository
                 .getPreferences(notification.recipientUserId)
@@ -185,6 +194,7 @@ class NotificationDispatchService(
         private const val NO_ACTIVE_DEVICES = "NO_ACTIVE_PUSH_DEVICES"
         private const val QUIET_HOURS_ACTIVE = "QUIET_HOURS_ACTIVE"
         private const val QUIET_HOURS_STALE = "QUIET_HOURS_STALE"
+        private const val NO_LONGER_LIVE = "NO_LONGER_LIVE"
         private val TIME_SENSITIVE_KINDS =
             setOf(
                 NotificationKind.TONIGHT_INVITE,

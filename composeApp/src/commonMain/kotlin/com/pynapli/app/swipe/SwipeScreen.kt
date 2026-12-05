@@ -207,9 +207,26 @@ fun SwipeScreen(
         },
         onLike = {
             val top = state.topCard
-            if (top == null || !upsellIfReachRefused(top, SwipeAction.LIKE)) requestedAction = SwipeAction.LIKE
+            when {
+                top == null -> requestedAction = SwipeAction.LIKE
+                upsellIfReachRefused(top, SwipeAction.LIKE) -> Unit
+                // S2-6a: out of likes as last known: the card stays, the sheet opens, and the like still
+                // goes to the server as a check (it may have reset the window).
+                stateHolder.state.value.plainLikeLocked ->
+                    scope.launch { stateHolder.holdLikeWhenOutOfLikes(top, SwipeAction.LIKE) }
+                else -> requestedAction = SwipeAction.LIKE
+            }
         },
-        onLockedLike = { card -> upsellIfReachRefused(card, SwipeAction.LIKE) },
+        onLockedLike = { card ->
+            when {
+                upsellIfReachRefused(card, SwipeAction.LIKE) -> Unit
+                stateHolder.state.value.plainLikeLocked ->
+                    scope.launch { stateHolder.holdLikeWhenOutOfLikes(card, SwipeAction.LIKE) }
+                // S2-6a review: the lock lifted since the card drew it: the like goes, through the same
+                // exit as the Like button.
+                else -> requestedAction = SwipeAction.LIKE
+            }
+        },
         modifier = modifier,
         deckCovered =
             deckCovered ||
@@ -217,6 +234,7 @@ fun SwipeScreen(
                 profileState.visible ||
                 pineappleSheetCard != null ||
                 state.noteRefusedCard != null ||
+                state.outOfLikesSheetVisible ||
                 linkedPartnerPreviewCard != null ||
                 filtersSheetVisible ||
                 travelSheetVisible,
@@ -484,6 +502,18 @@ fun SwipeScreen(
                 pineappleNoteText = ""
                 requestedAction = SwipeAction.PINEAPPLE_LIKE
             },
+        )
+    }
+
+    // S2-6a: the Free like cap is used up. "Get unlimited likes" opens the plans (Social and Select both
+    // include unlimited likes); "Keep browsing" closes it (Pass and the Pineapple Like stay free).
+    if (state.outOfLikesSheetVisible) {
+        OutOfLikesSheet(
+            onGetUnlimitedLikes = {
+                stateHolder.dismissOutOfLikes()
+                onOpenStore(StorePaywallFocus.Plans)
+            },
+            onKeepBrowsing = stateHolder::dismissOutOfLikes,
         )
     }
 

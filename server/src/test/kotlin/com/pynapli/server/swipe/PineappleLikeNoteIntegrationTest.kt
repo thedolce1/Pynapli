@@ -31,10 +31,25 @@ class PineappleLikeNoteIntegrationTest :
             PynapliTestDatabase.reset()
         }
 
-        fun swipeService() =
+        // Activity wired: a Free member's like-back needs the liker revealed in their Likes You (S2-6a review).
+        // A test that writes the Likes You row itself passes withActivity = false.
+        fun swipeService(withActivity: Boolean = true) =
             SwipeService(
                 repository = JdbcSwipeRepository(dataSource),
                 subscriptionService = SubscriptionService(JdbcSubscriptionRepository(dataSource)),
+                activityService =
+                    if (withActivity) {
+                        com.pynapli.server.activity.ActivityService(
+                            com.pynapli.server.activity.JdbcActivityRepository(
+                                dataSource,
+                                contactBlockTokens =
+                                    com.pynapli.server.contactblocks.ContactBlockTokens
+                                        .localDevelopment(),
+                            ),
+                        )
+                    } else {
+                        null
+                    },
             )
 
         fun seedPair(): Pair<UUID, UUID> {
@@ -105,7 +120,7 @@ class PineappleLikeNoteIntegrationTest :
 
         "the recipient sees the note on the Pineapple Like in Activity" {
             runBlocking {
-                val service = swipeService()
+                val service = swipeService(withActivity = false)
                 val activity =
                     JdbcActivityRepository(
                         dataSource,

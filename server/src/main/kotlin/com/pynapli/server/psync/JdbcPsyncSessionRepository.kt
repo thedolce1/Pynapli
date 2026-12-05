@@ -156,7 +156,8 @@ class JdbcPsyncSessionRepository(
         userId: UUID,
         now: Instant,
         matchIdFactory: () -> UUID,
-    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory)
+        likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap?,
+    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory, likeCapFor)
 
     override suspend fun markSideEffectsDelivered(
         ids: List<UUID>,

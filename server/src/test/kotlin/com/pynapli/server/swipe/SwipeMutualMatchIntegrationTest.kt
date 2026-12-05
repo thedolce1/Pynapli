@@ -354,6 +354,35 @@ class SwipeMutualMatchIntegrationTest :
             }
         }
 
+        "at 0 likes, a like toward someone who does not take likes from the viewer answers OUT_OF_LIKES like any other (S2-6a review)" {
+            runBlocking {
+                seed(viewer, "man")
+                val excluding = id(80)
+                val open = id(81)
+                seed(excluding, "woman")
+                seed(open, "woman")
+                val subscriptions = SubscriptionService(JdbcSubscriptionRepository(dataSource))
+                val deck = service(subscriptions).queryDeck(viewer, request())
+                // Dealt before the restriction (a stale card), and the Free viewer's likes are used up.
+                likesFrom(excluding, "couple")
+                dataSource.setLikeWindow(viewer, today.minus(Duration.ofHours(1)), used = 50)
+
+                for (target in listOf(excluding, open)) {
+                    val like =
+                        SwipeActionRequestDto(
+                            actionId = UUID.randomUUID().toString(),
+                            deckSessionId = deck.deckSessionId,
+                            cardToken = deck.items.single { it.userId == target.toString() }.rankToken,
+                            targetUserId = target.toString(),
+                            action = SwipeAction.LIKE,
+                        )
+                    val refused = assertFailsWith<SwipeException> { service(subscriptions).submitAction(viewer, like) }
+                    // Nothing about what the target allows can be probed without spending a like.
+                    assertEquals("OUT_OF_LIKES", refused.code, "toward $target")
+                }
+            }
+        }
+
         "rewind never re-deals someone the deck would not deal: a pass or a like, whether or not they like the viewer" {
             runBlocking {
                 seed(viewer, "man")
