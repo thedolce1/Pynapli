@@ -1,6 +1,8 @@
 package com.pynapli.server.moderation
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.psync.cancelLivePsyncSessionsOf
+import com.pynapli.server.safety.RiskPolicyService
 import java.sql.Connection
 import java.util.UUID
 
@@ -18,6 +20,8 @@ internal fun Connection.setRiskTierWithAudit(
         val previousScore = lockRiskScore(userId) ?: 0
         val nextScore = tier.adminRiskDefaultScore()
         val state = upsertRiskState(userId, score = nextScore, tier = tier, reviewed = true)
+        // H2 (P-1): a member moved into a restricted tier can't keep a live Psync session (as on a ban).
+        if (state.tier in RiskPolicyService.SOCIAL_ACTION_RESTRICTED_TIERS) cancelLivePsyncSessionsOf(userId)
         insertRiskEvent(
             userId = userId,
             source = ADMIN_RISK_SOURCE_REVIEW,

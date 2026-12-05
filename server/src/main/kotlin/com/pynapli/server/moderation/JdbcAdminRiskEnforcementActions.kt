@@ -1,6 +1,7 @@
 package com.pynapli.server.moderation
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.psync.cancelLivePsyncSessionsOf
 import java.sql.Connection
 import java.util.UUID
 
@@ -20,6 +21,9 @@ internal fun Connection.enforceAccountStatusWithAudit(
         val previousScore = lockRiskScore(userId) ?: 0
         val revokedSessionCount = revokeUserSessions(userId)
         updateUserStatus(userId, nextStatus)
+        // H2 (P-1): a banned or locked member's live Psync sessions end with nothing delivered, as on
+        // deletion (cancelLivePsyncSessionsOf); their partner's decisions in it are dropped too.
+        cancelLivePsyncSessionsOf(userId)
         val state =
             upsertRiskState(
                 userId = userId,
