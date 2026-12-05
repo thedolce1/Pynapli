@@ -325,7 +325,7 @@ Behavior:
 
 Pynapli should place Likes You primarily in Activity, with entry points from Swipe.
 
-Swipe entry points (S2-6b, 2026-12-04; written, not yet built or run):
+Swipe entry points (S2-6b, 2026-12-04):
 
 - **Likes You**: a heart at the end of the quick-chip row (gold, filled, with a badge while there are
   unseen likes; outlined otherwise). It switches to the Activity tab on Flirts, where swipe likes,
@@ -1133,7 +1133,7 @@ Current MVP implementation:
 
 - Pending swipe actions use stable action IDs and a 10-action cap.
 - Android and iOS persist pending actions through SQLDelight `app_meta`, scoped by viewer user ID.
-- Web and desktop persist them too (S2-6b; written, not yet built or run): one
+- Web and desktop persist them too (S2-6b): one
   `KeyValueSwipeActionQueueStore` over any string store, the same owner-keyed JSON payload on every
   platform. Web uses `sessionStorage` under the mobile key (`swipe.pending.actions.v1:<owner>`), like
   the Grid's card cache: a swipe made offline survives a reload, closing the tab forgets it, and the
@@ -1144,7 +1144,7 @@ Current MVP implementation:
 - Restored pending targets are filtered out of a freshly loaded deck until Ktor accepts or rejects the queued action.
 - iPhone process-death device QA remains open.
 
-## Filter Persistence And Quick Chips (S2-6b, 2026-12-04; written, not yet built or run)
+## Filter Persistence And Quick Chips (S2-6b, 2026-12-04)
 
 - **Persistence**, mirroring the Grid's `GridFilterStore`: `SwipeFilterStore` keeps the solo deck's
   filters and the "Matches you / Everyone" mode on the device, in the saved-preset shape
@@ -1456,7 +1456,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   MatchCelebrationIntegrationTest, MatchCelebrationStateHolderTest).
 - [x] Swipe cards carry coupleVerified (both partners verified, partner visible), like the Grid.
 - [x] Empty / offline / loading deck states with next actions (widen filters, Travel mode).
-- [ ] S2-6b (2026-12-04; written, not yet built or run): Swipe filters persist per account on every
+- [x] S2-6b (2026-12-04; suites green, emulator QA passed): Swipe filters persist per account on every
   platform; quick chips are toggles derived from the filters (Age opens the sheet on Age); Likes You and
   Boost entries on Swipe; empty deck adds "Browse the Grid" and a Boost suggestion; web and desktop keep
   the offline swipe queue. Tests: `SwipeFilterStoreTest`, `SwipeFilterPersistenceAndChipsTest`,
@@ -1466,7 +1466,7 @@ used to browse someone else without leaving a view, and it can never add a view.
   (`scripts/android-swipe-queue-qa.ps1`).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
-  (`KeyValueSwipeActionQueueStore`, S2-6b, not yet built or run); iPhone process-death QA needs a Mac.
+  (`KeyValueSwipeActionQueueStore`, S2-6b); iPhone process-death QA needs a Mac.
 - [x] Block/report from the card; linked-partner preview never becomes a couple card.
 
 ## Do Not Implement
