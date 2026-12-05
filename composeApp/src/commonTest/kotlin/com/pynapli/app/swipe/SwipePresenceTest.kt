@@ -146,7 +146,15 @@ class SwipePresenceTest {
             assertEquals(setOf("a", "a2", "b", "c", "c2"), frame.userIds.toSet())
 
             session.incoming.send(PynapliJson.encodeToString(PresenceDeltaDto.serializer(), PresenceDeltaDto("a2", online = true, lastActiveAt = MINUTE)))
-            withTimeout(5_000) { while (holder.state.value.cards.first().linkedPartner?.online != true) delay(5) }
+            withTimeout(5_000) {
+                while (holder.state.value.cards
+                        .first()
+                        .linkedPartner
+                        ?.online != true
+                ) {
+                    delay(5)
+                }
+            }
 
             // Leaving the Swipe tab closes the socket.
             holder.setOnScreen(false)
