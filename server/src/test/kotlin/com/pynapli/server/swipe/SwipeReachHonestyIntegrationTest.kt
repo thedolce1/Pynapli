@@ -102,6 +102,7 @@ class SwipeReachHonestyIntegrationTest :
         fun service(
             homeSparseMeters: Int? = 100_000,
             rateLimitService: RateLimitService? = null,
+            repository: SwipeRepository = JdbcSwipeRepository(dataSource),
         ): SwipeService {
             val subscriptionService = SubscriptionService(StaticSubscriptionRepository(own = subscriptions), entitlementCacheTtl = Duration.ZERO)
             val sparse: HomeSparseRadius =
@@ -113,8 +114,19 @@ class SwipeReachHonestyIntegrationTest :
                     }
                 }
             return SwipeService(
-                repository = JdbcSwipeRepository(dataSource),
+                repository = repository,
                 subscriptionService = subscriptionService,
+                // Likes write Likes You rows, so a Free viewer's like-back finds its revealed liker (S2-6a review).
+                activityService =
+                    com.pynapli.server.activity.ActivityService(
+                        com.pynapli.server.activity.JdbcActivityRepository(
+                            dataSource,
+                            contactBlockTokens =
+                                com.pynapli.server.contactblocks.ContactBlockTokens
+                                    .localDevelopment(),
+                        ),
+                        subscriptionService = subscriptionService,
+                    ),
                 rateLimitService = rateLimitService,
                 travelLocationRepository = JdbcTravelLocationRepository(dataSource),
                 browseCenters = browse.asResolver(),
@@ -269,6 +281,54 @@ class SwipeReachHonestyIntegrationTest :
                 val likeBack = swipe.likeBack(freeViewer, LikeBackRequestDto(targetUserId = far.toString()))
                 assertTrue(likeBack.recorded)
                 assertNotNull(likeBack.match)
+            }
+        }
+
+        "at 0 likes, a far person who liked the viewer and one who did not both answer OUT_OF_LIKES (S2-6a review)" {
+            runBlocking {
+                val farStranger = UUID.randomUUID()
+                dataSource.insertDiscoverableUser(farStranger, "FarStranger", age = 36, longitude = -121.4954, latitude = 38.5826)
+                subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
+                val swipe = service()
+                val theirDeck = swipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(swipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+                dataSource.setLikeWindow(freeViewer, Instant.now().minus(Duration.ofHours(1)), used = 50)
+
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                for (target in listOf(far, farStranger)) {
+                    val refused =
+                        assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(target, SwipeAction.LIKE)) }
+                    assertEquals("OUT_OF_LIKES", refused.code, "toward $target")
+                }
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
+            }
+        }
+
+        "a far like allowed only if it matches that loses the last like to a race answers as any far like (S2-6a review)" {
+            runBlocking {
+                subscriptions[far] = subscription(far, SubscriptionTier.SELECT)
+                val theirSwipe = service()
+                val theirDeck = theirSwipe.queryDeck(far, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                assertTrue(theirSwipe.submitAction(far, theirDeck.actionOn(freeViewer, SwipeAction.LIKE)).recorded)
+                // The window is used up, but the pre-check still sees one like left: a racing like took it
+                // between the check and the record.
+                dataSource.setLikeWindow(freeViewer, Instant.now().minus(Duration.ofHours(1)), used = 50)
+                val jdbc = JdbcSwipeRepository(dataSource)
+                val racing =
+                    object : SwipeRepository by jdbc {
+                        override suspend fun findLikeAllowance(
+                            actorUserId: UUID,
+                            cap: SwipeLikeCap,
+                            now: Instant,
+                        ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = 1)
+                    }
+                val swipe = service(repository = racing)
+
+                val deck = swipe.queryDeck(freeViewer, SwipeDeckRequestDto(radiusMeters = 250_000, limit = 20))
+                val refused = assertFailsWith<SwipeException> { swipe.submitAction(freeViewer, deck.actionOn(far, SwipeAction.LIKE)) }
+
+                assertEquals(DestinationReachPolicy.SELECT_REQUIRED_CODE, refused.code)
+                assertEquals(0, dataSource.reachTestSwipeCount(freeViewer, far))
             }
         }
 

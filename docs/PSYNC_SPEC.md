@@ -411,6 +411,10 @@ Free:
 
 - Limited Psync sessions or limited deck size.
 - Basic filters.
+- Like cap (S2-6a review, MONETIZATION_SPEC "Free like cap"): a like one partner sends alone reaches
+  the target as an ordinary like from that person, so it counts against that partner's own Free like
+  window when the session resolves, and with none left it is not delivered. Likes both partners send to
+  the same person are never counted.
 
 Social:
 

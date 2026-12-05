@@ -9,6 +9,11 @@ class NotificationException(
 object NotificationKind {
     const val MESSAGE = "message"
     const val MATCH = "match"
+
+    // S2-6a: someone liked / sent a Pineapple Like to the recipient (Swipe or Psync). Never a name, and
+    // never the liker's id on the device (Likes You identity is paid): see [ANONYMOUS_ACTOR_KINDS].
+    const val LIKE = "like"
+    const val PINEAPPLE_LIKE = "pineapple_like"
     const val FLIRT = "flirt"
     const val PROFILE_VIEW = "profile_view"
     const val ALBUM_REQUEST = "album_request"
@@ -38,6 +43,12 @@ object NotificationKind {
     const val SAFETY_PARTNER_SHARED = "safety_partner_shared"
     const val SAFETY_PARTNER_OVERDUE = "safety_partner_overdue"
     const val SAFETY_PARTNER_OK = "safety_partner_ok"
+
+    /**
+     * Kinds whose actor is used server-side only (gates, throttles) and never sent to the device: who
+     * liked the recipient is a paid Likes You reveal, so the push must not carry it.
+     */
+    val ANONYMOUS_ACTOR_KINDS: Set<String> = setOf(LIKE, PINEAPPLE_LIKE)
 
     /** Safety check-in pushes: never held or dropped by quiet hours (like [SYSTEM_SAFETY]). */
     val SAFETY_CHECK_IN_KINDS: Set<String> =

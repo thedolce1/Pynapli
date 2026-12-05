@@ -4,6 +4,7 @@ import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.swipe.MatchSideEffectDelivery
 import com.pynapli.server.swipe.SwipeDeckTokenCodec
+import com.pynapli.server.swipe.swipeLikeCap
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.PsyncDeckResponseDto
 import com.pynapli.shared.network.dto.PsyncNudgeResponseDto
@@ -127,7 +128,7 @@ internal class PsyncActiveSessionActions(
         val deckCount = totalCards - hiddenForMe
         val completed =
             if (outcome.actedCount >= deckCount && bothPartnersFinished(session, userId, totalCards)) {
-                val finish = repository.complete(sessionId, userId, clock.instant())
+                val finish = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor)
                 if (finish is PsyncSessionRepository.CompleteOutcome.Completed &&
                     finish.session.status == PSYNC_STATUS_COMPLETED
                 ) {
@@ -157,7 +158,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncRecapDto {
-        val completed = repository.complete(sessionId, userId, clock.instant()).completedOrThrow()
+        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor).completedOrThrow()
         announceResolved(completed)
         return recapBuilder.buildRecap(completed.session, userId)
     }
@@ -171,7 +172,7 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
-        val completed = repository.complete(sessionId, userId, clock.instant()).completedOrThrow()
+        val completed = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor).completedOrThrow()
         announceResolved(completed)
         return completed.session.toDto()
     }
@@ -183,11 +184,14 @@ internal class PsyncActiveSessionActions(
     suspend fun resolveOverdue(): Int =
         repository.listOverdueStartedSessions(clock.instant()).count { overdue ->
             runCatching {
-                val outcome = repository.complete(overdue.sessionId, overdue.initiatorUserId, clock.instant())
+                val outcome = repository.complete(overdue.sessionId, overdue.initiatorUserId, clock.instant(), likeCapFor = ::likeCapFor)
                 if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome)
                 outcome is PsyncSessionRepository.CompleteOutcome.Completed
             }.getOrDefault(false)
         }
+
+    /** S2-6a review: a participant's like cap (Free), counted for a like they sent alone. Null: unlimited. */
+    private suspend fun likeCapFor(userId: UUID): com.pynapli.server.swipe.SwipeLikeCap? = subscriptionService?.getPolicy(userId)?.swipeLikeCap()
 
     /** Post-commit fan-out for a resolved session. Every step is idempotent on a re-complete. */
     private suspend fun announceResolved(completed: PsyncSessionRepository.CompleteOutcome.Completed) {

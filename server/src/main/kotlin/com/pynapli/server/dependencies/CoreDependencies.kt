@@ -317,6 +317,10 @@ internal fun buildCoreDependencies(
                         repository = notificationRepository,
                         sender = pushNotificationSender,
                         maxAttempts = config.notificationMaxAttempts,
+                        // S2-6a review: a like push held for quiet hours is dropped if its like no longer holds.
+                        liveness =
+                            com.pynapli.server.swipe
+                                .JdbcLikePushDispatchLiveness(database.dataSource),
                     ),
                 intervalMillis = config.notificationDispatchIntervalMillis,
                 batchSize = config.notificationDispatchBatchSize,

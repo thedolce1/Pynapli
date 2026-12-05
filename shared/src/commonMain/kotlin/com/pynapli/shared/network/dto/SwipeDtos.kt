@@ -179,6 +179,10 @@ data class SwipeDeckResponseDto(
     // S2-4a: true only on an empty first page of a "Matches you" deck when "Everyone" would deal someone
     // ("Nobody here is looking for someone like you yet" + "Show everyone"). Says nothing about who.
     val everyoneWouldShowMore: Boolean = false,
+    // S2-6a, the Free like cap (50 per 12 hours from the first like): likes left in the window, so the app
+    // knows it is at 0 (never shown as a number). Null on Social and Select (unlimited), on a Psync deck,
+    // and from an older server. No reset time is ever sent (founder rule 2026-12-04).
+    val likesRemaining: Int? = null,
 )
 
 @Serializable
@@ -208,6 +212,8 @@ data class MatchDto(
 data class SwipeActionResponseDto(
     val recorded: Boolean,
     val match: MatchDto? = null,
+    // S2-6a: likes left after this action, as on SwipeDeckResponseDto (null: unlimited / older server).
+    val likesRemaining: Int? = null,
 )
 
 /** Like back someone who liked you, from Activity, without needing them in your Swipe deck. */

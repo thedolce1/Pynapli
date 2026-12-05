@@ -19,10 +19,13 @@ class ApiSwipeRepository(
                 advancedFiltersApplied = value.advancedFiltersApplied,
                 contactReachMeters = value.contactReachMeters,
                 everyoneWouldShowMore = value.everyoneWouldShowMore,
+                likesRemaining = value.likesRemaining,
             )
         }
 
-    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> =
+    override suspend fun submitAction(action: QueuedSwipeAction): AppResult<MatchDto?> = submitActionOutcome(action).map { it.match }
+
+    override suspend fun submitActionOutcome(action: QueuedSwipeAction): AppResult<SwipeActionOutcome> =
         apiClient
             .submitSwipeAction(
                 SwipeActionRequestDto(
@@ -34,7 +37,13 @@ class ApiSwipeRepository(
                     noteText = action.noteText,
                     browseToken = action.browseToken,
                 ),
-            ).map { value -> value.match }
+            ).map { value ->
+                SwipeActionOutcome(
+                    match = value.match,
+                    likesRemaining = value.likesRemaining,
+                    allowanceReported = true,
+                )
+            }
 
     override suspend fun rewind(): AppResult<SwipeRewindUi?> = apiClient.rewindSwipeAction().map { value -> value.toUi() }
 }

@@ -30,6 +30,20 @@ internal class SwipeSubmitAction(
         viewerUserId: UUID,
         request: SwipeActionRequestDto,
     ): SwipeActionResponseDto {
+        // S2-6a: the Free like cap, from the cached entitlement (null: unlimited, or nothing metered).
+        val likeCap = subscriptionService?.getPolicy(viewerUserId)?.swipeLikeCap()
+        val response = recordAction(viewerUserId, request, likeCap)
+        if (likeCap == null) return response
+        // Every answer on a capped plan says what is left, so the app knows it is at 0 without a refusal.
+        val allowance = repository.findLikeAllowance(viewerUserId, likeCap, clock.instant())
+        return response.copy(likesRemaining = allowance.remaining)
+    }
+
+    private suspend fun recordAction(
+        viewerUserId: UUID,
+        request: SwipeActionRequestDto,
+        likeCap: SwipeLikeCap?,
+    ): SwipeActionResponseDto {
         val parsedRequest = SwipeActionRequestParser.parse(viewerUserId, request)
         val targetUserId = parsedRequest.targetUserId
         val action = parsedRequest.action
@@ -103,6 +117,17 @@ internal class SwipeSubmitAction(
 
         if (!preconditions.targetEligible) {
             throw SwipeException("INVALID_SWIPE_TARGET")
+        }
+        // S2-6a, the Free like cap: only a plain like counts. Answered here, straight after the deck's own
+        // eligibility check and before every answer that depends on what the target allows (who can like
+        // them, hiding, notes) and before the reach decision: it reads only the viewer's own window, so at 0
+        // every like answers OUT_OF_LIKES and nothing about the target can be probed without spending, and
+        // a far target who liked the viewer gets the same answer as one who did not (no Likes You oracle).
+        // The count inside the record transaction stays the authority for races.
+        val countedLikeCap = likeCap?.takeIf { action == SwipeAction.LIKE }
+        if (countedLikeCap != null) {
+            val allowance = repository.findLikeAllowance(viewerUserId, countedLikeCap, clock.instant())
+            if (allowance.remaining <= 0) throw outOfLikes()
         }
         // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
         // not take likes from the viewer's kind (as that person may know it) is refused with the SAME
@@ -185,10 +210,18 @@ internal class SwipeSubmitAction(
                     spendInventory = spendInventory,
                     includedAllowance = includedAllowance,
                     requireMatch = requireMatch,
+                    likeCap = countedLikeCap,
                 )
             }
         val onlyIfMatch = reach == com.pynapli.server.location.DestinationReachDecision.ALLOWED_IF_MATCH
         var result = record(requireMatch = onlyIfMatch)
+        if (result.likeCapReached) {
+            // A racing like took the last one between the check above and this record. For a far like
+            // allowed only because the target liked the viewer, answer as for any far like (a non-liker
+            // never gets this far), so the refusal can't say "they liked you".
+            if (onlyIfMatch) throw SwipeException("DESTINATION_SELECT_REQUIRED")
+            throw outOfLikes()
+        }
         if (onlyIfMatch && result.match == null) {
             // A far like allowed only if it matched did not: the target's like went between the check
             // and the record (rewound, its Travel tail lapsed, an unmatch: requiredMatchMissing), the
@@ -205,6 +238,10 @@ internal class SwipeSubmitAction(
         }
         if (result.inventoryUnavailable) {
             throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
+        }
+        if (result.likeCapReached) {
+            // The second record above (a tie or reach appeared meanwhile) found the cap used up.
+            throw outOfLikes()
         }
         // A like the target can see: if the target hides from the viewer (a bind that raced this like), the pair is now exempt.
         if (action != SwipeAction.PASS) contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)

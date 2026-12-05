@@ -109,7 +109,33 @@ MVP server grouping:
 - Profile view notifications are throttled per recipient for 6 hours.
 - Flirt notifications are throttled per recipient/actor pair for 6 hours.
 - Private album request notifications are throttled per recipient/actor pair for 6 hours.
+- Like notifications (`like`, S2-6a): at most one per recipient per 4 hours, whoever liked. Likes after
+  the first in a window send nothing (no count, no follow-up push); Likes You shows them all.
+- Pineapple Like notifications (`pineapple_like`, S2-6a) are throttled per recipient/actor pair for 6 hours.
 - Action-required notifications are not grouped in this pass because they should remain individually visible.
+
+### Like pushes (S2-6a, 2026-12-04; suites green, emulator QA passed)
+
+- Kinds: `like` ("New like" / "Someone liked you.") and `pineapple_like` ("New Pineapple Like" /
+  "Someone sent you a Pineapple Like."). Discreet detail level shows the generic "Pynapli / You have a
+  new update." as for every kind. No names, no lifestyle terms.
+- Sent for every like the recipient receives: a Swipe like or Pineapple Like, and a like delivered from
+  a Psync session. Enqueued from the like's match side effect (SWIPE_IMPLEMENTATION_SPEC "Match side
+  effects") after commit, only when the Likes You row's gate passed (no block, unmatch or risk hold).
+  Never for a like the recipient's "Who can like me" refused (those are never recorded), never for a
+  like that made a match (the `match` push covers it, like-backs included). Re-checked when the side
+  effect is delivered and again when the push is about to be sent (`NotificationDispatchLiveness`, S2-6a
+  review: a push held for quiet hours or a retry can outlive its like): the like still live (not rewound
+  or retired), no match, never unmatched, no block either way, and both the recipient and the liker
+  active, undeleted and outside the quarantine / terminate risk tiers, with the liker's profile visible
+  (the Likes You feed's filters). A push that no longer holds is skipped (`NO_LONGER_LIVE`), not sent.
+- Preferences: the Activity and Flirts switches (likes land in Activity's Flirts tab). No new setting.
+- Payload: routing only (`target = activity`, `activityTab = flirts`, `activityEventType`). Who liked is a
+  paid Likes You reveal, so neither the payload nor the subject carries the liker, and the FCM data
+  drops `actorUserId` for these kinds (`NotificationKind.ANONYMOUS_ACTOR_KINDS`); the server keeps the
+  actor only for gates and the Pineapple Like pair throttle.
+- Throttled kinds use the throttle bucket as their idempotency key, so a redelivered side effect never
+  queues a second push.
 
 Keep action-required notifications individual:
 
@@ -201,6 +227,8 @@ Server-side notification limits:
 - [x] Flirt notifications capped per sender/recipient window.
 - [x] View notifications aggregated.
 - [x] Private album request notifications capped per requester/recipient window.
+- [ ] Like notifications at most one per recipient per 4 h and Pineapple Like notifications capped per
+  sender/recipient window (6 h) (S2-6a; suites green, emulator QA passed).
 
 ## Implementation Checklist
 

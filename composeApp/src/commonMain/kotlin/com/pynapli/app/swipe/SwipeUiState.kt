@@ -35,9 +35,20 @@ data class SwipeUiState(
     // S2-4a: the "Matches you" deck came back empty but "Everyone" would deal people, so the empty
     // state offers "Show everyone". Set by a fresh deck only.
     val everyoneWouldShowMore: Boolean = false,
+    // S2-6a, the Free like cap: likes left as the server last said (null: unlimited, or not known yet).
+    // Never shown as a number, and no reset time exists on the device (founder rule 2026-12-04).
+    // [outOfLikesSheetVisible]: the "You're out of likes" sheet is open.
+    val likesRemaining: Int? = null,
+    val outOfLikesSheetVisible: Boolean = false,
 ) {
     // S2-6b: the quick chips' active states come from the filters, never from a stored chip.
     val filters: List<SwipeFilterUi> get() = swipeFilters.quickChips()
+
+    // S2-6a: no like left as last known. A plain like then springs back and opens the sheet instead of
+    // leaving the deck, while the like still goes to the server as a check (SwipeStateHolder
+    // .holdLikeWhenOutOfLikes), so a window the server has reset unlocks on the very next attempt.
+    val plainLikeLocked: Boolean
+        get() = likesRemaining != null && likesRemaining <= 0
 
     val topCard: SwipeCardDto? get() = cards.firstOrNull()
     val hasMore: Boolean get() = cards.isNotEmpty() || nextCursor != null

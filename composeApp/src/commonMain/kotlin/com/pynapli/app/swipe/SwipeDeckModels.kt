@@ -13,6 +13,8 @@ data class SwipeDeckUi(
     val contactReachMeters: Int? = null,
     // S2-4a: this "Matches you" deck is empty, and "Everyone" would not be.
     val everyoneWouldShowMore: Boolean = false,
+    // S2-6a: the Free like allowance (null on Social / Select, or from an older server).
+    val likesRemaining: Int? = null,
 )
 
 @Immutable

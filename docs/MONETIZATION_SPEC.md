@@ -107,7 +107,7 @@ Included:
 - Grid access with limited volume
 - Grid messaging, subject to recipient controls and rate limits
 - Basic Grid filters
-- Swipe access with daily Like limit
+- Swipe access with a like cap: 50 likes per 12 hours (see "Free like cap" below)
 - Match chat
 - Flirts with daily limits
 - Activity counts
@@ -121,7 +121,7 @@ Included:
 Free limits:
 
 - Limited grid volume
-- Limited daily swipes/likes
+- 50 Swipe likes per 12 hours, counted from the first like (passes are unlimited)
 - Limited flirts
 - Limited private album requests
 - Limited Activity reveal
@@ -138,6 +138,32 @@ Free limits:
   needs Select" at home, "Liking people in <city> needs Select" in a browse); a refused Pineapple Like
   spends nothing. Pass stays free and likes within reach are never blocked
 - No Pineapple Like notes except possibly promo inventory
+
+### Free like cap (S2-6a, founder decision 2026-12-04)
+
+- Free: **50 Swipe likes per 12 hours**. The window starts at the first counted like and resets 12 hours
+  after it (not a rolling count, not midnight); the first like after that starts a new window.
+  Social and Select: unlimited likes.
+- What counts: an accepted solo Swipe like, including one that makes a match; a like back from Likes
+  You (S2-6a review: a plain like like any other, so at 0 it is refused too); and a Psync like one
+  partner sent alone, which reaches the target as an ordinary like from that person (counted from that
+  partner's own window when the session resolves; with none left it is not delivered: no Likes You row,
+  no push, no match from it). What never counts: passes, Pineapple Likes (their own inventory), likes
+  the server refuses (an unavailable person, the reach rule, rate limits) and the likes a Psync couple
+  sends together (both partners liked the same person). A replayed action id counts once.
+- Likes You reveal: a like back works only on a liker the viewer's Likes You reveals (Free sees 1,
+  Social 10, Select all; the Activity feed's own rule). Anyone else answers as if they had not liked.
+- Rewind gives no like back (Tinder behaviour).
+- At 0 the like is refused (`OUT_OF_LIKES`) and the card stays; the "You're out of likes" sheet says
+  only "Your likes refill soon. Check back in a little while, or get unlimited likes now." and offers
+  "Get unlimited likes" (the plans) and "Keep browsing". Pass and the Pineapple Like stay available. No
+  running counter is shown.
+- Founder rule (2026-12-04): we never tell anyone when or how soon they can like again. No refill time,
+  countdown or number is shown in any app, and the server never sends one (no reset time in the deck,
+  the swipe or like-back answer, or the `OUT_OF_LIKES` refusal). The copy stays vague so members keep
+  coming back. The window itself (50 per 12 hours from the first like) is unchanged and server-only.
+- Server-authoritative: `EntitlementPolicy.swipeLikeLimit`, the `swipe_like_windows` row (V156), counted
+  inside the like's own transaction. Implementation: SWIPE_IMPLEMENTATION_SPEC "Like cap".
 
 ## Pynapli Social
 
@@ -159,7 +185,7 @@ Included:
 
 - Everything in Free
 - Expanded grid volume
-- More swipe likes, or unlimited likes if launch economics allow
+- Unlimited swipe likes (S2-6a)
 - Rewind
 - More Grid filter combinations
 - More Swipe filter control
@@ -578,7 +604,7 @@ Bad paywall moments:
 | Basic filters | Yes | Yes | Yes |
 | All filters (incl. lifestyle, logistics, partner) | Yes | Yes | Yes |
 | Saved filter presets | No | Yes | Yes |
-| Swipe likes | Limited | More/Unlimited | Unlimited |
+| Swipe likes | 50 per 12 hours | Unlimited | Unlimited |
 | Rewind | No | Yes | Yes |
 | Activity counts | Yes | Yes | Yes |
 | Full Viewed You | No | Limited | Yes |
@@ -661,7 +687,6 @@ Avoid tracking sensitive lifestyle terms in analytics unless privacy-reviewed an
 
 Safe experiments:
 
-- Social includes unlimited likes vs high daily cap.
 - Select includes 3 vs 5 Pineapple Like notes/month.
 - Select includes 1 monthly Boost vs discounted Boost.
 - Activity reveal count for Free users.
@@ -694,6 +719,7 @@ Do not experiment with:
 - [x] Activity gating is implemented.
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
+- [ ] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.
