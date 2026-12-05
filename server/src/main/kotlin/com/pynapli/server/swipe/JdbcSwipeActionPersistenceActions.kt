@@ -103,9 +103,19 @@ internal class JdbcSwipeActionPersistenceActions(
         targetUserId: UUID,
         travelLocationId: UUID?,
         matchIdFactory: () -> UUID,
+        likeCap: SwipeLikeCap?,
+        now: Instant,
     ): SwipeActionResult? =
         dataSource.withConnection { connection ->
-            connection.likeBackTransaction(actionId, viewerUserId, targetUserId, travelLocationId, matchIdFactory)
+            connection.likeBackTransaction(
+                actionId,
+                viewerUserId,
+                targetUserId,
+                travelLocationId,
+                matchIdFactory,
+                now = now,
+                likeCap = likeCap,
+            )
         }
 
     suspend fun recordSwipeActionAndMarkCard(

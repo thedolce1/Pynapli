@@ -118,6 +118,17 @@ internal class SwipeSubmitAction(
         if (!preconditions.targetEligible) {
             throw SwipeException("INVALID_SWIPE_TARGET")
         }
+        // S2-6a, the Free like cap: only a plain like counts. Answered here, straight after the deck's own
+        // eligibility check and before every answer that depends on what the target allows (who can like
+        // them, hiding, notes) and before the reach decision: it reads only the viewer's own window, so at 0
+        // every like answers OUT_OF_LIKES and nothing about the target can be probed without spending, and
+        // a far target who liked the viewer gets the same answer as one who did not (no Likes You oracle).
+        // The count inside the record transaction stays the authority for races.
+        val countedLikeCap = likeCap?.takeIf { action == SwipeAction.LIKE }
+        if (countedLikeCap != null) {
+            val allowance = repository.findLikeAllowance(viewerUserId, countedLikeCap, clock.instant())
+            if (allowance.remaining <= 0) throw outOfLikes(allowance.resetsAt)
+        }
         // S2-4a "Who can like me" (always, every plan): a like or Pineapple Like toward someone who does
         // not take likes from the viewer's kind (as that person may know it) is refused with the SAME
         // answer as any ineligible target, here, before the note, inventory and reach decisions, so it
@@ -163,15 +174,6 @@ internal class SwipeSubmitAction(
             !repository.hasPremiumInventory(viewerUserId, spendInventory.inventoryType, includedAllowance, clock.instant())
         ) {
             throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
-        }
-        // S2-6a, the Free like cap: only a plain like counts. Answered here, before the reach decision,
-        // so it reads only the viewer's own window and is the same answer whether or not a far target
-        // liked the viewer (no Likes You oracle). The count inside the record transaction stays the
-        // authority for races; a refused target above never costs a like.
-        val countedLikeCap = likeCap?.takeIf { action == SwipeAction.LIKE }
-        if (countedLikeCap != null) {
-            val allowance = repository.findLikeAllowance(viewerUserId, countedLikeCap, clock.instant())
-            if (allowance.remaining <= 0) throw outOfLikes(allowance.resetsAt)
         }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.

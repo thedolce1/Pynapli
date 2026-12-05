@@ -111,6 +111,11 @@ internal fun Connection.recordSwipeActionTransaction(
  * target has no live like toward the viewer (rewound, or a travel like past its 24h tail), so
  * there is nothing to like back. A pass the viewer made earlier is replaced: they changed their
  * mind. Both likes are now positive, so the match is made in the same transaction.
+ *
+ * S2-6a review: with [likeCap] (Free) a like-back that records a new like counts against the cap. It is
+ * counted first, before the target's like is looked at, so a used-up cap answers the same whatever the
+ * target did; when there is then nothing to like back, the rollback undoes the count. A repeat (the
+ * viewer's like already stands) counts nothing.
  */
 internal fun Connection.likeBackTransaction(
     actionId: UUID,
@@ -119,9 +124,20 @@ internal fun Connection.likeBackTransaction(
     travelLocationId: UUID?,
     matchIdFactory: () -> UUID,
     now: Instant = Instant.now(),
+    likeCap: SwipeLikeCap? = null,
 ): SwipeActionResult? {
     inTransaction {
         lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, viewerUserId, targetUserId)
+        if (likeCap != null && !viewerHasStandingLike(viewerUserId, targetUserId) && !consumeSwipeLike(viewerUserId, likeCap, now)) {
+            rollback()
+            return SwipeActionResult(
+                recorded = false,
+                match = null,
+                newlyRecorded = false,
+                sideEffects = emptyList(),
+                likeCapReached = true,
+            )
+        }
         // Same target rule as a Swipe like (audit #8): an inactive, deleted, hidden or quarantined /
         // terminated liker can't be liked back into a match (and a push). An unmatched pair never
         // matches again. Both answer as "nothing to like back".
@@ -386,6 +402,28 @@ private fun Connection.targetHasActivePositiveSwipe(
  * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
  * not apply, since the like is answered from Activity).
  */
+/**
+ * The viewer already has an unrewound like or Pineapple Like on the target, so a like-back records
+ * nothing new (the insert below meets the live-decision index) and must count nothing.
+ */
+private fun Connection.viewerHasStandingLike(
+    viewerUserId: UUID,
+    targetUserId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM swipe_actions
+            WHERE actor_user_id = ? AND target_user_id = ?
+              AND rewound_at IS NULL AND action IN ('like', 'pineapple_like')
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, viewerUserId)
+        statement.setObject(2, targetUserId)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+
 private fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
     prepareStatement(
         """

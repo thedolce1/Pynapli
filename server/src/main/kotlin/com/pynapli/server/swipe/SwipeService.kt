@@ -28,7 +28,7 @@ class SwipeService(
     private val travelLocationRepository: com.pynapli.server.location.TravelLocationRepository? = null,
     private val deckTokenCodec: SwipeDeckTokenCodec = SwipeDeckTokenCodec(),
     private val clock: Clock = Clock.systemUTC(),
-    activityService: ActivityService? = null,
+    private val activityService: ActivityService? = null,
     private val productMetrics: com.pynapli.server.metrics.ProductMetrics? = null,
     matchConversationOpener: com.pynapli.server.messaging.MatchConversationOpener? = null,
     // "Hide from people you know": viewer-side only (the deck, rewind and like-back of the person
@@ -138,6 +138,13 @@ class SwipeService(
      * likeBackTransaction records the like only when the target's like is live (else
      * LIKE_BACK_NOT_AVAILABLE, the same answer at any distance) and makes the match in the same
      * transaction, so it never reveals more than the match itself does.
+     *
+     * S2-6a review: on a plan with a capped Likes You reveal (Free 1, Social 10) the liker must be one the
+     * viewer's Likes You actually reveals (likeBackRevealsLiker: the Activity feed's own rule), or the
+     * answer is LIKE_BACK_NOT_AVAILABLE, as for someone who never liked them, so this endpoint is no back
+     * door into the paid reveal. And a like-back is a plain like: on Free it counts against the like cap.
+     * The cap is checked first, before anything about the target, so at 0 the answer is OUT_OF_LIKES
+     * whatever the target did; likeBackTransaction then counts it with the like, under the same lock.
      */
     suspend fun likeBack(
         viewerUserId: UUID,
@@ -151,18 +158,39 @@ class SwipeService(
         if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.SWIPE_ACTION)?.allowed == false) {
             throw SwipeException("RATE_LIMITED")
         }
+        // S2-6a review: the Free like cap, before any check that depends on the target (reads only the
+        // viewer's own window row).
+        val policy = subscriptionService?.getPolicy(viewerUserId)
+        val likeCap = policy?.swipeLikeCap()
+        if (likeCap != null) {
+            val allowance = repository.findLikeAllowance(viewerUserId, likeCap, clock.instant())
+            if (allowance.remaining <= 0) throw outOfLikes(allowance.resetsAt)
+        }
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("INVALID_SWIPE_TARGET")
         // Someone hiding from the viewer: the same answer as when there is no like to answer.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        // S2-6a review: only a liker the viewer's Likes You reveals can be liked back from it.
+        if (policy != null && !likeBackRevealsLiker(activityService, policy, viewerUserId, targetUserId)) {
+            throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        }
         val travelLocationId = travelLocationRepository?.findActive(viewerUserId)?.id
         val result =
-            repository.likeBack(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId)
+            repository.likeBack(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId, likeCap = likeCap, now = clock.instant())
                 ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        if (result.likeCapReached) {
+            throw outOfLikes(repository.findLikeAllowance(viewerUserId, checkNotNull(likeCap), clock.instant()).resetsAt)
+        }
         contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)
         sideEffects.deliver(result, actorUserId = viewerUserId, targetUserId = targetUserId, action = com.pynapli.shared.network.dto.SwipeAction.LIKE)
         val match = result.match
         if (match != null && result.newlyRecorded) productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED)
-        return SwipeActionResponseDto(recorded = true, match = match?.toDto(viewerUserId))
+        val allowance = likeCap?.let { repository.findLikeAllowance(viewerUserId, it, clock.instant()) }
+        return SwipeActionResponseDto(
+            recorded = true,
+            match = match?.toDto(viewerUserId),
+            likesRemaining = allowance?.remaining,
+            likesResetAt = allowance?.resetsAt?.toString(),
+        )
     }
 
     /**

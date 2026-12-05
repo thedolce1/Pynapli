@@ -220,7 +220,9 @@ class JdbcSwipeRepository(
         targetUserId: UUID,
         travelLocationId: UUID?,
         matchIdFactory: () -> UUID,
-    ): SwipeActionResult? = actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, matchIdFactory)
+        likeCap: SwipeLikeCap?,
+        now: Instant,
+    ): SwipeActionResult? = actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, matchIdFactory, likeCap, now)
 
     override suspend fun recordSwipeActionAndMarkCard(
         actionId: UUID,

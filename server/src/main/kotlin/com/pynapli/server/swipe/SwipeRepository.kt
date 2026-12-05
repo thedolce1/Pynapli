@@ -187,13 +187,19 @@ interface SwipeRepository {
         matchIdFactory: () -> UUID = UUID::randomUUID,
     ): SwipeActionResult
 
-    /** See likeBackTransaction. Null when the target has no live like toward the viewer. */
+    /**
+     * See likeBackTransaction. Null when the target has no live like toward the viewer. With [likeCap]
+     * (S2-6a review, Free) a new like-back counts against it; used up, nothing is recorded and the
+     * result has `likeCapReached = true`.
+     */
     suspend fun likeBack(
         actionId: UUID,
         viewerUserId: UUID,
         targetUserId: UUID,
         travelLocationId: UUID?,
         matchIdFactory: () -> UUID = UUID::randomUUID,
+        likeCap: SwipeLikeCap? = null,
+        now: java.time.Instant = java.time.Instant.now(),
     ): SwipeActionResult? = null
 
     /**
