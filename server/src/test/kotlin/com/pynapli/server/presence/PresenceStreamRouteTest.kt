@@ -307,6 +307,79 @@ class PresenceStreamRouteTest {
             }
         }
 
+    // S2-7 second review: the total of 10 is split 5 per surface, so one account can't hold 10 Grid
+    // sockets (twice the Grid ids it could watch before S2-7).
+    @Test
+    fun aSixthGridPresenceSocketClosesTheOldestGridOne() =
+        testApplication {
+            val viewerId = UUID.randomUUID()
+            val viewerToken = "six-grid-sockets"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(viewerToken, viewerId),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = NoopBlockRepository(),
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+
+            runBlocking {
+                val sockets =
+                    (0..MAX_PRESENCE_STREAMS_PER_SURFACE).map {
+                        client
+                            .webSocketSession("/v1/presence/stream") { header(HttpHeaders.Authorization, "Bearer $viewerToken") }
+                            .also { socket ->
+                                socket.send(Frame.Text(subscribeFrame(surface = null)))
+                                delay(200)
+                            }
+                    }
+                val reason = withTimeout(5_000) { sockets.first().closeReason.await() }
+                assertEquals("TOO_MANY_STREAMS", reason?.message, "six Grid sockets stayed open: the per-surface cap is gone")
+                assertFalse(sockets.last().closeReason.isCompleted, "the newest Grid socket was closed")
+                sockets.forEach { runCatching { it.close() } }
+            }
+        }
+
+    @Test
+    fun fiveGridAndFiveSwipePresenceSocketsAllStayOpen() =
+        testApplication {
+            val viewerId = UUID.randomUUID()
+            val viewerToken = "grid-and-swipe-sockets"
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(viewerToken, viewerId),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = NoopBlockRepository(),
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+
+            runBlocking {
+                val surfaces =
+                    List(MAX_PRESENCE_STREAMS_PER_SURFACE) { null } +
+                        List(MAX_PRESENCE_STREAMS_PER_SURFACE) { PresenceStreamSubscribeDto.SURFACE_SWIPE }
+                val sockets =
+                    surfaces.map { surface ->
+                        client
+                            .webSocketSession("/v1/presence/stream") { header(HttpHeaders.Authorization, "Bearer $viewerToken") }
+                            .also { socket ->
+                                socket.send(Frame.Text(subscribeFrame(surface)))
+                                delay(200)
+                            }
+                    }
+                delay(500)
+                assertTrue(sockets.none { it.closeReason.isCompleted }, "a socket was evicted although each surface is within its cap")
+                assertTrue(2 * MAX_PRESENCE_STREAMS_PER_SURFACE <= MAX_PRESENCE_STREAMS_PER_USER)
+                sockets.forEach { runCatching { it.close() } }
+            }
+        }
+
+    private fun subscribeFrame(surface: String?): String =
+        streamJson.encodeToString(
+            PresenceStreamSubscribeDto.serializer(),
+            PresenceStreamSubscribeDto(userIds = listOf(UUID.randomUUID().toString()), surface = surface),
+        )
+
     @Test
     fun aRelayedDeltaWithoutSurfaceFlagsNeverReachesTheBroadcaster() =
         runBlocking {

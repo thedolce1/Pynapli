@@ -2,6 +2,7 @@ package com.pynapli.server.presence
 
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.realtime.RealtimeFanout
+import com.pynapli.server.realtime.StreamConnectionLimiter
 import com.pynapli.server.realtime.authenticateStream
 import com.pynapli.server.realtime.installRealtimeWebSocketsIfNeeded
 import com.pynapli.server.realtime.streamJson
@@ -58,6 +59,19 @@ const val MAX_SWIPE_PRESENCE_SUBSCRIPTION: Int = 12
  * path, so a member on a few devices would otherwise evict their own sockets in a loop.
  */
 const val MAX_PRESENCE_STREAMS_PER_USER: Int = 10
+
+/**
+ * Presence sockets one account may hold per surface per replica (S2-7 second review), inside the total
+ * above: 5 watching the Grid and 5 watching the Swipe deck, the other streams' per-account cap each. So
+ * the higher total never lets one account watch more Grid ids than before S2-7 (5 x 200). A socket is
+ * counted against a surface from its first subscribe frame (it watches nothing before), and moves to
+ * the other count when a frame switches its surface; over the cap, that surface's oldest socket closes
+ * (TOO_MANY_STREAMS), as for the total.
+ */
+const val MAX_PRESENCE_STREAMS_PER_SURFACE: Int = 5
+
+/** The connection limiter's key for [surface]'s presence sockets (separate from the path's total). */
+private fun presenceSurfaceStreamKey(surface: PresenceSurface): String = "/v1/presence/stream#${surface.wire}"
 
 /**
  * How long a Swipe watch's resolved live ids are trusted (S2-7 second review). The dealt lookup reads
@@ -192,6 +206,20 @@ fun Application.configurePresenceStreamRoutes(
         webSocket("/v1/presence/stream") {
             val viewerId = authenticateStream(authService, maxStreamsPerUser = MAX_PRESENCE_STREAMS_PER_USER) ?: return@webSocket
 
+            val session = this
+            // The surface this socket is counted against (MAX_PRESENCE_STREAMS_PER_SURFACE); none until
+            // its first frame. Only the frame loop below and its finally touch it.
+            var countedSurface: PresenceSurface? = null
+
+            fun countAgainst(surface: PresenceSurface) {
+                if (countedSurface == surface) return
+                countedSurface?.let { previous -> StreamConnectionLimiter.unregister(presenceSurfaceStreamKey(previous), viewerId, session) }
+                countedSurface = surface
+                StreamConnectionLimiter
+                    .register(presenceSurfaceStreamKey(surface), viewerId, session, MAX_PRESENCE_STREAMS_PER_SURFACE)
+                    ?.let(StreamConnectionLimiter::evict)
+            }
+
             val subscription = AtomicReference(PresenceWatch.NOTHING)
             // One resolve at a time per socket (a frame's or a refresh's), so a slow refresh never
             // overwrites a newer frame's watch.
@@ -292,6 +320,7 @@ fun Application.configurePresenceStreamRoutes(
                             streamJson.decodeFromString(PresenceStreamSubscribeDto.serializer(), frame.readText())
                         }.getOrNull() ?: continue
                     val requested = presenceWatchFor(payload) ?: continue
+                    countAgainst(requested.surface)
                     // A changed watch is resolved before it is set, so the emitter and the snapshot never
                     // see unchecked ids. A repeat of the current watch keeps its resolved live ids until
                     // they are older than the bound; then the snapshot worker (and the emitter) resolve it
@@ -307,6 +336,7 @@ fun Application.configurePresenceStreamRoutes(
             } catch (_: ClosedReceiveChannelException) {
                 // Client disconnected; fall through.
             } finally {
+                countedSurface?.let { surface -> StreamConnectionLimiter.unregister(presenceSurfaceStreamKey(surface), viewerId, session) }
                 snapshotSignal.close()
                 snapshotJob?.cancel()
                 emitterJob.cancel()
