@@ -703,9 +703,14 @@ full grid reorders or a partner's individual Psync swipes. Auth rules:
 
 Presence subscribe frame (client to server): `PresenceStreamSubscribeDto { userIds, surface? }`. Each
 frame replaces the socket's watch. `surface` missing (or `"grid"`) watches with the Grid's eligibility,
-at most 200 ids; `"swipe"` (S2-7) with the Swipe deck's (`swipe_visible`), at most 12 ids; any other
-value is ignored. Non-eligible, blocked or hiding ids answer the same "offline" snapshot frame as anyone
-offline (SWIPE_IMPLEMENTATION_SPEC "Live presence on the deck").
+at most 200 ids; `"swipe"` (S2-7) with the Swipe deck's (`swipe_visible`), at most 12 ids, and live only
+for ids dealt to the viewer in the last 24 hours (a card's owner or the partner shown on it; S2-7
+review); any other value is ignored. Non-eligible, never-dealt, blocked or hiding ids answer the same
+"offline" snapshot frame as anyone offline and get no transitions (SWIPE_IMPLEMENTATION_SPEC "Live
+presence on the deck"). Deltas to clients stay `PresenceDeltaDto`; the surfaces a transition is live on
+are server-internal. An account may hold 10 presence sockets per replica (Grid and Swipe each open one;
+other streams 5). Deploy the server before clients that send `surface`: an older server ignores the
+unknown key and would treat a Swipe watch as a Grid watch.
 
 Presence (plan G2, 2026-11-24; privacy review 2026-11-25): any authenticated HTTP request and a
 realtime socket **opening** mark the caller online for 15 minutes; a socket's periodic re-auth does not.

@@ -1115,14 +1115,44 @@ offline while the deck is on screen.
   not quarantined or terminated (`JdbcPresenceVisibility(surfaces = {SWIPE})`, the same predicate as the
   Grid's with `swipe_visible` for `grid_visible`). So a Swipe-only member (Grid off) has a live dot on
   Swipe and never through the Grid surface, and a Grid-only member none on Swipe.
-- **Emission.** Transitions are emitted for anyone either surface could show (`{GRID, SWIPE}` gate in
-  `PresenceService` and `PresenceOfflineScanner`); each socket then keeps only members its own surface
-  could show (`PresenceSnapshotService.broadcastableOn`, fails closed), after the existing
-  blocks-either-way and "Hide from people you know" filters.
+- **Dealt cards only (S2-7 review).** A Swipe watch follows live only ids dealt to this viewer in the
+  last 24 hours, as a card's owner or as the partner whose mini was on it (`swipe_deck_cards`
+  `target_user_id` / `shown_partner_user_id`, `JdbcRecentlyDealtLookup.recentlyDealtAmong`, one batched
+  read per subscribe frame, kept with the socket's watch). 24 hours is the card-token acceptance window
+  and the rewind bound, so every card the app can still show or act on is covered; a rewind writes a
+  fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
+  id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
+  no lookup or a failed one leaves nothing live. Without this a Swipe watch could follow any member id at
+  any distance, including someone who turned the Grid off. Psync cards are not watched (not live), so
+  Psync decks are not in the lookup.
+- **Emission.** Each transition is gated once, at emission: one read of the surfaces the member could be
+  shown on (`JdbcPresenceSurfaceEligibility`, in `PresenceService` and `PresenceOfflineScanner`),
+  carried with it through the broadcaster and the Redis relay (`PresenceTransition`, topic
+  `presence.v2`; nothing emitted when no surface could show them). Each socket forwards only
+  transitions flagged for its own surface (no eligibility query per delta per socket; an unflagged
+  relayed payload fails to decode and is dropped), after the existing blocks-either-way and "Hide from
+  people you know" filters. Clients receive the unchanged `PresenceDeltaDto`.
 - **Snapshot.** Ids entering a Swipe watch get the same snapshot as the Grid's: every non-eligible id
-  (incognito, hidden, off Swipe, blocked, hiding) answers the identical "offline" frame, `lastActiveAt`
-  is the answer minute, never real activity; at most one snapshot a second per socket.
+  (incognito, hidden, off Swipe, never dealt, blocked, hiding) answers the identical "offline" frame,
+  `lastActiveAt` is the answer minute, never real activity; at most one snapshot a second per socket.
+  Switching a socket's surface answers its ids again under the new surface's rules.
 - **Cap.** A Swipe watch holds at most 12 ids (`MAX_SWIPE_PRESENCE_SUBSCRIPTION`); the Grid's stays 200.
+  An account may hold 10 presence sockets per replica (`MAX_PRESENCE_STREAMS_PER_USER`; the other
+  streams 5), since the Grid and the Swipe deck each open one on the same path.
+- **Losing eligibility while online.** A discovery-settings write that turns `grid_visible`,
+  `swipe_visible` or `visible_while_traveling` off sends, for each surface lost while the member is
+  online, one ordinary "went offline" flagged for that surface only, after the offline scanner's random
+  0-60 s delay (`PresenceEligibilityLossNotifier`). Residual: turning incognito on, a quarantine, hiding
+  the profile or a trip starting are not hooked; a watcher keeps the stale "online" dot until that card
+  is snapshotted again (it re-enters the window, the socket reopens, or the page is refetched).
+- **Residual: comparing surfaces.** A Grid socket and a Swipe socket asked about the same id can tell
+  `grid_visible` from `swipe_visible`. Since the review a Swipe socket answers only for cards dealt to
+  the viewer, and a dealt card is known to be Swipe-visible anyway (it was dealt), so the comparison
+  reveals nothing a viewer doesn't already have.
+- **Rollout.** Deploy the server before clients ship `surface`: an older server ignores the unknown key
+  (`ignoreUnknownKeys`) and would treat a Swipe watch as a Grid watch. During a rolling deploy presence
+  transitions don't relay between old and new replicas (the new relay topic); deltas are convenience and
+  every client resnapshots on reconnect.
 - **Deal time agrees.** Dealt, rewound and Psync cards compute `online` and the partner mini's `online`
   through the same Swipe gate (`onlineSwipeUserIdsFor`), so a partner who is hidden while travelling or
   off Swipe never shows online (before S2-7 the partner mini's dot was the raw Redis answer).
@@ -1135,8 +1165,10 @@ offline while the deck is on screen.
 - **Psync cards** keep their deal-time dot (now through the Swipe gate); they are not live.
 - **Not applied:** "Who can like me" (`likes_from`) is a dealing rule, not a visibility rule, and is not
   read by the presence gate (the Grid never reads it either).
-- Tests: `PresenceSwipeSurfaceIntegrationTest`, `SwipeDealtPresenceTest`, `SwipePresenceTest`,
-  `PresenceStreamClientTest`.
+- Tests: `PresenceSwipeSurfaceIntegrationTest` (surfaces, dealt-only Swipe watch, one socket switching
+  Grid to Swipe to Grid), `PresenceStreamRouteTest` (surface flags, presence socket cap),
+  `PresenceEligibilityLossNotifierTest`, `SwipeDealtPresenceTest`, `PsyncSessionServiceIntegrationTest`
+  (Psync dots through the gate), `SwipePresenceTest`, `PresenceStreamClientTest`.
 
 Why deck sessions matter:
 
@@ -1596,7 +1628,10 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [ ] S2-7 live presence on the deck (2026-12-05; written, not yet built or run; emulator walk owed): a Swipe
   surface on the presence stream with its own eligibility (`swipe_visible`), the top three cards and
   their partners live while Swipe is on screen, deal-time dots through the same gate (see "Live presence
-  on the deck"). Psync cards stay deal-time.
+  on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05, written, not yet run): a
+  Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
+  emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
+  offline.
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
   (`KeyValueSwipeActionQueueStore`, S2-6b); iPhone process-death QA needs a Mac.
