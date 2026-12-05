@@ -10,6 +10,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -62,7 +63,11 @@ internal fun SwipeWhoAgeDistanceFilters(
     // S2-6b: the "Age" chip with no range set opens the sheet here, scrolled to this section.
     val ageRequester = remember { BringIntoViewRequester() }
     if (focusAge) {
-        LaunchedEffect(ageRequester) { runCatching { ageRequester.bringIntoView() } }
+        LaunchedEffect(ageRequester) {
+            // After the sheet's first layout, so there is a position to scroll to.
+            withFrameNanos { }
+            ageRequester.bringIntoView()
+        }
     }
     Column(
         modifier = Modifier.fillMaxWidth().bringIntoViewRequester(ageRequester).testTag(SwipeFilterTags.AGE_SECTION),

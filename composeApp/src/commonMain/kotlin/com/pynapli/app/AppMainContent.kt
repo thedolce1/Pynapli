@@ -702,13 +702,15 @@ private fun ColumnScope.SwipeTabContent(
             ?.likeCount ?: 0
     // The Grid header's Boost control, the same composable and holder (G3-B).
     val boostControl: (@Composable () -> Unit)? =
-        boostStateHolder?.let { holder ->
+        if (boostStateHolder != null) {
             {
                 com.pynapli.app.boost.GridBoostControl(
-                    stateHolder = holder,
+                    stateHolder = boostStateHolder,
                     onGetBoost = { onOpenStore(StorePaywallFocus.Boosts) },
                 )
             }
+        } else {
+            null
         }
     val scope = rememberCoroutineScope()
     // The empty deck suggests a Boost only while one is ready to spend and none is running.

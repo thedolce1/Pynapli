@@ -37,7 +37,7 @@ internal fun SwipeFilters.quickChips(): List<SwipeFilterUi> {
 internal val SwipeFilters.hasAgeRange: Boolean get() = minimumAge != null || maximumAge != null
 
 /** What a quick-chip tap does. */
-internal sealed interface SwipeChipTap {
+sealed interface SwipeChipTap {
     /** Deal a new deck with these filters (saved as the member's filters). */
     data class Apply(
         val filters: SwipeFilters,
