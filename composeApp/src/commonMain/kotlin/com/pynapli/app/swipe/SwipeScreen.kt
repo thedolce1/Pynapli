@@ -1,6 +1,7 @@
 package com.pynapli.app.swipe
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -85,6 +86,12 @@ fun SwipeScreen(
 
     LaunchedEffect(stateHolder, viewerUserId) {
         stateHolder.load(ownerUserId = viewerUserId)
+    }
+
+    // S2-7: the deck's live online dots are watched only while this screen is composed.
+    DisposableEffect(stateHolder) {
+        stateHolder.setOnScreen(true)
+        onDispose { stateHolder.setOnScreen(false) }
     }
 
     // S2-2 reach honesty (founder decision 2026-12-02, "try it, match if mutual"): a like on a card
@@ -361,7 +368,13 @@ fun SwipeScreen(
                 cardDisplayName = card.displayName,
                 partnerDisplayName = partner.displayName,
                 partnerThumbnailUrl = partner.thumbnailUrl,
-                partnerOnline = partner.online,
+                // Live (S2-7): the partner's dot as the deck has it now, not as it was when tapped.
+                partnerOnline =
+                    state.cards
+                        .firstOrNull { it.userId == card.userId }
+                        ?.linkedPartner
+                        ?.takeIf { it.userId == partner.userId }
+                        ?.online ?: partner.online,
                 onDismiss = { linkedPartnerPreviewCard = null },
                 onViewProfile = {
                     linkedPartnerPreviewCard = null

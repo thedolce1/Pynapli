@@ -4,11 +4,16 @@ import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.shared.network.dto.MatchDto
 import com.pynapli.shared.network.dto.PineappleLikeNote
+import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -797,6 +802,36 @@ class SwipeStateHolder(
     fun removeCardById(userId: String) {
         _state.update { current ->
             current.copy(cards = current.cards.filterNot { it.userId == userId })
+        }
+    }
+
+    private val _onScreen = MutableStateFlow(false)
+
+    /** True while the Swipe screen is composed (its tab is showing); gates the live presence watch (S2-7). */
+    val onScreen: StateFlow<Boolean> = _onScreen.asStateFlow()
+
+    fun setOnScreen(visible: Boolean) {
+        _onScreen.value = visible
+    }
+
+    /**
+     * Who the Swipe presence socket should watch (S2-7): the top card, the next two and their linked
+     * partners ([swipePresenceWindowIds]), only while the Swipe screen is showing; empty otherwise, which
+     * closes the socket (SwipePresenceStreamCoordinator). Follows the deck as it advances.
+     */
+    val presenceWatchedUserIds: Flow<Set<String>> =
+        combine(state.map { it.cards }.distinctUntilChanged(), _onScreen) { cards, showing ->
+            if (showing) swipePresenceWindowIds(cards) else emptySet()
+        }.distinctUntilChanged()
+
+    /**
+     * Someone on the deck came online or went offline: flip their dot in place, on their own card and
+     * on any card that shows them as the linked partner. Nothing else on the deck changes.
+     */
+    fun applyPresenceDelta(delta: PresenceDeltaDto) {
+        _state.update { current ->
+            val cards = current.cards.withPresence(delta)
+            if (cards === current.cards) current else current.copy(cards = cards)
         }
     }
 

@@ -160,16 +160,26 @@ typealias ActivityStreamClient = JsonStreamClient<ActivityDeltaDto>
 typealias MessageStreamClient = JsonStreamClient<MessageDeltaDto>
 typealias PsyncStreamClient = JsonStreamClient<PsyncRealtimeDeltaDto>
 
-/** Presence is the one bidirectional stream: the client sends the user ids it wants deltas for. */
+/**
+ * Presence is the one bidirectional stream: the client sends the user ids it wants deltas for. Each
+ * [connect] opens its own socket watching one surface (S2-7): null is the Grid, as before;
+ * [PresenceStreamSubscribeDto.SURFACE_SWIPE] the Swipe deck's top cards.
+ */
 class PresenceStreamClient(
     private val stream: JsonStreamClient<PresenceDeltaDto>,
     private val json: Json = PynapliJson,
 ) {
-    fun connect(userIds: Flow<Set<String>>): Flow<PresenceDeltaDto> =
+    fun connect(
+        userIds: Flow<Set<String>>,
+        surface: String? = null,
+    ): Flow<PresenceDeltaDto> =
         stream.connect(
             outgoing =
                 userIds.map { ids ->
-                    json.encodeToString(PresenceStreamSubscribeDto.serializer(), PresenceStreamSubscribeDto(userIds = ids.toList()))
+                    json.encodeToString(
+                        PresenceStreamSubscribeDto.serializer(),
+                        PresenceStreamSubscribeDto(userIds = ids.toList(), surface = surface),
+                    )
                 },
         )
 }

@@ -292,6 +292,14 @@ class PynapliCommonGraph(
 
     val gridPresenceStreamCoordinator = GridPresenceStreamCoordinator(presenceStreamClient, gridStateHolder, favoritesStateHolder)
 
+    // S2-7: live dots on the Swipe deck's top cards; its own socket, open only while Swipe is on screen.
+    val swipePresenceStreamCoordinator =
+        com.pynapli.app.swipe.SwipePresenceStreamCoordinator(
+            client = presenceStreamClient,
+            swipeStateHolder = swipeStateHolder,
+            appVisible = gridStateHolder.appVisible,
+        )
+
     val activityRealtimeCoordinator =
         ActivityRealtimeCoordinator(activityStreamClient, activityStateHolder, onMatch = matchCelebrationStateHolder::refresh)
 
@@ -363,7 +371,7 @@ class PynapliCommonGraph(
     private var presenceHeartbeat: PresenceHeartbeat? = null
 
     /**
-     * Starts the realtime coordinators (grid presence, activity, messages) in [scope] and returns their
+     * Starts the realtime coordinators (grid and swipe presence, activity, messages) in [scope] and returns their
      * jobs so the shell can cancel them when it goes to the background. Each coordinator reconnects on
      * its own; a cancellation is never swallowed (runCatchingCancellable).
      *
@@ -374,6 +382,7 @@ class PynapliCommonGraph(
     fun startRealtime(scope: CoroutineScope): List<Job> =
         listOfNotNull(
             scope.launch { runCatchingCancellable { gridPresenceStreamCoordinator.run() } },
+            scope.launch { runCatchingCancellable { swipePresenceStreamCoordinator.run() } },
             scope.launch { runCatchingCancellable { activityRealtimeCoordinator.run() } },
             scope.launch { runCatchingCancellable { messagesRealtimeCoordinator.run() } },
             scope.launch { runCatchingCancellable { gridStateHolder.runLiveRefresh() } },
