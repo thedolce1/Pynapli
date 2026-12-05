@@ -1543,7 +1543,8 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] API load proof (`scripts/swipe-api-load-test.ps1`, 5,000 candidates, 100- and 500-concurrent).
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
-- [x] S2-6a like cap and like pushes (2026-12-04; suites green, emulator QA passed): Free 50 likes per
+- [x] S2-6a like cap and like pushes (2026-12-04; suites green, emulator QA passed; the no-refill-time
+  rework is written, not yet built or run): Free 50 likes per
   12 hours, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
   ("Like cap" above, NOTIFICATIONS_SPEC).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on

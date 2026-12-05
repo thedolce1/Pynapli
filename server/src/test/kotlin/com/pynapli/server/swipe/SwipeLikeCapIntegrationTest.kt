@@ -14,6 +14,9 @@ import com.pynapli.shared.network.dto.SwipeDeckResponseDto
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -22,7 +25,6 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -358,13 +360,22 @@ private val everyFieldJson =
         explicitNulls = true
     }
 
-/** S2-6a, founder rule 2026-12-04: the serialized answer names no reset or refill time. */
-private fun assertNoRefillTimeIn(json: String) {
-    assertFalse(json.contains("reset", ignoreCase = true) || json.contains("refill", ignoreCase = true), "a refill time leaked: $json")
+// Every key at any depth (values are left alone: a random token could spell "reset" by chance).
+private fun JsonElement.keys(): List<String> =
+    when (this) {
+        is JsonObject -> entries.flatMap { (key, value) -> listOf(key) + value.keys() }
+        is JsonArray -> flatMap { it.keys() }
+        else -> emptyList()
+    }
+
+/** S2-6a, founder rule 2026-12-04: no key of the serialized answer names a reset or refill time. */
+private fun assertNoRefillTimeIn(element: JsonElement) {
+    val leaked = element.keys().filter { it.contains("reset", ignoreCase = true) || it.contains("refill", ignoreCase = true) }
+    assertTrue(leaked.isEmpty(), "a refill time leaked: $leaked in $element")
 }
 
 internal fun assertSaysNoRefillTime(response: SwipeActionResponseDto) =
-    assertNoRefillTimeIn(everyFieldJson.encodeToString(SwipeActionResponseDto.serializer(), response))
+    assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeActionResponseDto.serializer(), response))
 
 internal fun assertSaysNoRefillTime(deck: SwipeDeckResponseDto) =
-    assertNoRefillTimeIn(everyFieldJson.encodeToString(SwipeDeckResponseDto.serializer(), deck))
+    assertNoRefillTimeIn(everyFieldJson.encodeToJsonElement(SwipeDeckResponseDto.serializer(), deck))
