@@ -171,6 +171,10 @@ A card that fails the rule:
 
 Deck counts and completion count only valid cards. Each participant's deck size is the dealt size minus the cards dropped for them that they never answered. A dropped card they already answered stays counted.
 
+That count is live only while the session is active or paused. Completion freezes each participant's count under the session lock (`psync_session_participants.final_dropped_unanswered`, V157), and an ended session reads the frozen value. So re-fetching an old session never reveals that a target later went incognito, off Swipe, was banned or deleted, or was blocked or hidden. A cancelled session never completes and shows the configured deck size.
+
+A partner who unmatched the target, or was unmatched by them, mid-session (S2-1) has their like on that target treated as never sent at resolution: not delivered, no match, and a Pineapple Like is refunded by the sweep. The other partner's like resolves on its own as a lone like. The card stays on the deck; the deal already excludes pairs that unmatched before it.
+
 A participant has finished when every card still valid for them is answered. The session completes once both have finished. This check runs:
 
 - after each swipe;
@@ -190,6 +194,7 @@ Participant standing:
 
 - An admin ban or lock (`enforceAccountStatusWithAudit`) cancels every live session of the member, as account deletion and a gender change do. So does an admin tier set to quarantine or terminate (`setRiskTierWithAudit`).
 - A cancelled session never resolves, so neither partner's swipes in it are delivered, together or alone. Spent Pineapple Likes are refunded by the sweep.
+- Lock order: a completion holds its session row while its `swipe_actions` / `matches` inserts take FOR KEY SHARE on the member's `users` row. So the ban and lock hold `users` only with FOR NO KEY UPDATE (`lockUserStatus`), and account deletion cancels Psync sessions before it nulls the member's UNIQUE identity columns. Either way the cancel can wait on a completion without deadlocking it.
 - There is no push or realtime delta; the partner's next fetch shows `cancelled`.
 - A risk tier reached automatically (`JdbcRiskRepository`) does not cancel. Instead, resolution gates each participant (`membersInGoodStandingAmong`): a participant who is not active, is deleted, or is in a restricted tier has no likes delivered and makes no match. Their partner's likes then resolve as lone likes, exactly as if the gated partner had passed.
 
@@ -666,6 +671,7 @@ Avoid:
   - Admin ban, lock and restricted tier cancel live sessions.
   - Per-participant standing gate at resolution.
   - A Psync rank writes no solo deck rows.
+  - Review fixes: an ended session's deck size is frozen at completion (V157); a like from a partner unmatched with the target is never delivered; a ban or deletion can't deadlock a completion; one deck-scoped drop read per deck read and submit.
   - Proof: `PsyncEligibilityEnforcementIntegrationTest`, `SocialActionRiskCoverageTest`.
 - [x] Activity integration exists. (PS-4a: resolved together + solo matches replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
