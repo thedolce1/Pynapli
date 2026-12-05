@@ -390,22 +390,28 @@ internal class SwipeDeckQueryAction(
                 dealtAt = now,
                 beyondReachUserIds = beyondReachUserIds,
             )
-        profile("swipe.deck.session.upsert") {
-            repository.upsertDeckSession(
-                session =
-                    deckSession
-                        .toSwipeDeckSessionRecord(
-                            viewerUserId = viewerUserId,
-                            scopeHash = scopeHash,
-                            radiusMeters = radiusMeters,
-                            pageLimit = limit,
-                            filterPayload = filters.toPersistedJson(),
-                        ).copy(naturalOrder = naturalOrderToStore),
-                cards = pageItems.map { it.persistedCard },
-            )
+        // L6 (Psync P-1): a Psync deal is stored only as the session's own cards (psync_session_cards, with
+        // their own tokens). Writing it here too would mark up to the whole oversampled rank as dealt to the
+        // initiator in solo Swipe, which the live-presence watch bound (RecentlyDealtLookup) and the solo
+        // action's dealt-card check read. So a Psync rank persists nothing and issues no cursor.
+        if (psyncPartnerUserId == null) {
+            profile("swipe.deck.session.upsert") {
+                repository.upsertDeckSession(
+                    session =
+                        deckSession
+                            .toSwipeDeckSessionRecord(
+                                viewerUserId = viewerUserId,
+                                scopeHash = scopeHash,
+                                radiusMeters = radiusMeters,
+                                pageLimit = limit,
+                                filterPayload = filters.toPersistedJson(),
+                            ).copy(naturalOrder = naturalOrderToStore),
+                    cards = pageItems.map { it.persistedCard },
+                )
+            }
         }
         val nextCursor =
-            if (visible.size > limit) {
+            if (psyncPartnerUserId == null && visible.size > limit) {
                 deckTokenCodec.issueCursor(
                     deckSession = deckSession,
                     viewerUserId = viewerUserId,
