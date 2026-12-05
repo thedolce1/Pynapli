@@ -5,7 +5,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,8 +15,6 @@ import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliSheetActionRow
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.handCursor
-import com.pynapli.shared.network.dto.GridCountResponseDto
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun GridFiltersSheet(
@@ -25,8 +22,6 @@ internal fun GridFiltersSheet(
     savedState: SavedGridFiltersUiState = SavedGridFiltersUiState(),
     tonightSessionActive: Boolean = false,
     lifestyleFiltersAllowed: Boolean = true,
-    // Plan G2-4: "Show N people" for the draft, from the server (debounced here while editing).
-    countFor: suspend (GridFilters) -> GridCountResponseDto? = { null },
     onDismiss: () -> Unit,
     onApply: (GridFilters) -> Unit,
     onClearAll: () -> Unit,
@@ -42,14 +37,6 @@ internal fun GridFiltersSheet(
     var draft by remember(initialDraft) { mutableStateOf(initialDraft) }
     var saveName by remember { mutableStateOf("") }
     var glossaryVisible by remember { mutableStateOf(false) }
-    var count by remember { mutableStateOf<GridCountResponseDto?>(null) }
-    LaunchedEffect(draft) {
-        // Debounced: a run of taps asks once, and a newer draft cancels the older wait or request.
-        // The old number never stands for a changed draft: the button says "Apply" until the new one.
-        count = null
-        delay(COUNT_DEBOUNCE_MILLIS)
-        count = countFor(draft.withLifestyleAccess(lifestyleFiltersAllowed).withPartnerFiltersReconciled())
-    }
 
     PynapliBottomSheet(
         onDismiss = onDismiss,
@@ -223,7 +210,7 @@ internal fun GridFiltersSheet(
                 Button(
                     onClick = { onApply(draft.withLifestyleAccess(lifestyleFiltersAllowed).withPartnerFiltersReconciled()) },
                     modifier = Modifier.testTag(GridFilterTags.APPLY).handCursor(),
-                ) { Text(text = gridApplyLabel(count)) }
+                ) { Text(text = GRID_APPLY_LABEL) }
             }
         }
     }
@@ -235,11 +222,5 @@ internal fun GridFiltersSheet(
 
 private fun GridFilters.withLifestyleAccess(allowed: Boolean): GridFilters = if (allowed) this else copy(lifestyleTags = emptySet())
 
-private const val COUNT_DEBOUNCE_MILLIS = 400L
-
-/** The apply button: "Show 12 people", "Show 500+ people", "Show 1 person", or "Apply" before the count lands. */
-internal fun gridApplyLabel(count: GridCountResponseDto?): String {
-    if (count == null) return "Apply"
-    val number = if (count.atLeast) "${count.count}+" else count.count.toString()
-    return if (count.count == 1 && !count.atLeast) "Show 1 person" else "Show $number people"
-}
+/** The apply button: a fixed "Apply", as on Swipe. Founder rule (2026-12-04): the Grid never shows a count of people. */
+internal const val GRID_APPLY_LABEL: String = "Apply"

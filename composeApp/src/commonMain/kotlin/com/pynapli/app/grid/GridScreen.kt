@@ -171,7 +171,6 @@ fun GridScreen(
     GridScreenContent(
         boostControl = boostControl,
         state = state,
-        countFor = { draft -> stateHolder.countFor(draft) },
         savedFiltersState = savedFiltersState,
         tonightSessionActive = tonightState.currentSession != null,
         lifestyleFiltersAllowed = lifestyleFiltersAllowed,

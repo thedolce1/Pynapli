@@ -13,15 +13,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.shared.distance.formatDistanceForUnit
 
 /**
- * Density / context strip under the quick-filter row (handoff `Grid.jsx`): a bold nearby count on the
- * left and the distance range of the loaded cards on the right. Quiet, restrained meta (tertiary
+ * Context strip under the quick-filter row (handoff `Grid.jsx`): what the list is ("NEARBY" or
+ * "VISITING SOON") on the left and the distance range of the loaded cards on the right. Never a count
+ * of people: founder rule (2026-12-04). Quiet, restrained meta (tertiary
  * text) that gives the dense grid a scannable header without competing with the photos.
  */
 @Composable
@@ -38,7 +38,7 @@ internal fun GridContextStrip(
 ) {
     val rangeLabel = remember(cards, distanceUnit) { gridDistanceRangeLabel(cards, distanceUnit) }
     Column(modifier = modifier.fillMaxWidth()) {
-        GridContextCounts(cards = cards, rangeLabel = rangeLabel)
+        GridContextLabels(cards = cards, rangeLabel = rangeLabel)
         if (widened) {
             Text(
                 text = gridWidenedNote(widenedRadiusMeters, distanceUnit),
@@ -90,7 +90,7 @@ internal fun gridContactReachNote(
 }
 
 @Composable
-private fun GridContextCounts(
+private fun GridContextLabels(
     cards: List<GridProfileCardUi>,
     rangeLabel: String?,
 ) {
@@ -102,12 +102,6 @@ private fun GridContextCounts(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = cards.size.toString(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-        )
         Text(
             // Upcoming visitors aren't nearby yet, so the strip says what the list is.
             text = if (cards.isNotEmpty() && cards.all { it.visitingDates != null }) "VISITING SOON" else "NEARBY",

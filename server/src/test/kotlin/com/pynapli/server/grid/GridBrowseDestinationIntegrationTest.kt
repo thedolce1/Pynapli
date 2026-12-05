@@ -90,7 +90,7 @@ class GridBrowseDestinationIntegrationTest :
         }
 
         // G3-G: the 250 and 500 km steps are for a member's own home area. A browse asking for 500 km
-        // searches 100 km from the destination (Grid and count alike), and its sparse ladder stops there.
+        // searches 100 km from the destination, and its sparse ladder stops there.
         "a browsed city is searched at most 100 km out, whatever radius is asked" {
             runBlocking {
                 seedTwoCities()
@@ -104,7 +104,6 @@ class GridBrowseDestinationIntegrationTest :
                 assertEquals(listOf(nycLocal.toString()), wide.items.map { it.userId })
                 val sparse = grid.queryGrid(viewer, GridQueryRequestDto(radiusMeters = 5_000, limit = 30, browseToken = token))
                 assertFalse(sparse.items.any { it.userId == philly.toString() }, "a browse widens no farther than 100 km")
-                assertEquals(1, grid.countGrid(viewer, GridQueryRequestDto(radiusMeters = 500_000, browseToken = token)).count)
                 // At home the same 500 km request reaches Philadelphia's distance class freely (no browse).
                 val home = grid.queryGrid(nycLocal, GridQueryRequestDto(radiusMeters = 500_000, limit = 30))
                 assertTrue(home.items.any { it.userId == philly.toString() })

@@ -177,7 +177,7 @@ class GridLockedCardsTest {
         }
 
     @Test
-    fun newNearbyCountsOnlyUnlockedPeople() =
+    fun onlyUnlockedPeopleRaiseTheNewNearbyPill() =
         runTest {
             val repository = PagedFeeds(first = GridFeedUi(cards = listOf(card("a"), card("b"))))
             val holder = GridStateHolder(repository)
@@ -185,11 +185,11 @@ class GridLockedCardsTest {
 
             repository.first = lockedPage(listOf(card("a"), card("new"), locked("locked_1"), locked("locked_2")), next = null)
             holder.refreshLive()
-            assertEquals(1, holder.state.value.newNearbyCount, "only the new person, not the locks")
+            assertTrue(holder.state.value.newNearbyReady, "only the new person, not the locks")
 
             repository.first = lockedPage(listOf(card("a"), card("b"), locked("locked_9")), next = null)
             holder.refreshLive()
-            assertEquals(0, holder.state.value.newNearbyCount, "a new lock alone raises no pill")
+            assertFalse(holder.state.value.newNearbyReady, "a new lock alone raises no pill")
         }
 
     @Test

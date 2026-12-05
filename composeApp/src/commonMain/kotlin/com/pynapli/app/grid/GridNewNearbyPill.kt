@@ -39,41 +39,41 @@ internal object GridNewNearbyTags {
     const val PILL: String = "grid-new-nearby-pill"
 }
 
-/** Copy for the pill: "1 new nearby", "5 new nearby". Capped so a huge refresh never shouts. */
-internal fun newNearbyLabel(count: Int): String = if (count > 99) "99+ new nearby" else "$count new nearby"
+/** The pill's copy for new people. Never a number: founder rule (2026-12-04), the Grid shows no count of people. */
+internal const val NEW_NEARBY_LABEL: String = "New people nearby"
 
 /** The pill's copy when the held order is for where the viewer moved to (G3-E). */
 internal const val MOVED_ORDER_LABEL: String = "Updated for where you are"
 
 /**
- * The pill's copy: a move outranks a count, since the held order is for another place, not only
+ * The pill's copy: a move outranks new people, since the held order is for another place, not only
  * new people at this one. Null when there is nothing to show.
  */
 internal fun gridPillLabel(
-    count: Int,
+    newNearbyReady: Boolean,
     movedOrderReady: Boolean,
 ): String? =
     when {
         movedOrderReady -> MOVED_ORDER_LABEL
-        count > 0 -> newNearbyLabel(count)
+        newNearbyReady -> NEW_NEARBY_LABEL
         else -> null
     }
 
 /**
- * "N new nearby" (plan G7): floats over the top of the Grid when a quiet refresh found people who
+ * "New people nearby" (plan G7): floats over the top of the Grid when a quiet refresh found people who
  * are not on screen yet, or "Updated for where you are" (G3-E) when the viewer moved while scrolled
  * down. The cards underneath never move on their own; tapping this applies the new order and
  * scrolls to the top. A transient action, so it takes the gold accent.
  */
 @Composable
 internal fun GridNewNearbyPill(
-    count: Int,
+    newNearbyReady: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     movedOrderReady: Boolean = false,
 ) {
-    val label = gridPillLabel(count, movedOrderReady)
-    // Keep the last copy while the pill animates out, so it never reads "0 new nearby".
+    val label = gridPillLabel(newNearbyReady, movedOrderReady)
+    // Keep the last copy while the pill animates out, so it never goes blank mid-exit.
     var shownLabel by remember { mutableStateOf(label.orEmpty()) }
     LaunchedEffect(label) { if (label != null) shownLabel = label }
     AnimatedVisibility(

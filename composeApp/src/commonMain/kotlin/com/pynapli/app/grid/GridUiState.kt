@@ -28,9 +28,10 @@ data class GridUiState(
     // False only from app start (or sign-out) until the cold-start cache has been read: the body stays
     // a plain background meanwhile, so a cached Grid paints without a skeleton flashing first.
     val cacheChecked: Boolean = true,
-    // People the last quiet refresh found who are not on screen yet: the "N new nearby" pill. The
-    // shown order never changes under the finger; tapping the pill (or refreshing) applies it.
-    val newNearbyCount: Int = 0,
+    // The last quiet refresh found people who are not on screen yet: the "New people nearby" pill (never
+    // a number: the Grid shows no count of people). The shown order never changes under the finger;
+    // tapping the pill (or refreshing) applies it.
+    val newNearbyReady: Boolean = false,
     // G3-E: the device moved to another cell while the app was open, and the order for where the
     // viewer is now waits behind the pill ("Updated for where you are") because they are scrolled
     // down or mid-gesture. Applied on tap or once they are back at the top, never under the finger.

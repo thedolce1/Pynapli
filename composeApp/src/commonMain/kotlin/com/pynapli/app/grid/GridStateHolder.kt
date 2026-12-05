@@ -4,7 +4,6 @@ import androidx.compose.runtime.Immutable
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.shared.network.PynapliApiClient
-import com.pynapli.shared.network.dto.GridCountResponseDto
 import com.pynapli.shared.network.dto.GridQueryResponseDto
 import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.SubscriptionTier
@@ -155,7 +154,7 @@ class GridStateHolder(
         pendingAt = null
         heldForMovement = false
         _state.update {
-            if (it.newNearbyCount == 0 && !it.movedOrderReady) it else it.copy(newNearbyCount = 0, movedOrderReady = false)
+            if (!it.newNearbyReady && !it.movedOrderReady) it else it.copy(newNearbyReady = false, movedOrderReady = false)
         }
     }
 
@@ -315,7 +314,7 @@ class GridStateHolder(
      * A quiet liveness refresh (plan G7) that never moves a card under the finger: it fetches the
      * first page for the current filters, updates the cards already on screen in place (online dot,
      * active-ago, New marker, photo) and, when the answer holds people not on screen, keeps that page
-     * aside and raises [GridUiState.newNearbyCount] for the "N new nearby" pill.
+     * aside and raises [GridUiState.newNearbyReady] for the "New people nearby" pill.
      *
      * Deliberately not a [load]: it never bumps the feed generation (a page being appended survives),
      * never touches filters, the spinner or an error, and a failure is a silent no-op. A shown card
@@ -350,9 +349,9 @@ class GridStateHolder(
             val answeredAt = timeSource.markNow()
             liveAt = answeredAt
             _serverHasLocation.value = true
-            val newCount = mergeIntoShownCards(feed)
+            val anyoneNew = mergeIntoShownCards(feed)
             // A held order for where the viewer moved stays held (this answer is the same place, newer).
-            val hold = newCount > 0 || heldForMovement
+            val hold = anyoneNew || heldForMovement
             pendingFeed = if (hold) feed else null
             pendingAt = if (hold) answeredAt else null
         } finally {
@@ -362,11 +361,11 @@ class GridStateHolder(
 
     /**
      * Updates the cards already on screen in place from a fresh first page, never moving one, and
-     * returns how many people in [feed] are not on screen yet (also written as the pill count).
+     * returns whether [feed] holds people not on screen yet (also written as the pill's state).
      */
-    private fun mergeIntoShownCards(feed: GridFeedUi): Int {
+    private fun mergeIntoShownCards(feed: GridFeedUi): Boolean {
         val shownIds = _state.value.cards.mapTo(HashSet()) { it.id }
-        val newCount = newNearbyCount(feed, shownIds)
+        val anyoneNew = hasNewNearby(feed, shownIds)
         val freshById = feed.cards.associateBy { it.id }
         // The shown cards this answer speaks for: all of them when it is the whole result (no next
         // page), otherwise the slots that came from page one. Cards from later pages are beyond
@@ -388,10 +387,10 @@ class GridStateHolder(
                             else -> shown
                         }
                     },
-                newNearbyCount = newCount,
+                newNearbyReady = anyoneNew,
             )
         }
-        return newCount
+        return anyoneNew
     }
 
     /**
@@ -477,7 +476,7 @@ class GridStateHolder(
     }
 
     /**
-     * The "N new nearby" pill: applies the held-back first page (new order, cursor and paywall
+     * The "New people nearby" pill: applies the held-back first page (new order, cursor and paywall
      * together). Returns true when it replaced the cards, so the screen scrolls to the top. With a
      * load already on the wire nothing is applied: that load answers instead.
      */
@@ -513,7 +512,7 @@ class GridStateHolder(
                 paywallMessage = feed.resultLimitPaywallMessage,
                 paywallUpgradeTier = feed.resultLimitUpgradeTier,
                 isLoadingMore = false,
-                newNearbyCount = 0,
+                newNearbyReady = false,
                 movedOrderReady = false,
             )
         }
@@ -522,13 +521,13 @@ class GridStateHolder(
     }
 
     /**
-     * People in [feed] not on screen yet: the "N new nearby" count. Only real people count; a locked
+     * Whether [feed] holds people not on screen yet (raises the pill). Only real people count; a locked
      * card is a teaser for the plan, and its opaque token may differ between answers anyway.
      */
-    private fun newNearbyCount(
+    private fun hasNewNearby(
         feed: GridFeedUi,
         shownIds: Set<String>,
-    ): Int = feed.cards.count { !it.isLockedCard && it.id !in shownIds }
+    ): Boolean = feed.cards.any { !it.isLockedCard && it.id !in shownIds }
 
     /**
      * The cold-start cache holds unlocked people only. Locked tokens are per viewer and may not
@@ -779,13 +778,6 @@ class GridStateHolder(
             }
     }
 
-    /**
-     * The filter sheet's "Show N people" for a draft the viewer has not applied yet (plan G2-4). The
-     * server counts with the Grid's own filters and visibility rules; null when it cannot answer (the
-     * sheet then just says "Apply"). The sheet debounces the calls while the viewer edits.
-     */
-    suspend fun countFor(filters: GridFilters): GridCountResponseDto? = runCatchingCancellable { repository.countGrid(filters.withPartnerFiltersReconciled()) }.getOrNull()
-
     suspend fun removeCardById(userId: String) {
         val removedIndex = _state.value.cards.indexOfFirst { it.id == userId }
         if (removedIndex in 0 until pageOneSize) pageOneSize -= 1
@@ -796,12 +788,12 @@ class GridStateHolder(
         pendingFeed?.let { pending ->
             val kept = pending.copy(cards = pending.cards.filterNot { it.id == userId })
             val shownIds = _state.value.cards.mapTo(HashSet()) { it.id }
-            val newCount = newNearbyCount(kept, shownIds)
+            val anyoneNew = hasNewNearby(kept, shownIds)
             // An order for where the viewer moved stays held with nobody new in it.
-            val hold = newCount > 0 || heldForMovement
+            val hold = anyoneNew || heldForMovement
             pendingFeed = if (hold) kept else null
             if (!hold) pendingAt = null
-            _state.update { it.copy(newNearbyCount = newCount) }
+            _state.update { it.copy(newNearbyReady = anyoneNew) }
         }
         // Keep the cold-start cache in step, so someone just blocked or hidden never paints again.
         saveSnapshot(_state.value.cards)
@@ -1035,9 +1027,6 @@ interface GridFeedRepository {
         filters: GridFilters,
         cursor: String? = null,
     ): GridFeedUi
-
-    /** The filter sheet's "Show N people" (plan G2-4), or null when it is unavailable. */
-    suspend fun countGrid(filters: GridFilters): GridCountResponseDto? = null
 }
 
 class ApiGridFeedRepository(
@@ -1056,12 +1045,6 @@ class ApiGridFeedRepository(
                 code = result.error.code,
                 message = result.error.message,
             )
-        }
-
-    override suspend fun countGrid(filters: GridFilters): GridCountResponseDto? =
-        when (val result = apiClient.countGrid(filters.toGridFeedRequest(cursor = null).copy(browseToken = browseToken()))) {
-            is AppResult.Success -> result.value
-            is AppResult.Failure -> null
         }
 }
 

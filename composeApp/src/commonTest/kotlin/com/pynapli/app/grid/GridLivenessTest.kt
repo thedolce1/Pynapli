@@ -38,7 +38,7 @@ class GridLivenessTest {
             assertTrue(shown.cards[1].online, "b's dot turns green in place")
             assertEquals(GridActiveAgo.HOUR_1, shown.cards[0].activeAgo)
             assertTrue(shown.cards[0].fresh)
-            assertEquals(1, shown.newNearbyCount, "d is new nearby")
+            assertTrue(shown.newNearbyReady, "d is new nearby")
             assertFalse(shown.isRefreshing, "no spinner for a quiet refresh")
 
             assertTrue(holder.applyNewNearby())
@@ -47,7 +47,7 @@ class GridLivenessTest {
                 holder.state.value.cards
                     .map { it.id },
             )
-            assertEquals(0, holder.state.value.newNearbyCount)
+            assertFalse(holder.state.value.newNearbyReady)
             assertFalse(holder.applyNewNearby(), "nothing left to apply")
         }
 
@@ -71,7 +71,7 @@ class GridLivenessTest {
                 holder.state.value.cards[0]
                     .online,
             )
-            assertEquals(0, holder.state.value.newNearbyCount)
+            assertFalse(holder.state.value.newNearbyReady)
             assertFalse(holder.applyNewNearby())
         }
 
@@ -232,7 +232,7 @@ class GridLivenessTest {
                     .map { it.id },
                 "in place, no reorder",
             )
-            assertEquals(1, holder.state.value.newNearbyCount)
+            assertTrue(holder.state.value.newNearbyReady)
 
             clock += 15.minutes
             holder.refreshOnReturn()
@@ -243,7 +243,7 @@ class GridLivenessTest {
                     .map { it.id },
                 "an expired order is replaced",
             )
-            assertEquals(0, holder.state.value.newNearbyCount)
+            assertFalse(holder.state.value.newNearbyReady)
         }
 
     @Test
@@ -298,11 +298,11 @@ class GridLivenessTest {
             holder.load()
             repository.feed = feed(card("d"), card("a"))
             holder.refreshLive()
-            assertEquals(1, holder.state.value.newNearbyCount)
+            assertTrue(holder.state.value.newNearbyReady)
 
             holder.removeCardById("d")
 
-            assertEquals(0, holder.state.value.newNearbyCount)
+            assertFalse(holder.state.value.newNearbyReady)
             assertFalse(holder.applyNewNearby())
             assertEquals(
                 listOf("a"),
@@ -319,17 +319,17 @@ class GridLivenessTest {
             holder.load()
             repository.feed = feed(card("d"), card("a"))
             holder.refreshLive()
-            assertEquals(1, holder.state.value.newNearbyCount)
+            assertTrue(holder.state.value.newNearbyReady)
 
             holder.invalidate()
-            assertEquals(0, holder.state.value.newNearbyCount, "travel moved: another place's page is void")
+            assertFalse(holder.state.value.newNearbyReady, "travel moved: another place's page is void")
             assertFalse(holder.applyNewNearby())
 
             holder.refreshLive()
-            assertEquals(1, holder.state.value.newNearbyCount)
+            assertTrue(holder.state.value.newNearbyReady)
             repository.feed = feed(card("a"))
             holder.toggleQuickFilter(QuickFilterId.Online)
-            assertEquals(0, holder.state.value.newNearbyCount)
+            assertFalse(holder.state.value.newNearbyReady)
         }
 
     @Test

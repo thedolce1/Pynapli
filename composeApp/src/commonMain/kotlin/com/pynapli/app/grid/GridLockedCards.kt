@@ -7,8 +7,8 @@ import com.pynapli.shared.network.dto.SubscriptionTier
  * server keeps paging, but marks each card `locked`: its id is an opaque per-viewer token starting
  * with [LOCKED_CARD_ID_PREFIX], it has no name, and it carries only what a tile shows. The server
  * decides which cards are locked; the client never computes entitlement, it only keeps these cards
- * out of everything that needs a real person (presence, the cold-start cache, favourites, "N new
- * nearby", profile fetches).
+ * out of everything that needs a real person (presence, the cold-start cache, favourites, the "new
+ * people nearby" pill, profile fetches).
  */
 internal const val LOCKED_CARD_ID_PREFIX: String = "locked_"
 

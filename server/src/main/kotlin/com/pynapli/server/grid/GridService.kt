@@ -26,7 +26,6 @@ import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.subscriptions.EntitlementPolicy
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.GridCardDto
-import com.pynapli.shared.network.dto.GridCountResponseDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.GridQueryResponseDto
 import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
@@ -357,81 +356,6 @@ class GridService(
     }
 
     /**
-     * The filter sheet's "Show N people" count (plan G2-4). It parses the request with the Grid's own
-     * [gridFiltersFrom], applies the same age gate, ranks with the same SQL (for this viewer, never from
-     * the shared window), and drops the same people after it ([visibleToViewer], online presence), so it
-     * never counts anyone the Grid would not show. It counts at most the Grid's served depth for this
-     * plan (locked cards included only when the client opts in, as on the Grid) and at most
-     * [GRID_COUNT_CAP]; [GridCountResponseDto.atLeast] says more match. Since G3-D an opted-in Free or
-     * Social client's served depth is unbounded, so the count is "up to 500" on every plan (locked
-     * people included); a client that doesn't opt in still counts up to its tier depth (Free 60). It counts at the radius asked,
-     * so a sparse first page that the Grid widens shows more people than the count, never fewer.
-     */
-    suspend fun countGrid(
-        viewerUserId: UUID,
-        request: GridQueryRequestDto,
-    ): GridCountResponseDto {
-        val decision = rateLimitService?.check(viewerUserId, RateLimitedAction.GRID_COUNT)
-        if (decision != null && !decision.allowed) throw GridException("RATE_LIMITED")
-        val browseCenter = browseCenterFor(viewerUserId, request)
-        val radiusMeters = gridRadiusMeters(request.radiusMeters, browseCenter)
-        val filters = gridFiltersFrom(request)
-        requireLifestyleFilterAccess(viewerUserId, filters)
-        val policy = subscriptionService?.getPolicy(viewerUserId) ?: EntitlementPolicy.unrestricted()
-        val lockingApplies = request.acceptLockedCards && policy.gridLockedPreviewDepth > policy.gridResultDepthLimit
-        val servedDepth = if (lockingApplies) policy.gridLockedPreviewDepth else policy.gridResultDepthLimit
-        val cap = minOf(GRID_COUNT_CAP, servedDepth)
-
-        val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty()
-        val hiddenFromViewerIds = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
-        val hiddenProfileIds = hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty() + hiddenFromViewerIds
-        // Keyed on everything that decides the answer: the sealed filter scope (viewer included), the
-        // plan's cap, and this viewer's current blocks and hides, so a hide never leaves a stale count.
-        val cacheKey =
-            buildString {
-                append(
-                    DiscoveryCursorCodec.gridScopeHash(
-                        viewerUserId = viewerUserId,
-                        radiusMeters = radiusMeters,
-                        limit = cap,
-                        filters = filters,
-                        onlineOnly = request.onlineOnly,
-                        acceptLockedCards = request.acceptLockedCards,
-                        visitingSoonOnly = request.visitingSoonOnly,
-                        browseCellKey = browseCenter?.cellKey(),
-                    ),
-                )
-                append('|').append((blockedRelatedIds.sorted() + hiddenProfileIds.sorted()).hashCode())
-            }
-        countCache.get(cacheKey, clock.instant())?.let { return it }
-
-        val ranked =
-            if (request.visitingSoonOnly) {
-                repository.queryVisitingSoon(viewerUserId, radiusMeters, cap, filters, null, hiddenFromViewerIds, null)
-            } else {
-                repository.queryNearbyForCount(viewerUserId, radiusMeters, cap, filters, hiddenFromViewerIds, browseCenter)
-            }
-        if (!ranked.viewerHadLocation) throw GridException("LOCATION_REQUIRED")
-        val visible = ranked.cards.visibleToViewer(blockedRelatedIds, hiddenProfileIds, filters)
-        val kept =
-            if (request.onlineOnly) {
-                val online = onlineUserIdsFor(visible)
-                visible.filter { it.userId in online }
-            } else {
-                visible
-            }
-        val response =
-            GridCountResponseDto(
-                count = kept.size.coerceAtMost(cap),
-                atLeast = ranked.nextCursorAnchor != null || kept.size > cap,
-            )
-        countCache.put(cacheKey, response, clock.instant())
-        return response
-    }
-
-    private val countCache = GridCountCache()
-
-    /**
      * The radius step a request searches (L-09: snapped UP to a fixed step). G3-G: a browsed city (G3-C)
      * searches at most 100 km, whatever radius the client sends: the 250 and 500 km steps are for a
      * member's own sparse home area, and Explore browses one city, not a region around it.
@@ -493,9 +417,6 @@ class GridService(
 
         // Plan G10 / G3-G: a first page showing fewer people than this climbs the sparse ladder.
         const val SPARSE_FIRST_PAGE = SparseGridLadder.SPARSE_FIRST_PAGE
-
-        // Plan G2-4: the filter sheet count stops here ("500+").
-        const val GRID_COUNT_CAP = 500
 
         // Online-only over-fetch: presence is filtered after SQL, so fetch this many times the page
         // size (bounded) to fill the page from the online subset without unbounded DB work.

@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.location.LocationUiState
-import com.pynapli.shared.network.dto.GridCountResponseDto
 
 @Composable
 internal fun GridScreenContent(
@@ -55,14 +54,12 @@ internal fun GridScreenContent(
     onShowFavorites: () -> Unit = {},
     onRefreshFavorites: () -> Unit = {},
     onLoadMoreFavorites: () -> Unit = {},
-    // The "N new nearby" pill: apply the held-back order and return to the top.
+    // The "New people nearby" pill: apply the held-back order and return to the top.
     onShowNewNearby: () -> Unit = {},
     // The location pill opens Travel mode; null leaves it a plain label.
     onOpenTravel: (() -> Unit)? = null,
     // Section 3: the boundary banner opens the plans sheet on the server's unlockTier.
     onOpenUnlockStore: (unlockTier: String?) -> Unit = { onOpenStore() },
-    // Plan G2-4: the filter sheet's "Show N people" for a draft; a null answer leaves the button "Apply".
-    countFor: suspend (GridFilters) -> GridCountResponseDto? = { null },
     // G3-B: the header's Boost control; null hides it.
     boostControl: (@Composable () -> Unit)? = null,
 ) {
@@ -142,7 +139,6 @@ internal fun GridScreenContent(
             savedState = savedFiltersState,
             tonightSessionActive = tonightSessionActive,
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
-            countFor = countFor,
             onDismiss = { sheetVisible = false },
             onApply = { applied ->
                 sheetVisible = false
@@ -253,7 +249,7 @@ private fun ColumnScope.NearbyGridSections(
             )
             // Floats over the cards; they never move until it is tapped (or the Grid is refreshed).
             GridNewNearbyPill(
-                count = state.newNearbyCount,
+                newNearbyReady = state.newNearbyReady,
                 movedOrderReady = state.movedOrderReady,
                 onClick = onShowNewNearby,
                 modifier = Modifier.align(Alignment.TopCenter),
