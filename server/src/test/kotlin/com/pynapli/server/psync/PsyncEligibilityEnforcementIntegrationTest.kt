@@ -1,8 +1,11 @@
 package com.pynapli.server.psync
 
+import com.pynapli.server.account.JdbcAccountDeletionActions
 import com.pynapli.server.contactblocks.ContactBlockTestGraph
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertDiscoverableUser
+import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.moderation.JdbcAdminRiskRepository
 import com.pynapli.server.safety.AccountRiskStateRecord
 import com.pynapli.server.safety.RateLimitCounter
@@ -15,6 +18,9 @@ import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.util.UUID
@@ -394,6 +400,53 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
+        "a ban or deletion waiting on a session row a completion holds lets that completion's FK inserts through" {
+            runBlocking {
+                for (how in listOf("ban", "delete")) {
+                    val (initiator, partner) = seedLinkedPair()
+                    val target = seedTarget()
+                    val svc = service(listOf(target))
+                    val sessionId = svc.activeSession(initiator, partner)
+
+                    dataSource.connection.use { holder ->
+                        // Stands in for a completion: it holds the session row first.
+                        holder.autoCommit = false
+                        holder.prepareStatement("SELECT id FROM psync_sessions WHERE id = ? FOR UPDATE").use { statement ->
+                            statement.setObject(1, sessionId)
+                            statement.executeQuery().close()
+                        }
+                        val enforcement =
+                            async(Dispatchers.IO) {
+                                when (how) {
+                                    "ban" -> JdbcAdminRiskRepository(dataSource).banAccount(partner, "moderator-1", "confirmed abuse")
+                                    else ->
+                                        JdbcAccountDeletionActions(
+                                            dataSource,
+                                            ContactBlockTokens.localDevelopment(),
+                                            metInPersonAccountData = MetInPersonAccountData.localDevelopment(),
+                                        ).deleteAccount(partner)
+                                }
+                            }
+                        // The ban or deletion now holds its users row lock and waits on the session row.
+                        dataSource.p1AwaitBlockedOnPsyncCancel(how)
+                        // The completion's FK insert takes FOR KEY SHARE on the member's users row. With a
+                        // key-strength lock held there by the waiter, Postgres would abort one side (40P01).
+                        holder
+                            .prepareStatement("INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action) VALUES (?, ?, ?, 'like')")
+                            .use { statement ->
+                                statement.setObject(1, UUID.randomUUID())
+                                statement.setObject(2, partner)
+                                statement.setObject(3, target)
+                                statement.executeUpdate()
+                            }
+                        holder.commit()
+                        assertNotNull(enforcement.await(), how)
+                    }
+                    assertEquals("cancelled", dataSource.p1StatusOf(sessionId), how)
+                }
+            }
+        }
+
         // ---- H3: counts and completion over valid cards only ----------------------------------------------
 
         "the deck auto-completes on the last swipe when another card dropped first" {
@@ -675,6 +728,24 @@ private fun DataSource.p1CountSoloDeckRows(viewerUserId: UUID): Int =
         viewerUserId,
         viewerUserId,
     )
+
+/** Waits until some backend is blocked on a lock in cancelLivePsyncSessionsOf's UPDATE (10 s at most). */
+private suspend fun DataSource.p1AwaitBlockedOnPsyncCancel(label: String) {
+    repeat(200) {
+        val blocked =
+            p1Count(
+                """
+                SELECT COUNT(*) FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND wait_event_type = 'Lock'
+                  AND query LIKE '%UPDATE psync_sessions%SET status = ''cancelled''%'
+                """.trimIndent(),
+            )
+        if (blocked > 0) return
+        delay(50)
+    }
+    error("$label never waited on the Psync session row")
+}
 
 private fun DataSource.p1StatusOf(sessionId: UUID): String? =
     connection.use { connection ->

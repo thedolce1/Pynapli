@@ -21,6 +21,8 @@ internal fun Connection.setRiskTierWithAudit(
         val nextScore = tier.adminRiskDefaultScore()
         val state = upsertRiskState(userId, score = nextScore, tier = tier, reviewed = true)
         // H2 (P-1): a member moved into a restricted tier can't keep a live Psync session (as on a ban).
+        // No users row lock is held here (activeOrPausedUserExists is a plain read), so waiting on a session
+        // row a completion holds can't deadlock with that completion's FK checks on users (lockUserStatus).
         if (state.tier in RiskPolicyService.SOCIAL_ACTION_RESTRICTED_TIERS) cancelLivePsyncSessionsOf(userId)
         insertRiskEvent(
             userId = userId,
