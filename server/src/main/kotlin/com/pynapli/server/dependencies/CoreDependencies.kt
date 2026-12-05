@@ -80,6 +80,8 @@ internal class CoreDependencies(
     val presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
     // S2-7: the Swipe surface's presence gate (live and deal-time Swipe and Psync dots).
     val presenceSwipeVisibility: com.pynapli.server.presence.PresenceVisibility,
+    // S2-7 review: the emission gate (which surfaces a member's transitions may go out on).
+    val presenceSurfaceEligibility: com.pynapli.server.presence.PresenceSurfaceEligibility,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val blockService: BlockService,
@@ -186,8 +188,9 @@ internal fun buildCoreDependencies(
             .JdbcLastActiveRepository(database.dataSource)
     // Presence gates per surface (S2-7): who the Grid could show (active, visible, Grid-visible, not
     // incognito, not hidden while travelling, not quarantined) and who the Swipe deck could show (the
-    // same with swipe_visible). Transitions are emitted for anyone either surface could show; each
-    // socket then keeps only the members its own surface could show (PresenceStreamRoutes).
+    // same with swipe_visible); these answer snapshots and deal-time dots. Live transitions are gated
+    // once at emission (S2-7 review): one read of the surfaces the member could be shown on, carried
+    // with the transition, and each socket keeps only those flagged for its own surface.
     val presenceVisibility =
         com.pynapli.server.presence
             .JdbcPresenceVisibility(database.dataSource)
@@ -196,15 +199,11 @@ internal fun buildCoreDependencies(
             database.dataSource,
             setOf(com.pynapli.server.presence.PresenceSurface.SWIPE),
         )
-    val presenceAnySurfaceVisibility =
-        com.pynapli.server.presence.JdbcPresenceVisibility(
-            database.dataSource,
-            setOf(
-                com.pynapli.server.presence.PresenceSurface.GRID,
-                com.pynapli.server.presence.PresenceSurface.SWIPE,
-            ),
-        )
-    val presenceBroadcastAllowed: suspend (java.util.UUID) -> Boolean = presenceAnySurfaceVisibility::broadcastable
+    val presenceSurfaceEligibility =
+        com.pynapli.server.presence
+            .JdbcPresenceSurfaceEligibility(database.dataSource)
+    val presenceBroadcastSurfaces: suspend (java.util.UUID) -> Set<com.pynapli.server.presence.PresenceSurface> =
+        presenceSurfaceEligibility::surfacesOf
     val presenceService =
         PresenceService(
             repository = presenceRepository,
@@ -213,7 +212,7 @@ internal fun buildCoreDependencies(
                 com.pynapli.server.presence
                     .LastActiveRecorder(lastActiveRepository),
             broadcaster = presenceBroadcaster,
-            broadcastAllowed = presenceBroadcastAllowed,
+            broadcastSurfaces = presenceBroadcastSurfaces,
         )
     // Plan G2: every authenticated request (and a socket opening) marks the caller online. The
     // in-memory claim keeps it to one Redis + one DB write per user a minute, and the write runs off
@@ -237,7 +236,7 @@ internal fun buildCoreDependencies(
             tracker = onlinePresenceTracker,
             repository = presenceRepository,
             broadcaster = presenceBroadcaster,
-            broadcastAllowed = presenceBroadcastAllowed,
+            broadcastSurfaces = presenceBroadcastSurfaces,
         )
     val blockRepository = JdbcBlockRepository(database.dataSource)
     val blockService = BlockService(blockRepository)
@@ -354,6 +353,7 @@ internal fun buildCoreDependencies(
         presenceBroadcaster = presenceBroadcaster,
         presenceVisibility = presenceVisibility,
         presenceSwipeVisibility = presenceSwipeVisibility,
+        presenceSurfaceEligibility = presenceSurfaceEligibility,
         presenceOfflineScanner = presenceOfflineScanner,
         blockRepository = blockRepository,
         blockService = blockService,

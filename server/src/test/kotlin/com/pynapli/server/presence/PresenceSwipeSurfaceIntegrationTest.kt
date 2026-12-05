@@ -50,6 +50,7 @@ class PresenceSwipeSurfaceIntegrationTest {
     private val gridGate = JdbcPresenceVisibility(dataSource)
     private val swipeGate = JdbcPresenceVisibility(dataSource, setOf(PresenceSurface.SWIPE))
     private val anySurfaceGate = JdbcPresenceVisibility(dataSource, setOf(PresenceSurface.GRID, PresenceSurface.SWIPE))
+    private val emissionGate = JdbcPresenceSurfaceEligibility(dataSource)
     private val streamJson =
         Json {
             ignoreUnknownKeys = true
@@ -150,7 +151,7 @@ class PresenceSwipeSurfaceIntegrationTest {
                 PresenceService(
                     repository = SurfaceEmitPresence(),
                     broadcaster = broadcaster,
-                    broadcastAllowed = anySurfaceGate::broadcastable,
+                    broadcastSurfaces = emissionGate::surfacesOf,
                 )
             coroutineScope {
                 val received = mutableListOf<PresenceDeltaDto>()
@@ -194,8 +195,8 @@ class PresenceSwipeSurfaceIntegrationTest {
                     // The swipe-only member's transition is emitted (the Swipe surface may show them) but
                     // this Grid socket drops it: the next frame is the control member's.
                     withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
-                    broadcaster.emit(PresenceDeltaDto(swipeOnly.toString(), online = false, lastActiveAt = MINUTE))
-                    broadcaster.emit(PresenceDeltaDto(both.toString(), online = false, lastActiveAt = MINUTE))
+                    broadcaster.emitGated(swipeOnly, online = false)
+                    broadcaster.emitGated(both, online = false)
                     val delta = next()
                     assertEquals(both.toString(), delta.userId)
                     assertEquals(false, delta.online)
@@ -239,10 +240,10 @@ class PresenceSwipeSurfaceIntegrationTest {
                     )
                     // Transitions for the gated members are dropped; the swipe-only member's arrives.
                     withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
-                    broadcaster.emit(PresenceDeltaDto(incognito.toString(), online = false, lastActiveAt = MINUTE))
-                    broadcaster.emit(PresenceDeltaDto(blocked.toString(), online = false, lastActiveAt = MINUTE))
-                    broadcaster.emit(PresenceDeltaDto(gridOnly.toString(), online = false, lastActiveAt = MINUTE))
-                    broadcaster.emit(PresenceDeltaDto(swipeOnly.toString(), online = false, lastActiveAt = MINUTE))
+                    broadcaster.emitGated(incognito, online = false)
+                    broadcaster.emitGated(blocked, online = false)
+                    broadcaster.emitGated(gridOnly, online = false)
+                    broadcaster.emitGated(swipeOnly, online = false)
                     val delta = next()
                     assertEquals(swipeOnly.toString(), delta.userId)
                     assertEquals(false, delta.online)
@@ -273,6 +274,19 @@ class PresenceSwipeSurfaceIntegrationTest {
             blockRepository = JdbcBlockRepository(dataSource),
             swipeVisibility = swipeGate,
         )
+
+    /** Emits [userId]'s transition as production does: flagged with the surfaces the emission gate reads. */
+    private suspend fun PresenceBroadcaster.emitGated(
+        userId: UUID,
+        online: Boolean,
+    ) {
+        emit(
+            PresenceTransition.of(
+                PresenceDeltaDto(userId.toString(), online = online, lastActiveAt = MINUTE),
+                emissionGate.surfacesOf(userId),
+            ),
+        )
+    }
 
     private fun subscribeJson(
         ids: List<UUID>,

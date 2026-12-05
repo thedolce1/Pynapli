@@ -42,10 +42,9 @@ fun interface PresenceVisibility {
 
 /**
  * [PresenceVisibility] for the members visible on at least one of [surfaces]: `{GRID}` is the Grid's
- * gate (the default, unchanged since G3-A), `{SWIPE}` the Swipe deck's (S2-7), and `{GRID, SWIPE}` the
- * emission gate (PresenceService, PresenceOfflineScanner): a transition is emitted for anyone some
- * surface could show, and each socket then keeps only the members its own surface could show
- * (PresenceStreamRoutes).
+ * gate (the default, unchanged since G3-A), `{SWIPE}` the Swipe deck's (S2-7), and `{GRID, SWIPE}`
+ * anyone some surface could show. These answer the snapshots and the deal-time dots; the live
+ * transitions are gated once at emission by [PresenceSurfaceEligibility] and carry their surfaces.
  */
 class JdbcPresenceVisibility(
     private val dataSource: DataSource,
@@ -103,6 +102,47 @@ class JdbcPresenceVisibility(
             }
         }
     }
+}
+
+/**
+ * The surfaces a member's presence may go out on right now: the emission gate (S2-7 review). Read once
+ * per transition by [PresenceService] and [PresenceOfflineScanner] and carried with it
+ * ([PresenceTransition]), so each socket filters on a flag instead of querying per delta. Empty means
+ * no surface, and nothing is emitted.
+ */
+fun interface PresenceSurfaceEligibility {
+    suspend fun surfacesOf(userId: UUID): Set<PresenceSurface>
+}
+
+/** [PresenceSurfaceEligibility] in one query: the shared rules, then which surface flags are on. */
+class JdbcPresenceSurfaceEligibility(
+    private val dataSource: DataSource,
+) : PresenceSurfaceEligibility {
+    private val surfacesQuery =
+        """
+        SELECT ds.grid_visible, ds.swipe_visible
+        FROM users u
+        JOIN profiles p ON p.user_id = u.id
+        JOIN discovery_settings ds ON ds.user_id = u.id
+        LEFT JOIN account_risk_states ars ON ars.user_id = u.id
+        WHERE u.id = ?
+          AND ${broadcastablePredicate(setOf(PresenceSurface.GRID, PresenceSurface.SWIPE))}
+        """.trimIndent()
+
+    override suspend fun surfacesOf(userId: UUID): Set<PresenceSurface> =
+        dataSource.withConnection { connection ->
+            connection.prepareStatement(surfacesQuery).use { statement ->
+                statement.setObject(1, userId)
+                statement.executeQuery().use { rs ->
+                    val surfaces = mutableSetOf<PresenceSurface>()
+                    if (rs.next()) {
+                        if (rs.getBoolean(1)) surfaces += PresenceSurface.GRID
+                        if (rs.getBoolean(2)) surfaces += PresenceSurface.SWIPE
+                    }
+                    surfaces
+                }
+            }
+        }
 }
 
 /** The surface clause: visible on at least one of [surfaces] (`grid_visible` / `swipe_visible`). */

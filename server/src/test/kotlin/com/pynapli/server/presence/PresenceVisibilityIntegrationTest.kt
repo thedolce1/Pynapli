@@ -111,7 +111,7 @@ class PresenceVisibilityIntegrationTest {
                     repository = SetPresence(),
                     onlineTracker = tracker,
                     broadcaster = broadcaster,
-                    broadcastAllowed = visibility::broadcastable,
+                    broadcastSurfaces = { if (visibility.broadcastable(it)) setOf(PresenceSurface.GRID) else emptySet() },
                 )
             val scanner =
                 PresenceOfflineScanner(
@@ -119,7 +119,7 @@ class PresenceVisibilityIntegrationTest {
                     // Knows nobody: everyone tracked "went offline".
                     repository = SetPresence(),
                     broadcaster = broadcaster,
-                    broadcastAllowed = visibility::broadcastable,
+                    broadcastSurfaces = { if (visibility.broadcastable(it)) setOf(PresenceSurface.GRID) else emptySet() },
                     offlineJitterMillis = { 0 },
                 )
 

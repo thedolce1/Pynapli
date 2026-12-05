@@ -116,23 +116,24 @@ fun Application.configurePresenceStreamRoutes(
 
             val emitterJob =
                 launch {
-                    broadcaster.deltas
+                    broadcaster.transitions
                         // Own bounded buffer: the block check below is a DB read, and a slow socket
                         // must drop its oldest presence deltas rather than hold up everyone else's.
                         .buffer(RealtimeFanout.PER_CONNECTION_BUFFER, BufferOverflow.DROP_OLDEST)
-                        .filter { delta ->
-                            val targetId = runCatching { UUID.fromString(delta.userId) }.getOrNull() ?: return@filter false
+                        .filter { transition ->
                             val watch = subscription.get()
+                            // S2-7 review: the surfaces the member could be shown on were read once at
+                            // emission and travel with the transition, so this socket keeps only its
+                            // own surface's without a query per delta. Unflagged: dropped (fail closed).
+                            if (!transition.liveOn(watch.surface)) return@filter false
+                            val targetId = runCatching { UUID.fromString(transition.userId) }.getOrNull() ?: return@filter false
                             targetId in watch.userIds &&
                                 !blockRepository.isBlockedEitherWay(viewerId, targetId) &&
-                                contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true &&
-                                // S2-7: transitions are emitted for anyone SOME surface could show, so each
-                                // socket keeps only the members its own surface could show. Without a
-                                // snapshot service (tests) the Grid passes as before and Swipe fails closed.
-                                (snapshots?.broadcastableOn(watch.surface, targetId) ?: (watch.surface == PresenceSurface.GRID))
-                        }.collect { delta ->
+                                contactBlockVisibility?.isHiddenFrom(viewerUserId = viewerId, otherUserId = targetId) != true
+                        }.collect { transition ->
                             runCatching {
-                                send(streamJson.encodeToString(PresenceDeltaDto.serializer(), delta))
+                                // The wire delta only: the surface flags never reach a client.
+                                send(streamJson.encodeToString(PresenceDeltaDto.serializer(), transition.toDto()))
                             }.onFailure { error ->
                                 logger.debug("Failed to send presence delta to viewer={}: {}", viewerId, error.message)
                             }

@@ -116,15 +116,15 @@ class PresenceServiceTest {
             val visible = UUID.randomUUID()
             val broadcaster = PresenceBroadcaster()
             val tracker = OnlinePresenceTracker()
-            val allowed: suspend (UUID) -> Boolean = { it != incognito }
+            val allowed: suspend (UUID) -> Set<PresenceSurface> = { if (it == incognito) emptySet() else PresenceSurface.entries.toSet() }
             val repository = InMemoryPresenceRepository()
-            val service = PresenceService(repository, onlineTracker = tracker, broadcaster = broadcaster, broadcastAllowed = allowed)
+            val service = PresenceService(repository, onlineTracker = tracker, broadcaster = broadcaster, broadcastSurfaces = allowed)
             val scanner =
                 PresenceOfflineScanner(
                     tracker = tracker,
                     repository = InMemoryPresenceRepository(),
                     broadcaster = broadcaster,
-                    broadcastAllowed = allowed,
+                    broadcastSurfaces = allowed,
                     offlineJitterMillis = { 0 },
                 )
 
@@ -155,7 +155,7 @@ class PresenceServiceTest {
                 PresenceService(
                     InMemoryPresenceRepository(),
                     broadcaster = broadcaster,
-                    broadcastAllowed = { error("db down") },
+                    broadcastSurfaces = { error("db down") },
                 )
             coroutineScope {
                 val received = mutableListOf<PresenceDeltaDto>()

@@ -22,8 +22,8 @@ import java.util.UUID
  * that surface apart from who simply is offline. `lastActiveAt` is the answer time cut to the minute,
  * never anyone's real last activity. Any failure answers nothing (the card keeps what its page said).
  *
- * [swipeVisibility] is the Swipe surface's gate; without it a Swipe snapshot answers nothing and Swipe
- * transitions are dropped ([broadcastableOn] fails closed).
+ * [swipeVisibility] is the Swipe surface's gate; without it a Swipe snapshot answers nothing (fails
+ * closed). Live transitions are gated at emission instead (PresenceTransition carries the surfaces).
  */
 class PresenceSnapshotService(
     private val presenceService: PresenceService,
@@ -39,23 +39,6 @@ class PresenceSnapshotService(
             PresenceSurface.SWIPE -> swipeVisibility
         }
 
-    /**
-     * Whether [userId] may show presence on [surface] at all (the viewer-free part; the stream route
-     * applies blocks and contact blocks). Fails closed: a missing gate or a failed read is false.
-     */
-    suspend fun broadcastableOn(
-        surface: PresenceSurface,
-        userId: UUID,
-    ): Boolean {
-        val gate = gateFor(surface) ?: return false
-        return try {
-            gate.broadcastable(userId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
-    }
 
     suspend fun snapshot(
         viewerId: UUID,

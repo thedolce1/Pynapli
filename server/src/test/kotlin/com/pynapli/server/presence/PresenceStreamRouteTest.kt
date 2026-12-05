@@ -76,7 +76,7 @@ class PresenceStreamRouteTest {
                                     userId = targetId.toString(),
                                     online = true,
                                     lastActiveAt = Instant.parse("2026-05-09T12:00:00Z").toString(),
-                                ),
+                                ).onAllSurfaces(),
                             )
                         }
                     val text = (frame as? Frame.Text)?.readText() ?: fail("Expected text frame")
@@ -127,7 +127,7 @@ class PresenceStreamRouteTest {
                                     userId = unsubscribedId.toString(),
                                     online = true,
                                     lastActiveAt = Instant.parse("2026-05-09T12:00:00Z").toString(),
-                                ),
+                                ).onAllSurfaces(),
                             )
 
                             broadcaster.emit(
@@ -135,7 +135,7 @@ class PresenceStreamRouteTest {
                                     userId = subscribedId.toString(),
                                     online = true,
                                     lastActiveAt = Instant.parse("2026-05-09T12:00:01Z").toString(),
-                                ),
+                                ).onAllSurfaces(),
                             )
                             // Sentinel pattern: a delta that must arrive is emitted right after the one that must not.
                             // The first frame must be the sentinel; if the earlier delta leaked, it would arrive first.
@@ -188,7 +188,7 @@ class PresenceStreamRouteTest {
                                     userId = blockedTargetId.toString(),
                                     online = true,
                                     lastActiveAt = Instant.parse("2026-05-09T12:00:00Z").toString(),
-                                ),
+                                ).onAllSurfaces(),
                             )
 
                             broadcaster.emit(
@@ -196,7 +196,7 @@ class PresenceStreamRouteTest {
                                     userId = visibleTargetId.toString(),
                                     online = true,
                                     lastActiveAt = Instant.parse("2026-05-09T12:00:01Z").toString(),
-                                ),
+                                ).onAllSurfaces(),
                             )
                             // Sentinel pattern (see above): the unblocked target's delta must be the first frame.
                         }
@@ -206,6 +206,72 @@ class PresenceStreamRouteTest {
                 }
             }
         }
+
+    // S2-7 review: the emission gate's surfaces travel with the transition and each socket filters on its
+    // own surface's flag (no gate query per delta, and no fail-open path without a snapshot service).
+    @Test
+    fun aGridSocketForwardsOnlyTransitionsFlaggedForTheGridAndSendsNoFlags() =
+        testApplication {
+            val viewerId = UUID.randomUUID()
+            val swipeOnlyId = UUID.randomUUID()
+            val unflaggedId = UUID.randomUUID()
+            val gridId = UUID.randomUUID()
+            val viewerToken = "viewer-token"
+            val broadcaster = PresenceBroadcaster()
+
+            application {
+                configurePresenceStreamRoutes(
+                    authService = singleSessionAuthService(viewerToken, viewerId),
+                    broadcaster = broadcaster,
+                    blockRepository = NoopBlockRepository(),
+                )
+            }
+
+            val client = createClient { install(ClientWebSockets) }
+
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = {
+                    header(HttpHeaders.Authorization, "Bearer $viewerToken")
+                }) {
+                    send(
+                        Frame.Text(
+                            streamJson.encodeToString(
+                                PresenceStreamSubscribeDto.serializer(),
+                                PresenceStreamSubscribeDto(userIds = listOf(swipeOnlyId, unflaggedId, gridId).map { it.toString() }),
+                            ),
+                        ),
+                    )
+                    val first =
+                        receiveWhileEmitting {
+                            broadcaster.emit(
+                                PresenceTransition(swipeOnlyId.toString(), online = true, lastActiveAt = MINUTE, grid = false, swipe = true),
+                            )
+                            broadcaster.emit(
+                                PresenceTransition(unflaggedId.toString(), online = true, lastActiveAt = MINUTE, grid = false, swipe = false),
+                            )
+                            broadcaster.emit(
+                                PresenceTransition(gridId.toString(), online = true, lastActiveAt = MINUTE, grid = true, swipe = false),
+                            )
+                        }
+                    val text = (first as? Frame.Text)?.readText() ?: fail("Expected text frame")
+                    assertTrue(gridId.toString() in text, "Expected the Grid-flagged sentinel first, got: $text")
+                    // The wire shape is unchanged: the surface flags never reach a client.
+                    assertFalse("\"grid\"" in text || "\"swipe\"" in text, "Surface flags leaked to the client: $text")
+                    assertEquals(
+                        PresenceDeltaDto(gridId.toString(), online = true, lastActiveAt = MINUTE),
+                        streamJson.decodeFromString(PresenceDeltaDto.serializer(), text),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun aRelayedDeltaWithoutSurfaceFlagsNeverDecodesAsATransition() {
+        // The relay decodes with ignoreUnknownKeys; a pre-review payload (no flags) must be dropped,
+        // never read as "live everywhere".
+        val unflagged = streamJson.encodeToString(PresenceDeltaDto.serializer(), PresenceDeltaDto("u", online = true, lastActiveAt = MINUTE))
+        assertTrue(runCatching { streamJson.decodeFromString(PresenceTransition.serializer(), unflagged) }.isFailure)
+    }
 
     private fun singleSessionAuthService(
         token: String,
@@ -225,7 +291,14 @@ class PresenceStreamRouteTest {
             )
         return AuthService(SingleSessionAuthRepository(session))
     }
+
+    private companion object {
+        const val MINUTE = "2026-05-09T12:00:00Z"
+    }
 }
+
+/** A test transition the emission gate admitted for every surface (a Grid socket forwards it). */
+internal fun PresenceDeltaDto.onAllSurfaces(): PresenceTransition = PresenceTransition.of(this, PresenceSurface.entries.toSet())
 
 internal class NoopBlockRepository : BlockRepository {
     override suspend fun block(

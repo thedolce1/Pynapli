@@ -25,13 +25,13 @@ class PresenceService(
     private val clock: Clock = Clock.systemUTC(),
     private val refreshInterval: Duration = DEFAULT_REFRESH_INTERVAL,
     /**
-     * Whether [userId]'s online/offline transitions may go out on the presence stream: false for a
-     * member hiding their activity (incognito). The stream accepts any subscribed id, so this gate is
-     * what keeps an incognito member's comings and goings off it. In production it admits members the
-     * Grid or the Swipe deck could show (S2-7); each socket narrows to its own surface. Null (tests)
-     * allows everyone.
+     * The surfaces [userId]'s online/offline transitions may go out on: none for a member hiding their
+     * activity (incognito). The stream accepts any subscribed id, so this gate is what keeps an
+     * incognito member's comings and goings off it. Read once per transition and carried with it
+     * ([PresenceTransition], S2-7 review); each socket keeps only those flagged for its own surface.
+     * Empty: nothing is emitted. A failed read emits nothing. Null (tests) allows every surface.
      */
-    private val broadcastAllowed: (suspend (UUID) -> Boolean)? = null,
+    private val broadcastSurfaces: (suspend (UUID) -> Set<PresenceSurface>)? = null,
 ) {
     private val lastRefreshed = ConcurrentHashMap<UUID, Instant>()
 
@@ -86,19 +86,23 @@ class PresenceService(
         }
         profile("presence.trackerRefresh") { onlineTracker?.markOnline(userId) }
         profile("presence.lastActive") { lastActiveRecorder?.record(userId) }
+        if (!state.cameOnline) return
         // Fail closed: if the privacy check errors, say nothing.
-        if (state.cameOnline && runCatching { broadcastAllowed?.invoke(userId) ?: true }.getOrDefault(false)) {
-            // Same shape as the offline delta. The time is cut to the minute: the delta itself is the
-            // live signal, so a finer timestamp would tell a subscriber nothing it needs.
-            runCatching {
-                broadcaster?.emit(
+        val surfaces = presenceSurfacesFor(userId, broadcastSurfaces)
+        if (surfaces.isEmpty()) return
+        // Same shape as the offline delta. The time is cut to the minute: the delta itself is the
+        // live signal, so a finer timestamp would tell a subscriber nothing it needs.
+        runCatching {
+            broadcaster?.emit(
+                PresenceTransition.of(
                     PresenceDeltaDto(
                         userId = userId.toString(),
                         online = true,
                         lastActiveAt = clock.instant().truncatedTo(ChronoUnit.MINUTES).toString(),
                     ),
-                )
-            }
+                    surfaces,
+                ),
+            )
         }
     }
 
@@ -136,5 +140,24 @@ class PresenceService(
     companion object {
         val DEFAULT_REFRESH_INTERVAL: Duration = Duration.ofSeconds(60)
         private const val MAX_TRACKED_USERS = 100_000
+    }
+}
+
+/**
+ * The emission gate's answer for [userId]: the surfaces a transition may go out on. Null [gate]
+ * (tests) is every surface; a failed read is none (fail closed). Shared by [PresenceService] and
+ * [PresenceOfflineScanner].
+ */
+internal suspend fun presenceSurfacesFor(
+    userId: UUID,
+    gate: (suspend (UUID) -> Set<PresenceSurface>)?,
+): Set<PresenceSurface> {
+    if (gate == null) return PresenceSurface.entries.toSet()
+    return try {
+        gate(userId)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        emptySet()
     }
 }
