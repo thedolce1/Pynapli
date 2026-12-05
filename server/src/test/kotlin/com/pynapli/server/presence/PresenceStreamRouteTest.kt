@@ -4,6 +4,7 @@ import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.SessionRecord
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.realtime.MAX_STREAMS_PER_USER
+import com.pynapli.server.realtime.RealtimeRelay
 import com.pynapli.server.safety.BlockRecord
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.BlockSummaryRecord
@@ -19,10 +20,17 @@ import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -300,11 +308,56 @@ class PresenceStreamRouteTest {
         }
 
     @Test
-    fun aRelayedDeltaWithoutSurfaceFlagsNeverDecodesAsATransition() {
-        // The relay decodes with ignoreUnknownKeys; a pre-review payload (no flags) must be dropped,
-        // never read as "live everywhere".
-        val unflagged = streamJson.encodeToString(PresenceDeltaDto.serializer(), PresenceDeltaDto("u", online = true, lastActiveAt = MINUTE))
-        assertTrue(runCatching { streamJson.decodeFromString(PresenceTransition.serializer(), unflagged) }.isFailure)
+    fun aRelayedDeltaWithoutSurfaceFlagsNeverReachesTheBroadcaster() =
+        runBlocking {
+            // Through the production relay decoder (RealtimeFanout, ignoreUnknownKeys): a pre-review
+            // payload (no flags) on the presence topic must be dropped, never read as "live everywhere".
+            val relay = CapturingRelay()
+            val broadcaster = PresenceBroadcaster(relay = relay)
+            val received = mutableListOf<PresenceTransition>()
+            coroutineScope {
+                val collector = broadcaster.transitions.onEach { received += it }.launchIn(this)
+                withTimeoutOrNull(2_000) { broadcaster.subscriptionCount.first { it > 0 } }
+                val deliver = relay.handlers["pynapli:realtime:presence.v2"] ?: fail("no presence.v2 relay subscription: ${relay.handlers.keys}")
+                deliver(relayEnvelope(streamJson.encodeToString(PresenceDeltaDto.serializer(), PresenceDeltaDto("unflagged", online = true, lastActiveAt = MINUTE))))
+                // Control through the same handler: a flagged payload from another replica arrives, so
+                // "nothing arrived" above is not an envelope the test got wrong.
+                deliver(
+                    relayEnvelope(
+                        streamJson.encodeToString(
+                            PresenceTransition.serializer(),
+                            PresenceTransition("flagged", online = true, lastActiveAt = MINUTE, grid = true, swipe = false),
+                        ),
+                    ),
+                )
+                withTimeoutOrNull(2_000) { while (received.isEmpty()) delay(5) }
+                delay(100)
+                collector.cancel()
+            }
+            assertEquals(listOf("flagged"), received.map { it.userId })
+        }
+
+    /** The relay's wire envelope (RealtimeFanout's private RelayEnvelope) from another replica. */
+    private fun relayEnvelope(payload: String): String =
+        buildJsonObject {
+            put("origin", "another-replica")
+            put("payload", payload)
+        }.toString()
+
+    private class CapturingRelay : RealtimeRelay {
+        val handlers = java.util.concurrent.ConcurrentHashMap<String, (String) -> Unit>()
+
+        override fun publish(
+            channel: String,
+            message: String,
+        ) {}
+
+        override fun subscribe(
+            channel: String,
+            onMessage: (String) -> Unit,
+        ) {
+            handlers[channel] = onMessage
+        }
     }
 
     private fun singleSessionAuthService(
