@@ -236,8 +236,8 @@ Possible names:
 
 Behavior:
 
-- In the recipient's Activity (Flirts) it is listed in time order like any like, with its badge and
-  note; it is not lifted above newer rows (no Activity priority is built).
+- In the recipient's Activity (Flirts) it is listed in time order like any like, with its note; it is
+  not lifted above newer rows (no Activity priority is built).
 - **Front of the recipient's Swipe deck, openly (S2-3b, founder decision 2026-12-02, "what would Tinder
   do": the Super Like model).** The sender chose to be seen, so nothing
   hidden is revealed. Every plan sees it, Free included. Ordinary likes still never change the deck
@@ -280,7 +280,8 @@ Behavior:
     logged.
   - Psync decks (the couple's shared deck): no lookup, no badge, no front placement.
 - Distinct visual treatment: the gold-star pill on the card (above).
-- Any Pineapple Like can carry a note, on every plan (see "Pineapple Like note").
+- Any Pineapple Like can carry a note; the note itself has no plan gate (see "Pineapple Like note").
+  Free has Pineapple Likes only from promo or purchased units.
 - Included weekly: Social 1, Select 5 (MONETIZATION_SPEC "Included allowances", V117).
 - Purchased units exist in `premium_inventory` and are spent after the included ones.
 - An included unit expires at its period's end, unused (use it or lose it); no rollover, downgrade or lapse removes a purchased unit.

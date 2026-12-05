@@ -27,7 +27,9 @@ class PresenceService(
     /**
      * Whether [userId]'s online/offline transitions may go out on the presence stream: false for a
      * member hiding their activity (incognito). The stream accepts any subscribed id, so this gate is
-     * what keeps an incognito member's comings and goings off it. Null (tests) allows everyone.
+     * what keeps an incognito member's comings and goings off it. In production it admits members the
+     * Grid or the Swipe deck could show (S2-7); each socket narrows to its own surface. Null (tests)
+     * allows everyone.
      */
     private val broadcastAllowed: (suspend (UUID) -> Boolean)? = null,
 ) {

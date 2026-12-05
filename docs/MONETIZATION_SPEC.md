@@ -502,7 +502,7 @@ Recommended:
 Rules:
 
 - Puts the sender at the front of the recipient's Swipe deck (S2-3b), openly badged with the note
-  (see "Priority Likes"). In Activity it is listed in time order with its badge and note, not lifted
+  (see "Priority Likes"). In Activity it is listed in time order with its note, not lifted
   above newer rows. Ordinary likes never reorder the deck (founder decision 2026-12-02,
   SWIPE_IMPLEMENTATION_SPEC "Ranking (S2-3)").
 - Can be dismissed.
