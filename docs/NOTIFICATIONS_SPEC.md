@@ -114,7 +114,7 @@ MVP server grouping:
 - Pineapple Like notifications (`pineapple_like`, S2-6a) are throttled per recipient/actor pair for 6 hours.
 - Action-required notifications are not grouped in this pass because they should remain individually visible.
 
-### Like pushes (S2-6a, 2026-12-04; written, not yet built or run)
+### Like pushes (S2-6a, 2026-12-04; suites green, emulator QA passed)
 
 - Kinds: `like` ("New like" / "Someone liked you.") and `pineapple_like` ("New Pineapple Like" /
   "Someone sent you a Pineapple Like."). Discreet detail level shows the generic "Pynapli / You have a
@@ -228,7 +228,7 @@ Server-side notification limits:
 - [x] View notifications aggregated.
 - [x] Private album request notifications capped per requester/recipient window.
 - [ ] Like notifications at most one per recipient per 4 h and Pineapple Like notifications capped per
-  sender/recipient window (6 h) (S2-6a; written, not yet built or run).
+  sender/recipient window (6 h) (S2-6a; suites green, emulator QA passed).
 
 ## Implementation Checklist
 

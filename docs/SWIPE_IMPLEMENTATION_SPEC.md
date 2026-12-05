@@ -1307,7 +1307,7 @@ reach (Select) in `location/DestinationReachPolicy`; Pineapple Like and Boost al
 included-allowance code (V117) and `premium_inventory`. Swipe never gates block/report, basic intent
 clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads" perk were removed.
 
-### Like cap (S2-6a, founder decision 2026-12-04; written, not yet built or run)
+### Like cap (S2-6a, founder decision 2026-12-01; suites green, emulator QA passed)
 
 - Free: 50 likes per 12 hours from the first counted like (MONETIZATION_SPEC "Free like cap");
   `EntitlementPolicy.swipeLikeLimit` (null = unlimited on Social and Select) and
@@ -1534,7 +1534,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] API load proof (`scripts/swipe-api-load-test.ps1`, 5,000 candidates, 100- and 500-concurrent).
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
-- [ ] S2-6a like cap and like pushes (2026-12-04; written, not yet built or run): Free 50 likes per
+- [x] S2-6a like cap and like pushes (2026-12-04; suites green, emulator QA passed): Free 50 likes per
   12 hours, `OUT_OF_LIKES` with the reset time, out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
   ("Like cap" above, NOTIFICATIONS_SPEC).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
