@@ -70,18 +70,21 @@ internal fun Connection.resolveMatches(
     val matches =
         buildList {
             for (target in targets) {
-                val aLikeSent = likedByInitiator[target]
-                val bLikeSent = likedByPartner[target]
-                if (aLikeSent == null && bLikeSent == null) continue
+                if (likedByInitiator[target] == null && likedByPartner[target] == null) continue
                 // Blocks, hides, reports and ineligibility override all match state; such a like is never
                 // delivered (P-1). blockedBetween is the original block check, kept as a backstop.
                 if (target in invalidTargets) continue
                 if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
 
-                // Unmatch (S2-1): a pair that unmatched never matches again. Only that pair's match is
-                // skipped; the other partner's own match with the target still resolves.
+                // Unmatch (S2-1): a pair that unmatched never matches again, and (P-1) a like from a partner
+                // the target unmatched (or who unmatched the target) mid-session is treated as never sent: it
+                // is not delivered, makes no match and, as a Pineapple Like, is refunded by the sweep. Only
+                // that pair is affected; the other partner's like resolves on its own, as a lone like.
                 val unmatchedA = isPairUnmatched(initiator, target)
                 val unmatchedB = isPairUnmatched(partner, target)
+                val aLikeSent = likedByInitiator[target]?.takeUnless { unmatchedA }
+                val bLikeSent = likedByPartner[target]?.takeUnless { unmatchedB }
+                if (aLikeSent == null && bLikeSent == null) continue
                 val tLikesA = targetLikesPartner(target, initiator) && !unmatchedA
                 val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
 

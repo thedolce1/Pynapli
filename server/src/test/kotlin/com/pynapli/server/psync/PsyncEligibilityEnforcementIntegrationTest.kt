@@ -328,6 +328,40 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
+        "a like from a partner the target unmatched mid-session is never delivered; the other partner's like resolves alone" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedTarget()
+                val filler = seedTarget("Filler")
+                dataSource.p1SetTogetherEnabled(target)
+                dataSource.p1InsertSwipeLike(target, initiator)
+                dataSource.p1InsertSwipeLike(target, partner)
+                val inventory = P1PineappleInventory(dataSource, initiator, quantity = 1)
+                val svc = service(listOf(target, filler), pineappleInventory = inventory)
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "pineapple_like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                // The target unmatches the initiator after both swiped (S2-1 stores the pair in canonical order).
+                dataSource.p1Exec(
+                    "INSERT INTO swipe_unmatches (user_a, user_b, unmatched_by_user_id) VALUES (LEAST(?::uuid, ?::uuid), GREATEST(?::uuid, ?::uuid), ?)",
+                    initiator,
+                    target,
+                    initiator,
+                    target,
+                    target,
+                )
+                svc.complete(sessionId, initiator)
+
+                assertEquals(0, dataSource.p1PsyncSwipeActionsBy(sessionId, initiator))
+                assertEquals(0, dataSource.p1CountMatchesBetween(initiator, target))
+                assertEquals(1, inventory.remaining())
+                // The partner's like stands alone, and the target liked them back.
+                assertEquals(1, dataSource.p1CountMatchesBetween(partner, target))
+                assertEquals(0, svc.getRecap(sessionId, initiator).togetherMatchCount)
+            }
+        }
+
         // ---- H2 / M7: participant standing at resolution ---------------------------------------------------
 
         "a participant who fell out of good standing has no likes delivered; the other partner's like resolves alone" {
