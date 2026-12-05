@@ -400,7 +400,9 @@ class PsyncSessionServiceIntegrationTest :
                     deckService(
                         listOf(shown, offSwipe),
                         presenceService = presence,
-                        presenceVisibility = com.pynapli.server.presence.PresenceVisibility { it != offSwipe },
+                        presenceVisibility =
+                            com.pynapli.server.presence
+                                .PresenceVisibility { it != offSwipe },
                     )
                 val sessionId = svc.readyFor(initiator, partner)
                 svc.start(sessionId, initiator)

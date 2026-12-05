@@ -39,7 +39,6 @@ class PresenceSnapshotService(
             PresenceSurface.SWIPE -> swipeVisibility
         }
 
-
     suspend fun snapshot(
         viewerId: UUID,
         userIds: Collection<UUID>,
