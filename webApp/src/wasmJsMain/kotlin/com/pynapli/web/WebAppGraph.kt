@@ -31,9 +31,9 @@ import com.pynapli.web.settings.LocalStorageOnboardingProgressStore
 import com.pynapli.web.settings.SessionStoragePendingSignupStore
 import com.pynapli.web.settings.SessionStorageUnderageStopStore
 import com.pynapli.web.settings.localStorageGridFilterStore
-import com.pynapli.web.settings.localStorageSwipeActionQueueStore
 import com.pynapli.web.settings.localStorageSwipeFilterStore
 import com.pynapli.web.settings.sessionStorageGridSnapshotStore
+import com.pynapli.web.settings.sessionStorageSwipeActionQueueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -157,8 +157,8 @@ class WebAppGraph {
                     authStateHolder.state.value.session
                         ?.userId
                 }),
-            // S2-6b: offline swipes survive a reload (localStorage, owner-keyed like mobile).
-            swipeQueueStore = localStorageSwipeActionQueueStore(),
+            // S2-6b: offline swipes survive a reload but not a closed tab (sessionStorage, owner-keyed like mobile).
+            swipeQueueStore = sessionStorageSwipeActionQueueStore(),
             // S2-6b: Swipe filter choices, kept across browser sessions like the Grid's; sign-out clears them.
             swipeFilterStore =
                 localStorageSwipeFilterStore(currentUserId = {

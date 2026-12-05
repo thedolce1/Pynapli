@@ -5,6 +5,7 @@ import com.pynapli.app.swipe.KeyValueSwipeActionQueueStore
 import com.pynapli.app.swipe.SwipeActionQueueStore
 import com.pynapli.app.swipe.SwipeFilterStore
 import com.pynapli.web.platform.BrowserLocalStorage
+import com.pynapli.web.platform.BrowserSessionStorage
 
 private const val SWIPE_FILTERS_KEY = "pynapli.swipe.filters.v1"
 
@@ -23,15 +24,19 @@ fun localStorageSwipeFilterStore(currentUserId: () -> String?): SwipeFilterStore
     )
 
 /**
- * The offline swipe queue on web (S2-6b), in `localStorage` so a swipe made offline survives a
- * reload and sends on reconnect, as on mobile. Same owner-keyed payload and keys as the mobile
- * `app_meta` queue (`swipe.pending.actions.v1:<owner>`); a corrupted payload is deleted and reads
- * as an empty queue. The payload holds the swiped cards' names and photo URLs until they send (the
- * holder clears each entry as the server accepts it).
+ * The offline swipe queue on web (S2-6b): `sessionStorage`, like the Grid's card cache, so a swipe
+ * made offline survives a reload and sends on reconnect, while closing the tab forgets it and nothing
+ * about the swiped person (name, photo URL) lingers on a shared computer. Never `localStorage`; a
+ * `localStorage` copy under the same key (none is written) is removed on every clear. Same
+ * owner-keyed payload and keys as the mobile `app_meta` queue (`swipe.pending.actions.v1:<owner>`); a
+ * corrupted payload is deleted and reads as an empty queue.
  */
-fun localStorageSwipeActionQueueStore(): SwipeActionQueueStore =
+fun sessionStorageSwipeActionQueueStore(): SwipeActionQueueStore =
     KeyValueSwipeActionQueueStore(
-        read = { key -> BrowserLocalStorage.get(key) },
-        write = { key, value -> BrowserLocalStorage.set(key, value) },
-        remove = { key -> BrowserLocalStorage.remove(key) },
+        read = { key -> BrowserSessionStorage.get(key) },
+        write = { key, value -> BrowserSessionStorage.set(key, value) },
+        remove = { key ->
+            BrowserSessionStorage.remove(key)
+            BrowserLocalStorage.remove(key)
+        },
     )

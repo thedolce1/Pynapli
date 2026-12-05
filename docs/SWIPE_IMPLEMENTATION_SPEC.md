@@ -1135,12 +1135,12 @@ Current MVP implementation:
 - Android and iOS persist pending actions through SQLDelight `app_meta`, scoped by viewer user ID.
 - Web and desktop persist them too (S2-6b; written, not yet built or run): one
   `KeyValueSwipeActionQueueStore` over any string store, the same owner-keyed JSON payload on every
-  platform. Web uses `localStorage` under the mobile key (`swipe.pending.actions.v1:<owner>`), so a
-  swipe made offline survives a reload; desktop uses `DesktopStorage` files under a filename-safe key
-  (`swipe-pending-actions-v1_<owner>`; Windows refuses `:` in a file name). A corrupted payload is
-  deleted and reads as an empty queue, never a crash. Privacy note: until they send, queued entries hold
-  the swiped cards' names and photo URLs in `localStorage` (the Grid card cache deliberately stays in
-  `sessionStorage`); each entry is removed as the server answers it.
+  platform. Web uses `sessionStorage` under the mobile key (`swipe.pending.actions.v1:<owner>`), like
+  the Grid's card cache: a swipe made offline survives a reload, closing the tab forgets it, and the
+  swiped person's name and photo URL never linger on a shared computer (never `localStorage`). Desktop
+  (dev-only shell) uses `DesktopStorage` files under a filename-safe key (`swipe-pending-actions-v1_<owner>`;
+  Windows refuses `:` in a file name). A corrupted payload is deleted and reads as an empty queue, never
+  a crash.
 - Restored pending targets are filtered out of a freshly loaded deck until Ktor accepts or rejects the queued action.
 - iPhone process-death device QA remains open.
 
@@ -1465,7 +1465,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
-  Android and iOS (`SqlDelightSwipeActionQueueStore`), localStorage on web and files on desktop
+  Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
   (`KeyValueSwipeActionQueueStore`, S2-6b, not yet built or run); iPhone process-death QA needs a Mac.
 - [x] Block/report from the card; linked-partner preview never becomes a couple card.
 
