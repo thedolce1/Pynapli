@@ -87,8 +87,10 @@ class SwipeServiceTest {
             assertTrue(response.recorded)
             val match = assertNotNull(response.match)
             assertEquals(target.toString(), match.matchedUserId)
-            assertEquals(NotificationKind.MATCH, notifications.events.single().kind)
-            assertEquals(target, notifications.events.single().recipientUserId)
+            // S2-6a: the first like pushes LIKE to viewer; the match pushes MATCH only (no LIKE on top).
+            assertEquals(listOf(NotificationKind.LIKE, NotificationKind.MATCH), notifications.events.map { it.kind })
+            assertEquals(viewer, notifications.events.first().recipientUserId)
+            assertEquals(target, notifications.events.single { it.kind == NotificationKind.MATCH }.recipientUserId)
         }
 
     @Test
@@ -1981,6 +1983,22 @@ private class InMemorySwipeRepository(
         actionedDeckCards += sessionId to cardTokenHash
     }
 
+    // S2-6a: actor -> (window start, likes used).
+    private val likeWindows = mutableMapOf<UUID, Pair<Instant, Int>>()
+
+    override suspend fun findLikeAllowance(
+        actorUserId: UUID,
+        cap: SwipeLikeCap,
+        now: Instant,
+    ): SwipeLikeAllowance {
+        val window = likeWindows[actorUserId]?.takeIf { it.first.plus(cap.window).isAfter(now) }
+        return if (window == null) {
+            SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
+        } else {
+            SwipeLikeAllowance(remaining = (cap.limit - window.second).coerceAtLeast(0), resetsAt = window.first.plus(cap.window))
+        }
+    }
+
     fun inventoryRemaining(
         userId: UUID,
         inventoryType: String,
@@ -2000,9 +2018,33 @@ private class InMemorySwipeRepository(
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
         requireMatch: Boolean,
+        likeCap: SwipeLikeCap?,
     ): SwipeActionResult {
         // No reach policy is wired over this fake, so nothing asks for a like that must match.
         require(!requireMatch) { "This fake can't record a like on condition that it matches" }
+        // S2-6a: the like cap, kept the way the database keeps it (count only a like that lands).
+        if (likeCap != null && action == SwipeAction.LIKE) {
+            if (findLikeAllowance(actorUserId, likeCap, now).remaining <= 0) {
+                return SwipeActionResult(recorded = false, match = null, newlyRecorded = false, likeCapReached = true)
+            }
+            val result =
+                recordSwipeAction(
+                    actionId = actionId,
+                    actorUserId = actorUserId,
+                    targetUserId = targetUserId,
+                    action = action,
+                    noteText = noteText,
+                    consumedInventoryId = null,
+                    travelLocationId = travelLocationId,
+                    matchIdFactory = matchIdFactory,
+                )
+            if (result.newlyRecorded) {
+                val window = likeWindows[actorUserId]?.takeIf { it.first.plus(likeCap.window).isAfter(now) }
+                likeWindows[actorUserId] = (window?.first ?: now) to ((window?.second ?: 0) + 1)
+            }
+            if (result.recorded) markDeckCardActionRecorded(sessionId, cardTokenHash, targetUserId, action, now)
+            return result
+        }
         var spentInventoryId: UUID? = null
         if (spendInventory != null) {
             actionRecords[actionId]?.takeIf { it.actorUserId == actorUserId }?.let { existing ->

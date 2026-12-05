@@ -232,6 +232,7 @@ fun Application.configureStatusPages() {
                         code = cause.code,
                         message = userSafeMessage(cause.code),
                         requestId = call.requestIdOrUnknown(),
+                        details = cause.details,
                     ),
             )
         }

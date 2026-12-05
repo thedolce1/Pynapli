@@ -14,6 +14,8 @@ data class AppError(
     val code: String,
     val message: String,
     val recoverable: Boolean = true,
+    // ApiErrorDto.details: extra non-identifying data some refusals carry (OUT_OF_LIKES: `likesResetAt`).
+    val details: Map<String, String> = emptyMap(),
 )
 
 /** Transforms a success value; a failure passes through unchanged. */

@@ -221,6 +221,10 @@ interface SwipeRepository {
         matchIdFactory: () -> UUID = UUID::randomUUID,
         // Reach: record only if this like matches, in the same transaction (recordSwipeActionTransaction).
         requireMatch: Boolean = false,
+        // S2-6a: the actor's like cap (Free), counted in the record transaction for an accepted LIKE only;
+        // used up, nothing is recorded and the result has `likeCapReached = true`. This default keeps no
+        // window and meters nothing (only test fakes without a database use it).
+        likeCap: SwipeLikeCap? = null,
     ): SwipeActionResult {
         // This default has no inventory to spend from; a repository that sells paid swipes must
         // override it and spend inside its own transaction.
@@ -248,6 +252,16 @@ interface SwipeRepository {
         }
         return result
     }
+
+    /**
+     * S2-6a: what is left of [actorUserId]'s like window under [cap] at [now]. This default keeps no
+     * window: a full allowance.
+     */
+    suspend fun findLikeAllowance(
+        actorUserId: UUID,
+        cap: SwipeLikeCap,
+        now: Instant,
+    ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = cap.limit, resetsAt = null)
 
     /**
      * Reverses a previously-recorded swipe action. If the action consumed a
@@ -444,6 +458,8 @@ data class SwipeActionResult(
      * target's like went in the meantime), so nothing was recorded or spent.
      */
     val requiredMatchMissing: Boolean = false,
+    /** S2-6a: a like the actor's like cap had no room for; nothing was recorded. */
+    val likeCapReached: Boolean = false,
 )
 
 /** Paid inventory a swipe spends inside its own record transaction. */

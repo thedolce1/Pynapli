@@ -122,6 +122,7 @@ internal class JdbcSwipeActionPersistenceActions(
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
         requireMatch: Boolean,
+        likeCap: SwipeLikeCap? = null,
     ): SwipeActionResult =
         dataSource.withConnection { connection ->
             connection.recordSwipeActionTransaction(
@@ -137,6 +138,7 @@ internal class JdbcSwipeActionPersistenceActions(
                 includedAllowance = includedAllowance,
                 now = now,
                 requireMatch = requireMatch,
+                likeCap = likeCap,
             ) {
                 markDeckCardActionRecorded(
                     sessionId = sessionId,
@@ -147,6 +149,12 @@ internal class JdbcSwipeActionPersistenceActions(
                 )
             }
         }
+
+    suspend fun findLikeAllowance(
+        actorUserId: UUID,
+        cap: SwipeLikeCap,
+        now: Instant,
+    ): SwipeLikeAllowance = dataSource.withConnection { connection -> connection.findSwipeLikeAllowance(actorUserId, cap, now) }
 
     suspend fun rewindSwipeAction(
         actionId: UUID,

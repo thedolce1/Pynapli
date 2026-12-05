@@ -236,6 +236,7 @@ class JdbcSwipeRepository(
         includedAllowance: IncludedAllowance?,
         matchIdFactory: () -> UUID,
         requireMatch: Boolean,
+        likeCap: SwipeLikeCap?,
     ): SwipeActionResult =
         actionActions.recordSwipeActionAndMarkCard(
             actionId = actionId,
@@ -251,7 +252,14 @@ class JdbcSwipeRepository(
             includedAllowance = includedAllowance,
             matchIdFactory = matchIdFactory,
             requireMatch = requireMatch,
+            likeCap = likeCap,
         )
+
+    override suspend fun findLikeAllowance(
+        actorUserId: UUID,
+        cap: SwipeLikeCap,
+        now: Instant,
+    ): SwipeLikeAllowance = actionActions.findLikeAllowance(actorUserId, cap, now)
 
     override suspend fun rewindSwipeAction(
         actionId: UUID,

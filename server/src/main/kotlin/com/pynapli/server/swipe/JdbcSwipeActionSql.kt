@@ -5,6 +5,7 @@ import com.pynapli.server.db.lockPairForTransaction
 import com.pynapli.server.subscriptions.IncludedAllowance
 import com.pynapli.server.subscriptions.consumePremiumInventoryRecordReturningId
 import com.pynapli.server.subscriptions.reconcileIncludedAllowances
+import com.pynapli.shared.network.dto.SwipeAction
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
@@ -27,6 +28,8 @@ internal fun Connection.recordSwipeActionTransaction(
     // must match here, under the pair lock. If it no longer does (rewound, travel tail lapsed, an
     // unmatch since the check), nothing is recorded or spent and the result says so.
     requireMatch: Boolean = false,
+    // S2-6a: the actor's like cap (Free). Counted only for a plain like that lands here (consumeSwipeLike).
+    likeCap: SwipeLikeCap? = null,
     afterInsert: Connection.() -> Unit = {},
 ): SwipeActionResult {
     inTransaction {
@@ -72,6 +75,20 @@ internal fun Connection.recordSwipeActionTransaction(
             )
         }
 
+        // S2-6a: the like landed, so it counts against the cap (a replay or a conflict returned above and
+        // counts nothing). Before the match check on purpose: a far like allowed only if it matches gets
+        // the same answer here whether or not it would have matched. Used up: the rollback undoes the
+        // insert and the card mark never ran.
+        if (likeCap != null && action == SwipeAction.LIKE && !consumeSwipeLike(actorUserId, likeCap, now)) {
+            rollback()
+            return SwipeActionResult(
+                recorded = false,
+                match = null,
+                newlyRecorded = false,
+                sideEffects = emptyList(),
+                likeCapReached = true,
+            )
+        }
         val match = createMatchForMutualPositiveSwipe(actorUserId, targetUserId, action, matchIdFactory)
         if (requireMatch && match == null) {
             // Undoes the insert and any spend: a far like is never recorded without its match.

@@ -196,6 +196,7 @@ internal suspend inline fun <reified T> HttpResponse.toAppResult(json: Json): Ap
             code = apiError?.code ?: "HTTP_${status.value}",
             message = apiError?.message ?: "Request failed.",
             recoverable = status.value >= 500 || status == HttpStatusCode.TooManyRequests,
+            details = apiError?.details.orEmpty(),
         ),
     )
 }

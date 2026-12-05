@@ -24,6 +24,9 @@ data class EntitlementPolicy(
     val gridLockedPreviewDepth: Int = gridResultDepthLimit,
     // The plan that unlocks those locked cards; null when nothing is locked.
     val gridUnlockTier: String? = null,
+    // S2-6a (founder 2026-12-04): Swipe likes per [SWIPE_LIKE_WINDOW], counted from the first like of
+    // the window. Free 50; null on Social and Select (unlimited). Passes and Pineapple Likes never count.
+    val swipeLikeLimit: Int? = null,
 ) {
     val fullActivityReveal: Boolean
         get() = activityRevealLimit == Int.MAX_VALUE
@@ -54,6 +57,11 @@ data class EntitlementPolicy(
         // Started sessions per rolling 24h, per initiator. Select is unlimited.
         const val PSYNC_SOCIAL_DAILY_SESSIONS = 5
         const val PSYNC_FREE_DAILY_SESSIONS = 1
+
+        // S2-6a: the Free like cap. The window starts at the first counted like and resets 12 hours
+        // after it (not on a rolling count): the next like after that starts a new window.
+        const val FREE_SWIPE_LIKE_LIMIT = 50
+        val SWIPE_LIKE_WINDOW: java.time.Duration = java.time.Duration.ofHours(12)
     }
 }
 
@@ -91,5 +99,6 @@ fun SubscriptionEntitlementDto.toPolicy(): EntitlementPolicy =
                 psyncDailySessionLimit = EntitlementPolicy.PSYNC_FREE_DAILY_SESSIONS,
                 gridLockedPreviewDepth = EntitlementPolicy.GRID_LOCKED_PREVIEW_UNBOUNDED,
                 gridUnlockTier = SubscriptionTier.SOCIAL,
+                swipeLikeLimit = EntitlementPolicy.FREE_SWIPE_LIKE_LIMIT,
             )
     }

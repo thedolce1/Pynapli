@@ -200,4 +200,6 @@ class SwipeService(
 
 class SwipeException(
     val code: String,
+    // Extra, non-identifying data for the client, sent as ApiErrorDto.details (OUT_OF_LIKES: `likesResetAt`).
+    val details: Map<String, String> = emptyMap(),
 ) : RuntimeException(code)
