@@ -182,7 +182,8 @@ internal fun NotificationEventDraft.throttlePolicy(kind: String): NotificationTh
                 key = "profile_view:$recipientUserId",
                 windowSeconds = PROFILE_VIEW_WINDOW_SECONDS,
             )
-        // S2-6a: likes are batched per recipient (whoever liked); Pineapple Likes per sender, like flirts.
+        // S2-6a: at most one LIKE push per recipient per window (whoever liked; later likes in the window
+        // send nothing); Pineapple Likes per sender, like flirts.
         NotificationKind.LIKE ->
             NotificationThrottlePolicy(
                 key = "like:$recipientUserId",

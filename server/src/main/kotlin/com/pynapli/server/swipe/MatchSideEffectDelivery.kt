@@ -97,8 +97,9 @@ class MatchSideEffectDelivery(
     /**
      * S2-6a like push, for a Swipe or Psync like (Likes You row just written). Skipped when the like made
      * a match (the MATCH push covers it, like-backs included), or no longer holds at delivery (rewound or
-     * retired, the recipient gone or banned: [MatchSideEffectLiveness.isLikePushLive]). LIKE is batched
-     * per recipient and PINEAPPLE_LIKE throttled per sender (NotificationPolicy), so the idempotency key
+     * retired, blocked or unmatched, either account gone, banned or quarantined:
+     * [MatchSideEffectLiveness.isLikePushLive], checked again when the push is sent). LIKE is at most one
+     * per recipient per 4 h and PINEAPPLE_LIKE throttled per sender (NotificationPolicy), so the idempotency key
      * below is replaced by the throttle bucket's. The payload routes to Activity's Flirts tab and never
      * names the liker (paid Likes You reveal): no actor id, no subject; the sender drops `actorUserId`.
      */

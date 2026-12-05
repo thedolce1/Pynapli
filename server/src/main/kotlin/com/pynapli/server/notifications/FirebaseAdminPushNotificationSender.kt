@@ -67,19 +67,6 @@ class FirebaseAdminPushNotificationSender private constructor(
             )
         }
 
-    private fun NotificationDeliveryRecord.toDataPayload(target: PushDeliveryTarget): Map<String, String> =
-        buildMap {
-            put("notificationId", notificationId.toString())
-            put("recipientUserId", recipientUserId.toString())
-            put("kind", kind)
-            put("platform", target.platform)
-            put("createdAt", createdAt.toString())
-            subjectId?.let { put("subjectId", it.toString()) }
-            // S2-6a: a like's sender is a paid Likes You reveal; it never rides on the push.
-            actorUserId?.takeIf { kind !in NotificationKind.ANONYMOUS_ACTOR_KINDS }?.let { put("actorUserId", it.toString()) }
-            put("payload", payloadJson)
-        }
-
     private fun FirebaseMessagingException.toPushSendResult(): PushSendResult {
         val code = messagingErrorCode?.name ?: errorCode?.name ?: "UNKNOWN"
         val message = "$code: ${this.message ?: "FCM delivery failed."}"
@@ -216,3 +203,20 @@ internal fun androidConfigFor(kind: String): AndroidConfig {
         .setCollapseKey(delivery.collapseKey)
         .build()
 }
+
+/**
+ * The FCM data map for a push. S2-6a: a like's sender is a paid Likes You reveal, so for
+ * [NotificationKind.ANONYMOUS_ACTOR_KINDS] it never rides on the push (no `actorUserId`); a like push also
+ * has no subject. Internal for tests (FirebasePushDataPayloadTest).
+ */
+internal fun NotificationDeliveryRecord.toDataPayload(target: PushDeliveryTarget): Map<String, String> =
+    buildMap {
+        put("notificationId", notificationId.toString())
+        put("recipientUserId", recipientUserId.toString())
+        put("kind", kind)
+        put("platform", target.platform)
+        put("createdAt", createdAt.toString())
+        subjectId?.let { put("subjectId", it.toString()) }
+        actorUserId?.takeIf { kind !in NotificationKind.ANONYMOUS_ACTOR_KINDS }?.let { put("actorUserId", it.toString()) }
+        put("payload", payloadJson)
+    }
