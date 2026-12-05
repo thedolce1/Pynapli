@@ -63,6 +63,8 @@ class PsyncSessionServiceIntegrationTest :
             broadcaster: PsyncBroadcaster? = null,
             rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
             pineappleInventory: PsyncPineappleInventory? = null,
+            presenceService: com.pynapli.server.presence.PresenceService? = null,
+            presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
         ): PsyncSessionService =
             PsyncSessionService(
                 repository = JdbcPsyncSessionRepository(dataSource),
@@ -94,6 +96,8 @@ class PsyncSessionServiceIntegrationTest :
                     com.pynapli.server.location
                         .JdbcTravelLocationRepository(dataSource),
                 clock = clock,
+                presenceService = presenceService,
+                presenceVisibility = presenceVisibility,
             )
 
         // PS-4: deck service wired to a REAL ActivityService so match resolution surfaces in the
@@ -370,6 +374,40 @@ class PsyncSessionServiceIntegrationTest :
                 assertEquals("ready", afterFirst.status)
                 assertEquals(true, afterFirst.participants.single { it.userId == initiator.toString() }.started)
                 assertEquals(false, afterFirst.participants.single { it.userId == partner.toString() }.started)
+            }
+        }
+
+        // S2-7 review: a Psync card's dot follows the Swipe presence gate, as a Swipe card's does.
+        "a Psync card shows online only for members the Swipe presence gate admits" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val shown = UUID.randomUUID()
+                val offSwipe = UUID.randomUUID()
+                dataSource.insertUserWithProfile(shown, "Shown")
+                dataSource.insertUserWithProfile(offSwipe, "Off Swipe")
+                val online = setOf(shown, offSwipe)
+                val presence =
+                    com.pynapli.server.presence.PresenceService(
+                        object : com.pynapli.server.presence.PresenceRepository {
+                            override suspend fun heartbeat(userId: UUID) =
+                                com.pynapli.server.presence
+                                    .PresenceState(online = true, expiresInSeconds = 900)
+
+                            override suspend fun onlineUserIds(userIds: Collection<UUID>): Set<UUID> = userIds.filterTo(mutableSetOf()) { it in online }
+                        },
+                    )
+                val svc =
+                    deckService(
+                        listOf(shown, offSwipe),
+                        presenceService = presence,
+                        presenceVisibility = com.pynapli.server.presence.PresenceVisibility { it != offSwipe },
+                    )
+                val sessionId = svc.readyFor(initiator, partner)
+                svc.start(sessionId, initiator)
+                svc.start(sessionId, partner)
+
+                val dots = svc.getDeck(sessionId, initiator).cards.associate { it.card.userId to it.card.online }
+                assertEquals(mapOf(shown.toString() to true, offSwipe.toString() to false), dots)
             }
         }
 
