@@ -48,6 +48,9 @@ class ProfileService(
     private val recentlyDealtLookup: com.pynapli.server.swipe.RecentlyDealtLookup? = null,
     // Unmatch (S2-1): an unmatched pair still see each other on the Grid, but can't message.
     private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
+    // S2-7 review: turning a surface's visibility off while online sends that surface's watchers an
+    // ordinary "went offline", so no dot stays stuck on "online" (null: no hook, as before).
+    private val presenceEligibilityLoss: com.pynapli.server.presence.PresenceEligibilityLossNotifier? = null,
 ) {
     private val profileViewRecorder =
         ProfileViewActivityRecorder(
@@ -200,7 +203,12 @@ class ProfileService(
     ): MeDto {
         requireProfileMutationRateLimit(userId)
         val update = request.toDiscoverySettingsUpdate()
-        return repository.updateDiscoverySettings(userId, update)?.toDto() ?: throw ProfileException("PROFILE_NOT_FOUND")
+        // Only the settings that decide presence eligibility read it, before and after the write.
+        val affectsPresence = update.gridVisible != null || update.swipeVisible != null || update.visibleWhileTraveling != null
+        val surfacesBefore = if (affectsPresence) presenceEligibilityLoss?.surfacesBefore(userId) else null
+        val me = repository.updateDiscoverySettings(userId, update)?.toDto() ?: throw ProfileException("PROFILE_NOT_FOUND")
+        surfacesBefore?.let { presenceEligibilityLoss?.afterChange(userId, it) }
+        return me
     }
 
     // D2 hardening: profile/settings writes run validation + the bio scanner, so cap their velocity.

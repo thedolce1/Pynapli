@@ -410,6 +410,13 @@ class ServerDependencies(
                     unmatchLookup =
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
+                    presenceEligibilityLoss =
+                        com.pynapli.server.presence.PresenceEligibilityLossNotifier(
+                            eligibility = core.presenceSurfaceEligibility,
+                            presenceService = core.presenceService,
+                            broadcaster = core.presenceBroadcaster,
+                            scope = profileActivityScope,
+                        ),
                 )
             val profileLinkService =
                 ProfileLinkService(
