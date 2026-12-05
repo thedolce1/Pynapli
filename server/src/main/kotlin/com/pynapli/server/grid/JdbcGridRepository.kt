@@ -34,18 +34,7 @@ internal class JdbcGridRepository(
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
         browseCenter: BrowseCenter?,
-    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, browseCenter, bypassSharedCache = false)
-
-    // The result count (plan G2-4): the same rank, filters and hydration as the first Grid page, ranked
-    // for this viewer directly. A count window is larger than a page, so it never fills the shared cache.
-    override suspend fun queryNearbyForCount(
-        viewerUserId: UUID,
-        radiusMeters: Int,
-        limit: Int,
-        filters: DiscoveryFilters,
-        hiddenFromViewerIds: Set<UUID>,
-        browseCenter: BrowseCenter?,
-    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, null, hiddenFromViewerIds, browseCenter, bypassSharedCache = true)
+    ): GridQueryResult = nearby(viewerUserId, radiusMeters, limit, filters, cursor, hiddenFromViewerIds, browseCenter)
 
     private suspend fun nearby(
         viewerUserId: UUID,
@@ -55,7 +44,6 @@ internal class JdbcGridRepository(
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
         browseCenter: BrowseCenter?,
-        bypassSharedCache: Boolean,
     ): GridQueryResult =
         withContext(Dispatchers.IO) {
             profileBlocking("grid.db.connectionWait") { dataSource.connection }.use { connection ->
@@ -82,7 +70,6 @@ internal class JdbcGridRepository(
                             cursor = cursor,
                             hiddenFromViewerIds = hiddenFromViewerIds,
                             browseCenter = browseCenter,
-                            bypassSharedCache = bypassSharedCache,
                         )
                     }
 
@@ -236,14 +223,12 @@ internal class JdbcGridRepository(
         cursor: GridCursorAnchor?,
         hiddenFromViewerIds: Set<UUID>,
         browseCenter: BrowseCenter? = null,
-        bypassSharedCache: Boolean = false,
     ): GridRankPage {
         // G3-C: a browse centre is a plain cell like anyone's home, so a browsing viewer (even one in
         // Travel mode) shares the window keyed by that cell; only a Travel centre bypasses it.
         val viewerTravelActive = browseCenter == null && viewerHasActiveTravelLocation(viewerUserId)
 
         if (
-            bypassSharedCache ||
             !filters.isGridRankCacheEligible() ||
             !candidateRankCache.isEnabled() ||
             viewerTravelActive
