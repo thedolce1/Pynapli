@@ -115,6 +115,11 @@ class JdbcPsyncSessionRepository(
         targetUserIds: List<UUID>,
     ): Set<UUID> = dataSource.psyncLiveTonightTargets(viewers, targetUserIds)
 
+    override suspend fun invalidDeckTargets(
+        partnerUserIds: List<UUID>,
+        targetUserIds: List<UUID>,
+    ): Set<UUID> = dataSource.psyncInvalidDeckTargets(partnerUserIds, targetUserIds)
+
     override suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard> = dataSource.listPsyncDeckCards(json, sessionId)
 
     override suspend fun listActionsForActor(

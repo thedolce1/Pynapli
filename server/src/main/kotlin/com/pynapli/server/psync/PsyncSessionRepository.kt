@@ -171,6 +171,16 @@ interface PsyncSessionRepository {
         targetUserIds: List<UUID>,
     ): Set<UUID>
 
+    /**
+     * P-1: of [targetUserIds], the dealt cards no longer valid for the couple [partnerUserIds]: the target
+     * fails Swipe's eligibility rule, or either partner blocks, is blocked by, hid or reported them
+     * (psyncInvalidTargets). Abstract on purpose, with no default, so nothing can fail open.
+     */
+    suspend fun invalidDeckTargets(
+        partnerUserIds: List<UUID>,
+        targetUserIds: List<UUID>,
+    ): Set<UUID>
+
     /** The shared ordered deck cards for a session (position ascending). */
     suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard>
 

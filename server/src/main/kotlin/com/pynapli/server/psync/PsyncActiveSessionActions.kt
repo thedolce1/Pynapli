@@ -27,6 +27,8 @@ internal class PsyncActiveSessionActions(
     private val pineappleInventory: PsyncPineappleInventory?,
     private val pineappleRefunds: PsyncPineappleRefunds,
     private val rateLimitService: RateLimitService?,
+    // M7 (P-1): a restricted member can't swipe in Psync, exactly as in solo Swipe.
+    private val riskPolicyService: com.pynapli.server.safety.RiskPolicyService?,
     private val travelLocationRepository: com.pynapli.server.location.TravelLocationRepository?,
     private val subscriptionService: com.pynapli.server.subscriptions.SubscriptionService?,
     private val deckTokenCodec: SwipeDeckTokenCodec,
@@ -76,6 +78,10 @@ internal class PsyncActiveSessionActions(
         userId: UUID,
     ): PsyncDeckResponseDto {
         val session = requireActiveParticipant(sessionId, userId, allowPaused = true)
+        // P-1: the last card either partner still owed may have dropped since (a block, a report, the
+        // target no longer eligible) while nobody can swipe again. Resolve it here so it can't wait for
+        // the deadline; the SESSION_COMPLETED delta takes both partners to the recap.
+        completeIfEveryoneFinished(session)
         return deckCoordinator.buildDeckResponse(session, userId)
     }
 
@@ -86,11 +92,24 @@ internal class PsyncActiveSessionActions(
         request: SubmitPsyncActionRequestDto,
     ): PsyncActionResponseDto {
         if (request.action !in PSYNC_VALID_ACTIONS) throw PsyncException("PSYNC_INVALID_ACTION")
+        // M7 (P-1): the solo Swipe action's risk and rate-limit checks (SwipeSubmitAction), before any
+        // storage is read and before anything is spent.
+        if (riskPolicyService?.isSocialActionRestricted(userId) == true) throw PsyncException("RISK_RESTRICTED")
+        if (rateLimitService?.check(userId, RateLimitedAction.SWIPE_ACTION)?.allowed == false) {
+            throw PsyncException("RATE_LIMITED")
+        }
         val session = requireActiveParticipant(sessionId, userId, allowPaused = false)
         val card =
             repository.findCardByTokenHash(sessionId, deckTokenCodec.tokenHash(request.cardToken))
                 ?: throw PsyncException("PSYNC_INVALID_CARD")
         if (deckCoordinator.targetHidesFrom(userId, card.targetUserId)) throw PsyncException("PSYNC_INVALID_CARD")
+        // P-1: a card dropped for the couple (blocks, hides, reports, or the target no longer passes
+        // Swipe's eligibility rule) is refused like a vanished card, before a Pineapple Like is spent. If it
+        // was the last card anyone owed, resolve the session now: nobody could finish it otherwise.
+        if (deckCoordinator.droppedForCouple(session, listOf(card.targetUserId)).isNotEmpty()) {
+            completeIfEveryoneFinished(session)
+            throw PsyncException("PSYNC_INVALID_CARD")
+        }
         val spentInventoryId = spendPineappleLikeIfNew(sessionId, userId, card.targetUserId, request.action)
         // Non-cancellable: a request cancelled mid-write still commits the row, which then owns the
         // spend. Cancellation surfaces after the refund decision, never in place of the outcome.
@@ -121,37 +140,44 @@ internal class PsyncActiveSessionActions(
         // pair is exempt from now on.
         if (outcome.newlyRecorded && request.action != "pass") deckCoordinator.noteActToward(userId, card.targetUserId)
 
-        // Each person's deck leaves out the cards of people hiding from them, so each finishes at
-        // their own count.
-        val totalCards = repository.countDeckCards(sessionId)
-        val hiddenForMe = deckCoordinator.hiddenCardCount(sessionId, userId)
-        val deckCount = totalCards - hiddenForMe
-        val completed =
-            if (outcome.actedCount >= deckCount && bothPartnersFinished(session, userId, totalCards)) {
-                val finish = repository.complete(sessionId, userId, clock.instant(), likeCapFor = ::likeCapFor)
-                if (finish is PsyncSessionRepository.CompleteOutcome.Completed &&
-                    finish.session.status == PSYNC_STATUS_COMPLETED
-                ) {
-                    announceResolved(finish)
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
+        // Each person's deck leaves out the cards dropped for them (P-1: blocks, hides, reports,
+        // ineligibility, people hiding from them), so each finishes when no card still valid for them is
+        // unanswered, and the session completes once that holds for both.
+        val progress = deckCoordinator.progressByParticipant(session)
+        val mine = progress[userId]
+        val completed = progress.isNotEmpty() && progress.values.all { it.finished } && completeNow(session, userId)
 
-        if (!completed && outcome.newlyRecorded && deckCount > 0 && outcome.actedCount >= deckCount) {
+        if (!completed && outcome.newlyRecorded && mine?.finished == true) {
             events.emitDelta(sessionId, PsyncBroadcaster.PARTNER_FINISHED, session.otherParticipantIds(userId))
         }
 
         return PsyncActionResponseDto(
             recorded = outcome.newlyRecorded,
             actedCount = outcome.actedCount,
-            // The size this person's deck has (one less per unanswered card of someone hiding from them).
-            deckSize = (session.deckSize - hiddenForMe).coerceAtLeast(0),
+            // The size this person's deck has (one less per unanswered card dropped for them).
+            deckSize = mine?.deckSize ?: session.deckSize,
             sessionCompleted = completed,
         )
+    }
+
+    /** P-1: an active session in which every participant has answered every card still valid for them. */
+    private suspend fun completeIfEveryoneFinished(session: PsyncSession) {
+        if (session.status != PSYNC_STATUS_ACTIVE) return
+        val progress = deckCoordinator.progressByParticipant(session)
+        if (progress.isNotEmpty() && progress.values.all { it.finished }) completeNow(session, session.initiatorUserId)
+    }
+
+    /** Resolve [session] as [userId] and announce it. True when this call completed it (or a racing one had). */
+    private suspend fun completeNow(
+        session: PsyncSession,
+        userId: UUID,
+    ): Boolean {
+        val finish = repository.complete(session.id, userId, clock.instant(), likeCapFor = ::likeCapFor)
+        if (finish is PsyncSessionRepository.CompleteOutcome.Completed && finish.session.status == PSYNC_STATUS_COMPLETED) {
+            announceResolved(finish)
+            return true
+        }
+        return false
     }
 
     suspend fun complete(
@@ -282,17 +308,6 @@ internal class PsyncActiveSessionActions(
                 logger.warn("Psync Pineapple Like refund failed", refundError)
             }
         }
-    }
-
-    private suspend fun bothPartnersFinished(
-        session: PsyncSession,
-        actorUserId: UUID,
-        deckCount: Int,
-    ): Boolean {
-        if (deckCount == 0) return false
-        val partnerId = session.participants.firstOrNull { it.userId != actorUserId }?.userId ?: return false
-        val partnerDeckCount = deckCount - deckCoordinator.hiddenCardCount(session.id, partnerId)
-        return repository.countActionsForActor(session.id, partnerId) >= partnerDeckCount
     }
 
     private suspend fun requireActiveParticipant(

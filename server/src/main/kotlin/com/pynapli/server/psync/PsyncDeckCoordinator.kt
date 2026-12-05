@@ -119,12 +119,10 @@ internal class PsyncDeckCoordinator(
         viewerUserId: UUID,
     ): PsyncDeckResponseDto {
         val partnerId = session.partnerIdForInitiator()
-        val invalidated =
-            if (partnerId == null) {
-                emptySet()
-            } else {
-                blockedOrHiddenTargets(session.initiatorUserId, partnerId)
-            }
+        val deckCards = repository.listDeckCards(session.id)
+        // P-1: a card drops from BOTH views once it no longer holds for the couple (blocks, hides, reports,
+        // or the target no longer passes Swipe's eligibility rule).
+        val invalidated = droppedForCouple(session, deckCards.map { it.targetUserId })
         // "Hide from people you know", per person: a card of someone hiding from THIS viewer is left out
         // of this viewer's view of the shared deck only (their partner still sees and answers it, so the
         // hidden person's world is the same whether or not the address was theirs), and a partner mini
@@ -137,8 +135,7 @@ internal class PsyncDeckCoordinator(
             hiddenFromViewer +
                 blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty() +
                 hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty()
-        val allCards = repository.listDeckCards(session.id).filterNot { it.targetUserId in invalidated }
-        val cards = allCards.filterNot { it.targetUserId in hiddenFromViewer }
+        val cards = deckCards.filterNot { it.targetUserId in invalidated || it.targetUserId in hiddenFromViewer }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
         val online = onlineFor(cards.map { it.targetUserId })
         // S2-4b review: Playing tonight is re-checked on read, for both partners as when dealt, and ANDed
@@ -186,11 +183,83 @@ internal class PsyncDeckCoordinator(
                     viewerAction = myActions[card.targetUserId],
                 )
             }
-        // A hidden card this viewer already answered (before the block bound) still counts toward their
-        // deck, so their count and their acted count stay consistent; only unanswered ones come off.
-        val hiddenUnanswered = allCards.count { it.targetUserId in hiddenFromViewer && it.targetUserId !in myActions }
-        val deckSize = (session.deckSize - hiddenUnanswered).coerceAtLeast(0)
-        return PsyncDeckResponseDto(sessionId = session.id.toString(), deckSize = deckSize, cards = items)
+        // Every dropped card this viewer already answered still counts toward their deck, so their count
+        // and their acted count stay consistent; only unanswered ones come off (P-1: all dropped cards,
+        // not only contact hides, so the count matches what completion waits for).
+        val progress =
+            PsyncDeckProgress.of(
+                session = session,
+                deckTargetIds = deckCards.map { it.targetUserId },
+                invalidated = invalidated,
+                hiddenFromViewer = hiddenFromViewer,
+                answered = myActions.keys,
+            )
+        return PsyncDeckResponseDto(sessionId = session.id.toString(), deckSize = progress.deckSize, cards = items)
+    }
+
+    /**
+     * P-1: each participant's progress through the shared deck, counting only cards still valid for them.
+     * A dropped card (blocks, hides, reports, ineligibility, someone hiding from that participant) they
+     * never answered is no longer waited for, so a card dropped mid-session can't hold completion hostage.
+     */
+    suspend fun progressByParticipant(session: PsyncSession): Map<UUID, PsyncDeckProgress> {
+        val deckTargetIds = repository.listDeckCards(session.id).map { it.targetUserId }
+        val invalidated = droppedForCouple(session, deckTargetIds)
+        return session.participants.associate { participant ->
+            val userId = participant.userId
+            userId to
+                PsyncDeckProgress.of(
+                    session = session,
+                    deckTargetIds = deckTargetIds,
+                    invalidated = invalidated,
+                    hiddenFromViewer = contactBlockVisibility?.hiddenFrom(userId).orEmpty(),
+                    answered = repository.listActionsForActor(session.id, userId).mapTo(HashSet()) { it.targetUserId },
+                )
+        }
+    }
+
+    /**
+     * P-1: the deck targets that no longer hold for the couple: either partner's blocks and hidden
+     * profiles (the safety repositories), plus the repository's eligibility read (Swipe's rule, blocks,
+     * hides and reports by either partner).
+     */
+    suspend fun droppedForCouple(
+        session: PsyncSession,
+        deckTargetIds: List<UUID>,
+    ): Set<UUID> = droppedForCouple(session.participants.map { it.userId }, deckTargetIds)
+
+    private suspend fun droppedForCouple(
+        participantIds: List<UUID>,
+        deckTargetIds: List<UUID>,
+    ): Set<UUID> {
+        if (deckTargetIds.isEmpty()) return emptySet()
+        val dropped =
+            buildSet {
+                participantIds.forEach { participantId ->
+                    blockRepository?.let { addAll(it.listBlockedRelatedUserIds(participantId)) }
+                    hiddenProfileRepository?.let { addAll(it.listHiddenProfileIds(participantId)) }
+                }
+                addAll(repository.invalidDeckTargets(participantIds, deckTargetIds))
+            }
+        // Only the asked-about cards: the safety lists name everyone, deck or not.
+        return deckTargetIds.filterTo(HashSet()) { it in dropped }
+    }
+
+    /**
+     * How many cards of [sessionId]'s deck [userId] never gets and never answered (every dropped card:
+     * blocks, hides, reports, ineligibility, people hiding from them). A card they answered before it
+     * dropped stays counted, since their acted count holds it. Zero before a deck is dealt.
+     */
+    suspend fun droppedUnansweredCount(
+        sessionId: UUID,
+        participantIds: List<UUID>,
+        userId: UUID,
+    ): Int {
+        val deckTargetIds = repository.listDeckCards(sessionId).map { it.targetUserId }
+        if (deckTargetIds.isEmpty()) return 0
+        val dropped = droppedForCouple(participantIds, deckTargetIds) + contactBlockVisibility?.hiddenFrom(userId).orEmpty()
+        val answered = repository.listActionsForActor(sessionId, userId).mapTo(HashSet()) { it.targetUserId }
+        return deckTargetIds.count { it in dropped && it !in answered }
     }
 
     /**
@@ -208,20 +277,6 @@ internal class PsyncDeckCoordinator(
         userId: UUID,
         targetUserId: UUID,
     ): Boolean = contactBlockVisibility?.isHiddenFrom(userId, targetUserId) == true
-
-    /**
-     * How many cards of the session's deck [userId] never gets and never answered (people hiding from
-     * them). A card they answered before the block bound stays counted, since their acted count holds it.
-     */
-    suspend fun hiddenCardCount(
-        sessionId: UUID,
-        userId: UUID,
-    ): Int {
-        val hidden = contactBlockVisibility?.hiddenFrom(userId).orEmpty()
-        if (hidden.isEmpty()) return 0
-        val answered = repository.listActionsForActor(sessionId, userId).mapTo(mutableSetOf()) { it.targetUserId }
-        return repository.listDeckCards(sessionId).count { it.targetUserId in hidden && it.targetUserId !in answered }
-    }
 
     /** Targets blocked (either direction) or hidden by EITHER partner — invalid for the deck. */
     suspend fun blockedOrHiddenTargets(
@@ -270,4 +325,32 @@ internal class PsyncDeckCoordinator(
     private suspend fun onlineFor(userIds: List<UUID>): Set<UUID> =
         com.pynapli.server.swipe
             .onlineSwipeUserIdsFor(presenceService, userIds, presenceVisibility)
+}
+
+/**
+ * One participant's place in the shared deck. [deckSize]: the cards they get or already answered.
+ * [finished]: every card still valid for them is answered.
+ */
+internal data class PsyncDeckProgress(
+    val deckSize: Int,
+    val finished: Boolean,
+) {
+    companion object {
+        fun of(
+            session: PsyncSession,
+            deckTargetIds: List<UUID>,
+            invalidated: Set<UUID>,
+            hiddenFromViewer: Set<UUID>,
+            answered: Set<UUID>,
+        ): PsyncDeckProgress {
+            val droppedUnanswered =
+                deckTargetIds.count { (it in invalidated || it in hiddenFromViewer) && it !in answered }
+            val validUnanswered =
+                deckTargetIds.count { it !in invalidated && it !in hiddenFromViewer && it !in answered }
+            return PsyncDeckProgress(
+                deckSize = (session.deckSize - droppedUnanswered).coerceAtLeast(0),
+                finished = deckTargetIds.isNotEmpty() && validUnanswered == 0,
+            )
+        }
+    }
 }

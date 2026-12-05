@@ -13,7 +13,8 @@ import java.time.Clock
 import java.util.UUID
 
 /**
- * Psync session product authority (PSYNC_SPEC — PS-1 negotiation lifecycle only).
+ * Psync session product authority (PSYNC_SPEC): negotiation, the shared deck and private swipes,
+ * resolution and recap, and the eligibility and enforcement rules that hold throughout (P-1).
  *
  * "Psync is shared discovery without shared accounts." Both linked partners must consent,
  * and re-approve after any filter change, before a session is `ready`.
@@ -76,6 +77,7 @@ class PsyncSessionService(
             pineappleInventory = pineappleInventory,
             pineappleRefunds = pineappleRefunds,
             rateLimitService = rateLimitService,
+            riskPolicyService = riskPolicyService,
             travelLocationRepository = travelLocationRepository,
             subscriptionService = subscriptionService,
             deckTokenCodec = deckTokenCodec,
@@ -183,13 +185,15 @@ class PsyncSessionService(
     suspend fun expireStale(): Int = lifecycle.expireStale()
 
     /**
-     * "Hide from people you know": the deck size this person sees is their own deck's (one less per
-     * unanswered card of someone hiding from them), so no count anywhere says a profile was left out.
+     * The deck size this person sees is their own deck's: one less per unanswered card dropped for them
+     * (P-1: blocks, hides, reports, ineligibility, and "Hide from people you know"), the same count the
+     * deck read and completion use, so no count anywhere says a profile was left out.
      */
     private suspend fun PsyncSessionDto.forViewer(userId: UUID): PsyncSessionDto {
         val sessionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return this
-        val hidden = deckCoordinator.hiddenCardCount(sessionId, userId)
-        return if (hidden == 0) this else copy(deckSize = (deckSize - hidden).coerceAtLeast(0))
+        val participantIds = participants.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
+        val dropped = deckCoordinator.droppedUnansweredCount(sessionId, participantIds, userId)
+        return if (dropped == 0) this else copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
     }
 }
 
