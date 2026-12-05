@@ -187,11 +187,13 @@ class PresenceSwipeSurfaceIntegrationTest {
                 client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
                     // A frame without a surface is the Grid, as every client before S2-7 sent it.
                     send(Frame.Text(subscribeJson(listOf(swipeOnly, both), surface = null)))
-                    val snapshot = List(2) { next() }.associate { it.userId to it.online }
+                    // `map` is inline, so the suspending read is allowed in it (List(n) { } is not).
+                    val snapshot = (1..2).map { next() }.associate { it.userId to it.online }
                     assertEquals(mapOf(swipeOnly.toString() to false, both.toString() to true), snapshot)
 
                     // The swipe-only member's transition is emitted (the Swipe surface may show them) but
                     // this Grid socket drops it: the next frame is the control member's.
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
                     broadcaster.emit(PresenceDeltaDto(swipeOnly.toString(), online = false, lastActiveAt = MINUTE))
                     broadcaster.emit(PresenceDeltaDto(both.toString(), online = false, lastActiveAt = MINUTE))
                     val delta = next()
@@ -225,7 +227,7 @@ class PresenceSwipeSurfaceIntegrationTest {
                 client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
                     val watched = listOf(swipeOnly, incognito, blocked, gridOnly)
                     send(Frame.Text(subscribeJson(watched, surface = PresenceStreamSubscribeDto.SURFACE_SWIPE)))
-                    val snapshot = List(watched.size) { next() }.associate { it.userId to it.online }
+                    val snapshot = watched.map { next() }.associate { it.userId to it.online }
                     assertEquals(
                         mapOf(
                             swipeOnly.toString() to true,
@@ -236,6 +238,7 @@ class PresenceSwipeSurfaceIntegrationTest {
                         snapshot,
                     )
                     // Transitions for the gated members are dropped; the swipe-only member's arrives.
+                    withTimeout(10_000) { broadcaster.subscriptionCount.first { it > 0 } }
                     broadcaster.emit(PresenceDeltaDto(incognito.toString(), online = false, lastActiveAt = MINUTE))
                     broadcaster.emit(PresenceDeltaDto(blocked.toString(), online = false, lastActiveAt = MINUTE))
                     broadcaster.emit(PresenceDeltaDto(gridOnly.toString(), online = false, lastActiveAt = MINUTE))
