@@ -137,13 +137,21 @@ class SwipeFilterPersistenceAndChipsTest {
         runTest {
             val holder = SwipeStateHolder(RecordingSwipeRepository())
             holder.applyFilters(custom.copy(minimumAge = 30, maximumAge = 50, dealbreakers = setOf(SwipeDealbreakerKey.AGE)))
-            assertTrue(holder.state.value.filters.single { it.type == SwipeFilterType.Age }.active)
+            assertTrue(
+                holder.state.value.filters
+                    .single { it.type == SwipeFilterType.Age }
+                    .active,
+            )
 
             val tap = holder.selectFilter(SwipeFilterType.Age)
 
             assertTrue(tap is SwipeChipTap.Apply)
             assertEquals(custom, holder.state.value.swipeFilters)
-            assertTrue(holder.state.value.filters.single { it.type == SwipeFilterType.ForYou }.active)
+            assertTrue(
+                holder.state.value.filters
+                    .single { it.type == SwipeFilterType.ForYou }
+                    .active,
+            )
         }
 
     @Test

@@ -71,8 +71,6 @@ internal fun SwipeFilters.chipTap(type: SwipeFilterType): SwipeChipTap =
             if (!linked && !hasAgeRange) SwipeChipTap.NoChange else SwipeChipTap.Apply(withoutLinkedChip().withoutAgeChip())
     }
 
-private fun SwipeFilters.withoutLinkedChip(): SwipeFilters =
-    copy(linked = false, dealbreakers = dealbreakers - SwipeDealbreakerKey.LINKED_ONLY)
+private fun SwipeFilters.withoutLinkedChip(): SwipeFilters = copy(linked = false, dealbreakers = dealbreakers - SwipeDealbreakerKey.LINKED_ONLY)
 
-private fun SwipeFilters.withoutAgeChip(): SwipeFilters =
-    copy(minimumAge = null, maximumAge = null, dealbreakers = dealbreakers - SwipeDealbreakerKey.AGE)
+private fun SwipeFilters.withoutAgeChip(): SwipeFilters = copy(minimumAge = null, maximumAge = null, dealbreakers = dealbreakers - SwipeDealbreakerKey.AGE)
