@@ -81,8 +81,9 @@ internal class PsyncActiveSessionActions(
         // P-1: the last card either partner still owed may have dropped since (a block, a report, the
         // target no longer eligible) while nobody can swipe again. Resolve it here so it can't wait for
         // the deadline; the SESSION_COMPLETED delta takes both partners to the recap.
-        completeIfEveryoneFinished(session)
-        return deckCoordinator.buildDeckResponse(session, userId)
+        val drops = deckCoordinator.dropsFor(session)
+        completeIfEveryoneFinished(session, drops)
+        return deckCoordinator.buildDeckResponse(session, userId, drops)
     }
 
     /** Record the caller's PRIVATE decision on a deck card. Idempotent; never reveals the partner. */
@@ -106,8 +107,10 @@ internal class PsyncActiveSessionActions(
         // P-1: a card dropped for the couple (blocks, hides, reports, or the target no longer passes
         // Swipe's eligibility rule) is refused like a vanished card, before a Pineapple Like is spent. If it
         // was the last card anyone owed, resolve the session now: nobody could finish it otherwise.
-        if (deckCoordinator.droppedForCouple(session, listOf(card.targetUserId)).isNotEmpty()) {
-            completeIfEveryoneFinished(session)
+        // One drop pass per submit: reused for the progress below (answers are re-read there, after the record).
+        val drops = deckCoordinator.dropsFor(session)
+        if (card.targetUserId in drops.invalidated) {
+            completeIfEveryoneFinished(session, drops)
             throw PsyncException("PSYNC_INVALID_CARD")
         }
         val spentInventoryId = spendPineappleLikeIfNew(sessionId, userId, card.targetUserId, request.action)
@@ -143,7 +146,7 @@ internal class PsyncActiveSessionActions(
         // Each person's deck leaves out the cards dropped for them (P-1: blocks, hides, reports,
         // ineligibility, people hiding from them), so each finishes when no card still valid for them is
         // unanswered, and the session completes once that holds for both.
-        val progress = deckCoordinator.progressByParticipant(session)
+        val progress = deckCoordinator.progressByParticipant(session, drops)
         val mine = progress[userId]
         val completed = progress.isNotEmpty() && progress.values.all { it.finished } && completeNow(session, userId)
 
@@ -161,9 +164,12 @@ internal class PsyncActiveSessionActions(
     }
 
     /** P-1: an active session in which every participant has answered every card still valid for them. */
-    private suspend fun completeIfEveryoneFinished(session: PsyncSession) {
+    private suspend fun completeIfEveryoneFinished(
+        session: PsyncSession,
+        drops: PsyncDeckDrops,
+    ) {
         if (session.status != PSYNC_STATUS_ACTIVE) return
-        val progress = deckCoordinator.progressByParticipant(session)
+        val progress = deckCoordinator.progressByParticipant(session, drops)
         if (progress.isNotEmpty() && progress.values.all { it.finished }) completeNow(session, session.initiatorUserId)
     }
 

@@ -117,12 +117,13 @@ internal class PsyncDeckCoordinator(
     suspend fun buildDeckResponse(
         session: PsyncSession,
         viewerUserId: UUID,
+        // The caller's drop pass for this request, when it already made one (getDeck's completion check).
+        drops: PsyncDeckDrops? = null,
     ): PsyncDeckResponseDto {
         val partnerId = session.partnerIdForInitiator()
-        val deckCards = repository.listDeckCards(session.id)
         // P-1: a card drops from BOTH views once it no longer holds for the couple (blocks, hides, reports,
         // or the target no longer passes Swipe's eligibility rule).
-        val invalidated = droppedForCouple(session, deckCards.map { it.targetUserId })
+        val (deckCards, invalidated) = drops ?: dropsFor(session)
         // "Hide from people you know", per person: a card of someone hiding from THIS viewer is left out
         // of this viewer's view of the shared deck only (their partner still sees and answers it, so the
         // hidden person's world is the same whether or not the address was theirs), and a partner mini
@@ -202,9 +203,12 @@ internal class PsyncDeckCoordinator(
      * A dropped card (blocks, hides, reports, ineligibility, someone hiding from that participant) they
      * never answered is no longer waited for, so a card dropped mid-session can't hold completion hostage.
      */
-    suspend fun progressByParticipant(session: PsyncSession): Map<UUID, PsyncDeckProgress> {
-        val deckTargetIds = repository.listDeckCards(session.id).map { it.targetUserId }
-        val invalidated = droppedForCouple(session, deckTargetIds)
+    suspend fun progressByParticipant(
+        session: PsyncSession,
+        drops: PsyncDeckDrops? = null,
+    ): Map<UUID, PsyncDeckProgress> {
+        val (deckCards, invalidated) = drops ?: dropsFor(session)
+        val deckTargetIds = deckCards.map { it.targetUserId }
         return session.participants.associate { participant ->
             val userId = participant.userId
             userId to
@@ -218,30 +222,24 @@ internal class PsyncDeckCoordinator(
         }
     }
 
-    /**
-     * P-1: the deck targets that no longer hold for the couple: either partner's blocks and hidden
-     * profiles (the safety repositories), plus the repository's eligibility read (Swipe's rule, blocks,
-     * hides and reports by either partner).
-     */
-    suspend fun droppedForCouple(
-        session: PsyncSession,
-        deckTargetIds: List<UUID>,
-    ): Set<UUID> = droppedForCouple(session.participants.map { it.userId }, deckTargetIds)
+    /** P-1: [session]'s dealt cards and which of them no longer hold for the couple, in one read each. */
+    suspend fun dropsFor(session: PsyncSession): PsyncDeckDrops {
+        val deckCards = repository.listDeckCards(session.id)
+        return PsyncDeckDrops(deckCards, droppedForCouple(session.participants.map { it.userId }, deckCards.map { it.targetUserId }))
+    }
 
+    /**
+     * P-1: the deck targets that no longer hold for the couple, from the repository's one deck-scoped read
+     * (psyncInvalidTargets: Swipe's eligibility rule, blocks either way, hides and reports by either
+     * partner). Contact hides are per viewer and are applied separately.
+     */
     private suspend fun droppedForCouple(
         participantIds: List<UUID>,
         deckTargetIds: List<UUID>,
     ): Set<UUID> {
         if (deckTargetIds.isEmpty()) return emptySet()
-        val dropped =
-            buildSet<UUID> {
-                participantIds.forEach { participantId ->
-                    blockRepository?.let { addAll(it.listBlockedRelatedUserIds(participantId)) }
-                    hiddenProfileRepository?.let { addAll(it.listHiddenProfileIds(participantId)) }
-                }
-                addAll(repository.invalidDeckTargets(participantIds, deckTargetIds))
-            }
-        // Only the asked-about cards: the safety lists name everyone, deck or not.
+        val dropped = repository.invalidDeckTargets(participantIds, deckTargetIds)
+        // Only the asked-about cards, whatever an implementation returns.
         return deckTargetIds.filterTo(HashSet()) { it in dropped }
     }
 
@@ -326,6 +324,12 @@ internal class PsyncDeckCoordinator(
         com.pynapli.server.swipe
             .onlineSwipeUserIdsFor(presenceService, userIds, presenceVisibility)
 }
+
+/** A session's dealt cards and the targets among them dropped for the couple (P-1). */
+internal data class PsyncDeckDrops(
+    val deckCards: List<PsyncSessionCard>,
+    val invalidated: Set<UUID>,
+)
 
 /**
  * One participant's place in the shared deck. [deckSize]: the cards they get or already answered.
