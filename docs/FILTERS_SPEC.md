@@ -424,7 +424,7 @@ Swipe filters are strategic, lighter, and mostly soft.
 
 Swipe is a recommendation deck. It should not feel like a database search.
 
-**Show: Matches you / Everyone** (S2-4a, 2026-12-03; written, not yet built or run): the top of the Swipe
+**Show: Matches you / Everyone** (S2-4a, 2026-12-03; shipped #265): the top of the Swipe
 filter sheet. "Matches you" (the default) deals only people who fit the viewer's profile "Looking for"
 and are looking for someone like the viewer; "Everyone" drops that. It is a deck mode, not a filter: not
 counted in the active-filter badge, never relaxed, kept across the quick presets, saved with presets,
@@ -753,8 +753,8 @@ Do not rely on bios for filtering.
   unverified/verified viewer, matches_only matched/not, hidden, viewer-hid-partner, contact-blocked
   partner, blocked either way, incognito partner, pending link: matches iff the tile shows the partner
   and the partner satisfies it; No single men; Psync), `PartnerFiltersContractTest`,
-  `PartnerFiltersClientTest`. Open: build and tests, independent privacy review, emulator and browser
-  walk, the Swipe sheet's Partner section (server and DTO ready; Swipe client not wired yet).
+  `PartnerFiltersClientTest`. The Swipe sheet's Partner section is wired (the shared `PartnerSection` in
+  `SwipeFiltersSavedAndBasicSections`). Open: independent privacy review, emulator and browser walk.
 
 ## Do Not Implement
 

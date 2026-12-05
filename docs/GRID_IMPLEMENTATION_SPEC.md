@@ -1049,7 +1049,7 @@ Do not use WebSockets to stream full grid reorders constantly.
 
 Presence deltas (`/v1/presence/stream`, `PresenceDeltaDto`) are sent for both transitions: `online =
 true` when someone comes online, `online = false` (after a random 0–60 s delay) when their 15-minute
-key lapses. Only for members the Grid could show; at most 200 ids per socket (see "Presence States").
+key lapses. Only for members the subscribed surface could show (Grid: `grid_visible`; Swipe since S2-7: `swipe_visible`, SWIPE_IMPLEMENTATION_SPEC "Live presence on the deck"); at most 200 ids per Grid socket, 12 per Swipe socket (see "Presence States").
 Presence delta shape:
 
 ```kotlin
@@ -1126,7 +1126,7 @@ This keeps the grid stable and dense.
 - Formats ImageIO can't read (WebP, HEIC, CMYK JPEG) and >50 MP originals fail terminally and keep
   the original. Logs carry the asset id and an outcome word, never a URL, key or byte.
 
-### Card rendition (S2-5b, 2026-12-03; written, not yet built or run)
+### Card rendition (S2-5b, 2026-12-03; shipped #264)
 
 - **Variant:** `v1-card-1080`: longest side 1080 px, never upscaled (a smaller original is re-encoded
   at its own size), JPEG q0.82, orientation applied then all metadata stripped
