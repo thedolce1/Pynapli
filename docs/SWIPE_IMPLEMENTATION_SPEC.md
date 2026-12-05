@@ -1291,9 +1291,11 @@ people, the actor's match conversation in Messages, and the match push to the ta
   PINEAPPLE_LIKE push to the target, only when the Activity row's gate passed (no block, unmatch or
   risk hold). Skipped when the like made a match (a MATCH effect in the same batch; the drainer finds
   the match row) and re-checked at delivery by `MatchSideEffectLiveness.isLikePushLive`: the like still
-  live (not rewound or retired), no match, the recipient active and not deleted. Throttles, copy and
-  payload: NOTIFICATIONS_SPEC "Like pushes". Proofs: `SwipeLikePushIntegrationTest`,
-  `MatchSideEffectLikePushTest`.
+  live (not rewound or retired), no match, never unmatched, no block either way, both accounts active
+  and outside the quarantine / terminate tiers, the liker's profile visible; the same check runs again
+  when the push is sent (`JdbcLikePushDispatchLiveness`, S2-6a review), so a push held for quiet hours
+  is dropped if its like no longer holds. Throttles, copy and payload: NOTIFICATIONS_SPEC "Like pushes".
+  Proofs: `SwipeLikePushIntegrationTest`, `MatchSideEffectLikePushTest`, `LikePushDispatchLivenessIntegrationTest`.
 
 ## Subscription Gating
 
@@ -1316,26 +1318,52 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   two likes racing at 49 (exactly one lands), an expired window restarts at this like, and any rollback
   (no match on a reach-conditional like, a lost race, an error) undoes the count. A replay of an
   `actionId` returns before the insert and counts nothing.
-- What counts: `action = like` through `POST /v1/swipe/actions` only. Passes, Pineapple Likes, refused
-  likes (all target / reach / rate refusals come before the record), Psync likes (their own path) and
-  like-backs from Likes You (`likeBackTransaction`, never metered: a paid surface that always matches)
-  never count. Rewind refunds nothing.
+- What counts: `action = like` through `POST /v1/swipe/actions`; a like-back from Likes You
+  (`POST /v1/swipe/like-back`, S2-6a review); and a Psync like one partner sent alone. Passes, Pineapple
+  Likes, refused likes and the likes a Psync couple sends together never count. Rewind refunds nothing.
+- Like-back (S2-6a review): the cap is checked first in `SwipeService.likeBack`, before the block,
+  hiding, reveal and liveness checks, so at 0 the answer is `OUT_OF_LIKES` whatever the target did.
+  `likeBackTransaction` then counts the like under the pair lock BEFORE looking at the target's like (a
+  rollback undoes it when there is nothing to like back), so even a race at the last like answers the
+  same for a liker and a non-liker; a like-back whose like already stands counts nothing.
+- Like-back reveal (S2-6a review): on a plan with a capped Likes You reveal (Free 1, Social 10) the
+  liker must be among the rows the viewer's Activity feed reveals (`likeBackRevealsLiker`: the Flirts or
+  All tab read through `ActivityService.listActivity`, the newest `activityRevealLimit` visible rows,
+  after its block, contact-block and risk filters, a "liked you together" row revealing both partners).
+  Anyone else answers `LIKE_BACK_NOT_AVAILABLE`, the answer for someone who never liked the viewer, so
+  the endpoint is no back door into the paid reveal. Select reveals everyone. Fails closed without an
+  Activity feed to read. Accepted: the reveal is by position, so a liker pushed out of the revealed rows
+  by a newer like between the viewer's read and their tap is refused too.
+- Psync lone-partner like (S2-6a review): `resolveMatches` delivers a like only one partner sent as an
+  ordinary like from that person, so it is counted from that partner's own window at resolution
+  (`deliverLonePsyncLike`, under a savepoint; the caps come from `PsyncActiveSessionActions.likeCapFor`
+  via `complete(likeCapFor)`). With none left it is not delivered: no `swipe_actions` row, no Likes You
+  row, no push and no match from it (a solo match it would have made is dropped too). Likes both
+  partners sent to the same person are never counted, and a Pineapple Like never is.
 - Refusal: `OUT_OF_LIKES`, HTTP 409 (not 429: clients treat 429 as "retry later"), with
-  `ApiErrorDto.details.likesResetAt` (ISO instant). Checked from the viewer's own window before the
-  reach decision, so the answer never depends on the target: a far person who liked the viewer and one
-  who didn't get the same refusal at 0. If a racing like takes the last one between that check and the
+  `ApiErrorDto.details.likesResetAt` (ISO instant). Checked from the viewer's own window straight after
+  the deck's own eligibility check (S2-6a review), before every answer that depends on what the target
+  allows ("Who can like me", hiding, notes) and before the reach decision, so at 0 nothing about the
+  target can be probed and a far person who liked the viewer and one who didn't get the same refusal.
+  If a racing like takes the last one between that check and the
   record, a reach-conditional (ALLOWED_IF_MATCH) like answers `DESTINATION_SELECT_REQUIRED`, as any far
   like would, so even the race says nothing about who liked whom.
 - DTOs: `SwipeDeckResponseDto` and `SwipeActionResponseDto` carry `likesRemaining` and `likesResetAt`
   (null: unlimited, a Psync deck, or an older server). Every action answer on a capped plan carries
   them (also for passes and replays), so the app knows it is at 0 without a refusal.
+- Window boundary: a window started at T is used up until T + 12 h exactly; at T + 12 h the next like
+  starts a new window (the consume and the allowance both treat `started <= now - 12 h` as expired).
 - App: a plain like at 0 in a window that has not reset springs back with no request and opens the
   "You're out of likes" sheet (`SwipeOutOfLikesSheet.kt`, PynapliSheet): "Your likes refill at 9:40 pm."
   (or "tomorrow at ..."), "Get unlimited likes" (the plans sheet) and "Keep browsing". An
   `OUT_OF_LIKES` refusal is never retried: every queued plain like leaves the offline queue and its
   card comes back on top, while queued passes and Pineapple Likes keep flushing. Pass and the
-  Pineapple Like stay available at 0. No running counter on the card.
-- Tests: `SwipeLikeCapIntegrationTest`, `SwipeLikeCapTest`, `SwipeOutOfLikesSheetTest`.
+  Pineapple Like stay available at 0. No running counter on the card. The card's lock is clock-aware
+  (S2-6a review): it holds only while the clock is before the reset time, read at the gesture itself,
+  and a locked like whose window has reset (the state holder finds likes again) is sent, so the first
+  like after the reset is never swallowed.
+- Tests: `SwipeLikeCapIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `SwipeLikeCapTest`,
+  `SwipeOutOfLikesSheetTest`, `SwipeLikeLockGestureTest`.
 
 ## Safety And Consent
 
