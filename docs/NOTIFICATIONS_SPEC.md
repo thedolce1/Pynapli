@@ -109,7 +109,28 @@ MVP server grouping:
 - Profile view notifications are throttled per recipient for 6 hours.
 - Flirt notifications are throttled per recipient/actor pair for 6 hours.
 - Private album request notifications are throttled per recipient/actor pair for 6 hours.
+- Like notifications (`like`, S2-6a) are batched per recipient: at most one per 4 hours, whoever liked.
+- Pineapple Like notifications (`pineapple_like`, S2-6a) are throttled per recipient/actor pair for 6 hours.
 - Action-required notifications are not grouped in this pass because they should remain individually visible.
+
+### Like pushes (S2-6a, 2026-12-04; written, not yet built or run)
+
+- Kinds: `like` ("New like" / "Someone liked you.") and `pineapple_like` ("New Pineapple Like" /
+  "Someone sent you a Pineapple Like."). Discreet detail level shows the generic "Pynapli / You have a
+  new update." as for every kind. No names, no lifestyle terms.
+- Sent for every like the recipient receives: a Swipe like or Pineapple Like, and a like delivered from
+  a Psync session. Enqueued from the like's match side effect (SWIPE_IMPLEMENTATION_SPEC "Match side
+  effects") after commit, only when the Likes You row's gate passed (no block, unmatch or risk hold).
+  Never for a like the recipient's "Who can like me" refused (those are never recorded), never for a
+  like that made a match (the `match` push covers it, like-backs included), and re-checked at delivery:
+  the like still live (not rewound or retired), no match, the recipient active and not deleted.
+- Preferences: the Activity and Flirts switches (likes land in Activity's Flirts tab). No new setting.
+- Payload: routing only (`target = activity`, `activityTab = flirts`, `activityEventType`). Who liked is a
+  paid Likes You reveal, so neither the payload nor the subject carries the liker, and the FCM data
+  drops `actorUserId` for these kinds (`NotificationKind.ANONYMOUS_ACTOR_KINDS`); the server keeps the
+  actor only for gates and the Pineapple Like pair throttle.
+- Throttled kinds use the throttle bucket as their idempotency key, so a redelivered side effect never
+  queues a second push.
 
 Keep action-required notifications individual:
 
@@ -201,6 +222,8 @@ Server-side notification limits:
 - [x] Flirt notifications capped per sender/recipient window.
 - [x] View notifications aggregated.
 - [x] Private album request notifications capped per requester/recipient window.
+- [ ] Like notifications batched per recipient (4 h) and Pineapple Like notifications capped per
+  sender/recipient window (6 h) (S2-6a; written, not yet built or run).
 
 ## Implementation Checklist
 

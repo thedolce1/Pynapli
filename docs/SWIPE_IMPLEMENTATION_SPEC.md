@@ -1287,13 +1287,55 @@ people, the actor's match conversation in Messages, and the match push to the ta
 - Proofs: `MatchSideEffectOutboxIntegrationTest` (crash before delivery, drainer delivers exactly one
   of each; fast path plus drainer never duplicates; like-back), and the Psync crash case in
   `PsyncSessionServiceIntegrationTest`.
+- S2-6a like push: delivering a like's Likes You row (Swipe or Psync) also enqueues a LIKE or
+  PINEAPPLE_LIKE push to the target, only when the Activity row's gate passed (no block, unmatch or
+  risk hold). Skipped when the like made a match (a MATCH effect in the same batch; the drainer finds
+  the match row) and re-checked at delivery by `MatchSideEffectLiveness.isLikePushLive`: the like still
+  live (not rewound or retired), no match, the recipient active and not deleted. Throttles, copy and
+  payload: NOTIFICATIONS_SPEC "Like pushes". Proofs: `SwipeLikePushIntegrationTest`,
+  `MatchSideEffectLikePushTest`.
 
 ## Subscription Gating
 
-Tiers are Free, Social and Select; the per-tier like limits, Rewind, Travel, Likes You reveal,
-Pineapple Likes and Boost allowances live in [MONETIZATION_SPEC.md](MONETIZATION_SPEC.md) and
-`subscriptions/SubscriptionPolicy.kt`. Swipe never gates block/report, basic intent clarity, or
-safety. The free tier is not "ad-supported": the ad slot and "No ads" perk were removed.
+Tiers are Free, Social and Select. The product rules (like cap, Rewind, Travel, Likes You reveal,
+Pineapple Likes and Boost allowances) live in [MONETIZATION_SPEC.md](MONETIZATION_SPEC.md). In code
+they are spread out: the like cap (`swipeLikeLimit`), Grid depth and Psync limits are on
+`EntitlementPolicy` (`subscriptions/SubscriptionPolicy.kt`); Rewind is gated in `SwipeRewindAction`;
+reach (Select) in `location/DestinationReachPolicy`; Pineapple Like and Boost allowances in the
+included-allowance code (V117) and `premium_inventory`. Swipe never gates block/report, basic intent
+clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads" perk were removed.
+
+### Like cap (S2-6a, founder decision 2026-12-04; written, not yet built or run)
+
+- Free: 50 likes per 12 hours from the first counted like (MONETIZATION_SPEC "Free like cap");
+  `EntitlementPolicy.swipeLikeLimit` (null = unlimited on Social and Select) and
+  `EntitlementPolicy.SWIPE_LIKE_WINDOW`, read from the cached entitlement like the other limits.
+- Storage: `swipe_like_windows(user_id PK, window_started_at, used)` (V156). The like is counted by a
+  conditional upsert (`consumeSwipeLike`, `SwipeLikeCap.kt`) inside `recordSwipeActionTransaction`,
+  right after the swipe row is inserted and before the match check: the actor's row lock serializes
+  two likes racing at 49 (exactly one lands), an expired window restarts at this like, and any rollback
+  (no match on a reach-conditional like, a lost race, an error) undoes the count. A replay of an
+  `actionId` returns before the insert and counts nothing.
+- What counts: `action = like` through `POST /v1/swipe/actions` only. Passes, Pineapple Likes, refused
+  likes (all target / reach / rate refusals come before the record), Psync likes (their own path) and
+  like-backs from Likes You (`likeBackTransaction`, never metered: a paid surface that always matches)
+  never count. Rewind refunds nothing.
+- Refusal: `OUT_OF_LIKES`, HTTP 409 (not 429: clients treat 429 as "retry later"), with
+  `ApiErrorDto.details.likesResetAt` (ISO instant). Checked from the viewer's own window before the
+  reach decision, so the answer never depends on the target: a far person who liked the viewer and one
+  who didn't get the same refusal at 0. If a racing like takes the last one between that check and the
+  record, a reach-conditional (ALLOWED_IF_MATCH) like answers `DESTINATION_SELECT_REQUIRED`, as any far
+  like would, so even the race says nothing about who liked whom.
+- DTOs: `SwipeDeckResponseDto` and `SwipeActionResponseDto` carry `likesRemaining` and `likesResetAt`
+  (null: unlimited, a Psync deck, or an older server). Every action answer on a capped plan carries
+  them (also for passes and replays), so the app knows it is at 0 without a refusal.
+- App: a plain like at 0 in a window that has not reset springs back with no request and opens the
+  "You're out of likes" sheet (`SwipeOutOfLikesSheet.kt`, PynapliSheet): "Your likes refill at 9:40 pm."
+  (or "tomorrow at ..."), "Get unlimited likes" (the plans sheet) and "Keep browsing". An
+  `OUT_OF_LIKES` refusal is never retried: every queued plain like leaves the offline queue and its
+  card comes back on top, while queued passes and Pineapple Likes keep flushing. Pass and the
+  Pineapple Like stay available at 0. No running counter on the card.
+- Tests: `SwipeLikeCapIntegrationTest`, `SwipeLikeCapTest`, `SwipeOutOfLikesSheetTest`.
 
 ## Safety And Consent
 
@@ -1464,6 +1506,9 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] API load proof (`scripts/swipe-api-load-test.ps1`, 5,000 candidates, 100- and 500-concurrent).
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
+- [ ] S2-6a like cap and like pushes (2026-12-04; written, not yet built or run): Free 50 likes per
+  12 hours, `OUT_OF_LIKES` with the reset time, out-of-likes sheet, LIKE / PINEAPPLE_LIKE pushes
+  ("Like cap" above, NOTIFICATIONS_SPEC).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
   Android and iOS (`SqlDelightSwipeActionQueueStore`), sessionStorage on web and files on desktop
   (`KeyValueSwipeActionQueueStore`, S2-6b); iPhone process-death QA needs a Mac.
