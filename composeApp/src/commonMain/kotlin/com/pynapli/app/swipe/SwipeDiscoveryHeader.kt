@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,11 +23,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliHeaderActionButton
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliScreenHeader
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
+import com.pynapli.app.design.icons.filled.Favorite
+import com.pynapli.app.design.icons.filled.FavoriteBorder
 import com.pynapli.app.design.icons.filled.Lock
 import com.pynapli.app.design.icons.filled.Style
 
@@ -105,30 +110,88 @@ internal fun SwipeHeader(
     )
 }
 
+/**
+ * The quick chips, with the Swipe tab's two shortcuts at the row's end (S2-6b): Likes You (the
+ * Activity tab's Flirts, where swipe likes land, with the unseen-like count) and the shared Boost
+ * control. They live here rather than in the header because the header's three text actions
+ * (Psync, Travel, Filters) already fill a 360 dp phone; the chips scroll under the shortcuts.
+ */
 @Composable
 internal fun SwipeFilterRow(
     filters: List<SwipeFilterUi>,
     onFilterSelected: (SwipeFilterType) -> Unit,
+    likesYouCount: Int = 0,
+    onOpenLikesYou: (() -> Unit)? = null,
+    boostControl: (@Composable () -> Unit)? = null,
 ) {
-    LazyRow(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        filters.forEach { filter ->
-            item(
-                key = filter.type.name,
-                contentType = "swipe-filter-chip",
-            ) {
-                PynapliPill(
-                    text = filter.label,
-                    selected = filter.active,
-                    onClick = { onFilterSelected(filter.type) },
-                )
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            filters.forEach { filter ->
+                item(
+                    key = filter.type.name,
+                    contentType = "swipe-filter-chip",
+                ) {
+                    PynapliPill(
+                        text = filter.label,
+                        selected = filter.active,
+                        onClick = { onFilterSelected(filter.type) },
+                    )
+                }
             }
         }
+        onOpenLikesYou?.let { open ->
+            SwipeLikesYouButton(count = likesYouCount, onClick = open)
+        }
+        boostControl?.invoke()
     }
 }
+
+/** A heart with the unseen-like count; opens Likes You (Activity's Flirts). */
+@Composable
+internal fun SwipeLikesYouButton(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val description = likesYouContentDescription(count)
+    if (count > 0) {
+        BadgedBox(
+            badge = {
+                Badge { Text(text = if (count > 9) "9+" else count.toString()) }
+            },
+        ) {
+            PynapliHeaderActionButton(
+                icon = Icons.Filled.Favorite,
+                contentDescription = description,
+                onClick = onClick,
+                modifier = Modifier.testTag(SwipeTestTags.OPEN_LIKES_YOU),
+                tint = PynapliColors.Accent,
+            )
+        }
+    } else {
+        PynapliHeaderActionButton(
+            icon = Icons.Filled.FavoriteBorder,
+            contentDescription = description,
+            onClick = onClick,
+            modifier = Modifier.testTag(SwipeTestTags.OPEN_LIKES_YOU),
+            tint = PynapliColors.TextSecondary,
+        )
+    }
+}
+
+internal fun likesYouContentDescription(count: Int): String =
+    when {
+        count <= 0 -> "Likes You"
+        count == 1 -> "Likes You, 1 new like"
+        else -> "Likes You, $count new likes"
+    }
 
 @Composable
 internal fun SwipePaywallRow(

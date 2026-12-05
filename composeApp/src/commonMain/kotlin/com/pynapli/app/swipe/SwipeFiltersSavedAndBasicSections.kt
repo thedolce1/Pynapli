@@ -1,13 +1,20 @@
 package com.pynapli.app.swipe
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliPill
+import com.pynapli.app.design.PynapliSheetTokens
 import com.pynapli.app.design.wideChipHeight
 import com.pynapli.app.grid.GridFilters
 import com.pynapli.app.grid.PartnerSection
@@ -36,11 +43,13 @@ internal fun SwipeSavedFiltersControls(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SwipeWhoAgeDistanceFilters(
     draft: SwipeFilters,
     onDraftChange: (SwipeFilters) -> Unit,
     showMatchMode: Boolean = true,
+    focusAge: Boolean = false,
 ) {
     // S2-4a: who the deck is for, before any filter (solo Swipe only).
     if (showMatchMode) {
@@ -50,39 +59,49 @@ internal fun SwipeWhoAgeDistanceFilters(
         )
     }
 
-    // Age and Distance first, like the top of the Grid sheet: the filters people change most (plan G2-4).
-    SectionHeader(
-        title = "Age",
-        dealbreakerKey = SwipeDealbreakerKey.AGE,
-        eligible = draft.minimumAge != null || draft.maximumAge != null,
-        locked = SwipeDealbreakerKey.AGE in draft.dealbreakers,
-        onLockChange = { locked ->
-            onDraftChange(
-                draft.copy(
-                    dealbreakers =
-                        toggleDealbreaker(
-                            draft.dealbreakers,
-                            SwipeDealbreakerKey.AGE,
-                            locked,
-                        ),
-                ),
-            )
-        },
-    )
-    AgeSection(
-        minimumAge = draft.minimumAge,
-        maximumAge = draft.maximumAge,
-        onChange = { lo, hi ->
-            val unbounded = lo == null && hi == null
-            val dealbreakers =
-                if (unbounded) {
-                    draft.dealbreakers - SwipeDealbreakerKey.AGE
-                } else {
-                    draft.dealbreakers
-                }
-            onDraftChange(draft.copy(minimumAge = lo, maximumAge = hi, dealbreakers = dealbreakers))
-        },
-    )
+    // S2-6b: the "Age" chip with no range set opens the sheet here, scrolled to this section.
+    val ageRequester = remember { BringIntoViewRequester() }
+    if (focusAge) {
+        LaunchedEffect(ageRequester) { runCatching { ageRequester.bringIntoView() } }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().bringIntoViewRequester(ageRequester).testTag(SwipeFilterTags.AGE_SECTION),
+        verticalArrangement = Arrangement.spacedBy(PynapliSheetTokens.SectionSpacing),
+    ) {
+        // Age and Distance first, like the top of the Grid sheet: the filters people change most (plan G2-4).
+        SectionHeader(
+            title = "Age",
+            dealbreakerKey = SwipeDealbreakerKey.AGE,
+            eligible = draft.minimumAge != null || draft.maximumAge != null,
+            locked = SwipeDealbreakerKey.AGE in draft.dealbreakers,
+            onLockChange = { locked ->
+                onDraftChange(
+                    draft.copy(
+                        dealbreakers =
+                            toggleDealbreaker(
+                                draft.dealbreakers,
+                                SwipeDealbreakerKey.AGE,
+                                locked,
+                            ),
+                    ),
+                )
+            },
+        )
+        AgeSection(
+            minimumAge = draft.minimumAge,
+            maximumAge = draft.maximumAge,
+            onChange = { lo, hi ->
+                val unbounded = lo == null && hi == null
+                val dealbreakers =
+                    if (unbounded) {
+                        draft.dealbreakers - SwipeDealbreakerKey.AGE
+                    } else {
+                        draft.dealbreakers
+                    }
+                onDraftChange(draft.copy(minimumAge = lo, maximumAge = hi, dealbreakers = dealbreakers))
+            },
+        )
+    }
 
     SectionHeader(
         title = "Distance",

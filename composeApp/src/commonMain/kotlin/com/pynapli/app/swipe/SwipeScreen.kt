@@ -47,6 +47,13 @@ fun SwipeScreen(
     deckCovered: Boolean = false,
     // S2-4b: the viewer's own saved tags (the Profile Hub's loaded profile), for "In common" on cards.
     viewerTags: ProfileTagSet? = null,
+    // S2-6b entry points: Likes You (unseen-like count), the shared Boost control, the Grid, and the
+    // empty deck's Boost suggestion (non-null only while a Boost is ready to spend).
+    likesYouCount: Int = 0,
+    onOpenLikesYou: (() -> Unit)? = null,
+    boostControl: (@Composable () -> Unit)? = null,
+    onBrowseGrid: (() -> Unit)? = null,
+    onUseBoost: (() -> Unit)? = null,
 ) {
     val state by stateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder?.state?.collectAsState()
@@ -72,6 +79,8 @@ fun SwipeScreen(
     var pendingPineappleNote by remember { mutableStateOf<Pair<String, String>?>(null) }
     var linkedPartnerPreviewCard by remember { mutableStateOf<SwipeCardDto?>(null) }
     var filtersSheetVisible by remember { mutableStateOf(false) }
+    // S2-6b: the sheet was opened by the "Age" chip, so it opens on its Age section.
+    var filtersSheetFocusAge by remember { mutableStateOf(false) }
     var travelSheetVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(stateHolder, viewerUserId) {
@@ -134,7 +143,10 @@ fun SwipeScreen(
         travelCityName = travelLocationState.discoveryPlaceLabel,
         requestedAction = requestedAction,
         distanceUnit = distanceUnit,
-        onOpenFilters = { filtersSheetVisible = true },
+        onOpenFilters = {
+            filtersSheetFocusAge = false
+            filtersSheetVisible = true
+        },
         onOpenTravel = { travelSheetVisible = true },
         onOpenStore = {
             onOpenStore(
@@ -147,7 +159,20 @@ fun SwipeScreen(
             )
         },
         onOpenPsync = onOpenPsync,
-        onFilterSelected = { filter -> scope.launch { stateHolder.selectFilter(filter) } },
+        onFilterSelected = { filter ->
+            scope.launch {
+                // "Age" with no range set has no range to guess: the sheet opens on Age instead.
+                if (stateHolder.selectFilter(filter) == SwipeChipTap.OpenAgeFilter) {
+                    filtersSheetFocusAge = true
+                    filtersSheetVisible = true
+                }
+            }
+        },
+        likesYouCount = likesYouCount,
+        onOpenLikesYou = onOpenLikesYou,
+        boostControl = boostControl,
+        onBrowseGrid = onBrowseGrid,
+        onUseBoost = onUseBoost,
         onRetryDeck = { scope.launch { stateHolder.load() } },
         onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },
@@ -347,6 +372,7 @@ fun SwipeScreen(
             },
             lifestyleFiltersAllowed = lifestyleFiltersAllowed,
             onOpenAgeVerification = onOpenAgeVerification,
+            focusAge = filtersSheetFocusAge,
             savedState = savedSwipeFiltersState,
             onSavePreset = { name, filters ->
                 scope.launch { savedSwipeFilterStateHolder?.save(name, filters) }

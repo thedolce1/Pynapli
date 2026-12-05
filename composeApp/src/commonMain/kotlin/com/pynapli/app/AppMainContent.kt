@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -116,6 +117,9 @@ internal fun ColumnScope.PynapliMainContent(
     swipeDeckCovered: Boolean = false,
     // G3-B: the Grid header's Boost control; null hides it.
     boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
+    // S2-6b: Swipe's Likes You entry (Activity's Flirts tab) and its empty deck's "Browse the Grid".
+    onOpenLikesYou: () -> Unit = {},
+    onOpenGrid: () -> Unit = {},
 ) {
     // Pure dispatcher: it reads no state, so a state change only recomposes the child that reads it.
     // (A `when` branch is not its own recomposition scope; a composable function is.)
@@ -240,6 +244,10 @@ internal fun ColumnScope.PynapliMainContent(
                         onOpenPsync = onOpenPsync,
                         profileLinksStateHolder = profileLinksStateHolder,
                         deckCovered = swipeDeckCovered,
+                        activityStateHolder = activityStateHolder,
+                        boostStateHolder = boostStateHolder,
+                        onOpenLikesYou = onOpenLikesYou,
+                        onOpenGrid = onOpenGrid,
                     )
             }
     }
@@ -674,11 +682,46 @@ private fun ColumnScope.SwipeTabContent(
     onOpenPsync: (() -> Unit)?,
     profileLinksStateHolder: ProfileLinksStateHolder? = null,
     deckCovered: Boolean = false,
+    activityStateHolder: ActivityStateHolder? = null,
+    boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
+    onOpenLikesYou: () -> Unit = {},
+    onOpenGrid: () -> Unit = {},
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val profileHubState by profileHubStateHolder.state.collectAsState()
     val distanceUnit = appSettingsState.settings.distanceUnit
+    // S2-6b: the heart's count is the unseen swipe likes, Pineapple Likes and intro notes (the
+    // summary's likeCount), not the Activity tab badge, which also counts album requests and invites.
+    val likesYouCount =
+        activityStateHolder
+            ?.state
+            ?.collectAsState()
+            ?.value
+            ?.summary
+            ?.likeCount ?: 0
+    // The Grid header's Boost control, the same composable and holder (G3-B).
+    val boostControl: (@Composable () -> Unit)? =
+        boostStateHolder?.let { holder ->
+            {
+                com.pynapli.app.boost.GridBoostControl(
+                    stateHolder = holder,
+                    onGetBoost = { onOpenStore(StorePaywallFocus.Boosts) },
+                )
+            }
+        }
+    val scope = rememberCoroutineScope()
+    // The empty deck suggests a Boost only while one is ready to spend and none is running.
+    val boostState = boostStateHolder?.state?.collectAsState()?.value
+    val onUseBoost: (() -> Unit)? =
+        if (boostStateHolder != null && boostState != null && boostState.available > 0 && boostState.activeEndsAt == null) {
+            {
+                boostStateHolder.openSheet()
+                scope.launch { boostStateHolder.load() }
+            }
+        } else {
+            null
+        }
 
     SwipeScreen(
         modifier = Modifier.weight(1f),
@@ -700,5 +743,10 @@ private fun ColumnScope.SwipeTabContent(
         deckCovered = deckCovered,
         // S2-4b "In common" on cards: the viewer's own saved tags, as the profile peek reads them.
         viewerTags = profileHubState.me?.profile?.toProfileTagSet(),
+        likesYouCount = likesYouCount,
+        onOpenLikesYou = onOpenLikesYou,
+        boostControl = boostControl,
+        onBrowseGrid = onOpenGrid,
+        onUseBoost = onUseBoost,
     )
 }

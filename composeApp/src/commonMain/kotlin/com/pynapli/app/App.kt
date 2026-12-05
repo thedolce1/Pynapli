@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.pynapli.app.activity.ActivityTabUi
 import com.pynapli.app.activity.likeBackEventIdOrNull
 import com.pynapli.app.activity.toActivityProfileCardUi
 import com.pynapli.app.auth.AuthScreen
@@ -421,6 +422,12 @@ fun PynapliApp(
                 signInMethodsStateHolder = graph.signInMethodsStateHolder,
                 favoritesStateHolder = graph.favoritesStateHolder,
                 boostStateHolder = graph.boostStateHolder,
+                // S2-6b: Swipe's Likes You opens Activity on Flirts, where swipe likes land.
+                onOpenLikesYou = {
+                    onNavTabSelected(PynapliTab.Activity)
+                    scope.launch { graph.activityStateHolder.selectTab(ActivityTabUi.Flirts) }
+                },
+                onOpenGrid = { onNavTabSelected(PynapliTab.Grid) },
                 conversationActions = conversationActions,
                 scope = scope,
                 onProfileSurface = { profileSurface = it },
