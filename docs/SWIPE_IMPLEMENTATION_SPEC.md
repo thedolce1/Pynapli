@@ -325,6 +325,19 @@ Behavior:
 
 Pynapli should place Likes You primarily in Activity, with entry points from Swipe.
 
+Swipe entry points (S2-6b, 2026-12-04; written, not yet built or run):
+
+- **Likes You**: a heart at the end of the quick-chip row (gold, filled, with a badge while there are
+  unseen likes; outlined otherwise). It switches to the Activity tab on Flirts, where swipe likes,
+  Pineapple Likes and their notes land. The count is the summary's `likeCount` (unseen `swipe_like`,
+  `pineapple_like`, `intro_note`), not the Activity tab badge, which also counts album requests and
+  partner invites. Content description "Likes You" / "Likes You, N new likes".
+- **Boost**: the Grid header's `GridBoostControl` (same composable and `BoostStateHolder`; bolt, or the
+  countdown pill while a Boost runs; "Get a Boost" opens the store's Boost row), beside the heart.
+- **Layout**: both sit at the end of the chip row, not in the header. On a 360 dp phone the header's
+  title and three text actions (Psync, Travel, Filters) already fill the row, and the connected QA taps
+  "Travel" and "Filters" by text, so they stay text. The chips scroll under the two icon buttons.
+
 ## Boost / Super Boost
 
 Swipe Boost is visibility acceleration.
@@ -1119,9 +1132,41 @@ Rules:
 Current MVP implementation:
 
 - Pending swipe actions use stable action IDs and a 10-action cap.
-- Android persists pending actions through SQLDelight, scoped by viewer user ID.
+- Android and iOS persist pending actions through SQLDelight `app_meta`, scoped by viewer user ID.
+- Web and desktop persist them too (S2-6b; written, not yet built or run): one
+  `KeyValueSwipeActionQueueStore` over any string store, the same owner-keyed JSON payload on every
+  platform. Web uses `localStorage` under the mobile key (`swipe.pending.actions.v1:<owner>`), so a
+  swipe made offline survives a reload; desktop uses `DesktopStorage` files under a filename-safe key
+  (`swipe-pending-actions-v1_<owner>`; Windows refuses `:` in a file name). A corrupted payload is
+  deleted and reads as an empty queue, never a crash. Privacy note: until they send, queued entries hold
+  the swiped cards' names and photo URLs in `localStorage` (the Grid card cache deliberately stays in
+  `sessionStorage`); each entry is removed as the server answers it.
 - Restored pending targets are filtered out of a freshly loaded deck until Ktor accepts or rejects the queued action.
-- Cross-platform store wiring for iOS and process-death device QA remain open.
+- iPhone process-death device QA remains open.
+
+## Filter Persistence And Quick Chips (S2-6b, 2026-12-04; written, not yet built or run)
+
+- **Persistence**, mirroring the Grid's `GridFilterStore`: `SwipeFilterStore` keeps the solo deck's
+  filters and the "Matches you / Everyone" mode on the device, in the saved-preset shape
+  (`SwipeDeckRequestDto` without cursor or browse token). `AccountBoundSwipeFilterStore` writes the
+  owner's id with them and restores them only for that account; a foreign, ownerless or corrupt blob
+  reads as nothing saved and is deleted; a save with nobody signed in keeps nothing. Storage: `app_meta`
+  key `swipe_filters_v1` on Android and iOS, `localStorage` `pynapli.swipe.filters.v1` on web, a
+  `swipe-filters-v1` file on desktop. `SwipeStateHolder` restores them once, before the first deck
+  query (a choice made first wins), and saves on every apply, Clear all, chip tap and deck-mode change;
+  a lifestyle tag stripped by the age gate is saved stripped, so a cold start does not ask again.
+  Sign-out clears them in memory and on the device (`clearFiltersForSignOut`, from the app's sign-out
+  effect beside the Grid's). Psync filters are not stored.
+- **Quick chips** are toggles layered on the member's own filters, not presets that replace them; their
+  active states are derived from the filters (no stored "active chip"), and the "Filters (N)" count is
+  the filters' own `activeCount`:
+  - **Linked** toggles `linked`, keeping everything else (off also drops the Linked lock).
+  - **Age** is on while an age range is set; tapping it then clears the range (and the Age lock). With no
+    range set it opens the filter sheet scrolled to its Age section instead of guessing a range (the old
+    fixed 30-55 suited nobody, and the member's own age is not a good centre for swingers).
+  - **For You** is on while neither Linked nor Age is; tapping it clears those two and keeps the rest.
+- One pure function decides a tap (`SwipeFilters.chipTap`). Tests: `SwipeFilterStoreTest`,
+  `SwipeFilterPersistenceAndChipsTest`.
 
 ## Compose Swipe Implementation
 
@@ -1149,8 +1194,12 @@ and `Animatable` offset/rotation (custom gestures, not `anchoredDraggable`).
   tap the bottom info area or the expand button to open the shared profile sheet. Tags show only in
   the expanded profile.
 - Keyboard on wide panes: left pass, right like, up Pineapple Like, Space / Enter open the profile.
-- Empty deck offers "Widen filters" and "Try Travel mode"; offline says saved swipes send on
-  reconnect; the first load is a card-shaped placeholder.
+- Empty deck (S2-6b): at most three buttons, from `emptyDeckActions`: "Show everyone" when offered,
+  else "Widen filters / Widen your search" (primary); then "Try Travel mode"; then "Browse the Grid"
+  (switches to the Grid tab). "Widen" comes back as the third button only when "Show everyone" leads and
+  there is no Grid to offer (the header's Filters still widens). Under them, text links: "Check again",
+  and "Use a Boost" (opens the Boost sheet) only while a Boost is ready to spend and none is running.
+  Offline says saved swipes send on reconnect; the first load is a card-shaped placeholder.
 - On wide panes the deck is a centered stage with arrow-key shortcuts (see
   [WEB_PWA_GAMEPLAN.md](WEB_PWA_GAMEPLAN.md)).
 
@@ -1407,11 +1456,17 @@ used to browse someone else without leaving a view, and it can never add a view.
   MatchCelebrationIntegrationTest, MatchCelebrationStateHolderTest).
 - [x] Swipe cards carry coupleVerified (both partners verified, partner visible), like the Grid.
 - [x] Empty / offline / loading deck states with next actions (widen filters, Travel mode).
+- [ ] S2-6b (2026-12-04; written, not yet built or run): Swipe filters persist per account on every
+  platform; quick chips are toggles derived from the filters (Age opens the sheet on Age); Likes You and
+  Boost entries on Swipe; empty deck adds "Browse the Grid" and a Boost suggestion; web and desktop keep
+  the offline swipe queue. Tests: `SwipeFilterStoreTest`, `SwipeFilterPersistenceAndChipsTest`,
+  `SwipeEmptyDeckCopyTest`, `SwipeEntryPointsTest`.
 - [x] API load proof (`scripts/swipe-api-load-test.ps1`, 5,000 candidates, 100- and 500-concurrent).
 - [x] Connected Android visual/gesture QA (`scripts/android-swipe-qa.ps1`) and queue QA
   (`scripts/android-swipe-queue-qa.ps1`).
 - [ ] Partial: offline action queue with a cap, stable action ids and SQLDelight persistence on
-  Android and iOS (`SqlDelightSwipeActionQueueStore`); iPhone process-death QA needs a Mac.
+  Android and iOS (`SqlDelightSwipeActionQueueStore`), localStorage on web and files on desktop
+  (`KeyValueSwipeActionQueueStore`, S2-6b, not yet built or run); iPhone process-death QA needs a Mac.
 - [x] Block/report from the card; linked-partner preview never becomes a couple card.
 
 ## Do Not Implement
