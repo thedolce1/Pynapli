@@ -114,6 +114,7 @@ Included:
 - Latest visible Activity item in some categories
 - Basic album requests/grants
 - Limited Playing Tonight sessions
+- One Psync session a day per couple (see "Psync sessions per couple" below)
 - Block/report
 - Safety center
 - Basic privacy settings
@@ -164,6 +165,21 @@ Free limits:
   coming back. The window itself (50 per 12 hours from the first like) is unchanged and server-only.
 - Server-authoritative: `EntitlementPolicy.swipeLikeLimit`, the `swipe_like_windows` row (V156), counted
   inside the like's own transaction. Implementation: SWIPE_IMPLEMENTATION_SPEC "Like cap".
+
+### Psync sessions per couple (F3, founder decision 2026-12-05)
+
+- Free 1 Psync session a day, Social 5, Select unlimited, counted **per couple**: the sessions the two
+  linked partners took part in together that were dealt in the last 24 hours, whoever started them.
+  Either partner starting a session uses the couple's allowance. An invite that is declined, cancelled or
+  expires before the deal costs nothing.
+- When the partners have different plans, the better one applies (Select on either means unlimited):
+  one of you pays and both benefit, the same promise as the linked-partner benefit below.
+- Counted by the two people, not the link, so unlinking and linking again doesn't reset it.
+- The refusal (`PSYNC_SESSION_LIMIT_REACHED`) is vague about timing, as with likes: "You two have used
+  your Psync sessions for now. Upgrade for more." No time, countdown or number.
+- The Psync deck-size cap (Free 10, Social 25, Select 50) and Travel-mode Psync (Select) stay the
+  initiator's.
+- Server-authoritative: `EntitlementPolicy.psyncDailySessionLimit`, PSYNC_SPEC "Session lifecycle (P-2)".
 
 ## Pynapli Social
 
@@ -606,6 +622,7 @@ Bad paywall moments:
 | All filters (incl. lifestyle, logistics, partner) | Yes | Yes | Yes |
 | Saved filter presets | No | Yes | Yes |
 | Swipe likes | 50 per 12 hours | Unlimited | Unlimited |
+| Psync sessions (per couple, better plan of the two) | 1 a day | 5 a day | Unlimited |
 | Rewind | No | Yes | Yes |
 | Activity counts | Yes | Yes | Yes |
 | Full Viewed You | No | Limited | Yes |
@@ -721,6 +738,7 @@ Do not experiment with:
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
 - [x] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs and lone-partner Psync likes counted, like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
+- [ ] Psync sessions are limited per couple (Free 1, Social 5, Select unlimited a day; the better plan of the two partners; vague refusal). P-2 F3, written 2026-12-06, not yet built or run.
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.
 - [x] A Boost lifts the person onto the first Swipe deck page, capped at one boosted card in four.

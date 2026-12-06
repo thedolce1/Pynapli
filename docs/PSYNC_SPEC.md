@@ -1,6 +1,6 @@
 # Pynapli Psync Spec
 
-Last updated: 2026-04-24
+Last updated: 2026-12-06
 
 ## Purpose
 
@@ -127,19 +127,16 @@ Neither partner sees the other's individual swipes in real time.
 
 ### 6. Pause / Leave / Resume
 
-Either partner can pause.
+Either partner can pause. A paused session refuses swipes from both partners until either of them taps Resume.
 
 Either partner can leave.
 
-If one partner disconnects:
+If one partner disconnects, or has finished the deck and gone away (P-2, decided 2026-12-05):
 
-- Session pauses.
-- State is preserved.
-- Partner can resume later if session has not expired.
+- Nothing pauses. Psync is asynchronous inside its window: the partner still swiping keeps going, and decisions resolve when both have finished, when either ends it, or at the deadline.
+- State is preserved; the partner who left picks up where they were.
 
-Recommended paused-session expiration:
-
-- 24 hours
+A session has 24 hours from the deal (activation). Pausing does not extend it.
 
 ### 7. Complete
 
@@ -199,6 +196,51 @@ Participant standing:
 - A risk tier reached automatically (`JdbcRiskRepository`) does not cancel. Instead, resolution gates each participant (`membersInGoodStandingAmong`): a participant who is not active, is deleted, or is in a restricted tier has no likes delivered and makes no match. Their partner's likes then resolve as lone likes, exactly as if the gated partner had passed.
 
 A Psync rank writes no solo Swipe deck session or cards (L6). Psync cards live only in `psync_session_cards`, so the solo dealt-card lookups (`RecentlyDealtLookup`, the solo action check) never see a Psync deal.
+
+### Session lifecycle (P-2)
+
+Written 2026-12-06 (branch `psync-p2`), not yet built or run.
+
+Deadlines:
+
+- An invite, and a setup that is agreed but never started, lapses 24 hours after it was sent (`PSYNC_INVITE_TTL`). A day lets a partner in another time zone, or asleep, answer, and it frees the couple's one open-session slot within the same day.
+- A started session has 24 hours from the deal: activation sets `expires_at = started_at + 24h` (`psyncSessionDeadline`), however long the invite took. The deal issues its card tokens with that same deadline, because every deck read re-issues them from the stored one.
+- Pausing does not extend the deadline. One fixed deadline both partners can see is simpler than a clock that stops.
+- A live or paused deck shows the time left calmly, in whole hours rounded down: "Ends in 5 h", "Ends in under an hour". No minutes or seconds, no ticking timer. This is the session window the couple plans around; the "never show a refill time" rule is about likes and does not apply to it. Nothing is shown before the deal, when the only deadline is the invite's.
+
+No auto-pause (H5):
+
+- The presence sweep that paused a session for a participant gone 90 s is retired, server and client. It paused for a participant who had already finished, refused the partner still swiping, and paused again within 30 s of a Resume.
+- A partner's absence never pauses or blocks anything. A manual Pause still holds both partners, and either can resume it.
+- V159 released the sessions the old sweep had paused. `auto_paused_user_id` (V89) is no longer written or read and can be dropped by a later migration.
+
+An empty deal (M3):
+
+- When both partners tap Start and nobody matches the agreed setup, the deal fails with `PSYNC_DECK_EMPTY`. Under the session lock the session stays `ready`, both Start taps are cleared, both approvals stand (the setup is still the one both agreed to), and `deck_empty_at` (V158) is set. Any other failed deal clears the Start taps too, without the mark.
+- The other partner is told (`session_updated`), and both see `PsyncSessionDto.deckEmpty`: "Nobody matches your filters yet", with the deck size chips, Change filters, Try again and Cancel.
+- Changing the filters or the deck size is an ordinary suggestion: the partner agrees again. A suggestion can now carry a deck size, checked like the one at create (1 to 50, capped by the initiator's plan). A suggestion and a successful deal clear the mark.
+
+Ending:
+
+- "See results now" (after finishing the deck) ends the session for both partners, so it asks first in a sheet that says so (M13).
+- Leave and decline decide under the session lock (L2). Leaving a session that went active since the caller looked resolves it, like any started session, so decisions are never dropped by a cancel. Declining is refused once the deck is dealt.
+
+Deck size (L1):
+
+- `deck_size` becomes the number of cards actually dealt, at the deal. Deck counts, completion and the recap's "Ended after X of Y" use the real deck, and P-1's per-participant drops and the frozen `final_dropped_unanswered` subtract from it. A session cancelled after the deal shows the dealt size; one cancelled before shows the configured size.
+
+Unrecorded swipes (L3):
+
+- When the server answers a swipe with `recorded = false` (an earlier decision on that card stands, or nothing was written), the client refetches the deck and shows the decision the server holds.
+
+Session limit per couple (F3, founder decision 2026-12-05):
+
+- Free 1 session a day, Social 5, Select unlimited, counted per couple: sessions the two partners took part in together that were dealt in the last 24 hours, whoever started them. Counted by the two people, not the link row, so unlinking and linking again does not reset it.
+- The couple's limit is the better of the two partners' plans (Select on either means unlimited). One of you pays and both benefit, which is the linked-partner value Pynapli sells (MONETIZATION_SPEC "Linked Partner Benefit"), and the couple never has to work out whose turn it is to start.
+- The refusal (`PSYNC_SESSION_LIMIT_REACHED`) never says when the allowance frees up: "You two have used your Psync sessions for now. Upgrade for more."
+- The deck-size cap and the Travel-mode gate stay the initiator's.
+
+Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 
 ## Deck Rules
 
@@ -457,7 +499,8 @@ Recommended launch model:
 
 Free:
 
-- Limited Psync sessions or limited deck size.
+- One Psync session a day per couple (Social 5, Select unlimited; the better plan of the two partners applies; F3, see "Session lifecycle (P-2)").
+- Smaller decks.
 - Basic filters.
 - Like cap (S2-6a review, MONETIZATION_SPEC "Free like cap"): a like one partner sends alone reaches
   the target as an ordinary like from that person, so it counts against that partner's own Free like
@@ -601,7 +644,8 @@ Recommended nudge cooldown:
 |---|---|
 | Partner declines invite | Session cancelled; initiator notified neutrally |
 | Partner ignores invite | Invite expires |
-| Partner goes offline | Session pauses |
+| Partner goes offline, or finishes and leaves | Nothing pauses; the other keeps swiping and decisions resolve at the end (P-2) |
+| Nobody matches the agreed setup when both tap Start | Back to `ready`, Start taps cleared, "Nobody matches your filters yet" for both, with a way to change the setup (P-2) |
 | Partner link ends | Active session cancelled |
 | A partner changes gender (S2-4c review) | Every not-ended session they are in is cancelled, started or not, exactly as account deletion does: it never resolves, so no like swiped in it is delivered (spent Pineapple Likes are refunded by the usual sweep). No push; HTTP is canonical |
 | One partner blocks target | Target removed/invalidated |
@@ -612,7 +656,7 @@ Recommended nudge cooldown:
 | A partner is banned, locked, or admin-set to quarantine or terminate | Every live session they are in is cancelled, as on deletion; nothing in it is delivered for either partner (P-1) |
 | A partner falls into a restricted risk tier without an admin action | Their likes are not delivered and make no match at resolution; the other partner's likes resolve as lone likes (P-1) |
 | The last card anyone owed drops | Session resolves on the next deck read or refused swipe (P-1) |
-| Session idle > expiration | Session expires |
+| Session idle > expiration | An unstarted one expires 24 h after the invite; a started one is resolved 24 h after the deal |
 | Deck exhausted | Show recap/load-more options |
 | Solo passthrough match | Private to matching individual by default |
 
@@ -651,12 +695,12 @@ Avoid:
 - [x] Together match requires target consent. (PS-3: together match needs both partners' likes + target `discovery_settings.together_enabled` + target reciprocation (liked ≥1 partner); otherwise falls through to per-partner solo eligibility.)
 - [x] Solo passthrough is private by default. (PS-3: solo match is the liking partner's standard match; the recap's `soloMatchCount` is always the VIEWER's own. PS-6d: opt-in `discovery_settings.share_psync_solo_matches` lets a partner surface their solo count to the other via `partnerSoloMatchCount` — null unless they opted in.)
 - [x] Psync likes reach the target. (On completion each partner's like is also written to `swipe_actions`, tagged `psync_session_id` (V80), and an unanswered one appears in the target's Likes You as an ordinary like from that individual; the target liking back later creates a normal match. Passes are never delivered; a blocked target or a partner's earlier Swipe decision on the target is skipped. Reciprocity uses the Swipe definition of a live like: Pineapple Likes count, rewound likes don't. When both partners liked the same person, each delivered like carries the other partner and the session (`activity_events.metadata` `pairUserId`/`pairSessionId`), and the target's Activity folds the two into one "Maya & Alex liked you together" card; liking it back answers both, each match still its own conversation. A blocked or departed partner leaves an ordinary single like.)
-- [x] Ending a started session keeps what was decided. (A session that has a deck is never discarded. When a partner leaves, the 24h deadline passes, or the partner link ends, it is resolved like a finished deck: likes made so far are delivered, matches resolve, and the recap is available with `profilesReviewed` counting what the viewer actually got through. Cards nobody reached are dropped, never treated as passes. A session past its deadline refuses further swipes. Only a session that never started is cancelled (decline, leave, unlink) or expired. `PsyncSessionExpiryWorker` runs the same close-out every 5 minutes, so a session nobody returns to is still resolved. A partner who drops off pauses a live session: their open Psync stream marks them seen every 15 s (Redis, shared by every replica), and a 30 s sweep pauses an active session when a participant who was connected during it has been gone 90 s, recording who (`psync_sessions.auto_paused_user_id`, V89) and telling both. The other partner sees "<name> lost connection. Your places are saved"; the session resumes on its own when they reconnect. A manual pause or resume clears it. Someone who never opened Psync this session is never paused for it.)
+- [x] Ending a started session keeps what was decided. (A session that has a deck is never discarded. When a partner leaves, the 24h deadline passes, or the partner link ends, it is resolved like a finished deck: likes made so far are delivered, matches resolve, and the recap is available with `profilesReviewed` counting what the viewer actually got through. Cards nobody reached are dropped, never treated as passes. A session past its deadline (24 hours from the deal, P-2) refuses further swipes. Only a session that never started is cancelled (decline, leave, unlink) or expired. `PsyncSessionExpiryWorker` runs the same close-out every 5 minutes, so a session nobody returns to is still resolved. A partner who drops off no longer pauses anything (P-2 H5: the auto-pause was retired; V159 released the sessions it had paused).)
 - [x] Pineapple Likes spend inventory in Psync. (A new Pineapple Like consumes one from the actor's `premium_inventory`, refused with `PINEAPPLE_LIKE_INVENTORY_REQUIRED` when none is left; an idempotent replay spends nothing. The spent row is stored on `psync_session_actions.consumed_inventory_id` (V81) and carried onto the delivered swipe like so a later Swipe rewind refunds it. A Pineapple Like that is never delivered (session cancelled or expired, target blocked, or an earlier Swipe decision stands) is refunded exactly once.)
-- [x] Sessions are limited per tier. (`EntitlementPolicy.psyncDailySessionLimit`: Free 1, Social 5, Select unlimited, counted as sessions the initiator actually STARTED in a rolling 24 hours, so a declined, cancelled or expired invite costs nothing; over the limit, create returns `PSYNC_SESSION_LIMIT_REACHED` (403). The numbers are provisional pending a founder decision. Accepting, declining, leaving and reporting are never limited.)
+- [x] Sessions are limited per couple. (`EntitlementPolicy.psyncDailySessionLimit`: Free 1, Social 5, Select unlimited, founder decision 2026-12-05 (F3). Counted as sessions the two partners took part in together that were dealt in a rolling 24 hours, whoever started them, under the better of the two partners' plans; a declined, cancelled or expired invite costs nothing; over the limit, create returns `PSYNC_SESSION_LIMIT_REACHED` (403) with no hint of when it frees up. Accepting, declining, leaving and reporting are never limited. The per-couple count is P-2: written, not yet built or run.)
 - [x] The client deck is the shared Swipe card stack. (`PsyncSessionScreen` renders the dealt `SwipeCardDto`s through `SwipeCardStack`: photo carousel, drag-to-decide, the Swipe action buttons, and a profile peek hosted by the overlay with block/hide/report, after which the deck refetches. Swipes are optimistic and a refused one puts the card back. Deck photo links are re-issued on every read because the snapshot's signed URLs expire in 15 minutes; the same read re-checks the stored photos in one lookup, drops any no longer an approved, live public profile photo, and falls back to the original for a rendition no longer ready (S2-5b review). When a session ends the client follows it by id to its recap instead of falling back to the start screen.)
 - [x] Setup and review exist on the client. (Before inviting, the initiator picks a deck size (10/25/50, capped by tier server-side) and filters through the shared `SwipeFiltersSheet`. Both partners then see the same setup summary. The invitee can Accept, Suggest changes or Decline; a suggestion resets approvals, and the other partner is told "suggested changes" and must answer. Every setup change (invite, accept, decline, suggest, cancel, expiry) emits a `session_updated` realtime delta to the other partner so a waiting screen updates at once.)
-- [x] Live controls exist on the client. (In the deck: Pause, and End session with a one-tap confirm, which resolves the session for both. Paused: Resume or End. After finishing the deck: Nudge, or See results now rather than waiting on a partner who has wandered off. After tapping Start the viewer sees they are waiting (`PsyncParticipantDto.started`) instead of the same button. A nudge is visible on both sides ("Nudge sent." / "<partner> is ready when you are.") and a `partner_finished` delta shows "<partner> has finished", never how they swiped. While the next move is the partner's, the screen refetches every 15 seconds, because the stream does not replay updates missed while the socket was down.)
+- [x] Live controls exist on the client. (In the deck: Pause, and End session with a one-tap confirm, which resolves the session for both. Paused: Resume or End. After finishing the deck: Nudge, or See results now rather than waiting on a partner who has wandered off, behind a sheet that says it ends the session for both (P-2). After tapping Start the viewer sees they are waiting (`PsyncParticipantDto.started`) instead of the same button. A nudge is visible on both sides ("Nudge sent." / "<partner> is ready when you are.") and a `partner_finished` delta shows "<partner> has finished", never how they swiped. While the next move is the partner's, the screen refetches every 15 seconds, because the stream does not replay updates missed while the socket was down.)
 - [x] Psync Activity cards and the recap are actionable. (Activity items carry `psyncSessionId`; invite/started/recap/expired read as Psync events instead of "interacted with you", the invite counts as unread, and invite/started/recap offer Open Psync / See recap, which opens that exact session even if another is live. The recap says when a session ended early, lets the viewer open a together match's profile, shows the partner's solo count when shared, and offers Start another session. Without a linked partner the screen says so and points to the profile; a tier refusal offers the plans.)
 - [x] Location context is explicit. (The deck is dealt around the initiator, at their Travel mode destination when one is active. `psync_sessions.travel_location_id` + `location_label` (V82) record it at create; both partners see "Within 25 km of you / of Pat / of Las Vegas, Nevada (Travel mode)". If the initiator's travel state changes before the deck is dealt, start returns `PSYNC_LOCATION_CHANGED`, the session goes back to `configuring` with both approvals and Start taps cleared, and both are told. Travel-mode Psync is Select-only (`PSYNC_TRAVEL_NOT_ALLOWED`). Delivered likes carry the travel row, so the 24-hour travel like tail applies. Not yet: `TravelRegionPolicy` verification for the non-travelling partner.)
 - [x] Session recap exists. (PS-3: `GET .../recap` + `POST .../complete` return aggregate counts — profiles reviewed, both-liked, together matches, viewer's solo matches, dates, filters summary — recap not score.)
@@ -673,6 +717,16 @@ Avoid:
   - A Psync rank writes no solo deck rows.
   - Review fixes: an ended session's deck size is frozen at completion (V157); a like from a partner unmatched with the target is never delivered; a ban or deletion can't deadlock a completion; one deck-scoped drop read per deck read and submit.
   - Proof: `PsyncEligibilityEnforcementIntegrationTest`, `SocialActionRiskCoverageTest`.
+- [ ] Session lifecycle and completion (P-2; see "Session lifecycle (P-2)"). Written 2026-12-06, not yet built or run:
+  - no auto-pause (H5): a partner's absence never pauses or blocks; a manual Pause stays; V159 releases old auto-pauses;
+  - 24 hours from the deal, the invite lapsing 24 hours after it was sent, and a calm "Ends in N h" on the deck (M1);
+  - an empty deal back to `ready` with the Start taps cleared, `deckEmpty` for both, and a deck size in a suggestion (M3, V158);
+  - "See results now" asks first (M13);
+  - `deck_size` set to the cards dealt (L1);
+  - leave and decline decided under the lock (L2);
+  - the client reconciles `recorded = false` (L3);
+  - the session limit per couple under the better plan (F3).
+  - Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 - [x] Activity integration exists. (PS-4a: resolved together + solo matches replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
 - [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge — keyed to the recipient; never swipe-by-swipe detail. HTTP fetch stays canonical.)
