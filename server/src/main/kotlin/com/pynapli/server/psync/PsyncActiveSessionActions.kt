@@ -366,10 +366,12 @@ internal class PsyncActiveSessionActions(
         userId: UUID,
         allowPaused: Boolean,
     ): PsyncSession {
-        val session =
+        val read =
             repository.findById(sessionId, withDisplayNames = false)
                 ?: throw PsyncException("PSYNC_SESSION_NOT_FOUND")
-        if (session.participants.none { it.userId == userId }) throw PsyncException("PSYNC_SESSION_NOT_FOUND")
+        if (read.participants.none { it.userId == userId }) throw PsyncException("PSYNC_SESSION_NOT_FOUND")
+        // Rolling deploy: an old replica's auto-pause is released before anything else is decided.
+        val session = repository.releaseIfLegacyAutoPaused(read, events)
         val live = session.status == PSYNC_STATUS_ACTIVE || (allowPaused && session.status == PSYNC_STATUS_PAUSED)
         if (!live) throw PsyncException("PSYNC_INVALID_STATE")
         // Past its deadline (or its partner link ended): no more swiping. Resolve it now so the

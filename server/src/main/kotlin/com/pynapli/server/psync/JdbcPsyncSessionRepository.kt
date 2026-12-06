@@ -85,6 +85,8 @@ class JdbcPsyncSessionRepository(
         now: Instant,
     ): MutateOutcome = dataSource.resetPsyncAfterFailedDeal(json, sessionId, setupVersion, deckEmpty, now)
 
+    override suspend fun releaseLegacyAutoPause(sessionId: UUID): List<UUID> = dataSource.releaseLegacyPsyncAutoPause(sessionId)
+
     override suspend fun start(
         sessionId: UUID,
         userId: UUID,

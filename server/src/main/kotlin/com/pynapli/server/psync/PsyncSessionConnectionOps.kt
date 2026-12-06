@@ -111,7 +111,10 @@ internal fun Connection.setSessionStatus(
     endedAt: Instant? = null,
 ) {
     prepareStatement(
-        "UPDATE psync_sessions SET status = ?, ended_at = COALESCE(?, ended_at) WHERE id = ?",
+        // Any explicit status change (a manual pause or resume, the deal, the end) also clears a mark the
+        // retired auto-pause left (old replicas during a rolling deploy): a session resumed by hand must
+        // never read as auto-paused when it is next paused by hand (PsyncLegacyAutoPause).
+        "UPDATE psync_sessions SET status = ?, ended_at = COALESCE(?, ended_at), auto_paused_user_id = NULL WHERE id = ?",
     ).use { statement ->
         statement.setString(1, status)
         statement.setTimestamp(2, endedAt?.let(Timestamp::from))

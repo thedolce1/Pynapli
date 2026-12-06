@@ -130,6 +130,13 @@ interface PsyncSessionRepository {
         now: Instant,
     ): MutateOutcome = MutateOutcome.InvalidState
 
+    /**
+     * P-2 rolling deploy: if [sessionId] is paused by the retired auto-pause (`auto_paused_user_id` set,
+     * written by a replica still on the old code), make it active again and clear the column, as V159
+     * did. Returns its participants when it did, empty otherwise. See [releaseIfLegacyAutoPaused].
+     */
+    suspend fun releaseLegacyAutoPause(sessionId: UUID): List<UUID> = emptyList()
+
     // ---- PS-2: shared deck + private swipes --------------------------------------------
 
     /**

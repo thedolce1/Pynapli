@@ -308,6 +308,81 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        // ---- H5 rolling deploy: an old replica's auto-pause heals itself --------------------------------
+
+        // What a replica still running the retired presence sweep writes, after V159 ran.
+        fun oldReplicaAutoPauses(
+            sessionId: UUID,
+            absent: UUID,
+        ) = dataSource.p2Exec("UPDATE psync_sessions SET status = 'paused', auto_paused_user_id = ? WHERE id = ?", absent, sessionId)
+
+        fun autoPauseMarked(sessionId: UUID): Boolean =
+            dataSource.p2Count("SELECT COUNT(*) FROM psync_sessions WHERE id = ? AND auto_paused_user_id IS NOT NULL", sessionId) == 1
+
+        "an old replica's auto-pause is released by the next deck read, and both partners are told" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val broadcaster = PsyncBroadcaster(replay = 64)
+                val svc = service(listOf(seedTarget()), broadcaster = broadcaster)
+                val sessionId = svc.activeSession(initiator, partner)
+                oldReplicaAutoPauses(sessionId, partner)
+                val before = broadcaster.deltas.replayCache.size
+
+                svc.getDeck(sessionId, initiator)
+
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+                assertFalse(autoPauseMarked(sessionId))
+                val resumed = broadcaster.deltas.replayCache.drop(before).filter { it.type == PsyncBroadcaster.SESSION_RESUMED }
+                assertEquals(setOf(initiator, partner), resumed.map { it.recipientUserId }.toSet())
+            }
+        }
+
+        "a swipe on a session an old replica auto-paused is recorded, not refused" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedTarget()
+                val svc = service(listOf(target))
+                val sessionId = svc.activeSession(initiator, partner)
+                val token = svc.getDeck(sessionId, initiator).cards.single().cardToken
+                oldReplicaAutoPauses(sessionId, partner)
+
+                assertTrue(svc.submitAction(sessionId, initiator, SubmitPsyncActionRequestDto(token, "pass")).recorded)
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        "reading the session, or the current session, releases an old replica's auto-pause" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()))
+                val sessionId = svc.activeSession(initiator, partner)
+
+                oldReplicaAutoPauses(sessionId, initiator)
+                assertEquals("active", svc.get(sessionId, partner).status)
+
+                oldReplicaAutoPauses(sessionId, initiator)
+                assertEquals("active", svc.current(partner).session?.status)
+                assertFalse(autoPauseMarked(sessionId))
+            }
+        }
+
+        "a manual pause is never mistaken for an old auto-pause, even after resuming one by hand" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()))
+                val sessionId = svc.activeSession(initiator, partner)
+                oldReplicaAutoPauses(sessionId, partner)
+
+                // Resumed by hand straight from the old pause, then paused by hand later on.
+                assertEquals("active", svc.resume(sessionId, initiator).status)
+                svc.pause(sessionId, partner)
+
+                assertEquals("paused", svc.get(sessionId, initiator).status)
+                svc.getDeck(sessionId, initiator)
+                assertEquals("paused", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
         // ---- M3: an empty deal is not a dead end ------------------------------------------------------
 
         "an empty deal clears both Start taps, says nobody matched, and tells the other partner" {

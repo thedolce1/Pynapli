@@ -231,14 +231,15 @@ internal class PsyncLifecycleActions(
         if (session == null || session.participants.none { it.userId == userId }) {
             throw PsyncException("PSYNC_SESSION_NOT_FOUND")
         }
-        return session.toDto()
+        // Rolling deploy: an old replica's auto-pause reads as the live session it should be.
+        return repository.releaseIfLegacyAutoPaused(session, events, withDisplayNames = true).toDto()
     }
 
     suspend fun current(userId: UUID): CurrentPsyncSessionDto {
         // Sweep first so an expired session is never returned as current.
         expireStale()
         val session = repository.findCurrentForUser(userId, clock.instant()) ?: return CurrentPsyncSessionDto()
-        return CurrentPsyncSessionDto(session = session.toDto())
+        return CurrentPsyncSessionDto(session = repository.releaseIfLegacyAutoPaused(session, events, withDisplayNames = true).toDto())
     }
 
     /**
