@@ -316,8 +316,7 @@ class PsyncLifecycleP2IntegrationTest :
             absent: UUID,
         ) = dataSource.p2Exec("UPDATE psync_sessions SET status = 'paused', auto_paused_user_id = ? WHERE id = ?", absent, sessionId)
 
-        fun autoPauseMarked(sessionId: UUID): Boolean =
-            dataSource.p2Count("SELECT COUNT(*) FROM psync_sessions WHERE id = ? AND auto_paused_user_id IS NOT NULL", sessionId) == 1
+        fun autoPauseMarked(sessionId: UUID): Boolean = dataSource.p2Count("SELECT COUNT(*) FROM psync_sessions WHERE id = ? AND auto_paused_user_id IS NOT NULL", sessionId) == 1
 
         "an old replica's auto-pause is released by the next deck read, and both partners are told" {
             runBlocking {
@@ -332,7 +331,10 @@ class PsyncLifecycleP2IntegrationTest :
 
                 assertEquals("active", dataSource.p2StatusOf(sessionId))
                 assertFalse(autoPauseMarked(sessionId))
-                val resumed = broadcaster.deltas.replayCache.drop(before).filter { it.type == PsyncBroadcaster.SESSION_RESUMED }
+                val resumed =
+                    broadcaster.deltas.replayCache
+                        .drop(before)
+                        .filter { it.type == PsyncBroadcaster.SESSION_RESUMED }
                 assertEquals(setOf(initiator, partner), resumed.map { it.recipientUserId }.toSet())
             }
         }
@@ -343,7 +345,12 @@ class PsyncLifecycleP2IntegrationTest :
                 val target = seedTarget()
                 val svc = service(listOf(target))
                 val sessionId = svc.activeSession(initiator, partner)
-                val token = svc.getDeck(sessionId, initiator).cards.single().cardToken
+                val token =
+                    svc
+                        .getDeck(sessionId, initiator)
+                        .cards
+                        .single()
+                        .cardToken
                 oldReplicaAutoPauses(sessionId, partner)
 
                 assertTrue(svc.submitAction(sessionId, initiator, SubmitPsyncActionRequestDto(token, "pass")).recorded)
