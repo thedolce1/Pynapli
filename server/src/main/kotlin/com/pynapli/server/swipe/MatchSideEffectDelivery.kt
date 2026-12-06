@@ -119,11 +119,11 @@ class MatchSideEffectDelivery(
                     kind = kind,
                     subjectId = null,
                     // P-3 (M4): a Psync session's likes and matches share one push per target (the first
-                    // delivered wins; the session's own key replaces the like throttle). Swipe: per effect,
-                    // replaced by the throttle bucket.
+                    // delivered wins), so the key is kept rather than replaced by the throttle bucket; the
+                    // like throttle still applies. Swipe: per effect, replaced by the throttle bucket.
                     idempotencyKey = effect.pairSessionId?.let { psyncTargetPushKey(it, effect.targetUserId) } ?: "$kind:${effect.id}",
                     payload = activityNotificationPayload(eventType = eventType),
-                    throttled = effect.pairSessionId == null,
+                    bucketed = effect.pairSessionId == null,
                 ),
             )
         }

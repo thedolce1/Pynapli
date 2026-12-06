@@ -74,9 +74,10 @@ data class NotificationEventDraft(
     val subjectId: UUID?,
     val idempotencyKey: String,
     val payload: Map<String, String> = emptyMap(),
-    // False: [idempotencyKey] alone decides whether this push was already sent, instead of the kind's
-    // throttle (P-3: a Psync session's one push per target, keyed by session and target).
-    val throttled: Boolean = true,
+    // False: [idempotencyKey] is kept as given instead of being replaced by the kind's throttle bucket key.
+    // The throttle still applies. P-3: a Psync session's one push per target, keyed by session and target,
+    // so a second like or match from the same session finds the first push's row.
+    val bucketed: Boolean = true,
 )
 
 internal data class NotificationCopy(

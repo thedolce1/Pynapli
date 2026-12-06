@@ -29,7 +29,7 @@ internal class NotificationEnqueueActions(
         if (gate.activeDeviceCount <= 0) return null
         if (!gate.preferences.allows(kind)) return null
 
-        val throttlePolicy = if (notification.throttled) notification.throttlePolicy(kind) else null
+        val throttlePolicy = notification.throttlePolicy(kind)
         if (
             throttlePolicy != null &&
             repository.hasRecentNotification(
@@ -44,7 +44,7 @@ internal class NotificationEnqueueActions(
 
         val copy = notificationCopy(kind = kind, detailLevel = gate.preferences.detailLevel)
         val idempotencyKey =
-            throttlePolicy?.bucketedIdempotencyKey(clock.instant().epochSecond)
+            throttlePolicy?.takeIf { notification.bucketed }?.bucketedIdempotencyKey(clock.instant().epochSecond)
                 ?: notification.idempotencyKey
         // A push is a courtesy on top of the action that caused it (a message, an invite, an
         // approval). Failing to queue one must never fail that action, so a write error is logged
