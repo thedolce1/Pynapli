@@ -608,7 +608,9 @@ class PsyncLifecycleP2IntegrationTest :
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val svc = service(listOf(seedTarget()), subscriptions = true)
-                svc.leave(svc.activeSession(initiator, partner, deckSize = 10), initiator)
+                val first = svc.activeSession(initiator, partner, deckSize = 10)
+                svc.leave(first, initiator)
+                val firstLink = requireNotNull(JdbcPsyncSessionRepository(dataSource).findById(first)).partnerLinkId
 
                 // Unlink both rows, as unlinkCurrent does, then link again (the rows are reused).
                 dataSource.p2Exec(
@@ -617,6 +619,15 @@ class PsyncLifecycleP2IntegrationTest :
                     partner,
                 )
                 dataSource.p2InsertActiveLink(partner, initiator)
+                // The new link resolves to the other row, so an allowance kept per link row would start afresh.
+                dataSource.p2Exec(
+                    "UPDATE user_profile_links SET accepted_at = now() + interval '1 minute' WHERE user_id IN (?, ?) AND id <> ?",
+                    initiator,
+                    partner,
+                    firstLink,
+                )
+                val relinked = requireNotNull(JdbcPsyncSessionRepository(dataSource).findActiveLink(partner)).linkId
+                assertTrue(relinked != firstLink, "the couple is on a different link row now")
 
                 assertEquals(
                     "PSYNC_SESSION_LIMIT_REACHED",

@@ -85,7 +85,8 @@ class GenderLockFingerprintIntegrationTest {
             assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON u.email_hash = g.fingerprint"))
             // Kept about a year. created_at is truncated to the month (see the timing test below), so the
             // expiry is 11 to 12 months away depending on the day of the month: a fixed "360 days" floor
-            // failed from the 6th of a 30-day month on. Eleven months always holds.
+            // (365 - 5) failed from the 6th of any month on (the 7th when the year ahead has a 29 February).
+            // Eleven months always holds.
             assertEquals(
                 0,
                 count("SELECT count(*) FROM gender_lock_fingerprints WHERE fingerprint LIKE '%returning%' OR expires_at < now() + interval '11 months'"),

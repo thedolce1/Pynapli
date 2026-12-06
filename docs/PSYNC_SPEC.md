@@ -212,7 +212,7 @@ No auto-pause (H5):
 
 - The presence sweep that paused a session for a participant gone 90 s is retired, server and client. It paused for a participant who had already finished, refused the partner still swiping, and paused again within 30 s of a Resume.
 - A partner's absence never pauses or blocks anything. A manual Pause still holds both partners, and either can resume it.
-- V159 released the sessions the old sweep had paused. Nothing new writes `auto_paused_user_id` (V89); any status change clears it, and it can be dropped by a later migration once no replica runs the old code.
+- V159 released the sessions the old sweep had paused. Nothing new pauses through `auto_paused_user_id` (V89); the new code only reads it to heal an old replica's auto-pause and clears it on any status change (see the deploy note). It can be dropped by a later migration once no replica runs the old code, in the same change that removes the heal (`PsyncLegacyAutoPause.kt`) and the clear in `setSessionStatus`.
 
 An empty deal (M3):
 
