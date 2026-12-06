@@ -203,6 +203,7 @@ fun PsyncSessionScreen(
                         SetupPhase(
                             distanceUnit = distanceUnit,
                             travelCityName = travelCityName,
+                            maxDeckSize = state.setupMaxDeckSize,
                             onInvite = { deckSize, filters -> scope.launch { stateHolder.createSession(deckSize, filters.toSwipeDeckRequest()) } },
                         )
                     }
@@ -259,9 +260,13 @@ fun PsyncSessionScreen(
 private fun SetupPhase(
     distanceUnit: String,
     travelCityName: String?,
+    maxDeckSize: Int?,
     onInvite: (deckSize: Int, filters: SwipeFilters) -> Unit,
 ) {
-    var deckSize by rememberSaveable { mutableStateOf(PSYNC_DECK_SIZES[1]) }
+    // P-2: only the sizes the couple's plan allows, so the default Invite is never refused (Free: 10).
+    val offeredSizes = psyncOfferedDeckSizes(PSYNC_DECK_SIZES, maxDeckSize).ifEmpty { PSYNC_DECK_SIZES.take(1) }
+    var pickedSize by rememberSaveable { mutableStateOf(PSYNC_DECK_SIZES[1]) }
+    val deckSize = if (pickedSize in offeredSizes) pickedSize else offeredSizes.last()
     var filters by remember { mutableStateOf(SwipeFilters.defaults) }
     var editingFilters by remember { mutableStateOf(false) }
 
@@ -278,11 +283,11 @@ private fun SetupPhase(
 
         SetupLabel("Deck size")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PSYNC_DECK_SIZES.forEach { size ->
+            offeredSizes.forEach { size ->
                 PynapliPill(
                     text = "$size",
                     selected = size == deckSize,
-                    onClick = { deckSize = size },
+                    onClick = { pickedSize = size },
                     modifier = Modifier.testTag(PsyncSessionTags.deckSizeChip(size)),
                 )
             }

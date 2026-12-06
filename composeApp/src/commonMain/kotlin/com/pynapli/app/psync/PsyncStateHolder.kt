@@ -152,7 +152,7 @@ class PsyncStateHolder(
                     held != null && held.phase !in PsyncPhase.FINISHED -> followEndedSession(held.id)
                     else -> applySession(null)
                 }
-                _state.update { it.copy(isLoading = false) }
+                _state.update { it.copy(isLoading = false, setupMaxDeckSize = result.value.maxDeckSize) }
                 when (_state.value.session?.status) {
                     "active", "paused" -> loadDeck()
                     "completed" -> loadRecap()
@@ -344,12 +344,12 @@ class PsyncStateHolder(
 
     /** Leave a finished session's recap for the setup screen, to start another session. */
     fun startAnother() {
-        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState()
+        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState(setupMaxDeckSize = _state.value.setupMaxDeckSize)
     }
 
     /** Leave a finished session behind (recap or ended notice dismissed) so a new one can start. */
     fun dismissFinished() {
-        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState()
+        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState(setupMaxDeckSize = _state.value.setupMaxDeckSize)
     }
 
     private suspend fun followEndedSession(sessionId: String) {

@@ -58,9 +58,13 @@ private class StaticPsyncRepository(
     var current: PsyncSessionDto?,
     private val deck: List<PsyncDeckCardDto> = emptyList(),
     private val recap: PsyncRecapDto? = null,
+    private val maxDeckSize: Int? = null,
 ) : PsyncRepository {
     // Like the server, only a live session is "current"; a finished one is read by id.
-    override suspend fun loadCurrentSession() = AppResult.Success(CurrentPsyncSessionDto(session = current?.takeIf { it.status !in setOf("completed", "expired", "cancelled") }))
+    override suspend fun loadCurrentSession() =
+        AppResult.Success(
+            CurrentPsyncSessionDto(session = current?.takeIf { it.status !in setOf("completed", "expired", "cancelled") }, maxDeckSize = maxDeckSize),
+        )
 
     override suspend fun loadSession(sessionId: String) = AppResult.Success(current ?: session("cancelled"))
 
@@ -141,6 +145,23 @@ class PsyncSessionScreenTest {
 
             onNodeWithTag(PsyncSessionTags.SETUP_SUMMARY).assertIsDisplayed()
             onNodeWithTag(PsyncSessionTags.deckSizeChip(10)).performClick()
+            onNodeWithTag(PsyncSessionTags.START_PSYNC_BUTTON).performClick()
+            waitForIdle()
+
+            kotlin.test.assertEquals(10, repo.createdWith?.first)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aFreeCoupleIsOfferedOnlyTheDeckTheirPlanAllowsAndInvitesWithIt() =
+        runComposeUiTest {
+            val repo = StaticPsyncRepository(current = null, maxDeckSize = 10)
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(25)).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(50)).assertDoesNotExist()
+            // The default (25) is beyond Free, so the Invite goes out with 10 and is never refused.
             onNodeWithTag(PsyncSessionTags.START_PSYNC_BUTTON).performClick()
             waitForIdle()
 

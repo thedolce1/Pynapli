@@ -86,6 +86,7 @@ class PsyncPartnerFiltersCoordinatorIntegrationTest {
                     deckSessionId: UUID,
                     cards: List<PsyncSessionCard>,
                     now: Instant,
+                    setupVersion: Int?,
                 ): PsyncSessionRepository.MutateOutcome {
                     captured = cards
                     return PsyncSessionRepository.MutateOutcome.InvalidState

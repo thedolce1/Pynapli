@@ -98,7 +98,8 @@ class JdbcPsyncSessionRepository(
         deckSessionId: UUID,
         cards: List<PsyncSessionCard>,
         now: Instant,
-    ): MutateOutcome = dataSource.activatePsyncWithDeck(json, sessionId, deckSessionId, cards, now)
+        setupVersion: Int?,
+    ): MutateOutcome = dataSource.activatePsyncWithDeck(json, sessionId, deckSessionId, cards, now, setupVersion)
 
     override suspend fun alreadySettledTargets(
         partnerUserIds: List<UUID>,

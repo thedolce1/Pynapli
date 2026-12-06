@@ -164,6 +164,9 @@ interface PsyncSessionRepository {
         deckSessionId: UUID,
         cards: List<PsyncSessionCard>,
         now: Instant,
+        // P-2: the setup the deck was dealt from; a newer one (suggested and re-approved meanwhile) is
+        // refused so a deck never goes live on filters or a size the couple no longer agreed. Null: unchecked.
+        setupVersion: Int? = null,
     ): MutateOutcome
 
     /**

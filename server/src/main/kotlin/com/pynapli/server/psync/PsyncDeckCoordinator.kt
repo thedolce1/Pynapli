@@ -87,7 +87,7 @@ internal class PsyncDeckCoordinator(
                 )
             }
 
-        return repository.activateWithDeck(sessionId, deckSessionId, cards, now)
+        return repository.activateWithDeck(sessionId, deckSessionId, cards, now, session.setupVersion)
     }
 
     /** Ranked ids failing the partner-derived filters from either partner's view (plan G2-3). */

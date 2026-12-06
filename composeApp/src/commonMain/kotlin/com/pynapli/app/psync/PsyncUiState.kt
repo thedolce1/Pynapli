@@ -55,6 +55,8 @@ data class PsyncUiState(
     // The partner has been through the whole deck (learned from the realtime channel; never which
     // way they swiped).
     val partnerFinished: Boolean = false,
+    // P-2: the largest deck the couple's plan allows, for the setup before an invite (null: unknown).
+    val setupMaxDeckSize: Int? = null,
 ) {
     val phase: PsyncPhase get() = session?.phase ?: PsyncPhase.IDLE
 

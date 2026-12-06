@@ -196,7 +196,7 @@ class PsyncSessionService(
         userId: UUID,
     ): PsyncSessionDto = lifecycle.get(sessionId, userId).forViewer(userId)
 
-    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId)) }
+    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId), maxDeckSize = maxDeckSizeFor(userId)) }
 
     suspend fun expireStale(): Int = lifecycle.expireStale()
 

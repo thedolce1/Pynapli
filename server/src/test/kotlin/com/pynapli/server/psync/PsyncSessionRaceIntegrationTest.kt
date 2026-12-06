@@ -178,6 +178,14 @@ class PsyncSessionRaceIntegrationTest :
                             targetUserIds: List<UUID>,
                         ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
 
+                        override suspend fun activateWithDeck(
+                            sessionId: UUID,
+                            deckSessionId: UUID,
+                            cards: List<PsyncSessionCard>,
+                            now: Instant,
+                            setupVersion: Int?,
+                        ): PsyncSessionRepository.MutateOutcome = jdbc.activateWithDeck(sessionId, deckSessionId, cards, now, setupVersion)
+
                         override suspend fun recordAction(
                             sessionId: UUID,
                             actorUserId: UUID,
@@ -209,6 +217,14 @@ class PsyncSessionRaceIntegrationTest :
                             partnerUserIds: List<UUID>,
                             targetUserIds: List<UUID>,
                         ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
+                        override suspend fun activateWithDeck(
+                            sessionId: UUID,
+                            deckSessionId: UUID,
+                            cards: List<PsyncSessionCard>,
+                            now: Instant,
+                            setupVersion: Int?,
+                        ): PsyncSessionRepository.MutateOutcome = jdbc.activateWithDeck(sessionId, deckSessionId, cards, now, setupVersion)
 
                         override suspend fun recordAction(
                             sessionId: UUID,
@@ -248,6 +264,14 @@ class PsyncSessionRaceIntegrationTest :
                             partnerUserIds: List<UUID>,
                             targetUserIds: List<UUID>,
                         ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
+                        override suspend fun activateWithDeck(
+                            sessionId: UUID,
+                            deckSessionId: UUID,
+                            cards: List<PsyncSessionCard>,
+                            now: Instant,
+                            setupVersion: Int?,
+                        ): PsyncSessionRepository.MutateOutcome = jdbc.activateWithDeck(sessionId, deckSessionId, cards, now, setupVersion)
 
                         override suspend fun recordAction(
                             sessionId: UUID,

@@ -60,6 +60,7 @@ internal suspend fun DataSource.activatePsyncWithDeck(
     deckSessionId: UUID,
     cards: List<PsyncSessionCard>,
     now: Instant,
+    setupVersion: Int? = null,
 ): MutateOutcome =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -77,6 +78,10 @@ internal suspend fun DataSource.activatePsyncWithDeck(
                 // P-2: the invite lapsed while the deck was being dealt. Never deal a lapsed invite (the
                 // deal would give it a fresh 24 hours).
                 if (!session.expiresAt.isAfter(now)) {
+                    return@inTransaction MutateOutcome.InvalidState
+                }
+                // P-2: the setup changed (suggested and approved again) while this deck was dealt.
+                if (setupVersion != null && session.setupVersion != setupVersion) {
                     return@inTransaction MutateOutcome.InvalidState
                 }
 

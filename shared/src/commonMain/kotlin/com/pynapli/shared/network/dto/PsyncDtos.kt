@@ -57,6 +57,9 @@ data class PsyncSessionDto(
 @Serializable
 data class CurrentPsyncSessionDto(
     val session: PsyncSessionDto? = null,
+    // P-2: the largest deck the couple's (shared 2-for-1) plan allows, so the setup screen before an
+    // invite only offers sizes the server will accept. Null when not known: offer them all.
+    val maxDeckSize: Int? = null,
 )
 
 // PS-2: shared bounded deck + private per-partner swipes.

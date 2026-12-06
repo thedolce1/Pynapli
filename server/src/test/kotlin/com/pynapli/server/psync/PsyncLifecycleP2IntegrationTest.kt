@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -252,6 +253,24 @@ class PsyncLifecycleP2IntegrationTest :
 
                 assertIs<PsyncSessionRepository.MutateOutcome.InvalidState>(outcome)
                 assertEquals("ready", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        "the deal refuses a deck dealt from a setup the couple changed meanwhile" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val invitedAt = Instant.parse("2026-12-01T08:00:00Z")
+                val sessionId = service(listOf(seedTarget()), clock = Clock.fixed(invitedAt, ZoneOffset.UTC)).readySession(initiator, partner)
+                val repository = JdbcPsyncSessionRepository(dataSource)
+                val dealtFrom = assertNotNull(repository.findById(sessionId)).setupVersion
+
+                // A suggestion and a fresh approval land while the deck is being dealt: the setup moved on.
+                dataSource.p2Exec("UPDATE psync_sessions SET setup_version = setup_version + 1 WHERE id = ?", sessionId)
+
+                val stale = repository.activateWithDeck(sessionId, UUID.randomUUID(), emptyList(), invitedAt.plus(Duration.ofHours(1)), dealtFrom)
+                assertIs<PsyncSessionRepository.MutateOutcome.InvalidState>(stale)
+                assertEquals("ready", dataSource.p2StatusOf(sessionId))
+                assertEquals(0, dataSource.p2Count("SELECT COUNT(*) FROM psync_session_cards WHERE session_id = ?", sessionId))
             }
         }
 
@@ -669,6 +688,17 @@ class PsyncLifecycleP2IntegrationTest :
                     "PSYNC_SESSION_LIMIT_REACHED",
                     assertFailsWith<PsyncException> { svc.create(socialOne, CreatePsyncSessionRequestDto(deckSize = 10)) }.code,
                 )
+            }
+        }
+
+        "plans are 2-for-1: the setup before an invite offers the couple's plan's deck cap to both partners" {
+            runBlocking {
+                val (freeOne, socialOne) = seedLinkedPair()
+                dataSource.p2InsertSubscription(socialOne, "social")
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+
+                assertEquals(25, svc.current(freeOne).maxDeckSize)
+                assertEquals(25, svc.current(socialOne).maxDeckSize)
             }
         }
 
