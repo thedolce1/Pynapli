@@ -886,7 +886,8 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     refusal, would tell the viewer for free whether that person liked them). Answering a like from
     someone whose rule excludes you is only possible from Likes You (like-back).
   - Like-back (`POST /v1/swipe/like-back`): needs the target's live like on the viewer and never reads
-    "Who can like me" (the person acted first); unchanged.
+    "Who can like me" (the person acted first); unchanged. With `pairSessionId` it answers a Psync couple's
+    card (P-3b R1, PSYNC_SPEC "Liking back a couple (P-3b)").
   - Rewind never re-deals someone the deck would not deal: a pass, a like or a Pineapple Like toward
     someone whose rule no longer admits the viewer has nothing to rewind (`NOTHING_TO_REWIND`), whether or
     not that person likes the viewer.
@@ -1428,7 +1429,11 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   hiding, reveal and liveness checks, so at 0 the answer is `OUT_OF_LIKES` whatever the target did.
   `likeBackTransaction` then counts the like under the pair lock BEFORE looking at the target's like (a
   rollback undoes it when there is nothing to like back), so even a race at the last like answers the
-  same for a liker and a non-liker; a like-back whose like already stands counts nothing.
+  same for a liker and a non-liker; a like-back whose like already stands counts nothing. A like-back
+  on someone already matched (not unmatched) returns that match before the cap: no charge, no new
+  announcement (P-3b), so an old client answering a couple's card with two calls is charged once.
+  A couple's card (`pairSessionId`, P-3b R1) counts ONE like for the whole card, only when some partner
+  is not already matched or liked.
 - Like-back reveal (S2-6a review): on a plan with a capped Likes You reveal (Free 1, Social 10) the
   liker must be among the rows the viewer's Activity feed reveals (`likeBackRevealsLiker`: the Flirts or
   All tab read through `ActivityService.listActivity`, the newest `activityRevealLimit` visible rows,
@@ -1437,6 +1442,13 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   the endpoint is no back door into the paid reveal. Select reveals everyone. Fails closed without an
   Activity feed to read. Accepted: the reveal is by position, so a liker pushed out of the revealed rows
   by a newer like between the viewer's read and their tap is refused too.
+- Psync couple's likes (P-3b R2): a Swipe like or an individual like-back that matches one partner whose
+  live like came from a Psync session in which the other partner also has a live like, by a member who is
+  together-open, matches the other partner too in the same transaction (both Swipe pair locks, sorted),
+  writes the together row, and announces the partner; that match costs no further like. Not together-open:
+  only the person answered is matched and the partner's like stays in Likes You. Skipped when the member
+  has a live pass on the partner, or the partner is blocked, hidden, reported, unmatched or their like
+  lapsed. The response carries the partner's match as `pairMatch`. Proof: `PsyncLikeBackIntegrationTest`.
 - Psync (P-3, founder decision F1): `resolveMatches` delivers only likes both partners made, and never
   counts them. A like one partner made alone is not delivered at all: no `swipe_actions` row, no Likes
   You row, no push, no match, nothing counted. (Until P-3 a lone like was delivered and counted from that
