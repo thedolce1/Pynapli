@@ -133,11 +133,10 @@ class ProfileService(
             profile("profile.favorite") {
                 runCatching { favoriteService?.isFavorite(viewerUserId, targetUserId) }.getOrNull() ?: false
             }
-        val likeBackAvailable =
-            !unmatched &&
-                profile("profile.likeBack") {
-                    runCatching { likeBackOffer?.likeBackOffered(viewerUserId, targetUserId) }.getOrNull() == true
-                }
+        // P-3b R6. Deliberately NOT a named profiling span (and run whatever `unmatched` says): its cost must
+        // never be separately measurable, or it would tell a capped viewer whether a hidden liker exists.
+        val likeBackOffered = runCatching { likeBackOffer?.likeBackOffered(viewerUserId, targetUserId) }.getOrNull() == true
+        val likeBackAvailable = !unmatched && likeBackOffered
         return profile.copy(
             online = online,
             lastActive = lastActive,

@@ -19,11 +19,15 @@ fun interface LikeBackOfferLookup {
 }
 
 /**
- * True when [likerUserId]'s like on the viewer can still be answered (live: not rewound or retired, inside
- * its Travel 24-hour tail; the two not matched and never unmatched) AND the viewer's Likes You reveals it
- * (likeBackRevealsLiker, the Activity feed's own rule: Free 1 row, Social 10, Select all). The cheap like
- * check runs first; the feed is read only for a real liker on a capped plan (an accepted residual: that
- * read is a few milliseconds the open of a non-liker's profile does not pay).
+ * True when [likerUserId]'s like on the viewer can still be answered (the shared answerable rule,
+ * SwipeAnswerableLikeSql, and the two not matched) AND the viewer's Likes You reveals it (the Activity
+ * feed's own rule: Free 1 row, Social 10, Select all; likeBackRevealedLikerIds).
+ *
+ * P-3b review (timing): on a capped plan the reveal set is read on EVERY call, before and whatever the like
+ * check says, and the like check always runs, so opening a profile costs the same whether or not that
+ * person liked the viewer (no timing oracle for a hidden liker). A full-reveal plan (Select) sees every
+ * liker anyway and pays only the like check. Not cached across requests: a stale set could offer a Like
+ * back the server then refuses.
  */
 class JdbcLikeBackOfferLookup(
     private val dataSource: DataSource,
@@ -35,9 +39,11 @@ class JdbcLikeBackOfferLookup(
         likerUserId: UUID,
     ): Boolean {
         if (viewerUserId == likerUserId) return false
-        if (!dataSource.withConnection { connection -> connection.likeAnswerable(viewerUserId, likerUserId) }) return false
-        val policy = subscriptionService?.getPolicy(viewerUserId) ?: return true
-        return likeBackRevealsLiker(activityService, policy, viewerUserId, likerUserId)
+        val policy = subscriptionService?.getPolicy(viewerUserId)
+        // Null: everyone is revealed (no plans wired, or a full-reveal plan).
+        val revealed = policy?.let { likeBackRevealedLikerIds(activityService, it, viewerUserId) }
+        val answerable = dataSource.withConnection { connection -> connection.likeAnswerable(viewerUserId, likerUserId) }
+        return answerable && (revealed == null || likerUserId in revealed)
     }
 }
 
@@ -48,16 +54,11 @@ private fun Connection.likeAnswerable(
     prepareStatement(
         """
         WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS liker_id)
-        SELECT ${SwipeLiveLikeSql.liveLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id")}
+        SELECT ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id")}
            AND NOT EXISTS (
                    SELECT 1 FROM matches m
                    WHERE (m.user_a = pair.viewer_id AND m.user_b = pair.liker_id)
                       OR (m.user_a = pair.liker_id AND m.user_b = pair.viewer_id)
-               )
-           AND NOT EXISTS (
-                   SELECT 1 FROM swipe_unmatches u
-                   WHERE u.user_a = LEAST(pair.viewer_id, pair.liker_id)
-                     AND u.user_b = GREATEST(pair.viewer_id, pair.liker_id)
                )
         FROM pair
         """.trimIndent(),
