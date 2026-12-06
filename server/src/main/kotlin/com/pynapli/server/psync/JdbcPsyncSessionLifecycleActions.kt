@@ -216,6 +216,7 @@ internal suspend fun DataSource.suggestPsyncFilters(
     userId: UUID,
     filtersJson: String,
     now: Instant,
+    deckSize: Int? = null,
 ): MutateOutcome =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -234,6 +235,15 @@ internal suspend fun DataSource.suggestPsyncFilters(
                 connection.resetAllApprovals(sessionId, now)
                 connection.setParticipantConsent(sessionId, userId, PSYNC_CONSENT_ACCEPTED, approved = true, now = now)
                 connection.updateFilters(sessionId, filtersJson)
+                // P-2 M3: a new setup is a new question, so an earlier empty deal no longer speaks for it.
+                connection
+                    .prepareStatement(
+                        "UPDATE psync_sessions SET deck_empty_at = NULL, deck_size = COALESCE(?, deck_size) WHERE id = ?",
+                    ).use { statement ->
+                        if (deckSize == null) statement.setNull(1, java.sql.Types.INTEGER) else statement.setInt(1, deckSize)
+                        statement.setObject(2, sessionId)
+                        statement.executeUpdate()
+                    }
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_CONFIGURING)
 
                 val updated =
@@ -352,6 +362,51 @@ internal suspend fun DataSource.resetPsyncLocation(
                 connection
                     .prepareStatement(
                         "UPDATE psync_session_participants SET approved = false, started = false, updated_at = ? WHERE session_id = ?",
+                    ).use { statement ->
+                        statement.setTimestamp(1, Timestamp.from(now))
+                        statement.setObject(2, sessionId)
+                        statement.executeUpdate()
+                    }
+                val updated = connection.loadSession(json, sessionId) ?: return@inTransaction MutateOutcome.SessionNotFound
+                MutateOutcome.Updated(updated)
+            }
+        }
+    }
+
+/**
+ * P-2 M3: both partners tapped Start but the deal could not be made (nobody matched, or it failed).
+ * Under the lock, a session still 'ready' gets both Start taps cleared, so neither partner is left
+ * waiting on a deck that will never come; [deckEmpty] records that nobody matched this setup. Both
+ * approvals stand: the setup is still the one both agreed to. Anything else is left alone.
+ */
+internal suspend fun DataSource.resetPsyncAfterFailedDeal(
+    json: Json,
+    sessionId: UUID,
+    deckEmpty: Boolean,
+    now: Instant,
+): MutateOutcome =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection.inTransaction {
+                connection.lockSession(json, sessionId) ?: return@inTransaction MutateOutcome.SessionNotFound
+                val reset =
+                    connection
+                        .prepareStatement(
+                            """
+                            UPDATE psync_sessions
+                            SET deck_empty_at = CASE WHEN ? THEN ?::timestamptz ELSE deck_empty_at END
+                            WHERE id = ? AND status = 'ready'
+                            """.trimIndent(),
+                        ).use { statement ->
+                            statement.setBoolean(1, deckEmpty)
+                            statement.setTimestamp(2, Timestamp.from(now))
+                            statement.setObject(3, sessionId)
+                            statement.executeUpdate()
+                        }
+                if (reset == 0) return@inTransaction MutateOutcome.InvalidState
+                connection
+                    .prepareStatement(
+                        "UPDATE psync_session_participants SET started = false, updated_at = ? WHERE session_id = ?",
                     ).use { statement ->
                         statement.setTimestamp(1, Timestamp.from(now))
                         statement.setObject(2, sessionId)

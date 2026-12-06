@@ -62,13 +62,39 @@ internal class PsyncActiveSessionActions(
             throw PsyncException("PSYNC_LOCATION_CHANGED")
         }
 
-        return when (val activated = deckCoordinator.activateWithGeneratedDeck(sessionId, started.session)) {
+        val activated =
+            try {
+                deckCoordinator.activateWithGeneratedDeck(sessionId, started.session)
+            } catch (failure: Exception) {
+                undoStartsAfterFailedDeal(started.session, userId, deckEmpty = (failure as? PsyncException)?.code == PSYNC_DECK_EMPTY)
+                throw failure
+            }
+        return when (activated) {
             is PsyncSessionRepository.MutateOutcome.Updated -> {
                 events.emitDelta(sessionId, PsyncBroadcaster.SESSION_ACTIVE, activated.session.allParticipantIds())
                 events.recordForBoth(activated.session, "psync_started")
                 activated.session.toDto()
             }
             else -> throw PsyncException("PSYNC_INVALID_STATE")
+        }
+    }
+
+    /**
+     * P-2 M3: both tapped Start and no deck came of it. Clear both Start taps (and say nobody matched,
+     * when that was the reason) so neither partner waits on a deck that won't come, and tell the other
+     * partner; the caller gets the error itself. Never replaces the original failure.
+     */
+    private suspend fun undoStartsAfterFailedDeal(
+        session: PsyncSession,
+        userId: UUID,
+        deckEmpty: Boolean,
+    ) {
+        val reset =
+            runCatching { repository.resetAfterFailedDeal(session.id, deckEmpty, clock.instant()) }
+                .onFailure { error -> logger.warn("Psync start reset after a failed deal failed", error) }
+                .getOrNull()
+        if (reset is PsyncSessionRepository.MutateOutcome.Updated) {
+            events.emitDelta(session.id, PsyncBroadcaster.SESSION_UPDATED, session.otherParticipantIds(userId))
         }
     }
 

@@ -19,6 +19,7 @@ internal fun PsyncSession.toDto(): PsyncSessionDto =
         participants = participants.map { it.toDto() },
         locationLabel = locationLabel,
         autoPausedUserId = autoPausedUserId?.toString(),
+        deckEmpty = deckEmptyAt != null,
     )
 
 internal fun PsyncSessionParticipant.toDto(): PsyncParticipantDto =

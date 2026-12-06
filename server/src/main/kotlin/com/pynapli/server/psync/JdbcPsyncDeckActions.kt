@@ -77,7 +77,8 @@ internal suspend fun DataSource.activatePsyncWithDeck(
                     .prepareStatement(
                         """
                         UPDATE psync_sessions
-                        SET status = ?, started_at = ?, deck_session_id = ?, expires_at = ?, deck_size = ?
+                        SET status = ?, started_at = ?, deck_session_id = ?, expires_at = ?, deck_size = ?,
+                            deck_empty_at = NULL
                         WHERE id = ?
                         """.trimIndent(),
                     ).use { statement ->

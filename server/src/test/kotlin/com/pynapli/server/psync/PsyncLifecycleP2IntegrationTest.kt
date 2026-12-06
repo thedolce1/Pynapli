@@ -3,6 +3,7 @@ package com.pynapli.server.psync
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
+import com.pynapli.shared.network.dto.SuggestPsyncFiltersRequestDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
@@ -15,7 +16,9 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /**
  * Psync P-2 (PSYNC_SPEC "Session lifecycle (P-2)"): session lifecycle and completion. Leave and decline
@@ -33,9 +36,21 @@ class PsyncLifecycleP2IntegrationTest :
             candidates: List<UUID>,
             repository: PsyncSessionRepository = JdbcPsyncSessionRepository(dataSource),
             clock: Clock = Clock.systemUTC(),
+            broadcaster: PsyncBroadcaster? = null,
+            subscriptions: Boolean = false,
         ): PsyncSessionService =
             PsyncSessionService(
                 repository = repository,
+                broadcaster = broadcaster,
+                subscriptionService =
+                    if (subscriptions) {
+                        com.pynapli.server.subscriptions.SubscriptionService(
+                            com.pynapli.server.subscriptions
+                                .JdbcSubscriptionRepository(dataSource),
+                        )
+                    } else {
+                        null
+                    },
                 deckGenerator =
                     object : PsyncDeckGenerator {
                         override suspend fun rankCandidates(
@@ -214,6 +229,81 @@ class PsyncLifecycleP2IntegrationTest :
 
                 assertEquals(3, svc.get(sessionId, initiator).deckSize)
                 assertEquals(1, svc.getRecap(sessionId, initiator).profilesReviewed)
+            }
+        }
+
+        // ---- M3: an empty deal is not a dead end ------------------------------------------------------
+
+        "an empty deal clears both Start taps, says nobody matched, and tells the other partner" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val broadcaster = PsyncBroadcaster(replay = 64)
+                val pool = mutableListOf<UUID>()
+                val svc = service(pool, broadcaster = broadcaster)
+                val sessionId = svc.readySession(initiator, partner)
+                svc.start(sessionId, initiator)
+                val before = broadcaster.deltas.replayCache.size
+
+                val refused = assertFailsWith<PsyncException> { svc.start(sessionId, partner) }
+
+                assertEquals("PSYNC_DECK_EMPTY", refused.code)
+                val session = svc.get(sessionId, initiator)
+                assertEquals("ready", session.status)
+                assertTrue(session.deckEmpty)
+                assertTrue(session.participants.none { it.started }, "nobody is left waiting on a deck")
+                assertTrue(session.participants.all { it.approved }, "the agreed setup still stands")
+                val told = broadcaster.deltas.replayCache.drop(before)
+                assertEquals(listOf(initiator), told.filter { it.type == PsyncBroadcaster.SESSION_UPDATED }.map { it.recipientUserId })
+
+                // Somebody new turns up: tapping Start again deals, and the empty mark goes.
+                pool += seedTarget("Newcomer")
+                svc.start(sessionId, initiator)
+                val active = svc.start(sessionId, partner)
+                assertEquals("active", active.status)
+                assertFalse(active.deckEmpty)
+            }
+        }
+
+        "after an empty deal a new setup with a new deck size clears the mark and asks the partner again" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(emptyList())
+                val sessionId = svc.readySession(initiator, partner)
+                svc.start(sessionId, initiator)
+                assertFailsWith<PsyncException> { svc.start(sessionId, partner) }
+
+                val suggested =
+                    svc.suggestFilters(
+                        sessionId,
+                        partner,
+                        SuggestPsyncFiltersRequestDto(filters = SwipeDeckRequestDto(radiusMeters = 100_000), deckSize = 10),
+                    )
+
+                assertEquals("configuring", suggested.status)
+                assertFalse(suggested.deckEmpty)
+                assertEquals(10, suggested.deckSize)
+                assertEquals("ready", svc.accept(sessionId, initiator).status)
+            }
+        }
+
+        "a suggested deck size is checked like the one at create" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                // No subscription rows: the initiator is Free, whose decks stop at 10.
+                val svc = service(emptyList(), subscriptions = true)
+                val sessionId = UUID.fromString(svc.create(initiator, CreatePsyncSessionRequestDto(deckSize = 10)).id)
+
+                val overTier =
+                    assertFailsWith<PsyncException> {
+                        svc.suggestFilters(sessionId, partner, SuggestPsyncFiltersRequestDto(SwipeDeckRequestDto(), deckSize = 25))
+                    }
+                assertEquals("PSYNC_DECK_SIZE_NOT_ALLOWED", overTier.code)
+                val outOfRange =
+                    assertFailsWith<PsyncException> {
+                        svc.suggestFilters(sessionId, partner, SuggestPsyncFiltersRequestDto(SwipeDeckRequestDto(), deckSize = 51))
+                    }
+                assertEquals("INVALID_PSYNC_DECK_SIZE", outOfRange.code)
+                assertEquals(10, svc.get(sessionId, initiator).deckSize)
             }
         }
 

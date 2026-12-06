@@ -58,15 +58,16 @@ interface PsyncSessionRepository {
     ): MutateOutcome
 
     /**
-     * Atomically replace the session filters, set status='configuring', and reset all
-     * participants approved=false EXCEPT the suggester (approved=true, consent=accepted).
-     * Locks the session row.
+     * Atomically replace the session filters (and the deck size, when [deckSize] is given), set
+     * status='configuring', clear an earlier empty deal (P-2 M3), and reset all participants
+     * approved=false EXCEPT the suggester (approved=true, consent=accepted). Locks the session row.
      */
     suspend fun suggestFilters(
         sessionId: UUID,
         userId: UUID,
         filtersJson: String,
         now: Instant,
+        deckSize: Int? = null,
     ): MutateOutcome
 
     /**
@@ -110,6 +111,17 @@ interface PsyncSessionRepository {
         sessionId: UUID,
         travelLocationId: UUID?,
         locationLabel: String?,
+        now: Instant,
+    ): MutateOutcome = MutateOutcome.InvalidState
+
+    /**
+     * P-2 M3: both partners tapped Start but no deck could be dealt. If the session is still `ready`,
+     * clear both Start taps (approvals stand) and, when [deckEmpty], record that nobody matched this
+     * setup. [MutateOutcome.InvalidState] when it has moved on. Locks the row.
+     */
+    suspend fun resetAfterFailedDeal(
+        sessionId: UUID,
+        deckEmpty: Boolean,
         now: Instant,
     ): MutateOutcome = MutateOutcome.InvalidState
 

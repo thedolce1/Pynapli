@@ -15,6 +15,8 @@ data class CreatePsyncSessionRequestDto(
 @Serializable
 data class SuggestPsyncFiltersRequestDto(
     val filters: SwipeDeckRequestDto,
+    // A different deck size to propose with the filters (P-2 M3); null keeps the current one.
+    val deckSize: Int? = null,
 )
 
 @Serializable
@@ -45,6 +47,9 @@ data class PsyncSessionDto(
     val locationLabel: String? = null,
     // Paused because this participant's connection dropped; it resumes when they're back.
     val autoPausedUserId: String? = null,
+    // P-2 M3: both tapped Start and nobody matched this setup. The session is back to 'ready' with
+    // both Start taps cleared; the couple can change the filters or deck size, or try again.
+    val deckEmpty: Boolean = false,
 )
 
 @Serializable

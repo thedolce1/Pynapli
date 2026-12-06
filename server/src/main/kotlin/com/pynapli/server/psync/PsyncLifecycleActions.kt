@@ -163,17 +163,28 @@ internal class PsyncLifecycleActions(
     ): PsyncSessionDto {
         // The re-suggested filters are validated and age-gated for the suggester, like the first set.
         requirePsyncFiltersAllowed(request.filters) { ageVerified(userId) }
-        repository
-            .findById(sessionId)
+        val existing = repository.findById(sessionId)
+        existing
             ?.participants
             ?.filter { it.userId != userId }
             ?.forEach { other -> requirePartnerAgeVerifiedForLifestyle(request.filters, other.userId) }
+        // P-2 M3: a new deck size, checked like the one at create (the cap is the initiator's tier).
+        request.deckSize?.let { deckSize ->
+            requirePsyncDeckSize(deckSize)
+            val initiator = existing?.initiatorUserId
+            if (initiator != null && subscriptionService != null && deckSize > subscriptionService.getPolicy(initiator).psyncMaxDeckSize) {
+                throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
+            }
+        }
         val filtersJson =
             json.encodeToString(
                 SwipeDeckRequestDto.serializer(),
                 request.filters.copy(cursor = null),
             )
-        return repository.suggestFilters(sessionId, userId, filtersJson, clock.instant()).toDtoOrThrow().also { tellPartner(it, userId) }
+        return repository
+            .suggestFilters(sessionId, userId, filtersJson, clock.instant(), request.deckSize)
+            .toDtoOrThrow()
+            .also { tellPartner(it, userId) }
     }
 
     /**

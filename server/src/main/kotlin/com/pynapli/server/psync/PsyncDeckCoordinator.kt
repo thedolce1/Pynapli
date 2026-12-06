@@ -37,7 +37,7 @@ internal class PsyncDeckCoordinator(
         session: PsyncSession,
     ): PsyncSessionRepository.MutateOutcome {
         val partnerId = session.partnerIdForInitiator() ?: throw PsyncException("PSYNC_INVALID_STATE")
-        val generator = deckGenerator ?: throw PsyncException("PSYNC_DECK_EMPTY")
+        val generator = deckGenerator ?: throw PsyncException(PSYNC_DECK_EMPTY)
 
         val oversample = (session.deckSize * 2).coerceAtMost(PSYNC_MAX_RANK_LIMIT)
         // Partner minis and the Linked / verified-couples filters hold for BOTH partners (PSYNC_SPEC).
@@ -65,7 +65,7 @@ internal class PsyncDeckCoordinator(
                 .distinctBy { it.userId }
                 .take(session.deckSize)
                 .toList()
-        if (deckCards.isEmpty()) throw PsyncException("PSYNC_DECK_EMPTY")
+        if (deckCards.isEmpty()) throw PsyncException(PSYNC_DECK_EMPTY)
 
         val now = clock.instant()
         val deckSessionId = UUID.randomUUID()

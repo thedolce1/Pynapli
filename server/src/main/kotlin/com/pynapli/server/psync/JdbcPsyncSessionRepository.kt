@@ -47,7 +47,8 @@ class JdbcPsyncSessionRepository(
         userId: UUID,
         filtersJson: String,
         now: Instant,
-    ): MutateOutcome = dataSource.suggestPsyncFilters(json, sessionId, userId, filtersJson, now)
+        deckSize: Int?,
+    ): MutateOutcome = dataSource.suggestPsyncFilters(json, sessionId, userId, filtersJson, now, deckSize)
 
     override suspend fun leave(
         sessionId: UUID,
@@ -75,6 +76,12 @@ class JdbcPsyncSessionRepository(
         locationLabel: String?,
         now: Instant,
     ): MutateOutcome = dataSource.resetPsyncLocation(json, sessionId, travelLocationId, locationLabel, now)
+
+    override suspend fun resetAfterFailedDeal(
+        sessionId: UUID,
+        deckEmpty: Boolean,
+        now: Instant,
+    ): MutateOutcome = dataSource.resetPsyncAfterFailedDeal(json, sessionId, deckEmpty, now)
 
     override suspend fun start(
         sessionId: UUID,
