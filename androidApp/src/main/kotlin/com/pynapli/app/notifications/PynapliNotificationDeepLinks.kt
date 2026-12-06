@@ -91,7 +91,12 @@ object PynapliNotificationDeepLinks {
             "tonight_check_in_proposed",
             "tonight_check_in_declined",
             -> AppDeepLinkStateHolder.TARGET_TONIGHT
-            "psync_invite" -> AppDeepLinkStateHolder.TARGET_PSYNC
+            // P-3: the session pushes carry target=psync too; this is only the fallback.
+            "psync_invite",
+            "psync_deck_ready",
+            "psync_partner_finished",
+            "psync_results",
+            -> AppDeepLinkStateHolder.TARGET_PSYNC
             // Safety check-in: Playing Tonight with the safety sheet open.
             "safety_check_in_due",
             "safety_overdue_self",

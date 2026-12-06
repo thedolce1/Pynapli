@@ -235,6 +235,8 @@ class PsyncStateHolder(
         _state.update { it.copy(errorMessage = null, errorCode = null) }
         when (val result = repository.submitAction(sessionId, cardToken, action)) {
             is AppResult.Success -> {
+                // P-3: this like was the second on the card. The partner hears it from the realtime delta.
+                if (result.value.bothLiked) markBothLiked(cardToken, announce = !result.value.sessionCompleted)
                 if (result.value.sessionCompleted) {
                     // That was the last decision of the deck: show the recap.
                     _state.update { current -> current.copy(session = current.session?.copy(status = "completed")) }
@@ -258,6 +260,42 @@ class PsyncStateHolder(
             }
         }
     }
+
+    /** P-3: mark a card both partners liked, and say so once ("You both liked Sam."). */
+    private fun markBothLiked(
+        cardToken: String,
+        announce: Boolean,
+    ) {
+        val card = _state.value.deck.firstOrNull { it.cardToken == cardToken } ?: return
+        if (card.bothLiked) return // already said (the delta's refetch got here first)
+        _state.update { current ->
+            current.copy(
+                deck = current.deck.map { if (it.cardToken == cardToken) it.copy(bothLiked = true) else it },
+                notice = if (announce) psyncBothLikedNotice(card.displayName) else current.notice,
+            )
+        }
+    }
+
+    /**
+     * P-3: the partner's like just made a card "both liked". The delta says nothing about which card, so
+     * refetch the deck and announce a card that has newly become both-liked. The server only ever sets it
+     * for a card the viewer liked too, so this never reveals a partner's lone like or a pass.
+     */
+    private suspend fun revealBothLiked() =
+        onSession { sessionId ->
+            val known = _state.value.deck.filter { it.bothLiked }.map { it.userId }.toSet()
+            when (val result = repository.loadDeck(sessionId)) {
+                is AppResult.Success -> {
+                    val deck = result.value.cards.map { card -> card.toUi() }
+                    val fresh = deck.firstOrNull { it.bothLiked && it.userId !in known }
+                    _state.update { current ->
+                        current.copy(deck = deck, notice = fresh?.let { psyncBothLikedNotice(it.displayName) } ?: current.notice)
+                    }
+                }
+                // The session may have ended meanwhile: the canonical refetch follows it.
+                is AppResult.Failure -> refresh()
+            }
+        }
 
     private fun setViewerAction(
         cardToken: String,
@@ -312,6 +350,7 @@ class PsyncStateHolder(
                 if (sessionId == currentSessionId) _state.update { it.copy(partnerFinished = true) }
                 refresh()
             }
+            DELTA_BOTH_LIKED -> if (sessionId == currentSessionId) revealBothLiked() else refresh()
             else -> refresh()
         }
     }
@@ -403,6 +442,7 @@ class PsyncStateHolder(
         const val DECK_EMPTY = "PSYNC_DECK_EMPTY"
         const val LOCATION_CHANGED_MESSAGE = "Where you're swiping changed since you both agreed. Take another look and agree again."
         const val DELTA_PARTNER_FINISHED = "partner_finished"
+        const val DELTA_BOTH_LIKED = "both_liked"
         val SESSION_GONE_CODES = setOf("PSYNC_INVALID_STATE", "PSYNC_SESSION_NOT_FOUND")
     }
 }

@@ -56,7 +56,7 @@ private fun card(token: String): PsyncDeckCardDto =
 
 private class StaticPsyncRepository(
     var current: PsyncSessionDto?,
-    private val deck: List<PsyncDeckCardDto> = emptyList(),
+    var deck: List<PsyncDeckCardDto> = emptyList(),
     private val recap: PsyncRecapDto? = null,
     private val maxDeckSize: Int? = null,
 ) : PsyncRepository {
@@ -379,6 +379,62 @@ class PsyncSessionScreenTest {
             // The together match opens that person's profile.
             onNodeWithTag(PsyncSessionTags.togetherMatchRow("t-a")).assertIsDisplayed()
             onNodeWithTag(PsyncSessionTags.START_ANOTHER_BUTTON).assertExists()
+            // P-3: a session resolved since F1 makes no solo matches; zero or unshared counts are not shown.
+            onNodeWithText("Your solo matches").assertDoesNotExist()
+            onNodeWithText("Their solo matches").assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anOlderSessionsSoloMatchesStillShowWhenThereAreSome() =
+        runComposeUiTest {
+            val recap =
+                PsyncRecapDto(
+                    sessionId = "s-1",
+                    status = "completed",
+                    profilesReviewed = 2,
+                    bothLikedCount = 0,
+                    togetherMatchCount = 0,
+                    soloMatchCount = 1,
+                    partnerSoloMatchCount = 0,
+                    filtersSummary = "25km",
+                )
+            val repo = StaticPsyncRepository(current = session("active"), recap = recap)
+            val stateHolder = holder(repo)
+            kotlinx.coroutines.runBlocking { stateHolder.refresh() }
+            repo.current = session("completed")
+            setContent { PsyncSessionScreen(stateHolder = stateHolder, onBack = {}) }
+            waitForIdle()
+
+            onNodeWithText("Your solo matches").assertExists()
+            // Shared but zero: still not shown.
+            onNodeWithText("Their solo matches").assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun thePartnersLikeShowsACalmYouBothLiked() =
+        runComposeUiTest {
+            val liked =
+                PsyncDeckCardDto(
+                    card = SwipeCardDto(userId = "t-a", displayName = "Sam Rivera", rankToken = "r"),
+                    cardToken = "a",
+                    viewerAction = "like",
+                )
+            val repo = StaticPsyncRepository(current = session("active"), deck = listOf(liked, card("b")))
+            val stateHolder = holder(repo)
+            kotlinx.coroutines.runBlocking { stateHolder.refresh() }
+            // The partner's like lands: the server marks the viewer's card and sends both_liked.
+            repo.deck = listOf(liked.copy(bothLiked = true), card("b"))
+            kotlinx.coroutines.runBlocking { stateHolder.onRealtimeDelta("s-1", "both_liked") }
+
+            // The notice clears itself after a few seconds; hold the clock so it can be read.
+            mainClock.autoAdvance = false
+            setContent { PsyncSessionScreen(stateHolder = stateHolder, onBack = {}) }
+            mainClock.advanceTimeBy(100)
+
+            onNodeWithTag(PsyncSessionTags.NOTICE).assertExists()
+            onNodeWithText("You both liked Sam.").assertExists()
         }
 
     // ---- P-2 ---------------------------------------------------------------------------------------
