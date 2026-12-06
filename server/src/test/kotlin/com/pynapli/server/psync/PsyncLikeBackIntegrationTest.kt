@@ -1,12 +1,17 @@
 package com.pynapli.server.psync
 
+import com.pynapli.server.activity.ActivityEventRecord
+import com.pynapli.server.activity.ActivityFeedQuery
+import com.pynapli.server.activity.ActivityRepository
 import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.activity.JdbcActivityRepository
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.contactblocks.JdbcContactBlockVisibility
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.notifications.JdbcNotificationRepository
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationService
+import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.swipe.JdbcLikeBackOfferLookup
@@ -14,6 +19,7 @@ import com.pynapli.server.swipe.JdbcMatchSideEffectLiveness
 import com.pynapli.server.swipe.JdbcSwipeRepository
 import com.pynapli.server.swipe.MatchSideEffectDelivery
 import com.pynapli.server.swipe.SwipeException
+import com.pynapli.server.swipe.SwipeLikeCap
 import com.pynapli.server.swipe.SwipeService
 import com.pynapli.server.swipe.dealtRequest
 import com.pynapli.server.swipe.likeWindow
@@ -23,9 +29,15 @@ import com.pynapli.shared.network.dto.LikeBackRequestDto
 import com.pynapli.shared.network.dto.RegisterPushDeviceRequestDto
 import com.pynapli.shared.network.dto.SwipeAction
 import io.kotest.core.spec.style.StringSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -59,6 +71,7 @@ class PsyncLikeBackIntegrationTest :
         }
 
         val notifications by lazy { NotificationService(JdbcNotificationRepository(dataSource)) }
+        val contactTokens = ContactBlockTokens.localDevelopment()
 
         fun activityService(plans: Boolean) =
             ActivityService(
@@ -68,13 +81,16 @@ class PsyncLikeBackIntegrationTest :
 
         // plans = true: the real plans (no subscription row: Free, like cap 50, Likes You reveal 1).
         // plans = false: nothing metered and every liker revealed.
+        // The real block and "Hide from people you know" gates, so the service-side checks really run.
         fun swipeService(plans: Boolean = true) =
             SwipeService(
                 repository = JdbcSwipeRepository(dataSource),
+                blockRepository = JdbcBlockRepository(dataSource),
                 notificationPublisher = notifications,
                 subscriptionService = if (plans) SubscriptionService(JdbcSubscriptionRepository(dataSource)) else null,
                 activityService = activityService(plans),
                 matchSideEffectLiveness = JdbcMatchSideEffectLiveness(dataSource),
+                contactBlockVisibility = JdbcContactBlockVisibility(dataSource, contactTokens),
             )
 
         // A push row is only written for someone with a device.
@@ -336,6 +352,345 @@ class PsyncLikeBackIntegrationTest :
                 assertFalse(lookup.likeBackOffered(viewer, newer), "already matched")
             }
         }
+
+        "the profile's Like back offer does the same feed work whether or not the person liked the viewer" {
+            runBlocking {
+                val (older, newer, stranger, viewer) = seed("Olive", "Nina", "Sid", "Vic")
+                val service = swipeService(plans = true)
+                service.submitAction(older, service.dealtRequest(older, viewer, SwipeAction.LIKE, UUID.randomUUID()))
+                service.submitAction(newer, service.dealtRequest(newer, viewer, SwipeAction.LIKE, UUID.randomUUID()))
+                val inner = JdbcActivityRepository(dataSource, contactBlockTokens = contactTokens)
+                val feedReads = AtomicInteger(0)
+                val counting =
+                    object : ActivityRepository by inner {
+                        override suspend fun listActivity(query: ActivityFeedQuery): List<ActivityEventRecord> {
+                            feedReads.incrementAndGet()
+                            return inner.listActivity(query)
+                        }
+                    }
+                val subscriptions = SubscriptionService(JdbcSubscriptionRepository(dataSource))
+                val lookup =
+                    JdbcLikeBackOfferLookup(
+                        dataSource = dataSource,
+                        activityService = ActivityService(counting, subscriptionService = subscriptions),
+                        subscriptionService = subscriptions,
+                    )
+
+                suspend fun readsFor(liker: UUID): Pair<Boolean, Int> {
+                    feedReads.set(0)
+                    val offered = lookup.likeBackOffered(viewer, liker)
+                    return offered to feedReads.get()
+                }
+
+                val (strangerOffered, strangerReads) = readsFor(stranger)
+                val (hiddenOffered, hiddenReads) = readsFor(older)
+                val (revealedOffered, revealedReads) = readsFor(newer)
+
+                assertFalse(strangerOffered)
+                assertFalse(hiddenOffered)
+                assertTrue(revealedOffered)
+                assertTrue(strangerReads > 0, "a capped viewer's reveal set is read even when nobody liked them")
+                assertEquals(strangerReads, hiddenReads, "a hidden liker costs what a stranger costs")
+                assertEquals(strangerReads, revealedReads, "a revealed liker costs what a stranger costs")
+            }
+        }
+
+        // ---- R1: forged or foreign sessions ---------------------------------------------------------------
+
+        "a forged or foreign pairSessionId is refused with the same answer, and nothing is written" {
+            runBlocking {
+                val (a, b, target, other, stranger) = seed("Ava", "Ben", "Tess", "Otto", "Sid")
+                val sessionId = resolveSharedLike(a, b, target)
+                val service = swipeService(plans = false)
+
+                val refusals =
+                    listOf(
+                        // The viewer is one of the session's participants.
+                        a to LikeBackRequestDto(b.toString(), pairSessionId = sessionId.toString()),
+                        // The card's person is not in that session.
+                        target to LikeBackRequestDto(stranger.toString(), pairSessionId = sessionId.toString()),
+                        // A real session, but its likes went to someone else.
+                        other to LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString()),
+                        // No such session.
+                        target to LikeBackRequestDto(a.toString(), pairSessionId = UUID.randomUUID().toString()),
+                        // Not a session id at all.
+                        target to LikeBackRequestDto(a.toString(), pairSessionId = "not-a-uuid"),
+                    ).map { (viewer, request) -> assertFailsWith<SwipeException> { service.likeBack(viewer, request) }.code }
+
+                assertEquals(List(refusals.size) { "LIKE_BACK_NOT_AVAILABLE" }, refusals)
+                assertEquals(0, matchesBetween(other, a))
+                assertEquals(0, matchesBetween(target, a))
+                assertEquals(0, matchesBetween(target, stranger))
+                assertEquals(0, dataSource.p3bCount("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id IN (?, ?)", other, target))
+                assertEquals(0, togetherRows(sessionId, target))
+            }
+        }
+
+        "a Free member whose Likes You does not reveal the couple's card is refused and pays nothing" {
+            runBlocking {
+                val (a, b, target, newer) = seed("Ava", "Ben", "Tess", "Nina")
+                val sessionId = resolveSharedLike(a, b, target)
+                // A newer like takes the one Free reveal.
+                val service = swipeService(plans = true)
+                service.submitAction(newer, service.dealtRequest(newer, target, SwipeAction.LIKE, UUID.randomUUID()))
+                assertEquals(newer.toString(), flirts(target, plans = true).single().actorUserId)
+
+                val refused =
+                    assertFailsWith<SwipeException> {
+                        service.likeBack(target, LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString()))
+                    }
+
+                assertEquals("LIKE_BACK_NOT_AVAILABLE", refused.code)
+                assertEquals(0, matchesBetween(target, a))
+                assertEquals(0, matchesBetween(target, b))
+                assertNull(dataSource.likeWindow(target), "nothing counted")
+            }
+        }
+
+        "the like cap reached inside the couple's transaction rolls everything back" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                // The window filled between the service's pre-check and the transaction.
+                dataSource.p3bExec("INSERT INTO swipe_like_windows (user_id, window_started_at, used) VALUES (?, now(), 1)", target)
+
+                val result =
+                    JdbcSwipeRepository(dataSource).pairLikeBack(
+                        viewerUserId = target,
+                        sessionId = sessionId,
+                        partnerUserIds = listOf(a, b),
+                        travelLocationId = null,
+                        likeCap = SwipeLikeCap(limit = 1, window = Duration.ofHours(24)),
+                        now = Instant.now(),
+                    )
+
+                assertNotNull(result)
+                assertTrue(result.likeCapReached)
+                assertTrue(result.matches.isEmpty())
+                assertEquals(0, matchesBetween(target, a))
+                assertEquals(0, matchesBetween(target, b))
+                assertEquals(0, togetherRows(sessionId, target))
+                assertEquals(0, dataSource.p3bCount("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ?", target))
+                assertEquals(1, dataSource.likeWindow(target)?.second, "the window is as it was")
+            }
+        }
+
+        "answering the couple's card charges nothing when no answerable partner is new" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                val service = swipeService(plans = true)
+                // The target (not together-open) answers A alone: one like, A matched.
+                assertEquals(a.toString(), service.likeBack(target, LikeBackRequestDto(a.toString())).match?.matchedUserId)
+                assertEquals(1, dataSource.likeWindow(target)?.second)
+                // B's like then lapses.
+                dataSource.p3bExec("UPDATE swipe_actions SET rewound_at = now() WHERE actor_user_id = ? AND target_user_id = ?", b, target)
+
+                val response = service.likeBack(target, LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString()))
+
+                assertEquals(a.toString(), response.match?.matchedUserId)
+                assertNull(response.pairMatch)
+                assertEquals(1, dataSource.likeWindow(target)?.second, "nothing new matched, so nothing charged")
+                assertEquals(0, matchesBetween(target, b))
+                assertEquals(0, togetherRows(sessionId, target))
+            }
+        }
+
+        "answering the couple's card replaces the member's earlier pass on a partner" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                val service = swipeService(plans = false)
+                service.submitAction(target, service.dealtRequest(target, a, SwipeAction.PASS, UUID.randomUUID()))
+
+                val response = service.likeBack(target, LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString()))
+
+                assertEquals(setOf(a.toString(), b.toString()), setOfNotNull(response.match?.matchedUserId, response.pairMatch?.matchedUserId))
+                assertEquals(1, matchesBetween(target, a))
+                assertEquals(1, togetherRows(sessionId, target))
+                assertEquals(
+                    0,
+                    dataSource.p3bCount("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND action = 'pass' AND rewound_at IS NULL", target, a),
+                )
+                assertEquals(
+                    1,
+                    dataSource.p3bCount(
+                        "SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND action = 'pass' AND retired_reason = 'replaced_by_like_back'",
+                        target,
+                        a,
+                    ),
+                )
+            }
+        }
+
+        "two overlapping answers to the couple's card charge one like and make each match and the together row once" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                val service = swipeService(plans = true)
+                val request = LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString())
+
+                val results =
+                    coroutineScope {
+                        (1..2).map { async(Dispatchers.IO) { runCatching { service.likeBack(target, request) } } }.awaitAll()
+                    }
+
+                assertTrue(results.any { it.isSuccess }, "at least one answer lands: ${results.mapNotNull { it.exceptionOrNull()?.message }}")
+                assertEquals(1, dataSource.likeWindow(target)?.second, "one like for the card")
+                assertEquals(1, matchesBetween(target, a))
+                assertEquals(1, matchesBetween(target, b))
+                assertEquals(1, togetherRows(sessionId, target))
+                assertEquals(2, dataSource.p3bCount("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND action = 'like' AND rewound_at IS NULL", target), "one like per partner")
+                assertEquals(1, matchPushesTo(a))
+                assertEquals(1, matchPushesTo(b))
+            }
+        }
+
+        // ---- R2: when the other partner is not matched ---------------------------------------------------
+
+        "R2 skips the other partner the member has a live Swipe pass on" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                dataSource.p3bSetTogetherEnabled(target)
+                val service = swipeService(plans = false)
+                service.submitAction(target, service.dealtRequest(target, b, SwipeAction.PASS, UUID.randomUUID()))
+
+                val response = service.submitAction(target, service.dealtRequest(target, a, SwipeAction.LIKE, UUID.randomUUID()))
+
+                assertEquals(a.toString(), response.match?.matchedUserId)
+                assertNull(response.pairMatch)
+                assertEquals(0, matchesBetween(target, b))
+                assertEquals(0, togetherRows(sessionId, target))
+            }
+        }
+
+        listOf("the member hides from them", "they hide from the member").forEach { direction ->
+            "R2 skips the other partner when $direction (Hide from people you know)" {
+                runBlocking {
+                    val (a, b, target) = seed("Ava", "Ben", "Tess")
+                    val sessionId = resolveSharedLike(a, b, target)
+                    dataSource.p3bSetTogetherEnabled(target)
+                    // Seeded after resolution: a delivered like can exempt a pair from an earlier rule.
+                    if (direction == "the member hides from them") {
+                        dataSource.p3bContactBlock(blocker = target, hiddenFromToken = contactTokens.targetToken(b))
+                    } else {
+                        dataSource.p3bContactBlock(blocker = b, hiddenFromToken = contactTokens.targetToken(target))
+                    }
+                    val service = swipeService(plans = false)
+
+                    val response = service.submitAction(target, service.dealtRequest(target, a, SwipeAction.LIKE, UUID.randomUUID()))
+
+                    assertEquals(a.toString(), response.match?.matchedUserId)
+                    assertNull(response.pairMatch)
+                    assertEquals(0, matchesBetween(target, b))
+                    assertEquals(0, togetherRows(sessionId, target))
+                    assertEquals(0, matchPushesTo(b))
+                }
+            }
+        }
+
+        listOf("reported", "hid").forEach { act ->
+            "R2 skips the other partner who $act the member" {
+                runBlocking {
+                    val (a, b, target) = seed("Ava", "Ben", "Tess")
+                    val sessionId = resolveSharedLike(a, b, target)
+                    dataSource.p3bSetTogetherEnabled(target)
+                    if (act == "reported") dataSource.p3bReport(reporter = b, reported = target) else dataSource.p3bHide(hider = b, hidden = target)
+                    val service = swipeService(plans = false)
+
+                    val response = service.submitAction(target, service.dealtRequest(target, a, SwipeAction.LIKE, UUID.randomUUID()))
+
+                    assertEquals(a.toString(), response.match?.matchedUserId)
+                    assertNull(response.pairMatch)
+                    assertEquals(0, matchesBetween(target, b))
+                    assertEquals(0, togetherRows(sessionId, target))
+                }
+            }
+        }
+
+        // ---- L2: one answerable rule for the feed, the profile and every like-back ------------------------
+
+        listOf("the member hid them", "they reported the member").forEach { case ->
+            "an individual like-back is refused, and not offered, when $case" {
+                runBlocking {
+                    val (liker, viewer) = seed("Lea", "Vic")
+                    val service = swipeService(plans = false)
+                    service.submitAction(liker, service.dealtRequest(liker, viewer, SwipeAction.LIKE, UUID.randomUUID()))
+                    if (case == "the member hid them") dataSource.p3bHide(hider = viewer, hidden = liker) else dataSource.p3bReport(reporter = liker, reported = viewer)
+                    val lookup = JdbcLikeBackOfferLookup(dataSource = dataSource, activityService = activityService(plans = false), subscriptionService = null)
+
+                    assertFalse(lookup.likeBackOffered(viewer, liker))
+                    assertTrue(flirts(viewer, plans = false).none { it.actorUserId == liker.toString() && it.likeBackAvailable == true })
+                    val refused = assertFailsWith<SwipeException> { service.likeBack(viewer, LikeBackRequestDto(liker.toString())) }
+                    assertEquals("LIKE_BACK_NOT_AVAILABLE", refused.code)
+                    assertEquals(0, matchesBetween(viewer, liker))
+                }
+            }
+        }
+
+        // ---- L4: an unlinked couple ----------------------------------------------------------------------
+
+        "after the couple unlinks, answering their card makes ordinary matches without the together row" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                dataSource.p3bUnlink(a, b)
+
+                val response = swipeService(plans = false).likeBack(target, LikeBackRequestDto(a.toString(), pairSessionId = sessionId.toString()))
+
+                assertEquals(setOf(a.toString(), b.toString()), setOfNotNull(response.match?.matchedUserId, response.pairMatch?.matchedUserId))
+                assertEquals(1, matchesBetween(target, a))
+                assertEquals(1, matchesBetween(target, b))
+                assertEquals(0, togetherRows(sessionId, target))
+            }
+        }
+
+        "after the couple unlinks, R2 still matches the other partner but writes no together row" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                dataSource.p3bSetTogetherEnabled(target)
+                dataSource.p3bUnlink(a, b)
+                val service = swipeService(plans = false)
+
+                val response = service.submitAction(target, service.dealtRequest(target, a, SwipeAction.LIKE, UUID.randomUUID()))
+
+                assertEquals(a.toString(), response.match?.matchedUserId)
+                assertEquals(b.toString(), response.pairMatch?.matchedUserId)
+                assertEquals(0, togetherRows(sessionId, target))
+            }
+        }
+
+        // ---- R3: paging the feed -------------------------------------------------------------------------
+
+        "paging folds a couple across an interleaved row, never exceeds the limit, and never skips or repeats a row" {
+            runBlocking {
+                val (a, b, other, older, target) = seed("Ava", "Ben", "Kai", "Olive", "Tess")
+                val session = UUID.randomUUID().toString()
+                // Newest first: A (couple), Kai, B (couple), Olive.
+                dataSource.p3bLikeEvent(target, a, minutesAgo = 1, pair = b, session = session)
+                dataSource.p3bLikeEvent(target, other, minutesAgo = 2)
+                dataSource.p3bLikeEvent(target, b, minutesAgo = 3, pair = a, session = session)
+                dataSource.p3bLikeEvent(target, older, minutesAgo = 4)
+                val activity = activityService(plans = false)
+
+                for (limit in 1..3) {
+                    val pages = mutableListOf<List<ActivityEventDto>>()
+                    var cursor: String? = null
+                    do {
+                        val page = activity.listActivity(target, limit = limit, tabText = "flirts", cursorText = cursor)
+                        assertTrue(page.items.size <= limit, "limit $limit: a page of ${page.items.size}")
+                        pages += page.items
+                        cursor = page.nextCursor
+                    } while (cursor != null && pages.size < 10)
+                    val rows = pages.flatten()
+
+                    assertEquals(listOf(a.toString(), other.toString(), older.toString()), rows.map { it.actorUserId }, "limit $limit")
+                    assertEquals(b.toString(), rows.first().pairUserId, "limit $limit: the couple is one row")
+                }
+            }
+        }
     })
 
 /** An active Psync session of [a] and [b] (linked) over one card, [target], liked by both. */
@@ -414,6 +769,68 @@ private fun DataSource.p3bSetTogetherEnabled(userId: UUID) =
         """.trimIndent(),
         userId,
     )
+
+/** "Hide from people you know": [blocker] hides from the member whose target token is [hiddenFromToken]. */
+private fun DataSource.p3bContactBlock(
+    blocker: UUID,
+    hiddenFromToken: String,
+) = p3bExec(
+    "INSERT INTO contact_blocks (id, blocker_user_id, email_token, target_token) VALUES (?, ?, ?, ?)",
+    UUID.randomUUID(),
+    blocker,
+    "email-token-${UUID.randomUUID()}",
+    hiddenFromToken,
+)
+
+private fun DataSource.p3bReport(
+    reporter: UUID,
+    reported: UUID,
+) = p3bExec(
+    "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, category, status) VALUES (?, ?, ?, 'profile', 'spam_or_fake_profile', 'open')",
+    UUID.randomUUID(),
+    reporter,
+    reported,
+)
+
+private fun DataSource.p3bHide(
+    hider: UUID,
+    hidden: UUID,
+) = p3bExec("INSERT INTO user_hidden_profiles (id, hider_user_id, hidden_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), hider, hidden)
+
+/** The couple unlinks, as ProfileLink unlink writes it (both rows). */
+private fun DataSource.p3bUnlink(
+    a: UUID,
+    b: UUID,
+) = p3bExec(
+    "UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)",
+    a,
+    b,
+    b,
+    a,
+)
+
+/** A Likes You row from [actor] to [recipient] at an explicit time; with [pair], one half of a couple's card. */
+private fun DataSource.p3bLikeEvent(
+    recipient: UUID,
+    actor: UUID,
+    minutesAgo: Int,
+    pair: UUID? = null,
+    session: String? = null,
+) = p3bExec(
+    "INSERT INTO activity_events (id, recipient_user_id, actor_user_id, event_type, metadata, first_occurred_at, last_counted_at, occurred_at) " +
+        "VALUES (?, ?, ?, 'swipe_like', " +
+        "CASE WHEN ?::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('pairUserId', ?::text, 'pairSessionId', ?::text) END, " +
+        "now() - make_interval(mins => ?), now() - make_interval(mins => ?), now() - make_interval(mins => ?))",
+    UUID.randomUUID(),
+    recipient,
+    actor,
+    pair?.toString().orEmpty(),
+    pair?.toString().orEmpty(),
+    session.orEmpty(),
+    minutesAgo,
+    minutesAgo,
+    minutesAgo,
+)
 
 private fun DataSource.p3bExec(
     sql: String,
