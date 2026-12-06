@@ -300,7 +300,8 @@ Rules:
 
 - Psync Activity must not expose individual private swipes.
 - Together matches can be visible to both linked partners.
-- Solo passthrough matches are private by default.
+- A like one partner made alone never reaches the target or the partner (F1, PSYNC_SPEC "Resolution and notifications (P-3)"). Solo passthrough matches from sessions before P-3 stay private by default.
+- Shared Psync likes reach the target's Likes You as one "liked you together" row, with one push per couple.
 - Session recap should show aggregate counts only.
 - Psync Score must not exist.
 

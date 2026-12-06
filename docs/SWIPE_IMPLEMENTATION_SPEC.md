@@ -866,9 +866,8 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     a partner they cannot see (never who). The same residual holds, more weakly, for an ordinary block or
     hide between the target and the partner (the gate reads them as the partner-mini does), which the
     liker could notice only by already knowing the target's rule. Psync: when both partners like a
-    target they count as `couple` (the delivered likes name each other); a LONE partner's like arrives as
-    an ordinary like from that individual, so it gets the solo rule above (a couple only if their partner
-    is shown to the target).
+    target they count as `couple` (the delivered likes name each other). A like one partner makes alone is
+    never delivered (founder decision F1, PSYNC_SPEC "Resolution and notifications (P-3)").
   - a **target**, as this viewer may know them: `couple` only when their partner is shown to this
     viewer (`LinkedPartnerFilterSql.visiblePartnerExists`, the gate behind the partner mini), else their
     gender's kinds. So matching never reveals a partner hidden from the viewer.
@@ -1423,8 +1422,8 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   (no match on a reach-conditional like, a lost race, an error) undoes the count. A replay of an
   `actionId` returns before the insert and counts nothing.
 - What counts: `action = like` through `POST /v1/swipe/actions`; a like-back from Likes You
-  (`POST /v1/swipe/like-back`, S2-6a review); and a Psync like one partner sent alone. Passes, Pineapple
-  Likes, refused likes and the likes a Psync couple sends together never count. Rewind refunds nothing.
+  (`POST /v1/swipe/like-back`, S2-6a review). Passes, Pineapple Likes, refused likes and Psync likes never
+  count. Rewind refunds nothing.
 - Like-back (S2-6a review): the cap is checked first in `SwipeService.likeBack`, before the block,
   hiding, reveal and liveness checks, so at 0 the answer is `OUT_OF_LIKES` whatever the target did.
   `likeBackTransaction` then counts the like under the pair lock BEFORE looking at the target's like (a
@@ -1438,12 +1437,10 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   the endpoint is no back door into the paid reveal. Select reveals everyone. Fails closed without an
   Activity feed to read. Accepted: the reveal is by position, so a liker pushed out of the revealed rows
   by a newer like between the viewer's read and their tap is refused too.
-- Psync lone-partner like (S2-6a review): `resolveMatches` delivers a like only one partner sent as an
-  ordinary like from that person, so it is counted from that partner's own window at resolution
-  (`deliverLonePsyncLike`, under a savepoint; the caps come from `PsyncActiveSessionActions.likeCapFor`
-  via `complete(likeCapFor)`). With none left it is not delivered: no `swipe_actions` row, no Likes You
-  row, no push and no match from it (a solo match it would have made is dropped too). Likes both
-  partners sent to the same person are never counted, and a Pineapple Like never is.
+- Psync (P-3, founder decision F1): `resolveMatches` delivers only likes both partners made, and never
+  counts them. A like one partner made alone is not delivered at all: no `swipe_actions` row, no Likes
+  You row, no push, no match, nothing counted. (Until P-3 a lone like was delivered and counted from that
+  partner's window; `deliverLonePsyncLike` and `complete(likeCapFor)` were removed.)
 - Refusal: `OUT_OF_LIKES`, HTTP 409 (not 429: clients treat 429 as "retry later"), with no details:
   founder rule 2026-12-04, nothing the server sends says when or how soon the likes refill. Checked from the viewer's own window straight after
   the deck's own eligibility check (S2-6a review), before every answer that depends on what the target

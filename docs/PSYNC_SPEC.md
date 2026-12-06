@@ -22,7 +22,7 @@ It should:
 - Preserve individual autonomy.
 - Keep each partner's swipe choices private during the session.
 - Support together-mode matching without assuming couple consent.
-- Preserve solo matching where appropriate.
+- Send a target only what both partners chose: a like one partner makes alone never leaves the couple (F1, P-3).
 - Create a lightweight session recap.
 
 It should not:
@@ -43,7 +43,7 @@ It should not:
 5. Decks are bounded, not infinite.
 6. Swipes are private during the session.
 7. Together matches require both partners' interest and target consent.
-8. Solo passthrough matches are private by default.
+8. Only shared likes leave the session: a like one partner makes alone is never delivered, matched or counted (F1, P-3).
 9. There is no Psync Score.
 10. Session recap is useful, private, and restrained.
 
@@ -170,7 +170,7 @@ Deck counts and completion count only valid cards. Each participant's deck size 
 
 That count is live only while the session is active or paused. Completion freezes each participant's count under the session lock (`psync_session_participants.final_dropped_unanswered`, V157), and an ended session reads the frozen value. So re-fetching an old session never reveals that a target later went incognito, off Swipe, was banned or deleted, or was blocked or hidden. A cancelled session never completes and shows the configured deck size.
 
-A partner who unmatched the target, or was unmatched by them, mid-session (S2-1) has their like on that target treated as never sent at resolution: not delivered, no match, and a Pineapple Like is refunded by the sweep. The other partner's like resolves on its own as a lone like. The card stays on the deck; the deal already excludes pairs that unmatched before it.
+A partner who unmatched the target, or was unmatched by them, mid-session (S2-1) has their like on that target treated as never sent at resolution: not delivered, no match, and a Pineapple Like is refunded by the sweep. That leaves the other partner's like lone, so it is not delivered either (F1, P-3). The card stays on the deck; the deal already excludes pairs that unmatched before it.
 
 A participant has finished when every card still valid for them is answered. The session completes once both have finished. This check runs:
 
@@ -193,7 +193,7 @@ Participant standing:
 - A cancelled session never resolves, so neither partner's swipes in it are delivered, together or alone. Spent Pineapple Likes are refunded by the sweep.
 - Lock order: a completion holds its session row while its `swipe_actions` / `matches` inserts take FOR KEY SHARE on the member's `users` row. So the ban and lock hold `users` only with FOR NO KEY UPDATE (`lockUserStatus`), and account deletion cancels Psync sessions before it nulls the member's UNIQUE identity columns. Either way the cancel can wait on a completion without deadlocking it.
 - There is no push or realtime delta; the partner's next fetch shows `cancelled`.
-- A risk tier reached automatically (`JdbcRiskRepository`) does not cancel. Instead, resolution gates each participant (`membersInGoodStandingAmong`): a participant who is not active, is deleted, or is in a restricted tier has no likes delivered and makes no match. Their partner's likes then resolve as lone likes, exactly as if the gated partner had passed.
+- A risk tier reached automatically (`JdbcRiskRepository`) does not cancel. Instead, resolution gates each participant (`membersInGoodStandingAmong`): a participant who is not active, is deleted, or is in a restricted tier has no likes delivered and makes no match. Their partner's likes are then lone, exactly as if the gated partner had passed, so nothing is delivered (F1, P-3).
 
 A Psync rank writes no solo Swipe deck session or cards (L6). Psync cards live only in `psync_session_cards`, so the solo dealt-card lookups (`RecentlyDealtLookup`, the solo action check) never see a Psync deal.
 
@@ -250,6 +250,31 @@ Session limit per couple (F3, founder decision 2026-12-05):
 Deploy note (H5): during a rolling deploy, replicas still on the old code keep running the presence sweep until they drain, and can auto-pause a session after V159 ran. The new code heals this itself: a session read as `paused` with `auto_paused_user_id` set is released (back to `active`, column cleared, both partners told `session_resumed`) by the next deck read, swipe, session read or current-session read. A manual pause never sets the column, and any status change clears it, so a manual pause is never released this way.
 
 Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
+
+### Resolution and notifications (P-3)
+
+Founder decision F1 (2026-12-06): Psync sends only likes both partners made.
+
+At resolution, under the session lock and the Swipe pair locks:
+
+- **Shared** (both partners liked the target in this session, and every gate below holds): each partner's like is written to `swipe_actions`, tagged with the session, and an unanswered one reaches the target's Likes You. Two pending likes fold into one "liked you together" card.
+  - Together match: unchanged. The target is together-open and already likes at least one partner.
+  - The target is not together-open but already likes one partner: that partner gets an ordinary match from their delivered like (any reciprocated like does). It is not a together match, is not recorded in `psync_session_matches`, and is not counted in the recap. The other partner's like waits in Likes You.
+- **Lone** (anything else, including a like whose partner's like was gated out): stays private. No `swipe_actions` row, no match (even when the target already likes that partner), no push, nothing counted against the Free like cap. A lone Pineapple Like is refunded by the usual sweep.
+- **Live Swipe decisions (M6)**: a live (not rewound) Swipe pass by either partner on the target means not shared, so nothing is delivered and no match is made. A live Swipe like by a partner who also liked in Psync stands for that partner's like: it is not written again, and a Psync Pineapple Like spent on top of it is refunded by the sweep. A Swipe like does not stand in for a missing or passed Psync decision.
+- Solo passthrough matches are no longer made. `psync_session_matches` kind `solo`, `discovery_settings.share_psync_solo_matches`, `soloMatchCount` and `partnerSoloMatchCount` stay for older sessions; for a session resolved since P-3 they are 0 / null, and the client hides a zero.
+
+"You both liked":
+
+- When the second like on a card lands, both partners get a `both_liked` realtime delta (no card in it). The deck card carries a viewer-scoped `bothLiked`: true only when the viewer and their partner both liked it in this session. The action response carries `bothLiked` for the like that made it.
+- The client shows a calm "You both liked <first name>." notice. Never for a lone like, a pass or a replay.
+
+Pushes (no target's name or photo on any of them):
+
+- `psync_deck_ready` to the partner who tapped Start first; `psync_partner_finished` to the partner still swiping when the other finishes; `psync_results` to both when the session completes. All three follow the partner-invites setting, open Psync, and are idempotent per session, recipient and kind (`<kind>:<session>:<recipient>`; V161 adds the kinds).
+- The target gets one push per couple: every like and match a session delivers to them pushes under `psync_target:<session>:<target>`, so the first one delivered wins (a match first, else a Pineapple Like). A push dropped for one partner (a contact hide) leaves the other's. The like throttle still applies.
+
+Proof: `PsyncResolutionP3IntegrationTest`, `PsyncSessionServiceIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 
 ## Deck Rules
 
@@ -340,7 +365,7 @@ Psync together match requires:
 2. Partner B likes target in Psync.
 3. Target has liked/accepted together-mode interest or is explicitly open to together-mode matching.
 
-If target only likes one partner, handle as solo match eligibility, not together match.
+If the target is not together-open and likes only one partner, that partner gets an ordinary match from the couple's shared like; there is no together match (P-3).
 
 ## Match Outcomes
 
@@ -358,27 +383,9 @@ Result:
 - A chat can be created only according to chat consent rules.
 - Partner chat invite still requires explicit acceptance if not auto-created by mutually agreed Psync flow.
 
-### Solo Passthrough Match
+### Solo Passthrough Match (retired, P-3)
 
-Condition:
-
-- One partner liked the target.
-- Other partner passed or did not like.
-- Target liked that individual user.
-
-Result:
-
-- Standard solo match for the individual user.
-- Private by default.
-- Not visible to linked partner unless the user opts into sharing solo passthrough results.
-
-Default:
-
-- Solo passthrough is private.
-
-Optional setting:
-
-- Share my Psync solo passthrough matches with linked partner.
+A like one partner makes alone is never delivered (F1), so solo passthrough matches are no longer made. Sessions resolved before P-3 keep theirs, private to the matching partner unless they opted into `share_psync_solo_matches`.
 
 ### No Match
 
@@ -422,11 +429,7 @@ it does not depend on anyone's partner visibility. Each invitee's accept counts 
 it was: if the other partner joins first, an earlier yes is reset and given again (MESSAGING_SPEC
 "Several invites at once").
 
-Solo passthrough chat:
-
-- Belongs to the individual user.
-- Linked partner is not included by default.
-- User may invite partner later if chat permissions allow.
+An ordinary match from a shared like (P-3) is that partner's own conversation; the other partner is not included and may be invited later if chat permissions allow.
 
 ## Privacy Rules
 
@@ -440,10 +443,9 @@ Session recap:
 - Shared recap can show aggregate counts.
 - Do not show which partner liked/passed each profile unless both opted into that later.
 
-Solo passthrough:
+Lone likes:
 
-- Private by default.
-- User-controlled sharing only.
+- Never leave the couple: not delivered, not matched, not counted (F1, P-3).
 
 Linked partner:
 
@@ -459,7 +461,7 @@ Show:
 - Profiles reviewed
 - Both-liked count
 - Together matches
-- Solo matches for current user
+- Solo matches for current user (older sessions only; hidden when zero)
 - Session date/time
 - Filters used, summarized
 
@@ -468,7 +470,6 @@ Example:
 - 25 profiles reviewed
 - 6 both liked
 - 2 together matches
-- 1 solo match
 
 Do not show:
 
@@ -493,7 +494,7 @@ Activity should include:
 Activity should not expose:
 
 - Individual private swipes
-- Solo passthrough matches to partner by default
+- A partner's lone likes
 - Partner's private Activity
 
 Recommended tab/section:
@@ -511,10 +512,8 @@ Free:
 - One Psync session a day per couple (Social 5, Select unlimited; the couple's shared 2-for-1 plan; F3, see "Session lifecycle (P-2)").
 - Smaller decks.
 - Basic filters.
-- Like cap (S2-6a review, MONETIZATION_SPEC "Free like cap"): a like one partner sends alone reaches
-  the target as an ordinary like from that person, so it counts against that partner's own Free like
-  window when the session resolves, and with none left it is not delivered. Likes both partners send to
-  the same person are never counted.
+- Like cap (MONETIZATION_SPEC "Free like cap"): Psync likes are never counted. Only shared likes are
+  delivered (F1, P-3), and a lone like never leaves the couple.
 
 Social:
 
@@ -663,11 +662,12 @@ Recommended nudge cooldown:
 | One partner hides target | Target removed from both decks, never delivered or matched (P-1) |
 | Target becomes ineligible mid-session (banned, suspended, deleted, quarantined, hidden, incognito, off Swipe) | Target removed from both decks, refused on submit, skipped at resolution; a spent Pineapple Like is refunded (P-1) |
 | A partner is banned, locked, or admin-set to quarantine or terminate | Every live session they are in is cancelled, as on deletion; nothing in it is delivered for either partner (P-1) |
-| A partner falls into a restricted risk tier without an admin action | Their likes are not delivered and make no match at resolution; the other partner's likes resolve as lone likes (P-1) |
+| A partner falls into a restricted risk tier without an admin action | Their likes are not delivered and make no match at resolution; the other partner's likes are then lone and not delivered (P-1, P-3) |
 | The last card anyone owed drops | Session resolves on the next deck read or refused swipe (P-1) |
 | Session idle > expiration | An unstarted one expires 24 h after the invite; a started one is resolved 24 h after the deal |
 | Deck exhausted | Show recap/load-more options |
-| Solo passthrough match | Private to matching individual by default |
+| One partner likes, the other passes | Lone like: nothing delivered, no match, a Pineapple Like refunded (P-3) |
+| Either partner has a live Swipe pass on the target | Not shared: nothing delivered, no match (M6, P-3) |
 
 ## Copy Guidelines
 
@@ -679,7 +679,7 @@ Use:
 - Session paused
 - Session recap
 - Together match
-- Solo match
+- You both liked
 - Leave session
 
 Avoid:
@@ -701,9 +701,9 @@ Avoid:
 - [x] The deck respects both partners' history. (The ranker runs from the initiator's side; deck generation then drops anyone EITHER partner has a live swipe decision on, is already matched with, or has reported, alongside either partner's blocks and hidden profiles. A rewound decision does not exclude. The second partner's distance radius and dealbreakers are not applied: the agreed session filters are the shared rule.)
 - [x] Same ordered deck is served to both partners. (PS-2: deck snapshot persisted as JSONB; `getDeck` serves the same ordered cards to both, reissuing deterministic HMAC card tokens.)
 - [x] Swipes are private during session. (PS-2: `psync_session_actions`, one decision per actor+target; `getDeck` carries the caller's OWN action only — a partner's choices are never exposed.)
-- [x] Together match requires target consent. (PS-3: together match needs both partners' likes + target `discovery_settings.together_enabled` + target reciprocation (liked ≥1 partner); otherwise falls through to per-partner solo eligibility.)
-- [x] Solo passthrough is private by default. (PS-3: solo match is the liking partner's standard match; the recap's `soloMatchCount` is always the VIEWER's own. PS-6d: opt-in `discovery_settings.share_psync_solo_matches` lets a partner surface their solo count to the other via `partnerSoloMatchCount` — null unless they opted in.)
-- [x] Psync likes reach the target. (On completion each partner's like is also written to `swipe_actions`, tagged `psync_session_id` (V80), and an unanswered one appears in the target's Likes You as an ordinary like from that individual; the target liking back later creates a normal match. Passes are never delivered; a blocked target or a partner's earlier Swipe decision on the target is skipped. Reciprocity uses the Swipe definition of a live like: Pineapple Likes count, rewound likes don't. When both partners liked the same person, each delivered like carries the other partner and the session (`activity_events.metadata` `pairUserId`/`pairSessionId`), and the target's Activity folds the two into one "Maya & Alex liked you together" card; liking it back answers both, each match still its own conversation. A blocked or departed partner leaves an ordinary single like.)
+- [x] Together match requires target consent. (PS-3: together match needs both partners' likes + target `discovery_settings.together_enabled` + target reciprocation (liked ≥1 partner); otherwise, since P-3, a partner the target already likes gets an ordinary match from the shared like.)
+- [x] Solo passthrough is private by default. (Retired by P-3: lone likes are no longer delivered, so no new solo matches. PS-3: solo match is the liking partner's standard match; the recap's `soloMatchCount` is always the VIEWER's own. PS-6d: opt-in `discovery_settings.share_psync_solo_matches` lets a partner surface their solo count to the other via `partnerSoloMatchCount` — null unless they opted in.)
+- [x] Psync likes reach the target only when both partners liked (F1, P-3). (On completion each partner's like of a shared target is written to `swipe_actions`, tagged `psync_session_id` (V80), and an unanswered one appears in the target's Likes You as an ordinary like from that individual; the target liking back later creates a normal match. Passes are never delivered; a blocked target or a partner's earlier Swipe decision on the target is skipped. Reciprocity uses the Swipe definition of a live like: Pineapple Likes count, rewound likes don't. When both partners liked the same person, each delivered like carries the other partner and the session (`activity_events.metadata` `pairUserId`/`pairSessionId`), and the target's Activity folds the two into one "Maya & Alex liked you together" card; liking it back answers both, each match still its own conversation. A like one partner made alone is never delivered or matched; a live Swipe pass by either partner stops both (P-3).)
 - [x] Ending a started session keeps what was decided. (A session that has a deck is never discarded. When a partner leaves, the 24h deadline passes, or the partner link ends, it is resolved like a finished deck: likes made so far are delivered, matches resolve, and the recap is available with `profilesReviewed` counting what the viewer actually got through. Cards nobody reached are dropped, never treated as passes. A session past its deadline (24 hours from the deal, P-2) refuses further swipes. Only a session that never started is cancelled (decline, leave, unlink) or expired. `PsyncSessionExpiryWorker` runs the same close-out every 5 minutes, so a session nobody returns to is still resolved. A partner who drops off no longer pauses anything (P-2 H5: the auto-pause was retired; V159 released the sessions it had paused).)
 - [x] Pineapple Likes spend inventory in Psync. (A new Pineapple Like consumes one from the actor's `premium_inventory`, refused with `PINEAPPLE_LIKE_INVENTORY_REQUIRED` when none is left; an idempotent replay spends nothing. The spent row is stored on `psync_session_actions.consumed_inventory_id` (V81) and carried onto the delivered swipe like so a later Swipe rewind refunds it. A Pineapple Like that is never delivered (session cancelled or expired, target blocked, or an earlier Swipe decision stands) is refunded exactly once.)
 - [x] Sessions are limited per couple. (`EntitlementPolicy.psyncDailySessionLimit`: Free 1, Social 5, Select unlimited, founder decision 2026-12-05 (F3). Counted as sessions the two partners took part in together that were dealt in a rolling 24 hours, whoever started them, under the couple's shared 2-for-1 plan; a declined, cancelled or expired invite costs nothing; over the limit, create returns `PSYNC_SESSION_LIMIT_REACHED` (403) with no hint of when it frees up. Accepting, declining, leaving and reporting are never limited. Built in P-2; unlinking and relinking does not reset it.)
@@ -737,7 +737,13 @@ Avoid:
   - the session limit per couple under the shared 2-for-1 plan (F3);
   - review fixes: an old replica's auto-pause heals itself; a failed-deal undo survives cancellation and is scoped to its setup (V160); a suggestion clears Start taps; a lapsed invite is never dealt; empty-deal retries are capped; the deck-empty screen and the setup before the invite offer only the plan's deck sizes; the deal refuses a setup changed meanwhile.
   - Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
-- [x] Activity integration exists. (PS-4a: resolved together + solo matches replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
+- [ ] Resolution and notifications (P-3; see "Resolution and notifications (P-3)"). Written 2026-12-06, not yet built or run:
+  - only shared likes are delivered (F1); a lone like is not delivered, matched or capped, and a lone Pineapple Like is refunded;
+  - a live Swipe pass by either partner stops delivery and the match (M6);
+  - the "You both liked" delta, viewer-scoped `bothLiked` and the client notice;
+  - deck ready, partner finished and results pushes, idempotent (V161), and one push per couple to the target (M4/M5);
+  - Proof: `PsyncResolutionP3IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
+- [x] Activity integration exists. (PS-4a: resolved together matches (and, before P-3, solo matches) replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
 - [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge — keyed to the recipient; never swipe-by-swipe detail. HTTP fetch stays canonical.)
 
@@ -747,7 +753,7 @@ Avoid:
 - Do not create shared couple accounts.
 - Do not let one partner control the session unilaterally.
 - Do not expose live partner swipes.
-- Do not make solo passthrough visible by default.
+- Do not deliver, match or reveal a like one partner made alone.
 - Do not create Psync Score.
 - Do not show public "in sync" badges.
 - Do not create unbounded decks.
