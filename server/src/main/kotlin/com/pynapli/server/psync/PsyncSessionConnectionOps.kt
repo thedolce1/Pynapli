@@ -71,12 +71,16 @@ internal fun Connection.setParticipantConsent(
     }
 }
 
-internal fun Connection.resetAllApprovals(
+/**
+ * A new setup: nobody has agreed to it or tapped Start on it yet (P-2: a Start tap made for the old
+ * setup must not deal the new one the moment the other partner taps).
+ */
+internal fun Connection.resetAllApprovalsAndStarts(
     sessionId: UUID,
     now: Instant,
 ) {
     prepareStatement(
-        "UPDATE psync_session_participants SET approved = false, updated_at = ? WHERE session_id = ?",
+        "UPDATE psync_session_participants SET approved = false, started = false, updated_at = ? WHERE session_id = ?",
     ).use { statement ->
         statement.setTimestamp(1, Timestamp.from(now))
         statement.setObject(2, sessionId)

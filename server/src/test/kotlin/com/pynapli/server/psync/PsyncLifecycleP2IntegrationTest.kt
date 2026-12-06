@@ -340,6 +340,24 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        "a suggestion clears Start taps: a tap made for the old setup never deals the new one" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()))
+                val sessionId = svc.readySession(initiator, partner)
+                svc.start(sessionId, initiator)
+
+                svc.suggestFilters(sessionId, partner, SuggestPsyncFiltersRequestDto(filters = SwipeDeckRequestDto(radiusMeters = 50_000)))
+                val agreed = svc.accept(sessionId, initiator)
+
+                assertEquals("ready", agreed.status)
+                assertTrue(agreed.participants.none { it.started }, "nobody has tapped Start on the new setup")
+                // The partner's tap alone does not deal: the initiator has to tap Start on this setup too.
+                assertEquals("ready", svc.start(sessionId, partner).status)
+                assertEquals("ready", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
         // ---- F3: the session limit is the couple's -------------------------------------------------------
 
         "two Free partners share one session a day: once one has started, the other's attempt is refused" {

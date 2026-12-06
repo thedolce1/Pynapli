@@ -239,8 +239,8 @@ internal suspend fun DataSource.suggestPsyncFilters(
                     return@inTransaction MutateOutcome.InvalidState
                 }
 
-                // New setup: reset everyone's approval, then re-approve only the suggester.
-                connection.resetAllApprovals(sessionId, now)
+                // New setup: reset everyone's approval and Start tap, then re-approve only the suggester.
+                connection.resetAllApprovalsAndStarts(sessionId, now)
                 connection.setParticipantConsent(sessionId, userId, PSYNC_CONSENT_ACCEPTED, approved = true, now = now)
                 connection.updateFilters(sessionId, filtersJson)
                 // P-2 M3: a new setup is a new question, so an earlier empty deal no longer speaks for it.
