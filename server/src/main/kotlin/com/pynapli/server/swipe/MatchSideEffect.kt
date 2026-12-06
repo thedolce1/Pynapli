@@ -20,15 +20,21 @@ data class MatchSideEffect(
     val matchId: UUID? = null,
     /** A Psync like made together with the linked partner, shown as one row in Likes You. */
     val pairUserId: UUID? = null,
-    val pairSessionId: UUID? = null,
     /**
-     * P-3 (M4): whether this effect sends the target its push (the like push for [MatchSideEffectKind.SWIPE_INTEREST],
-     * the match push for [MatchSideEffectKind.MATCH]). A Psync completion plans one push per target
-     * ([com.pynapli.server.psync.PsyncSideEffectPlans]); the others still write their rows. Stored on the outbox
-     * row (V161) so a redelivery honours it. Always true for Swipe.
+     * The Psync session the like or match came from (null for Swipe). With [pairUserId], the pair's "liked
+     * you together" row. On its own (P-3, M4), it collapses the target's pushes: every effect of one session
+     * toward one target pushes under the same key ([psyncTargetPushKey]), so the target gets one push for
+     * the couple, whichever of the effects is delivered first, and a push dropped for one partner (say a
+     * contact hide) still leaves the other's.
      */
-    val targetPushOwed: Boolean = true,
+    val pairSessionId: UUID? = null,
 )
+
+/** P-3 (M4): the one push a Psync session owes [targetUserId], however many likes and matches it made. */
+internal fun psyncTargetPushKey(
+    sessionId: UUID,
+    targetUserId: UUID,
+): String = "psync_target:$sessionId:$targetUserId"
 
 enum class MatchSideEffectKind(
     val storageValue: String,

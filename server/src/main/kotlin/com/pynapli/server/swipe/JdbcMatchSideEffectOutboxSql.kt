@@ -29,9 +29,9 @@ internal fun Connection.insertMatchSideEffects(
         """
         INSERT INTO match_side_effect_outbox (
             id, kind, actor_user_id, target_user_id, event_type, match_id,
-            pair_user_id, pair_session_id, created_at, next_attempt_at, target_push_owed
+            pair_user_id, pair_session_id, created_at, next_attempt_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """.trimIndent(),
     ).use { statement ->
         val leaseUntil = Timestamp.from(now.plus(MATCH_SIDE_EFFECT_FAST_PATH_LEASE))
@@ -46,7 +46,6 @@ internal fun Connection.insertMatchSideEffects(
             statement.setObject(8, effect.pairSessionId)
             statement.setTimestamp(9, Timestamp.from(now))
             statement.setTimestamp(10, leaseUntil)
-            statement.setBoolean(11, effect.targetPushOwed)
             statement.addBatch()
         }
         statement.executeBatch()
@@ -100,7 +99,7 @@ internal fun Connection.claimDueMatchSideEffects(
             FROM due
             WHERE o.id = due.id
             RETURNING o.id, o.kind, o.actor_user_id, o.target_user_id, o.event_type, o.match_id,
-                      o.pair_user_id, o.pair_session_id, o.target_push_owed, o.created_at, o.attempts
+                      o.pair_user_id, o.pair_session_id, o.created_at, o.attempts
             """.trimIndent(),
         ).use { statement ->
             statement.setTimestamp(1, Timestamp.from(now))
@@ -166,5 +165,4 @@ private fun ResultSet.toMatchSideEffect(): MatchSideEffect =
         matchId = getObject("match_id") as UUID?,
         pairUserId = getObject("pair_user_id") as UUID?,
         pairSessionId = getObject("pair_session_id") as UUID?,
-        targetPushOwed = getBoolean("target_push_owed"),
     )

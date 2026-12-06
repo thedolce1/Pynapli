@@ -29,7 +29,7 @@ internal class NotificationEnqueueActions(
         if (gate.activeDeviceCount <= 0) return null
         if (!gate.preferences.allows(kind)) return null
 
-        val throttlePolicy = notification.throttlePolicy(kind)
+        val throttlePolicy = if (notification.throttled) notification.throttlePolicy(kind) else null
         if (
             throttlePolicy != null &&
             repository.hasRecentNotification(

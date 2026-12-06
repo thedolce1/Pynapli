@@ -124,38 +124,16 @@ internal object PsyncSideEffectPlans {
         sessionId: UUID,
         matches: List<PsyncResolvedMatch>,
         deliveredLikes: List<PsyncDeliveredLike>,
-    ): List<MatchSideEffect> = onePushPerTarget(plan(sessionId, matches, deliveredLikes))
-
-    /**
-     * P-3 (M4): a completion pushes each target once, however many rows it writes for them. Both partners'
-     * likes still reach Likes You (folded into one "liked you together" card) and both halves of a together
-     * match still write their Activity rows and each partner's conversation; only the push is collapsed.
-     * The one that pushes: a match if there is one (the match push covers the like), else a Pineapple Like
-     * (the stronger signal), else the first like. Stored on the row, so the drainer honours it too.
-     */
-    private fun onePushPerTarget(effects: List<MatchSideEffect>): List<MatchSideEffect> {
-        val pushing =
-            effects
-                .groupBy { it.targetUserId }
-                .mapValues { (_, forTarget) ->
-                    (
-                        forTarget.firstOrNull { it.kind == MatchSideEffectKind.MATCH }
-                            ?: forTarget.firstOrNull { it.eventType == "pineapple_like" }
-                            ?: forTarget.first()
-                    ).id
-                }
-        return effects.map { it.copy(targetPushOwed = it.id == pushing[it.targetUserId]) }
-    }
-
-    private fun plan(
-        sessionId: UUID,
-        matches: List<PsyncResolvedMatch>,
-        deliveredLikes: List<PsyncDeliveredLike>,
     ): List<MatchSideEffect> =
+        // P-3 (M4): every effect carries the session, so all of them push the target under one key
+        // (psyncTargetPushKey): one push per target for the couple, while both partners' likes still reach
+        // Likes You (folded into one "liked you together" card) and both halves of a together match still
+        // write their Activity rows and each partner's conversation. Matches come first and a Pineapple Like
+        // before a plain one, so the push that wins is the match, else the Pineapple Like.
         buildList {
             // Each partner's match is their own conversation (no silent partner adds, PSYNC_SPEC).
             for (match in matches) {
-                add(MatchSideEffectPlans.matchAnnouncement(match.partnerUserId, match.targetUserId, match.matchId))
+                add(MatchSideEffectPlans.matchAnnouncement(match.partnerUserId, match.targetUserId, match.matchId).copy(pairSessionId = sessionId))
             }
             // Delivered likes go to each target's Likes You. P-3: every delivered like is shared (both
             // partners liked). When both are still pending, each is tagged with the other partner so the
@@ -164,7 +142,7 @@ internal object PsyncSideEffectPlans {
             // Swipe like that stands, reads as that person's ordinary like.
             val likersByTarget =
                 deliveredLikes.groupBy { it.targetUserId }.mapValues { (_, byTarget) -> byTarget.map { it.actorUserId }.distinct() }
-            for (like in deliveredLikes) {
+            for (like in deliveredLikes.sortedByDescending { it.action == "pineapple_like" }) {
                 val partner = likersByTarget[like.targetUserId].orEmpty().singleOrNull { it != like.actorUserId }
                 add(
                     MatchSideEffect(
@@ -173,8 +151,9 @@ internal object PsyncSideEffectPlans {
                         actorUserId = like.actorUserId,
                         targetUserId = like.targetUserId,
                         eventType = if (like.action == "pineapple_like") "pineapple_like" else "swipe_like",
+                        // Activity reads a pair only when both are set; the session alone keys the push.
                         pairUserId = partner,
-                        pairSessionId = sessionId.takeIf { partner != null },
+                        pairSessionId = sessionId,
                     ),
                 )
             }
