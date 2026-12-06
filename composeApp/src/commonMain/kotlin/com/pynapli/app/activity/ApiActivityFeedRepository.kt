@@ -47,6 +47,11 @@ class ApiActivityFeedRepository(
 
     override suspend fun likeBack(userId: String) = apiClient.likeBack(userId)
 
+    override suspend fun likeBackCouple(
+        userId: String,
+        pairSessionId: String,
+    ) = apiClient.likeBackCouple(userId, pairSessionId)
+
     override suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,

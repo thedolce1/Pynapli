@@ -202,6 +202,9 @@ fun GridProfileBrowser(
             },
             distanceUnit = distanceUnit,
             onToggleFavorite = { scope.launch { profileDetailStateHolder.toggleFavorite() } },
+            // P-3b R6: someone whose like the viewer's Likes You reveals can be liked back from the Grid.
+            likeBack = state.profileLikeBackOffer,
+            onLikeBack = { scope.launch { profileDetailStateHolder.likeBack() } },
             composer = composer,
             onVerifyToMessage = onVerifyToMessage,
             photosByTap = model != null,

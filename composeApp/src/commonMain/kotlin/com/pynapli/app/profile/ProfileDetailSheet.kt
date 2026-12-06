@@ -37,9 +37,11 @@ import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.presence.LastActiveBucket
 import com.pynapli.shared.settings.AppSettings
 
-/** "Like back" offer on a profile opened from Likes You; [done] once answered. */
+/** "Like back" offer on a profile (from Likes You, or the profile's own, P-3b R6); [done] once answered. */
 data class LikeBackUi(
     val done: Boolean,
+    // What the answer said ("It's a match with Maya."), shown under the button.
+    val feedback: String? = null,
 )
 
 enum class ProfileDetailActionMode {
@@ -191,7 +193,7 @@ internal fun ProfileDetailContent(
                     ) {
                         when (actionMode) {
                             ProfileDetailActionMode.Grid -> {
-                                likeBack?.let { offer -> LikeBackAction(done = offer.done, onLikeBack = onLikeBack) }
+                                likeBack?.let { offer -> LikeBackAction(done = offer.done, onLikeBack = onLikeBack, feedback = offer.feedback) }
                                 ProfileActions(
                                     allowGridMessages = profile.allowGridMessages,
                                     allowFlirts = profile.allowFlirts,

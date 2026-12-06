@@ -46,4 +46,8 @@ interface PublicProfileRepository {
         userId: String,
         favorite: Boolean,
     ): AppResult<FavoriteStatusDto> = AppResult.Failure(AppError(code = "NOT_SUPPORTED", message = "Not available."))
+
+    /** P-3b R6: an individual like-back from the profile (the server's like-back, same rules as Likes You). */
+    suspend fun likeBack(userId: String): AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto> =
+        AppResult.Failure(AppError(code = "NOT_SUPPORTED", message = "Not available."))
 }

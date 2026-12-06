@@ -21,6 +21,15 @@ interface ActivityFeedRepository {
     /** Like back someone who liked the viewer; carries the match when it makes one. */
     suspend fun likeBack(userId: String): AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto>
 
+    /**
+     * P-3b: answer a couple's "liked you together" card in one call ([userId] the card's person,
+     * [pairSessionId] its session). Default: the server's single like-back (fakes that don't model couples).
+     */
+    suspend fun likeBackCouple(
+        userId: String,
+        pairSessionId: String,
+    ): AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto> = likeBack(userId)
+
     suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,

@@ -196,6 +196,7 @@ internal fun ProfileActions(
 internal fun LikeBackAction(
     done: Boolean,
     onLikeBack: () -> Unit,
+    feedback: String? = null,
 ) {
     Button(
         onClick = onLikeBack,
@@ -215,6 +216,14 @@ internal fun LikeBackAction(
             text = if (done) "Liked back" else "Like back",
             modifier = Modifier.padding(start = 6.dp),
             maxLines = 1,
+        )
+    }
+    if (feedback != null) {
+        Text(
+            text = feedback,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 6.dp).testTag(ProfileDetailTags.LIKE_BACK_FEEDBACK),
         )
     }
 }

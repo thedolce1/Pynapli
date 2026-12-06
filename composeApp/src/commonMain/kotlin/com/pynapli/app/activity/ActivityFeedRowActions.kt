@@ -174,20 +174,32 @@ internal fun ActivityPrimaryAction(
         "swipe_like",
         "pineapple_like",
         -> {
-            // The like is answered here, without hoping they turn up in the Swipe deck.
+            // The like is answered here, without hoping they turn up in the Swipe deck. P-3b R4: a like
+            // already answered by a match says so; one that lapsed (Travel tail, withdrawn) offers nothing.
             val done = item.eventId in likedBackEventIds
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-            ) {
-                Button(
-                    onClick = { onLikeBack(item) },
-                    enabled = !done,
-                    modifier = Modifier.handCursor(enabled = !done),
+            if (item.matched || item.likeBackOffered() || done) {
+                val enabled = !done && !item.matched
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
                 ) {
-                    Text(text = if (done) "Liked back" else "Like back", maxLines = 1)
+                    Button(
+                        onClick = { onLikeBack(item) },
+                        enabled = enabled,
+                        modifier = Modifier.handCursor(enabled = enabled),
+                    ) {
+                        Text(
+                            text =
+                                when {
+                                    item.matched -> "Matched"
+                                    done -> "Liked back"
+                                    else -> "Like back"
+                                },
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

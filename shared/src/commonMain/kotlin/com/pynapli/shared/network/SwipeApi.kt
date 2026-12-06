@@ -26,6 +26,16 @@ interface SwipeApi {
     suspend fun likeBack(targetUserId: String): AppResult<SwipeActionResponseDto>
 
     /**
+     * P-3b: answer a Psync couple's "liked you together" card ([targetUserId] is the card's person, the
+     * session is ActivityEventDto.pairSessionId) in ONE call. The response's `match` and `pairMatch` name
+     * exactly who matched. Default for test fakes.
+     */
+    suspend fun likeBackCouple(
+        targetUserId: String,
+        pairSessionId: String,
+    ): AppResult<SwipeActionResponseDto> = AppResult.Failure(AppError("UNSUPPORTED", "Not available."))
+
+    /**
      * Unmatch [targetUserId] (S2-1): the match and its conversation go for both people, silently.
      * Idempotent. Default for test fakes.
      */

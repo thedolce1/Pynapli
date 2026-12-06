@@ -42,6 +42,11 @@ data class ProfileDetailUiState(
     val ownPreviewPhotos: List<OwnPreviewPhoto> = emptyList(),
     // Opened from a like in Likes You: the Activity event the sheet's "Like back" answers.
     val likeBackEventId: String? = null,
+    // P-3b R6: the profile's own "Like back" (PublicProfileDto.likeBackAvailable): in flight, answered,
+    // and what the answer said.
+    val isLikingBack: Boolean = false,
+    val likedBack: Boolean = false,
+    val likeBackFeedback: String? = null,
     val isTogglingFavorite: Boolean = false,
     // The viewer's own saved tags when this profile opened (G3-A "in common"); null for the own
     // preview and until the viewer's profile has loaded, which then flags nothing.
@@ -49,4 +54,16 @@ data class ProfileDetailUiState(
 ) {
     val visible: Boolean
         get() = selectedCard != null
+
+    /**
+     * P-3b R6: the "Like back" this profile offers on its own (the server says the viewer's Likes You
+     * reveals a live like from this person), whatever surface opened it. Null: none.
+     */
+    val profileLikeBackOffer: LikeBackUi?
+        get() =
+            if (profile?.likeBackAvailable == true || likedBack) {
+                LikeBackUi(done = likedBack || isLikingBack, feedback = likeBackFeedback)
+            } else {
+                null
+            }
 }

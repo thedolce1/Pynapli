@@ -389,6 +389,7 @@ internal object ProfileDetailTags {
     const val PHOTO_TAP_ZONES = "profile-detail-photo-tap-zones"
     const val LAST_SEEN = "profile-detail-last-seen"
     const val LIKE_BACK = "profile-detail-like-back"
+    const val LIKE_BACK_FEEDBACK = "profile-detail-like-back-feedback"
     const val LIFESTYLE = "profile-detail-lifestyle"
     const val IN_COMMON = "profile-detail-in-common"
     const val PARTNER_SUMMARY = "profile-detail-partner-summary"
