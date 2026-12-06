@@ -24,8 +24,9 @@ data class MatchSideEffect(
      * The Psync session the like or match came from (null for Swipe). With [pairUserId], the pair's "liked
      * you together" row. On its own (P-3, M4), it collapses the target's pushes: every effect of one session
      * toward one target pushes under the same key ([psyncTargetPushKey]), so the target gets one push for
-     * the couple, whichever of the effects is delivered first, and a push dropped for one partner (say a
-     * contact hide) still leaves the other's.
+     * the couple, whichever of the effects is delivered first, and a push dropped for one partner at enqueue
+     * (say a contact hide) still leaves the other's. A push skipped at dispatch (the winning like rewound or
+     * retired first) can leave the target none for the pair; accepted, the Likes You row stands.
      */
     val pairSessionId: UUID? = null,
 )

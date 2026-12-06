@@ -374,11 +374,9 @@ internal class PsyncActiveSessionActions(
      */
     private suspend fun noteDeliveredActs(completed: PsyncSessionRepository.CompleteOutcome.Completed) {
         if (!completed.newlyCompleted) return
-        val pairs =
-            (
-                completed.deliveredLikes.map { it.actorUserId to it.targetUserId } +
-                    completed.resolvedMatches.map { it.partnerUserId to it.targetUserId }
-            ).distinct()
+        val likePairs = completed.deliveredLikes.map { it.actorUserId to it.targetUserId }
+        val matchPairs = completed.resolvedMatches.map { it.partnerUserId to it.targetUserId }
+        val pairs = (likePairs + matchPairs).distinct()
         for ((actor, target) in pairs) {
             try {
                 deckCoordinator.noteActToward(actorUserId = actor, targetUserId = target)
