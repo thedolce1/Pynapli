@@ -141,6 +141,10 @@ internal class PsyncDeckCoordinator(
                 hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty()
         val cards = deckCards.filterNot { it.targetUserId in invalidated || it.targetUserId in hiddenFromViewer }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
+        // P-3: "You both liked": only cards the viewer liked and the partner liked too, decided in SQL, so the
+        // partner's other decisions never reach this read. Derived on every read, so it always reflects the
+        // decisions as they stand (Psync decisions are final, with no rewind).
+        val bothLiked = repository.bothLikedTargets(session.id, viewerUserId)
         val online = onlineFor(cards.map { it.targetUserId })
         // S2-4b review: Playing tonight is re-checked on read, for both partners as when dealt, and ANDed
         // with the snapshot, so a pause or an end drops the pill at once. New stays the dealt snapshot.
@@ -185,6 +189,7 @@ internal class PsyncDeckCoordinator(
                     card = snapshots[index].withFreshPhotoUrls(mediaAssetUrlResolver, photoStatus),
                     cardToken = rawToken,
                     viewerAction = myActions[card.targetUserId],
+                    bothLiked = card.targetUserId in bothLiked,
                 )
             }
         // Every dropped card this viewer already answered still counts toward their deck, so their count
@@ -278,8 +283,9 @@ internal class PsyncDeckCoordinator(
     }
 
     /**
-     * "Hide from people you know": [targetUserId] hides from [userId], so [userId] can't act on that
-     * card (the deck response already leaves it out for them; their partner still can).
+     * "Hide from people you know": [actorUserId] did something [targetUserId] can see. P-3: called only for
+     * pairs a completion delivered (a shared like or a match), never at submit, since a Psync like is private
+     * until then and a lone one never leaves the couple (PsyncActiveSessionActions.noteDeliveredActs).
      */
     suspend fun noteActToward(
         actorUserId: UUID,
@@ -288,6 +294,10 @@ internal class PsyncDeckCoordinator(
         contactBlockVisibility?.noteActToward(actorUserId, targetUserId)
     }
 
+    /**
+     * "Hide from people you know": [targetUserId] hides from [userId], so [userId] can't act on that
+     * card (the deck response already leaves it out for them; their partner still can).
+     */
     suspend fun targetHidesFrom(
         userId: UUID,
         targetUserId: UUID,

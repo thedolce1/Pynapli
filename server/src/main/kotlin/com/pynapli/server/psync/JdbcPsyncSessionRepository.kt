@@ -139,6 +139,11 @@ class JdbcPsyncSessionRepository(
         actorUserId: UUID,
     ): List<PsyncSessionAction> = dataSource.listPsyncActionsForActor(sessionId, actorUserId)
 
+    override suspend fun bothLikedTargets(
+        sessionId: UUID,
+        viewerUserId: UUID,
+    ): Set<UUID> = dataSource.psyncBothLikedTargets(sessionId, viewerUserId)
+
     override suspend fun findCardByTokenHash(
         sessionId: UUID,
         cardTokenHash: String,
@@ -173,9 +178,8 @@ class JdbcPsyncSessionRepository(
         userId: UUID,
         now: Instant,
         matchIdFactory: () -> UUID,
-        likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap?,
         hiddenFromFor: suspend (UUID) -> Set<UUID>,
-    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory, likeCapFor, hiddenFromFor)
+    ): CompleteOutcome = dataSource.completePsyncSession(json, sessionId, userId, now, matchIdFactory, hiddenFromFor)
 
     override suspend fun markSideEffectsDelivered(
         ids: List<UUID>,

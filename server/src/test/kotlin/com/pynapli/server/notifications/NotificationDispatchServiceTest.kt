@@ -286,6 +286,62 @@ class NotificationDispatchServiceTest {
         }
 
     @Test
+    fun liveSessionPsyncPushesDuringQuietHoursAreDroppedNotHeldUntilMorning() =
+        runBlocking {
+            // P-3: "deck ready" and "partner finished" are about a session that is live now.
+            for (kind in listOf(NotificationKind.PSYNC_DECK_READY, NotificationKind.PSYNC_PARTNER_FINISHED)) {
+                val recipient = uuid(34)
+                val notification = notification(recipientUserId = recipient, attemptCount = 1, kind = kind)
+                val repository =
+                    DispatchRepository(
+                        claimed = mutableListOf(notification),
+                        preferencesByUser = mapOf(recipient to preferences(userId = recipient, quietHoursEnabled = true)),
+                        targetsByUser = mapOf(recipient to listOf(target(recipient))),
+                    )
+                val service =
+                    NotificationDispatchService(
+                        repository = repository,
+                        sender = StaticPushSender(PushSendResult.accepted()),
+                        clock = fixedClock,
+                    )
+
+                val summary = service.dispatchPending(limit = 10)
+
+                assertEquals(NotificationDispatchSummary(claimed = 1, sent = 0, skipped = 1, retried = 0, failed = 0), summary, kind)
+                assertEquals(listOf(notification.notificationId to "QUIET_HOURS_STALE"), repository.skipped, kind)
+                assertEquals(emptyList(), repository.retried, kind)
+            }
+        }
+
+    @Test
+    fun psyncResultsDuringQuietHoursAreHeldUntilMorning() =
+        runBlocking {
+            // P-3: the recap keeps, so "results are in" waits for the end of quiet hours like any social push.
+            val recipient = uuid(35)
+            val notification = notification(recipientUserId = recipient, attemptCount = 1, kind = NotificationKind.PSYNC_RESULTS)
+            val repository =
+                DispatchRepository(
+                    claimed = mutableListOf(notification),
+                    preferencesByUser = mapOf(recipient to preferences(userId = recipient, quietHoursEnabled = true)),
+                    targetsByUser = mapOf(recipient to listOf(target(recipient))),
+                )
+            val service =
+                NotificationDispatchService(
+                    repository = repository,
+                    sender = StaticPushSender(PushSendResult.accepted()),
+                    clock = fixedClock,
+                )
+
+            val summary = service.dispatchPending(limit = 10)
+
+            assertEquals(NotificationDispatchSummary(claimed = 1, sent = 0, skipped = 0, retried = 1, failed = 0), summary)
+            assertEquals(emptyList(), repository.skipped)
+            val retry = repository.retried.single()
+            assertEquals(Instant.parse("2026-05-01T08:00:00Z"), retry.retryAt)
+            assertEquals("QUIET_HOURS_ACTIVE", retry.error)
+        }
+
+    @Test
     fun dispatchPendingSendsSystemSafetyNotificationDuringQuietHours() =
         runBlocking {
             val recipient = uuid(31)

@@ -82,7 +82,8 @@ data class PsyncSessionAction(
 /**
  * PS-3 resolved match outcome (mirrors `psync_session_matches`). [kind] is 'together'
  * (both partners + target together-mode consent; [ownerUserId] null, belongs to both) or
- * 'solo' (one partner's solo passthrough; [ownerUserId] is that partner). [displayName] is
+ * 'solo' (one partner's solo passthrough; [ownerUserId] is that partner; legacy: P-3 resolution no
+ * longer writes it, only sessions resolved before it carry one). [displayName] is
  * joined for the recap/Activity card.
  */
 data class PsyncSessionMatch(
@@ -103,8 +104,10 @@ data class PsyncExpiredSession(
 
 /**
  * PS-4: one canonical match created/kept by session resolution, paired with the partner it
- * belongs to. A together match yields two of these (one per partner ↔ target); a solo
- * passthrough yields one. The service replays these post-commit into the Activity +
+ * belongs to. A together match yields two of these (one per partner ↔ target), [kind]
+ * 'together'. P-3: a shared like that met a target who is not together-open but already liked
+ * that partner yields one with [kind] [PSYNC_MATCH_KIND_ORDINARY] (that partner's ordinary match,
+ * never persisted as a Psync match). The service replays these post-commit into the Activity +
  * notification + realtime match pipeline. Never carries swipe-by-swipe detail.
  */
 data class PsyncResolvedMatch(

@@ -222,6 +222,16 @@ interface PsyncSessionRepository {
         actorUserId: UUID,
     ): List<PsyncSessionAction>
 
+    /**
+     * P-3: the deck targets [viewerUserId] liked in [sessionId] that their partner liked too (like or
+     * Pineapple Like, both sides). Viewer-scoped: decided in SQL, so a partner's other decisions (a lone
+     * like, a pass) never leave the database. Abstract on purpose, so nothing can fail open.
+     */
+    suspend fun bothLikedTargets(
+        sessionId: UUID,
+        viewerUserId: UUID,
+    ): Set<UUID>
+
     /** A single deck card matched by its token hash within [sessionId], or null. */
     suspend fun findCardByTokenHash(
         sessionId: UUID,
@@ -269,12 +279,11 @@ interface PsyncSessionRepository {
     // ---- PS-3: match resolution + recap -------------------------------------------------
 
     /**
-     * Finish a session [userId] participates in: resolve every deck target into a together /
-     * solo / no-match outcome, persist the canonical `matches` rows + `psync_session_matches`
-     * provenance, set status='completed' and ended_at, all under a `FOR UPDATE` lock. Requires
-     * the session to be `active` or `paused`; if it is already `completed` this is an idempotent
-     * no-op (no re-resolution) that returns the current session. [likeCapFor] gives a participant's
-     * like cap (S2-6a review, Free): a like one partner sent alone counts against it at resolution.
+     * Finish a session [userId] participates in: resolve every deck target (P-3: only likes both
+     * partners made are delivered, resolveMatches), persist the canonical `matches` rows +
+     * `psync_session_matches` provenance for together matches, set status='completed' and ended_at,
+     * all under a `FOR UPDATE` lock. Requires the session to be `active` or `paused`; if it is already
+     * `completed` this is an idempotent no-op (no re-resolution) that returns the current session.
      * [hiddenFromFor] gives the people hiding from a participant, so the completion can freeze each
      * participant's dropped-and-unanswered count (P-1, PsyncSessionParticipant.finalDroppedUnanswered).
      */
@@ -283,7 +292,6 @@ interface PsyncSessionRepository {
         userId: UUID,
         now: Instant,
         matchIdFactory: () -> UUID = UUID::randomUUID,
-        likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
         hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
     ): CompleteOutcome
 
@@ -356,6 +364,9 @@ interface PsyncSessionRepository {
         val newlyRecorded: Boolean,
         val actedCount: Int,
         val sessionActive: Boolean = true,
+        // P-3: this newly recorded like is the second like on the card: the partner had liked it too
+        // (read under the session lock). Never true for a pass, a replay, or a like the partner hasn't matched.
+        val bothLiked: Boolean = false,
     )
 
     /**
@@ -376,6 +387,12 @@ interface PsyncSessionRepository {
              * the service plans the same effects from [resolvedMatches] and [deliveredLikes].
              */
             val sideEffects: List<com.pynapli.server.swipe.MatchSideEffect>? = null,
+            // P-3: this call resolved the session (false on an idempotent re-complete), so the "results are
+            // in" push goes out once per completion even before its idempotency key is checked.
+            val newlyCompleted: Boolean = true,
+            // P-3: the couple was still linked when this resolved. False when an unlink ended the session:
+            // nobody gets the "results are in" push then.
+            val partnerLinkActive: Boolean = true,
         ) : CompleteOutcome
 
         object SessionNotFound : CompleteOutcome

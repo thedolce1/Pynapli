@@ -17,8 +17,6 @@ internal suspend fun DataSource.completePsyncSession(
     userId: UUID,
     now: Instant,
     matchIdFactory: () -> UUID,
-    // S2-6a review: each participant's like cap (Free; null when unlimited), for a lone partner's like.
-    likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
     // P-1: everyone hiding from a participant ("Hide from people you know"), for the frozen deck count.
     hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
 ): CompleteOutcome =
@@ -34,17 +32,14 @@ internal suspend fun DataSource.completePsyncSession(
                 // Idempotent: matches were already resolved on a prior completion. Return no
                 // resolved matches so the service does not re-emit Activity/notifications.
                 if (session.status == PSYNC_STATUS_COMPLETED) {
-                    return@inTransaction CompleteOutcome.Completed(session, emptyList(), sideEffects = emptyList())
+                    return@inTransaction CompleteOutcome.Completed(session, emptyList(), sideEffects = emptyList(), newlyCompleted = false)
                 }
                 if (session.status != PSYNC_STATUS_ACTIVE && session.status != PSYNC_STATUS_PAUSED) {
                     return@inTransaction CompleteOutcome.InvalidState
                 }
 
-                val likeCaps =
-                    session.participants
-                        .mapNotNull { participant -> likeCapFor(participant.userId)?.let { participant.userId to it } }
-                        .toMap()
-                val resolved = connection.resolveMatches(session, matchIdFactory, now, likeCaps)
+                // P-3 (F1): only likes both partners made are delivered, so nothing here touches a like cap.
+                val resolved = connection.resolveMatches(session, matchIdFactory)
                 connection.freezeDroppedUnanswered(session, hiddenFromFor)
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_COMPLETED, endedAt = now)
                 // Crash-safe side effects: the matches' announcements and the delivered likes are
@@ -52,11 +47,37 @@ internal suspend fun DataSource.completePsyncSession(
                 val sideEffects = PsyncSideEffectPlans.forCompletion(sessionId, resolved.matches, resolved.deliveredLikes)
                 connection.insertMatchSideEffects(sideEffects, now)
 
+                // P-3: whether the couple is still linked as this resolves (an unlink ends a started session by
+                // putting its deadline in the past), read in this transaction for the "results are in" push.
+                val partnerLinkActive = connection.isPartnerLinkActive(session.partnerLinkId)
+
                 val updated =
                     connection.loadSession(json, sessionId)
                         ?: return@inTransaction CompleteOutcome.SessionNotFound
-                CompleteOutcome.Completed(updated, resolved.matches, resolved.deliveredLikes, sideEffects)
+                CompleteOutcome.Completed(
+                    session = updated,
+                    resolvedMatches = resolved.matches,
+                    deliveredLikes = resolved.deliveredLikes,
+                    sideEffects = sideEffects,
+                    partnerLinkActive = partnerLinkActive,
+                )
             }
+        }
+    }
+
+/**
+ * P-3: the session's partner link is still active (unlinkCurrent sets status 'unlinked' and `unlinked_at`).
+ * A relink reuses the link row, so a couple who unlinked and linked again before the session resolved reads
+ * as linked here.
+ */
+internal fun Connection.isPartnerLinkActive(partnerLinkId: UUID): Boolean =
+    prepareStatement(
+        "SELECT EXISTS (SELECT 1 FROM user_profile_links WHERE id = ? AND status = 'active' AND unlinked_at IS NULL)",
+    ).use { statement ->
+        statement.setObject(1, partnerLinkId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
         }
     }
 

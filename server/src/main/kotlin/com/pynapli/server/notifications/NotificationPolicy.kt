@@ -28,6 +28,10 @@ internal fun NotificationPreferencesRecord.allows(kind: String): Boolean =
         NotificationKind.TONIGHT_CHECK_IN_PROPOSED,
         NotificationKind.TONIGHT_CHECK_IN_DECLINED,
         NotificationKind.PSYNC_INVITE,
+        // P-3: the rest of a Psync session follows the same partner switch as its invite.
+        NotificationKind.PSYNC_DECK_READY,
+        NotificationKind.PSYNC_PARTNER_FINISHED,
+        NotificationKind.PSYNC_RESULTS,
         -> partnerInvitesEnabled
         NotificationKind.TONIGHT_REMINDER -> activityEnabled
         NotificationKind.SYSTEM_SAFETY -> systemSafetyEnabled
@@ -95,6 +99,22 @@ internal fun notificationCopy(
             NotificationCopy(
                 "Psync invite",
                 "Your linked partner wants to swipe together.",
+            )
+        // P-3: calm and nameless (lock screens are public); the deck and the recap say who.
+        NotificationKind.PSYNC_DECK_READY ->
+            NotificationCopy(
+                "Psync",
+                "Your Psync deck is ready.",
+            )
+        NotificationKind.PSYNC_PARTNER_FINISHED ->
+            NotificationCopy(
+                "Psync",
+                "Your partner has finished the deck.",
+            )
+        NotificationKind.PSYNC_RESULTS ->
+            NotificationCopy(
+                "Psync",
+                "Your Psync results are in.",
             )
         NotificationKind.TONIGHT_ACCEPTED ->
             // Tonight T2: also sent when the partner approves a session planned for later, so the copy

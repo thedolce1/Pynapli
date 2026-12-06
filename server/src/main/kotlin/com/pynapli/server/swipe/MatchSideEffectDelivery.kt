@@ -80,7 +80,8 @@ class MatchSideEffectDelivery(
                     actorUserId = effect.actorUserId,
                     kind = NotificationKind.MATCH,
                     subjectId = matchId,
-                    idempotencyKey = "match:$matchId:${effect.targetUserId}",
+                    // P-3 (M4): a Psync together match is two matches for the target: one push between them.
+                    idempotencyKey = effect.pairSessionId?.let { psyncTargetPushKey(it, effect.targetUserId) } ?: "match:$matchId:${effect.targetUserId}",
                     payload =
                         mapOf(
                             // Matches live in the Messages new-matches rail, not an Activity tab.
@@ -117,8 +118,12 @@ class MatchSideEffectDelivery(
                     actorUserId = effect.actorUserId,
                     kind = kind,
                     subjectId = null,
-                    idempotencyKey = "$kind:${effect.id}",
+                    // P-3 (M4): a Psync session's likes and matches share one push per target (the first
+                    // delivered wins), so the key is kept rather than replaced by the throttle bucket; the
+                    // like throttle still applies. Swipe: per effect, replaced by the throttle bucket.
+                    idempotencyKey = effect.pairSessionId?.let { psyncTargetPushKey(it, effect.targetUserId) } ?: "$kind:${effect.id}",
                     payload = activityNotificationPayload(eventType = eventType),
+                    bucketed = effect.pairSessionId == null,
                 ),
             )
         }

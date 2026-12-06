@@ -444,8 +444,8 @@ internal class SwipeDeckQueryAction(
             }
 
         // S2-6a: the Free like cap, so the app knows it is at 0 before a like is refused. Solo decks only:
-        // a Psync deck carries none (a like one partner sends alone is counted at the session's
-        // resolution, never per swipe, and the couple's together likes never count). Reads only the
+        // a Psync deck carries none (Psync likes never count: P-3 delivers only the likes both partners
+        // made, uncounted, and a like one partner made alone is never delivered). Reads only the
         // viewer's own window.
         val likeAllowance =
             if (psyncPartnerUserId == null) {

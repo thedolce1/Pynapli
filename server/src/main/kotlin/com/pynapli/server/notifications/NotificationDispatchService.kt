@@ -75,8 +75,10 @@ class NotificationDispatchService(
                 .getPreferences(notification.recipientUserId)
                 ?.quietHoursRelease(notification.kind, clock.instant())
         if (quietHoursRelease != null && notification.kind in TIME_SENSITIVE_KINDS) {
-            // "Playing tonight" and live Psync invites are about the next hour or two: held until
-            // morning they would point at a session that is long over, so they are dropped instead.
+            // "Playing tonight", live Psync invites and a live session's "deck ready" and "partner
+            // finished" are about the next hour or two: held until morning they would point at a session
+            // that is long over, so they are dropped instead. "Results are in" stays holdable: the recap
+            // keeps.
             repository.markNotificationSkipped(notification.notificationId, QUIET_HOURS_STALE)
             metrics.record(NotificationMetrics.Outcome.SKIPPED, notification.kind)
             return DispatchOutcome.Skipped
@@ -205,6 +207,9 @@ class NotificationDispatchService(
                 NotificationKind.TONIGHT_CHECK_IN_PROPOSED,
                 NotificationKind.TONIGHT_CHECK_IN_DECLINED,
                 NotificationKind.PSYNC_INVITE,
+                // P-3: about a session that is live now. PSYNC_RESULTS is not here: it is held, not dropped.
+                NotificationKind.PSYNC_DECK_READY,
+                NotificationKind.PSYNC_PARTNER_FINISHED,
             )
     }
 }

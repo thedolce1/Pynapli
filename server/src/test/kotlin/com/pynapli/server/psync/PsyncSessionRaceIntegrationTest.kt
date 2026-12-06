@@ -148,6 +148,8 @@ class PsyncSessionRaceIntegrationTest :
                             .cards
                             .first { it.card.userId == target.toString() }
                             .cardToken
+                    // P-3: only a like both partners made is delivered, so the partner liked the target first.
+                    service.submitOn(sessionId, partner, target, "like")
 
                     val (submit, _) =
                         raceTogether(
@@ -157,8 +159,9 @@ class PsyncSessionRaceIntegrationTest :
                     val recorded = submit.getOrNull()?.recorded == true
                     val delivered = dataSource.deliveredLikes(sessionId, initiator, target) > 0
                     // A like the caller was told is recorded must have reached resolution, and
-                    // nothing may sit on the completed session that resolution never saw.
-                    if ((recorded || dataSource.countSessionActions(sessionId) > 0) && !delivered) dropped++
+                    // nothing may sit on the completed session that resolution never saw (the partner's
+                    // like is the one action already there).
+                    if ((recorded || dataSource.countSessionActions(sessionId) > 1) && !delivered) dropped++
                 }
                 assertEquals(0, dropped, "likes left on a completed session without being resolved")
             }

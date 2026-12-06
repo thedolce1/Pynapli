@@ -9,7 +9,10 @@ internal class PsyncRecapBuilder(
 ) {
     /**
      * Recap is recap, NOT a score (PSYNC_SPEC): aggregate counts only. soloMatchCount is always
-     * the VIEWER's OWN solo passthrough matches — a partner's solo matches stay private.
+     * the VIEWER's OWN solo passthrough matches — a partner's solo matches stay private. P-3 (F1):
+     * resolution no longer makes solo matches, so for a session resolved since then soloMatchCount
+     * is 0 and partnerSoloMatchCount is 0 or null; both are kept for sessions resolved before, and
+     * for older clients.
      */
     suspend fun buildRecap(
         session: PsyncSession,

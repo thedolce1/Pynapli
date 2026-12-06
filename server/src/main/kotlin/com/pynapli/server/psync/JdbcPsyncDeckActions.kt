@@ -162,6 +162,36 @@ internal suspend fun DataSource.listPsyncActionsForActor(
         }
     }
 
+/** P-3: see [PsyncSessionRepository.bothLikedTargets]. */
+internal suspend fun DataSource.psyncBothLikedTargets(
+    sessionId: UUID,
+    viewerUserId: UUID,
+): Set<UUID> =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT mine.target_user_id
+                    FROM psync_session_actions mine
+                    JOIN psync_session_actions theirs
+                      ON theirs.session_id = mine.session_id
+                     AND theirs.target_user_id = mine.target_user_id
+                     AND theirs.actor_user_id <> mine.actor_user_id
+                    WHERE mine.session_id = ? AND mine.actor_user_id = ?
+                      AND mine.action IN ('like', 'pineapple_like')
+                      AND theirs.action IN ('like', 'pineapple_like')
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, sessionId)
+                    statement.setObject(2, viewerUserId)
+                    statement.executeQuery().use { rs ->
+                        buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
+                    }
+                }
+        }
+    }
+
 internal suspend fun DataSource.findPsyncCardByTokenHash(
     json: Json,
     sessionId: UUID,
@@ -226,7 +256,11 @@ internal suspend fun DataSource.recordPsyncAction(
                             statement.executeUpdate()
                         }
                 val actedCount = connection.countActions(sessionId, actorUserId)
-                RecordActionOutcome(newlyRecorded = inserted > 0, actedCount = actedCount)
+                // P-3: the second like on a card, read under the session lock that every record takes, so of
+                // two partners liking at once exactly one sees the other's like.
+                val bothLiked =
+                    inserted > 0 && action in PSYNC_LIKE_ACTIONS && connection.partnerLiked(sessionId, actorUserId, targetUserId)
+                RecordActionOutcome(newlyRecorded = inserted > 0, actedCount = actedCount, bothLiked = bothLiked)
             }
         }
     }
@@ -352,5 +386,31 @@ internal suspend fun DataSource.transitionPsyncStatus(
                         ?: return@inTransaction MutateOutcome.SessionNotFound
                 MutateOutcome.Updated(updated)
             }
+        }
+    }
+
+private val PSYNC_LIKE_ACTIONS = setOf("like", PSYNC_ACTION_PINEAPPLE_LIKE)
+
+/** P-3: another participant of [sessionId] liked [targetUserId] (like or Pineapple Like). */
+private fun java.sql.Connection.partnerLiked(
+    sessionId: UUID,
+    actorUserId: UUID,
+    targetUserId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM psync_session_actions
+            WHERE session_id = ? AND target_user_id = ? AND actor_user_id <> ?
+              AND action IN ('like', 'pineapple_like')
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, sessionId)
+        statement.setObject(2, targetUserId)
+        statement.setObject(3, actorUserId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
         }
     }

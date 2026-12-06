@@ -1029,7 +1029,9 @@ A pair is exempt, and left completely alone, **only when X did something A could
   a held message's release, so no write path can miss it and the retention purge of disappearing
   messages can't erase it) or **read** (`last_read_at` moved past X's `joined_at`; also durable);
 - a partner link invite from X, a private album request from X, an album grant by X;
-- a Psync like by X on A.
+- a Psync like by X on A, once delivered (P-3: a like both of X's couple made, written to `swipe_actions` at
+  resolution and read by the like clause). A Psync decision still in its session, or a lone like that is never
+  delivered, is private to the couple and never exempts.
 
 Nothing A did toward X, before or after the add, ever exempts the pair: if X never did anything A could
 see, binding changes nothing A observes, so there is nothing to protect. The common case therefore
@@ -1044,7 +1046,7 @@ a re-invite into a group X left resets X's `last_read_at`, which reads as "read"
 exemption under it, in its own transaction. Every path where X does something A sees calls
 `ContactBlockVisibility.noteActToward` **after its own write committed**: Swipe like and Pineapple Like,
 like-back, flirt, private album request, a message in a one-to-one conversation (sent visible), a Psync
-like, a partner link invite. It takes the same pair lock in its own transaction. So either the bind's
+like or match once a completion delivers it (never at submit, P-3), a partner link invite. It takes the same pair lock in its own transaction. So either the bind's
 check ran after X's act committed and saw it (exempt), or the bind held the lock first and
 `noteActToward` waits for it, then finds the bound row and flips it. The flip turns the bound row into a
 tombstone (`released_at` = now: what A did while hidden stays hidden from X) and inserts an exempt row

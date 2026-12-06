@@ -50,11 +50,16 @@ private fun session(
         deckEmpty = deckEmpty,
     )
 
-private fun deckCard(token: String): PsyncDeckCardDto =
+private fun deckCard(
+    token: String,
+    viewerAction: String? = null,
+    bothLiked: Boolean = false,
+): PsyncDeckCardDto =
     PsyncDeckCardDto(
         card = SwipeCardDto(userId = "t-$token", displayName = "Target $token", rankToken = "r"),
         cardToken = token,
-        viewerAction = null,
+        viewerAction = viewerAction,
+        bothLiked = bothLiked,
     )
 
 private class FakePsyncRepository : PsyncRepository {
@@ -635,5 +640,114 @@ class PsyncStateHolderTest {
         assertNull(psyncTimeLeftLabel((now - 1.minutes).toString(), now))
         assertNull(psyncTimeLeftLabel(null, now))
         assertNull(psyncTimeLeftLabel("not a time", now))
+    }
+
+    // ---- P-3: "You both liked" -----------------------------------------------------------
+
+    @Test
+    fun theSecondLikeOnACardSaysYouBothLikedByFirstName() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a"), deckCard("b"))
+                    actionResponse = PsyncActionResponseDto(recorded = true, actedCount = 1, deckSize = 2, bothLiked = true)
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.submitAction("a", "like")
+
+            assertEquals("You both liked Target.", holder.state.value.notice)
+            assertTrue(
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .bothLiked,
+            )
+
+            // The delta that follows (sent to both partners) finds nothing new to say.
+            holder.clearNotice()
+            repo.deck = listOf(deckCard("a", viewerAction = "like", bothLiked = true), deckCard("b"))
+            holder.onRealtimeDelta("session-1", "both_liked")
+            assertNull(holder.state.value.notice)
+        }
+
+    @Test
+    fun aLikeThePartnerHasNotMatchedSaysNothing() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a"), deckCard("b"))
+                    actionResponse = PsyncActionResponseDto(recorded = true, actedCount = 1, deckSize = 2)
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.submitAction("a", "like")
+
+            assertNull(holder.state.value.notice)
+            assertTrue(
+                holder.state.value.deck
+                    .none { it.bothLiked },
+            )
+        }
+
+    @Test
+    fun thePartnersLikeRevealsTheCardTheServerMarkedBothLiked() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a", viewerAction = "like"), deckCard("b"))
+                }
+            val holder = holder(repo)
+            holder.refresh()
+            assertNull(holder.state.value.notice)
+
+            // The partner liked "a" too: the server marks it on the viewer's deck and sends both_liked.
+            repo.deck = listOf(deckCard("a", viewerAction = "like", bothLiked = true), deckCard("b"))
+            holder.onRealtimeDelta("session-1", "both_liked")
+
+            assertEquals("You both liked Target.", holder.state.value.notice)
+            assertTrue(
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .bothLiked,
+            )
+
+            // A repeated delta (another device, a reconnect) does not say it again.
+            holder.clearNotice()
+            holder.onRealtimeDelta("session-1", "both_liked")
+            assertNull(holder.state.value.notice)
+        }
+
+    @Test
+    fun aBothLikedDeltaWithNothingMarkedRevealsNothing() =
+        runTest {
+            // The server never marks a card from the partner's like alone; the client only ever repeats
+            // what the viewer's own deck says.
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a", viewerAction = "pass"), deckCard("b"))
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.onRealtimeDelta("session-1", "both_liked")
+
+            assertNull(holder.state.value.notice)
+            assertTrue(
+                holder.state.value.deck
+                    .none { it.bothLiked },
+            )
+        }
+
+    @Test
+    fun theBothLikedNoticeUsesTheFirstNameOnly() {
+        assertEquals("You both liked Sam.", psyncBothLikedNotice("Sam Rivera"))
+        assertEquals("You both liked Sam.", psyncBothLikedNotice("  Sam  "))
+        assertEquals("You both liked them.", psyncBothLikedNotice(" "))
     }
 }

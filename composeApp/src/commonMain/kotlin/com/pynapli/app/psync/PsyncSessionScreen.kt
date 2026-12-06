@@ -787,8 +787,10 @@ private fun RecapPhase(
             RecapRow("Profiles you reviewed", recap.profilesReviewed)
             RecapRow("Both liked", recap.bothLikedCount)
             RecapRow("Together matches", recap.togetherMatchCount)
-            RecapRow("Your solo matches", recap.soloMatchCount)
-            recap.partnerSoloMatchCount?.let { RecapRow("Their solo matches", it) }
+            // P-3: sessions resolved since then make no solo matches, so these rows show only for an older
+            // session that had one; zero or unshared is never shown.
+            if (recap.soloMatchCount > 0) RecapRow("Your solo matches", recap.soloMatchCount)
+            recap.partnerSoloMatchCount?.takeIf { it > 0 }?.let { RecapRow("Their solo matches", it) }
             if (recap.togetherMatches.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text("Together matches", color = PynapliColors.TextSecondary, style = MaterialTheme.typography.titleSmall)

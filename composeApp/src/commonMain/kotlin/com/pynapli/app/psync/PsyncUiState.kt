@@ -50,7 +50,7 @@ data class PsyncUiState(
     val session: PsyncSessionUi? = null,
     val deck: List<PsyncDeckCardUi> = emptyList(),
     val recap: PsyncRecapUi? = null,
-    // A neutral, non-error line: "Nudge sent", "Pat is ready when you are".
+    // A neutral, non-error line: "Nudge sent", "Pat is ready when you are", "You both liked Sam.".
     val notice: String? = null,
     // The partner has been through the whole deck (learned from the realtime channel; never which
     // way they swiped).
@@ -174,6 +174,9 @@ data class PsyncDeckCardUi(
     val viewerAction: String?,
     // The full card as dealt (photos, age, distance, badges), rendered by the shared Swipe card.
     val card: SwipeCardDto,
+    // P-3: the viewer and their partner both liked this card (server-decided, viewer-scoped: never set
+    // from the partner's like alone).
+    val bothLiked: Boolean = false,
 )
 
 /** [Immutable] for the same reason as [PsyncUiState]: `togetherMatches` is a `List`. */
@@ -250,6 +253,7 @@ fun PsyncDeckCardDto.toUi(): PsyncDeckCardUi =
         online = card.online,
         viewerAction = viewerAction,
         card = card,
+        bothLiked = bothLiked,
     )
 
 fun PsyncRecapDto.toUi(): PsyncRecapUi =
@@ -262,3 +266,9 @@ fun PsyncRecapDto.toUi(): PsyncRecapUi =
         filtersSummary = filtersSummary,
         togetherMatches = togetherMatches.map { PsyncMatchUi(it.targetUserId, it.displayName) },
     )
+
+/** P-3: the calm, passing "You both liked" line, by first name only. */
+fun psyncBothLikedNotice(displayName: String): String {
+    val firstName = displayName.trim().substringBefore(' ').ifBlank { "them" }
+    return "You both liked $firstName."
+}

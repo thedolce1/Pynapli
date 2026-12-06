@@ -462,7 +462,8 @@ class PsyncSessionServiceIntegrationTest :
                 svc.start(sessionId, initiator)
                 svc.start(sessionId, partner)
                 svc.actOnSingle(sessionId, initiator, "like")
-                svc.actOnSingle(sessionId, partner, "pass")
+                // P-3: only a shared like is delivered.
+                svc.actOnSingle(sessionId, partner, "like")
 
                 assertEquals(travelId, dataSource.deliveredTravelLocationId(sessionId, initiator, target))
             }
@@ -951,7 +952,7 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "a one-sided like with reciprocation yields a private solo passthrough match" {
+        "P-3: a one-sided like stays private even when the target already likes that partner: no match" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -965,13 +966,12 @@ class PsyncSessionServiceIntegrationTest :
 
                 val recap = svc.complete(sessionId, initiator)
                 assertEquals(0, recap.togetherMatchCount)
-                assertEquals(1, recap.soloMatchCount) // the initiator's own solo match
+                assertEquals(0, recap.soloMatchCount)
                 assertEquals(0, recap.bothLikedCount)
-                // The partner's recap never shows the initiator's private solo match.
-                val partnerRecap = svc.getRecap(sessionId, partner)
-                assertEquals(0, partnerRecap.soloMatchCount)
-                assertEquals(1, dataSource.countMatchesFor(initiator))
+                assertEquals(0, svc.getRecap(sessionId, partner).soloMatchCount)
+                assertEquals(0, dataSource.countMatchesFor(initiator))
                 assertEquals(0, dataSource.countMatchesFor(partner))
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
             }
         }
 
@@ -985,11 +985,13 @@ class PsyncSessionServiceIntegrationTest :
                 val svc = deckService(listOf(target))
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "like")
-                svc.actOnSingle(sessionId, partner, "pass")
+                svc.actOnSingle(sessionId, partner, "like")
 
                 val recap = svc.complete(sessionId, initiator)
-                assertEquals(1, recap.soloMatchCount)
+                // Not together-open: the initiator's ordinary match, never a Psync solo match (P-3).
+                assertEquals(0, recap.soloMatchCount)
                 assertEquals(1, dataSource.countMatchesFor(initiator))
+                assertEquals(0, dataSource.countMatchesFor(partner))
             }
         }
 
@@ -1014,7 +1016,7 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "both like but the target is not together-open -> a solo match per reciprocated partner" {
+        "P-3: both like a target who is not together-open but liked both: each partner's ordinary match, no solo count" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1030,8 +1032,10 @@ class PsyncSessionServiceIntegrationTest :
                 val recap = svc.complete(sessionId, initiator)
                 assertEquals(0, recap.togetherMatchCount)
                 assertEquals(1, recap.bothLikedCount)
-                assertEquals(1, recap.soloMatchCount)
-                assertEquals(1, svc.getRecap(sessionId, partner).soloMatchCount)
+                assertEquals(0, recap.soloMatchCount)
+                assertEquals(0, svc.getRecap(sessionId, partner).soloMatchCount)
+                assertEquals(1, dataSource.countMatchesFor(initiator))
+                assertEquals(1, dataSource.countMatchesFor(partner))
             }
         }
 
@@ -1082,6 +1086,8 @@ class PsyncSessionServiceIntegrationTest :
                     val svc = deckService(listOf(target, filler))
                     val sessionId = svc.activeSessionOver(initiator, partner, target)
                     svc.actOn(sessionId, initiator, target, "like")
+                    // P-3: only a shared like is delivered, so both partners like the target.
+                    svc.actOn(sessionId, partner, target, "like")
 
                     com.pynapli.server.testsupport.raceTogether(
                         { svc.complete(sessionId, initiator) },
@@ -1169,7 +1175,7 @@ class PsyncSessionServiceIntegrationTest :
 
         // ---- Psync likes reach the target ----------------------------------------------
 
-        "an unanswered Psync like is delivered to the target's Likes You; a pass is not" {
+        "P-3: a like only one partner made is never delivered, and a pass never is" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1181,15 +1187,38 @@ class PsyncSessionServiceIntegrationTest :
                 val finished = svc.actOnSingle(sessionId, partner, "pass")
                 assertTrue(finished.sessionCompleted)
 
-                // No match yet, but the like now exists as a real swipe like from this session.
+                assertEquals(0, dataSource.countMatchesFor(initiator))
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, partner, target))
+                assertEquals(0, dataSource.countActivityEvents(target, "swipe_like"))
+
+                // Re-completing delivers nothing either.
+                svc.complete(sessionId, initiator)
+                assertEquals(0, dataSource.countActivityEvents(target, "swipe_like"))
+            }
+        }
+
+        "an unanswered shared Psync like is delivered to the target's Likes You once" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = UUID.randomUUID()
+                dataSource.insertUserWithProfile(target, "Target")
+
+                val svc = deckServiceWithActivity(listOf(target))
+                val sessionId = svc.activeSessionOver(initiator, partner, target)
+                svc.actOnSingle(sessionId, initiator, "like")
+                val finished = svc.actOnSingle(sessionId, partner, "like")
+                assertTrue(finished.sessionCompleted)
+
+                // No match yet, but both likes now exist as real swipe likes from this session.
                 assertEquals(0, dataSource.countMatchesFor(initiator))
                 assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
-                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, partner, target))
-                assertEquals(1, dataSource.countActivityEvents(target, "swipe_like"))
+                assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, partner, target))
+                assertEquals(2, dataSource.countActivityEvents(target, "swipe_like"))
 
-                // Re-completing must not deliver it twice.
+                // Re-completing must not deliver them twice.
                 svc.complete(sessionId, initiator)
-                assertEquals(1, dataSource.countActivityEvents(target, "swipe_like"))
+                assertEquals(2, dataSource.countActivityEvents(target, "swipe_like"))
                 assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
             }
         }
@@ -1283,7 +1312,7 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "a partner's earlier Swipe decision on the target is left alone" {
+        "a partner's earlier Swipe pass on the target is left alone and stops both likes (M6)" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1294,9 +1323,10 @@ class PsyncSessionServiceIntegrationTest :
                 // Passed in the ordinary Swipe deck while the session was already running.
                 dataSource.insertSwipeLike(initiator, target, action = "pass")
                 svc.actOnSingle(sessionId, initiator, "like")
-                svc.actOnSingle(sessionId, partner, "pass")
+                svc.actOnSingle(sessionId, partner, "like")
 
                 assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, partner, target))
                 assertEquals(0, dataSource.countActivityEvents(target, "swipe_like"))
             }
         }
@@ -1320,7 +1350,7 @@ class PsyncSessionServiceIntegrationTest :
 
         // ---- Ending a started session keeps what was decided ---------------------------
 
-        "leaving a started session resolves it: likes so far are delivered, unseen cards are not passes" {
+        "leaving a started session resolves it: shared likes so far are delivered, unseen cards are not passes" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val seen = UUID.randomUUID()
@@ -1334,12 +1364,14 @@ class PsyncSessionServiceIntegrationTest :
                 svc.start(sessionId, initiator)
                 svc.start(sessionId, partner)
                 svc.actOn(sessionId, initiator, seen, "like")
+                svc.actOn(sessionId, partner, seen, "like")
 
                 val left = svc.leave(sessionId, partner)
                 assertEquals("completed", left.status)
-                // The initiator's reciprocated like became their private solo match.
+                // The shared like met the target's like of the initiator: their ordinary match (not
+                // together-open), never counted as a solo match (P-3).
                 assertEquals(1, dataSource.countMatchesFor(initiator))
-                assertEquals(1, svc.getRecap(sessionId, initiator).soloMatchCount)
+                assertEquals(0, svc.getRecap(sessionId, initiator).soloMatchCount)
                 assertEquals(1, svc.getRecap(sessionId, initiator).profilesReviewed)
                 // Nobody decided on the unseen card, so nothing was written for it.
                 assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, unseen))
@@ -1361,6 +1393,7 @@ class PsyncSessionServiceIntegrationTest :
                 svc.start(sessionId, initiator)
                 svc.start(sessionId, partner)
                 svc.actOn(sessionId, initiator, first, "like")
+                svc.actOn(sessionId, partner, first, "like")
 
                 val later = deckServiceWithActivity(listOf(first, second), clock = Clock.fixed(start.plus(Duration.ofHours(25)), ZoneOffset.UTC))
                 val token =
@@ -1377,7 +1410,7 @@ class PsyncSessionServiceIntegrationTest :
 
                 assertEquals("completed", dataSource.statusOf(sessionId))
                 assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, initiator, first))
-                assertEquals(1, dataSource.countActivityEvents(first, "swipe_like"))
+                assertEquals(2, dataSource.countActivityEvents(first, "swipe_like"))
                 assertEquals(0, dataSource.countActivityEvents(initiator, "psync_expired"))
                 // The couple is free to start a new session.
                 assertNull(later.current(initiator).session)
@@ -1401,7 +1434,8 @@ class PsyncSessionServiceIntegrationTest :
                 assertFailsWith<PsyncException> { svc.actOnSingle(sessionId, partner, "like") }
 
                 assertEquals("completed", dataSource.statusOf(sessionId))
-                assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                // P-3: the partner never got to like it, so the initiator's like stayed lone: not delivered.
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
                 assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, partner, target))
             }
         }
@@ -1426,7 +1460,8 @@ class PsyncSessionServiceIntegrationTest :
                         while (dataSource.statusOf(sessionId) != "completed") kotlinx.coroutines.delay(25)
                     }
                 }
-                assertEquals(listOf("like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                // P-3: resolved, and the lone like stayed private.
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
             }
         }
 
@@ -1481,7 +1516,7 @@ class PsyncSessionServiceIntegrationTest :
                 svc.actOnSingle(sessionId, initiator, "pineapple_like")
                 assertEquals(1, inventory.remaining())
 
-                svc.actOnSingle(sessionId, partner, "pass")
+                svc.actOnSingle(sessionId, partner, "like")
                 assertEquals(listOf("pineapple_like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
                 assertEquals(inventory.inventoryId, dataSource.deliveredInventoryId(sessionId, initiator, target))
                 // Delivered, so it stays spent.
@@ -1520,7 +1555,31 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "a Pineapple Like sent before a partner leaves is delivered, not refunded" {
+        "a shared Pineapple Like sent before a partner leaves is delivered, not refunded" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = UUID.randomUUID()
+                val filler = UUID.randomUUID()
+                dataSource.insertUserWithProfile(target, "Target")
+                dataSource.insertUserWithProfile(filler, "Filler")
+                val inventory = TestPineappleInventory(dataSource, initiator, quantity = 1)
+
+                // Two cards, so the shared like does not finish the deck before the leave.
+                val svc = deckService(listOf(target, filler), pineappleInventory = inventory)
+                val sessionId = svc.activeSessionOver(initiator, partner, target)
+                svc.actOn(sessionId, initiator, target, "pineapple_like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                svc.leave(sessionId, partner)
+                assertEquals(listOf("pineapple_like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                assertEquals(0, inventory.remaining())
+                // Later sweeps must not refund a delivered like.
+                svc.expireStale()
+                assertEquals(0, inventory.remaining())
+            }
+        }
+
+        "P-3: a lone Pineapple Like is refunded when a partner leaves" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1530,13 +1589,14 @@ class PsyncSessionServiceIntegrationTest :
                 val svc = deckService(listOf(target), pineappleInventory = inventory)
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "pineapple_like")
+                assertEquals(0, inventory.remaining())
 
                 svc.leave(sessionId, partner)
-                assertEquals(listOf("pineapple_like"), dataSource.psyncSwipeActions(sessionId, initiator, target))
-                assertEquals(0, inventory.remaining())
-                // Later sweeps must not refund a delivered like.
+                assertEquals(emptyList(), dataSource.psyncSwipeActions(sessionId, initiator, target))
+                assertEquals(1, inventory.remaining())
+                // Exactly once.
                 svc.expireStale()
-                assertEquals(0, inventory.remaining())
+                assertEquals(1, inventory.remaining())
             }
         }
 
@@ -1578,17 +1638,17 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "a private solo match surfaces only for the matched partner, not the other" {
+        "a partner's ordinary match from a shared like surfaces only for that partner, not the other" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
                 dataSource.insertUserWithProfile(target, "Target")
-                dataSource.insertSwipeLike(target, initiator) // target liked only the initiator
+                dataSource.insertSwipeLike(target, initiator) // target liked only the initiator, not together-open
 
                 val svc = deckServiceWithActivity(listOf(target))
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "like")
-                svc.actOnSingle(sessionId, partner, "pass")
+                svc.actOnSingle(sessionId, partner, "like")
                 svc.complete(sessionId, initiator)
 
                 assertEquals(1, dataSource.countActivityEvents(initiator, "match"))
@@ -1763,7 +1823,7 @@ class PsyncSessionServiceIntegrationTest :
 
         // ---- PS-6d: opt-in solo-share in the recap -------------------------------------
 
-        "the partner's solo count appears in the recap only when the partner opted to share" {
+        "P-3: a lone like makes no solo match, so even a shared solo count is 0 (null while private)" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1773,15 +1833,17 @@ class PsyncSessionServiceIntegrationTest :
                 val svc = deckService(listOf(target))
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "pass")
-                svc.actOnSingle(sessionId, partner, "like") // partner gets a solo passthrough; auto-completes
+                svc.actOnSingle(sessionId, partner, "like") // a lone like; auto-completes
 
-                // Private by default — the initiator's recap hides the partner's solo count.
+                // Private by default: the initiator's recap has no partner solo count at all.
                 assertNull(svc.getRecap(sessionId, initiator).partnerSoloMatchCount)
                 assertEquals(0, svc.getRecap(sessionId, initiator).soloMatchCount)
+                assertEquals(0, svc.getRecap(sessionId, partner).soloMatchCount)
+                assertEquals(0, dataSource.countMatchesFor(partner))
 
-                // After the partner opts in, the initiator's recap surfaces the shared count.
+                // Opted in, the count is surfaced, and is 0: nothing was delivered.
                 dataSource.setSharePsyncSolo(partner)
-                assertEquals(1, svc.getRecap(sessionId, initiator).partnerSoloMatchCount)
+                assertEquals(0, svc.getRecap(sessionId, initiator).partnerSoloMatchCount)
             }
         }
 

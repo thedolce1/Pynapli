@@ -34,6 +34,12 @@ object NotificationKind {
     const val TONIGHT_CHECK_IN_PROPOSED = "tonight_check_in_proposed"
     const val TONIGHT_CHECK_IN_DECLINED = "tonight_check_in_declined"
     const val PSYNC_INVITE = "psync_invite"
+
+    // P-3 Psync session pushes to the partners. Neutral on purpose: never a target's name or photo (lock
+    // screens are public); the deck and the recap show who.
+    const val PSYNC_DECK_READY = "psync_deck_ready"
+    const val PSYNC_PARTNER_FINISHED = "psync_partner_finished"
+    const val PSYNC_RESULTS = "psync_results"
     const val SYSTEM_SAFETY = "system_safety"
 
     // Safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"). Self kinds go to the member who set
@@ -68,6 +74,10 @@ data class NotificationEventDraft(
     val subjectId: UUID?,
     val idempotencyKey: String,
     val payload: Map<String, String> = emptyMap(),
+    // False: [idempotencyKey] is kept as given instead of being replaced by the kind's throttle bucket key.
+    // The throttle still applies. P-3: a Psync session's one push per target, keyed by session and target,
+    // so a second like or match from the same session finds the first push's row.
+    val bucketed: Boolean = true,
 )
 
 internal data class NotificationCopy(
