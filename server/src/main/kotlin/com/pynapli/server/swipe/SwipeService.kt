@@ -150,6 +150,12 @@ class SwipeService(
      * door into the paid reveal. And a like-back is a plain like: on Free it counts against the like cap.
      * The cap is checked first, before anything about the target, so at 0 the answer is OUT_OF_LIKES
      * whatever the target did; likeBackTransaction then counts it with the like, under the same lock.
+     *
+     * P-3b (PSYNC_SPEC "Liking back a couple"): with `pairSessionId` the call answers a "liked you together"
+     * card as the couple ([pairLikeBack]). Without it, a liker whose live like came from a Psync couple is
+     * answered as resolution would answer it: a together-open viewer matches the other partner too (R2,
+     * `pairMatch` in the response). An already-matched liker answers with that match, counting and
+     * announcing nothing (an old client's second call for a couple's card).
      */
     suspend fun likeBack(
         viewerUserId: UUID,
@@ -171,6 +177,13 @@ class SwipeService(
             val allowance = repository.findLikeAllowance(viewerUserId, likeCap, clock.instant())
             if (allowance.remaining <= 0) throw outOfLikes()
         }
+        // P-3b R1: a couple's card. Each partner's block, hide and reveal is checked per partner there, so
+        // one partner failing them leaves the other answerable.
+        val pairSessionId =
+            request.pairSessionId?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
+                runCatching { UUID.fromString(text) }.getOrNull() ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+            }
+        if (pairSessionId != null) return pairLikeBack(viewerUserId, targetUserId, pairSessionId, policy, likeCap)
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("INVALID_SWIPE_TARGET")
         // Someone hiding from the viewer: the same answer as when there is no like to answer.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
@@ -179,21 +192,82 @@ class SwipeService(
             throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         }
         val travelLocationId = travelLocationRepository?.findActive(viewerUserId)?.id
+        // P-3b R2: a liker whose live like came from a Psync couple.
+        val pairPartner = psyncPairPartnerFor(repository, contactBlockVisibility, viewerUserId, targetUserId)
         val result =
-            repository.likeBack(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId, likeCap = likeCap, now = clock.instant())
-                ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+            (
+                if (pairPartner != null) {
+                    repository.likeBackWithPair(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId, pairPartner, likeCap = likeCap, now = clock.instant())
+                } else {
+                    repository.likeBack(UUID.randomUUID(), viewerUserId, targetUserId, travelLocationId, likeCap = likeCap, now = clock.instant())
+                }
+            ) ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         if (result.likeCapReached) {
             throw outOfLikes()
         }
         contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)
+        result.pairMatch?.let { pairMatch -> contactBlockVisibility?.noteActToward(viewerUserId, pairMatch.otherThan(viewerUserId)) }
         sideEffects.deliver(result, actorUserId = viewerUserId, targetUserId = targetUserId, action = com.pynapli.shared.network.dto.SwipeAction.LIKE)
         val match = result.match
         if (match != null && result.newlyRecorded) productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED)
+        if (result.pairMatch != null && result.sideEffects.orEmpty().any { it.kind == MatchSideEffectKind.MATCH && it.targetUserId != targetUserId }) {
+            productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED)
+        }
         val allowance = likeCap?.let { repository.findLikeAllowance(viewerUserId, it, clock.instant()) }
         return SwipeActionResponseDto(
             recorded = true,
             match = match?.toDto(viewerUserId),
             likesRemaining = allowance?.remaining,
+            pairMatch = result.pairMatch?.toDto(viewerUserId),
+        )
+    }
+
+    /**
+     * P-3b R1: answer a Psync couple's "liked you together" card ([cardActorUserId] and their partner in
+     * session [sessionId]) in one call and one transaction (pairLikeBackTransaction). Each partner is
+     * answered only if every like-back gate holds for them: here the block, "Hide from people you know"
+     * and the Likes You reveal (likeBackRevealsLiker), there their live like from this session, standing,
+     * unmatch, hides and reports. A partner who fails is left out, not the card: the other is matched on
+     * their own and the response names only who matched. Answering the card is consent to the couple, so
+     * together-open is not required; both matched writes the together row. A Free viewer pays one like.
+     * Each partner gets their match announcement; the viewer acted and gets no push. Nobody answerable:
+     * LIKE_BACK_NOT_AVAILABLE, as for any like that isn't there.
+     */
+    private suspend fun pairLikeBack(
+        viewerUserId: UUID,
+        cardActorUserId: UUID,
+        sessionId: UUID,
+        policy: com.pynapli.server.subscriptions.EntitlementPolicy?,
+        likeCap: SwipeLikeCap?,
+    ): SwipeActionResponseDto {
+        val participants = repository.psyncSessionParticipants(sessionId)
+        if (participants.size != 2 || cardActorUserId !in participants || viewerUserId in participants) {
+            throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        }
+        val gated =
+            participants.filter { partner ->
+                blockRepository?.isBlockedEitherWay(viewerUserId, partner) != true &&
+                    contactBlockVisibility?.isHiddenFrom(viewerUserId, partner) != true &&
+                    (policy == null || likeBackRevealsLiker(activityService, policy, viewerUserId, partner))
+            }
+        if (gated.isEmpty()) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        val travelLocationId = travelLocationRepository?.findActive(viewerUserId)?.id
+        val result =
+            repository.pairLikeBack(viewerUserId, sessionId, gated, travelLocationId, likeCap, clock.instant())
+                ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        if (result.likeCapReached) throw outOfLikes()
+        result.matches.keys.forEach { partner -> contactBlockVisibility?.noteActToward(viewerUserId, partner) }
+        sideEffects.deliverPlanned(result.sideEffects)
+        repeat(result.newlyMatched.size) { productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED) }
+        // The card's own person first, so `match` reads as before for a single match.
+        val ordered =
+            listOfNotNull(result.matches[cardActorUserId]) + result.matches.filterKeys { it != cardActorUserId }.values
+        val allowance = likeCap?.let { repository.findLikeAllowance(viewerUserId, it, clock.instant()) }
+        return SwipeActionResponseDto(
+            recorded = true,
+            match = ordered.getOrNull(0)?.toDto(viewerUserId),
+            likesRemaining = allowance?.remaining,
+            pairMatch = ordered.getOrNull(1)?.toDto(viewerUserId),
         )
     }
 

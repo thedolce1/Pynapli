@@ -51,6 +51,9 @@ class ProfileService(
     // S2-7 review: turning a surface's visibility off while online sends that surface's watchers an
     // ordinary "went offline", so no dot stays stuck on "online" (null: no hook, as before).
     private val presenceEligibilityLoss: com.pynapli.server.presence.PresenceEligibilityLossNotifier? = null,
+    // P-3b R6: "Like back" on the profile when the viewer's Likes You reveals a live like from this person
+    // (null: never offered).
+    private val likeBackOffer: com.pynapli.server.swipe.LikeBackOfferLookup? = null,
 ) {
     private val profileViewRecorder =
         ProfileViewActivityRecorder(
@@ -130,10 +133,16 @@ class ProfileService(
             profile("profile.favorite") {
                 runCatching { favoriteService?.isFavorite(viewerUserId, targetUserId) }.getOrNull() ?: false
             }
+        val likeBackAvailable =
+            !unmatched &&
+                profile("profile.likeBack") {
+                    runCatching { likeBackOffer?.likeBackOffered(viewerUserId, targetUserId) }.getOrNull() == true
+                }
         return profile.copy(
             online = online,
             lastActive = lastActive,
             favorite = favorite,
+            likeBackAvailable = likeBackAvailable,
             // The messaging guard refuses an unmatched pair; the Message button agrees.
             allowGridMessages = profile.allowGridMessages && !unmatched,
             messagingUnavailableReason = if (unmatched) null else profile.messagingUnavailableReason,

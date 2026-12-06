@@ -214,12 +214,19 @@ data class SwipeActionResponseDto(
     val match: MatchDto? = null,
     // S2-6a: likes left after this action, as on SwipeDeckResponseDto (null: unlimited / older server).
     val likesRemaining: Int? = null,
+    // P-3b: the second match of a Psync couple answered as a couple: the other partner of a "liked you
+    // together" card answered with `pairSessionId`, or the other partner a together-open member matched
+    // too by liking one partner. [match] is the first. Null from older servers and for any single match.
+    val pairMatch: MatchDto? = null,
 )
 
 /** Like back someone who liked you, from Activity, without needing them in your Swipe deck. */
 @Serializable
 data class LikeBackRequestDto(
     val targetUserId: String,
+    // P-3b: answering a "liked you together" card (ActivityEventDto.pairSessionId): one call answers both
+    // partners of that Psync session, charged as one like. Null: an individual like-back.
+    val pairSessionId: String? = null,
 )
 
 @Serializable

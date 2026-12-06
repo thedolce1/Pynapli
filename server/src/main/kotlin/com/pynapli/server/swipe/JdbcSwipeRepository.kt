@@ -224,6 +224,67 @@ class JdbcSwipeRepository(
         now: Instant,
     ): SwipeActionResult? = actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, matchIdFactory, likeCap, now)
 
+    override suspend fun likeBackWithPair(
+        actionId: UUID,
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        travelLocationId: UUID?,
+        pairPartner: PsyncPairPartner,
+        likeCap: SwipeLikeCap?,
+        now: Instant,
+    ): SwipeActionResult? =
+        actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, UUID::randomUUID, likeCap, now, pairPartner = pairPartner)
+
+    override suspend fun findPsyncPairPartner(
+        viewerUserId: UUID,
+        likedUserId: UUID,
+    ): PsyncPairPartner? = actionActions.findPsyncPairPartner(viewerUserId, likedUserId)
+
+    override suspend fun psyncSessionParticipants(sessionId: UUID): List<UUID> = actionActions.psyncSessionParticipants(sessionId)
+
+    override suspend fun pairLikeBack(
+        viewerUserId: UUID,
+        sessionId: UUID,
+        partnerUserIds: List<UUID>,
+        travelLocationId: UUID?,
+        likeCap: SwipeLikeCap?,
+        now: Instant,
+    ): PairLikeBackResult? = actionActions.pairLikeBack(viewerUserId, sessionId, partnerUserIds, travelLocationId, likeCap, now)
+
+    override suspend fun recordSwipeActionAndMarkCardWithPair(
+        actionId: UUID,
+        actorUserId: UUID,
+        targetUserId: UUID,
+        action: String,
+        sessionId: UUID,
+        cardTokenHash: String,
+        now: Instant,
+        noteText: String?,
+        travelLocationId: UUID?,
+        spendInventory: SwipeInventorySpend?,
+        includedAllowance: IncludedAllowance?,
+        requireMatch: Boolean,
+        likeCap: SwipeLikeCap?,
+        pairPartner: PsyncPairPartner,
+    ): SwipeActionResult =
+        actionActions.recordSwipeActionAndMarkCard(
+            actionId = actionId,
+            actorUserId = actorUserId,
+            targetUserId = targetUserId,
+            action = action,
+            sessionId = sessionId,
+            cardTokenHash = cardTokenHash,
+            now = now,
+            noteText = noteText,
+            travelLocationId = travelLocationId,
+            spendInventory = spendInventory,
+            includedAllowance = includedAllowance,
+            matchIdFactory = UUID::randomUUID,
+            requireMatch = requireMatch,
+            likeCap = likeCap,
+            pairPartner = pairPartner,
+        )
+
     override suspend fun recordSwipeActionAndMarkCard(
         actionId: UUID,
         actorUserId: UUID,

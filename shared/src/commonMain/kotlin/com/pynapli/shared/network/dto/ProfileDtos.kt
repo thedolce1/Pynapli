@@ -109,6 +109,9 @@ data class PublicProfileDto(
     val messagingUnavailableReason: String? = null,
     val allowFlirts: Boolean,
     val allowAlbumRequests: Boolean,
+    // P-3b R6: this person has a live like on the viewer that the viewer's Likes You reveals, and the two
+    // are not matched: the profile offers "Like back" (an individual like-back). Server-computed.
+    val likeBackAvailable: Boolean = false,
 )
 
 @Serializable

@@ -105,4 +105,12 @@ data class ActivityEventDto(
     val pairDisplayName: String? = null,
     // pineapple_like: the note the sender added, shown to the recipient with the like.
     val noteText: String? = null,
+    // P-3b: the Psync session of a "liked you together" row (set only with [pairUserId]); sent back as
+    // LikeBackRequestDto.pairSessionId so one Like back answers the couple.
+    val pairSessionId: String? = null,
+    // P-3b (likes only): whether Like back can still be answered: the like is live (not rewound, retired
+    // or past its Travel 24-hour tail) and not already matched. Null from older servers (offer it).
+    val likeBackAvailable: Boolean? = null,
+    // P-3b (likes only): the like is already answered by a match (every person on the row is matched).
+    val matched: Boolean = false,
 )

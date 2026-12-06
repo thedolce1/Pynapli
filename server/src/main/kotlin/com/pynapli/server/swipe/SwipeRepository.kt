@@ -203,6 +203,80 @@ interface SwipeRepository {
     ): SwipeActionResult? = null
 
     /**
+     * P-3b R2: [likeBack] for a liker whose like came from a Psync couple ([pairPartner], from
+     * [findPsyncPairPartner]): both pair locks are taken up front, and a together-open viewer matches the
+     * other partner too (SwipeActionResult.pairMatch). This default ignores the couple.
+     */
+    suspend fun likeBackWithPair(
+        actionId: UUID,
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        travelLocationId: UUID?,
+        pairPartner: PsyncPairPartner,
+        likeCap: SwipeLikeCap? = null,
+        now: java.time.Instant = java.time.Instant.now(),
+    ): SwipeActionResult? = likeBack(actionId, viewerUserId, targetUserId, travelLocationId, likeCap = likeCap, now = now)
+
+    /**
+     * P-3b: unlocked read. [likedUserId]'s live like on [viewerUserId] came from a Psync session: that
+     * session and its other participant. Null otherwise (and in this default).
+     */
+    suspend fun findPsyncPairPartner(
+        viewerUserId: UUID,
+        likedUserId: UUID,
+    ): PsyncPairPartner? = null
+
+    /** P-3b: the participants of Psync session [sessionId]; empty when there is no such session (and in this default). */
+    suspend fun psyncSessionParticipants(sessionId: UUID): List<UUID> = emptyList()
+
+    /** P-3b R1: see pairLikeBackTransaction. Null when nobody on the card can be answered (and in this default). */
+    suspend fun pairLikeBack(
+        viewerUserId: UUID,
+        sessionId: UUID,
+        partnerUserIds: List<UUID>,
+        travelLocationId: UUID?,
+        likeCap: SwipeLikeCap?,
+        now: java.time.Instant,
+    ): PairLikeBackResult? = null
+
+    /**
+     * P-3b R2: [recordSwipeActionAndMarkCard] for a target whose live like came from a Psync couple
+     * ([pairPartner]): both pair locks are taken up front, and a match with the target makes the other
+     * partner's match too when the actor is together-open. This default ignores the couple.
+     */
+    suspend fun recordSwipeActionAndMarkCardWithPair(
+        actionId: UUID,
+        actorUserId: UUID,
+        targetUserId: UUID,
+        action: String,
+        sessionId: UUID,
+        cardTokenHash: String,
+        now: Instant,
+        noteText: String?,
+        travelLocationId: UUID?,
+        spendInventory: SwipeInventorySpend?,
+        includedAllowance: IncludedAllowance?,
+        requireMatch: Boolean,
+        likeCap: SwipeLikeCap?,
+        pairPartner: PsyncPairPartner,
+    ): SwipeActionResult =
+        recordSwipeActionAndMarkCard(
+            actionId = actionId,
+            actorUserId = actorUserId,
+            targetUserId = targetUserId,
+            action = action,
+            sessionId = sessionId,
+            cardTokenHash = cardTokenHash,
+            now = now,
+            noteText = noteText,
+            travelLocationId = travelLocationId,
+            spendInventory = spendInventory,
+            includedAllowance = includedAllowance,
+            requireMatch = requireMatch,
+            likeCap = likeCap,
+        )
+
+    /**
      * Records a dealt-card swipe and marks the card actioned. With [spendInventory], one unit of
      * that paid inventory is spent in the same transaction as the insert: a replay of an
      * [actionId] that already landed spends nothing, a swipe that does not land (already decided
@@ -466,6 +540,11 @@ data class SwipeActionResult(
     val requiredMatchMissing: Boolean = false,
     /** S2-6a: a like the actor's like cap had no room for; nothing was recorded. */
     val likeCapReached: Boolean = false,
+    /**
+     * P-3b R2: the match made (or already there) with the other partner of the Psync couple whose shared
+     * like this match answered, when the actor is together-open. Null otherwise.
+     */
+    val pairMatch: MatchRecord? = null,
 )
 
 /** Paid inventory a swipe spends inside its own record transaction. */
