@@ -271,10 +271,19 @@ At resolution, under the session lock and the Swipe pair locks:
 
 Pushes (no target's name or photo on any of them):
 
-- `psync_deck_ready` to the partner who tapped Start first; `psync_partner_finished` to the partner still swiping when the other finishes; `psync_results` to both when the session completes. All three follow the partner-invites setting, open Psync, and are idempotent per session, recipient and kind (`<kind>:<session>:<recipient>`; V161 adds the kinds).
-- The target gets one push per couple: every like and match a session delivers to them pushes under `psync_target:<session>:<target>`, so the first one delivered wins (a match first, else a Pineapple Like). A push dropped for one partner (a contact hide) leaves the other's. The like throttle still applies.
+- `psync_deck_ready` to the partner who tapped Start first; `psync_partner_finished` to the partner still swiping when the other finishes; `psync_results` when the session completes. All three follow the partner-invites setting, open Psync, and are idempotent per session, recipient and kind (`<kind>:<session>:<recipient>`; V161 adds the kinds).
+- `psync_results` recipients: never the partner whose own action completed the session (their last swipe, "See results now", leaving, or a deck read or refused swipe that found it finished): they are looking at the recap. So the other partner on a user-triggered completion, both when the deadline resolves a still-linked couple's session, and nobody when the session resolved because the partner link ended (an unlink puts a started session's deadline in the past; `Completed.partnerLinkActive` is read in the completion transaction). A couple who unlinked and linked again before the resolution reads as linked (the link row is reused).
+- Quiet hours drop `psync_deck_ready` and `psync_partner_finished` (time-sensitive, like the invite: held until morning they would point at a session long over); `psync_results` is held until quiet hours end, like any social push.
+- The target gets one push per couple: every like and match a session delivers to them pushes under `psync_target:<session>:<target>` (`NotificationEventDraft.bucketed = false`, so the throttle bucket key does not replace it), so the first one delivered wins (a match first, else a Pineapple Like). The like throttle still applies. A push dropped for one partner at enqueue (a contact hide) leaves the other's. A push skipped at dispatch can leave the target with none for the pair: if the winning partner's like is rewound or retired before dispatch, the liveness check skips it, and the other partner's push was already collapsed into it. Accepted: the Likes You row stands.
 
-Proof: `PsyncResolutionP3IntegrationTest`, `PsyncSessionServiceIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
+"Hide from people you know":
+
+- A Psync like is an interaction the target could observe only once it is delivered (a shared like, as its `swipe_actions` row tagged with the session, which the like clause of `ContactBlockInteractionSql` reads). A decision still in its session, and a lone like that is never delivered, never exempts a pair: the `psync_session_actions` clause is gone.
+- `noteActToward` runs after a NEWLY completed resolution, for the delivered likes and the matches only (every completion path: last swipe, "See results now", leave, deadline or overdue resolve), never at submit. So a bind that lands mid-session is honoured while the like is private, and flips to exempt when the shared like is delivered. It runs post-commit (it takes the Swipe pair lock the completion holds), so a crash between the commit and the note leaves such a bind in place: the gap fails toward hiding, as Swipe's own post-commit call does.
+
+Deploy note (P-3): completion and resolution changed, so deploy with no overlap between old and new server replicas. An old replica's `resolveMatches` still delivers lone likes (and makes solo matches), and an old match side-effect drainer pushes P-3 outbox rows under their per-effect keys, so the target can get two pushes for one couple.
+
+Proof: `PsyncResolutionP3IntegrationTest`, `PsyncSessionServiceIntegrationTest`, `SwipeLikeCapReviewIntegrationTest`, `ContactBlockPsyncIntegrationTest`, `NotificationDispatchServiceTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 
 ## Deck Rules
 
@@ -632,6 +641,7 @@ Use Ktor WebSockets for:
 - Partner paused/left
 - Deck progress summary
 - Session completed
+- "You both liked" (`both_liked`, P-3): on the second like of a card, to the two partners only; reveals only a mutual like
 
 Do not stream partner swipe choices in real time.
 
@@ -654,7 +664,7 @@ Recommended nudge cooldown:
 | Partner ignores invite | Invite expires |
 | Partner goes offline, or finishes and leaves | Nothing pauses; the other keeps swiping and decisions resolve at the end (P-2) |
 | Nobody matches the agreed setup when both tap Start | Back to `ready`, Start taps cleared, "Nobody matches your filters yet" for both, with a way to change the setup (P-2) |
-| Partner link ends | Active session cancelled |
+| Partner link ends | A session not yet started is cancelled; a started one resolves (shared likes delivered), with no "results are in" push |
 | A partner changes gender (S2-4c review) | Every not-ended session they are in is cancelled, started or not, exactly as account deletion does: it never resolves, so no like swiped in it is delivered (spent Pineapple Likes are refunded by the usual sweep). No push; HTTP is canonical |
 | One partner blocks target | Target removed/invalidated |
 | Target blocks one partner | Target removed/invalidated |
@@ -668,6 +678,10 @@ Recommended nudge cooldown:
 | Deck exhausted | Show recap/load-more options |
 | One partner likes, the other passes | Lone like: nothing delivered, no match, a Pineapple Like refunded (P-3) |
 | Either partner has a live Swipe pass on the target | Not shared: nothing delivered, no match (M6, P-3) |
+| Accepted residual: Psync target pushes and the like throttle (P-3) | The LIKE throttle's check-then-insert race reopens for Psync pushes only, since their key is the session's, not the throttle bucket's |
+| Accepted residual: a partner's standing Swipe like (M6, P-3) | The target may get the standing Swipe like's push plus the Psync push, unless the throttle collapses them |
+| Accepted residual: "You both liked", then a Swipe pass (P-3) | A partner can see "You both liked", then Swipe-pass the target to cancel delivery. The reveal is allowed; the cancel is their own Swipe decision |
+| Accepted residual: the Free like cap (P-3) | Shared Psync likes don't count against it, bounded by the per-couple session limit and the deck size |
 
 ## Copy Guidelines
 
@@ -737,15 +751,16 @@ Avoid:
   - the session limit per couple under the shared 2-for-1 plan (F3);
   - review fixes: an old replica's auto-pause heals itself; a failed-deal undo survives cancellation and is scoped to its setup (V160); a suggestion clears Start taps; a lapsed invite is never dealt; empty-deal retries are capped; the deck-empty screen and the setup before the invite offer only the plan's deck sizes; the deal refuses a setup changed meanwhile.
   - Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
-- [ ] Resolution and notifications (P-3; see "Resolution and notifications (P-3)"). Written 2026-12-06, not yet built or run:
-  - only shared likes are delivered (F1); a lone like is not delivered, matched or capped, and a lone Pineapple Like is refunded;
-  - a live Swipe pass by either partner stops delivery and the match (M6);
-  - the "You both liked" delta, viewer-scoped `bothLiked` and the client notice;
-  - deck ready, partner finished and results pushes, idempotent (V161), and one push per couple to the target (M4/M5);
-  - Proof: `PsyncResolutionP3IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
+- [ ] Resolution and notifications (P-3; see "Resolution and notifications (P-3)"). Built 2026-12-06, review fixes in; awaiting QA:
+  - only shared likes are delivered (F1); a lone like is not delivered, matched, capped or pushed, and a lone Pineapple Like is refunded;
+  - a live Swipe pass by either partner stops delivery and the match (M6); a partner's standing Swipe like stands for their Psync like, and a Pineapple Like spent on top of it is refunded once;
+  - the "You both liked" `both_liked` delta, viewer-scoped `bothLiked` and the client notice;
+  - deck ready, partner finished and results pushes, idempotent (V161), and one push per couple to the target under `psync_target:<session>:<target>` (M4/M5);
+  - review fixes: a lone Psync like no longer exempts a pair from "Hide from people you know" (only a delivered like does; `noteActToward` moved from submit to the completion fan-out); deck ready and partner finished are dropped in quiet hours, results held; the results push skips the partner whose action completed the session and goes to nobody after an unlink;
+  - Proof: `PsyncResolutionP3IntegrationTest`, `ContactBlockPsyncIntegrationTest`, `NotificationDispatchServiceTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 - [x] Activity integration exists. (PS-4a: resolved together matches (and, before P-3, solo matches) replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
-- [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge — keyed to the recipient; never swipe-by-swipe detail. HTTP fetch stays canonical.)
+- [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge, and P-3's both_liked — keyed to the recipient; never swipe-by-swipe detail. `both_liked` is the one delta tied to a card: it fires on the second like of a card, only to the two partners, carries no card, and reveals only a mutual like (a like or pass the partner made alone is never sent). HTTP fetch stays canonical.)
 
 ## Do Not Implement
 
