@@ -328,7 +328,7 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
-        "a like from a partner the target unmatched mid-session is never delivered; the other partner's like resolves alone" {
+        "a like from a partner the target unmatched mid-session is never delivered, which leaves the other's like lone: nothing (P-3)" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = seedTarget()
@@ -356,15 +356,17 @@ class PsyncEligibilityEnforcementIntegrationTest :
                 assertEquals(0, dataSource.p1PsyncSwipeActionsBy(sessionId, initiator))
                 assertEquals(0, dataSource.p1CountMatchesBetween(initiator, target))
                 assertEquals(1, inventory.remaining())
-                // The partner's like stands alone, and the target liked them back.
-                assertEquals(1, dataSource.p1CountMatchesBetween(partner, target))
+                // P-3 (F1): the partner's like is now lone. It stays private: not delivered and no match,
+                // even though the target already likes them.
+                assertEquals(0, dataSource.p1PsyncSwipeActionsBy(sessionId, partner))
+                assertEquals(0, dataSource.p1CountMatchesBetween(partner, target))
                 assertEquals(0, svc.getRecap(sessionId, initiator).togetherMatchCount)
             }
         }
 
         // ---- H2 / M7: participant standing at resolution ---------------------------------------------------
 
-        "a participant who fell out of good standing has no likes delivered; the other partner's like resolves alone" {
+        "a participant who fell out of good standing has no likes delivered, which leaves the other's like lone: nothing (P-3)" {
             runBlocking {
                 for (sql in listOf(
                     "UPDATE users SET status = 'suspended' WHERE id = ?",
@@ -389,8 +391,10 @@ class PsyncEligibilityEnforcementIntegrationTest :
                     assertEquals(0, dataSource.p1PsyncSwipeActionsBy(sessionId, partner), sql)
                     assertEquals(0, dataSource.p1CountMatchesBetween(partner, target), sql)
                     assertEquals(0, svc.getRecap(sessionId, initiator).togetherMatchCount, sql)
-                    // The initiator's own like stands as a lone like, and the target liked them back.
-                    assertEquals(1, dataSource.p1CountMatchesBetween(initiator, target), sql)
+                    // P-3 (F1): the initiator's like is now lone. It stays private: not delivered and no match,
+                    // even though the target already likes them.
+                    assertEquals(0, dataSource.p1PsyncSwipeActionsBy(sessionId, initiator), sql)
+                    assertEquals(0, dataSource.p1CountMatchesBetween(initiator, target), sql)
                 }
             }
         }

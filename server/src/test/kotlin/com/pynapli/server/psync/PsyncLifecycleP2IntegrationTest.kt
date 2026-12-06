@@ -149,6 +149,8 @@ class PsyncLifecycleP2IntegrationTest :
                 val svc = service(listOf(target, seedTarget("Other")))
                 val sessionId = svc.activeSession(initiator, partner)
                 svc.actOn(sessionId, initiator, target, "like")
+                // P-3: only a like both partners made is delivered, so the decision kept is a shared one.
+                svc.actOn(sessionId, partner, target, "like")
 
                 // Every unlocked read still says 'ready', as one taken just before the deal would.
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
