@@ -32,7 +32,7 @@ internal suspend fun DataSource.completePsyncSession(
                 // Idempotent: matches were already resolved on a prior completion. Return no
                 // resolved matches so the service does not re-emit Activity/notifications.
                 if (session.status == PSYNC_STATUS_COMPLETED) {
-                    return@inTransaction CompleteOutcome.Completed(session, emptyList(), sideEffects = emptyList())
+                    return@inTransaction CompleteOutcome.Completed(session, emptyList(), sideEffects = emptyList(), newlyCompleted = false)
                 }
                 if (session.status != PSYNC_STATUS_ACTIVE && session.status != PSYNC_STATUS_PAUSED) {
                     return@inTransaction CompleteOutcome.InvalidState

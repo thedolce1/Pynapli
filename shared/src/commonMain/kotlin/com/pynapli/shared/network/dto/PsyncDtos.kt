@@ -80,6 +80,10 @@ data class PsyncDeckCardDto(
     // The CALLING viewer's own recorded action for this card, or null if not yet acted.
     // Never the partner's action.
     val viewerAction: String? = null,
+    // P-3: the viewer liked this card AND their partner liked it too ("You both liked"). Viewer-scoped:
+    // false whenever the viewer passed or hasn't decided, so it never reveals the partner's lone like
+    // or a pass.
+    val bothLiked: Boolean = false,
 )
 
 @Serializable
@@ -96,11 +100,16 @@ data class PsyncActionResponseDto(
     // True when this action exhausted the deck for BOTH partners and the session was
     // auto-completed (matches resolved). The client should fetch the recap.
     val sessionCompleted: Boolean = false,
+    // P-3: this newly recorded like was the second like on the card (the partner liked it too). Never
+    // true for a pass or a like the partner hasn't matched.
+    val bothLiked: Boolean = false,
 )
 
 // PS-3: match resolution + recap (PSYNC_SPEC "Match Outcomes" / "Session Recap").
 // Recap is recap, NOT a score: aggregate counts only. soloMatchCount is always the
-// VIEWER's own solo passthrough matches (a partner's solo matches stay private).
+// VIEWER's own solo passthrough matches (a partner's solo matches stay private). P-3: new
+// sessions make no solo matches (only likes both partners made are delivered), so 'solo'
+// appears only for sessions resolved before it.
 
 @Serializable
 data class PsyncMatchDto(
@@ -117,7 +126,8 @@ data class PsyncMatchDto(
 data class PsyncRealtimeDeltaDto(
     val sessionId: String,
     // partner_started | session_active | partner_finished | session_completed | session_paused |
-    // session_resumed | nudge | session_updated (setup changed before the deck started)
+    // session_resumed | nudge | session_updated (setup changed before the deck started) |
+    // both_liked (P-3: both partners have now liked a card; refetch the deck, whose cards say which)
     val type: String,
     val occurredAt: String,
 )
@@ -134,7 +144,7 @@ data class PsyncRecapDto(
     val profilesReviewed: Int,
     val bothLikedCount: Int,
     val togetherMatchCount: Int,
-    val soloMatchCount: Int, // the viewer's own solo passthrough matches
+    val soloMatchCount: Int, // the viewer's own solo passthrough matches (0 for sessions resolved since P-3)
     // The partner's solo passthrough count — present ONLY if the partner opted to share
     // (discovery_settings.share_psync_solo_matches); null means private/not shared.
     val partnerSoloMatchCount: Int? = null,

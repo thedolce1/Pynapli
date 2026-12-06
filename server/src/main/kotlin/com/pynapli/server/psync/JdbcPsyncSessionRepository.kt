@@ -139,6 +139,11 @@ class JdbcPsyncSessionRepository(
         actorUserId: UUID,
     ): List<PsyncSessionAction> = dataSource.listPsyncActionsForActor(sessionId, actorUserId)
 
+    override suspend fun bothLikedTargets(
+        sessionId: UUID,
+        viewerUserId: UUID,
+    ): Set<UUID> = dataSource.psyncBothLikedTargets(sessionId, viewerUserId)
+
     override suspend fun findCardByTokenHash(
         sessionId: UUID,
         cardTokenHash: String,

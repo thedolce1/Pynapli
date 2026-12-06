@@ -52,8 +52,9 @@ class MatchSideEffectDelivery(
                             pairSessionId = effect.pairSessionId,
                         )
                     }
-                // S2-6a: the like push follows the Likes You row's gate (block, unmatch, risk hold).
-                if (likePushOwed && shown != false) deliverLikePush(effect, eventType)
+                // S2-6a: the like push follows the Likes You row's gate (block, unmatch, risk hold). P-3 (M4): a
+                // Psync pair's second like writes its row but leaves the push to the first.
+                if (likePushOwed && effect.targetPushOwed && shown != false) deliverLikePush(effect, eventType)
             }
             MatchSideEffectKind.MATCH -> deliverMatch(effect, requireNotNull(effect.matchId) { "match side effect without a match" })
         }
@@ -71,6 +72,8 @@ class MatchSideEffectDelivery(
         profile("swipe.action.matchConversation") {
             matchConversationOpener?.openForMatch(effect.actorUserId, effect.targetUserId)
         }
+        // P-3 (M4): a Psync together match is two matches for the target; only one of them pushes.
+        if (!effect.targetPushOwed) return
         profile("swipe.action.notify") {
             // The strict enqueue: a failed push write throws, so this effect stays in the outbox and
             // the drainer retries it instead of the push being silently lost.

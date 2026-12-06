@@ -1,5 +1,6 @@
 package com.pynapli.server.psync
 
+import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.swipe.MatchSideEffectDelivery
@@ -83,6 +84,11 @@ internal class PsyncActiveSessionActions(
             is PsyncSessionRepository.MutateOutcome.Updated -> {
                 events.emitDelta(sessionId, PsyncBroadcaster.SESSION_ACTIVE, activated.session.allParticipantIds())
                 events.recordForBoth(activated.session, "psync_started")
+                // P-3 (M5): the partner who tapped Start first may have left the app while waiting. The caller
+                // tapped second and is looking at the deck already.
+                activated.session.otherParticipantIds(userId).forEach { waiting ->
+                    events.notifyPartner(sessionId, NotificationKind.PSYNC_DECK_READY, recipientUserId = waiting, actorUserId = userId)
+                }
                 activated.session.toDto()
             }
             else -> throw PsyncException("PSYNC_INVALID_STATE")
@@ -204,6 +210,10 @@ internal class PsyncActiveSessionActions(
                 recorded
             }
         if (!outcome.sessionActive) throw PsyncException("PSYNC_INVALID_STATE")
+        // P-3: the second like on this card, made just now: tell both partners ("You both liked"). Never for a
+        // lone like, a pass or a replay (bothLiked is only set for a newly recorded like the partner matched).
+        val bothLiked = outcome.newlyRecorded && outcome.bothLiked
+        if (bothLiked) events.emitDelta(sessionId, PsyncBroadcaster.BOTH_LIKED, session.allParticipantIds())
         // A Psync like reaches the target later: if they hide from this person (a bind that raced it), the
         // pair is exempt from now on.
         if (outcome.newlyRecorded && request.action != "pass") deckCoordinator.noteActToward(userId, card.targetUserId)
@@ -217,6 +227,11 @@ internal class PsyncActiveSessionActions(
 
         if (!completed && outcome.newlyRecorded && mine?.finished == true) {
             events.emitDelta(sessionId, PsyncBroadcaster.PARTNER_FINISHED, session.otherParticipantIds(userId))
+            // P-3 (M5): push the partner still swiping (they may have put the phone down), never one who has
+            // finished too. Idempotent per session and recipient.
+            session.otherParticipantIds(userId).filter { progress[it]?.finished != true }.forEach { other ->
+                events.notifyPartner(sessionId, NotificationKind.PSYNC_PARTNER_FINISHED, recipientUserId = other, actorUserId = userId)
+            }
         }
 
         return PsyncActionResponseDto(
@@ -225,6 +240,7 @@ internal class PsyncActiveSessionActions(
             // The size this person's deck has (one less per unanswered card dropped for them).
             deckSize = mine?.deckSize ?: session.deckSize,
             sessionCompleted = completed,
+            bothLiked = bothLiked,
         )
     }
 
@@ -311,6 +327,19 @@ internal class PsyncActiveSessionActions(
         events.emitDelta(completed.session.id, PsyncBroadcaster.SESSION_COMPLETED, completed.session.allParticipantIds())
         // Idempotent per (recipient, type, session).
         events.recordForBoth(completed.session, "psync_recap")
+        // P-3 (M5): "Your Psync results are in" to both partners, once per completion (and idempotent per
+        // session and recipient). Nameless: the recap shows the matches.
+        if (completed.newlyCompleted && completed.session.status == PSYNC_STATUS_COMPLETED) {
+            val participants = completed.session.allParticipantIds()
+            participants.forEach { recipient ->
+                events.notifyPartner(
+                    completed.session.id,
+                    NotificationKind.PSYNC_RESULTS,
+                    recipientUserId = recipient,
+                    actorUserId = participants.firstOrNull { it != recipient },
+                )
+            }
+        }
     }
 
     suspend fun getRecap(

@@ -222,6 +222,16 @@ interface PsyncSessionRepository {
         actorUserId: UUID,
     ): List<PsyncSessionAction>
 
+    /**
+     * P-3: the deck targets [viewerUserId] liked in [sessionId] that their partner liked too (like or
+     * Pineapple Like, both sides). Viewer-scoped: decided in SQL, so a partner's other decisions (a lone
+     * like, a pass) never leave the database. Abstract on purpose, so nothing can fail open.
+     */
+    suspend fun bothLikedTargets(
+        sessionId: UUID,
+        viewerUserId: UUID,
+    ): Set<UUID>
+
     /** A single deck card matched by its token hash within [sessionId], or null. */
     suspend fun findCardByTokenHash(
         sessionId: UUID,
@@ -354,6 +364,9 @@ interface PsyncSessionRepository {
         val newlyRecorded: Boolean,
         val actedCount: Int,
         val sessionActive: Boolean = true,
+        // P-3: this newly recorded like is the second like on the card: the partner had liked it too
+        // (read under the session lock). Never true for a pass, a replay, or a like the partner hasn't matched.
+        val bothLiked: Boolean = false,
     )
 
     /**
@@ -374,6 +387,9 @@ interface PsyncSessionRepository {
              * the service plans the same effects from [resolvedMatches] and [deliveredLikes].
              */
             val sideEffects: List<com.pynapli.server.swipe.MatchSideEffect>? = null,
+            // P-3: this call resolved the session (false on an idempotent re-complete), so the "results are
+            // in" push goes out once per completion even before its idempotency key is checked.
+            val newlyCompleted: Boolean = true,
         ) : CompleteOutcome
 
         object SessionNotFound : CompleteOutcome

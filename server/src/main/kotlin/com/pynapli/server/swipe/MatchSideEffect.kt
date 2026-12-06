@@ -21,6 +21,13 @@ data class MatchSideEffect(
     /** A Psync like made together with the linked partner, shown as one row in Likes You. */
     val pairUserId: UUID? = null,
     val pairSessionId: UUID? = null,
+    /**
+     * P-3 (M4): whether this effect sends the target its push (the like push for [MatchSideEffectKind.SWIPE_INTEREST],
+     * the match push for [MatchSideEffectKind.MATCH]). A Psync completion plans one push per target
+     * ([com.pynapli.server.psync.PsyncSideEffectPlans]); the others still write their rows. Stored on the outbox
+     * row (V161) so a redelivery honours it. Always true for Swipe.
+     */
+    val targetPushOwed: Boolean = true,
 )
 
 enum class MatchSideEffectKind(

@@ -52,6 +52,11 @@ class PsyncBroadcaster(
         const val SESSION_RESUMED = "session_resumed"
         const val NUDGE = "nudge"
 
+        // P-3: a card both partners have now liked ("You both liked"), sent to both when the second like
+        // lands. Carries no card: the client refetches the deck, whose viewer-scoped `bothLiked` says which.
+        // Never sent for a lone like or a pass.
+        const val BOTH_LIKED = "both_liked"
+
         // The setup changed before the deck started: invited, accepted, declined, filters
         // suggested, cancelled or expired. Carries no detail; the client refetches the session.
         const val SESSION_UPDATED = "session_updated"

@@ -77,7 +77,42 @@ internal class PsyncSessionEvents(
             ),
         )
     }
+
+    /**
+     * P-3 (M5): a session push to one partner: the deck is dealt, the other partner finished, or the
+     * results are in. Neutral copy only (NotificationPolicy): never a target's name or photo, since a lock
+     * screen is public. Follows the same "partner invites" setting as the invite. Idempotent per session,
+     * recipient and kind, so a repeated completion or a retried request never pushes twice.
+     */
+    suspend fun notifyPartner(
+        sessionId: UUID,
+        kind: String,
+        recipientUserId: UUID,
+        actorUserId: UUID?,
+    ) {
+        notificationPublisher?.enqueue(
+            NotificationEventDraft(
+                recipientUserId = recipientUserId,
+                actorUserId = actorUserId,
+                kind = kind,
+                subjectId = sessionId,
+                idempotencyKey = psyncPushKey(kind, sessionId, recipientUserId),
+                payload =
+                    mapOf(
+                        "target" to "psync",
+                        "sessionId" to sessionId.toString(),
+                    ),
+            ),
+        )
+    }
 }
+
+/** P-3: one Psync session push per session, recipient and kind. */
+internal fun psyncPushKey(
+    kind: String,
+    sessionId: UUID,
+    recipientUserId: UUID,
+): String = "$kind:$sessionId:$recipientUserId"
 
 /**
  * The side effects a Psync completion owes, written to the match side-effect outbox in the
@@ -89,16 +124,44 @@ internal object PsyncSideEffectPlans {
         sessionId: UUID,
         matches: List<PsyncResolvedMatch>,
         deliveredLikes: List<PsyncDeliveredLike>,
+    ): List<MatchSideEffect> = onePushPerTarget(plan(sessionId, matches, deliveredLikes))
+
+    /**
+     * P-3 (M4): a completion pushes each target once, however many rows it writes for them. Both partners'
+     * likes still reach Likes You (folded into one "liked you together" card) and both halves of a together
+     * match still write their Activity rows and each partner's conversation; only the push is collapsed.
+     * The one that pushes: a match if there is one (the match push covers the like), else a Pineapple Like
+     * (the stronger signal), else the first like. Stored on the row, so the drainer honours it too.
+     */
+    private fun onePushPerTarget(effects: List<MatchSideEffect>): List<MatchSideEffect> {
+        val pushing =
+            effects
+                .groupBy { it.targetUserId }
+                .mapValues { (_, forTarget) ->
+                    (
+                        forTarget.firstOrNull { it.kind == MatchSideEffectKind.MATCH }
+                            ?: forTarget.firstOrNull { it.eventType == "pineapple_like" }
+                            ?: forTarget.first()
+                    ).id
+                }
+        return effects.map { it.copy(targetPushOwed = it.id == pushing[it.targetUserId]) }
+    }
+
+    private fun plan(
+        sessionId: UUID,
+        matches: List<PsyncResolvedMatch>,
+        deliveredLikes: List<PsyncDeliveredLike>,
     ): List<MatchSideEffect> =
         buildList {
             // Each partner's match is their own conversation (no silent partner adds, PSYNC_SPEC).
             for (match in matches) {
                 add(MatchSideEffectPlans.matchAnnouncement(match.partnerUserId, match.targetUserId, match.matchId))
             }
-            // Delivered likes go to each target's Likes You. A like only one partner made reads as
-            // that person's ordinary like. When both partners liked the same person, each like is
-            // tagged with the other partner so the target sees one "liked you together" row
-            // (PSYNC_SPEC pair presentation); both remain real likes the target can answer.
+            // Delivered likes go to each target's Likes You. P-3: every delivered like is shared (both
+            // partners liked). When both are still pending, each is tagged with the other partner so the
+            // target sees one "liked you together" row (PSYNC_SPEC pair presentation); both remain real
+            // likes the target can answer. One left pending beside a match, or beside a partner's earlier
+            // Swipe like that stands, reads as that person's ordinary like.
             val likersByTarget =
                 deliveredLikes.groupBy { it.targetUserId }.mapValues { (_, byTarget) -> byTarget.map { it.actorUserId }.distinct() }
             for (like in deliveredLikes) {
