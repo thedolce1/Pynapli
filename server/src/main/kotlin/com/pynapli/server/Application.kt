@@ -113,7 +113,6 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.psyncSessionExpiryWorker?.start()
     dependencies.matchSideEffectDrainWorker?.start()
     dependencies.swipeDeckPruneWorker?.start()
-    dependencies.psyncPresenceWatcher?.start()
     dependencies.travelTripWorker?.start()
     dependencies.accountDataExportWorker?.start()
     dependencies.playStoreSubscriptionSyncWorker?.start()
@@ -227,7 +226,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.tonightCheckInService?.let { configureTonightCheckInRoutes(dependencies.authService, it) }
     dependencies.safetyCheckInService?.let { configureSafetyCheckInRoutes(dependencies.authService, it) }
     configurePsyncRoutes(dependencies.authService, dependencies.psyncSessionService)
-    configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster, dependencies.psyncPresenceWatcher)
+    configurePsyncStreamRoutes(dependencies.authService, dependencies.psyncBroadcaster)
     configureActivityRoutes(dependencies.authService, dependencies.activityService)
     configureActivityStreamRoutes(dependencies.authService, dependencies.activityBroadcaster)
     configureNotificationRoutes(dependencies.authService, dependencies.notificationService)

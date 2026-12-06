@@ -45,8 +45,6 @@ data class PsyncSessionDto(
     // Where the deck is dealt: the initiator's Travel mode destination ("Las Vegas, Nevada"), or
     // null for around the initiator's home location.
     val locationLabel: String? = null,
-    // Paused because this participant's connection dropped; it resumes when they're back.
-    val autoPausedUserId: String? = null,
     // P-2 M3: both tapped Start and nobody matched this setup. The session is back to 'ready' with
     // both Start taps cleared; the couple can change the filters or deck size, or try again.
     val deckEmpty: Boolean = false,

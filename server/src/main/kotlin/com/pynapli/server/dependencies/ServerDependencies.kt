@@ -168,7 +168,6 @@ class ServerDependencies(
     val matchSideEffectDrainWorker: com.pynapli.server.swipe.MatchSideEffectDrainWorker? = null,
     // Deletes Swipe deck sessions past the card-token acceptance window (S2-1).
     val swipeDeckPruneWorker: com.pynapli.server.swipe.SwipeDeckPruneWorker? = null,
-    val psyncPresenceWatcher: com.pynapli.server.psync.PsyncPresenceWatcher? = null,
     val ageVerificationService: AgeVerificationService,
     val photoVerificationService: PhotoVerificationService,
     val photoVerificationRetentionWorker: PhotoVerificationRetentionWorker? = null,
@@ -217,7 +216,6 @@ class ServerDependencies(
         runCatching { psyncSessionExpiryWorker?.close() }
         runCatching { matchSideEffectDrainWorker?.close() }
         runCatching { swipeDeckPruneWorker?.close() }
-        runCatching { psyncPresenceWatcher?.close() }
         runCatching { travelTripWorker?.close() }
         runCatching { notificationDispatchWorker?.close() }
         runCatching { contactBlockResolverWorker?.close() }
@@ -702,14 +700,6 @@ class ServerDependencies(
                 publicLocationPromotionWorker =
                     com.pynapli.server.location
                         .PublicLocationPromotionWorker(database.dataSource),
-                psyncPresenceWatcher =
-                    com.pynapli.server.psync.PsyncPresenceWatcher(
-                        dataSource = database.dataSource,
-                        liveness =
-                            com.pynapli.server.psync
-                                .RedisPsyncLiveness(redisCache),
-                        broadcaster = core.psyncBroadcaster,
-                    ),
                 ageVerificationService = ageVerificationService,
                 photoVerificationService = photoVerificationService,
                 photoVerificationRetentionWorker = photoVerificationRetentionWorker,

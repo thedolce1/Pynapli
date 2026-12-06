@@ -232,6 +232,39 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        // ---- H5: a partner's absence never holds the other ----------------------------------------------
+
+        "a partner who finished and went away never holds the one still swiping, who finishes the session alone" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val a = seedTarget("A")
+                val b = seedTarget("B")
+                val svc = service(listOf(a, b))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, a, "pass")
+                svc.actOn(sessionId, initiator, b, "pass")
+                // The initiator has finished and closed the app; nothing pauses the session for it.
+
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+                svc.actOn(sessionId, partner, a, "like")
+                assertTrue(svc.actOn(sessionId, partner, b, "pass").sessionCompleted)
+            }
+        }
+
+        "a manual pause still holds both, and either partner can resume it" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val a = seedTarget("A")
+                val svc = service(listOf(a))
+                val sessionId = svc.activeSession(initiator, partner)
+
+                svc.pause(sessionId, initiator)
+                assertEquals("PSYNC_INVALID_STATE", assertFailsWith<PsyncException> { svc.actOn(sessionId, partner, a, "like") }.code)
+                assertEquals("active", svc.resume(sessionId, partner).status)
+                assertEquals(true, svc.actOn(sessionId, partner, a, "like").recorded)
+            }
+        }
+
         // ---- M3: an empty deal is not a dead end ------------------------------------------------------
 
         "an empty deal clears both Start taps, says nobody matched, and tells the other partner" {
