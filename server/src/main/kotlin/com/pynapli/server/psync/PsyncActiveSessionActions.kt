@@ -43,6 +43,10 @@ internal class PsyncActiveSessionActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
+        // P-2: "Try again" after a deal that found nobody runs a full ranking each time. Past the cap the
+        // tap is refused before it is recorded (the generic "Too many actions", never a time to wait).
+        // Only empty deals are counted, so an ordinary Start is never held back by it.
+        if (emptyDealCapReached(userId)) throw PsyncException("RATE_LIMITED")
         val started = repository.start(sessionId, userId, clock.instant()).updatedOrThrow()
         if (started.alreadyActive) {
             return started.session.toDto()
@@ -66,11 +70,13 @@ internal class PsyncActiveSessionActions(
             try {
                 deckCoordinator.activateWithGeneratedDeck(sessionId, started.session)
             } catch (failure: Exception) {
+                val deckEmpty = (failure as? PsyncException)?.code == PSYNC_DECK_EMPTY
                 // Also on cancellation (the caller went away mid-deal): left alone, both Start taps would
                 // stand with no deal coming. Non-cancellable, so the undo runs before the cancellation
                 // surfaces; if the deal committed after all, the undo finds the session active and does nothing.
                 withContext(NonCancellable) {
-                    undoStartsAfterFailedDeal(started.session, userId, deckEmpty = (failure as? PsyncException)?.code == PSYNC_DECK_EMPTY)
+                    undoStartsAfterFailedDeal(started.session, userId, deckEmpty = deckEmpty)
+                    if (deckEmpty) countEmptyDeal(started.session)
                 }
                 throw failure
             }
@@ -101,6 +107,34 @@ internal class PsyncActiveSessionActions(
                 .getOrNull()
         if (reset is PsyncSessionRepository.MutateOutcome.Updated) {
             events.emitDelta(session.id, PsyncBroadcaster.SESSION_UPDATED, session.otherParticipantIds(userId))
+        }
+    }
+
+    /**
+     * Whether [userId] has had too many empty deals lately ([RateLimitedAction.PSYNC_EMPTY_DEAL]). Read
+     * without counting. Fails open: an unreachable limiter never stops a couple starting a session.
+     */
+    private suspend fun emptyDealCapReached(userId: UUID): Boolean {
+        val limiter = rateLimitService ?: return false
+        return try {
+            !limiter.peek(userId, RateLimitedAction.PSYNC_EMPTY_DEAL).allowed
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("Psync empty-deal limit check failed", error)
+            false
+        }
+    }
+
+    /** Count one empty deal against both partners: either one's next Start tap is what deals again. */
+    private suspend fun countEmptyDeal(session: PsyncSession) {
+        val limiter = rateLimitService ?: return
+        session.allParticipantIds().forEach { participant ->
+            try {
+                limiter.check(participant, RateLimitedAction.PSYNC_EMPTY_DEAL)
+            } catch (error: Exception) {
+                logger.warn("Psync empty-deal count failed", error)
+            }
         }
     }
 

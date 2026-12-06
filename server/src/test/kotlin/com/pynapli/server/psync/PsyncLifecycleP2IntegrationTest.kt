@@ -437,6 +437,31 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        "Try again after empty deals is capped for both partners, before the tap is recorded" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val limiter =
+                    com.pynapli.server.safety.RateLimitService(
+                        com.pynapli.server.testsupport
+                            .CountingRateLimitRepository(),
+                    )
+                val svc = service(emptyList(), rateLimitService = limiter)
+                val sessionId = svc.readySession(initiator, partner)
+
+                // PSYNC_EMPTY_DEAL allows 12 an hour; each empty deal counts against both partners.
+                repeat(12) {
+                    svc.start(sessionId, initiator)
+                    assertEquals("PSYNC_DECK_EMPTY", assertFailsWith<PsyncException> { svc.start(sessionId, partner) }.code)
+                }
+
+                assertEquals("RATE_LIMITED", assertFailsWith<PsyncException> { svc.start(sessionId, initiator) }.code)
+                assertEquals("RATE_LIMITED", assertFailsWith<PsyncException> { svc.start(sessionId, partner) }.code)
+                val session = svc.get(sessionId, initiator)
+                assertEquals("ready", session.status)
+                assertTrue(session.participants.none { it.started }, "a refused tap is not recorded")
+            }
+        }
+
         "a deal cancelled mid-way still clears both Start taps, so nobody waits on a deck that won't come" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()

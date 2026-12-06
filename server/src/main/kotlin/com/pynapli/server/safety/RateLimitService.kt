@@ -208,6 +208,9 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.BOOST_ACTIVATE, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
                 // PSYNC_SPEC PS-4: nudge cooldown — one nudge per minute per user (≈one live session).
                 RateLimitPolicy(action = RateLimitedAction.PSYNC_NUDGE, limit = 1, windowSeconds = NUDGE_COOLDOWN_SECONDS),
+                // Psync P-2: "Try again" after a deal that found nobody runs a full ranking each time. Counted
+                // per partner for each empty deal (both of them), checked before a Start tap is recorded.
+                RateLimitPolicy(action = RateLimitedAction.PSYNC_EMPTY_DEAL, limit = 12, windowSeconds = ONE_HOUR_SECONDS),
                 // Profile/settings edits run validation + the bio scanner on every call; generous
                 // for legitimate editing, but caps scripted spam of the write/scan path.
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_UPDATE, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
@@ -321,6 +324,7 @@ object RateLimitedAction {
     const val STORE_PURCHASE = "store_purchase"
     const val BOOST_ACTIVATE = "boost_activate"
     const val PSYNC_NUDGE = "psync_nudge"
+    const val PSYNC_EMPTY_DEAL = "psync_empty_deal"
     const val PROFILE_UPDATE = "profile_update"
     const val AUTH_LOGIN_IP = "auth_login_ip"
     const val AUTH_SIGNUP_IP = "auth_signup_ip"
