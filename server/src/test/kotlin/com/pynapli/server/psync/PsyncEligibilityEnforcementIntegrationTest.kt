@@ -155,7 +155,7 @@ class PsyncEligibilityEnforcementIntegrationTest :
                         val deck = svc.getDeck(sessionId, viewer)
                         assertEquals(listOf(keep.toString()), deck.cards.map { it.card.userId }, reason)
                         // H3: the dropped card no longer counts toward the deck either.
-                        assertEquals(24, deck.deckSize, reason)
+                        assertEquals(1, deck.deckSize, reason)
                     }
                 }
             }
@@ -558,8 +558,8 @@ class PsyncEligibilityEnforcementIntegrationTest :
                 dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
 
                 // Partner never answered it: their deck is one smaller. The initiator answered it: theirs is not.
-                assertEquals(24, svc.getDeck(sessionId, partner).deckSize)
-                assertEquals(25, svc.getDeck(sessionId, initiator).deckSize)
+                assertEquals(2, svc.getDeck(sessionId, partner).deckSize)
+                assertEquals(3, svc.getDeck(sessionId, initiator).deckSize)
                 svc.actOn(sessionId, partner, a, "pass")
                 svc.actOn(sessionId, partner, b, "pass")
                 val answer = svc.actOn(sessionId, initiator, a, "pass")
@@ -580,22 +580,22 @@ class PsyncEligibilityEnforcementIntegrationTest :
                 svc.actOn(sessionId, initiator, a, "pass")
                 svc.actOn(sessionId, partner, a, "pass")
                 dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
-                assertEquals(24, svc.get(sessionId, partner).deckSize)
+                assertEquals(2, svc.get(sessionId, partner).deckSize)
 
                 // Ended early: b is unanswered by both and still valid, gone dropped while unanswered.
                 svc.complete(sessionId, initiator)
                 assertEquals("completed", dataSource.p1StatusOf(sessionId))
-                assertEquals(24, svc.get(sessionId, partner).deckSize)
-                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+                assertEquals(2, svc.get(sessionId, partner).deckSize)
+                assertEquals(2, svc.get(sessionId, initiator).deckSize)
 
-                // A live count would drop b now and say 23, telling the couple what b did after the session.
+                // A live count would drop b now and say 1, telling the couple what b did after the session.
                 dataSource.p1Exec(ineligibleBy.getValue("incognito"), b)
-                assertEquals(24, svc.get(sessionId, partner).deckSize)
-                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+                assertEquals(2, svc.get(sessionId, partner).deckSize)
+                assertEquals(2, svc.get(sessionId, initiator).deckSize)
             }
         }
 
-        "a cancelled session's deck size is never live: it stays the configured size whatever its targets do" {
+        "a cancelled session's deck size is never live: it stays the dealt size whatever its targets do" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val b = seedTarget("B")
@@ -603,14 +603,14 @@ class PsyncEligibilityEnforcementIntegrationTest :
                 val svc = service(listOf(b, gone))
                 val sessionId = svc.activeSession(initiator, partner)
                 dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
-                assertEquals(24, svc.get(sessionId, initiator).deckSize)
+                assertEquals(1, svc.get(sessionId, initiator).deckSize)
 
                 assertNotNull(JdbcAdminRiskRepository(dataSource).banAccount(partner, "moderator-1", "confirmed abuse"))
                 assertEquals("cancelled", dataSource.p1StatusOf(sessionId))
-                assertEquals(25, svc.get(sessionId, initiator).deckSize)
+                assertEquals(2, svc.get(sessionId, initiator).deckSize)
 
                 dataSource.p1Exec(ineligibleBy.getValue("incognito"), b)
-                assertEquals(25, svc.get(sessionId, initiator).deckSize)
+                assertEquals(2, svc.get(sessionId, initiator).deckSize)
             }
         }
 

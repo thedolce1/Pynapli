@@ -129,8 +129,9 @@ interface PsyncSessionRepository {
     ): StartOutcome
 
     /**
-     * Atomically flip a `ready` session to `active`, set started_at/deck_session_id, and
-     * persist the shared ordered [cards] (locks the row). Idempotent against races: if the
+     * Atomically flip a `ready` session to `active`, set started_at/deck_session_id, set the
+     * deadline to [psyncSessionDeadline] of [now] (P-2 M1) and the deck size to the cards dealt
+     * (P-2 L1), and persist the shared ordered [cards] (locks the row). Idempotent against races: if the
      * session is already `active` (deck already persisted) this is a no-op that returns the
      * current session. Used by the service after it has generated the deck.
      */

@@ -8,6 +8,9 @@ import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
@@ -151,6 +154,66 @@ class PsyncLifecycleP2IntegrationTest :
 
                 assertEquals("PSYNC_INVALID_STATE", refused.code)
                 assertEquals("active", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        // ---- M1: the session window counts from the deal ---------------------------------------------
+
+        "a session has 24 hours from the deal, however long the invite took, and swipes still land after the invite's day" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val first = seedTarget("First")
+                val second = seedTarget("Second")
+                val invitedAt = Instant.parse("2026-12-01T08:00:00Z")
+                val dealtAt = invitedAt.plus(Duration.ofHours(20))
+                val atInvite = service(listOf(first, second), clock = Clock.fixed(invitedAt, ZoneOffset.UTC))
+                val sessionId = atInvite.readySession(initiator, partner)
+                assertEquals(invitedAt.plus(Duration.ofHours(24)), Instant.parse(atInvite.get(sessionId, initiator).expiresAt))
+
+                val atDeal = service(listOf(first, second), clock = Clock.fixed(dealtAt, ZoneOffset.UTC))
+                atDeal.start(sessionId, initiator)
+                val active = atDeal.start(sessionId, partner)
+                assertEquals("active", active.status)
+                assertEquals(dealtAt.plus(Duration.ofHours(24)), Instant.parse(active.expiresAt))
+
+                // A day after the invite, five hours into the session: the deck still takes a swipe, so
+                // the card tokens issued at the deal agree with the deadline every read re-issues them with.
+                val later = service(listOf(first, second), clock = Clock.fixed(invitedAt.plus(Duration.ofHours(25)), ZoneOffset.UTC))
+                val answer = later.actOn(sessionId, initiator, first, "pass")
+                assertEquals(true, answer.recorded)
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        "an invite nobody starts still lapses a day after it was sent" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val invitedAt = Instant.parse("2026-12-01T08:00:00Z")
+                val sessionId = service(listOf(seedTarget()), clock = Clock.fixed(invitedAt, ZoneOffset.UTC)).readySession(initiator, partner)
+
+                service(emptyList(), clock = Clock.fixed(invitedAt.plus(Duration.ofHours(25)), ZoneOffset.UTC)).expireStale()
+
+                assertEquals("expired", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        // ---- L1: the deck size is what was dealt -------------------------------------------------------
+
+        "the deck size becomes the number of cards dealt, so an early end reads X of the real deck" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val a = seedTarget("A")
+                val svc = service(listOf(a, seedTarget("B"), seedTarget("C")))
+                val sessionId = svc.activeSession(initiator, partner, deckSize = 25)
+
+                assertEquals(3, svc.get(sessionId, initiator).deckSize)
+                assertEquals(3, svc.getDeck(sessionId, partner).deckSize)
+
+                svc.actOn(sessionId, initiator, a, "pass")
+                svc.leave(sessionId, partner)
+
+                assertEquals(3, svc.get(sessionId, initiator).deckSize)
+                assertEquals(1, svc.getRecap(sessionId, initiator).profilesReviewed)
             }
         }
 

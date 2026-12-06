@@ -43,8 +43,17 @@ internal val PSYNC_STARTED_STATUSES = setOf(PSYNC_STATUS_ACTIVE, PSYNC_STATUS_PA
 internal val PSYNC_NON_TERMINAL_STATUS_LIST = PSYNC_NON_TERMINAL_STATUSES.joinToString(", ") { "'$it'" }
 internal val PSYNC_EXPIRABLE_STATUS_LIST = PSYNC_EXPIRABLE_STATUSES.joinToString(", ") { "'$it'" }
 
-// PSYNC_SPEC Edge Cases: "Partner ignores invite -> Invite expires." 24h window.
+// PSYNC_SPEC Edge Cases: "Partner ignores invite -> Invite expires." An invite (and a setup that is
+// agreed but never started) lapses 24 hours after it was sent: a day lets a partner in another time
+// zone, or asleep, answer, and it frees the couple's one open-session slot within the same day.
 internal val PSYNC_INVITE_TTL: Duration = Duration.ofHours(24)
+
+// M1 (P-2): a started session has 24 hours from the deal (activation), however long the invite took.
+// Pausing does not extend it: one fixed deadline both partners can see.
+internal val PSYNC_SESSION_WINDOW: Duration = Duration.ofHours(24)
+
+/** The deadline of a session dealt at [dealtAt]. The deal's card tokens and `expires_at` both use it. */
+internal fun psyncSessionDeadline(dealtAt: java.time.Instant): java.time.Instant = dealtAt.plus(PSYNC_SESSION_WINDOW)
 
 // The rolling window the per-tier session limit (EntitlementPolicy.psyncDailySessionLimit) counts over.
 internal val PSYNC_SESSION_LIMIT_WINDOW: Duration = Duration.ofHours(24)

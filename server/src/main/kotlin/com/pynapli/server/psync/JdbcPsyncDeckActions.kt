@@ -70,14 +70,23 @@ internal suspend fun DataSource.activatePsyncWithDeck(
                     return@inTransaction MutateOutcome.InvalidState
                 }
 
+                // M1 (P-2): the session's 24 hours count from the deal, not the invite; the coordinator
+                // issued the card tokens with this same deadline (psyncSessionDeadline). L1 (P-2): the
+                // deck size becomes what was actually dealt, so "X of Y" and completion count real cards.
                 connection
                     .prepareStatement(
-                        "UPDATE psync_sessions SET status = ?, started_at = ?, deck_session_id = ? WHERE id = ?",
+                        """
+                        UPDATE psync_sessions
+                        SET status = ?, started_at = ?, deck_session_id = ?, expires_at = ?, deck_size = ?
+                        WHERE id = ?
+                        """.trimIndent(),
                     ).use { statement ->
                         statement.setString(1, PSYNC_STATUS_ACTIVE)
                         statement.setTimestamp(2, Timestamp.from(now))
                         statement.setObject(3, deckSessionId)
-                        statement.setObject(4, sessionId)
+                        statement.setTimestamp(4, Timestamp.from(psyncSessionDeadline(now)))
+                        statement.setInt(5, cards.size)
+                        statement.setObject(6, sessionId)
                         statement.executeUpdate()
                     }
                 cards.forEach { connection.insertDeckCard(json, it) }

@@ -69,10 +69,13 @@ internal class PsyncDeckCoordinator(
 
         val now = clock.instant()
         val deckSessionId = UUID.randomUUID()
+        // M1 (P-2): the deal sets the session's deadline (activateWithDeck writes the same instant), and
+        // every deck read re-issues tokens from the stored one, so the tokens must carry it from the start.
+        val dealt = session.copy(expiresAt = psyncSessionDeadline(now))
         val cards =
             deckCards.mapIndexed { position, card ->
                 val targetId = UUID.fromString(card.userId)
-                val rawToken = issueCardToken(session, deckSessionId, targetId, position, now)
+                val rawToken = issueCardToken(dealt, deckSessionId, targetId, position, now)
                 PsyncSessionCard(
                     id = UUID.randomUUID(),
                     sessionId = sessionId,
