@@ -169,8 +169,15 @@ class PsyncSessionRaceIntegrationTest :
                 val (initiator, partner) = seedLinkedPair()
                 val target = seedTarget()
                 val inventory = RacePineappleInventory(dataSource, initiator, quantity = 1)
+                val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val failing =
-                    object : PsyncSessionRepository by JdbcPsyncSessionRepository(dataSource) {
+                    object : PsyncSessionRepository by jdbc {
+                        // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
+                        override suspend fun invalidDeckTargets(
+                            partnerUserIds: List<UUID>,
+                            targetUserIds: List<UUID>,
+                        ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
                         override suspend fun recordAction(
                             sessionId: UUID,
                             actorUserId: UUID,
@@ -197,6 +204,12 @@ class PsyncSessionRaceIntegrationTest :
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val completesFirst =
                     object : PsyncSessionRepository by jdbc {
+                        // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
+                        override suspend fun invalidDeckTargets(
+                            partnerUserIds: List<UUID>,
+                            targetUserIds: List<UUID>,
+                        ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
                         override suspend fun recordAction(
                             sessionId: UUID,
                             actorUserId: UUID,
@@ -230,6 +243,12 @@ class PsyncSessionRaceIntegrationTest :
                 val request = AtomicReference<Job>()
                 val cancelsMidWrite =
                     object : PsyncSessionRepository by jdbc {
+                        // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
+                        override suspend fun invalidDeckTargets(
+                            partnerUserIds: List<UUID>,
+                            targetUserIds: List<UUID>,
+                        ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
                         override suspend fun recordAction(
                             sessionId: UUID,
                             actorUserId: UUID,

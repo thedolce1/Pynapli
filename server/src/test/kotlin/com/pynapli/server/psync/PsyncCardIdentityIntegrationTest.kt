@@ -55,6 +55,12 @@ class PsyncCardIdentityIntegrationTest {
             val jdbc = JdbcPsyncSessionRepository(dataSource)
             val repository =
                 object : PsyncSessionRepository by jdbc {
+                    // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
+                    override suspend fun invalidDeckTargets(
+                        partnerUserIds: List<UUID>,
+                        targetUserIds: List<UUID>,
+                    ): Set<UUID> = jdbc.invalidDeckTargets(partnerUserIds, targetUserIds)
+
                     override suspend fun activateWithDeck(
                         sessionId: UUID,
                         deckSessionId: UUID,

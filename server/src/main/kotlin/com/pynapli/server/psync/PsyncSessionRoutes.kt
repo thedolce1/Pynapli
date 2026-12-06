@@ -17,7 +17,8 @@ import java.util.UUID
 
 /**
  * Psync session endpoints (PS-1 negotiation + PS-2 shared deck/swipes + PS-3 match
- * resolution/recap). All bearer-authed. Realtime + Activity remain later phases.
+ * resolution/recap). All bearer-authed. Realtime deltas are served by PsyncStreamRoutes; Activity
+ * cards and pushes are written by the service (PsyncSessionEvents).
  */
 fun Application.configurePsyncRoutes(
     authService: AuthService,

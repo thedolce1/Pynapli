@@ -6,6 +6,7 @@ import com.pynapli.server.swipe.SwipeLikeCap
 import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.consumeSwipeLike
 import com.pynapli.server.swipe.isPairUnmatched
+import com.pynapli.server.swipe.membersInGoodStandingAmong
 import com.pynapli.shared.network.dto.SwipeAction
 import java.sql.Connection
 import java.time.Instant
@@ -23,7 +24,14 @@ import java.util.UUID
  * Resolve every deck target into a together / solo / no-match outcome and persist it.
  * Together: both partners liked + target is together-open + target reciprocated (liked >=1
  * partner). Otherwise each partner who liked a target that liked them back gets a solo
- * passthrough match. Blocks (either direction, either partner) skip the target entirely.
+ * passthrough match.
+ *
+ * P-1 eligibility: a target that no longer holds for the couple (psyncInvalidTargets: Swipe's eligibility
+ * rule, blocks either way, hides or reports by either partner; read after the pair locks are taken) is skipped
+ * entirely, nothing delivered and no match. A participant no longer in good standing (banned, suspended,
+ * deleted, quarantined or terminated: membersInGoodStandingAmong, read before the locks, as the session
+ * row lock already serialises completion) has no likes delivered and makes no match; their partner's likes are then lone likes, exactly as if the gated partner had passed.
+ * A skipped Pineapple Like has no `swipe_actions` row, so the refund sweep returns it.
  *
  * S2-6a review: [likeCaps] holds each participant's like cap (Free; absent when unlimited). A plain like
  * a partner sent ALONE is delivered as an ordinary like from that person, so it counts against their own
@@ -42,8 +50,10 @@ internal fun Connection.resolveMatches(
             // a session always has two participants; nothing to resolve otherwise
             ?: return PsyncResolution(emptyList(), emptyList())
     val targets = deckTargetIds(session.id)
-    val likedByInitiator = likedTargetsByActor(session.id, initiator)
-    val likedByPartner = likedTargetsByActor(session.id, partner)
+    // P-1 / M7: a participant who is no longer in good standing has no likes to deliver.
+    val inGoodStanding = membersInGoodStandingAmong(listOf(initiator, partner))
+    val likedByInitiator = if (initiator in inGoodStanding) likedTargetsByActor(session.id, initiator) else emptyMap()
+    val likedByPartner = if (partner in inGoodStanding) likedTargetsByActor(session.id, partner) else emptyMap()
     // The target may be liking a partner from Swipe right now. Take the same per-pair lock Swipe
     // takes before any check or insert below, or each side could miss the other's like. All of
     // them up front and in sorted order, so two overlapping resolves can't deadlock.
@@ -51,21 +61,30 @@ internal fun Connection.resolveMatches(
         SWIPE_PAIR_LOCK_NAMESPACE,
         likedByInitiator.keys.map { initiator to it } + likedByPartner.keys.map { partner to it },
     )
+    // P-1: read after the pair locks are taken, so anything committed before this point is seen. Blocks,
+    // hides, reports and eligibility changes don't take the pair lock, so one committing during the rest
+    // of this resolution can still miss it: the same race solo Swipe has between its check and its insert.
+    val invalidTargets = psyncInvalidTargets(listOf(initiator, partner), targets)
     val delivered = mutableListOf<PsyncDeliveredLike>()
 
     val matches =
         buildList {
             for (target in targets) {
-                val aLikeSent = likedByInitiator[target]
-                val bLikeSent = likedByPartner[target]
-                if (aLikeSent == null && bLikeSent == null) continue
-                // Blocks override all match state, and a blocked like is never delivered.
+                if (likedByInitiator[target] == null && likedByPartner[target] == null) continue
+                // Blocks, hides, reports and ineligibility override all match state; such a like is never
+                // delivered (P-1). blockedBetween is the original block check, kept as a backstop.
+                if (target in invalidTargets) continue
                 if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
 
-                // Unmatch (S2-1): a pair that unmatched never matches again. Only that pair's match is
-                // skipped; the other partner's own match with the target still resolves.
+                // Unmatch (S2-1): a pair that unmatched never matches again, and (P-1) a like from a partner
+                // the target unmatched (or who unmatched the target) mid-session is treated as never sent: it
+                // is not delivered, makes no match and, as a Pineapple Like, is refunded by the sweep. Only
+                // that pair is affected; the other partner's like resolves on its own, as a lone like.
                 val unmatchedA = isPairUnmatched(initiator, target)
                 val unmatchedB = isPairUnmatched(partner, target)
+                val aLikeSent = likedByInitiator[target]?.takeUnless { unmatchedA }
+                val bLikeSent = likedByPartner[target]?.takeUnless { unmatchedB }
+                if (aLikeSent == null && bLikeSent == null) continue
                 val tLikesA = targetLikesPartner(target, initiator) && !unmatchedA
                 val tLikesB = targetLikesPartner(target, partner) && !unmatchedB
 
@@ -75,8 +94,8 @@ internal fun Connection.resolveMatches(
                 // latter is a match path, not an exemption to probe with: the like becomes a match (or
                 // part of a together match), which tells the couple nothing a match does not. The deck
                 // never deals a target who refuses couples; this catches a setting changed mid-session. A refused like is never delivered and
-                // never makes a match, together or solo, exactly as if it had not been sent (like a block,
-                // a Pineapple Like's unit is not refunded).
+                // never makes a match, together or solo, exactly as if it had not been sent. Like a block, a
+                // refused Pineapple Like is refunded by the sweep (no `swipe_actions` row is written for it).
                 // When BOTH partners liked, the delivered likes name each other, so reading them as a couple
                 // reveals nothing. A LONE partner's like arrives as an ordinary like from that individual, so it
                 // gets solo Swipe's rule: a couple only if their partner is shown to the target. Otherwise a

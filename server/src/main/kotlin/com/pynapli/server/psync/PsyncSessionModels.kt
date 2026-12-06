@@ -44,6 +44,9 @@ data class PsyncSessionParticipant(
     // PS-2: the both-tap-Start gate. The deck is generated + the session flips to
     // 'active' only when every participant has started.
     val started: Boolean = false,
+    // P-1: dealt cards dropped for this participant that they never answered, frozen at completion
+    // (V157). Null until the session completes, and for a session that was cancelled instead.
+    val finalDroppedUnanswered: Int? = null,
 )
 
 /**

@@ -152,6 +152,54 @@ Session ends when:
 
 After completion, Pynapli creates a session recap and any eligible matches.
 
+### Eligibility and enforcement (P-1)
+
+Built 2026-12-05: one independent review, all suites green, `android-psync-qa.ps1` passes both roles.
+
+A dealt card is checked again on every deck read, on every swipe and at resolution, with one rule (`psyncInvalidTargets`):
+
+- The target must still pass Swipe's own eligibility rule (`SwipeTargetEligibilitySql`, the same SQL solo Swipe checks at action time): active, not deleted, not in the quarantine or terminate risk tier, profile visible, Swipe visible, not incognito, not hidden while traveling. No radius or location check: the deal fixed those.
+- Neither partner may block the target, be blocked by them, have hidden them, or have reported them.
+
+A card that fails the rule:
+
+- Drops from both partners' decks.
+- Is refused on submit with `PSYNC_INVALID_CARD`, before a Pineapple Like is spent.
+- Is skipped at resolution: nothing is delivered and no match is made. A Pineapple Like spent on it is refunded by the usual sweep, because no `swipe_actions` row exists for it.
+
+"Hide from people you know" stays per viewer.
+
+Deck counts and completion count only valid cards. Each participant's deck size is the dealt size minus the cards dropped for them that they never answered. A dropped card they already answered stays counted.
+
+That count is live only while the session is active or paused. Completion freezes each participant's count under the session lock (`psync_session_participants.final_dropped_unanswered`, V157), and an ended session reads the frozen value. So re-fetching an old session never reveals that a target later went incognito, off Swipe, was banned or deleted, or was blocked or hidden. A cancelled session never completes and shows the configured deck size.
+
+A partner who unmatched the target, or was unmatched by them, mid-session (S2-1) has their like on that target treated as never sent at resolution: not delivered, no match, and a Pineapple Like is refunded by the sweep. The other partner's like resolves on its own as a lone like. The card stays on the deck; the deal already excludes pairs that unmatched before it.
+
+A participant has finished when every card still valid for them is answered. The session completes once both have finished. This check runs:
+
+- after each swipe;
+- on a refused swipe;
+- on every deck read.
+
+So a session whose last owed card dropped resolves without waiting for its deadline.
+
+Psync swipes have solo Swipe's actor checks:
+
+- `RISK_RESTRICTED` (403) for the quarantine and terminate tiers;
+- the `SWIPE_ACTION` rate limit, `RATE_LIMITED` (429).
+
+Both run before anything is read or spent.
+
+Participant standing:
+
+- An admin ban or lock (`enforceAccountStatusWithAudit`) cancels every live session of the member, as account deletion and a gender change do. So does an admin tier set to quarantine or terminate (`setRiskTierWithAudit`).
+- A cancelled session never resolves, so neither partner's swipes in it are delivered, together or alone. Spent Pineapple Likes are refunded by the sweep.
+- Lock order: a completion holds its session row while its `swipe_actions` / `matches` inserts take FOR KEY SHARE on the member's `users` row. So the ban and lock hold `users` only with FOR NO KEY UPDATE (`lockUserStatus`), and account deletion cancels Psync sessions before it nulls the member's UNIQUE identity columns. Either way the cancel can wait on a completion without deadlocking it.
+- There is no push or realtime delta; the partner's next fetch shows `cancelled`.
+- A risk tier reached automatically (`JdbcRiskRepository`) does not cancel. Instead, resolution gates each participant (`membersInGoodStandingAmong`): a participant who is not active, is deleted, or is in a restricted tier has no likes delivered and makes no match. Their partner's likes then resolve as lone likes, exactly as if the gated partner had passed.
+
+A Psync rank writes no solo Swipe deck session or cards (L6). Psync cards live only in `psync_session_cards`, so the solo dealt-card lookups (`RecentlyDealtLookup`, the solo action check) never see a Psync deal.
+
 ## Deck Rules
 
 Psync decks should be bounded.
@@ -558,7 +606,12 @@ Recommended nudge cooldown:
 | A partner changes gender (S2-4c review) | Every not-ended session they are in is cancelled, started or not, exactly as account deletion does: it never resolves, so no like swiped in it is delivered (spent Pineapple Likes are refunded by the usual sweep). No push; HTTP is canonical |
 | One partner blocks target | Target removed/invalidated |
 | Target blocks one partner | Target removed/invalidated |
-| One partner reports target | Session can continue, target removed |
+| One partner reports target | Session can continue, target removed (deck, submit and resolution: P-1) |
+| One partner hides target | Target removed from both decks, never delivered or matched (P-1) |
+| Target becomes ineligible mid-session (banned, suspended, deleted, quarantined, hidden, incognito, off Swipe) | Target removed from both decks, refused on submit, skipped at resolution; a spent Pineapple Like is refunded (P-1) |
+| A partner is banned, locked, or admin-set to quarantine or terminate | Every live session they are in is cancelled, as on deletion; nothing in it is delivered for either partner (P-1) |
+| A partner falls into a restricted risk tier without an admin action | Their likes are not delivered and make no match at resolution; the other partner's likes resolve as lone likes (P-1) |
+| The last card anyone owed drops | Session resolves on the next deck read or refused swipe (P-1) |
 | Session idle > expiration | Session expires |
 | Deck exhausted | Show recap/load-more options |
 | Solo passthrough match | Private to matching individual by default |
@@ -611,6 +664,15 @@ Avoid:
 - [x] Either partner can pause/leave. (PS-1: `leave` before the deck starts → `cancelled`; leaving a started session resolves it, see below. PS-2: `pause`/`resume` round-trip `active↔paused`; actions are refused while paused.)
 - [x] Partner link ending cancels active session. (PS-6c: `JdbcProfileLinkRepository.unlinkCurrent` atomically ends any non-terminal `psync_sessions` for the unlinked `partner_link_id` via a data-modifying CTE: one that never started is cancelled, a started one has its deadline moved into the past so it is resolved.)
 - [x] Blocks/reports invalidate targets. (PS-2: deck generation drops anyone blocked/hidden by either partner. PS-3: match resolution skips a blocked target. PS-6b: a block applied MID-SESSION removes the target from the live deck for both partners — `getDeck` filters anyone blocked/hidden by either partner — so it can no longer be acted on.)
+- [x] Eligibility and enforcement hold for the whole session (P-1, built 2026-12-05; see "Eligibility and enforcement (P-1)"). Implemented:
+  - Swipe's eligibility rule plus blocks, hides and reports, applied on deck read, submit and resolution.
+  - Counts and completion over valid cards only.
+  - The solo risk and rate-limit checks on submit.
+  - Admin ban, lock and restricted tier cancel live sessions.
+  - Per-participant standing gate at resolution.
+  - A Psync rank writes no solo deck rows.
+  - Review fixes: an ended session's deck size is frozen at completion (V157); a like from a partner unmatched with the target is never delivered; a ban or deletion can't deadlock a completion; one deck-scoped drop read per deck read and submit.
+  - Proof: `PsyncEligibilityEnforcementIntegrationTest`, `SocialActionRiskCoverageTest`.
 - [x] Activity integration exists. (PS-4a: resolved together + solo matches replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
 - [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge — keyed to the recipient; never swipe-by-swipe detail. HTTP fetch stays canonical.)
