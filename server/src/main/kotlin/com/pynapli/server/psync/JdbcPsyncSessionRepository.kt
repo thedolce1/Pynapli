@@ -20,10 +20,11 @@ class JdbcPsyncSessionRepository(
 
     override suspend fun hasNonTerminalSessionForLink(linkId: UUID): Boolean = dataSource.hasNonTerminalPsyncSessionForLink(linkId)
 
-    override suspend fun countStartedSessionsSince(
-        initiatorUserId: UUID,
+    override suspend fun countStartedCoupleSessionsSince(
+        userA: UUID,
+        userB: UUID,
         since: Instant,
-    ): Int = dataSource.countStartedPsyncSessionsSince(initiatorUserId, since)
+    ): Int = dataSource.countStartedCouplePsyncSessionsSince(userA, userB, since)
 
     override suspend fun insertSession(
         session: PsyncSession,

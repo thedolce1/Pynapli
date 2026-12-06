@@ -649,7 +649,7 @@ class PsyncSessionServiceIntegrationTest :
 
         // ---- Session limits per tier ---------------------------------------------------
 
-        "a Free initiator can start one session per 24 hours; unstarted invites don't count" {
+        "a Free couple can start one session per 24 hours; unstarted invites don't count" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val svc = freeTierService()
@@ -664,8 +664,11 @@ class PsyncSessionServiceIntegrationTest :
                 val refused =
                     assertFailsWith<PsyncException> { svc.create(initiator, CreatePsyncSessionRequestDto(deckSize = 10)) }
                 assertEquals("PSYNC_SESSION_LIMIT_REACHED", refused.code)
-                // The limit is the initiator's: the partner can still start one.
-                assertEquals("invited", svc.create(partner, CreatePsyncSessionRequestDto(deckSize = 10)).status)
+                // F3: the limit is the couple's, so the partner's attempt is refused too.
+                assertEquals(
+                    "PSYNC_SESSION_LIMIT_REACHED",
+                    assertFailsWith<PsyncException> { svc.create(partner, CreatePsyncSessionRequestDto(deckSize = 10)) }.code,
+                )
             }
         }
 

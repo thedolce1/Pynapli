@@ -309,7 +309,7 @@ class PsyncSessionScreenTest {
                     override suspend fun createSession(
                         deckSize: Int,
                         filters: SwipeDeckRequestDto,
-                    ): AppResult<PsyncSessionDto> = AppResult.Failure(AppError("PSYNC_SESSION_LIMIT_REACHED", "You've used today's Psync sessions."))
+                    ): AppResult<PsyncSessionDto> = AppResult.Failure(AppError("PSYNC_SESSION_LIMIT_REACHED", "You two have used your Psync sessions for now."))
                 }
             setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}, onOpenStore = { openedStore = true }) }
             waitForIdle()

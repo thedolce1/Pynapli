@@ -340,6 +340,69 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        // ---- F3: the session limit is the couple's -------------------------------------------------------
+
+        "two Free partners share one session a day: once one has started, the other's attempt is refused" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+                val first = svc.activeSession(initiator, partner, deckSize = 10)
+                svc.leave(first, initiator)
+
+                val refused = assertFailsWith<PsyncException> { svc.create(partner, CreatePsyncSessionRequestDto(deckSize = 10)) }
+                assertEquals("PSYNC_SESSION_LIMIT_REACHED", refused.code)
+                assertEquals(
+                    "PSYNC_SESSION_LIMIT_REACHED",
+                    assertFailsWith<PsyncException> { svc.create(initiator, CreatePsyncSessionRequestDto(deckSize = 10)) }.code,
+                )
+            }
+        }
+
+        "the couple's allowance survives unlinking and linking again" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+                svc.leave(svc.activeSession(initiator, partner, deckSize = 10), initiator)
+
+                dataSource.p2Exec("UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE user_id = ?", initiator)
+                dataSource.p2InsertActiveLink(partner, initiator)
+
+                assertEquals(
+                    "PSYNC_SESSION_LIMIT_REACHED",
+                    assertFailsWith<PsyncException> { svc.create(partner, CreatePsyncSessionRequestDto(deckSize = 10)) }.code,
+                )
+            }
+        }
+
+        "the better plan of the two applies: a Select partner lifts the limit whichever of them starts" {
+            runBlocking {
+                val (freeOne, selectOne) = seedLinkedPair()
+                dataSource.p2InsertSubscription(selectOne, com.pynapli.server.subscriptions.SubscriptionTier.SELECT)
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+
+                svc.leave(svc.activeSession(freeOne, selectOne, deckSize = 10), freeOne)
+                svc.leave(svc.activeSession(selectOne, freeOne, deckSize = 10), selectOne)
+
+                // The Free partner starts a third in a day: the couple's limit is Select's.
+                assertEquals("invited", svc.create(freeOne, CreatePsyncSessionRequestDto(deckSize = 10)).status)
+            }
+        }
+
+        "a Social partner gives a Free partner the couple's five, and the sixth is refused" {
+            runBlocking {
+                val (freeOne, socialOne) = seedLinkedPair()
+                dataSource.p2InsertSubscription(socialOne, com.pynapli.server.subscriptions.SubscriptionTier.SOCIAL)
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+
+                repeat(5) { svc.leave(svc.activeSession(freeOne, socialOne, deckSize = 10), freeOne) }
+
+                assertEquals(
+                    "PSYNC_SESSION_LIMIT_REACHED",
+                    assertFailsWith<PsyncException> { svc.create(socialOne, CreatePsyncSessionRequestDto(deckSize = 10)) }.code,
+                )
+            }
+        }
+
         "leaving before the deal still cancels" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
@@ -400,6 +463,22 @@ private fun DataSource.p2InsertActiveLink(
     UUID.randomUUID(),
     userId,
     linkedUserId,
+)
+
+private fun DataSource.p2InsertSubscription(
+    userId: UUID,
+    tier: String,
+) = p2Exec(
+    """
+    INSERT INTO subscriptions (
+        id, user_id, platform, external_subscription_id, tier, status, current_period_start, current_period_end
+    )
+    VALUES (?, ?, 'dev', ?, ?, 'active', now() - interval '1 hour', now() + interval '1 day')
+    """.trimIndent(),
+    UUID.randomUUID(),
+    userId,
+    "p2-$userId",
+    tier,
 )
 
 private fun DataSource.p2StatusOf(sessionId: UUID): String? =

@@ -17,11 +17,14 @@ interface PsyncSessionRepository {
     suspend fun findActiveLink(userId: UUID): ActiveLink?
 
     /**
-     * Sessions [initiatorUserId] initiated that actually started (a deck was dealt) at or after
-     * [since]. Invites that were declined, cancelled or expired before starting don't count.
+     * Sessions the couple [userA] and [userB] took part in together that actually started (a deck was
+     * dealt) at or after [since], whichever of them started it (F3: the limit is per couple). Counted by
+     * the two people, not the link row, so unlinking and linking again doesn't reset the allowance.
+     * Invites that were declined, cancelled or expired before starting don't count.
      */
-    suspend fun countStartedSessionsSince(
-        initiatorUserId: UUID,
+    suspend fun countStartedCoupleSessionsSince(
+        userA: UUID,
+        userB: UUID,
         since: Instant,
     ): Int = 0
 

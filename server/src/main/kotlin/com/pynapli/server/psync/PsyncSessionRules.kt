@@ -58,7 +58,7 @@ internal val PSYNC_SESSION_WINDOW: Duration = Duration.ofHours(24)
 /** The deadline of a session dealt at [dealtAt]. The deal's card tokens and `expires_at` both use it. */
 internal fun psyncSessionDeadline(dealtAt: java.time.Instant): java.time.Instant = dealtAt.plus(PSYNC_SESSION_WINDOW)
 
-// The rolling window the per-tier session limit (EntitlementPolicy.psyncDailySessionLimit) counts over.
+// The rolling window the per-couple session limit (EntitlementPolicy.psyncDailySessionLimit) counts over.
 internal val PSYNC_SESSION_LIMIT_WINDOW: Duration = Duration.ofHours(24)
 
 internal fun requirePsyncDeckSize(deckSize: Int) {

@@ -54,6 +54,10 @@ internal class PsyncLifecycleActions(
         // The deck is dealt around the initiator, at their Travel mode destination if one is on.
         val location = travelLocationRepository.psyncLocationFor(userId)
 
+        val link =
+            repository.findActiveLink(userId)
+                ?: throw PsyncException("PSYNC_NO_LINKED_PARTNER")
+
         // PSYNC_SPEC Monetization: the deck size is capped by the initiator's tier (Free is small).
         subscriptionService?.let { subscriptions ->
             val policy = subscriptions.getPolicy(userId)
@@ -61,18 +65,17 @@ internal class PsyncLifecycleActions(
                 throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
             requirePsyncTravelAllowed(location, policy)
-            // "Limited Psync sessions": cap how many the initiator may start per rolling 24 hours.
-            if (policy.psyncDailySessionLimit != Int.MAX_VALUE) {
-                val startedToday = repository.countStartedSessionsSince(userId, clock.instant().minus(PSYNC_SESSION_LIMIT_WINDOW))
-                if (startedToday >= policy.psyncDailySessionLimit) {
+            // "Limited Psync sessions", per couple (founder decision 2026-12-05, F3): the couple shares one
+            // allowance whoever starts, under the better of the two plans, so one of them paying is enough.
+            val coupleLimit = maxOf(policy.psyncDailySessionLimit, subscriptions.getPolicy(link.partnerUserId).psyncDailySessionLimit)
+            if (coupleLimit != Int.MAX_VALUE) {
+                val since = clock.instant().minus(PSYNC_SESSION_LIMIT_WINDOW)
+                val startedRecently = repository.countStartedCoupleSessionsSince(userId, link.partnerUserId, since)
+                if (startedRecently >= coupleLimit) {
                     throw PsyncException("PSYNC_SESSION_LIMIT_REACHED")
                 }
             }
         }
-
-        val link =
-            repository.findActiveLink(userId)
-                ?: throw PsyncException("PSYNC_NO_LINKED_PARTNER")
 
         if (repository.hasNonTerminalSessionForLink(link.linkId)) {
             throw PsyncException("PSYNC_SESSION_ALREADY_ACTIVE")
