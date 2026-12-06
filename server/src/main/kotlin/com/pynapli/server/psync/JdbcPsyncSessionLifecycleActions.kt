@@ -193,7 +193,9 @@ internal suspend fun DataSource.denyPsyncSession(
                 if (session.participants.none { it.userId == userId }) {
                     return@inTransaction MutateOutcome.NotParticipant
                 }
-                if (session.status in PSYNC_TERMINAL_STATUSES) {
+                // Declining is for a session that hasn't started: a started one has decisions that
+                // must resolve, never be dropped by a cancel (P-2 L2).
+                if (session.status in PSYNC_TERMINAL_STATUSES || session.status in PSYNC_STARTED_STATUSES) {
                     return@inTransaction MutateOutcome.InvalidState
                 }
 
@@ -259,6 +261,11 @@ internal suspend fun DataSource.leavePsyncSession(
                 }
                 if (session.status in PSYNC_TERMINAL_STATUSES) {
                     return@inTransaction MutateOutcome.InvalidState
+                }
+                // P-2 L2: decided under the lock. A session that went active since the caller looked
+                // has a deck and maybe decisions: the caller resolves it instead of cancelling it.
+                if (session.status in PSYNC_STARTED_STATUSES) {
+                    return@inTransaction MutateOutcome.AlreadyStarted
                 }
 
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_CANCELLED, endedAt = now)

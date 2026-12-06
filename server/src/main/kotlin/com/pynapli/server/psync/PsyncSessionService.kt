@@ -128,10 +128,11 @@ class PsyncSessionService(
     ): PsyncSessionDto {
         // Leaving before the deck exists is a plain cancel. Leaving a started session ends it for
         // both partners but keeps what each already decided (PSYNC_SPEC "Either partner ends the
-        // session" -> complete).
-        val session = repository.findById(sessionId, withDisplayNames = false)
-        val started = session != null && session.status in PSYNC_STARTED_STATUSES && session.participants.any { it.userId == userId }
-        return (if (started) activeSessions.endStarted(sessionId, userId) else lifecycle.leave(sessionId, userId)).forViewer(userId)
+        // session" -> complete). Which one is decided under the session lock (P-2 L2): an unlocked
+        // read could see 'ready' just before the deal and cancel a session that has decisions. A
+        // session never goes back from started, so falling through to the resolve is race-free.
+        val left = lifecycle.leave(sessionId, userId) ?: activeSessions.endStarted(sessionId, userId)
+        return left.forViewer(userId)
     }
 
     suspend fun start(

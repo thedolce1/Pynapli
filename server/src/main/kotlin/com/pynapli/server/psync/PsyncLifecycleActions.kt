@@ -176,14 +176,21 @@ internal class PsyncLifecycleActions(
         return repository.suggestFilters(sessionId, userId, filtersJson, clock.instant()).toDtoOrThrow().also { tellPartner(it, userId) }
     }
 
+    /**
+     * Cancel a session that hasn't started. Null when it had started by the time its row was locked
+     * (P-2 L2): the caller then resolves it, so decisions already made are never dropped.
+     */
     suspend fun leave(
         sessionId: UUID,
         userId: UUID,
-    ): PsyncSessionDto =
-        repository.leave(sessionId, userId, clock.instant()).toDtoOrThrow().also {
+    ): PsyncSessionDto? {
+        val outcome = repository.leave(sessionId, userId, clock.instant())
+        if (outcome is PsyncSessionRepository.MutateOutcome.AlreadyStarted) return null
+        return outcome.toDtoOrThrow().also {
             pineappleRefunds.sweep()
             tellPartner(it, userId)
         }
+    }
 
     /**
      * Tell the other partner the setup moved (accepted, declined, filters suggested, cancelled) so

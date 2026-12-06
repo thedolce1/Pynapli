@@ -1,0 +1,225 @@
+package com.pynapli.server.psync
+
+import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
+import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
+import com.pynapli.shared.network.dto.SwipeCardDto
+import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import io.kotest.core.spec.style.StringSpec
+import kotlinx.coroutines.runBlocking
+import java.time.Clock
+import java.util.UUID
+import javax.sql.DataSource
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+
+/**
+ * Psync P-2 (PSYNC_SPEC "Session lifecycle (P-2)"): session lifecycle and completion. Leave and decline
+ * decide under the session lock, so a session that activated in between is resolved, never cancelled.
+ */
+class PsyncLifecycleP2IntegrationTest :
+    StringSpec({
+        val dataSource = PynapliTestDatabase.dataSource
+
+        beforeTest {
+            PynapliTestDatabase.reset()
+        }
+
+        fun service(
+            candidates: List<UUID>,
+            repository: PsyncSessionRepository = JdbcPsyncSessionRepository(dataSource),
+            clock: Clock = Clock.systemUTC(),
+        ): PsyncSessionService =
+            PsyncSessionService(
+                repository = repository,
+                deckGenerator =
+                    object : PsyncDeckGenerator {
+                        override suspend fun rankCandidates(
+                            viewerUserId: UUID,
+                            filters: SwipeDeckRequestDto,
+                            limit: Int,
+                        ): List<SwipeCardDto> =
+                            candidates.take(limit).map { id ->
+                                SwipeCardDto(userId = id.toString(), displayName = "Candidate ${id.toString().take(4)}", rankToken = "rank:$id")
+                            }
+                    },
+                blockRepository =
+                    com.pynapli.server.safety
+                        .JdbcBlockRepository(dataSource),
+                hiddenProfileRepository =
+                    com.pynapli.server.safety
+                        .JdbcHiddenProfileRepository(dataSource),
+                travelLocationRepository =
+                    com.pynapli.server.location
+                        .JdbcTravelLocationRepository(dataSource),
+                clock = clock,
+            )
+
+        fun seedLinkedPair(): Pair<UUID, UUID> {
+            val initiator = UUID.randomUUID()
+            val partner = UUID.randomUUID()
+            dataSource.p2InsertUser(initiator, "Initiator")
+            dataSource.p2InsertUser(partner, "Partner")
+            dataSource.p2InsertActiveLink(initiator, partner)
+            return initiator to partner
+        }
+
+        fun seedTarget(name: String = "Target"): UUID = UUID.randomUUID().also { dataSource.p2InsertUser(it, name) }
+
+        suspend fun PsyncSessionService.readySession(
+            initiator: UUID,
+            partner: UUID,
+            deckSize: Int = 25,
+        ): UUID {
+            val created = create(initiator, CreatePsyncSessionRequestDto(deckSize = deckSize))
+            val sessionId = UUID.fromString(created.id)
+            accept(sessionId, partner)
+            return sessionId
+        }
+
+        suspend fun PsyncSessionService.activeSession(
+            initiator: UUID,
+            partner: UUID,
+            deckSize: Int = 25,
+        ): UUID {
+            val sessionId = readySession(initiator, partner, deckSize)
+            start(sessionId, initiator)
+            start(sessionId, partner)
+            return sessionId
+        }
+
+        suspend fun PsyncSessionService.actOn(
+            sessionId: UUID,
+            user: UUID,
+            target: UUID,
+            action: String,
+        ) = submitAction(
+            sessionId,
+            user,
+            SubmitPsyncActionRequestDto(getDeck(sessionId, user).cards.first { it.card.userId == target.toString() }.cardToken, action),
+        )
+
+        // ---- L2: leave and decline decide under the lock ---------------------------------------------
+
+        "the locked leave never cancels a started session; it reports it started and changes nothing" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedTarget()
+                val svc = service(listOf(target))
+                val sessionId = svc.activeSession(initiator, partner)
+
+                val outcome = JdbcPsyncSessionRepository(dataSource).leave(sessionId, partner, java.time.Instant.now())
+
+                assertIs<PsyncSessionRepository.MutateOutcome.AlreadyStarted>(outcome)
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        "leaving a session that activated after the caller last looked resolves it and keeps its decisions" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedTarget()
+                val svc = service(listOf(target, seedTarget("Other")))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "like")
+
+                // Every unlocked read still says 'ready', as one taken just before the deal would.
+                val jdbc = JdbcPsyncSessionRepository(dataSource)
+                val stale =
+                    object : PsyncSessionRepository by jdbc {
+                        override suspend fun findById(
+                            sessionId: UUID,
+                            withDisplayNames: Boolean,
+                        ): PsyncSession? = jdbc.findById(sessionId, withDisplayNames)?.copy(status = PSYNC_STATUS_READY)
+                    }
+                val left = service(listOf(target), repository = stale).leave(sessionId, partner)
+
+                assertEquals("completed", left.status)
+                assertEquals("completed", dataSource.p2StatusOf(sessionId))
+                assertEquals(1, dataSource.p2Count("SELECT COUNT(*) FROM swipe_actions WHERE psync_session_id = ? AND actor_user_id = ?", sessionId, initiator))
+            }
+        }
+
+        "declining a started session is refused and changes nothing" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()))
+                val sessionId = svc.activeSession(initiator, partner)
+
+                val refused = assertFailsWith<PsyncException> { svc.deny(sessionId, partner) }
+
+                assertEquals("PSYNC_INVALID_STATE", refused.code)
+                assertEquals("active", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
+        "leaving before the deal still cancels" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()))
+                val sessionId = svc.readySession(initiator, partner)
+
+                assertEquals("cancelled", svc.leave(sessionId, initiator).status)
+            }
+        }
+    })
+
+private fun DataSource.p2Exec(
+    sql: String,
+    vararg params: Any,
+) {
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+            statement.executeUpdate()
+        }
+    }
+}
+
+private fun DataSource.p2Count(
+    sql: String,
+    vararg params: Any,
+): Int =
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getInt(1)
+            }
+        }
+    }
+
+private fun DataSource.p2InsertUser(
+    userId: UUID,
+    displayName: String,
+) {
+    p2Exec("INSERT INTO users (id, status) VALUES (?, 'active')", userId)
+    p2Exec(
+        """
+        INSERT INTO profiles (user_id, display_name, display_age, relationship_context, moderation_status, visibility_status)
+        VALUES (?, ?, 30, 'single', 'approved', 'visible')
+        """.trimIndent(),
+        userId,
+        displayName,
+    )
+}
+
+private fun DataSource.p2InsertActiveLink(
+    userId: UUID,
+    linkedUserId: UUID,
+) = p2Exec(
+    "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+    UUID.randomUUID(),
+    userId,
+    linkedUserId,
+)
+
+private fun DataSource.p2StatusOf(sessionId: UUID): String? =
+    connection.use { connection ->
+        connection.prepareStatement("SELECT status FROM psync_sessions WHERE id = ?").use { statement ->
+            statement.setObject(1, sessionId)
+            statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+        }
+    }

@@ -69,7 +69,11 @@ interface PsyncSessionRepository {
         now: Instant,
     ): MutateOutcome
 
-    /** Cancel a session [userId] participates in that is currently non-terminal. Locks the row. */
+    /**
+     * Cancel a session [userId] participates in that has not started yet. Locks the row and decides
+     * under the lock: a started (active or paused) session is left alone and reported as
+     * [MutateOutcome.AlreadyStarted], so the caller resolves it instead (P-2 L2).
+     */
     suspend fun leave(
         sessionId: UUID,
         userId: UUID,
@@ -290,6 +294,9 @@ interface PsyncSessionRepository {
         object NotParticipant : MutateOutcome
 
         object InvalidState : MutateOutcome
+
+        /** [leave] found the session already started: nothing was changed; resolve it instead. */
+        object AlreadyStarted : MutateOutcome
     }
 
     /** Outcome of [start]: the reloaded session + whether the deck should now be generated. */
