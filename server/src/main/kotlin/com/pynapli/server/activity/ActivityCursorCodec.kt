@@ -37,7 +37,11 @@ class ActivityCursorCodec(
                 occurredAt = anchor.occurredAt.toString(),
                 eventId = anchor.eventId.toString(),
                 seenCount = anchor.seenCount,
-                consumedEventIds = anchor.consumedEventIds.takeIf { it.isNotEmpty() }?.map { it.toString() }?.sorted(),
+                consumedEventIds =
+                    anchor.consumedEventIds
+                        .takeIf { it.isNotEmpty() }
+                        ?.map { it.toString() }
+                        ?.sorted(),
             ),
         )
 
