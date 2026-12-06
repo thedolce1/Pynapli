@@ -2,6 +2,7 @@ package com.pynapli.app.psync
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +21,10 @@ import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import kotlin.test.Test
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.ExperimentalTime
 
 private const val VIEWER = "viewer-1"
 private const val PARTNER = "partner-1"
@@ -69,10 +74,16 @@ private class StaticPsyncRepository(
         return AppResult.Success(current ?: session("invited"))
     }
 
+    var suggestedDeckSize: Int? = null
+
     override suspend fun suggestFilters(
         sessionId: String,
         filters: SwipeDeckRequestDto,
-    ) = AppResult.Success(current ?: session("configuring"))
+        deckSize: Int?,
+    ): AppResult<PsyncSessionDto> {
+        suggestedDeckSize = deckSize
+        return AppResult.Success(current ?: session("configuring"))
+    }
 
     override suspend fun accept(sessionId: String) = AppResult.Success(current ?: session("ready"))
 
@@ -347,5 +358,72 @@ class PsyncSessionScreenTest {
             // The together match opens that person's profile.
             onNodeWithTag(PsyncSessionTags.togetherMatchRow("t-a")).assertIsDisplayed()
             onNodeWithTag(PsyncSessionTags.START_ANOTHER_BUTTON).assertExists()
+        }
+
+    // ---- P-2 ---------------------------------------------------------------------------------------
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun seeResultsNowAsksBeforeEndingForBoth() =
+        runComposeUiTest {
+            val done = listOf(card("a").copy(viewerAction = "pass"), card("b").copy(viewerAction = "like"))
+            val repo = StaticPsyncRepository(current = session("active"), deck = done)
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.FINISH_NOW_BUTTON).performClick()
+            waitForIdle()
+            onNodeWithTag(PsyncSessionTags.FINISH_SHEET).assertExists()
+            onNodeWithText("This ends the session for both of you", substring = true).assertExists()
+            kotlin.test.assertEquals(0, repo.leaveCalls, "one tap never ends it")
+            onNodeWithTag(PsyncSessionTags.KEEP_WAITING_BUTTON).performClick()
+            waitForIdle()
+            kotlin.test.assertEquals(0, repo.leaveCalls)
+
+            onNodeWithTag(PsyncSessionTags.FINISH_NOW_BUTTON).performClick()
+            waitForIdle()
+            onNodeWithTag(PsyncSessionTags.CONFIRM_FINISH_BUTTON).performClick()
+            waitForIdle()
+            kotlin.test.assertEquals(1, repo.leaveCalls)
+        }
+
+    @OptIn(ExperimentalTestApi::class, ExperimentalTime::class)
+    @Test
+    fun aLiveDeckSaysCalmlyWhenTheSessionEnds() =
+        runComposeUiTest {
+            val endsAt = (Clock.System.now() + 5.hours + 30.minutes).toString()
+            val repo = StaticPsyncRepository(current = session("active").copy(expiresAt = endsAt), deck = listOf(card("a")))
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.TIME_LEFT).assertTextEquals("Ends in 5 h")
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun beforeTheDealNoDeadlineIsShown() =
+        runComposeUiTest {
+            setContent { PsyncSessionScreen(stateHolder = holder(StaticPsyncRepository(current = session("ready"))), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.TIME_LEFT).assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anEmptyDealSaysNobodyMatchedAndOffersToChangeTheSetup() =
+        runComposeUiTest {
+            val repo = StaticPsyncRepository(current = session("ready").copy(deckEmpty = true))
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.DECK_EMPTY).assertExists()
+            onNodeWithText("Nobody matches your filters yet").assertExists()
+            onNodeWithTag(PsyncSessionTags.EDIT_FILTERS_BUTTON).assertExists()
+            onNodeWithTag(PsyncSessionTags.START_SESSION_BUTTON).assertExists()
+
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(10)).performClick()
+            waitForIdle()
+            kotlin.test.assertEquals(10, repo.suggestedDeckSize)
         }
 }

@@ -16,6 +16,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 private const val VIEWER = "viewer-1"
 private const val PARTNER = "partner-1"
@@ -26,6 +30,7 @@ private fun session(
     viewerApproved: Boolean = true,
     partnerApproved: Boolean = false,
     id: String = "session-1",
+    deckEmpty: Boolean = false,
 ): PsyncSessionDto =
     PsyncSessionDto(
         id = id,
@@ -42,6 +47,7 @@ private fun session(
                 PsyncParticipantDto(VIEWER, "Viewer", "initiator", "accepted", viewerApproved),
                 PsyncParticipantDto(PARTNER, "Pat", "partner", "pending", partnerApproved),
             ),
+        deckEmpty = deckEmpty,
     )
 
 private fun deckCard(token: String): PsyncDeckCardDto =
@@ -85,12 +91,16 @@ private class FakePsyncRepository : PsyncRepository {
     var lastFilters: SwipeDeckRequestDto? = null
     var lastDeckSize: Int? = null
 
+    var lastSuggestedDeckSize: Int? = null
+
     override suspend fun suggestFilters(
         sessionId: String,
         filters: SwipeDeckRequestDto,
+        deckSize: Int?,
     ): AppResult<PsyncSessionDto> {
         calls += "suggestFilters"
         lastFilters = filters
+        lastSuggestedDeckSize = deckSize
         return resultOf(current ?: session("configuring"))
     }
 
@@ -520,4 +530,102 @@ class PsyncStateHolderTest {
             assertEquals("Need a partner.", holder.state.value.errorMessage)
             assertNull(holder.state.value.session)
         }
+
+    // ---- P-2 ---------------------------------------------------------------------------------------
+
+    @Test
+    fun aSwipeTheServerDidNotRecordShowsWhatTheServerHolds() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a"), deckCard("b"))
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            // The server kept an earlier pass on this card (another device): the like was not recorded.
+            repo.deck = listOf(deckCard("a").copy(viewerAction = "pass"), deckCard("b"))
+            repo.actionResponse = PsyncActionResponseDto(recorded = false, actedCount = 1, deckSize = 2)
+            holder.submitAction("a", "like")
+
+            assertEquals("loadDeck", repo.calls.last())
+            assertEquals(
+                "pass",
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .viewerAction,
+            )
+        }
+
+    @Test
+    fun aRecordedSwipeDoesNotRefetchTheDeck() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck = listOf(deckCard("a"), deckCard("b"))
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.submitAction("a", "like")
+
+            assertEquals("submitAction:a:like", repo.calls.last())
+        }
+
+    @Test
+    fun anEmptyDealRefetchesTheSessionThatSaysNobodyMatched() =
+        runTest {
+            val repo = FakePsyncRepository().apply { current = session("ready", partnerApproved = true) }
+            val holder = holder(repo)
+            holder.refresh()
+
+            repo.current = session("ready", partnerApproved = true, deckEmpty = true)
+            repo.failNext = AppError("PSYNC_DECK_EMPTY", "No profiles match the agreed Psync filters right now.")
+            holder.start()
+
+            val state = holder.state.value
+            assertEquals(PsyncPhase.READY, state.phase)
+            assertTrue(state.session!!.deckEmpty)
+            assertNull(state.errorCode)
+            assertEquals("loadCurrentSession", repo.calls.last())
+        }
+
+    @Test
+    fun aSuggestionCanCarryANewDeckSize() =
+        runTest {
+            val repo = FakePsyncRepository().apply { current = session("ready", partnerApproved = true, deckEmpty = true) }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.suggestFilters(SwipeDeckRequestDto(), deckSize = 10)
+
+            assertEquals(10, repo.lastSuggestedDeckSize)
+        }
+
+    @Test
+    fun theDeadlineIsShownOnlyOnceTheDeckIsDealt() {
+        val invited = session("invited").toUi(VIEWER)
+        val active = session("active").toUi(VIEWER)
+        val paused = session("paused").toUi(VIEWER)
+
+        assertNull(invited.endsAt, "before the deal the deadline is only the invite's")
+        assertEquals("2026-06-05T12:00:00Z", active.endsAt)
+        assertEquals("2026-06-05T12:00:00Z", paused.endsAt)
+    }
+
+    @OptIn(ExperimentalTime::class)
+    @Test
+    fun theTimeLeftIsCalmWholeHours() {
+        val now = Instant.parse("2026-06-05T06:00:00Z")
+
+        assertEquals("Ends in 5 h", psyncTimeLeftLabel((now + 5.hours + 59.minutes).toString(), now))
+        assertEquals("Ends in 1 h", psyncTimeLeftLabel((now + 1.hours).toString(), now))
+        assertEquals("Ends in under an hour", psyncTimeLeftLabel((now + 59.minutes).toString(), now))
+        assertNull(psyncTimeLeftLabel(now.toString(), now))
+        assertNull(psyncTimeLeftLabel((now - 1.minutes).toString(), now))
+        assertNull(psyncTimeLeftLabel(null, now))
+        assertNull(psyncTimeLeftLabel("not a time", now))
+    }
 }

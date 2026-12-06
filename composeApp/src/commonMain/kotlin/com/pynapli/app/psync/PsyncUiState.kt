@@ -7,6 +7,8 @@ import com.pynapli.shared.network.dto.PsyncRecapDto
 import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /**
  * Where the viewer sits in the Psync flow, derived from the server-owned session status.
@@ -90,6 +92,11 @@ data class PsyncSessionUi(
     val partnerStarted: Boolean = false,
     // The initiator's Travel mode destination the deck is dealt at, or null for around their home.
     val locationLabel: String? = null,
+    // P-2 M3: both tapped Start and nobody matched this setup; they can change it or try again.
+    val deckEmpty: Boolean = false,
+    // P-2 M1: when a started session ends (24 hours from the deal). Null before the deal, when the
+    // server's deadline is only the invite's.
+    val endsAt: String? = null,
 ) {
     val phase: PsyncPhase
         get() =
@@ -198,7 +205,27 @@ fun PsyncSessionDto.toUi(viewerUserId: String?): PsyncSessionUi {
         viewerStarted = viewer?.started ?: false,
         partnerStarted = partner?.started ?: false,
         locationLabel = locationLabel,
+        deckEmpty = deckEmpty,
+        endsAt = expiresAt.takeIf { status == "active" || status == "paused" },
     )
+}
+
+/**
+ * P-2 M1: how long a started session has left, calmly ("Ends in 5 h", "Ends in under an hour"): whole
+ * hours rounded down, so it never promises more time than there is, and no minutes or seconds ticking.
+ * Null when there is no deadline, it can't be read, or it has passed (the next refetch shows the recap).
+ * This is the session window the couple needs to plan around, not a like refill time.
+ */
+@OptIn(ExperimentalTime::class)
+fun psyncTimeLeftLabel(
+    endsAt: String?,
+    now: Instant,
+): String? {
+    val end = endsAt?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return null
+    val left = end - now
+    if (!left.isPositive()) return null
+    val hours = left.inWholeHours
+    return if (hours >= 1) "Ends in $hours h" else "Ends in under an hour"
 }
 
 fun PsyncDeckCardDto.toUi(): PsyncDeckCardUi =
