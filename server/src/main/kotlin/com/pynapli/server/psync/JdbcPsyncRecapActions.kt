@@ -17,8 +17,6 @@ internal suspend fun DataSource.completePsyncSession(
     userId: UUID,
     now: Instant,
     matchIdFactory: () -> UUID,
-    // S2-6a review: each participant's like cap (Free; null when unlimited), for a lone partner's like.
-    likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
     // P-1: everyone hiding from a participant ("Hide from people you know"), for the frozen deck count.
     hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
 ): CompleteOutcome =
@@ -40,11 +38,8 @@ internal suspend fun DataSource.completePsyncSession(
                     return@inTransaction CompleteOutcome.InvalidState
                 }
 
-                val likeCaps =
-                    session.participants
-                        .mapNotNull { participant -> likeCapFor(participant.userId)?.let { participant.userId to it } }
-                        .toMap()
-                val resolved = connection.resolveMatches(session, matchIdFactory, now, likeCaps)
+                // P-3 (F1): only likes both partners made are delivered, so nothing here touches a like cap.
+                val resolved = connection.resolveMatches(session, matchIdFactory)
                 connection.freezeDroppedUnanswered(session, hiddenFromFor)
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_COMPLETED, endedAt = now)
                 // Crash-safe side effects: the matches' announcements and the delivered likes are

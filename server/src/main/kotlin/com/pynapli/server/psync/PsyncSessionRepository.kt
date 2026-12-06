@@ -269,12 +269,11 @@ interface PsyncSessionRepository {
     // ---- PS-3: match resolution + recap -------------------------------------------------
 
     /**
-     * Finish a session [userId] participates in: resolve every deck target into a together /
-     * solo / no-match outcome, persist the canonical `matches` rows + `psync_session_matches`
-     * provenance, set status='completed' and ended_at, all under a `FOR UPDATE` lock. Requires
-     * the session to be `active` or `paused`; if it is already `completed` this is an idempotent
-     * no-op (no re-resolution) that returns the current session. [likeCapFor] gives a participant's
-     * like cap (S2-6a review, Free): a like one partner sent alone counts against it at resolution.
+     * Finish a session [userId] participates in: resolve every deck target (P-3: only likes both
+     * partners made are delivered, resolveMatches), persist the canonical `matches` rows +
+     * `psync_session_matches` provenance for together matches, set status='completed' and ended_at,
+     * all under a `FOR UPDATE` lock. Requires the session to be `active` or `paused`; if it is already
+     * `completed` this is an idempotent no-op (no re-resolution) that returns the current session.
      * [hiddenFromFor] gives the people hiding from a participant, so the completion can freeze each
      * participant's dropped-and-unanswered count (P-1, PsyncSessionParticipant.finalDroppedUnanswered).
      */
@@ -283,7 +282,6 @@ interface PsyncSessionRepository {
         userId: UUID,
         now: Instant,
         matchIdFactory: () -> UUID = UUID::randomUUID,
-        likeCapFor: suspend (UUID) -> com.pynapli.server.swipe.SwipeLikeCap? = { null },
         hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
     ): CompleteOutcome
 

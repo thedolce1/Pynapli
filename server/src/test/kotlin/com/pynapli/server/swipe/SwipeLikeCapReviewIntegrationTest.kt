@@ -6,7 +6,6 @@ import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.psync.JdbcPsyncSessionRepository
 import com.pynapli.server.psync.PsyncSessionRepository.CompleteOutcome
-import com.pynapli.server.subscriptions.EntitlementPolicy
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -31,14 +30,13 @@ import kotlin.test.assertTrue
 
 /**
  * S2-6a review: like-backs are plain likes (counted on Free, refused at 0 whatever the target did, and
- * only toward a liker the viewer's Likes You reveals); a Psync like one partner sent alone is counted from
- * that partner's own window at resolution and not delivered at 0, while the couple's together likes are
- * never counted; the 12-hour window ends exactly at its 12th hour.
+ * only toward a liker the viewer's Likes You reveals); a Psync like one partner sent alone is never
+ * delivered and never counted (P-3, F1), and the couple's together likes are never counted either; the
+ * 12-hour window ends exactly at its 12th hour.
  */
 class SwipeLikeCapReviewIntegrationTest :
     StringSpec({
         val dataSource = PynapliTestDatabase.dataSource
-        val freeCap = SwipeLikeCap(EntitlementPolicy.FREE_SWIPE_LIKE_LIMIT, EntitlementPolicy.SWIPE_LIKE_WINDOW)
 
         beforeTest {
             PynapliTestDatabase.reset()
@@ -168,35 +166,22 @@ class SwipeLikeCapReviewIntegrationTest :
 
         // --- Psync ----------------------------------------------------------------------------------
 
-        "a Psync like one partner sent alone is counted from their own window" {
+        "P-3: a Psync like one partner sent alone is never delivered and never counted, with likes left or none" {
             runBlocking {
-                val (member, partner, target) = seed("Member", "Partner", "Target")
-                val sessionId = dataSource.seedPsyncSession(member, partner, target, likers = listOf(member))
-                dataSource.setLikeWindow(member, Instant.now().minus(Duration.ofHours(1)), used = 10)
+                for (used in listOf(10, 50)) {
+                    val (member, partner, target) = seed("Member", "Partner", "Target")
+                    val sessionId = dataSource.seedPsyncSession(member, partner, target, likers = listOf(member))
+                    val startedAt = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS)
+                    dataSource.setLikeWindow(member, startedAt, used = used)
 
-                val outcome = JdbcPsyncSessionRepository(dataSource).complete(sessionId, partner, Instant.now(), likeCapFor = { freeCap })
+                    val outcome = JdbcPsyncSessionRepository(dataSource).complete(sessionId, partner, Instant.now())
 
-                assertIs<CompleteOutcome.Completed>(outcome)
-                assertEquals(listOf(member), outcome.deliveredLikes.map { it.actorUserId })
-                assertEquals(1, dataSource.liveActionCount(member, target))
-                assertEquals(11, dataSource.likeWindow(member)?.second)
-            }
-        }
-
-        "a lone Psync like at 0 is not delivered: no like, no Likes You row, no push" {
-            runBlocking {
-                val (member, partner, target) = seed("Member", "Partner", "Target")
-                val sessionId = dataSource.seedPsyncSession(member, partner, target, likers = listOf(member))
-                val startedAt = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS)
-                dataSource.setLikeWindow(member, startedAt, used = 50)
-
-                val outcome = JdbcPsyncSessionRepository(dataSource).complete(sessionId, partner, Instant.now(), likeCapFor = { freeCap })
-
-                assertIs<CompleteOutcome.Completed>(outcome)
-                assertTrue(outcome.deliveredLikes.isEmpty())
-                assertTrue(outcome.sideEffects.orEmpty().isEmpty(), "no Likes You row and no push to deliver")
-                assertEquals(0, dataSource.liveActionCount(member, target))
-                assertEquals(startedAt to 50, dataSource.likeWindow(member))
+                    assertIs<CompleteOutcome.Completed>(outcome)
+                    assertTrue(outcome.deliveredLikes.isEmpty(), "used $used")
+                    assertTrue(outcome.sideEffects.orEmpty().isEmpty(), "no Likes You row and no push to deliver (used $used)")
+                    assertEquals(0, dataSource.liveActionCount(member, target), "used $used")
+                    assertEquals(startedAt to used, dataSource.likeWindow(member), "nothing counted (used $used)")
+                }
             }
         }
 
@@ -207,7 +192,7 @@ class SwipeLikeCapReviewIntegrationTest :
                 val startedAt = Instant.now().minus(Duration.ofHours(1)).truncatedTo(ChronoUnit.SECONDS)
                 dataSource.setLikeWindow(member, startedAt, used = 50)
 
-                val outcome = JdbcPsyncSessionRepository(dataSource).complete(sessionId, partner, Instant.now(), likeCapFor = { freeCap })
+                val outcome = JdbcPsyncSessionRepository(dataSource).complete(sessionId, partner, Instant.now())
 
                 assertIs<CompleteOutcome.Completed>(outcome)
                 assertEquals(setOf(member, partner), outcome.deliveredLikes.map { it.actorUserId }.toSet())

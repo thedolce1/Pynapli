@@ -10,11 +10,10 @@ import java.util.UUID
 /**
  * S2-6a, the Free like cap (founder 2026-12-04): [limit] Swipe likes per [window], counted from the
  * first like of the window, which resets [window] after it. Counted, when it lands: a plain Swipe like
- * (one that matches too), a like-back from Likes You (likeBackTransaction, S2-6a review) and a Psync
- * like a partner sent alone, which is delivered as an ordinary like from that person (resolveMatches,
- * at the session's resolution; at 0 it is not delivered). Never counted: passes, Pineapple Likes (their
- * own inventory), likes the server refuses, and the likes a Psync couple sends together. Rewind refunds
- * nothing.
+ * (one that matches too) and a like-back from Likes You (likeBackTransaction, S2-6a review). Never
+ * counted: passes, Pineapple Likes (their own inventory), likes the server refuses, and Psync likes
+ * (P-3, F1: only likes both partners made are delivered, and those are never counted; a like one partner
+ * made alone is never delivered at all). Rewind refunds nothing.
  */
 data class SwipeLikeCap(
     val limit: Int,

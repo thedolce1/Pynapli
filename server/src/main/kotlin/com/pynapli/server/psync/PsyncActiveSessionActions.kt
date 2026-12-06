@@ -4,7 +4,6 @@ import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.swipe.MatchSideEffectDelivery
 import com.pynapli.server.swipe.SwipeDeckTokenCodec
-import com.pynapli.server.swipe.swipeLikeCap
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.PsyncDeckResponseDto
 import com.pynapli.shared.network.dto.PsyncNudgeResponseDto
@@ -288,7 +287,7 @@ internal class PsyncActiveSessionActions(
             }.getOrDefault(false)
         }
 
-    /** Every completion path: like caps for lone likes, and contact hides for the frozen deck count (P-1). */
+    /** Every completion path, with contact hides for the frozen deck count (P-1). */
     private suspend fun resolveAs(
         sessionId: UUID,
         userId: UUID,
@@ -297,12 +296,8 @@ internal class PsyncActiveSessionActions(
             sessionId,
             userId,
             clock.instant(),
-            likeCapFor = ::likeCapFor,
             hiddenFromFor = deckCoordinator::hiddenFrom,
         )
-
-    /** S2-6a review: a participant's like cap (Free), counted for a like they sent alone. Null: unlimited. */
-    private suspend fun likeCapFor(userId: UUID): com.pynapli.server.swipe.SwipeLikeCap? = subscriptionService?.getPolicy(userId)?.swipeLikeCap()
 
     /** Post-commit fan-out for a resolved session. Every step is idempotent on a re-complete. */
     private suspend fun announceResolved(completed: PsyncSessionRepository.CompleteOutcome.Completed) {
