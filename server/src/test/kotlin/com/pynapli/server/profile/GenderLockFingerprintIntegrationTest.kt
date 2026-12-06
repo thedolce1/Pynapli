@@ -83,9 +83,12 @@ class GenderLockFingerprintIntegrationTest {
             assertEquals(1, count("SELECT count(*) FROM gender_lock_fingerprints WHERE kind = 'email' AND gender = 'man'"))
             // Never the address or its plain hash, and no link back to the deleted account.
             assertEquals(0, count("SELECT count(*) FROM gender_lock_fingerprints g JOIN users u ON u.email_hash = g.fingerprint"))
+            // Kept about a year. created_at is truncated to the month (see the timing test below), so the
+            // expiry is 11 to 12 months away depending on the day of the month: a fixed "360 days" floor
+            // failed from the 6th of a 30-day month on. Eleven months always holds.
             assertEquals(
                 0,
-                count("SELECT count(*) FROM gender_lock_fingerprints WHERE fingerprint LIKE '%returning%' OR expires_at < now() + interval '360 days'"),
+                count("SELECT count(*) FROM gender_lock_fingerprints WHERE fingerprint LIKE '%returning%' OR expires_at < now() + interval '11 months'"),
             )
 
             val again = signUp("returning@example.com")
