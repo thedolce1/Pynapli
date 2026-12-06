@@ -19,6 +19,7 @@ import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -133,6 +134,13 @@ class PsyncResolutionP3IntegrationTest :
             two: UUID,
         ): Int = dataSource.p3Count("SELECT COUNT(*) FROM matches WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?)", one, two, two, one)
 
+        fun pushKeysTo(recipient: UUID): List<String> = dataSource.p3Strings("SELECT idempotency_key FROM notification_outbox WHERE recipient_user_id = ?", recipient)
+
+        fun psyncTargetKey(
+            sessionId: UUID,
+            target: UUID,
+        ): String = "psync_target:$sessionId:$target"
+
         fun pushesTo(recipient: UUID): Int = dataSource.p3Count("SELECT COUNT(*) FROM notification_outbox WHERE recipient_user_id = ?", recipient)
 
         fun pushesTo(
@@ -183,7 +191,7 @@ class PsyncResolutionP3IntegrationTest :
 
         // ---- Shared likes ------------------------------------------------------------------------------
 
-        "a shared like is delivered for both partners, tagged as the pair, with one push to the target" {
+        "a shared like is delivered for both partners, tagged as the pair, with one push to the target under the shared key" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = seedUser("Sam")
@@ -203,7 +211,31 @@ class PsyncResolutionP3IntegrationTest :
                         sessionId.toString(),
                     ),
                 )
+                // Two plain likes would collapse to one push under the 4-hour LIKE throttle anyway, so the count
+                // alone proves nothing about M4. The key does: the push is the session's one push to the target.
+                // The mixed-likes, Pineapple, together-match and ordinary-match tests below guard the count.
                 assertEquals(1, pushesTo(target))
+                assertEquals(listOf(psyncTargetKey(sessionId, target)), pushKeysTo(target))
+            }
+        }
+
+        "a shared Pineapple Like and plain like push the target once (the throttles alone would send both)" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedUser("Sam")
+                val svc = service(listOf(target))
+                val sessionId = svc.activeSession(initiator, partner)
+
+                // PINEAPPLE_LIKE is throttled per sender and LIKE per recipient, so neither throttle sees the
+                // other's push: only the shared key holds the target to one.
+                svc.actOn(sessionId, initiator, target, "pineapple_like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                assertEquals(1, psyncLikesBy(sessionId, initiator))
+                assertEquals(1, psyncLikesBy(sessionId, partner))
+                assertEquals(1, pushesTo(target), "one push for the couple")
+                assertEquals(1, pushesTo(target, NotificationKind.PINEAPPLE_LIKE), "the Pineapple Like is delivered first and wins")
+                assertEquals(listOf(psyncTargetKey(sessionId, target)), pushKeysTo(target))
             }
         }
 
@@ -290,6 +322,27 @@ class PsyncResolutionP3IntegrationTest :
             }
         }
 
+        "a live Swipe pass by the initiator means not shared too: nothing delivered, no match" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedUser("Sam")
+                dataSource.p3InsertSwipe(target, partner, "like")
+                dataSource.p3SetTogetherEnabled(target)
+                val svc = service(listOf(target))
+                val sessionId = svc.activeSession(initiator, partner)
+                dataSource.p3InsertSwipe(initiator, target, "pass")
+
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                assertEquals(0, psyncLikesBy(sessionId, initiator))
+                assertEquals(0, psyncLikesBy(sessionId, partner))
+                assertEquals(0, matchesBetween(initiator, target))
+                assertEquals(0, matchesBetween(partner, target), "not even the partner the target already likes")
+                assertEquals(0, pushesTo(target))
+            }
+        }
+
         "a rewound Swipe pass doesn't count: the shared like is delivered" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
@@ -323,6 +376,32 @@ class PsyncResolutionP3IntegrationTest :
                     1,
                     dataSource.p3Count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND rewound_at IS NULL", partner, target),
                 )
+            }
+        }
+
+        "a Psync Pineapple Like on top of the partner's standing Swipe like is refunded exactly once" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedUser("Sam")
+                val inventory = P3PineappleInventory(dataSource, partner, quantity = 1)
+                val svc = service(listOf(target), pineappleInventory = inventory)
+                val sessionId = svc.activeSession(initiator, partner)
+                dataSource.p3InsertSwipe(partner, target, "like")
+
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "pineapple_like")
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+
+                // Shared: the initiator's like is delivered; the partner's Swipe like stands for theirs (M6).
+                assertEquals(1, psyncLikesBy(sessionId, initiator))
+                assertEquals(0, psyncLikesBy(sessionId, partner))
+                assertEquals(1, inventory.remaining(), "the Pineapple Like spent on top of the standing like is refunded")
+
+                // Another completion and another sweep give nothing back twice.
+                svc.complete(sessionId, partner)
+                svc.complete(sessionId, initiator)
+                svc.expireStale()
+                assertEquals(1, inventory.remaining(), "refunded exactly once")
             }
         }
 
@@ -365,7 +444,7 @@ class PsyncResolutionP3IntegrationTest :
 
         // ---- M5: session pushes --------------------------------------------------------------------------
 
-        "deck ready goes to the partner who started first, partner finished to the one still swiping, results to both, once each" {
+        "deck ready goes to the partner who started first, partner finished to the one still swiping, results to the other, once each" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val first = seedUser("Sam")
@@ -386,12 +465,161 @@ class PsyncResolutionP3IntegrationTest :
                 assertEquals("completed", svc.get(sessionId, initiator).status)
                 assertEquals(0, pushesTo(initiator, NotificationKind.PSYNC_PARTNER_FINISHED), "finishing last completes, it doesn't push")
 
-                // A repeated completion pushes nothing new.
+                // The partner's last swipe completed it: they are looking at the recap, so only the initiator is
+                // told. A repeated completion pushes nothing new.
                 svc.complete(sessionId, partner)
                 svc.complete(sessionId, initiator)
                 assertEquals(1, pushesTo(initiator, NotificationKind.PSYNC_RESULTS))
-                assertEquals(1, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
+                assertEquals(0, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
                 assertEquals(1, pushesTo(initiator, NotificationKind.PSYNC_DECK_READY))
+            }
+        }
+
+        "See results now: results go only to the partner who didn't tap it" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val first = seedUser("Sam")
+                val second = seedUser("Kim")
+                val svc = service(listOf(first, second))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, first, "pass")
+
+                svc.complete(sessionId, initiator)
+
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+                assertEquals(0, pushesTo(initiator, NotificationKind.PSYNC_RESULTS))
+                assertEquals(1, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
+            }
+        }
+
+        "leaving a started session: results go only to the partner who stayed" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val first = seedUser("Sam")
+                val second = seedUser("Kim")
+                val svc = service(listOf(first, second))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, partner, first, "pass")
+
+                svc.leave(sessionId, partner)
+
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+                assertEquals(1, pushesTo(initiator, NotificationKind.PSYNC_RESULTS))
+                assertEquals(0, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
+            }
+        }
+
+        "the deadline resolving a still-linked couple's session: results go to both" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val first = seedUser("Sam")
+                val second = seedUser("Kim")
+                val svc = service(listOf(first, second))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, first, "pass")
+                dataSource.p3Exec("UPDATE psync_sessions SET expires_at = now() - interval '1 minute' WHERE id = ?", sessionId)
+
+                svc.expireStale()
+
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+                assertEquals(1, pushesTo(initiator, NotificationKind.PSYNC_RESULTS))
+                assertEquals(1, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
+            }
+        }
+
+        "a session ended by an unlink resolves with no results push to anyone" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val first = seedUser("Sam")
+                val second = seedUser("Kim")
+                val svc = service(listOf(first, second))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, first, "pass")
+                com.pynapli.server.profilelink
+                    .JdbcProfileLinkRepository(dataSource)
+                    .unlinkCurrent(initiator)
+
+                svc.expireStale()
+
+                assertEquals("completed", dataSource.p3Strings("SELECT status FROM psync_sessions WHERE id = ?", sessionId).single())
+                assertEquals(0, pushesTo(initiator, NotificationKind.PSYNC_RESULTS))
+                assertEquals(0, pushesTo(partner, NotificationKind.PSYNC_RESULTS))
+            }
+        }
+
+        // ---- Privacy -------------------------------------------------------------------------------------
+
+        "the target's like and match pushes from Psync carry no partner's name or photo" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val liked = seedUser("Sam")
+                val matched = seedUser("Kim")
+                dataSource.p3InsertSwipe(matched, initiator, "like")
+                dataSource.p3SetTogetherEnabled(matched)
+                // The fuller copy level, so the copy is the most a push could ever say.
+                for (target in listOf(liked, matched)) {
+                    dataSource.p3Exec(
+                        """
+                        INSERT INTO notification_preferences (user_id, detail_level) VALUES (?, 'standard')
+                        ON CONFLICT (user_id) DO UPDATE SET detail_level = 'standard'
+                        """.trimIndent(),
+                        target,
+                    )
+                }
+                val svc = service(listOf(liked, matched))
+                val sessionId = svc.activeSession(initiator, partner)
+                for (target in listOf(liked, matched)) {
+                    svc.actOn(sessionId, initiator, target, "like")
+                    svc.actOn(sessionId, partner, target, "like")
+                }
+
+                assertEquals(1, pushesTo(liked, NotificationKind.LIKE))
+                assertEquals(1, pushesTo(matched, NotificationKind.MATCH))
+                val texts =
+                    dataSource.p3Strings(
+                        "SELECT title || ' ' || body || ' ' || payload::text FROM notification_outbox WHERE recipient_user_id IN (?, ?)",
+                        liked,
+                        matched,
+                    )
+                assertEquals(2, texts.size)
+                assertTrue(texts.none { it.contains("Ivy") || it.contains("Pat") }, texts.toString())
+                assertTrue(texts.none { it.contains("http") || it.contains("photo", ignoreCase = true) }, texts.toString())
+            }
+        }
+
+        // ---- PS-6d: legacy solo matches stay private -----------------------------------------------------
+
+        "a legacy solo match shows in the partner's recap only when its owner shares solo matches" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedUser("Sam")
+                val svc = service(listOf(target))
+                val sessionId = svc.activeSession(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "pass")
+                svc.actOn(sessionId, partner, target, "pass")
+                // A solo passthrough match the partner made in this session before P-3 retired them.
+                dataSource.p3Exec(
+                    "INSERT INTO psync_session_matches (id, session_id, target_user_id, kind, owner_user_id, match_id) VALUES (?, ?, ?, 'solo', ?, NULL)",
+                    UUID.randomUUID(),
+                    sessionId,
+                    target,
+                    partner,
+                )
+
+                assertEquals(1, svc.getRecap(sessionId, partner).soloMatchCount, "the owner sees their own")
+                assertEquals(0, svc.getRecap(sessionId, initiator).soloMatchCount)
+                assertNull(svc.getRecap(sessionId, initiator).partnerSoloMatchCount, "private by default")
+
+                dataSource.p3Exec(
+                    """
+                    INSERT INTO discovery_settings (user_id, share_psync_solo_matches) VALUES (?, true)
+                    ON CONFLICT (user_id) DO UPDATE SET share_psync_solo_matches = true
+                    """.trimIndent(),
+                    partner,
+                )
+
+                assertEquals(1, svc.getRecap(sessionId, initiator).partnerSoloMatchCount, "shared by its owner")
+                assertNull(svc.getRecap(sessionId, partner).partnerSoloMatchCount, "the initiator shares nothing")
             }
         }
 
