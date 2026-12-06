@@ -480,6 +480,31 @@ depth".
   recorded, honoured only for someone dealt to the viewer in the last 24 hours (or the linked partner
   whose mini was on such a card, `swipe_deck_cards.shown_partner_user_id`, V144); any other value or
   none records the view as before.
+- P-3b, liking back a couple (PSYNC_SPEC "Liking back a couple (P-3b)"). All fields are additive and
+  optional; older clients and servers ignore them.
+  - `POST /v1/swipe/like-back` body `LikeBackRequestDto { targetUserId, pairSessionId: String? = null }`.
+    With `pairSessionId` (the card's `ActivityEventDto.pairSessionId`) one call answers a "liked you
+    together" card as the couple: `targetUserId` is the card's person and must be one of that session's
+    two participants, the caller neither. A malformed, unknown or foreign session, or a session whose
+    likes went to someone else, answers `409 LIKE_BACK_NOT_AVAILABLE` (the same as any like that isn't
+    there). Free: one like for the card, and none when no answerable partner is new. Without
+    `pairSessionId` it is the individual like-back as before (R2 may match the other partner too).
+  - `SwipeActionResponseDto.pairMatch: MatchDto? = null`: the second match the call made or found. For a
+    couple's card `match` is the card's person when matched and `pairMatch` the other partner; for a
+    Swipe like or an individual like-back it is the other partner matched by R2. Null when only one
+    person matched: the client names exactly who matched.
+  - `ActivityEventDto` (Likes You, `GET /v1/activity`), on `swipe_like` / `pineapple_like` items only:
+    `pairSessionId: String? = null` (set with `pairUserId` on a folded couple card; send it back as
+    above), `likeBackAvailable: Boolean? = null` (the like can be answered now by the shared answerable
+    rule and is not yet matched; for a couple card, either like can be; null from older servers: offer
+    it), and `matched: Boolean = false` (already answered by a match). A couple card is one row of the
+    page and of the Free / Social reveal; `nextCursor` may carry the ids of folded partner events past
+    its anchor, so paging never repeats or skips a row.
+  - `PublicProfileDto.likeBackAvailable: Boolean = false` (`GET /v1/profiles/{userId}`): this person's
+    like on the viewer can be answered now and the viewer's Likes You reveals it; the profile's Like back
+    is an individual `POST /v1/swipe/like-back`.
+  - Deploy: ship the server before clients. An older server ignores `pairSessionId` and answers only the
+    card's person, so a new client's couple answer would match one partner.
 - S2-2 reach honesty (2026-12-02): `SwipeDeckResponseDto.contactReachMeters`
   (Int?, the Grid's value: how far a Free or Social viewer may like without a tie, max(100 km, home
   sparse radius), 100 km in Travel mode; null on Select, on Psync decks and from older servers) and

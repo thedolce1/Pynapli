@@ -1431,9 +1431,11 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   rollback undoes it when there is nothing to like back), so even a race at the last like answers the
   same for a liker and a non-liker; a like-back whose like already stands counts nothing. A like-back
   on someone already matched (not unmatched) returns that match before the cap: no charge, no new
-  announcement (P-3b), so an old client answering a couple's card with two calls is charged once.
-  A couple's card (`pairSessionId`, P-3b R1) counts ONE like for the whole card, only when some partner
-  is not already matched or liked.
+  announcement (P-3b), so an old client answering a couple's card with two calls is charged once when
+  the member is together-open (the first call matched both); when not, the second call is a new
+  like-back and is charged too. A couple's card (`pairSessionId`, P-3b R1) counts ONE like for the whole
+  card, only when some answerable partner is not already matched or liked; the partners are read before
+  the count (the cap was already checked at 0 before anything about them).
 - Like-back reveal (S2-6a review): on a plan with a capped Likes You reveal (Free 1, Social 10) the
   liker must be among the rows the viewer's Activity feed reveals (`likeBackRevealsLiker`: the Flirts or
   All tab read through `ActivityService.listActivity`, the newest `activityRevealLimit` visible rows,
