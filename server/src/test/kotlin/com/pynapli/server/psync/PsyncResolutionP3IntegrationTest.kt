@@ -337,6 +337,7 @@ class PsyncResolutionP3IntegrationTest :
                 val broadcaster = PsyncBroadcaster(replay = 64)
                 val svc = service(listOf(shared, lone, filler), broadcaster = broadcaster)
                 val sessionId = svc.activeSession(initiator, partner)
+
                 fun bothLikedDeltas() = broadcaster.deltas.replayCache.filter { it.type == PsyncBroadcaster.BOTH_LIKED }
 
                 val first = svc.actOn(sessionId, initiator, shared, "like")

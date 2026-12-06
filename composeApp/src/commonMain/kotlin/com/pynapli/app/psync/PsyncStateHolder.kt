@@ -283,7 +283,11 @@ class PsyncStateHolder(
      */
     private suspend fun revealBothLiked() =
         onSession { sessionId ->
-            val known = _state.value.deck.filter { it.bothLiked }.map { it.userId }.toSet()
+            val known =
+                _state.value.deck
+                    .filter { it.bothLiked }
+                    .map { it.userId }
+                    .toSet()
             when (val result = repository.loadDeck(sessionId)) {
                 is AppResult.Success -> {
                     val deck = result.value.cards.map { card -> card.toUi() }

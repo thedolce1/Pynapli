@@ -659,7 +659,11 @@ class PsyncStateHolderTest {
             holder.submitAction("a", "like")
 
             assertEquals("You both liked Target.", holder.state.value.notice)
-            assertTrue(holder.state.value.deck.first { it.cardToken == "a" }.bothLiked)
+            assertTrue(
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .bothLiked,
+            )
 
             // The delta that follows (sent to both partners) finds nothing new to say.
             holder.clearNotice()
@@ -683,7 +687,10 @@ class PsyncStateHolderTest {
             holder.submitAction("a", "like")
 
             assertNull(holder.state.value.notice)
-            assertTrue(holder.state.value.deck.none { it.bothLiked })
+            assertTrue(
+                holder.state.value.deck
+                    .none { it.bothLiked },
+            )
         }
 
     @Test
@@ -703,7 +710,11 @@ class PsyncStateHolderTest {
             holder.onRealtimeDelta("session-1", "both_liked")
 
             assertEquals("You both liked Target.", holder.state.value.notice)
-            assertTrue(holder.state.value.deck.first { it.cardToken == "a" }.bothLiked)
+            assertTrue(
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .bothLiked,
+            )
 
             // A repeated delta (another device, a reconnect) does not say it again.
             holder.clearNotice()
@@ -727,7 +738,10 @@ class PsyncStateHolderTest {
             holder.onRealtimeDelta("session-1", "both_liked")
 
             assertNull(holder.state.value.notice)
-            assertTrue(holder.state.value.deck.none { it.bothLiked })
+            assertTrue(
+                holder.state.value.deck
+                    .none { it.bothLiked },
+            )
         }
 
     @Test
