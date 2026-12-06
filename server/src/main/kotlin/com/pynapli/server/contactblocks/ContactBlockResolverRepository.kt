@@ -334,8 +334,12 @@ class JdbcContactBlockResolverRepository(
  *  - a conversation holding both of them in which X has ever written or read: durable, so the
  *    retention purge of disappearing messages can't erase it (V121 `first_written_at`, set by a
  *    trigger on every visible message; `last_read_at` moved past X's joining);
- *  - a partner link invite from X, a private album request from X, an album grant by X;
- *  - a Psync like by X on A.
+ *  - a partner link invite from X, a private album request from X, an album grant by X.
+ *
+ * A Psync like by X on A counts only once it is delivered (P-3: a like both of X's couple made), as the
+ * `swipe_actions` row resolution writes (tagged `psync_session_id`), which the like clause reads. A Psync
+ * decision still in its session, and a lone like that is never delivered, is private to the couple: A could
+ * never observe it, so it never exempts.
  *
  * Nothing A did toward X, before or after adding the address, ever exempts the pair: if X never did
  * anything A could see, binding changes nothing A observes, so there is nothing to protect. What A
@@ -398,10 +402,6 @@ internal object ContactBlockInteractionSql {
             OR EXISTS (
                 SELECT 1 FROM media_album_access_grants g
                 WHERE g.owner_user_id = p.x AND g.grantee_user_id = p.a
-            )
-            OR EXISTS (
-                SELECT 1 FROM psync_session_actions pa
-                WHERE pa.actor_user_id = p.x AND pa.target_user_id = p.a AND pa.action <> 'pass'
             )
         ) AS interacted
         FROM p

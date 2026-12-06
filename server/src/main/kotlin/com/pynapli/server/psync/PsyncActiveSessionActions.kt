@@ -153,7 +153,7 @@ internal class PsyncActiveSessionActions(
         // target no longer eligible) while nobody can swipe again. Resolve it here so it can't wait for
         // the deadline; the SESSION_COMPLETED delta takes both partners to the recap.
         val drops = deckCoordinator.dropsFor(session)
-        completeIfEveryoneFinished(session, drops)
+        completeIfEveryoneFinished(session, drops, userId)
         return deckCoordinator.buildDeckResponse(session, userId, drops)
     }
 
@@ -181,7 +181,7 @@ internal class PsyncActiveSessionActions(
         // One drop pass per submit: reused for the progress below (answers are re-read there, after the record).
         val drops = deckCoordinator.dropsFor(session)
         if (card.targetUserId in drops.invalidated) {
-            completeIfEveryoneFinished(session, drops)
+            completeIfEveryoneFinished(session, drops, userId)
             throw PsyncException("PSYNC_INVALID_CARD")
         }
         val spentInventoryId = spendPineappleLikeIfNew(sessionId, userId, card.targetUserId, request.action)
@@ -214,9 +214,8 @@ internal class PsyncActiveSessionActions(
         // lone like, a pass or a replay (bothLiked is only set for a newly recorded like the partner matched).
         val bothLiked = outcome.newlyRecorded && outcome.bothLiked
         if (bothLiked) events.emitDelta(sessionId, PsyncBroadcaster.BOTH_LIKED, session.allParticipantIds())
-        // A Psync like reaches the target later: if they hide from this person (a bind that raced it), the
-        // pair is exempt from now on.
-        if (outcome.newlyRecorded && request.action != "pass") deckCoordinator.noteActToward(userId, card.targetUserId)
+        // No contact-hide note here: a Psync like is private until resolution delivers it, and a lone one never
+        // is. announceResolved notes the pairs a completion actually delivered.
 
         // Each person's deck leaves out the cards dropped for them (P-1: blocks, hides, reports,
         // ineligibility, people hiding from them), so each finishes when no card still valid for them is
@@ -244,14 +243,19 @@ internal class PsyncActiveSessionActions(
         )
     }
 
-    /** P-1: an active session in which every participant has answered every card still valid for them. */
+    /**
+     * P-1: an active session in which every participant has answered every card still valid for them.
+     * [userId] is the participant whose request found it finished (a deck read or a refused swipe): they are
+     * in the app, so they are the one who completed it.
+     */
     private suspend fun completeIfEveryoneFinished(
         session: PsyncSession,
         drops: PsyncDeckDrops,
+        userId: UUID,
     ) {
         if (session.status != PSYNC_STATUS_ACTIVE) return
         val progress = deckCoordinator.progressByParticipant(session, drops)
-        if (progress.isNotEmpty() && progress.values.all { it.finished }) completeNow(session, session.initiatorUserId)
+        if (progress.isNotEmpty() && progress.values.all { it.finished }) completeNow(session, userId)
     }
 
     /** Resolve [session] as [userId] and announce it. True when this call completed it (or a racing one had). */
@@ -261,7 +265,7 @@ internal class PsyncActiveSessionActions(
     ): Boolean {
         val finish = resolveAs(session.id, userId)
         if (finish is PsyncSessionRepository.CompleteOutcome.Completed && finish.session.status == PSYNC_STATUS_COMPLETED) {
-            announceResolved(finish)
+            announceResolved(finish, actingUserId = userId)
             return true
         }
         return false
@@ -272,7 +276,7 @@ internal class PsyncActiveSessionActions(
         userId: UUID,
     ): PsyncRecapDto {
         val completed = resolveAs(sessionId, userId).completedOrThrow()
-        announceResolved(completed)
+        announceResolved(completed, actingUserId = userId)
         return recapBuilder.buildRecap(completed.session, userId)
     }
 
@@ -286,7 +290,7 @@ internal class PsyncActiveSessionActions(
         userId: UUID,
     ): PsyncSessionDto {
         val completed = resolveAs(sessionId, userId).completedOrThrow()
-        announceResolved(completed)
+        announceResolved(completed, actingUserId = userId)
         return completed.session.toDto()
     }
 
@@ -298,7 +302,8 @@ internal class PsyncActiveSessionActions(
         repository.listOverdueStartedSessions(clock.instant()).count { overdue ->
             runCatching {
                 val outcome = resolveAs(overdue.sessionId, overdue.initiatorUserId)
-                if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome)
+                // The deadline (or an unlink) resolved it: no partner's own action did.
+                if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome, actingUserId = null)
                 outcome is PsyncSessionRepository.CompleteOutcome.Completed
             }.getOrDefault(false)
         }
@@ -315,8 +320,17 @@ internal class PsyncActiveSessionActions(
             hiddenFromFor = deckCoordinator::hiddenFrom,
         )
 
-    /** Post-commit fan-out for a resolved session. Every step is idempotent on a re-complete. */
-    private suspend fun announceResolved(completed: PsyncSessionRepository.CompleteOutcome.Completed) {
+    /**
+     * Post-commit fan-out for a resolved session. Every step is idempotent on a re-complete. [actingUserId]
+     * is the partner whose own action completed it (their last swipe, "See results now", leaving, or a deck
+     * read or refused swipe that found it finished); null when the deadline or an unlink resolved it.
+     */
+    private suspend fun announceResolved(
+        completed: PsyncSessionRepository.CompleteOutcome.Completed,
+        actingUserId: UUID?,
+    ) {
+        // Before delivery, as Swipe does it (SwipeSubmitAction).
+        noteDeliveredActs(completed)
         // Matches and delivered likes: written to the match side-effect outbox in the completion
         // transaction, delivered here, and by the drainer if this never runs.
         val effects =
@@ -327,17 +341,51 @@ internal class PsyncActiveSessionActions(
         events.emitDelta(completed.session.id, PsyncBroadcaster.SESSION_COMPLETED, completed.session.allParticipantIds())
         // Idempotent per (recipient, type, session).
         events.recordForBoth(completed.session, "psync_recap")
-        // P-3 (M5): "Your Psync results are in" to both partners, once per completion (and idempotent per
-        // session and recipient). Nameless: the recap shows the matches.
-        if (completed.newlyCompleted && completed.session.status == PSYNC_STATUS_COMPLETED) {
+        // P-3 (M5): "Your Psync results are in", once per completion (and idempotent per session and recipient).
+        // Never to the partner whose own action completed it (they are looking at the recap), and to nobody
+        // when the partner link ended: so both on a deadline, the other partner on a user-triggered completion.
+        // Nameless: the recap shows the matches.
+        if (completed.newlyCompleted && completed.session.status == PSYNC_STATUS_COMPLETED && completed.partnerLinkActive) {
             val participants = completed.session.allParticipantIds()
-            participants.forEach { recipient ->
+            participants.filter { it != actingUserId }.forEach { recipient ->
                 events.notifyPartner(
                     completed.session.id,
                     NotificationKind.PSYNC_RESULTS,
                     recipientUserId = recipient,
                     actorUserId = participants.firstOrNull { it != recipient },
                 )
+            }
+        }
+    }
+
+    /**
+     * "Hide from people you know": every actor/target pair this completion delivered (a like now in the
+     * target's Likes You, or a match) is an act the target can see, so if the target hides from that actor (a
+     * bind that raced the session) the pair becomes exempt from now on (ContactBlockVisibility.noteActToward).
+     * Lone likes are never delivered, so never noted. A bind that commits after the completion needs nothing
+     * from here: its interaction check reads the delivered `swipe_actions` row and match.
+     *
+     * Not crash-safe, by design: noteActToward takes the Swipe pair lock on its own connection, and the
+     * completion transaction holds that lock until it commits, so calling it inside would wait on itself (and
+     * the match side-effect drainer knows nothing of contact hides). If the process dies between the commit
+     * and this step, a bind that landed before the completion stays bound although the target can see the
+     * delivered like. That gap fails toward hiding, as Swipe's own post-commit call does. A failure for one
+     * pair is logged and never stops the rest of the fan-out.
+     */
+    private suspend fun noteDeliveredActs(completed: PsyncSessionRepository.CompleteOutcome.Completed) {
+        if (!completed.newlyCompleted) return
+        val pairs =
+            (
+                completed.deliveredLikes.map { it.actorUserId to it.targetUserId } +
+                    completed.resolvedMatches.map { it.partnerUserId to it.targetUserId }
+            ).distinct()
+        for ((actor, target) in pairs) {
+            try {
+                deckCoordinator.noteActToward(actorUserId = actor, targetUserId = target)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.warn("Psync contact-hide note after completion failed", error)
             }
         }
     }

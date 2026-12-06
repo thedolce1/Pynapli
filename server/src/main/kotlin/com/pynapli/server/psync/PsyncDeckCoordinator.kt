@@ -283,8 +283,9 @@ internal class PsyncDeckCoordinator(
     }
 
     /**
-     * "Hide from people you know": [targetUserId] hides from [userId], so [userId] can't act on that
-     * card (the deck response already leaves it out for them; their partner still can).
+     * "Hide from people you know": [actorUserId] did something [targetUserId] can see. P-3: called only for
+     * pairs a completion delivered (a shared like or a match), never at submit, since a Psync like is private
+     * until then and a lone one never leaves the couple (PsyncActiveSessionActions.noteDeliveredActs).
      */
     suspend fun noteActToward(
         actorUserId: UUID,
@@ -293,6 +294,10 @@ internal class PsyncDeckCoordinator(
         contactBlockVisibility?.noteActToward(actorUserId, targetUserId)
     }
 
+    /**
+     * "Hide from people you know": [targetUserId] hides from [userId], so [userId] can't act on that
+     * card (the deck response already leaves it out for them; their partner still can).
+     */
     suspend fun targetHidesFrom(
         userId: UUID,
         targetUserId: UUID,

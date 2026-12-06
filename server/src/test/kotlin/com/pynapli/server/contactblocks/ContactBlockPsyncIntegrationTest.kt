@@ -180,6 +180,84 @@ class ContactBlockPsyncIntegrationTest :
                 assertTrue(last.sessionCompleted, "X finishes at their own count, so the session completes")
             }
         }
+
+        // ---- P-3: only a delivered Psync like is an interaction A could observe --------------------------
+
+        fun seedCoupleXQAndA() {
+            dataSource.insertDiscoverableUser(A, "Alex", age = 34, longitude = -122.0800, latitude = 37.4200)
+            dataSource.insertDiscoverableUser(X, "Sam", age = 41, longitude = -122.0810, latitude = 37.4210)
+            dataSource.insertDiscoverableUser(Q, "Riley", age = 39, longitude = -122.0811, latitude = 37.4211)
+            dataSource.insertActiveProfileLink(userId = X, linkedUserId = Q)
+        }
+
+        "a lone Psync like never exempts: X liked A alone, A binds X's address afterwards, and A stays hidden from X" {
+            runBlocking<Unit> {
+                val graph = ContactBlockTestGraph(dataSource)
+                seedCoupleXQAndA()
+                graph.verifyAddress(X, X_ADDRESS)
+
+                val service = psync(graph, listOf(A))
+                val sessionId = service.activeSession(X, Q)
+                service.act(sessionId, X, A, "like")
+                service.act(sessionId, Q, A, "pass")
+                assertEquals("completed", service.get(sessionId, X).status)
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ?", X, A), "a lone like is never delivered")
+
+                graph.contactBlocks.add(A, X_ADDRESS)
+                graph.resolver.resolveRecent()
+
+                assertEquals(setOf(A), graph.visibility.hiddenFrom(X), "A never saw X's lone like, so the pair binds")
+            }
+        }
+
+        "a delivered shared Psync like exempts, as an ordinary Swipe like does: A binds X's address after the session" {
+            runBlocking<Unit> {
+                val graph = ContactBlockTestGraph(dataSource)
+                seedCoupleXQAndA()
+                graph.verifyAddress(X, X_ADDRESS)
+
+                val service = psync(graph, listOf(A))
+                val sessionId = service.activeSession(X, Q)
+                service.act(sessionId, X, A, "like")
+                service.act(sessionId, Q, A, "like")
+                assertEquals("completed", service.get(sessionId, X).status)
+                assertEquals(
+                    1,
+                    graph.count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND psync_session_id = ?", X, A, sessionId),
+                    "the shared like is delivered, tagged with the session",
+                )
+
+                graph.contactBlocks.add(A, X_ADDRESS)
+                graph.resolver.resolveRecent()
+
+                assertTrue(graph.visibility.hiddenFrom(X).isEmpty(), "A can see X's delivered like, so the pair is exempt")
+            }
+        }
+
+        "a bind landing mid-session holds until the shared like is delivered, then flips to exempt at completion" {
+            runBlocking<Unit> {
+                val graph = ContactBlockTestGraph(dataSource)
+                seedCoupleXQAndA()
+                graph.verifyAddress(X, X_ADDRESS)
+
+                val service = psync(graph, listOf(A))
+                val sessionId = service.activeSession(X, Q)
+                service.act(sessionId, X, A, "like")
+                // X's like is still private to the couple: the bind's check finds nothing A could see.
+                graph.contactBlocks.add(A, X_ADDRESS)
+                graph.resolver.resolveRecent()
+                assertEquals(setOf(A), graph.visibility.hiddenFrom(X), "bound while X's like is undelivered")
+
+                // Q's like makes it shared and completes the session (X already answered A's card).
+                service.act(sessionId, Q, A, "like")
+                assertEquals("completed", service.get(sessionId, Q).status)
+                assertEquals(1, graph.count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND psync_session_id = ?", X, A, sessionId))
+
+                // The completion noted the delivered act: exempt from now on, the bound row a tombstone.
+                assertTrue(graph.visibility.hiddenFrom(X).isEmpty(), "flipped to exempt once A can see X's like")
+                assertEquals(1, graph.count("SELECT COUNT(*) FROM contact_blocks WHERE blocker_user_id = ? AND released_at IS NOT NULL", A))
+            }
+        }
     })
 
 private const val X_ADDRESS = "sam.psync@example.com"

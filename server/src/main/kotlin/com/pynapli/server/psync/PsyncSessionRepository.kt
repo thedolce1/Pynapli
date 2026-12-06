@@ -390,6 +390,9 @@ interface PsyncSessionRepository {
             // P-3: this call resolved the session (false on an idempotent re-complete), so the "results are
             // in" push goes out once per completion even before its idempotency key is checked.
             val newlyCompleted: Boolean = true,
+            // P-3: the couple was still linked when this resolved. False when an unlink ended the session:
+            // nobody gets the "results are in" push then.
+            val partnerLinkActive: Boolean = true,
         ) : CompleteOutcome
 
         object SessionNotFound : CompleteOutcome

@@ -47,11 +47,37 @@ internal suspend fun DataSource.completePsyncSession(
                 val sideEffects = PsyncSideEffectPlans.forCompletion(sessionId, resolved.matches, resolved.deliveredLikes)
                 connection.insertMatchSideEffects(sideEffects, now)
 
+                // P-3: whether the couple is still linked as this resolves (an unlink ends a started session by
+                // putting its deadline in the past), read in this transaction for the "results are in" push.
+                val partnerLinkActive = connection.isPartnerLinkActive(session.partnerLinkId)
+
                 val updated =
                     connection.loadSession(json, sessionId)
                         ?: return@inTransaction CompleteOutcome.SessionNotFound
-                CompleteOutcome.Completed(updated, resolved.matches, resolved.deliveredLikes, sideEffects)
+                CompleteOutcome.Completed(
+                    session = updated,
+                    resolvedMatches = resolved.matches,
+                    deliveredLikes = resolved.deliveredLikes,
+                    sideEffects = sideEffects,
+                    partnerLinkActive = partnerLinkActive,
+                )
             }
+        }
+    }
+
+/**
+ * P-3: the session's partner link is still active (unlinkCurrent sets status 'unlinked' and `unlinked_at`).
+ * A relink reuses the link row, so a couple who unlinked and linked again before the session resolved reads
+ * as linked here.
+ */
+internal fun Connection.isPartnerLinkActive(partnerLinkId: UUID): Boolean =
+    prepareStatement(
+        "SELECT EXISTS (SELECT 1 FROM user_profile_links WHERE id = ? AND status = 'active' AND unlinked_at IS NULL)",
+    ).use { statement ->
+        statement.setObject(1, partnerLinkId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
         }
     }
 
