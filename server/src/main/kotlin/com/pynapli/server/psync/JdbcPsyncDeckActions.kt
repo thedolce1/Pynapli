@@ -34,6 +34,11 @@ internal suspend fun DataSource.startPsyncSession(
                 if (session.status != PSYNC_STATUS_READY) {
                     return@inTransaction StartOutcome.InvalidState
                 }
+                // P-2: an agreed setup lapses a day after the invite like any other; one the expiry sweep
+                // hasn't reached yet is refused here, under the lock, never dealt.
+                if (!session.expiresAt.isAfter(now)) {
+                    return@inTransaction StartOutcome.InvalidState
+                }
 
                 connection.setParticipantStarted(sessionId, userId, now)
 
@@ -67,6 +72,11 @@ internal suspend fun DataSource.activatePsyncWithDeck(
                     return@inTransaction MutateOutcome.Updated(session)
                 }
                 if (session.status != PSYNC_STATUS_READY) {
+                    return@inTransaction MutateOutcome.InvalidState
+                }
+                // P-2: the invite lapsed while the deck was being dealt. Never deal a lapsed invite (the
+                // deal would give it a fresh 24 hours).
+                if (!session.expiresAt.isAfter(now)) {
                     return@inTransaction MutateOutcome.InvalidState
                 }
 

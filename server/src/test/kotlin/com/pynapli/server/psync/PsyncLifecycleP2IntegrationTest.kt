@@ -212,6 +212,42 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        "an agreed invite past its day is never dealt, even before the expiry sweep reaches it" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val target = seedTarget()
+                val invitedAt = Instant.parse("2026-12-01T08:00:00Z")
+                val sessionId = service(listOf(target), clock = Clock.fixed(invitedAt, ZoneOffset.UTC)).readySession(initiator, partner)
+                service(listOf(target), clock = Clock.fixed(invitedAt.plus(Duration.ofHours(23)), ZoneOffset.UTC)).start(sessionId, initiator)
+
+                // The partner taps Start a day and an hour after the invite: refused, and closed out.
+                val late = service(listOf(target), clock = Clock.fixed(invitedAt.plus(Duration.ofHours(25)), ZoneOffset.UTC))
+                assertEquals("PSYNC_INVALID_STATE", assertFailsWith<PsyncException> { late.start(sessionId, partner) }.code)
+
+                assertEquals("expired", dataSource.p2StatusOf(sessionId))
+                assertEquals(0, dataSource.p2Count("SELECT COUNT(*) FROM psync_session_cards WHERE session_id = ?", sessionId))
+            }
+        }
+
+        "the deal itself refuses an invite that lapsed while it was being dealt" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val invitedAt = Instant.parse("2026-12-01T08:00:00Z")
+                val sessionId = service(listOf(seedTarget()), clock = Clock.fixed(invitedAt, ZoneOffset.UTC)).readySession(initiator, partner)
+
+                val outcome =
+                    JdbcPsyncSessionRepository(dataSource).activateWithDeck(
+                        sessionId,
+                        UUID.randomUUID(),
+                        emptyList(),
+                        invitedAt.plus(Duration.ofHours(25)),
+                    )
+
+                assertIs<PsyncSessionRepository.MutateOutcome.InvalidState>(outcome)
+                assertEquals("ready", dataSource.p2StatusOf(sessionId))
+            }
+        }
+
         // ---- L1: the deck size is what was dealt -------------------------------------------------------
 
         "the deck size becomes the number of cards dealt, so an early end reads X of the real deck" {

@@ -138,7 +138,19 @@ class PsyncSessionService(
     suspend fun start(
         sessionId: UUID,
         userId: UUID,
-    ): PsyncSessionDto = activeSessions.start(sessionId, userId).forViewer(userId)
+    ): PsyncSessionDto {
+        val started =
+            try {
+                activeSessions.start(sessionId, userId)
+            } catch (refused: PsyncException) {
+                // P-2: a lapsed invite is refused under the lock. Close it out now (and tell both
+                // partners), so the caller's refetch finds it expired instead of a ready setup that can't
+                // start. Never replaces the refusal.
+                if (refused.code == "PSYNC_INVALID_STATE") runCatching { lifecycle.expireStale() }
+                throw refused
+            }
+        return started.forViewer(userId)
+    }
 
     suspend fun getDeck(
         sessionId: UUID,
