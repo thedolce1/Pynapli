@@ -150,8 +150,8 @@ internal class ActivityFeedActions(
  * A Psync couple who both liked the recipient produce two like events (each is a real like the
  * recipient can answer). Shown once: "Maya & Alex liked you together" on the first, the second
  * dropped. If the partner is blocked, gone, or their own like isn't in this read, the row stays an
- * ordinary single like. P-3b R4: the two fold only while both stand the same way (both answerable, both
- * matched, or both lapsed), so "Maya matched, Alex still waiting" shows as two ordinary rows.
+ * ordinary single like. P-3b: the card stays one row whatever each like's state (so a capped reveal never
+ * splits the couple), with the couple's Like back state (withCoupleLikeState).
  */
 internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> =
     foldPairLikeRows(blockedRelatedIds).map { it.record }
@@ -180,17 +180,29 @@ internal fun List<ActivityEventRecord>.foldPairLikeRows(blockedRelatedIds: Set<j
                 (index + 1 until size).firstOrNull { other ->
                     !consumed[other] &&
                         this[other].actorUserId == partner &&
-                        this[other].pairSessionId == session &&
-                        this[other].likeAnswerable == event.likeAnswerable &&
-                        this[other].likeMatched == event.likeMatched
+                        this[other].pairSessionId == session
                 } ?: -1
             }
         if (partnerIndex < 0) {
             rows += FoldedActivityRow(event.copy(pairUserId = null, pairDisplayName = null), index, index)
         } else {
             consumed[partnerIndex] = true
-            rows += FoldedActivityRow(event, index, partnerIndex)
+            rows += FoldedActivityRow(event.withCoupleLikeState(this[partnerIndex]), index, partnerIndex)
         }
     }
     return rows
+}
+
+/**
+ * P-3b R4: a couple's card stands for both likes. It offers Like back while either partner's like can still
+ * be answered (answering the card answers whoever can be, the other already matched or gone); otherwise it
+ * reads as matched when either matched, or as lapsed.
+ */
+private fun ActivityEventRecord.withCoupleLikeState(partner: ActivityEventRecord): ActivityEventRecord {
+    if (likeLive == null && partner.likeLive == null) return this
+    val answerable = likeAnswerable == true || partner.likeAnswerable == true
+    return copy(
+        likeLive = answerable,
+        likeMatched = !answerable && (likeMatched == true || partner.likeMatched == true),
+    )
 }
