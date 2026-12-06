@@ -162,14 +162,11 @@ internal fun Connection.likeBackTransaction(
                 likeCapReached = true,
             )
         }
-        // Same target rule as a Swipe like (audit #8): an inactive, deleted, hidden or quarantined /
-        // terminated liker can't be liked back into a match (and a push). An unmatched pair never
-        // matches again. Both answer as "nothing to like back".
-        if (
-            !targetHasActivePositiveSwipe(targetUserId, viewerUserId) ||
-            !likeBackTargetEligible(targetUserId) ||
-            isPairUnmatched(viewerUserId, targetUserId)
-        ) {
+        // The shared answerable rule (P-3b L2, SwipeAnswerableLikeSql): a live like; the same target rule as
+        // a Swipe like (audit #8: an inactive, deleted, hidden or quarantined / terminated liker can't be
+        // liked back into a match and a push); never an unmatched pair; no block, profile hide or report
+        // either way. Each answers as "nothing to like back".
+        if (!likeAnswerableNow(viewerUserId, targetUserId)) {
             rollback()
             return null
         }
@@ -447,31 +444,36 @@ internal fun Connection.viewerHasStandingLike(
     }
 
 /**
- * Like-back target rule: the person who liked the viewer is still an active, undeleted, visible member
- * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
- * not apply, since the like is answered from Activity).
+ * P-3b L2: whether [likerUserId]'s like on [viewerUserId] can be answered by the viewer now
+ * ([SwipeAnswerableLikeSql]; with [sessionId], only the like that Psync session delivered). Whether the
+ * pair already matched is not part of it: callers that care check that themselves.
  */
-internal fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
-    prepareStatement(
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM users target
-            JOIN profiles target_profile
-              ON target_profile.user_id = target.id
-            LEFT JOIN account_risk_states target_risk
-              ON target_risk.user_id = target.id
-            WHERE target.id = ?
-              AND target.status = 'active'
-              AND target.deleted_at IS NULL
-              AND target_profile.visibility_status = 'visible'
-              AND COALESCE(target_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
-        )
-        """.trimIndent(),
-    ).use { statement ->
-        statement.setObject(1, targetUserId)
+internal fun Connection.likeAnswerableNow(
+    viewerUserId: UUID,
+    likerUserId: UUID,
+    sessionId: UUID? = null,
+): Boolean {
+    val sql =
+        if (sessionId == null) {
+            """
+            WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS liker_id)
+            SELECT ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id")}
+            FROM pair
+            """.trimIndent()
+        } else {
+            """
+            WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS liker_id, ?::uuid AS session_id)
+            SELECT ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id", sessionExpr = "pair.session_id")}
+            FROM pair
+            """.trimIndent()
+        }
+    return prepareStatement(sql).use { statement ->
+        statement.setObject(1, viewerUserId)
+        statement.setObject(2, likerUserId)
+        if (sessionId != null) statement.setObject(3, sessionId)
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
+}
 
 private val POSITIVE_SWIPE_ACTIONS = setOf("like", "pineapple_like")
 
@@ -524,6 +526,75 @@ internal object SwipeLiveLikeSql {
               ${if (sessionExpr == null) "" else "AND live_like.psync_session_id = $sessionExpr"}
         )
         """.trimIndent()
+}
+
+/**
+ * P-3b L2: ONE rule for "this live like from the liker can be answered by the liked person now", shared
+ * by the Likes You feed (`like_live`), the profile's Like back offer (JdbcLikeBackOfferLookup), the
+ * individual like-back (likeBackTransaction) and the couple's like-back (psyncPartnerAnswerable), so the
+ * app never offers a Like back the server refuses. A boolean SQL expression over SQL expressions naming
+ * user ids (and a session id); it binds no parameters of its own, so it can sit inside a positionally
+ * bound query. The expressions are repeated, so pass column references, never `?`.
+ *  - the like is live ([SwipeLiveLikeSql]: not rewound or retired, inside the Travel 24-hour tail); with
+ *    [sessionExpr], it is the like that Psync session delivered;
+ *  - the liker is an active, undeleted, visible member outside the quarantine / terminate risk tiers (the
+ *    like-back target rule; location and deck visibility do not apply);
+ *  - the pair never unmatched (S2-1);
+ *  - no block, profile hide or safety report between them, in either direction.
+ * Not part of it: whether the pair already matched (each caller decides), and "Hide from people you know"
+ * (it needs the viewer's token: the services and the feed apply it themselves).
+ */
+internal object SwipeAnswerableLikeSql {
+    fun answerableLikeExists(
+        likerExpr: String,
+        likedExpr: String,
+        sessionExpr: String? = null,
+    ): String {
+        val live =
+            if (sessionExpr == null) {
+                SwipeLiveLikeSql.liveLikeExists(likerExpr = likerExpr, likedExpr = likedExpr)
+            } else {
+                SwipeLiveLikeSql.liveSessionLikeExists(likerExpr = likerExpr, likedExpr = likedExpr, sessionExpr = sessionExpr)
+            }
+        return """
+            (
+            $live
+            AND EXISTS (
+                SELECT 1
+                FROM users answer_liker
+                JOIN profiles answer_liker_profile
+                  ON answer_liker_profile.user_id = answer_liker.id
+                LEFT JOIN account_risk_states answer_liker_risk
+                  ON answer_liker_risk.user_id = answer_liker.id
+                WHERE answer_liker.id = $likerExpr
+                  AND answer_liker.status = 'active'
+                  AND answer_liker.deleted_at IS NULL
+                  AND answer_liker_profile.visibility_status = 'visible'
+                  AND COALESCE(answer_liker_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM swipe_unmatches answer_unmatch
+                WHERE answer_unmatch.user_a = LEAST($likerExpr, $likedExpr)
+                  AND answer_unmatch.user_b = GREATEST($likerExpr, $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM user_blocks answer_block
+                WHERE (answer_block.blocker_user_id = $likedExpr AND answer_block.blocked_user_id = $likerExpr)
+                   OR (answer_block.blocker_user_id = $likerExpr AND answer_block.blocked_user_id = $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM user_hidden_profiles answer_hide
+                WHERE (answer_hide.hider_user_id = $likedExpr AND answer_hide.hidden_user_id = $likerExpr)
+                   OR (answer_hide.hider_user_id = $likerExpr AND answer_hide.hidden_user_id = $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM safety_reports answer_report
+                WHERE (answer_report.reporter_user_id = $likedExpr AND answer_report.reported_user_id = $likerExpr)
+                   OR (answer_report.reporter_user_id = $likerExpr AND answer_report.reported_user_id = $likedExpr)
+            )
+            )
+            """.trimIndent()
+    }
 }
 
 /**

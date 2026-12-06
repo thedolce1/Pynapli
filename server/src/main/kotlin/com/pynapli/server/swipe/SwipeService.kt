@@ -247,7 +247,9 @@ class SwipeService(
         val gated =
             participants.filter { partner ->
                 blockRepository?.isBlockedEitherWay(viewerUserId, partner) != true &&
+                    // "Hide from people you know", either direction (PSYNC_SPEC: answerable).
                     contactBlockVisibility?.isHiddenFrom(viewerUserId, partner) != true &&
+                    contactBlockVisibility?.isHiddenFrom(partner, viewerUserId) != true &&
                     (policy == null || likeBackRevealsLiker(activityService, policy, viewerUserId, partner))
             }
         if (gated.isEmpty()) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")

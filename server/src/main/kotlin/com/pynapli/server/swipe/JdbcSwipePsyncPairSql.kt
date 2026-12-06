@@ -76,55 +76,40 @@ internal fun Connection.psyncSessionParticipantIds(sessionId: UUID): List<UUID> 
     }
 
 /**
- * Whether [viewerUserId] can answer [partnerUserId]'s like from Psync session [sessionId] with a match:
- *  - the partner's like on the viewer from that session is live (SwipeLiveLikeSql: not rewound or retired,
- *    inside the Travel 24-hour tail);
- *  - the partner is still an active, visible member outside the quarantine / terminate tiers (the like-back
- *    target rule, likeBackTargetEligible);
- *  - the pair never unmatched (S2-1), and neither blocks the other;
- *  - neither has hidden or reported the other.
- * Contact hides ("Hide from people you know") and the Likes You reveal are checked by the service, which
- * holds the tokens and the plan. A live Swipe pass by the viewer is checked by the caller where it matters.
+ * Whether [viewerUserId] can answer [partnerUserId]'s like from Psync session [sessionId] with a match: the
+ * shared answerable rule (P-3b L2, SwipeAnswerableLikeSql) for the like that session delivered (live,
+ * inside the Travel tail; partner in good standing; never unmatched; no block, hide or report either way).
+ * An existing match does not stop it (R1 and R2 keep an already-matched partner's match). Contact hides
+ * ("Hide from people you know") and the Likes You reveal are checked by the service, which holds the tokens
+ * and the plan. A live Swipe pass by the viewer is checked by the caller where it matters.
  */
 internal fun Connection.psyncPartnerAnswerable(
     viewerUserId: UUID,
     partnerUserId: UUID,
     sessionId: UUID,
-): Boolean {
-    if (!likeBackTargetEligible(partnerUserId)) return false
-    return prepareStatement(
+): Boolean = likeAnswerableNow(viewerUserId, partnerUserId, sessionId)
+
+/**
+ * P-3b L4: the partner link Psync session [sessionId] was played under is still active. The together row
+ * is a couple's record, so it is written only while the two are still linked (as P-3's results push reads
+ * isPartnerLinkActive); after an unlink each partner's match is an ordinary match.
+ */
+internal fun Connection.psyncSessionLinkActive(sessionId: UUID): Boolean =
+    prepareStatement(
         """
-        WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS partner_id, ?::uuid AS session_id)
-        SELECT ${SwipeLiveLikeSql.liveSessionLikeExists(likerExpr = "pair.partner_id", likedExpr = "pair.viewer_id", sessionExpr = "pair.session_id")}
-           AND NOT EXISTS (
-                   SELECT 1 FROM swipe_unmatches u
-                   WHERE u.user_a = LEAST(pair.viewer_id, pair.partner_id)
-                     AND u.user_b = GREATEST(pair.viewer_id, pair.partner_id)
-               )
-           AND NOT EXISTS (
-                   SELECT 1 FROM user_blocks b
-                   WHERE (b.blocker_user_id = pair.viewer_id AND b.blocked_user_id = pair.partner_id)
-                      OR (b.blocker_user_id = pair.partner_id AND b.blocked_user_id = pair.viewer_id)
-               )
-           AND NOT EXISTS (
-                   SELECT 1 FROM user_hidden_profiles h
-                   WHERE (h.hider_user_id = pair.viewer_id AND h.hidden_user_id = pair.partner_id)
-                      OR (h.hider_user_id = pair.partner_id AND h.hidden_user_id = pair.viewer_id)
-               )
-           AND NOT EXISTS (
-                   SELECT 1 FROM safety_reports r
-                   WHERE (r.reporter_user_id = pair.viewer_id AND r.reported_user_id = pair.partner_id)
-                      OR (r.reporter_user_id = pair.partner_id AND r.reported_user_id = pair.viewer_id)
-               )
-        FROM pair
+        SELECT EXISTS (
+            SELECT 1
+            FROM psync_sessions s
+            JOIN user_profile_links l ON l.id = s.partner_link_id
+            WHERE s.id = ?
+              AND l.status = 'active'
+              AND l.unlinked_at IS NULL
+        )
         """.trimIndent(),
     ).use { statement ->
-        statement.setObject(1, viewerUserId)
-        statement.setObject(2, partnerUserId)
-        statement.setObject(3, sessionId)
+        statement.setObject(1, sessionId)
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
-}
 
 /** The match between [a] and [b], if there is one. */
 internal fun Connection.findMatchBetween(
@@ -224,7 +209,9 @@ internal fun Connection.mirrorPsyncPairMatch(
     if (hasLivePass(viewerUserId, partner)) return null
     val existing = findMatchBetween(viewerUserId, partner)
     val partnerMatch = existing ?: upsertMatch(viewerUserId, partner, matchIdFactory)
-    insertTogetherMatchRow(pair.sessionId, viewerUserId, partnerMatch.matchId)
+    // L4: the together row only while the couple is still linked; after an unlink both matches stand as
+    // ordinary matches.
+    if (psyncSessionLinkActive(pair.sessionId)) insertTogetherMatchRow(pair.sessionId, viewerUserId, partnerMatch.matchId)
     return PsyncPairMirror(
         partnerUserId = partner,
         match = partnerMatch,
@@ -245,14 +232,15 @@ data class PsyncPairMirror(
  * every like-back gate is checked here, under the Swipe pair locks for the viewer and each of them,
  * taken in sorted order (as Swipe and resolution take them).
  *
- * - The like cap (Free) is counted ONCE for the card, first, before anything about the partners is read
- *   (as likeBackTransaction does), and only when a new like will be recorded.
+ * - Nobody answerable: rolled back, null. The service has already answered OUT_OF_LIKES for a used-up cap
+ *   before anything about the partners was read, so reading them first here leaks nothing.
+ * - The like cap (Free) is counted ONCE for the card, and only when a new like will be recorded: some
+ *   answerable partner is not yet matched and not already liked by the viewer.
  * - Each answerable partner (psyncPartnerAnswerable: their like from THIS session is live) gets the
  *   viewer's like and a match; an earlier pass on them is replaced (the viewer changed their mind); a
  *   partner already matched keeps that match.
- * - Both participants matched: the together row is written. Answering the card is the viewer's explicit
- *   consent to the couple, so together-open is not required here.
- * - Nobody answerable: rolled back (the cap count with it), null.
+ * - Both participants matched and their partner link still active: the together row is written. Answering
+ *   the card is the viewer's explicit consent to the couple, so together-open is not required here.
  */
 internal fun Connection.pairLikeBackTransaction(
     viewerUserId: UUID,
@@ -267,15 +255,17 @@ internal fun Connection.pairLikeBackTransaction(
     if (partners.isEmpty()) return null
     inTransaction {
         lockPairsForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, partners.map { viewerUserId to it })
-        val needsNewLike = partners.any { findMatchBetween(viewerUserId, it) == null && !viewerHasStandingLike(viewerUserId, it) }
-        if (likeCap != null && needsNewLike && !consumeSwipeLike(viewerUserId, likeCap, now)) {
-            rollback()
-            return PairLikeBackResult(matches = emptyMap(), together = false, sideEffects = emptyList(), likeCapReached = true)
-        }
         val answerable = partners.filter { psyncPartnerAnswerable(viewerUserId, it, sessionId) }
         if (answerable.isEmpty()) {
             rollback()
             return null
+        }
+        // One like for the card, and only when it records something new: an answerable partner not yet
+        // matched and not already liked by the viewer. A partner who lapsed or unmatched is not paid for.
+        val needsNewLike = answerable.any { findMatchBetween(viewerUserId, it) == null && !viewerHasStandingLike(viewerUserId, it) }
+        if (likeCap != null && needsNewLike && !consumeSwipeLike(viewerUserId, likeCap, now)) {
+            rollback()
+            return PairLikeBackResult(matches = emptyMap(), together = false, sideEffects = emptyList(), likeCapReached = true)
         }
         val matches = linkedMapOf<UUID, MatchRecord>()
         val newlyMatched = mutableSetOf<UUID>()
@@ -304,7 +294,9 @@ internal fun Connection.pairLikeBackTransaction(
             sideEffects += MatchSideEffectPlans.forSwipe(viewerUserId, partner, "like", match, likeNewlyRecorded = inserted)
         }
         val participants = psyncSessionParticipantIds(sessionId)
-        val together = participants.size == 2 && participants.all { it in matches }
+        // L4: a together match only while the couple is still linked; after an unlink the matches stand as
+        // ordinary matches and the answer names them as such.
+        val together = participants.size == 2 && participants.all { it in matches } && psyncSessionLinkActive(sessionId)
         if (together) insertTogetherMatchRow(sessionId, viewerUserId, matches.getValue(participants.last()).matchId)
         insertMatchSideEffects(sideEffects, now)
         commit()

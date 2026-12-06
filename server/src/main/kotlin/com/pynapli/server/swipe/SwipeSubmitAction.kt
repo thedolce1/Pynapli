@@ -296,7 +296,10 @@ internal suspend fun psyncPairPartnerFor(
     likedUserId: UUID,
 ): PsyncPairPartner? {
     val pair = repository.findPsyncPairPartner(viewerUserId, likedUserId) ?: return null
+    // "Hide from people you know", either direction: the other partner is matched without the viewer acting
+    // on them, so a viewer hiding from them must not be revealed to them by a match push.
     if (contactBlockVisibility?.isHiddenFrom(viewerUserId, pair.partnerUserId) == true) return null
+    if (contactBlockVisibility?.isHiddenFrom(pair.partnerUserId, viewerUserId) == true) return null
     return pair
 }
 
