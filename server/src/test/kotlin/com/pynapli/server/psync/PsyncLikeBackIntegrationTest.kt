@@ -116,8 +116,7 @@ class PsyncLikeBackIntegrationTest :
             target: UUID,
         ): Int = dataSource.p3bCount("SELECT COUNT(*) FROM psync_session_matches WHERE session_id = ? AND target_user_id = ? AND kind = 'together'", sessionId, target)
 
-        fun matchPushesTo(recipient: UUID): Int =
-            dataSource.p3bCount("SELECT COUNT(*) FROM notification_outbox WHERE recipient_user_id = ? AND kind = ?", recipient, NotificationKind.MATCH)
+        fun matchPushesTo(recipient: UUID): Int = dataSource.p3bCount("SELECT COUNT(*) FROM notification_outbox WHERE recipient_user_id = ? AND kind = ?", recipient, NotificationKind.MATCH)
 
         // ---- R1: the couple's card -----------------------------------------------------------------
 

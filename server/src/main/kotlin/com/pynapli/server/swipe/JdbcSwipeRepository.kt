@@ -232,8 +232,7 @@ class JdbcSwipeRepository(
         pairPartner: PsyncPairPartner,
         likeCap: SwipeLikeCap?,
         now: Instant,
-    ): SwipeActionResult? =
-        actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, UUID::randomUUID, likeCap, now, pairPartner = pairPartner)
+    ): SwipeActionResult? = actionActions.likeBack(actionId, viewerUserId, targetUserId, travelLocationId, UUID::randomUUID, likeCap, now, pairPartner = pairPartner)
 
     override suspend fun findPsyncPairPartner(
         viewerUserId: UUID,

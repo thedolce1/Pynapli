@@ -125,8 +125,7 @@ internal class JdbcSwipeActionPersistenceActions(
         likedUserId: UUID,
     ): PsyncPairPartner? = dataSource.withConnection { connection -> connection.findPsyncPairPartner(viewerUserId, likedUserId) }
 
-    suspend fun psyncSessionParticipants(sessionId: UUID): List<UUID> =
-        dataSource.withConnection { connection -> connection.psyncSessionParticipantIds(sessionId) }
+    suspend fun psyncSessionParticipants(sessionId: UUID): List<UUID> = dataSource.withConnection { connection -> connection.psyncSessionParticipantIds(sessionId) }
 
     suspend fun pairLikeBack(
         viewerUserId: UUID,

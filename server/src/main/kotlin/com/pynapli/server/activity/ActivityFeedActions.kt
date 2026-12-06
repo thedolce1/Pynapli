@@ -153,8 +153,7 @@ internal class ActivityFeedActions(
  * ordinary single like. P-3b: the card stays one row whatever each like's state (so a capped reveal never
  * splits the couple), with the couple's Like back state (withCoupleLikeState).
  */
-internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> =
-    foldPairLikeRows(blockedRelatedIds).map { it.record }
+internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> = foldPairLikeRows(blockedRelatedIds).map { it.record }
 
 /** One feed row and the positions of the events it stands for ([firstIndex] the row's own, [lastIndex] a folded partner's). */
 internal data class FoldedActivityRow(

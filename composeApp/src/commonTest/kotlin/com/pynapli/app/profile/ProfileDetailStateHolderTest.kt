@@ -27,7 +27,11 @@ class ProfileDetailStateHolderTest {
             stateHolder.likeBack()
 
             assertEquals(listOf("user-l"), repository.likeBackCalls, "answered once")
-            assertEquals(true, stateHolder.state.value.profileLikeBackOffer?.done)
+            assertEquals(
+                true,
+                stateHolder.state.value.profileLikeBackOffer
+                    ?.done,
+            )
             assertEquals("It's a match with User user-l. Say hi in Messages.", stateHolder.state.value.likeBackFeedback)
         }
 
