@@ -7,6 +7,10 @@ import com.pynapli.shared.network.dto.SuggestPsyncFiltersRequestDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Duration
@@ -38,10 +42,13 @@ class PsyncLifecycleP2IntegrationTest :
             clock: Clock = Clock.systemUTC(),
             broadcaster: PsyncBroadcaster? = null,
             subscriptions: Boolean = false,
+            generator: PsyncDeckGenerator? = null,
+            rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
         ): PsyncSessionService =
             PsyncSessionService(
                 repository = repository,
                 broadcaster = broadcaster,
+                rateLimitService = rateLimitService,
                 subscriptionService =
                     if (subscriptions) {
                         com.pynapli.server.subscriptions.SubscriptionService(
@@ -52,7 +59,7 @@ class PsyncLifecycleP2IntegrationTest :
                         null
                     },
                 deckGenerator =
-                    object : PsyncDeckGenerator {
+                    generator ?: object : PsyncDeckGenerator {
                         override suspend fun rankCandidates(
                             viewerUserId: UUID,
                             filters: SwipeDeckRequestDto,
@@ -352,6 +359,75 @@ class PsyncLifecycleP2IntegrationTest :
                 assertFalse(suggested.deckEmpty)
                 assertEquals(10, suggested.deckSize)
                 assertEquals("ready", svc.accept(sessionId, initiator).status)
+            }
+        }
+
+        "a deal cancelled mid-way still clears both Start taps, so nobody waits on a deck that won't come" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val dealing = CompletableDeferred<Unit>()
+                val hangs =
+                    object : PsyncDeckGenerator {
+                        override suspend fun rankCandidates(
+                            viewerUserId: UUID,
+                            filters: SwipeDeckRequestDto,
+                            limit: Int,
+                        ): List<SwipeCardDto> {
+                            dealing.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                val svc = service(emptyList(), generator = hangs)
+                val sessionId = svc.readySession(initiator, partner)
+                svc.start(sessionId, initiator)
+
+                // The partner's request goes away while the deck is being dealt.
+                val deal = launch { svc.start(sessionId, partner) }
+                dealing.await()
+                deal.cancelAndJoin()
+
+                val session = svc.get(sessionId, initiator)
+                assertEquals("ready", session.status)
+                assertTrue(session.participants.none { it.started }, "both can tap Start again")
+                assertFalse(session.deckEmpty, "a cancelled deal says nothing about who matches")
+            }
+        }
+
+        "a late undo of a failed deal never marks, or clears the Start taps of, a newer setup" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val elsewhere = service(emptyList())
+                var sessionId: UUID? = null
+                var interfered = false
+                // While the deal runs, the partner suggests a new setup, the initiator agrees and taps Start on it.
+                val slowAndEmpty =
+                    object : PsyncDeckGenerator {
+                        override suspend fun rankCandidates(
+                            viewerUserId: UUID,
+                            filters: SwipeDeckRequestDto,
+                            limit: Int,
+                        ): List<SwipeCardDto> {
+                            val id = requireNotNull(sessionId)
+                            if (!interfered) {
+                                interfered = true
+                                elsewhere.suggestFilters(id, partner, SuggestPsyncFiltersRequestDto(filters = SwipeDeckRequestDto(radiusMeters = 100_000)))
+                                elsewhere.accept(id, initiator)
+                                elsewhere.start(id, initiator)
+                            }
+                            return emptyList()
+                        }
+                    }
+                val svc = service(emptyList(), generator = slowAndEmpty)
+                val id = svc.readySession(initiator, partner)
+                sessionId = id
+                svc.start(id, initiator)
+
+                assertEquals("PSYNC_DECK_EMPTY", assertFailsWith<PsyncException> { svc.start(id, partner) }.code)
+
+                val session = svc.get(id, initiator)
+                assertEquals("ready", session.status)
+                assertFalse(session.deckEmpty, "nobody has dealt the new setup yet")
+                assertTrue(session.participants.single { it.userId == initiator.toString() }.started, "the tap on the new setup stands")
             }
         }
 

@@ -40,6 +40,7 @@ internal fun ResultSet.toSession(json: Json): PsyncSession =
         travelLocationId = getObject("travel_location_id", UUID::class.java),
         locationLabel = getString("location_label"),
         deckEmptyAt = getTimestamp("deck_empty_at")?.toInstant(),
+        setupVersion = getInt("setup_version"),
     )
 
 internal fun ResultSet.toDeckCard(json: Json): PsyncSessionCard =

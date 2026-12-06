@@ -29,6 +29,9 @@ data class PsyncSession(
     val locationLabel: String? = null,
     // P-2 M3: the last deal for this setup found nobody (both Start taps were cleared). Null otherwise.
     val deckEmptyAt: Instant? = null,
+    // P-2: goes up whenever the agreed setup changes (suggestion, location reset). A failed deal is
+    // undone only for the setup it was dealt from (V160).
+    val setupVersion: Int = 0,
 )
 
 /**

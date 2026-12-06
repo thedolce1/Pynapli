@@ -246,7 +246,11 @@ internal suspend fun DataSource.suggestPsyncFilters(
                 // P-2 M3: a new setup is a new question, so an earlier empty deal no longer speaks for it.
                 connection
                     .prepareStatement(
-                        "UPDATE psync_sessions SET deck_empty_at = NULL, deck_size = COALESCE(?, deck_size) WHERE id = ?",
+                        """
+                        UPDATE psync_sessions
+                        SET deck_empty_at = NULL, deck_size = COALESCE(?, deck_size), setup_version = setup_version + 1
+                        WHERE id = ?
+                        """.trimIndent(),
                     ).use { statement ->
                         if (deckSize == null) statement.setNull(1, java.sql.Types.INTEGER) else statement.setInt(1, deckSize)
                         statement.setObject(2, sessionId)
@@ -357,7 +361,8 @@ internal suspend fun DataSource.resetPsyncLocation(
                         .prepareStatement(
                             """
                             UPDATE psync_sessions
-                            SET status = 'configuring', travel_location_id = ?, location_label = ?
+                            SET status = 'configuring', travel_location_id = ?, location_label = ?,
+                                setup_version = setup_version + 1
                             WHERE id = ? AND status IN ('invited', 'configuring', 'ready')
                             """.trimIndent(),
                         ).use { statement ->
@@ -385,11 +390,14 @@ internal suspend fun DataSource.resetPsyncLocation(
  * P-2 M3: both partners tapped Start but the deal could not be made (nobody matched, or it failed).
  * Under the lock, a session still 'ready' gets both Start taps cleared, so neither partner is left
  * waiting on a deck that will never come; [deckEmpty] records that nobody matched this setup. Both
- * approvals stand: the setup is still the one both agreed to. Anything else is left alone.
+ * approvals stand: the setup is still the one both agreed to. Only the setup the deal was made from
+ * ([setupVersion]): a newer one (suggested, or moved, since) is never marked and keeps its Start taps.
+ * Anything else is left alone.
  */
 internal suspend fun DataSource.resetPsyncAfterFailedDeal(
     json: Json,
     sessionId: UUID,
+    setupVersion: Int,
     deckEmpty: Boolean,
     now: Instant,
 ): MutateOutcome =
@@ -403,12 +411,13 @@ internal suspend fun DataSource.resetPsyncAfterFailedDeal(
                             """
                             UPDATE psync_sessions
                             SET deck_empty_at = CASE WHEN ? THEN ?::timestamptz ELSE deck_empty_at END
-                            WHERE id = ? AND status = 'ready'
+                            WHERE id = ? AND status = 'ready' AND setup_version = ?
                             """.trimIndent(),
                         ).use { statement ->
                             statement.setBoolean(1, deckEmpty)
                             statement.setTimestamp(2, Timestamp.from(now))
                             statement.setObject(3, sessionId)
+                            statement.setInt(4, setupVersion)
                             statement.executeUpdate()
                         }
                 if (reset == 0) return@inTransaction MutateOutcome.InvalidState

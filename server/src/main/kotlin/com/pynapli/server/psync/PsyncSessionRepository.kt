@@ -118,12 +118,14 @@ interface PsyncSessionRepository {
     ): MutateOutcome = MutateOutcome.InvalidState
 
     /**
-     * P-2 M3: both partners tapped Start but no deck could be dealt. If the session is still `ready`,
-     * clear both Start taps (approvals stand) and, when [deckEmpty], record that nobody matched this
-     * setup. [MutateOutcome.InvalidState] when it has moved on. Locks the row.
+     * P-2 M3: both partners tapped Start but no deck could be dealt. If the session is still `ready`
+     * on the setup the deal was made from ([setupVersion], [PsyncSession.setupVersion]), clear both Start
+     * taps (approvals stand) and, when [deckEmpty], record that nobody matched this setup.
+     * [MutateOutcome.InvalidState] when it has moved on (another status, or a newer setup). Locks the row.
      */
     suspend fun resetAfterFailedDeal(
         sessionId: UUID,
+        setupVersion: Int,
         deckEmpty: Boolean,
         now: Instant,
     ): MutateOutcome = MutateOutcome.InvalidState

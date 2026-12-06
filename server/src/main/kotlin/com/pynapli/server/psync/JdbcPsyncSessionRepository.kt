@@ -80,9 +80,10 @@ class JdbcPsyncSessionRepository(
 
     override suspend fun resetAfterFailedDeal(
         sessionId: UUID,
+        setupVersion: Int,
         deckEmpty: Boolean,
         now: Instant,
-    ): MutateOutcome = dataSource.resetPsyncAfterFailedDeal(json, sessionId, deckEmpty, now)
+    ): MutateOutcome = dataSource.resetPsyncAfterFailedDeal(json, sessionId, setupVersion, deckEmpty, now)
 
     override suspend fun start(
         sessionId: UUID,

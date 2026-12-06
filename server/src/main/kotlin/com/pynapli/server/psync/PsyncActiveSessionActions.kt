@@ -66,7 +66,12 @@ internal class PsyncActiveSessionActions(
             try {
                 deckCoordinator.activateWithGeneratedDeck(sessionId, started.session)
             } catch (failure: Exception) {
-                undoStartsAfterFailedDeal(started.session, userId, deckEmpty = (failure as? PsyncException)?.code == PSYNC_DECK_EMPTY)
+                // Also on cancellation (the caller went away mid-deal): left alone, both Start taps would
+                // stand with no deal coming. Non-cancellable, so the undo runs before the cancellation
+                // surfaces; if the deal committed after all, the undo finds the session active and does nothing.
+                withContext(NonCancellable) {
+                    undoStartsAfterFailedDeal(started.session, userId, deckEmpty = (failure as? PsyncException)?.code == PSYNC_DECK_EMPTY)
+                }
                 throw failure
             }
         return when (activated) {
@@ -82,7 +87,8 @@ internal class PsyncActiveSessionActions(
     /**
      * P-2 M3: both tapped Start and no deck came of it. Clear both Start taps (and say nobody matched,
      * when that was the reason) so neither partner waits on a deck that won't come, and tell the other
-     * partner; the caller gets the error itself. Never replaces the original failure.
+     * partner; the caller gets the error itself. Never replaces the original failure. Only for the setup
+     * the deal was made from: a newer setup (suggested or moved since) is never marked or cleared.
      */
     private suspend fun undoStartsAfterFailedDeal(
         session: PsyncSession,
@@ -90,7 +96,7 @@ internal class PsyncActiveSessionActions(
         deckEmpty: Boolean,
     ) {
         val reset =
-            runCatching { repository.resetAfterFailedDeal(session.id, deckEmpty, clock.instant()) }
+            runCatching { repository.resetAfterFailedDeal(session.id, session.setupVersion, deckEmpty, clock.instant()) }
                 .onFailure { error -> logger.warn("Psync start reset after a failed deal failed", error) }
                 .getOrNull()
         if (reset is PsyncSessionRepository.MutateOutcome.Updated) {
