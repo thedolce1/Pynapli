@@ -364,7 +364,12 @@ class PsyncLifecycleP2IntegrationTest :
                 val svc = service(listOf(seedTarget()), subscriptions = true)
                 svc.leave(svc.activeSession(initiator, partner, deckSize = 10), initiator)
 
-                dataSource.p2Exec("UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE user_id = ?", initiator)
+                // Unlink both rows, as unlinkCurrent does, then link again (the rows are reused).
+                dataSource.p2Exec(
+                    "UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE user_id IN (?, ?)",
+                    initiator,
+                    partner,
+                )
                 dataSource.p2InsertActiveLink(partner, initiator)
 
                 assertEquals(
@@ -455,14 +460,29 @@ private fun DataSource.p2InsertUser(
     )
 }
 
+/**
+ * An active link as production's acceptInvitation leaves it: one row each way, both accepted at the same
+ * instant (one statement, one now()), so either partner resolves the same link row. Linking again after
+ * an unlink reuses the rows, as production does (the pair is unique). The linked-partner benefit
+ * (2-for-1) is read from the subscriber's partner's own row, so a one-way link would leave that partner
+ * on Free.
+ */
 private fun DataSource.p2InsertActiveLink(
     userId: UUID,
     linkedUserId: UUID,
 ) = p2Exec(
-    "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+    """
+    INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at)
+    VALUES (?, ?, ?, 'active', now()), (?, ?, ?, 'active', now())
+    ON CONFLICT (user_id, linked_user_id) DO UPDATE
+    SET status = 'active', accepted_at = now(), unlinked_at = NULL, updated_at = now()
+    """.trimIndent(),
     UUID.randomUUID(),
     userId,
     linkedUserId,
+    UUID.randomUUID(),
+    linkedUserId,
+    userId,
 )
 
 private fun DataSource.p2InsertSubscription(
