@@ -9,7 +9,9 @@ internal fun PsyncSessionRepository.MutateOutcome.toDtoOrThrow(): PsyncSessionDt
             throw PsyncException("PSYNC_SESSION_NOT_FOUND")
         PsyncSessionRepository.MutateOutcome.NotParticipant ->
             throw PsyncException("PSYNC_NOT_PARTICIPANT")
-        PsyncSessionRepository.MutateOutcome.InvalidState ->
+        PsyncSessionRepository.MutateOutcome.InvalidState,
+        PsyncSessionRepository.MutateOutcome.AlreadyStarted,
+        ->
             throw PsyncException("PSYNC_INVALID_STATE")
     }
 

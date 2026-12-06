@@ -54,6 +54,10 @@ internal class PsyncLifecycleActions(
         // The deck is dealt around the initiator, at their Travel mode destination if one is on.
         val location = travelLocationRepository.psyncLocationFor(userId)
 
+        val link =
+            repository.findActiveLink(userId)
+                ?: throw PsyncException("PSYNC_NO_LINKED_PARTNER")
+
         // PSYNC_SPEC Monetization: the deck size is capped by the initiator's tier (Free is small).
         subscriptionService?.let { subscriptions ->
             val policy = subscriptions.getPolicy(userId)
@@ -61,18 +65,18 @@ internal class PsyncLifecycleActions(
                 throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
             requirePsyncTravelAllowed(location, policy)
-            // "Limited Psync sessions": cap how many the initiator may start per rolling 24 hours.
-            if (policy.psyncDailySessionLimit != Int.MAX_VALUE) {
-                val startedToday = repository.countStartedSessionsSince(userId, clock.instant().minus(PSYNC_SESSION_LIMIT_WINDOW))
-                if (startedToday >= policy.psyncDailySessionLimit) {
+            // "Limited Psync sessions", per couple (founder decision 2026-12-05, F3): the couple shares one
+            // allowance whoever starts. Plans are 2-for-1 for linked couples (a member's entitlement already
+            // includes their linked partner's subscription), so the initiator's policy is the couple's plan.
+            val coupleLimit = policy.psyncDailySessionLimit
+            if (coupleLimit != Int.MAX_VALUE) {
+                val since = clock.instant().minus(PSYNC_SESSION_LIMIT_WINDOW)
+                val startedRecently = repository.countStartedCoupleSessionsSince(userId, link.partnerUserId, since)
+                if (startedRecently >= coupleLimit) {
                     throw PsyncException("PSYNC_SESSION_LIMIT_REACHED")
                 }
             }
         }
-
-        val link =
-            repository.findActiveLink(userId)
-                ?: throw PsyncException("PSYNC_NO_LINKED_PARTNER")
 
         if (repository.hasNonTerminalSessionForLink(link.linkId)) {
             throw PsyncException("PSYNC_SESSION_ALREADY_ACTIVE")
@@ -163,27 +167,45 @@ internal class PsyncLifecycleActions(
     ): PsyncSessionDto {
         // The re-suggested filters are validated and age-gated for the suggester, like the first set.
         requirePsyncFiltersAllowed(request.filters) { ageVerified(userId) }
-        repository
-            .findById(sessionId)
+        val existing = repository.findById(sessionId)
+        existing
             ?.participants
             ?.filter { it.userId != userId }
             ?.forEach { other -> requirePartnerAgeVerifiedForLifestyle(request.filters, other.userId) }
+        // P-2 M3: a new deck size, checked like the one at create (the cap is the initiator's tier).
+        request.deckSize?.let { deckSize ->
+            requirePsyncDeckSize(deckSize)
+            val initiator = existing?.initiatorUserId
+            if (initiator != null && subscriptionService != null && deckSize > subscriptionService.getPolicy(initiator).psyncMaxDeckSize) {
+                throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
+            }
+        }
         val filtersJson =
             json.encodeToString(
                 SwipeDeckRequestDto.serializer(),
                 request.filters.copy(cursor = null),
             )
-        return repository.suggestFilters(sessionId, userId, filtersJson, clock.instant()).toDtoOrThrow().also { tellPartner(it, userId) }
+        return repository
+            .suggestFilters(sessionId, userId, filtersJson, clock.instant(), request.deckSize)
+            .toDtoOrThrow()
+            .also { tellPartner(it, userId) }
     }
 
+    /**
+     * Cancel a session that hasn't started. Null when it had started by the time its row was locked
+     * (P-2 L2): the caller then resolves it, so decisions already made are never dropped.
+     */
     suspend fun leave(
         sessionId: UUID,
         userId: UUID,
-    ): PsyncSessionDto =
-        repository.leave(sessionId, userId, clock.instant()).toDtoOrThrow().also {
+    ): PsyncSessionDto? {
+        val outcome = repository.leave(sessionId, userId, clock.instant())
+        if (outcome is PsyncSessionRepository.MutateOutcome.AlreadyStarted) return null
+        return outcome.toDtoOrThrow().also {
             pineappleRefunds.sweep()
             tellPartner(it, userId)
         }
+    }
 
     /**
      * Tell the other partner the setup moved (accepted, declined, filters suggested, cancelled) so
@@ -209,14 +231,15 @@ internal class PsyncLifecycleActions(
         if (session == null || session.participants.none { it.userId == userId }) {
             throw PsyncException("PSYNC_SESSION_NOT_FOUND")
         }
-        return session.toDto()
+        // Rolling deploy: an old replica's auto-pause reads as the live session it should be.
+        return repository.releaseIfLegacyAutoPaused(session, events, withDisplayNames = true).toDto()
     }
 
     suspend fun current(userId: UUID): CurrentPsyncSessionDto {
         // Sweep first so an expired session is never returned as current.
         expireStale()
         val session = repository.findCurrentForUser(userId, clock.instant()) ?: return CurrentPsyncSessionDto()
-        return CurrentPsyncSessionDto(session = session.toDto())
+        return CurrentPsyncSessionDto(session = repository.releaseIfLegacyAutoPaused(session, events, withDisplayNames = true).toDto())
     }
 
     /**

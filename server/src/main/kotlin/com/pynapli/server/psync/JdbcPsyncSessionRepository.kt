@@ -20,10 +20,11 @@ class JdbcPsyncSessionRepository(
 
     override suspend fun hasNonTerminalSessionForLink(linkId: UUID): Boolean = dataSource.hasNonTerminalPsyncSessionForLink(linkId)
 
-    override suspend fun countStartedSessionsSince(
-        initiatorUserId: UUID,
+    override suspend fun countStartedCoupleSessionsSince(
+        userA: UUID,
+        userB: UUID,
         since: Instant,
-    ): Int = dataSource.countStartedPsyncSessionsSince(initiatorUserId, since)
+    ): Int = dataSource.countStartedCouplePsyncSessionsSince(userA, userB, since)
 
     override suspend fun insertSession(
         session: PsyncSession,
@@ -47,7 +48,8 @@ class JdbcPsyncSessionRepository(
         userId: UUID,
         filtersJson: String,
         now: Instant,
-    ): MutateOutcome = dataSource.suggestPsyncFilters(json, sessionId, userId, filtersJson, now)
+        deckSize: Int?,
+    ): MutateOutcome = dataSource.suggestPsyncFilters(json, sessionId, userId, filtersJson, now, deckSize)
 
     override suspend fun leave(
         sessionId: UUID,
@@ -76,6 +78,15 @@ class JdbcPsyncSessionRepository(
         now: Instant,
     ): MutateOutcome = dataSource.resetPsyncLocation(json, sessionId, travelLocationId, locationLabel, now)
 
+    override suspend fun resetAfterFailedDeal(
+        sessionId: UUID,
+        setupVersion: Int,
+        deckEmpty: Boolean,
+        now: Instant,
+    ): MutateOutcome = dataSource.resetPsyncAfterFailedDeal(json, sessionId, setupVersion, deckEmpty, now)
+
+    override suspend fun releaseLegacyAutoPause(sessionId: UUID): List<UUID> = dataSource.releaseLegacyPsyncAutoPause(sessionId)
+
     override suspend fun start(
         sessionId: UUID,
         userId: UUID,
@@ -87,7 +98,8 @@ class JdbcPsyncSessionRepository(
         deckSessionId: UUID,
         cards: List<PsyncSessionCard>,
         now: Instant,
-    ): MutateOutcome = dataSource.activatePsyncWithDeck(json, sessionId, deckSessionId, cards, now)
+        setupVersion: Int?,
+    ): MutateOutcome = dataSource.activatePsyncWithDeck(json, sessionId, deckSessionId, cards, now, setupVersion)
 
     override suspend fun alreadySettledTargets(
         partnerUserIds: List<UUID>,

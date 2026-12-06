@@ -34,6 +34,11 @@ internal suspend fun DataSource.startPsyncSession(
                 if (session.status != PSYNC_STATUS_READY) {
                     return@inTransaction StartOutcome.InvalidState
                 }
+                // P-2: an agreed setup lapses a day after the invite like any other; one the expiry sweep
+                // hasn't reached yet is refused here, under the lock, never dealt.
+                if (!session.expiresAt.isAfter(now)) {
+                    return@inTransaction StartOutcome.InvalidState
+                }
 
                 connection.setParticipantStarted(sessionId, userId, now)
 
@@ -55,6 +60,7 @@ internal suspend fun DataSource.activatePsyncWithDeck(
     deckSessionId: UUID,
     cards: List<PsyncSessionCard>,
     now: Instant,
+    setupVersion: Int? = null,
 ): MutateOutcome =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -69,15 +75,34 @@ internal suspend fun DataSource.activatePsyncWithDeck(
                 if (session.status != PSYNC_STATUS_READY) {
                     return@inTransaction MutateOutcome.InvalidState
                 }
+                // P-2: the invite lapsed while the deck was being dealt. Never deal a lapsed invite (the
+                // deal would give it a fresh 24 hours).
+                if (!session.expiresAt.isAfter(now)) {
+                    return@inTransaction MutateOutcome.InvalidState
+                }
+                // P-2: the setup changed (suggested and approved again) while this deck was dealt.
+                if (setupVersion != null && session.setupVersion != setupVersion) {
+                    return@inTransaction MutateOutcome.InvalidState
+                }
 
+                // M1 (P-2): the session's 24 hours count from the deal, not the invite; the coordinator
+                // issued the card tokens with this same deadline (psyncSessionDeadline). L1 (P-2): the
+                // deck size becomes what was actually dealt, so "X of Y" and completion count real cards.
                 connection
                     .prepareStatement(
-                        "UPDATE psync_sessions SET status = ?, started_at = ?, deck_session_id = ? WHERE id = ?",
+                        """
+                        UPDATE psync_sessions
+                        SET status = ?, started_at = ?, deck_session_id = ?, expires_at = ?, deck_size = ?,
+                            deck_empty_at = NULL
+                        WHERE id = ?
+                        """.trimIndent(),
                     ).use { statement ->
                         statement.setString(1, PSYNC_STATUS_ACTIVE)
                         statement.setTimestamp(2, Timestamp.from(now))
                         statement.setObject(3, deckSessionId)
-                        statement.setObject(4, sessionId)
+                        statement.setTimestamp(4, Timestamp.from(psyncSessionDeadline(now)))
+                        statement.setInt(5, cards.size)
+                        statement.setObject(6, sessionId)
                         statement.executeUpdate()
                     }
                 cards.forEach { connection.insertDeckCard(json, it) }

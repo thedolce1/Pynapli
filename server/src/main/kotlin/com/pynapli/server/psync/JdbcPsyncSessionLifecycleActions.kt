@@ -48,18 +48,26 @@ internal suspend fun DataSource.findPsyncActiveLink(userId: UUID): ActiveLink? =
         }
     }
 
-internal suspend fun DataSource.countStartedPsyncSessionsSince(
-    initiatorUserId: UUID,
+internal suspend fun DataSource.countStartedCouplePsyncSessionsSince(
+    userA: UUID,
+    userB: UUID,
     since: Instant,
 ): Int =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection
                 .prepareStatement(
-                    "SELECT COUNT(*) FROM psync_sessions WHERE initiator_user_id = ? AND started_at >= ?",
+                    """
+                    SELECT COUNT(*)
+                    FROM psync_sessions s
+                    WHERE s.started_at >= ?
+                      AND EXISTS (SELECT 1 FROM psync_session_participants a WHERE a.session_id = s.id AND a.user_id = ?)
+                      AND EXISTS (SELECT 1 FROM psync_session_participants b WHERE b.session_id = s.id AND b.user_id = ?)
+                    """.trimIndent(),
                 ).use { statement ->
-                    statement.setObject(1, initiatorUserId)
-                    statement.setTimestamp(2, Timestamp.from(since))
+                    statement.setTimestamp(1, Timestamp.from(since))
+                    statement.setObject(2, userA)
+                    statement.setObject(3, userB)
                     statement.executeQuery().use { rs ->
                         rs.next()
                         rs.getInt(1)
@@ -193,7 +201,9 @@ internal suspend fun DataSource.denyPsyncSession(
                 if (session.participants.none { it.userId == userId }) {
                     return@inTransaction MutateOutcome.NotParticipant
                 }
-                if (session.status in PSYNC_TERMINAL_STATUSES) {
+                // Declining is for a session that hasn't started: a started one has decisions that
+                // must resolve, never be dropped by a cancel (P-2 L2).
+                if (session.status in PSYNC_TERMINAL_STATUSES || session.status in PSYNC_STARTED_STATUSES) {
                     return@inTransaction MutateOutcome.InvalidState
                 }
 
@@ -214,6 +224,7 @@ internal suspend fun DataSource.suggestPsyncFilters(
     userId: UUID,
     filtersJson: String,
     now: Instant,
+    deckSize: Int? = null,
 ): MutateOutcome =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -228,10 +239,23 @@ internal suspend fun DataSource.suggestPsyncFilters(
                     return@inTransaction MutateOutcome.InvalidState
                 }
 
-                // New setup: reset everyone's approval, then re-approve only the suggester.
-                connection.resetAllApprovals(sessionId, now)
+                // New setup: reset everyone's approval and Start tap, then re-approve only the suggester.
+                connection.resetAllApprovalsAndStarts(sessionId, now)
                 connection.setParticipantConsent(sessionId, userId, PSYNC_CONSENT_ACCEPTED, approved = true, now = now)
                 connection.updateFilters(sessionId, filtersJson)
+                // P-2 M3: a new setup is a new question, so an earlier empty deal no longer speaks for it.
+                connection
+                    .prepareStatement(
+                        """
+                        UPDATE psync_sessions
+                        SET deck_empty_at = NULL, deck_size = COALESCE(?, deck_size), setup_version = setup_version + 1
+                        WHERE id = ?
+                        """.trimIndent(),
+                    ).use { statement ->
+                        if (deckSize == null) statement.setNull(1, java.sql.Types.INTEGER) else statement.setInt(1, deckSize)
+                        statement.setObject(2, sessionId)
+                        statement.executeUpdate()
+                    }
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_CONFIGURING)
 
                 val updated =
@@ -259,6 +283,11 @@ internal suspend fun DataSource.leavePsyncSession(
                 }
                 if (session.status in PSYNC_TERMINAL_STATUSES) {
                     return@inTransaction MutateOutcome.InvalidState
+                }
+                // P-2 L2: decided under the lock. A session that went active since the caller looked
+                // has a deck and maybe decisions: the caller resolves it instead of cancelling it.
+                if (session.status in PSYNC_STARTED_STATUSES) {
+                    return@inTransaction MutateOutcome.AlreadyStarted
                 }
 
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_CANCELLED, endedAt = now)
@@ -332,7 +361,8 @@ internal suspend fun DataSource.resetPsyncLocation(
                         .prepareStatement(
                             """
                             UPDATE psync_sessions
-                            SET status = 'configuring', travel_location_id = ?, location_label = ?
+                            SET status = 'configuring', travel_location_id = ?, location_label = ?,
+                                setup_version = setup_version + 1
                             WHERE id = ? AND status IN ('invited', 'configuring', 'ready')
                             """.trimIndent(),
                         ).use { statement ->
@@ -345,6 +375,55 @@ internal suspend fun DataSource.resetPsyncLocation(
                 connection
                     .prepareStatement(
                         "UPDATE psync_session_participants SET approved = false, started = false, updated_at = ? WHERE session_id = ?",
+                    ).use { statement ->
+                        statement.setTimestamp(1, Timestamp.from(now))
+                        statement.setObject(2, sessionId)
+                        statement.executeUpdate()
+                    }
+                val updated = connection.loadSession(json, sessionId) ?: return@inTransaction MutateOutcome.SessionNotFound
+                MutateOutcome.Updated(updated)
+            }
+        }
+    }
+
+/**
+ * P-2 M3: both partners tapped Start but the deal could not be made (nobody matched, or it failed).
+ * Under the lock, a session still 'ready' gets both Start taps cleared, so neither partner is left
+ * waiting on a deck that will never come; [deckEmpty] records that nobody matched this setup. Both
+ * approvals stand: the setup is still the one both agreed to. Only the setup the deal was made from
+ * ([setupVersion]): a newer one (suggested, or moved, since) is never marked and keeps its Start taps.
+ * Anything else is left alone.
+ */
+internal suspend fun DataSource.resetPsyncAfterFailedDeal(
+    json: Json,
+    sessionId: UUID,
+    setupVersion: Int,
+    deckEmpty: Boolean,
+    now: Instant,
+): MutateOutcome =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection.inTransaction {
+                connection.lockSession(json, sessionId) ?: return@inTransaction MutateOutcome.SessionNotFound
+                val reset =
+                    connection
+                        .prepareStatement(
+                            """
+                            UPDATE psync_sessions
+                            SET deck_empty_at = CASE WHEN ? THEN ?::timestamptz ELSE deck_empty_at END
+                            WHERE id = ? AND status = 'ready' AND setup_version = ?
+                            """.trimIndent(),
+                        ).use { statement ->
+                            statement.setBoolean(1, deckEmpty)
+                            statement.setTimestamp(2, Timestamp.from(now))
+                            statement.setObject(3, sessionId)
+                            statement.setInt(4, setupVersion)
+                            statement.executeUpdate()
+                        }
+                if (reset == 0) return@inTransaction MutateOutcome.InvalidState
+                connection
+                    .prepareStatement(
+                        "UPDATE psync_session_participants SET started = false, updated_at = ? WHERE session_id = ?",
                     ).use { statement ->
                         statement.setTimestamp(1, Timestamp.from(now))
                         statement.setObject(2, sessionId)

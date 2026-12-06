@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliColors
@@ -63,6 +64,8 @@ import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import com.pynapli.shared.settings.AppSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 /** Stable test tags for the Psync session surface (PS-5c). */
 object PsyncSessionTags {
@@ -88,6 +91,13 @@ object PsyncSessionTags {
     const val LINK_PARTNER_BUTTON = "psync_link_partner_button"
     const val START_ANOTHER_BUTTON = "psync_start_another_button"
     const val ENDED_EARLY = "psync_ended_early"
+
+    // P-2: the session's time left, the empty-deal state, and the "See results now" confirm.
+    const val TIME_LEFT = "psync_time_left"
+    const val DECK_EMPTY = "psync_deck_empty"
+    const val FINISH_SHEET = "psync_finish_sheet"
+    const val CONFIRM_FINISH_BUTTON = "psync_confirm_finish_button"
+    const val KEEP_WAITING_BUTTON = "psync_keep_waiting_button"
 
     fun togetherMatchRow(userId: String) = "psync_together_match_$userId"
 
@@ -118,6 +128,7 @@ private val PSYNC_DECK_SIZES = listOf(10, 25, 50)
  * [PsyncStateHolder]: invite/accept → ready/start → the shared deck (the viewer swipes privately)
  * → recap. The server is the authority; this only renders [PsyncUiState] and fires callbacks.
  */
+@OptIn(ExperimentalTime::class)
 @Composable
 fun PsyncSessionScreen(
     stateHolder: PsyncStateHolder,
@@ -135,6 +146,10 @@ fun PsyncSessionScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { stateHolder.refresh() }
+
+    // P-2 M1: whole hours, read again on every recomposition (each swipe, refetch and the 15-second
+    // refetch while waiting). Deliberately no ticking timer: it is a calm "Ends in 5 h", not a countdown.
+    val timeLeft = psyncTimeLeftLabel(state.session?.endsAt, Clock.System.now())
 
     // Capped like the Swipe stage: on a tablet or desktop the deck card, buttons and recap read as
     // one centered column instead of a phone layout stretched edge to edge. A no-op on phones.
@@ -188,25 +203,26 @@ fun PsyncSessionScreen(
                         SetupPhase(
                             distanceUnit = distanceUnit,
                             travelCityName = travelCityName,
+                            maxDeckSize = state.setupMaxDeckSize,
                             onInvite = { deckSize, filters -> scope.launch { stateHolder.createSession(deckSize, filters.toSwipeDeckRequest()) } },
                         )
                     }
                 PsyncPhase.INVITED, PsyncPhase.CONFIGURING -> NegotiationPhase(state, stateHolder, scope, distanceUnit)
                 PsyncPhase.READY ->
-                    ReadyPhase(
-                        state,
-                        onStart = { scope.launch { stateHolder.start() } },
-                        onCancel = { scope.launch { stateHolder.leave() } },
-                    )
-                PsyncPhase.ACTIVE -> ActivePhase(state, stateHolder, scope, distanceUnit, onOpenProfile)
+                    if (state.session?.deckEmpty == true && state.session?.viewerStarted == false) {
+                        DeckEmptyPhase(state, stateHolder, scope)
+                    } else {
+                        ReadyPhase(
+                            state,
+                            onStart = { scope.launch { stateHolder.start() } },
+                            onCancel = { scope.launch { stateHolder.leave() } },
+                        )
+                    }
+                PsyncPhase.ACTIVE -> ActivePhase(state, stateHolder, scope, distanceUnit, onOpenProfile, timeLeft)
                 PsyncPhase.PAUSED ->
                     StatusPhase(
                         "Paused",
-                        if (state.session?.pausedForPartnerAway == true) {
-                            "${state.session?.partnerDisplayName ?: "Your partner"} lost connection. Your places are saved and you'll pick up as soon as they're back."
-                        } else {
-                            "Your places are saved. Resume when you're both back."
-                        },
+                        listOfNotNull("Your places are saved. Either of you can resume.", timeLeft?.let { "$it." }).joinToString(" "),
                     ) {
                         PrimaryButton("Resume", PsyncSessionTags.START_SESSION_BUTTON) { scope.launch { stateHolder.resume() } }
                         Spacer(Modifier.height(10.dp))
@@ -244,9 +260,13 @@ fun PsyncSessionScreen(
 private fun SetupPhase(
     distanceUnit: String,
     travelCityName: String?,
+    maxDeckSize: Int?,
     onInvite: (deckSize: Int, filters: SwipeFilters) -> Unit,
 ) {
-    var deckSize by rememberSaveable { mutableStateOf(PSYNC_DECK_SIZES[1]) }
+    // P-2: only the sizes the couple's plan allows, so the default Invite is never refused (Free: 10).
+    val offeredSizes = psyncOfferedDeckSizes(PSYNC_DECK_SIZES, maxDeckSize).ifEmpty { PSYNC_DECK_SIZES.take(1) }
+    var pickedSize by rememberSaveable { mutableStateOf(PSYNC_DECK_SIZES[1]) }
+    val deckSize = if (pickedSize in offeredSizes) pickedSize else offeredSizes.last()
     var filters by remember { mutableStateOf(SwipeFilters.defaults) }
     var editingFilters by remember { mutableStateOf(false) }
 
@@ -263,11 +283,11 @@ private fun SetupPhase(
 
         SetupLabel("Deck size")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PSYNC_DECK_SIZES.forEach { size ->
+            offeredSizes.forEach { size ->
                 PynapliPill(
                     text = "$size",
                     selected = size == deckSize,
-                    onClick = { deckSize = size },
+                    onClick = { pickedSize = size },
                     modifier = Modifier.testTag(PsyncSessionTags.deckSizeChip(size)),
                 )
             }
@@ -424,6 +444,80 @@ private fun SwipeDeckRequestDto.toSetupLines(
         locationLabel = travelCityName,
     ).setupSummary(distanceUnit).drop(1)
 
+/**
+ * P-2 M3: both tapped Start and nobody matched the agreed setup. Not a dead end: change the filters or
+ * the deck size (the partner agrees to the new setup, as always), try again later, or cancel.
+ */
+@Composable
+private fun DeckEmptyPhase(
+    state: PsyncUiState,
+    stateHolder: PsyncStateHolder,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val session = state.session ?: return
+    val partner = session.partnerDisplayName ?: "your partner"
+    var editingFilters by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag(PsyncSessionTags.DECK_EMPTY)) {
+        Spacer(Modifier.height(24.dp))
+        Text("Nobody matches your filters yet", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text =
+                if (session.partnerStarted) {
+                    "${partner.replaceFirstChar { it.uppercase() }} wants to try again. Widen the setup, or tap Try again to look once more."
+                } else {
+                    "Try a wider distance or fewer filters. $partner agrees to any change before the deck is dealt."
+                },
+            color = PynapliColors.TextSecondary,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(20.dp))
+
+        // Only sizes the couple's plan allows (the server refuses the rest), and only when there is
+        // another size to pick: a Free couple, already at 10, sees no size row at all.
+        val offeredSizes = psyncOfferedDeckSizes(PSYNC_DECK_SIZES, session.maxDeckSize)
+        if (offeredSizes.any { it != session.deckSize }) {
+            SetupLabel("Deck size")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                offeredSizes.forEach { size ->
+                    PynapliPill(
+                        text = "$size",
+                        selected = size == session.deckSize,
+                        onClick = {
+                            if (size != session.deckSize) scope.launch { stateHolder.suggestFilters(session.filters, deckSize = size) }
+                        },
+                        modifier = Modifier.testTag(PsyncSessionTags.deckSizeChip(size)),
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        SecondaryButton("Change filters", PsyncSessionTags.EDIT_FILTERS_BUTTON) { editingFilters = true }
+        Spacer(Modifier.height(10.dp))
+        PrimaryButton("Try again", PsyncSessionTags.START_SESSION_BUTTON) { scope.launch { stateHolder.start() } }
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton("Cancel", PsyncSessionTags.DECLINE_BUTTON) { scope.launch { stateHolder.leave() } }
+    }
+
+    if (editingFilters) {
+        SwipeFiltersSheet(
+            // Psync decks are always "Everyone" on the server.
+            showMatchMode = false,
+            initial = SwipeFilters.fromSwipeDeckRequest(session.filters),
+            onDismiss = { editingFilters = false },
+            onApply = { updated ->
+                editingFilters = false
+                scope.launch { stateHolder.suggestFilters(updated.toSwipeDeckRequest()) }
+            },
+            onClearAll = {
+                editingFilters = false
+                scope.launch { stateHolder.suggestFilters(SwipeFilters.defaults.toSwipeDeckRequest()) }
+            },
+        )
+    }
+}
+
 @Composable
 private fun ReadyPhase(
     state: PsyncUiState,
@@ -460,6 +554,7 @@ private fun ColumnScope.ActivePhase(
     scope: kotlinx.coroutines.CoroutineScope,
     distanceUnit: String,
     onOpenProfile: (SwipeCardDto) -> Unit,
+    timeLeft: String?,
 ) {
     val remaining = state.remainingCards
     val actedCount = state.deck.size - remaining.size
@@ -473,6 +568,15 @@ private fun ColumnScope.ActivePhase(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag(PsyncSessionTags.PROGRESS),
             )
+            timeLeft?.let {
+                // P-2 M1: calm, in whole hours; the couple plans around it.
+                Text(
+                    text = it,
+                    color = PynapliColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(PsyncSessionTags.TIME_LEFT),
+                )
+            }
             if (state.partnerFinished && remaining.isNotEmpty()) {
                 // Only that they are through the deck, never which way they swiped.
                 Text(
@@ -494,13 +598,24 @@ private fun ColumnScope.ActivePhase(
     Spacer(Modifier.height(12.dp))
 
     if (remaining.isEmpty()) {
+        var confirmingFinish by remember { mutableStateOf(false) }
         StatusPhase(title = "You're done", body = "Waiting for $partner to finish the deck.") {
             Box(Modifier.testTag(PsyncSessionTags.WAITING))
             SecondaryButton("Nudge", PsyncSessionTags.NUDGE_BUTTON) { scope.launch { stateHolder.nudge() } }
             Spacer(Modifier.height(10.dp))
-            // Don't hold the viewer hostage to a partner who has wandered off: what both have
-            // decided so far is resolved now.
-            SecondaryButton("See results now", PsyncSessionTags.FINISH_NOW_BUTTON) { scope.launch { stateHolder.leave() } }
+            // Don't hold the viewer hostage to a partner who has wandered off: what both have decided
+            // so far is resolved now. It ends the session for the partner too, so it asks first (M13).
+            SecondaryButton("See results now", PsyncSessionTags.FINISH_NOW_BUTTON) { confirmingFinish = true }
+        }
+        if (confirmingFinish) {
+            FinishNowSheet(
+                partner = partner,
+                onConfirm = {
+                    confirmingFinish = false
+                    scope.launch { stateHolder.leave() }
+                },
+                onDismiss = { confirmingFinish = false },
+            )
         }
         return
     }
@@ -566,6 +681,33 @@ private fun ColumnScope.ActivePhase(
     }
     Spacer(Modifier.height(8.dp))
     EndSessionControl(onEnd = { scope.launch { stateHolder.leave() } })
+}
+
+/**
+ * P-2 M13: "See results now" ends the session for both partners, including the one still swiping, so it
+ * says so and asks once.
+ */
+@Composable
+private fun FinishNowSheet(
+    partner: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PynapliBottomSheet(onDismiss = onDismiss, modifier = Modifier.testTag(PsyncSessionTags.FINISH_SHEET)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("See results now?", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "This ends the session for both of you. $partner won't be able to swipe the rest of the deck. What you've each decided so far still counts.",
+                color = PynapliColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            PrimaryButton("End and see results", PsyncSessionTags.CONFIRM_FINISH_BUTTON, onClick = onConfirm)
+            SecondaryButton("Keep waiting", PsyncSessionTags.KEEP_WAITING_BUTTON, onClick = onDismiss)
+        }
+    }
 }
 
 /**

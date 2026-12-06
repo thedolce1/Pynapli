@@ -181,7 +181,8 @@ internal fun userSafeMessage(code: String): String =
         "TRIP_LIMIT_REACHED" -> "You can plan up to 5 trips ahead. Cancel one to add another."
         "TRIP_NOT_FOUND" -> "That trip isn't planned any more."
         "PSYNC_TRAVEL_NOT_ALLOWED" -> "Psync in Travel mode is part of Select. Turn Travel mode off or upgrade."
-        "PSYNC_SESSION_LIMIT_REACHED" -> "You've used today's Psync sessions. Upgrade for more, or come back tomorrow."
+        // F3: shared by the couple. Vague about when it frees up, like likes (never a refill time).
+        "PSYNC_SESSION_LIMIT_REACHED" -> "You two have used your Psync sessions for now. Upgrade for more."
         "INVALID_PSYNC_FILTER" -> "Those Psync filters aren't valid."
         "INVALID_FLIRT_TARGET" -> "Spark could not be sent."
         "FLIRT_NOT_ALLOWED" -> "This profile is not accepting Sparks."

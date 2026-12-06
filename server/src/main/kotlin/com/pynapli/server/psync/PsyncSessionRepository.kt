@@ -17,11 +17,14 @@ interface PsyncSessionRepository {
     suspend fun findActiveLink(userId: UUID): ActiveLink?
 
     /**
-     * Sessions [initiatorUserId] initiated that actually started (a deck was dealt) at or after
-     * [since]. Invites that were declined, cancelled or expired before starting don't count.
+     * Sessions the couple [userA] and [userB] took part in together that actually started (a deck was
+     * dealt) at or after [since], whichever of them started it (F3: the limit is per couple). Counted by
+     * the two people, not the link row, so unlinking and linking again doesn't reset the allowance.
+     * Invites that were declined, cancelled or expired before starting don't count.
      */
-    suspend fun countStartedSessionsSince(
-        initiatorUserId: UUID,
+    suspend fun countStartedCoupleSessionsSince(
+        userA: UUID,
+        userB: UUID,
         since: Instant,
     ): Int = 0
 
@@ -58,18 +61,23 @@ interface PsyncSessionRepository {
     ): MutateOutcome
 
     /**
-     * Atomically replace the session filters, set status='configuring', and reset all
-     * participants approved=false EXCEPT the suggester (approved=true, consent=accepted).
-     * Locks the session row.
+     * Atomically replace the session filters (and the deck size, when [deckSize] is given), set
+     * status='configuring', clear an earlier empty deal (P-2 M3), and reset all participants
+     * approved=false EXCEPT the suggester (approved=true, consent=accepted). Locks the session row.
      */
     suspend fun suggestFilters(
         sessionId: UUID,
         userId: UUID,
         filtersJson: String,
         now: Instant,
+        deckSize: Int? = null,
     ): MutateOutcome
 
-    /** Cancel a session [userId] participates in that is currently non-terminal. Locks the row. */
+    /**
+     * Cancel a session [userId] participates in that has not started yet. Locks the row and decides
+     * under the lock: a started (active or paused) session is left alone and reported as
+     * [MutateOutcome.AlreadyStarted], so the caller resolves it instead (P-2 L2).
+     */
     suspend fun leave(
         sessionId: UUID,
         userId: UUID,
@@ -109,6 +117,26 @@ interface PsyncSessionRepository {
         now: Instant,
     ): MutateOutcome = MutateOutcome.InvalidState
 
+    /**
+     * P-2 M3: both partners tapped Start but no deck could be dealt. If the session is still `ready`
+     * on the setup the deal was made from ([setupVersion], [PsyncSession.setupVersion]), clear both Start
+     * taps (approvals stand) and, when [deckEmpty], record that nobody matched this setup.
+     * [MutateOutcome.InvalidState] when it has moved on (another status, or a newer setup). Locks the row.
+     */
+    suspend fun resetAfterFailedDeal(
+        sessionId: UUID,
+        setupVersion: Int,
+        deckEmpty: Boolean,
+        now: Instant,
+    ): MutateOutcome = MutateOutcome.InvalidState
+
+    /**
+     * P-2 rolling deploy: if [sessionId] is paused by the retired auto-pause (`auto_paused_user_id` set,
+     * written by a replica still on the old code), make it active again and clear the column, as V159
+     * did. Returns its participants when it did, empty otherwise. See [releaseIfLegacyAutoPaused].
+     */
+    suspend fun releaseLegacyAutoPause(sessionId: UUID): List<UUID> = emptyList()
+
     // ---- PS-2: shared deck + private swipes --------------------------------------------
 
     /**
@@ -125,8 +153,9 @@ interface PsyncSessionRepository {
     ): StartOutcome
 
     /**
-     * Atomically flip a `ready` session to `active`, set started_at/deck_session_id, and
-     * persist the shared ordered [cards] (locks the row). Idempotent against races: if the
+     * Atomically flip a `ready` session to `active`, set started_at/deck_session_id, set the
+     * deadline to [psyncSessionDeadline] of [now] (P-2 M1) and the deck size to the cards dealt
+     * (P-2 L1), and persist the shared ordered [cards] (locks the row). Idempotent against races: if the
      * session is already `active` (deck already persisted) this is a no-op that returns the
      * current session. Used by the service after it has generated the deck.
      */
@@ -135,6 +164,9 @@ interface PsyncSessionRepository {
         deckSessionId: UUID,
         cards: List<PsyncSessionCard>,
         now: Instant,
+        // P-2: the setup the deck was dealt from; a newer one (suggested and re-approved meanwhile) is
+        // refused so a deck never goes live on filters or a size the couple no longer agreed. Null: unchecked.
+        setupVersion: Int? = null,
     ): MutateOutcome
 
     /**
@@ -290,6 +322,9 @@ interface PsyncSessionRepository {
         object NotParticipant : MutateOutcome
 
         object InvalidState : MutateOutcome
+
+        /** [leave] found the session already started: nothing was changed; resolve it instead. */
+        object AlreadyStarted : MutateOutcome
     }
 
     /** Outcome of [start]: the reloaded session + whether the deck should now be generated. */

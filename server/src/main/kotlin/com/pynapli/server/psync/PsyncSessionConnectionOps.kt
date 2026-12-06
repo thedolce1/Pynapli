@@ -71,12 +71,16 @@ internal fun Connection.setParticipantConsent(
     }
 }
 
-internal fun Connection.resetAllApprovals(
+/**
+ * A new setup: nobody has agreed to it or tapped Start on it yet (P-2: a Start tap made for the old
+ * setup must not deal the new one the moment the other partner taps).
+ */
+internal fun Connection.resetAllApprovalsAndStarts(
     sessionId: UUID,
     now: Instant,
 ) {
     prepareStatement(
-        "UPDATE psync_session_participants SET approved = false, updated_at = ? WHERE session_id = ?",
+        "UPDATE psync_session_participants SET approved = false, started = false, updated_at = ? WHERE session_id = ?",
     ).use { statement ->
         statement.setTimestamp(1, Timestamp.from(now))
         statement.setObject(2, sessionId)
@@ -107,7 +111,9 @@ internal fun Connection.setSessionStatus(
     endedAt: Instant? = null,
 ) {
     prepareStatement(
-        // Any explicit status change (manual pause/resume, start, finish) ends an auto-pause.
+        // Any explicit status change (a manual pause or resume, the deal, the end) also clears a mark the
+        // retired auto-pause left (old replicas during a rolling deploy): a session resumed by hand must
+        // never read as auto-paused when it is next paused by hand (PsyncLegacyAutoPause).
         "UPDATE psync_sessions SET status = ?, ended_at = COALESCE(?, ended_at), auto_paused_user_id = NULL WHERE id = ?",
     ).use { statement ->
         statement.setString(1, status)
@@ -127,7 +133,7 @@ internal fun Connection.loadSession(
             """
             SELECT id, partner_link_id, initiator_user_id, status, filters::text AS filters,
                    deck_size, deck_session_id, created_at, started_at, expires_at, ended_at,
-                   travel_location_id, location_label, auto_paused_user_id
+                   travel_location_id, location_label, deck_empty_at, setup_version
             FROM psync_sessions
             WHERE id = ?
             """.trimIndent(),

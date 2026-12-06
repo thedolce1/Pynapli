@@ -53,6 +53,9 @@ class PsyncSessionService(
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
+
+    // P-2: the deck-size cap the setup screens offer (the initiator's plan, which is the couple's).
+    private val maxDeckSizeFor: suspend (UUID) -> Int? = { userId -> subscriptionService?.getPolicy(userId)?.psyncMaxDeckSize }
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
     private val deckCoordinator =
         PsyncDeckCoordinator(
@@ -128,16 +131,29 @@ class PsyncSessionService(
     ): PsyncSessionDto {
         // Leaving before the deck exists is a plain cancel. Leaving a started session ends it for
         // both partners but keeps what each already decided (PSYNC_SPEC "Either partner ends the
-        // session" -> complete).
-        val session = repository.findById(sessionId, withDisplayNames = false)
-        val started = session != null && session.status in PSYNC_STARTED_STATUSES && session.participants.any { it.userId == userId }
-        return (if (started) activeSessions.endStarted(sessionId, userId) else lifecycle.leave(sessionId, userId)).forViewer(userId)
+        // session" -> complete). Which one is decided under the session lock (P-2 L2): an unlocked
+        // read could see 'ready' just before the deal and cancel a session that has decisions. A
+        // session never goes back from started, so falling through to the resolve is race-free.
+        val left = lifecycle.leave(sessionId, userId) ?: activeSessions.endStarted(sessionId, userId)
+        return left.forViewer(userId)
     }
 
     suspend fun start(
         sessionId: UUID,
         userId: UUID,
-    ): PsyncSessionDto = activeSessions.start(sessionId, userId).forViewer(userId)
+    ): PsyncSessionDto {
+        val started =
+            try {
+                activeSessions.start(sessionId, userId)
+            } catch (refused: PsyncException) {
+                // P-2: a lapsed invite is refused under the lock. Close it out now (and tell both
+                // partners), so the caller's refetch finds it expired instead of a ready setup that can't
+                // start. Never replaces the refusal.
+                if (refused.code == "PSYNC_INVALID_STATE") runCatching { lifecycle.expireStale() }
+                throw refused
+            }
+        return started.forViewer(userId)
+    }
 
     suspend fun getDeck(
         sessionId: UUID,
@@ -180,7 +196,7 @@ class PsyncSessionService(
         userId: UUID,
     ): PsyncSessionDto = lifecycle.get(sessionId, userId).forViewer(userId)
 
-    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId)) }
+    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId), maxDeckSize = maxDeckSizeFor(userId)) }
 
     suspend fun expireStale(): Int = lifecycle.expireStale()
 
@@ -192,9 +208,18 @@ class PsyncSessionService(
      */
     private suspend fun PsyncSessionDto.forViewer(userId: UUID): PsyncSessionDto {
         val sessionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return this
+        // Before the deal the setup can still change size: say which sizes the couple's plan allows.
+        val beforeTheDeal = status in PSYNC_SUGGESTABLE_STATUSES
+        val withCap =
+            if (beforeTheDeal) {
+                val initiator = runCatching { UUID.fromString(initiatorUserId) }.getOrNull()
+                copy(maxDeckSize = initiator?.let { maxDeckSizeFor(it) })
+            } else {
+                this
+            }
         val participantIds = participants.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
         val dropped = deckCoordinator.droppedUnansweredCount(sessionId, status, participantIds, userId)
-        return if (dropped == 0) this else copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
+        return if (dropped == 0) withCap else withCap.copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
     }
 }
 

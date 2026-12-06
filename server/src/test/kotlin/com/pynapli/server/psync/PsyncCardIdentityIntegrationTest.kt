@@ -66,6 +66,7 @@ class PsyncCardIdentityIntegrationTest {
                         deckSessionId: UUID,
                         cards: List<PsyncSessionCard>,
                         now: Instant,
+                        setupVersion: Int?,
                     ): PsyncSessionRepository.MutateOutcome {
                         stored = cards
                         return PsyncSessionRepository.MutateOutcome.InvalidState

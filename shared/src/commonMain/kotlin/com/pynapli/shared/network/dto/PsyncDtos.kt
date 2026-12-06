@@ -15,6 +15,8 @@ data class CreatePsyncSessionRequestDto(
 @Serializable
 data class SuggestPsyncFiltersRequestDto(
     val filters: SwipeDeckRequestDto,
+    // A different deck size to propose with the filters (P-2 M3); null keeps the current one.
+    val deckSize: Int? = null,
 )
 
 @Serializable
@@ -43,13 +45,21 @@ data class PsyncSessionDto(
     // Where the deck is dealt: the initiator's Travel mode destination ("Las Vegas, Nevada"), or
     // null for around the initiator's home location.
     val locationLabel: String? = null,
-    // Paused because this participant's connection dropped; it resumes when they're back.
-    val autoPausedUserId: String? = null,
+    // P-2 M3: both tapped Start and nobody matched this setup. The session is back to 'ready' with
+    // both Start taps cleared; the couple can change the filters or deck size, or try again.
+    val deckEmpty: Boolean = false,
+    // P-2: the largest deck the couple's plan allows (plans are 2-for-1, so the initiator's plan is the
+    // couple's), sent before the deal so the setup only offers sizes the server will take. Null when the
+    // server doesn't say (started or ended sessions, no billing): offer every size; the server still checks.
+    val maxDeckSize: Int? = null,
 )
 
 @Serializable
 data class CurrentPsyncSessionDto(
     val session: PsyncSessionDto? = null,
+    // P-2: the largest deck the couple's (shared 2-for-1) plan allows, so the setup screen before an
+    // invite only offers sizes the server will accept. Null when not known: offer them all.
+    val maxDeckSize: Int? = null,
 )
 
 // PS-2: shared bounded deck + private per-partner swipes.

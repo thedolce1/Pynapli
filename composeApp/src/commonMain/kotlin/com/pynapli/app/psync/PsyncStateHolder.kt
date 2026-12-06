@@ -32,10 +32,14 @@ interface PsyncRepository {
         filters: SwipeDeckRequestDto,
     ): AppResult<PsyncSessionDto>
 
-    /** Propose different filters. Resets both approvals except the suggester's. */
+    /**
+     * Propose different filters, and a different deck size when [deckSize] is given. Resets both
+     * approvals except the suggester's.
+     */
     suspend fun suggestFilters(
         sessionId: String,
         filters: SwipeDeckRequestDto,
+        deckSize: Int? = null,
     ): AppResult<PsyncSessionDto>
 
     suspend fun accept(sessionId: String): AppResult<PsyncSessionDto>
@@ -80,7 +84,8 @@ class ApiPsyncRepository(
     override suspend fun suggestFilters(
         sessionId: String,
         filters: SwipeDeckRequestDto,
-    ) = apiClient.suggestPsyncFilters(sessionId, SuggestPsyncFiltersRequestDto(filters))
+        deckSize: Int?,
+    ) = apiClient.suggestPsyncFilters(sessionId, SuggestPsyncFiltersRequestDto(filters, deckSize))
 
     override suspend fun accept(sessionId: String) = apiClient.acceptPsyncSession(sessionId)
 
@@ -147,7 +152,7 @@ class PsyncStateHolder(
                     held != null && held.phase !in PsyncPhase.FINISHED -> followEndedSession(held.id)
                     else -> applySession(null)
                 }
-                _state.update { it.copy(isLoading = false) }
+                _state.update { it.copy(isLoading = false, setupMaxDeckSize = result.value.maxDeckSize) }
                 when (_state.value.session?.status) {
                     "active", "paused" -> loadDeck()
                     "completed" -> loadRecap()
@@ -165,8 +170,14 @@ class PsyncStateHolder(
         filters: SwipeDeckRequestDto = SwipeDeckRequestDto(),
     ) = mutateSession { repository.createSession(deckSize, filters) }
 
-    /** Propose different filters before the deck starts; the partner must approve them again. */
-    suspend fun suggestFilters(filters: SwipeDeckRequestDto) = onSession { sessionId -> mutateSession { repository.suggestFilters(sessionId, filters) } }
+    /**
+     * Propose different filters (and, with [deckSize], a different deck size) before the deck starts;
+     * the partner must approve them again.
+     */
+    suspend fun suggestFilters(
+        filters: SwipeDeckRequestDto,
+        deckSize: Int? = null,
+    ) = onSession { sessionId -> mutateSession { repository.suggestFilters(sessionId, filters, deckSize) } }
 
     suspend fun accept() = onSession { mutateSession { repository.accept(it) } }
 
@@ -186,6 +197,11 @@ class PsyncStateHolder(
                 // The server sent the session back for both to review; show the new setup.
                 refresh()
                 _state.update { it.copy(errorMessage = LOCATION_CHANGED_MESSAGE, errorCode = LOCATION_CHANGED) }
+            }
+            if (_state.value.errorCode == DECK_EMPTY) {
+                // P-2 M3: nobody matched. The server cleared both Start taps and marked the session, so
+                // the refetched setup says so (for the partner too) and offers to change it.
+                refresh()
             }
             refreshDeckIfActive()
         }
@@ -223,6 +239,10 @@ class PsyncStateHolder(
                     // That was the last decision of the deck: show the recap.
                     _state.update { current -> current.copy(session = current.session?.copy(status = "completed")) }
                     loadRecap()
+                } else if (!result.value.recorded) {
+                    // L3 (P-2): the server kept an earlier decision on this card (another device, a
+                    // retried request) or wrote nothing. Show what it holds, never the optimistic guess.
+                    loadDeck()
                 }
             }
             is AppResult.Failure -> {
@@ -324,12 +344,12 @@ class PsyncStateHolder(
 
     /** Leave a finished session's recap for the setup screen, to start another session. */
     fun startAnother() {
-        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState()
+        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState(setupMaxDeckSize = _state.value.setupMaxDeckSize)
     }
 
     /** Leave a finished session behind (recap or ended notice dismissed) so a new one can start. */
     fun dismissFinished() {
-        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState()
+        if (_state.value.phase in PsyncPhase.FINISHED) _state.value = PsyncUiState(setupMaxDeckSize = _state.value.setupMaxDeckSize)
     }
 
     private suspend fun followEndedSession(sessionId: String) {
@@ -380,6 +400,7 @@ class PsyncStateHolder(
         const val DEFAULT_DECK_SIZE = 25
         const val DELTA_NUDGE = "nudge"
         const val LOCATION_CHANGED = "PSYNC_LOCATION_CHANGED"
+        const val DECK_EMPTY = "PSYNC_DECK_EMPTY"
         const val LOCATION_CHANGED_MESSAGE = "Where you're swiping changed since you both agreed. Take another look and agree again."
         const val DELTA_PARTNER_FINISHED = "partner_finished"
         val SESSION_GONE_CODES = setOf("PSYNC_INVALID_STATE", "PSYNC_SESSION_NOT_FOUND")
