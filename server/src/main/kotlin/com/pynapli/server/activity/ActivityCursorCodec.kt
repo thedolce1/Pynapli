@@ -1,5 +1,7 @@
 package com.pynapli.server.activity
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.charset.StandardCharsets
@@ -35,6 +37,7 @@ class ActivityCursorCodec(
                 occurredAt = anchor.occurredAt.toString(),
                 eventId = anchor.eventId.toString(),
                 seenCount = anchor.seenCount,
+                consumedEventIds = anchor.consumedEventIds.takeIf { it.isNotEmpty() }?.map { it.toString() }?.sorted(),
             ),
         )
 
@@ -57,6 +60,12 @@ class ActivityCursorCodec(
                     UUID.fromString(payload.eventId ?: throw ActivityCursorException())
                 }.getOrElse { throw ActivityCursorException() },
             seenCount = payload.seenCount?.coerceAtLeast(0) ?: 0,
+            consumedEventIds =
+                payload.consumedEventIds
+                    .orEmpty()
+                    .also { if (it.size > MAX_CONSUMED_EVENT_IDS) throw ActivityCursorException() }
+                    .map { text -> runCatching { UUID.fromString(text) }.getOrElse { throw ActivityCursorException() } }
+                    .toSet(),
         )
     }
 
@@ -97,6 +106,9 @@ class ActivityCursorCodec(
         private const val VERSION = 1
         private const val TOKEN_VERSION = "v1"
         private const val SURFACE_ACTIVITY = "activity"
+
+        // At most one folded partner per row of a page, and a page is at most ACTIVITY_MAX_LIMIT rows.
+        private const val MAX_CONSUMED_EVENT_IDS = ACTIVITY_MAX_LIMIT
 
         fun scopeHash(
             viewerUserId: UUID,
@@ -156,6 +168,7 @@ enum class ActivityFeedTab(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 private data class ActivityCursorPayload(
     val version: Int = 1,
@@ -164,4 +177,8 @@ private data class ActivityCursorPayload(
     val occurredAt: String? = null,
     val eventId: String? = null,
     val seenCount: Int? = null,
+    // P-3b R3: folded partner events past the anchor (ActivityCursorAnchor.consumedEventIds). Never encoded
+    // when absent, so a cursor without one still decodes on a server that predates the field.
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val consumedEventIds: List<String>? = null,
 )

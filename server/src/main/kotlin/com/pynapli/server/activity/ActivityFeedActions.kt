@@ -82,14 +82,17 @@ internal class ActivityFeedActions(
                     cursor = cursor,
                 ),
             )
+        // A couple card's folded partner already shown on an earlier page never comes back as its own row.
+        val carriedConsumed = cursor?.consumedEventIds.orEmpty()
+        val unconsumed = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
         val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(recipientUserId).orEmpty()
         val hiddenFromRecipient = contactBlockVisibility?.hiddenFrom(recipientUserId).orEmpty()
         val blockVisible =
             if (blockedRelatedIds.isEmpty() && hiddenFromRecipient.isEmpty()) {
-                events
+                unconsumed
             } else {
                 // Backstop: the SQL already leaves out anyone hiding from the recipient.
-                events.filterNot { it.actorUserId in blockedRelatedIds || it.actorUserId in hiddenFromRecipient }
+                unconsumed.filterNot { it.actorUserId in blockedRelatedIds || it.actorUserId in hiddenFromRecipient }
             }
         val visible =
             if (riskPolicyService == null) {
@@ -106,24 +109,35 @@ internal class ActivityFeedActions(
         // Fold first, then reveal rows (P-3b R3): a revealed couple card always carries both partners, and
         // the pair name never names someone blocked or hiding from the recipient.
         val folded = visible.foldPairLikeRows(blockedRelatedIds + hiddenFromRecipient)
-        val revealedRows = mutableListOf<FoldedActivityRow>()
-        var lastConsumedIndex = -1
-        for (row in folded) {
-            // A row that starts before the last event already consumed (inside a couple card's span) would
-            // be skipped by the cursor, so it comes along while the reveal still allows it.
-            val insideConsumedSpan = row.firstIndex < lastConsumedIndex && revealedRows.size < remainingReveal
-            if (revealedRows.size >= pageLimit && !insideConsumedSpan) break
-            revealedRows += row
-            lastConsumedIndex = maxOf(lastConsumedIndex, row.lastIndex)
-        }
+        // A page is never more than pageLimit rows. Rows are taken in order, so every event before the first
+        // row left out is consumed (a taken row's own event, or a taken couple card's folded partner).
+        val revealedRows = folded.take(pageLimit)
+        val firstLeftOut = folded.getOrNull(revealedRows.size)
+        val anchorIndex =
+            when {
+                revealedRows.isEmpty() -> -1
+                firstLeftOut != null -> firstLeftOut.firstIndex - 1
+                else -> visible.lastIndex
+            }
         val seenCount = (cursor?.seenCount ?: 0) + revealedRows.size
-        // More events past the ones consumed: in this read, or possibly beyond it when it was full.
-        val hasMoreVisibleInFetchedPage = visible.size > lastConsumedIndex + 1 || events.size >= fetchLimit
+        // More rows past the ones taken: in this read, or possibly beyond it when it was full.
+        val hasMoreVisibleInFetchedPage = firstLeftOut != null || events.size >= fetchLimit
         val canPageWithinReveal = policy.fullActivityReveal || seenCount < policy.activityRevealLimit
         val nextCursor =
-            if (hasMoreVisibleInFetchedPage && canPageWithinReveal && lastConsumedIndex >= 0) {
-                // Anchored past every event consumed, so a folded partner's like never comes back as a row.
-                cursorCodec.encode(cursorScopeHash, visible[lastConsumedIndex].toCursorAnchor(seenCount))
+            if (hasMoreVisibleInFetchedPage && canPageWithinReveal && anchorIndex >= 0) {
+                // Anchored at the last event of the consumed prefix, so a row between a couple card and its
+                // folded partner is served next, and the folded partners past the anchor travel with the
+                // cursor so they never come back as rows of their own.
+                val anchorEvent = visible[anchorIndex]
+                val anchorRawIndex = events.indexOfFirst { it.eventId == anchorEvent.eventId }
+                val stillAhead =
+                    carriedConsumed.filter { id ->
+                        val rawIndex = events.indexOfFirst { it.eventId == id }
+                        rawIndex < 0 || rawIndex > anchorRawIndex
+                    }
+                val foldedAhead = revealedRows.filter { it.lastIndex > anchorIndex }.map { visible[it.lastIndex].eventId }
+                val consumedAhead = (stillAhead + foldedAhead).distinct().take(ACTIVITY_MAX_LIMIT).toSet()
+                cursorCodec.encode(cursorScopeHash, anchorEvent.toCursorAnchor(seenCount, consumedAhead))
             } else {
                 null
             }
