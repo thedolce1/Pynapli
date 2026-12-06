@@ -258,6 +258,12 @@ function Invoke-PsyncRun {
     for ($i = 0; $i -lt $cards.Count; $i++) {
         $label = if ($i -eq 0) { "Like" } else { "Pass" }
         Tap-ExactText $label 15
+        if ($i -eq 0) {
+            # P-3: the device's like is the second on that card, so both partners learn it is mutual.
+            $both = Test-TextAppears "You both liked" 10
+            Add-Result "liking the card the partner liked shows You both liked" $both.Found "$($both.Seconds)s"
+            Save-Step "both_liked"
+        }
         Start-Sleep -Milliseconds 600
     }
     $recap = Test-TextAppears "Psync recap" 30

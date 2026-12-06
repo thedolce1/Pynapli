@@ -751,7 +751,7 @@ Avoid:
   - the session limit per couple under the shared 2-for-1 plan (F3);
   - review fixes: an old replica's auto-pause heals itself; a failed-deal undo survives cancellation and is scoped to its setup (V160); a suggestion clears Start taps; a lapsed invite is never dealt; empty-deal retries are capped; the deck-empty screen and the setup before the invite offer only the plan's deck sizes; the deal refuses a setup changed meanwhile.
   - Proof: `PsyncLifecycleP2IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
-- [ ] Resolution and notifications (P-3; see "Resolution and notifications (P-3)"). Built 2026-12-06, review fixes in; awaiting QA:
+- [x] Resolution and notifications (P-3, built 2026-12-06; see "Resolution and notifications (P-3)"). Reviewed, all suites green, emulator Psync QA passes in both roles (including the "You both liked" notice):
   - only shared likes are delivered (F1); a lone like is not delivered, matched, capped or pushed, and a lone Pineapple Like is refunded;
   - a live Swipe pass by either partner stops delivery and the match (M6); a partner's standing Swipe like stands for their Psync like, and a Pineapple Like spent on top of it is refunded once;
   - the "You both liked" `both_liked` delta, viewer-scoped `bothLiked` and the client notice;
