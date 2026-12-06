@@ -374,24 +374,24 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
-        "the better plan of the two applies: a Select partner lifts the limit whichever of them starts" {
+        "plans are 2-for-1: one partner's Select subscription makes the couple unlimited, whoever starts" {
             runBlocking {
-                val (freeOne, selectOne) = seedLinkedPair()
-                dataSource.p2InsertSubscription(selectOne, com.pynapli.server.subscriptions.SubscriptionTier.SELECT)
+                val (subscriber, partner) = seedLinkedPair()
+                dataSource.p2InsertSubscription(subscriber, "select")
                 val svc = service(listOf(seedTarget()), subscriptions = true)
 
-                svc.leave(svc.activeSession(freeOne, selectOne, deckSize = 10), freeOne)
-                svc.leave(svc.activeSession(selectOne, freeOne, deckSize = 10), selectOne)
+                svc.leave(svc.activeSession(partner, subscriber, deckSize = 10), partner)
+                svc.leave(svc.activeSession(subscriber, partner, deckSize = 10), subscriber)
 
-                // The Free partner starts a third in a day: the couple's limit is Select's.
-                assertEquals("invited", svc.create(freeOne, CreatePsyncSessionRequestDto(deckSize = 10)).status)
+                // The partner without their own subscription starts a third in a day: the couple is on Select.
+                assertEquals("invited", svc.create(partner, CreatePsyncSessionRequestDto(deckSize = 10)).status)
             }
         }
 
-        "a Social partner gives a Free partner the couple's five, and the sixth is refused" {
+        "plans are 2-for-1: a Social couple shares five a day, and the sixth is refused" {
             runBlocking {
                 val (freeOne, socialOne) = seedLinkedPair()
-                dataSource.p2InsertSubscription(socialOne, com.pynapli.server.subscriptions.SubscriptionTier.SOCIAL)
+                dataSource.p2InsertSubscription(socialOne, "social")
                 val svc = service(listOf(seedTarget()), subscriptions = true)
 
                 repeat(5) { svc.leave(svc.activeSession(freeOne, socialOne, deckSize = 10), freeOne) }

@@ -66,8 +66,9 @@ internal class PsyncLifecycleActions(
             }
             requirePsyncTravelAllowed(location, policy)
             // "Limited Psync sessions", per couple (founder decision 2026-12-05, F3): the couple shares one
-            // allowance whoever starts, under the better of the two plans, so one of them paying is enough.
-            val coupleLimit = maxOf(policy.psyncDailySessionLimit, subscriptions.getPolicy(link.partnerUserId).psyncDailySessionLimit)
+            // allowance whoever starts. Plans are 2-for-1 for linked couples (a member's entitlement already
+            // includes their linked partner's subscription), so the initiator's policy is the couple's plan.
+            val coupleLimit = policy.psyncDailySessionLimit
             if (coupleLimit != Int.MAX_VALUE) {
                 val since = clock.instant().minus(PSYNC_SESSION_LIMIT_WINDOW)
                 val startedRecently = repository.countStartedCoupleSessionsSince(userId, link.partnerUserId, since)
