@@ -426,4 +426,32 @@ class PsyncSessionScreenTest {
             waitForIdle()
             kotlin.test.assertEquals(10, repo.suggestedDeckSize)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anEmptyDealOffersOnlyTheDeckSizesThePlanAllows() =
+        runComposeUiTest {
+            val social = session("ready").copy(deckEmpty = true, deckSize = 25, maxDeckSize = 25)
+            setContent { PsyncSessionScreen(stateHolder = holder(StaticPsyncRepository(current = social)), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(10)).assertExists()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(25)).assertExists()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(50)).assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aFreeCoupleAlreadyAtTheirLargestDeckSeesNoSizeChoice() =
+        runComposeUiTest {
+            val free = session("ready").copy(deckEmpty = true, deckSize = 10, maxDeckSize = 10)
+            setContent { PsyncSessionScreen(stateHolder = holder(StaticPsyncRepository(current = free)), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.DECK_EMPTY).assertExists()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(10)).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(25)).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.deckSizeChip(50)).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.EDIT_FILTERS_BUTTON).assertExists()
+        }
 }

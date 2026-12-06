@@ -531,6 +531,22 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        "before the deal the session says the largest deck the couple's plan allows, so the setup offers only those" {
+            runBlocking {
+                val (initiator, partner) = seedLinkedPair()
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+                val sessionId = svc.readySession(initiator, partner, deckSize = 10)
+
+                // A Free couple: decks stop at 10, whoever reads it.
+                assertEquals(10, svc.get(sessionId, initiator).maxDeckSize)
+                assertEquals(10, svc.get(sessionId, partner).maxDeckSize)
+
+                // Once dealt the size is fixed, so nothing is offered.
+                svc.start(sessionId, initiator)
+                assertEquals(null, svc.start(sessionId, partner).maxDeckSize)
+            }
+        }
+
         "a suggested deck size is checked like the one at create" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()

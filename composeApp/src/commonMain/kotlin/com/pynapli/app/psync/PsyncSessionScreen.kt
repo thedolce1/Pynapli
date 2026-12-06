@@ -469,20 +469,25 @@ private fun DeckEmptyPhase(
         )
         Spacer(Modifier.height(20.dp))
 
-        SetupLabel("Deck size")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PSYNC_DECK_SIZES.forEach { size ->
-                PynapliPill(
-                    text = "$size",
-                    selected = size == session.deckSize,
-                    onClick = {
-                        if (size != session.deckSize) scope.launch { stateHolder.suggestFilters(session.filters, deckSize = size) }
-                    },
-                    modifier = Modifier.testTag(PsyncSessionTags.deckSizeChip(size)),
-                )
+        // Only sizes the couple's plan allows (the server refuses the rest), and only when there is
+        // another size to pick: a Free couple, already at 10, sees no size row at all.
+        val offeredSizes = psyncOfferedDeckSizes(PSYNC_DECK_SIZES, session.maxDeckSize)
+        if (offeredSizes.any { it != session.deckSize }) {
+            SetupLabel("Deck size")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                offeredSizes.forEach { size ->
+                    PynapliPill(
+                        text = "$size",
+                        selected = size == session.deckSize,
+                        onClick = {
+                            if (size != session.deckSize) scope.launch { stateHolder.suggestFilters(session.filters, deckSize = size) }
+                        },
+                        modifier = Modifier.testTag(PsyncSessionTags.deckSizeChip(size)),
+                    )
+                }
             }
+            Spacer(Modifier.height(20.dp))
         }
-        Spacer(Modifier.height(20.dp))
         SecondaryButton("Change filters", PsyncSessionTags.EDIT_FILTERS_BUTTON) { editingFilters = true }
         Spacer(Modifier.height(10.dp))
         PrimaryButton("Try again", PsyncSessionTags.START_SESSION_BUTTON) { scope.launch { stateHolder.start() } }

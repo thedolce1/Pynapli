@@ -605,6 +605,14 @@ class PsyncStateHolderTest {
         }
 
     @Test
+    fun theSetupOffersOnlyTheDeckSizesTheServerSaysThePlanAllows() {
+        assertEquals(10, session("ready").copy(maxDeckSize = 10).toUi(VIEWER).maxDeckSize)
+        assertEquals(listOf(10), psyncOfferedDeckSizes(listOf(10, 25, 50), maxDeckSize = 10))
+        assertEquals(listOf(10, 25), psyncOfferedDeckSizes(listOf(10, 25, 50), maxDeckSize = 25))
+        assertEquals(listOf(10, 25, 50), psyncOfferedDeckSizes(listOf(10, 25, 50), maxDeckSize = null), "not said: offer all")
+    }
+
+    @Test
     fun theDeadlineIsShownOnlyOnceTheDeckIsDealt() {
         val invited = session("invited").toUi(VIEWER)
         val active = session("active").toUi(VIEWER)

@@ -48,6 +48,10 @@ data class PsyncSessionDto(
     // P-2 M3: both tapped Start and nobody matched this setup. The session is back to 'ready' with
     // both Start taps cleared; the couple can change the filters or deck size, or try again.
     val deckEmpty: Boolean = false,
+    // P-2: the largest deck the couple's plan allows (plans are 2-for-1, so the initiator's plan is the
+    // couple's), sent before the deal so the setup only offers sizes the server will take. Null when the
+    // server doesn't say (started or ended sessions, no billing): offer every size; the server still checks.
+    val maxDeckSize: Int? = null,
 )
 
 @Serializable

@@ -97,6 +97,8 @@ data class PsyncSessionUi(
     // P-2 M1: when a started session ends (24 hours from the deal). Null before the deal, when the
     // server's deadline is only the invite's.
     val endsAt: String? = null,
+    // P-2: the largest deck the couple's plan allows, before the deal. Null: the server didn't say.
+    val maxDeckSize: Int? = null,
 ) {
     val phase: PsyncPhase
         get() =
@@ -207,8 +209,18 @@ fun PsyncSessionDto.toUi(viewerUserId: String?): PsyncSessionUi {
         locationLabel = locationLabel,
         deckEmpty = deckEmpty,
         endsAt = expiresAt.takeIf { status == "active" || status == "paused" },
+        maxDeckSize = maxDeckSize,
     )
 }
+
+/**
+ * P-2: the deck sizes a setup may offer: [sizes] up to the plan's [maxDeckSize] (all of them when the
+ * server didn't say; it still checks). The server owns the cap; this only hides what it would refuse.
+ */
+fun psyncOfferedDeckSizes(
+    sizes: List<Int>,
+    maxDeckSize: Int?,
+): List<Int> = if (maxDeckSize == null) sizes else sizes.filter { it <= maxDeckSize }
 
 /**
  * P-2 M1: how long a started session has left, calmly ("Ends in 5 h", "Ends in under an hour"): whole

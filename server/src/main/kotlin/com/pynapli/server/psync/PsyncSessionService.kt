@@ -53,6 +53,9 @@ class PsyncSessionService(
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
+
+    // P-2: the deck-size cap the setup screens offer (the initiator's plan, which is the couple's).
+    private val maxDeckSizeFor: suspend (UUID) -> Int? = { userId -> subscriptionService?.getPolicy(userId)?.psyncMaxDeckSize }
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
     private val deckCoordinator =
         PsyncDeckCoordinator(
@@ -205,9 +208,18 @@ class PsyncSessionService(
      */
     private suspend fun PsyncSessionDto.forViewer(userId: UUID): PsyncSessionDto {
         val sessionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return this
+        // Before the deal the setup can still change size: say which sizes the couple's plan allows.
+        val beforeTheDeal = status in PSYNC_SUGGESTABLE_STATUSES
+        val withCap =
+            if (beforeTheDeal) {
+                val initiator = runCatching { UUID.fromString(initiatorUserId) }.getOrNull()
+                copy(maxDeckSize = initiator?.let { maxDeckSizeFor(it) })
+            } else {
+                this
+            }
         val participantIds = participants.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
         val dropped = deckCoordinator.droppedUnansweredCount(sessionId, status, participantIds, userId)
-        return if (dropped == 0) this else copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
+        return if (dropped == 0) withCap else withCap.copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
     }
 }
 
