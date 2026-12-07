@@ -301,7 +301,7 @@ Rules:
 - Psync Activity must not expose individual private swipes.
 - Together matches can be visible to both linked partners.
 - A like one partner made alone never reaches the target or the partner (F1, PSYNC_SPEC "Resolution and notifications (P-3)"). Solo passthrough matches from sessions before P-3 stay private by default.
-- Shared Psync likes reach the target's Likes You as one "liked you together" row, with one push per couple.
+- Shared Psync likes reach the target's Likes You as one "liked you together" row while both partners' `partner_visibility` shows their partner to the target (P-5 L9a; otherwise two single rows), with one push per couple.
 - The couple's card is ONE row of the Free (1) / Social (10) reveal, and revealing it reveals both partners (P-3b R3). It stays one row whatever each like's state, so a capped reveal never splits a couple. The page reads up to twice the row limit plus one events and the cursor anchors past the last event a row consumed, so a folded partner's like never comes back as its own row.
 - Each like row carries `likeBackAvailable` (false once the like lapsed: Travel tail ended, rewound, retired, or answered) and `matched`; a couple's card offers Like back while either like can be answered, reads "Matched" once answered, and offers nothing once lapsed (P-3b R4). Liking the card back is one call that answers the couple (PSYNC_SPEC "Liking back a couple (P-3b)"); the confirmation names exactly who matched.
 - Session recap should show aggregate counts only.
