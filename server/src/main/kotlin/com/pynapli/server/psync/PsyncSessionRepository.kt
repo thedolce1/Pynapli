@@ -246,12 +246,15 @@ interface PsyncSessionRepository {
     ): Map<UUID, UUID>
 
     /**
-     * P-5 L8: of [targetUserIds] (an ended session's listed together matches), those no longer shown to the
-     * couple [partnerUserIds]: the deck rule (psyncInvalidTargets) plus an unmatch with either partner.
-     * Contact hides are the caller's. Abstract on purpose, with no default, so nothing can fail open.
+     * P-5 L8: of [targetUserIds] (an ended session's listed together matches), those [viewerUserId]'s recap no
+     * longer lists, read per viewer like that viewer's own Matches: the target is globally gone (Swipe's
+     * eligibility rule, the deck's: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe), or
+     * the VIEWER's own relationship with them ended (a block either way, a profile hide either way, the
+     * viewer's report, an unmatch). The other partner's relationships are never read. Contact hides are the
+     * caller's. Abstract on purpose, with no default, so nothing can fail open.
      */
-    suspend fun recapHiddenTargets(
-        partnerUserIds: List<UUID>,
+    suspend fun recapGoneForViewer(
+        viewerUserId: UUID,
         targetUserIds: List<UUID>,
     ): Set<UUID>
 

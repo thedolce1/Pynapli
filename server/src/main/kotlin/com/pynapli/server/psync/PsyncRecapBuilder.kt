@@ -6,8 +6,8 @@ import java.util.UUID
 
 internal class PsyncRecapBuilder(
     private val repository: PsyncSessionRepository,
-    // P-5 L8: everyone hiding from any of the couple ("Hide from people you know"); empty when not wired.
-    private val hiddenFromAny: suspend (List<UUID>) -> Set<UUID> = { emptySet() },
+    // P-5 L8: everyone hiding from one member ("Hide from people you know"); empty when not wired.
+    private val hiddenFrom: suspend (UUID) -> Set<UUID> = { emptySet() },
 ) {
     /**
      * Recap is recap, NOT a score (PSYNC_SPEC): aggregate counts only. soloMatchCount is always
@@ -18,8 +18,9 @@ internal class PsyncRecapBuilder(
      *
      * P-5: the counts are the ones frozen at completion (V163), so neither a later block, ban or deletion
      * nor the decision retention sweep changes them; a session that has none (it never completed through
-     * P-5's freeze, or predates the V163 backfill) falls back to counting. The listed together matches are
-     * re-filtered on every read (L8).
+     * P-5's freeze: a session an older replica completed after V163 during a rolling deploy) falls back
+     * to counting the decisions still stored, and so reads 0 once the 90-day sweep has deleted them; it
+     * never fails. The listed together matches are re-filtered on every read, per viewer (L8).
      */
     suspend fun buildRecap(
         session: PsyncSession,
@@ -38,7 +39,7 @@ internal class PsyncRecapBuilder(
                 null
             }
         val me = session.participants.firstOrNull { it.userId == viewerUserId }
-        val gone = goneForCouple(session, together.map { it.targetUserId })
+        val gone = goneForViewer(viewerUserId, together.map { it.targetUserId })
         return PsyncRecapDto(
             sessionId = session.id.toString(),
             status = session.status,
@@ -47,7 +48,9 @@ internal class PsyncRecapBuilder(
             // were not dropped, frozen at completion.
             profilesReviewed = me?.finalReviewed ?: repository.countActionsForActor(session.id, viewerUserId),
             bothLikedCount = session.participants.firstNotNullOfOrNull { it.finalBothLiked } ?: repository.countBothLiked(session.id),
-            // The count stays as resolved (frozen); only the listed people below are re-filtered.
+            // Every together row the session has, never the filtered list's size: it never shrinks (a match
+            // that later leaves the list still counts), and it can grow after completion when the target
+            // likes the couple back (P-3b writes a together row).
             togetherMatchCount = together.size,
             soloMatchCount = mySolo,
             partnerSoloMatchCount = partnerSolo,
@@ -66,19 +69,18 @@ internal class PsyncRecapBuilder(
     }
 
     /**
-     * P-5 L8: the listed together-match targets no longer shown to the couple, read now from BOTH partners'
-     * sides with the deck's own rule (psyncInvalidTargets: banned, deleted, hidden, incognito, off Swipe, a
-     * block either way, a hide or a report by either partner), plus an unmatch with either partner and
-     * someone hiding from either partner. The same set for both partners, so the two recaps list the same
-     * people.
+     * P-5 L8: the listed together-match targets [viewerUserId]'s recap no longer shows, read per viewer like
+     * that viewer's own Matches: the target is globally gone, or the viewer's own relationship with them
+     * ended (PsyncSessionRepository.recapGoneForViewer), or they hide from the viewer ("Hide from people you
+     * know"). The other partner's blocks, hides, reports, unmatches and contacts are never read, so the
+     * viewer's list never says what the other partner did.
      */
-    private suspend fun goneForCouple(
-        session: PsyncSession,
+    private suspend fun goneForViewer(
+        viewerUserId: UUID,
         targetUserIds: List<UUID>,
     ): Set<UUID> {
         val targets = targetUserIds.distinct()
         if (targets.isEmpty()) return emptySet()
-        val participantIds = session.participants.map { it.userId }
-        return repository.recapHiddenTargets(participantIds, targets) + hiddenFromAny(participantIds)
+        return repository.recapGoneForViewer(viewerUserId, targets) + hiddenFrom(viewerUserId)
     }
 }

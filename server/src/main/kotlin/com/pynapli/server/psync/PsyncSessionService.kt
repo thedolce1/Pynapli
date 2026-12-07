@@ -80,7 +80,7 @@ class PsyncSessionService(
         PsyncActiveSessionActions(
             repository = repository,
             deckCoordinator = deckCoordinator,
-            recapBuilder = PsyncRecapBuilder(repository, hiddenFromAny = deckCoordinator::hiddenFromAny),
+            recapBuilder = PsyncRecapBuilder(repository, hiddenFrom = deckCoordinator::hiddenFrom),
             events = events,
             pineappleInventory = pineappleInventory,
             pineappleRefunds = pineappleRefunds,

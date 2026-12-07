@@ -173,10 +173,10 @@ class PsyncLifecycleP2IntegrationTest :
                             ownerUserIds: List<java.util.UUID>,
                         ): Map<java.util.UUID, java.util.UUID> = jdbc.linkedPartnersShownToAll(viewers, ownerUserIds)
 
-                        override suspend fun recapHiddenTargets(
-                            partnerUserIds: List<java.util.UUID>,
+                        override suspend fun recapGoneForViewer(
+                            viewerUserId: java.util.UUID,
                             targetUserIds: List<java.util.UUID>,
-                        ): Set<java.util.UUID> = jdbc.recapHiddenTargets(partnerUserIds, targetUserIds)
+                        ): Set<java.util.UUID> = jdbc.recapGoneForViewer(viewerUserId, targetUserIds)
 
                         override suspend fun findById(
                             sessionId: UUID,

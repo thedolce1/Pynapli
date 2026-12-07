@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.discovery.CoupleVerifiedFilterSql
+import com.pynapli.server.swipe.swipeEligibleTargetsAmong
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Instant
@@ -176,44 +177,61 @@ internal suspend fun DataSource.psyncLinkedPartnersShownToAll(
 }
 
 /**
- * P-5 L8: of [targetUserIds], the ones an ended session's recap no longer lists for the couple
- * [partnerUserIds]: the deck's own rule (psyncInvalidTargets: Swipe's eligibility rule, a block either way,
- * a hide or a report by either partner) plus an unmatch (S2-1) with either partner.
+ * P-5 L8: of [targetUserIds], the ones [viewerUserId]'s recap no longer lists, per viewer, mirroring that
+ * viewer's own Matches (a partner's block removes the partner's match, never the viewer's):
+ *
+ * - the target is globally gone: Swipe's eligibility rule, the deck's own global-state rule
+ *   (swipeEligibleTargetsAmong: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe);
+ * - or the VIEWER's own relationship with the target ended: a block either way, a profile hide either way,
+ *   the viewer's report, or an unmatch (S2-1, either side).
+ *
+ * The other partner's blocks, hides, reports and unmatches are never read, so one partner's recap never
+ * says what the other did. "Hide from people you know" is the caller's (PsyncRecapBuilder).
  */
-internal suspend fun DataSource.psyncRecapHiddenTargets(
-    partnerUserIds: List<UUID>,
+internal suspend fun DataSource.psyncRecapGoneForViewer(
+    viewerUserId: UUID,
     targetUserIds: List<UUID>,
 ): Set<UUID> {
     val targets = targetUserIds.distinct()
     if (targets.isEmpty()) return emptySet()
-    val partners = partnerUserIds.distinct()
     return withConnection { connection ->
-        val invalid = connection.psyncInvalidTargets(partners, targets)
-        val unmatched: Set<UUID> =
-            if (partners.isEmpty()) {
-                emptySet()
-            } else {
-                connection
-                    .prepareStatement(
-                        """
-                        SELECT DISTINCT t.id
-                        FROM unnest(?::uuid[]) AS t(id)
-                        CROSS JOIN unnest(?::uuid[]) AS p(id)
-                        WHERE EXISTS (
-                            SELECT 1 FROM swipe_unmatches su
-                            WHERE su.user_a = LEAST(p.id, t.id)
-                              AND su.user_b = GREATEST(p.id, t.id)
-                        )
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setArray(1, connection.createArrayOf("uuid", targets.toTypedArray()))
-                        statement.setArray(2, connection.createArrayOf("uuid", partners.toTypedArray()))
-                        statement.executeQuery().use { rs ->
-                            buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
-                        }
+        val eligible = connection.swipeEligibleTargetsAmong(targets)
+        val ended: Set<UUID> =
+            connection
+                .prepareStatement(
+                    """
+                    SELECT t.id
+                    FROM unnest(?::uuid[]) AS t(id)
+                    CROSS JOIN (SELECT ?::uuid AS id) AS v
+                    WHERE EXISTS (
+                              SELECT 1 FROM user_blocks ub
+                              WHERE (ub.blocker_user_id = v.id AND ub.blocked_user_id = t.id)
+                                 OR (ub.blocker_user_id = t.id AND ub.blocked_user_id = v.id)
+                          )
+                       OR EXISTS (
+                              SELECT 1 FROM user_hidden_profiles uhp
+                              WHERE (uhp.hider_user_id = v.id AND uhp.hidden_user_id = t.id)
+                                 OR (uhp.hider_user_id = t.id AND uhp.hidden_user_id = v.id)
+                          )
+                       OR EXISTS (
+                              SELECT 1 FROM safety_reports sr
+                              WHERE sr.reporter_user_id = v.id
+                                AND sr.reported_user_id = t.id
+                          )
+                       OR EXISTS (
+                              SELECT 1 FROM swipe_unmatches su
+                              WHERE su.user_a = LEAST(v.id, t.id)
+                                AND su.user_b = GREATEST(v.id, t.id)
+                          )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setArray(1, connection.createArrayOf("uuid", targets.toTypedArray()))
+                    statement.setObject(2, viewerUserId)
+                    statement.executeQuery().use { rs ->
+                        buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
                     }
-            }
-        invalid + unmatched
+                }
+        targets.filterNotTo(HashSet()) { it in eligible } + ended
     }
 }
 

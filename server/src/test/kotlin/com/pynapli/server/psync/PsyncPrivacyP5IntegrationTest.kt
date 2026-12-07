@@ -43,7 +43,10 @@ import kotlin.test.assertTrue
  *  - M11: card snapshots are cut to the target id 7 days after a session ends and cards and decisions are
  *    deleted after 90 (never while a Pineapple Like is still owed back); the recap keeps its frozen counts;
  *    account deletion takes the member out of every deck history and deletes their decisions;
- *  - L8: the recap re-filters its listed matches on every read, from both partners' sides; counts stay frozen;
+ *  - L8: the recap re-filters its listed matches on every read, per viewer (that viewer's own relationships
+ *    and the target's global state, never the other partner's); counts never shrink;
+ *  - L9a on P-3b: R2's mirror and a cached pairSessionId follow partner_visibility;
+ *  - V163 backfill: legacy dropped counts equalised to the larger, legacy reviewed capped at the deck size;
  *  - L9a: partner_visibility on the deck's partner mini (and its presence dot), the couple card in Activity
  *    and the together-match moment;
  *  - L9b: an unlink mid-session delivers nothing and refunds Pineapple Likes.
@@ -214,7 +217,7 @@ class PsyncPrivacyP5IntegrationTest :
 
         // ---- L8: the recap re-filters on every read ----------------------------------------------------------
 
-        "L8: a together match one partner later blocks leaves BOTH recaps' lists, and the counts stay frozen" {
+        "L8: a together match one partner later blocks leaves only THAT partner's recap list; the other's keeps it, counts unchanged" {
             runBlocking {
                 val graph = ContactBlockTestGraph(dataSource)
                 val (initiator, partner) = linkedCouple()
@@ -228,14 +231,41 @@ class PsyncPrivacyP5IntegrationTest :
                     assertEquals(listOf(target.toString()), svc.getRecap(sessionId, viewer).togetherMatches.map { it.targetUserId })
                 }
 
-                dataSource.p5Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), initiator, target)
+                // The partner blocks the target: the partner's own match ends, the initiator's stands (Matches).
+                dataSource.p5Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), partner, target)
+
+                val blockersRecap = svc.getRecap(sessionId, partner)
+                assertTrue(blockersRecap.togetherMatches.isEmpty(), "gone from the blocker's list")
+                val othersRecap = svc.getRecap(sessionId, initiator)
+                assertEquals(
+                    listOf(target.toString()),
+                    othersRecap.togetherMatches.map { it.targetUserId },
+                    "the other partner's list never says what the blocker did",
+                )
+                for (recap in listOf(blockersRecap, othersRecap)) {
+                    assertEquals(1, recap.togetherMatchCount, "the count never shrinks")
+                    assertEquals(1, recap.bothLikedCount, "frozen")
+                    assertEquals(1, recap.profilesReviewed, "frozen")
+                }
+            }
+        }
+
+        "L8: a together match whose account is deleted leaves both recaps' lists" {
+            runBlocking {
+                val graph = ContactBlockTestGraph(dataSource)
+                val (initiator, partner) = linkedCouple()
+                val target = togetherOpenTarget("Tess", likedAlready = initiator)
+                val svc = service(graph, listOf(target))
+                val sessionId = svc.dealt(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                dataSource.p5Exec("UPDATE users SET deleted_at = now() WHERE id = ?", target)
 
                 for (viewer in listOf(initiator, partner)) {
                     val recap = svc.getRecap(sessionId, viewer)
-                    assertTrue(recap.togetherMatches.isEmpty(), "gone from the list for both partners")
-                    assertEquals(1, recap.togetherMatchCount, "frozen")
-                    assertEquals(1, recap.bothLikedCount, "frozen")
-                    assertEquals(1, recap.profilesReviewed, "frozen")
+                    assertTrue(recap.togetherMatches.isEmpty(), "a global removal leaves every list")
+                    assertEquals(1, recap.togetherMatchCount)
                 }
             }
         }
@@ -530,7 +560,82 @@ class PsyncPrivacyP5IntegrationTest :
                 assertEquals(initiatorRecap, svc.getRecap(sessionId, initiator).frozenParts(), "the remaining partner's recap reads its frozen counts")
             }
         }
+
+        // ---- V163 backfill -----------------------------------------------------------------------------------
+
+        "V163: a legacy completed session reads safely with NULL counts, then the backfill equalises dropped (the larger) and caps reviewed at the deck" {
+            runBlocking {
+                val graph = ContactBlockTestGraph(dataSource)
+                val (initiator, partner) = linkedCouple()
+                val liked = person("Lou")
+                val passed = person("Pia")
+                val svc = service(graph, listOf(liked, passed))
+                val sessionId = svc.dealt(initiator, partner)
+                for (viewer in listOf(initiator, partner)) {
+                    svc.actOn(sessionId, viewer, liked, "like")
+                    svc.actOn(sessionId, viewer, passed, "pass")
+                }
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+                val deckSize = dataSource.p5Ints("SELECT deck_size FROM psync_sessions WHERE id = ?", sessionId).single()
+                assertEquals(2, deckSize, "the dealt count")
+
+                // Legacy shape: per-viewer dropped counts that differ, no frozen recap counts (completed before
+                // V163, or by an older replica during a deploy).
+                dataSource.p5Exec(
+                    """
+                    UPDATE psync_session_participants
+                    SET final_reviewed = NULL, final_both_liked = NULL,
+                        final_dropped_unanswered = CASE WHEN user_id = ? THEN 0 ELSE 1 END
+                    WHERE session_id = ?
+                    """.trimIndent(),
+                    initiator,
+                    sessionId,
+                )
+                // NULL counts read safely: the recap counts the stored decisions.
+                val legacy = svc.getRecap(sessionId, initiator)
+                assertEquals(2, legacy.profilesReviewed)
+                assertEquals(1, legacy.bothLikedCount)
+
+                val statements = v163BackfillStatements()
+                assertEquals(2, statements.size, "the MAX equalisation and the recap freeze")
+                dataSource.connection.use { connection ->
+                    statements.forEach { sql -> connection.createStatement().use { it.executeUpdate(sql) } }
+                }
+
+                assertEquals(listOf(1, 1), frozenDropped(sessionId), "equal on both rows: the larger")
+                assertEquals(
+                    listOf(1, 1),
+                    dataSource.p5Ints("SELECT final_reviewed FROM psync_session_participants WHERE session_id = ? ORDER BY user_id", sessionId),
+                    "two answers each, capped at the equalised deck size (2 dealt - 1 dropped)",
+                )
+                assertEquals(
+                    listOf(1, 1),
+                    dataSource.p5Ints("SELECT final_both_liked FROM psync_session_participants WHERE session_id = ? ORDER BY user_id", sessionId),
+                )
+                for (viewer in listOf(initiator, partner)) {
+                    assertEquals(1, svc.get(sessionId, viewer).deckSize, "the same deck size for both")
+                    assertEquals(1, svc.getRecap(sessionId, viewer).profilesReviewed)
+                }
+            }
+        }
     })
+
+/**
+ * V163's two backfill UPDATEs on psync_session_participants, read from the migration itself (comment lines
+ * dropped, then split on ';'), so the test runs exactly what Flyway ran.
+ */
+private fun v163BackfillStatements(): List<String> {
+    val text =
+        checkNotNull(P5Ranker::class.java.classLoader.getResource("db/migration/V163__psync_p5_privacy_retention.sql")) { "V163 not on the classpath" }
+            .readText()
+    return text
+        .lineSequence()
+        .filterNot { it.trimStart().startsWith("--") }
+        .joinToString("\n")
+        .split(';')
+        .map { it.trim() }
+        .filter { it.startsWith("UPDATE psync_session_participants") }
+}
 
 private const val X_ADDRESS = "x.p5@example.com"
 

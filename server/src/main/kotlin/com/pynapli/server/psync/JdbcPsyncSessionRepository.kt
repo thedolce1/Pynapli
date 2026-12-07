@@ -145,10 +145,10 @@ class JdbcPsyncSessionRepository(
         ownerUserIds: List<UUID>,
     ): Map<UUID, UUID> = dataSource.psyncLinkedPartnersShownToAll(viewers, ownerUserIds)
 
-    override suspend fun recapHiddenTargets(
-        partnerUserIds: List<UUID>,
+    override suspend fun recapGoneForViewer(
+        viewerUserId: UUID,
         targetUserIds: List<UUID>,
-    ): Set<UUID> = dataSource.psyncRecapHiddenTargets(partnerUserIds, targetUserIds)
+    ): Set<UUID> = dataSource.psyncRecapGoneForViewer(viewerUserId, targetUserIds)
 
     override suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard> = dataSource.listPsyncDeckCards(json, sessionId)
 
