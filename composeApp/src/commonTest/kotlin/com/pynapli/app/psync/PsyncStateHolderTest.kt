@@ -771,7 +771,11 @@ class PsyncStateHolderTest {
             val repo = FakePsyncRepository().apply { current = emptyDeal(radiusMeters = 25_000, maxRadiusMeters = 100_000) }
             val holder = holder(repo)
             holder.refresh()
-            assertEquals(PsyncWidenOffer.Widen(50_000), holder.state.value.session!!.widenOffer)
+            assertEquals(
+                PsyncWidenOffer.Widen(50_000),
+                holder.state.value.session!!
+                    .widenOffer,
+            )
 
             holder.widenDistance()
 
@@ -789,7 +793,11 @@ class PsyncStateHolderTest {
 
             holder.widenDistance()
 
-            assertEquals(PsyncWidenOffer.Upgrade, holder.state.value.session!!.widenOffer)
+            assertEquals(
+                PsyncWidenOffer.Upgrade,
+                holder.state.value.session!!
+                    .widenOffer,
+            )
             assertTrue(repo.calls.none { it == "suggestFilters" }, "at the plan's farthest there is nothing to suggest")
         }
 

@@ -339,7 +339,12 @@ class PsyncDeckRulesP4IntegrationTest :
                 val sessionId = svc.dealt(initiator, partner)
 
                 listOf(initiator, partner).forEach { viewer ->
-                    val card = svc.getDeck(sessionId, viewer).cards.single().card
+                    val card =
+                        svc
+                            .getDeck(sessionId, viewer)
+                            .cards
+                            .single()
+                            .card
                     assertEquals(listOf("soft_swap"), card.lifestyleTags)
                     assertEquals(listOf("dating"), card.intents)
                     assertEquals("some_experience", card.experienceLevel)
