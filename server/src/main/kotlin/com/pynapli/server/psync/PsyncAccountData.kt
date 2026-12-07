@@ -43,8 +43,41 @@ internal fun Connection.cancelLivePsyncSessionsOf(userId: UUID): Int =
  * Kept: the session and participant rows (the partner's session history), `psync_session_matches` (the
  * recap no longer lists a deleted target, L8), and the partners' own decisions about the member (an id of an
  * anonymised account; removed by the 90-day retention sweep). Returns the number of cards changed.
+ *
+ * Lock order with the retention sweep (DataRetentionService MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS and
+ * PURGE_OLD_PSYNC_DECISIONS), which locks a batch of ended sessions and then writes their cards and
+ * decisions. Account deletion is a single request with no retry, so a deadlock would fail the member's
+ * deletion. So this first takes the row lock of every ENDED session whose cards or decisions it will
+ * write, in id order, and only then writes them. The sweep takes session rows with SKIP LOCKED, so it
+ * never waits on a session held here and never writes a card or decision of one; this waits at most for
+ * the sweep's current batch statement to commit. Sessions not yet ended need no lock: the sweep only
+ * touches sessions ended 7 days or more ago, and this member's own live sessions were cancelled (and
+ * locked) by [cancelLivePsyncSessionsOf] just before. Runs before the deletion takes FOR UPDATE on the
+ * users row, as cancelLivePsyncSessionsOf requires.
  */
 internal fun Connection.erasePsyncDataOf(userId: UUID): Int {
+    prepareStatement(
+        """
+        SELECT s.id
+        FROM psync_sessions s
+        WHERE s.status IN ('completed', 'expired', 'cancelled')
+          AND s.id IN (
+              SELECT c.session_id FROM psync_session_cards c WHERE c.target_user_id = ?
+              UNION
+              SELECT c.session_id FROM psync_session_cards c WHERE (c.card_snapshot -> 'linkedPartner' ->> 'userId') = ?
+              UNION
+              SELECT a.session_id FROM psync_session_actions a WHERE a.actor_user_id = ?
+          )
+        ORDER BY s.id
+        FOR UPDATE OF s
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.setString(2, userId.toString())
+        statement.setObject(3, userId)
+        // Reading every row takes every lock (the driver may fetch lazily otherwise).
+        statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+    }
     val minimised =
         prepareStatement(
             """
