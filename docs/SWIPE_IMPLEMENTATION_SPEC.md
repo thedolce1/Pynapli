@@ -84,8 +84,8 @@ Current MVP implementation:
   - `fresh`: the Grid's Fresh rule (`GridActivitySql.fresh`).
   - `tonightActive`: the Grid tile's moon badge (`TonightBadgeSql`, now shared with the Grid hydration and the Grid filter): a live or due session on the map whose owner and member are Grid-visible, a verified-only one only for a photo-verified viewer. On a Psync card only when both partners are photo-verified, and re-checked on every deck read (`PsyncDeckCoordinator`, ANDed with the snapshot) so a pause or an end drops it at once. `fresh` stays the dealt snapshot.
   - `visitingFrom` / `visitingUntil`: the soonest announced planned trip (`announcedTripSoonSql`, shared with the Grid's Visiting soon) landing within 25 km of the viewer's own cell (never a browsed city), only from someone the Grid's Visiting soon could list (Grid-visible, not incognito, visible while travelling). A fixed radius so a dealt and a rewound card agree. Never on a Psync card (the rule reads one partner's area); active-travel "Visiting" is unchanged.
-  - `lifestyleTags`, `experienceLevel`, `logisticsTags`, `intents`: exactly what the profile peek returns this viewer (never boundaries). The lifestyle age gate is on write (only an age-verified member can save lifestyle terms or an experience level); the peek has no read-side gate and neither does the card. Empty on a Psync card.
-  - The client computes In common with the shared `inCommonTags` against the viewer's own saved tags (Profile Hub state, passed down through `SwipeScreen`), swinger-first: swap/room/other, experience, intents, logistics; unknown lifestyle tokens dropped as on the peek. The viewer's tags are cleaned as the server cleans the card's (trimmed, blanks dropped). Psync passes no viewer tags, so its cards never show In common.
+  - `lifestyleTags`, `experienceLevel`, `logisticsTags`, `intents`: exactly what the profile peek returns this viewer (never boundaries). The lifestyle age gate is on write (only an age-verified member can save lifestyle terms or an experience level); the peek has no read-side gate and neither does the card. Empty in a Psync card's stored snapshot (shared by both partners); since P-4 each Psync deck read fills the target's own tags (`PsyncDeckCoordinator`, PSYNC_SPEC "Deck rules (P-4)").
+  - The client computes In common with the shared `inCommonTags` against the viewer's own saved tags (Profile Hub state, passed down through `SwipeScreen`), swinger-first: swap/room/other, experience, intents, logistics; unknown lifestyle tokens dropped as on the peek. The viewer's tags are cleaned as the server cleans the card's (trimmed, blanks dropped). Since P-4 the Psync screen passes each partner's own tags too, so In common on a Psync card is per viewer.
   - The footer's merged description reads Playing tonight, New, the age with the gender in words ("34, woman"), the visiting label and "In common, …" with "N more in common".
 - The photo region is a `HorizontalPager` with `userScrollEnabled = false` so the pager's own horizontal drag never competes with the like/pass drag. Tap zones on the top card route by x-fraction: tap-left (< 30%) advances to the previous photo if available, tap-right (> 70%) advances to the next, and any other tap opens the profile sheet — matching the standard tap-edges-to-advance pattern. Slim page indicator bars are overlaid at the top of the card. Non-top cards render only the cover image (no pager).
 - Image prefetch (`SwipeImagePrefetchPlanner`): the top card and the one under it preload their whole carousel (up to 5 photos each, `SWIPE_FULL_CAROUSEL_CARDS = 2`), so tapping through the next card is instant too; the rest of the 6-card prefetch window preloads only its cover plus the linked-partner thumbnail.
@@ -1135,8 +1135,15 @@ offline while the deck is on screen.
   fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
   id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
   no lookup or a failed one leaves nothing live. Without this a Swipe watch could follow any member id at
-  any distance, including someone who turned the Grid off. Psync cards are not watched (not live), so
-  Psync decks are not in the lookup.
+  any distance, including someone who turned the Grid off. Since P-4 (2026-12-06, written, not yet built
+  or run) the watch scope also covers the viewer's live Psync deck: ids not dealt solo are looked up in
+  `PsyncPresenceWatchLookup.liveDeckAmong` (composed in `ServerDependencies.swipePresenceWatchScope`), which
+  answers a card's owner, or the partner mini shown on a valid owner card, from an active or paused Psync
+  session the viewer is a partner in, dealt in the last 24 hours, still valid for the couple (the deck's
+  own drop check for the viewer and their co-partner: blocks, hides, reports, eligibility, "Hide from
+  people you know"), not unmatched with the viewer and not hiding from them. Nothing else: an ended
+  session's deck, someone else's session and solo-only rules are unchanged. Kept separate from
+  `JdbcRecentlyDealtLookup`, which Viewed Me from Swipe also reads.
 - **Emission.** Each transition is gated once, at emission: one read of the surfaces the member could be
   shown on (`JdbcPresenceSurfaceEligibility`, in `PresenceService` and `PresenceOfflineScanner`),
   carried with it through the broadcaster and the Redis relay (`PresenceTransition`, topic
@@ -1192,7 +1199,11 @@ offline while the deck is on screen.
   advances, and flips the owner's and the partner mini's dot in place (`SwipeStateHolder.applyPresenceDelta`).
   Its own socket: open only while the Swipe screen is composed (`SwipeStateHolder.setOnScreen`) and the
   app is visible, closed otherwise; the Grid's socket keeps its own window whatever tab shows.
-- **Psync cards** keep their deal-time dot (now through the Swipe gate); they are not live.
+- **Psync cards** (P-4): live like Swipe. `PsyncPresenceStreamCoordinator` opens its own Swipe-surface
+  socket while the Psync deck is live (`PsyncStateHolder.presenceWatchedUserIds`: the same
+  `swipePresenceWindowIds` window over the remaining cards, empty otherwise, which closes it) and the app
+  is visible, and flips dots in place (`PsyncStateHolder.applyPresenceDelta`). Deal-time dots still go
+  through the Swipe gate. Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`.
 - **Not applied:** "Who can like me" (`likes_from`) is a dealing rule, not a visibility rule, and is not
   read by the presence gate (the Grid never reads it either).
 - Tests: `PresenceSwipeSurfaceIntegrationTest` (surfaces, dealt-only Swipe watch, one socket switching
@@ -1672,7 +1683,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [ ] S2-7 live presence on the deck (2026-12-05; built, three independent reviews, all suites green, emulator-verified: dot appears and clears live, Swipe-only member live on Swipe): a Swipe
   surface on the presence stream with its own eligibility (`swipe_visible`), the top three cards and
   their partners live while Swipe is on screen, deal-time dots through the same gate (see "Live presence
-  on the deck"). Psync cards stay deal-time. Privacy review fixes (2026-12-05): a
+  on the deck"). Psync cards stayed deal-time until P-4 (live since, written, not yet built or run). Privacy review fixes (2026-12-05): a
   Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
   emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
   offline. Second review (2026-12-05): the dealt answer is read again every 5

@@ -31,6 +31,20 @@ interface PsyncDeckGenerator {
         filters: SwipeDeckRequestDto,
         limit: Int,
     ): List<SwipeCardDto> = rankCandidates(initiatorUserId, filters, limit)
+
+    /**
+     * P-4 (PSYNC_SPEC "Deck rules (P-4)"): the couple's deal, on [filters] strictly (no relaxation), with
+     * [excludedUserIds] left out before ranking so they never take a slot of the oversampled rank. The
+     * default (test fakes) is [rankCandidatesForCouple]; the coordinator drops [excludedUserIds] from
+     * whatever comes back as well, so a fake that ignores them still deals none of them.
+     */
+    suspend fun rankStrictDeckForCouple(
+        initiatorUserId: UUID,
+        partnerUserId: UUID,
+        filters: SwipeDeckRequestDto,
+        limit: Int,
+        excludedUserIds: Set<UUID>,
+    ): List<SwipeCardDto> = rankCandidatesForCouple(initiatorUserId, partnerUserId, filters, limit)
 }
 
 /** Production generator backed by the live Swipe deck ranker. */
@@ -49,8 +63,17 @@ class SwipeServicePsyncDeckGenerator(
         partnerUserId: UUID,
         filters: SwipeDeckRequestDto,
         limit: Int,
+    ): List<SwipeCardDto> = rankStrictDeckForCouple(initiatorUserId, partnerUserId, filters, limit, emptySet())
+
+    // The Psync path of the Swipe rank never relaxes (SwipeDeckQueryAction, P-4 M2).
+    override suspend fun rankStrictDeckForCouple(
+        initiatorUserId: UUID,
+        partnerUserId: UUID,
+        filters: SwipeDeckRequestDto,
+        limit: Int,
+        excludedUserIds: Set<UUID>,
     ): List<SwipeCardDto> =
         swipeService
-            .queryDeckForPsync(initiatorUserId, partnerUserId, filters.copy(limit = limit, cursor = null))
+            .queryDeckForPsync(initiatorUserId, partnerUserId, filters.copy(limit = limit, cursor = null), excludedUserIds)
             .items
 }

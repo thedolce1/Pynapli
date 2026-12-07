@@ -154,8 +154,8 @@ data class SwipeCardDto(
     val visitingFrom: String? = null,
     val visitingUntil: String? = null,
     // S2-4b "In common": the tags the profile peek shows this viewer (lifestyle, experience, logistics,
-    // intents; never boundaries), for the client's in-common chips (shared InCommonTags). Empty on a
-    // Psync card and from an older server.
+    // intents; never boundaries), for the client's in-common chips (shared InCommonTags). On a Psync card
+    // (P-4) the target's own peek tags, read at each deck read. Empty from an older server.
     val lifestyleTags: List<String> = emptyList(),
     val experienceLevel: String? = null,
     val logisticsTags: List<String> = emptyList(),

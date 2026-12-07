@@ -1,9 +1,12 @@
 package com.pynapli.app.psync
 
+import com.pynapli.app.swipe.swipePresenceWindowIds
+import com.pynapli.app.swipe.withPresence
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.CurrentPsyncSessionDto
+import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.PsyncDeckResponseDto
 import com.pynapli.shared.network.dto.PsyncRecapDto
@@ -11,9 +14,12 @@ import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
 import com.pynapli.shared.network.dto.SuggestPsyncFiltersRequestDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
@@ -178,6 +184,17 @@ class PsyncStateHolder(
         filters: SwipeDeckRequestDto,
         deckSize: Int? = null,
     ) = onSession { sessionId -> mutateSession { repository.suggestFilters(sessionId, filters, deckSize) } }
+
+    /**
+     * P-4: the deck-empty screen's one-tap "Widen distance": suggest the next radius step within the
+     * couple's plan reach, through the normal suggest flow (the partner agrees to it). Does nothing when
+     * there is no wider step to offer (the screen offers the Store or nothing then).
+     */
+    suspend fun widenDistance() {
+        val session = _state.value.session ?: return
+        val offer = session.widenOffer as? PsyncWidenOffer.Widen ?: return
+        suggestFilters(session.filters.copy(radiusMeters = offer.radiusMeters))
+    }
 
     suspend fun accept() = onSession { mutateSession { repository.accept(it) } }
 
@@ -358,6 +375,29 @@ class PsyncStateHolder(
             else -> refresh()
         }
     }
+
+    /**
+     * S2-7 on Psync (P-4 L4): who the presence socket should watch while the deck is live: the top card,
+     * the next two and their linked partners, exactly the Swipe deck's window ([swipePresenceWindowIds]).
+     * Empty otherwise, which closes the socket (PsyncPresenceStreamCoordinator).
+     */
+    val presenceWatchedUserIds: Flow<Set<String>> =
+        state
+            .map { current ->
+                if (current.phase == PsyncPhase.ACTIVE) swipePresenceWindowIds(current.remainingCards.map { it.card }) else emptySet()
+            }.distinctUntilChanged()
+
+    /** A live presence change: the owner's dot on their card and a partner mini's dot wherever shown. */
+    fun applyPresenceDelta(delta: PresenceDeltaDto) =
+        _state.update { current ->
+            val cards = current.deck.map { it.card }
+            val updated = cards.withPresence(delta)
+            if (updated === cards) {
+                current
+            } else {
+                current.copy(deck = current.deck.mapIndexed { index, card -> card.copy(card = updated[index], online = updated[index].online) })
+            }
+        }
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 

@@ -41,6 +41,9 @@ internal class SwipeDeckQueryAction(
         // them, PsyncDeckCoordinator), but a candidate's PARTNER is shown, and counts for Linked /
         // verified couples, only when both partners may see them (PSYNC_SPEC, strictest view).
         psyncPartnerUserId: UUID? = null,
+        // P-4 M12: a Psync deal's extra exclusions (people both partners already answered in an earlier
+        // Psync session within 30 days), left out before ranking so they never take an oversampled slot.
+        psyncExcludedUserIds: Set<UUID> = emptySet(),
     ): SwipeDeckResponseDto {
         val applyContactBlocks = psyncPartnerUserId == null
         val deckRequest =
@@ -165,7 +168,8 @@ internal class SwipeDeckQueryAction(
                     (psyncPartnerUserId?.let { repository.listUnmatchedUserIds(it) }.orEmpty())
             }
         val excludedTargetUserIds =
-            existingSessionState?.targetUserIds.orEmpty() + blockedRelatedIds + hiddenFromViewerIds + unmatchedIds
+            existingSessionState?.targetUserIds.orEmpty() + blockedRelatedIds + hiddenFromViewerIds + unmatchedIds +
+                (if (psyncPartnerUserId != null) psyncExcludedUserIds else emptySet())
         val startPosition = cursor?.nextPosition ?: 0
         // S2-3: the order rotates per viewer and UTC day; the day is the deck session's, so the pages of
         // one deck keep one order even across midnight.
@@ -177,8 +181,8 @@ internal class SwipeDeckQueryAction(
         val lowWaterMark = SwipeDeckRelaxation.lowWaterMark(limit)
         // S2-2: how far this viewer may like without a tie (Free and Social: max(100 km, their home
         // sparse radius), 100 km in Travel mode; null on Select). Only the viewer's own reach, the
-        // Grid's value (DestinationReachPolicy.contactReachMetersFor). A Psync deck has no reach rule
-        // (Psync likes are not reach-gated), so it carries none.
+        // Grid's value (DestinationReachPolicy.contactReachMetersFor). A Psync deck carries none: its radius
+        // is already capped at the couple's plan reach before it gets here (P-4, PsyncDeckCoordinator).
         val contactReachMeters =
             if (psyncPartnerUserId == null) {
                 profile("swipe.deck.contactReach") { destinationReachPolicy?.contactReachMetersFor(viewerUserId) }
@@ -251,6 +255,10 @@ internal class SwipeDeckQueryAction(
             val strictIds = strict.naturalOrder.mapTo(mutableSetOf()) { it.userId } + strict.cards.map { it.userId }
             val strictPage = RankedDeckPage(strict, strict.cards, strict.naturalOrder, strict.naturalOrderComplete, relaxed = false)
             if (!strict.viewerHadLocation || strictIds.size >= lowWaterMark) return strictPage
+            // P-4 M2: a Psync deck is dealt on the agreed filters strictly. Widening is a suggestion the
+            // partner approves (the deck-empty screen), never a silent relaxation, so a short deck is dealt
+            // as is and an empty one is PSYNC_DECK_EMPTY.
+            if (psyncPartnerUserId != null) return strictPage
             val steps = relaxationSteps()
             if (steps.isEmpty()) return strictPage
             val relaxed =

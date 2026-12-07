@@ -82,7 +82,7 @@ internal fun SwipeCardStack(
     // S2-6a: no like left (Free cap) as last known: a plain Like on any card snaps back and calls
     // [onLockedLike]; the Pineapple Like and Pass still go.
     plainLikeLocked: Boolean = false,
-    // S2-4b: the viewer's own tags for the cards' "In common" row. Psync leaves it null (no chips).
+    // S2-4b: the viewer's own tags for the cards' "In common" row (Psync too since P-4). Null: no chips.
     viewerTags: ProfileTagSet? = null,
 ) {
     val visibleStack = remember(cards) { cards.take(VISIBLE_STACK_SIZE) }

@@ -144,6 +144,8 @@ internal fun buildSwipeDependencies(
                 com.pynapli.server.media
                     .JdbcMediaThumbnailRepository(dataSource),
             presenceVisibility = presenceVisibility,
+            // P-4 M2: the couple's reach is solo Swipe's contact reach for the initiator's plan.
+            destinationReachPolicy = destinationReachPolicy,
         )
     return SwipeDependencies(
         swipeService = swipeService,

@@ -31,6 +31,7 @@ import com.pynapli.app.onboarding.GenderGateScreen
 import com.pynapli.app.onboarding.OnboardingFlowScreen
 import com.pynapli.app.onboarding.OnboardingStep
 import com.pynapli.app.perf.PynapliPerfMarks
+import com.pynapli.app.profile.toProfileTagSet
 import com.pynapli.app.store.StorePaywallFocus
 import com.pynapli.app.store.StorePaywallSheet
 import com.pynapli.app.store.toStorePartnerLink
@@ -562,6 +563,15 @@ fun PynapliApp(
                     ?.value
                     ?.current
                     ?.city,
+            // P-4 L4: In common on Psync cards reads the viewer's own profile, as the Swipe deck does.
+            psyncViewerTags =
+                graph.profileHubStateHolder.state
+                    .collectAsState()
+                    .value.me
+                    ?.profile
+                    ?.toProfileTagSet(),
+            psyncPresenceClient = graph.presenceStreamClient,
+            psyncAppVisible = graph.gridStateHolder.appVisible,
             onPsyncOpenProfileHub = {
                 // Straight to the linked-partner panel, where linking is managed.
                 psyncVisible = false

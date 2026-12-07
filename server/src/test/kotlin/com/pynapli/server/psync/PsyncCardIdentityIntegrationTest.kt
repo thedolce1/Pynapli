@@ -55,6 +55,17 @@ class PsyncCardIdentityIntegrationTest {
             val jdbc = JdbcPsyncSessionRepository(dataSource)
             val repository =
                 object : PsyncSessionRepository by jdbc {
+                    // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
+                    override suspend fun coupleAnsweredTargets(
+                        userA: java.util.UUID,
+                        userB: java.util.UUID,
+                        since: java.time.Instant,
+                    ): Set<java.util.UUID> = jdbc.coupleAnsweredTargets(userA, userB, since)
+
+                    override suspend fun peekTagsAmong(
+                        targetUserIds: List<java.util.UUID>,
+                    ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
                     // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                     override suspend fun invalidDeckTargets(
                         partnerUserIds: List<UUID>,

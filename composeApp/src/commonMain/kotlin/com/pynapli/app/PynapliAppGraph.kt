@@ -79,6 +79,8 @@ class PynapliAppGraph(
     val boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
     /** The existing-member "Pick your gender" gate (S2-4c); absent, never shown. */
     val genderGateStateHolder: com.pynapli.app.onboarding.GenderGateStateHolder? = null,
+    /** P-4 L4: the presence socket client for the Psync deck's live dots; absent, Psync cards show the dealt dot. */
+    val presenceStreamClient: com.pynapli.shared.network.PresenceStreamClient? = null,
 )
 
 /**

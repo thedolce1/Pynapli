@@ -31,6 +31,8 @@ internal class PsyncDeckCoordinator(
     private val photoEligibility: MediaThumbnailRepository? = null,
     // S2-7: a Psync card's dot shows only for members the Swipe deck could show (the Swipe presence gate).
     private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // P-4 M2: the deal's radius is capped at the couple's plan reach (null: no cap, as before).
+    private val reach: PsyncReach? = null,
 ) {
     suspend fun activateWithGeneratedDeck(
         sessionId: UUID,
@@ -40,8 +42,21 @@ internal class PsyncDeckCoordinator(
         val generator = deckGenerator ?: throw PsyncException(PSYNC_DECK_EMPTY)
 
         val oversample = (session.deckSize * 2).coerceAtMost(PSYNC_MAX_RANK_LIMIT)
+        // P-4 M2: the agreed filters, strictly (the Psync rank never relaxes). A radius beyond the couple's
+        // reach as it is now (a plan lapsed since the setup) is refused visibly, never clamped.
+        reach?.requireRadiusAllowed(session.initiatorUserId, listOf(session.initiatorUserId, partnerId), session.filters)
+        val dealFilters = session.filters
+        // P-4 M12: cards both partners answered in an earlier session within 30 days stay out. Only cards
+        // BOTH answered, in the same session: a lone decision never removes a card for the couple, and a
+        // card neither reached comes back. Read before ranking so they never take an oversampled slot.
+        val bothAnswered =
+            repository.coupleAnsweredTargets(
+                session.initiatorUserId,
+                partnerId,
+                clock.instant().minus(PSYNC_ANSWERED_EXCLUSION_WINDOW),
+            )
         // Partner minis and the Linked / verified-couples filters hold for BOTH partners (PSYNC_SPEC).
-        val ranked = generator.rankCandidatesForCouple(session.initiatorUserId, partnerId, session.filters, oversample)
+        val ranked = generator.rankStrictDeckForCouple(session.initiatorUserId, partnerId, dealFilters, oversample, bothAnswered)
 
         val rankedIds = ranked.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
         // Defense in depth for the partner filters and "No single men" (plan G2-3): the couple rank
@@ -57,6 +72,8 @@ internal class PsyncDeckCoordinator(
                 // already swiped on, matched with or reported, so nobody is asked twice.
                 addAll(repository.alreadySettledTargets(listOf(session.initiatorUserId, partnerId), rankedIds))
                 addAll(partnerFilterFails)
+                // Also after ranking: a generator that ignored the exclusions still deals none of them.
+                addAll(bothAnswered)
             }
         val deckCards =
             ranked
@@ -146,6 +163,10 @@ internal class PsyncDeckCoordinator(
         // decisions as they stand (Psync decisions are final, with no rewind).
         val bothLiked = repository.bothLikedTargets(session.id, viewerUserId)
         val online = onlineFor(cards.map { it.targetUserId })
+        // P-4 L4 "In common": the target's own peek tags, read now (not from the shared snapshot). The client
+        // intersects them with the VIEWER's own profile, so each partner's In common is between them and the
+        // target only; nothing here is either partner's data.
+        val peekTags = repository.peekTagsAmong(cards.map { it.targetUserId })
         // S2-4b review: Playing tonight is re-checked on read, for both partners as when dealt, and ANDed
         // with the snapshot, so a pause or an end drops the pill at once. New stays the dealt snapshot.
         val tonightCandidates = cards.filter { it.snapshot.tonightActive }.map { it.targetUserId }
@@ -161,6 +182,10 @@ internal class PsyncDeckCoordinator(
                     .copy(
                         online = card.targetUserId in online,
                         tonightActive = card.snapshot.tonightActive && card.targetUserId in stillTonight,
+                        lifestyleTags = peekTags[card.targetUserId]?.lifestyleTags.orEmpty(),
+                        experienceLevel = peekTags[card.targetUserId]?.experienceLevel,
+                        logisticsTags = peekTags[card.targetUserId]?.logisticsTags.orEmpty(),
+                        intents = peekTags[card.targetUserId]?.intents.orEmpty(),
                         // Never on Psync (the trip rule reads one partner's area), even on an older snapshot.
                         visitingFrom = null,
                         visitingUntil = null,

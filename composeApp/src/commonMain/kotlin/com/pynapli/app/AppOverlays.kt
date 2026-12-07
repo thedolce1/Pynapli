@@ -54,6 +54,11 @@ internal fun PynapliOverlays(
     onPsyncOpenStore: () -> Unit = {},
     onPsyncOpenProfileHub: () -> Unit = {},
     psyncTravelCityName: String? = null,
+    // P-4 L4: the viewer's own tags for the Psync cards' "In common", and the presence socket for their live
+    // dots (null: no live dots) with the app's visibility.
+    psyncViewerTags: com.pynapli.shared.profile.ProfileTagSet? = null,
+    psyncPresenceClient: com.pynapli.shared.network.PresenceStreamClient? = null,
+    psyncAppVisible: kotlinx.coroutines.flow.Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true),
     lifestyleFiltersAllowed: Boolean = true,
     // T1: where the Tonight map opens (travel point, else the last sent cell); null lets it pick.
     tonightViewerCentre: com.pynapli.app.location.MapPoint? = null,
@@ -144,6 +149,15 @@ internal fun PynapliOverlays(
                 client.connect().collect { delta -> psyncStateHolder.onRealtimeDelta(delta.sessionId, delta.type) }
             }
         }
+        psyncPresenceClient?.let { client ->
+            // P-4 L4: live online dots on the Psync deck (S2-7, as on the Swipe deck). Scoped to the open
+            // overlay, and the socket is open only while the deck is live.
+            LaunchedEffect(psyncStateHolder, client) {
+                com.pynapli.app.psync
+                    .PsyncPresenceStreamCoordinator(client, psyncStateHolder, psyncAppVisible)
+                    .run()
+            }
+        }
         // Realtime is a convenience and the stream does not replay what it missed while the socket
         // was down. While the viewer is waiting on their partner, refetch on a slow timer so the
         // screen always catches up (CLAUDE.md: HTTP fetch is canonical).
@@ -182,6 +196,7 @@ internal fun PynapliOverlays(
             onOpenStore = onPsyncOpenStore,
             onOpenProfileHub = onPsyncOpenProfileHub,
             travelCityName = psyncTravelCityName,
+            viewerTags = psyncViewerTags,
         )
     }
 

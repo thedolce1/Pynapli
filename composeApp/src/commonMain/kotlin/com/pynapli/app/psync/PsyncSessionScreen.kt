@@ -58,9 +58,12 @@ import com.pynapli.app.swipe.SwipeActionButton
 import com.pynapli.app.swipe.SwipeCardStack
 import com.pynapli.app.swipe.SwipeFilters
 import com.pynapli.app.swipe.SwipeFiltersSheet
+import com.pynapli.app.swipe.SwipeImagePrefetchEffect
+import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import com.pynapli.shared.profile.ProfileTagSet
 import com.pynapli.shared.settings.AppSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -106,6 +109,10 @@ object PsyncSessionTags {
     const val EDIT_FILTERS_BUTTON = "psync_edit_filters_button"
     const val SUGGEST_CHANGES_BUTTON = "psync_suggest_changes_button"
 
+    // P-4: the deck-empty screen's one-tap "Widen distance", or the Store when the plan reaches no farther.
+    const val WIDEN_DISTANCE_BUTTON = "psync_widen_distance_button"
+    const val WIDEN_UPGRADE_BUTTON = "psync_widen_upgrade_button"
+
     fun deckSizeChip(size: Int) = "psync_deck_size_$size"
 }
 
@@ -118,6 +125,7 @@ private val PSYNC_UPGRADE_CODES =
         "PSYNC_SESSION_LIMIT_REACHED",
         "PINEAPPLE_LIKE_INVENTORY_REQUIRED",
         "PSYNC_TRAVEL_NOT_ALLOWED",
+        "PSYNC_DISTANCE_NOT_ALLOWED",
     )
 
 /** Deck sizes offered at setup. The server caps them by tier (Free 10, Social 25, Select 50). */
@@ -141,6 +149,8 @@ fun PsyncSessionScreen(
     onOpenProfileHub: () -> Unit = {},
     // The viewer's own Travel mode destination, if on: a session they start is dealt there.
     travelCityName: String? = null,
+    // P-4 L4: the viewer's own tags, for the cards' "In common" row (as on the Swipe deck). Null: no chips.
+    viewerTags: ProfileTagSet? = null,
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -210,7 +220,7 @@ fun PsyncSessionScreen(
                 PsyncPhase.INVITED, PsyncPhase.CONFIGURING -> NegotiationPhase(state, stateHolder, scope, distanceUnit)
                 PsyncPhase.READY ->
                     if (state.session?.deckEmpty == true && state.session?.viewerStarted == false) {
-                        DeckEmptyPhase(state, stateHolder, scope)
+                        DeckEmptyPhase(state, stateHolder, scope, distanceUnit, onOpenStore)
                     } else {
                         ReadyPhase(
                             state,
@@ -218,7 +228,7 @@ fun PsyncSessionScreen(
                             onCancel = { scope.launch { stateHolder.leave() } },
                         )
                     }
-                PsyncPhase.ACTIVE -> ActivePhase(state, stateHolder, scope, distanceUnit, onOpenProfile, timeLeft)
+                PsyncPhase.ACTIVE -> ActivePhase(state, stateHolder, scope, distanceUnit, onOpenProfile, timeLeft, viewerTags)
                 PsyncPhase.PAUSED ->
                     StatusPhase(
                         "Paused",
@@ -453,6 +463,8 @@ private fun DeckEmptyPhase(
     state: PsyncUiState,
     stateHolder: PsyncStateHolder,
     scope: kotlinx.coroutines.CoroutineScope,
+    distanceUnit: String,
+    onOpenStore: () -> Unit,
 ) {
     val session = state.session ?: return
     val partner = session.partnerDisplayName ?: "your partner"
@@ -492,6 +504,31 @@ private fun DeckEmptyPhase(
                 }
             }
             Spacer(Modifier.height(20.dp))
+        }
+        // P-4: never widened silently. One tap proposes the next distance step within the couple's plan, and
+        // the partner agrees to it like any suggestion; at the plan's farthest, a higher plan reaches farther.
+        when (val offer = session.widenOffer) {
+            is PsyncWidenOffer.Widen -> {
+                val label = formatDistanceForUnit(offer.radiusMeters, fallbackLabel = null, distanceUnit = distanceUnit)
+                SecondaryButton("Widen to $label", PsyncSessionTags.WIDEN_DISTANCE_BUTTON) { scope.launch { stateHolder.widenDistance() } }
+                Spacer(Modifier.height(10.dp))
+            }
+            PsyncWidenOffer.Upgrade -> {
+                Text(
+                    text = "That's as far as your plan reaches. Upgrade to look farther.",
+                    color = PynapliColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                PynapliPill(
+                    text = "See plans",
+                    selected = true,
+                    onClick = onOpenStore,
+                    modifier = Modifier.testTag(PsyncSessionTags.WIDEN_UPGRADE_BUTTON),
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            PsyncWidenOffer.None -> Unit
         }
         SecondaryButton("Change filters", PsyncSessionTags.EDIT_FILTERS_BUTTON) { editingFilters = true }
         Spacer(Modifier.height(10.dp))
@@ -555,6 +592,7 @@ private fun ColumnScope.ActivePhase(
     distanceUnit: String,
     onOpenProfile: (SwipeCardDto) -> Unit,
     timeLeft: String?,
+    viewerTags: ProfileTagSet?,
 ) {
     val remaining = state.remainingCards
     val actedCount = state.deck.size - remaining.size
@@ -625,6 +663,8 @@ private fun ColumnScope.ActivePhase(
     var requestedAction by remember { mutableStateOf<String?>(null) }
     val cards = remember(remaining) { remaining.map { it.card } }
     val tokens = remember(remaining) { remaining.associate { it.userId to it.cardToken } }
+    // P-4 L4: the next cards' photos load before they reach the top, as on the Swipe deck.
+    SwipeImagePrefetchEffect(cards = cards)
 
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         SwipeCardStack(
@@ -639,6 +679,7 @@ private fun ColumnScope.ActivePhase(
             onSwiped = { card, action ->
                 tokens[card.userId]?.let { token -> scope.launch { stateHolder.submitAction(token, action) } }
             },
+            viewerTags = viewerTags,
         )
     }
     Spacer(Modifier.height(16.dp))

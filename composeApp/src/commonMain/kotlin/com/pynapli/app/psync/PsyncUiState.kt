@@ -1,6 +1,7 @@
 package com.pynapli.app.psync
 
 import androidx.compose.runtime.Immutable
+import com.pynapli.shared.distance.DiscoveryRadiusSteps
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.PsyncDeckCardDto
 import com.pynapli.shared.network.dto.PsyncRecapDto
@@ -101,6 +102,8 @@ data class PsyncSessionUi(
     val endsAt: String? = null,
     // P-2: the largest deck the couple's plan allows, before the deal. Null: the server didn't say.
     val maxDeckSize: Int? = null,
+    // P-4: the farthest radius the couple's plan reaches, before the deal. Null: the server didn't say.
+    val maxRadiusMeters: Int? = null,
 ) {
     val phase: PsyncPhase
         get() =
@@ -124,6 +127,20 @@ data class PsyncSessionUi(
     /** The partner changed the filters and the viewer has not answered yet. */
     val partnerSuggestedChanges: Boolean
         get() = status == "configuring" && !viewerApproved && partnerApproved
+
+    /**
+     * P-4: the one-tap distance suggestion the deck-empty screen offers. The next radius step within the
+     * couple's plan reach; at the plan's farthest (short of the largest step) the Store; else nothing.
+     */
+    val widenOffer: PsyncWidenOffer
+        get() {
+            val next = DiscoveryRadiusSteps.nextWiderWithin(filters.radiusMeters, maxRadiusMeters)
+            return when {
+                next != null -> PsyncWidenOffer.Widen(next)
+                maxRadiusMeters != null && maxRadiusMeters < DiscoveryRadiusSteps.MAX_METERS -> PsyncWidenOffer.Upgrade
+                else -> PsyncWidenOffer.None
+            }
+        }
 
     /** The setup in plain words, one line per fact, for both the inviter and the invitee. */
     fun setupSummary(distanceUnit: String): List<String> =
@@ -215,7 +232,22 @@ fun PsyncSessionDto.toUi(viewerUserId: String?): PsyncSessionUi {
         deckEmpty = deckEmpty,
         endsAt = expiresAt.takeIf { status == "active" || status == "paused" },
         maxDeckSize = maxDeckSize,
+        maxRadiusMeters = maxRadiusMeters,
     )
+}
+
+/** P-4: what "Widen distance" can offer on the deck-empty screen. */
+sealed interface PsyncWidenOffer {
+    /** Suggest [radiusMeters] (the partner approves it, as any suggestion). */
+    data class Widen(
+        val radiusMeters: Int,
+    ) : PsyncWidenOffer
+
+    /** Already at the plan's farthest: a higher plan reaches farther. */
+    data object Upgrade : PsyncWidenOffer
+
+    /** Already at the largest radius: nothing to offer. */
+    data object None : PsyncWidenOffer
 }
 
 /**
