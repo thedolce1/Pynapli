@@ -68,7 +68,7 @@ internal class PsyncLifecycleActions(
             }
             requirePsyncTravelAllowed(location, policy)
             // P-4 M2: no farther than the couple's plan reach (refused, never clamped behind their backs).
-            reach.requireRadiusAllowed(userId, request.filters)
+            reach.requireRadiusAllowed(userId, listOf(userId, link.partnerUserId), request.filters)
             // "Limited Psync sessions", per couple (founder decision 2026-12-05, F3): the couple shares one
             // allowance whoever starts. Plans are 2-for-1 for linked couples (a member's entitlement already
             // includes their linked partner's subscription), so the initiator's policy is the couple's plan.
@@ -171,7 +171,9 @@ internal class PsyncLifecycleActions(
     ): PsyncSessionDto {
         // The re-suggested filters are validated and age-gated for the suggester, like the first set.
         requirePsyncFiltersAllowed(request.filters) { ageVerified(userId) }
-        val existing = repository.findById(sessionId)
+        // Only a participant's suggestion is checked against the plan: anyone else falls through to the
+        // repository's refusal, so a plan check never answers for a session the caller isn't in.
+        val existing = repository.findById(sessionId)?.takeIf { session -> session.participants.any { it.userId == userId } }
         existing
             ?.participants
             ?.filter { it.userId != userId }
@@ -185,7 +187,7 @@ internal class PsyncLifecycleActions(
             }
         }
         // P-4 M2: the suggested radius is held to the couple's plan reach too (the initiator's plan).
-        existing?.initiatorUserId?.let { initiator -> reach.requireRadiusAllowed(initiator, request.filters) }
+        existing?.let { session -> reach.requireRadiusAllowed(session.initiatorUserId, session.participants.map { it.userId }, request.filters) }
         val filtersJson =
             json.encodeToString(
                 SwipeDeckRequestDto.serializer(),

@@ -22,9 +22,13 @@ data class PsyncPeekTags(
  * - Same session, both actors: a decision made with someone else (a former partner) never counts, and
  *   a lone decision by one partner never removes a card for the couple (the other partner never got
  *   to answer it, so it comes back).
- * - Any session status: a cancelled session's decisions were still both made.
- * - Only removes cards; it reads nothing either partner can't already see of their own deck, and its
- *   only effect is that a card both of them already answered is not dealt to them again.
+ * - Only sessions BOTH partners answered all the way through (completed, and each answered every dealt
+ *   card). There the results already tell each partner what the other did with a card they liked (no
+ *   "You both liked", no match: the partner passed). In a session left midway nothing has said whether
+ *   the partner passed a card or never reached it, and a card going missing next time would: those
+ *   cards come back. A card dropped mid-session (a later block) leaves the session uncounted: safe side.
+ * - Only removes cards; its only effect is that a card both of them already answered, in a session whose
+ *   results they have seen, is not dealt to them again.
  *
  * Index: `idx_psync_session_actions_actor_target` (V162) finds [userA]'s decisions; the join reaches
  * [userB]'s through the decision unique key (session, actor, target).
@@ -45,13 +49,26 @@ internal suspend fun DataSource.psyncCoupleAnsweredTargets(
                   ON b.session_id = a.session_id
                  AND b.target_user_id = a.target_user_id
                  AND b.actor_user_id = ?
+                JOIN psync_sessions s
+                  ON s.id = a.session_id
+                 AND s.status = 'completed'
+                 AND (SELECT COUNT(*) FROM psync_session_actions xa
+                      WHERE xa.session_id = s.id AND xa.actor_user_id = a.actor_user_id)
+                     >= (SELECT COUNT(*) FROM psync_session_cards ca WHERE ca.session_id = s.id)
+                 AND (SELECT COUNT(*) FROM psync_session_actions xb
+                      WHERE xb.session_id = s.id AND xb.actor_user_id = b.actor_user_id)
+                     >= (SELECT COUNT(*) FROM psync_session_cards cb WHERE cb.session_id = s.id)
                 WHERE a.actor_user_id = ?
+                  AND a.created_at >= ?
                   AND GREATEST(a.created_at, b.created_at) >= ?
                 """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, userB)
                 statement.setObject(2, userA)
-                statement.setTimestamp(3, Timestamp.from(since))
+                // Sargable lower bound for the V162 index: a session's two decisions are never further
+                // apart than a session lives, far less than this margin.
+                statement.setTimestamp(3, Timestamp.from(since.minus(PSYNC_ANSWERED_EXCLUSION_WINDOW)))
+                statement.setTimestamp(4, Timestamp.from(since))
                 statement.executeQuery().use { rs ->
                     buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
                 }

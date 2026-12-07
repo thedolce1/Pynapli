@@ -222,7 +222,7 @@ class PsyncSessionService(
                 // P-4: and how far it may reach, for the deck-empty screen's "Widen distance".
                 copy(
                     maxDeckSize = initiator?.let { maxDeckSizeFor(it) },
-                    maxRadiusMeters = initiator?.let { reach.maxRadiusMetersFor(it) },
+                    maxRadiusMeters = initiator?.let { reach.maxRadiusMetersFor(it, participants.mapNotNull { p -> runCatching { UUID.fromString(p.userId) }.getOrNull() }) },
                 )
             } else {
                 this

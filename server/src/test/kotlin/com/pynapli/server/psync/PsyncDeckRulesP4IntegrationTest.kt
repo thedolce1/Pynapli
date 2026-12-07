@@ -184,7 +184,7 @@ class PsyncDeckRulesP4IntegrationTest :
             }
         }
 
-        "the deal reaches no farther than the couple's plan: Select reaches the agreed radius, a lapsed plan its reach" {
+        "the deal reaches no farther than the couple's plan: Select reaches the agreed radius, a lapsed plan is refused visibly" {
             runBlocking {
                 val (initiator, partner) = linkedCouple()
                 val near = person("Near", latitudeOffset = 0.05)
@@ -199,10 +199,16 @@ class PsyncDeckRulesP4IntegrationTest :
                 assertEquals(setOf(near, far), svc.deckIds(selectSession, partner))
                 svc.leave(selectSession, initiator)
 
-                // Agreed at 250 km on Select, then the plan lapses before the next deal: dealt at the Free reach.
+                // Agreed at 250 km on Select, then the plan lapses before the deal: refused, never clamped, and
+                // the Start taps are undone so the couple can agree a smaller distance.
                 val sessionId = UUID.fromString(svc.create(initiator, CreatePsyncSessionRequestDto(wide, 10)).id)
                 svc.accept(sessionId, partner)
                 dataSource.p4Exec("UPDATE subscriptions SET status = 'expired', current_period_end = now() - interval '1 minute' WHERE user_id = ?", initiator)
+                svc.start(sessionId, initiator)
+                assertEquals(PSYNC_DISTANCE_NOT_ALLOWED, assertFailsWith<PsyncException> { svc.start(sessionId, partner) }.code)
+                assertEquals("ready", svc.get(sessionId, initiator).status)
+                svc.suggestFilters(sessionId, partner, SuggestPsyncFiltersRequestDto(SwipeDeckRequestDto(radiusMeters = 100_000)))
+                svc.accept(sessionId, initiator)
                 svc.start(sessionId, initiator)
                 svc.start(sessionId, partner)
                 assertEquals(setOf(near), svc.deckIds(sessionId, initiator))
@@ -237,6 +243,13 @@ class PsyncDeckRulesP4IntegrationTest :
                     }.code,
                 )
                 assertEquals(100_000, svc.get(sessionId, partner).filters.radiusMeters, "a refused suggestion changes nothing")
+                // Someone outside the session learns nothing about the couple's plan from a suggestion.
+                val outsider = person("Outsider")
+                val outsiderRefusal =
+                    assertFailsWith<PsyncException> {
+                        svc.suggestFilters(sessionId, outsider, SuggestPsyncFiltersRequestDto(SwipeDeckRequestDto(radiusMeters = 250_000)))
+                    }
+                assertTrue(outsiderRefusal.code != PSYNC_DISTANCE_NOT_ALLOWED, "refused as a non-participant, before any plan check")
                 svc.leave(sessionId, initiator)
 
                 // 2-for-1: the partner's Select is the couple's plan, whoever creates.
@@ -248,27 +261,26 @@ class PsyncDeckRulesP4IntegrationTest :
 
         // ---- M12: cards both partners answered stay out for 30 days -------------------------------------
 
-        "a card both partners answered stays out of the next deck; a lone decision or an unanswered card comes back" {
+        "a session both partners answered all the way through keeps its cards out of the next deck; a newcomer is dealt" {
             runBlocking {
                 val (initiator, partner) = linkedCouple()
                 val bothPassed = person("BothPassed")
-                val loneDecision = person("Lone")
-                val unanswered = person("Unanswered")
                 val disagreed = person("Disagreed")
-                val ranker = FixedRanker(listOf(bothPassed, loneDecision, unanswered, disagreed))
+                val candidates = mutableListOf(bothPassed, disagreed)
+                val ranker = FixedRanker(candidates)
                 val svc = service(ranker)
 
                 val first = svc.dealt(initiator, partner)
                 svc.answer(first, initiator, bothPassed, "pass")
                 svc.answer(first, partner, bothPassed, "pass")
-                svc.answer(first, initiator, loneDecision, "pass")
                 svc.answer(first, initiator, disagreed, "like")
                 svc.answer(first, partner, disagreed, "pass")
-                svc.leave(first, initiator)
+                assertEquals("completed", svc.get(first, initiator).status)
 
+                val newcomer = person("Newcomer").also { candidates += it }
                 val second = svc.dealt(initiator, partner)
-                assertEquals(setOf(loneDecision, unanswered), svc.deckIds(second, initiator))
-                assertEquals(setOf(loneDecision, unanswered), svc.deckIds(second, partner))
+                assertEquals(setOf(newcomer), svc.deckIds(second, initiator))
+                assertEquals(setOf(newcomer), svc.deckIds(second, partner))
                 // Left out before ranking, so they never take a slot of the oversampled rank.
                 assertEquals(setOf(bothPassed, disagreed), ranker.excludedSeen.last())
                 // Psync passes and lone likes are not solo Swipe decisions: nothing reached swipe_actions.
@@ -279,12 +291,30 @@ class PsyncDeckRulesP4IntegrationTest :
             }
         }
 
+        "a session left before both partners finished keeps nothing out: a missing card would say what the partner did" {
+            runBlocking {
+                val (initiator, partner) = linkedCouple()
+                val answeredByBoth = person("AnsweredByBoth")
+                val lone = person("Lone")
+                val unanswered = person("Unanswered")
+                val svc = service(FixedRanker(listOf(answeredByBoth, lone, unanswered)))
+
+                val first = svc.dealt(initiator, partner)
+                svc.answer(first, initiator, answeredByBoth, "like")
+                svc.answer(first, partner, answeredByBoth, "pass")
+                svc.answer(first, initiator, lone, "pass")
+                svc.leave(first, initiator)
+
+                val second = svc.dealt(initiator, partner)
+                assertEquals(setOf(answeredByBoth, lone, unanswered), svc.deckIds(second, initiator))
+            }
+        }
+
         "decisions the partners made in different sessions never add up to a both-answered card" {
             runBlocking {
                 val (initiator, partner) = linkedCouple()
                 val target = person("Target")
-                val other = person("Other")
-                val svc = service(FixedRanker(listOf(target, other)))
+                val svc = service(FixedRanker(listOf(target)))
 
                 val first = svc.dealt(initiator, partner)
                 svc.answer(first, initiator, target, "pass")
@@ -302,13 +332,14 @@ class PsyncDeckRulesP4IntegrationTest :
             runBlocking {
                 val (initiator, partner) = linkedCouple()
                 val target = person("Target")
-                val other = person("Other")
-                val svc = service(FixedRanker(listOf(target, other)))
+                val candidates = mutableListOf(target)
+                val svc = service(FixedRanker(candidates))
 
                 val first = svc.dealt(initiator, partner)
                 svc.answer(first, initiator, target, "pass")
                 svc.answer(first, partner, target, "like")
-                svc.leave(first, initiator)
+                assertEquals("completed", svc.get(first, initiator).status)
+                candidates += person("Other")
                 val second = svc.dealt(initiator, partner)
                 assertFalse(target in svc.deckIds(second, initiator))
                 svc.leave(second, initiator)
@@ -320,6 +351,16 @@ class PsyncDeckRulesP4IntegrationTest :
                 )
                 val third = svc.dealt(initiator, partner)
                 assertTrue(target in svc.deckIds(third, initiator), "the 30 days are over")
+            }
+        }
+        "the production generator leaves the both-answered cards out of the rank itself, before the limit" {
+            runBlocking {
+                val (initiator, partner) = linkedCouple()
+                val excluded = person("Excluded")
+                val kept = person("Kept")
+                val ranked =
+                    realRanker().rankStrictDeckForCouple(initiator, partner, SwipeDeckRequestDto(radiusMeters = 25_000), 10, setOf(excluded, partner))
+                assertEquals(setOf(kept.toString()), ranked.mapTo(HashSet()) { it.userId })
             }
         }
 

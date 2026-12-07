@@ -22,8 +22,9 @@ internal val PSYNC_ANSWERED_EXCLUSION_WINDOW: Duration = Duration.ofDays(30)
  * couple's (plans are 2-for-1 for linked couples), and the reach is solo Swipe's for that plan:
  *
  * - Select: the largest radius step (500 km), as Swipe; Travel-mode Psync stays Select-only.
- * - Free and Social: the contact reach (`DestinationReachPolicy.contactReachMetersFor`: max(100 km, the
- *   initiator's home sparse radius)), the distance solo Swipe lets them like without a tie. Without the
+ * - Free and Social: the larger of the two partners' contact reaches (`DestinationReachPolicy.contactReachMetersFor`:
+ *   max(100 km, the member's home sparse radius)). Taking the larger keeps one partner's own blocks and
+ *   hides (which shape their sparse radius) from deciding a value the other partner sees. Without the
  *   policy wired, the flat 100 km floor.
  * - No subscription service (tests, local wiring): null, no cap beyond the Swipe maximum.
  *
@@ -33,35 +34,33 @@ internal class PsyncReach(
     private val subscriptionService: SubscriptionService?,
     private val destinationReachPolicy: DestinationReachPolicy?,
 ) {
-    suspend fun maxRadiusMetersFor(initiatorUserId: UUID): Int? {
+    suspend fun maxRadiusMetersFor(
+        initiatorUserId: UUID,
+        coupleUserIds: Collection<UUID>,
+    ): Int? {
         val policy = subscriptionService?.getPolicy(initiatorUserId) ?: return null
         if (policy.tier == SubscriptionTier.SELECT) return DiscoveryRadiusSteps.MAX_METERS
-        return destinationReachPolicy?.contactReachMetersFor(initiatorUserId) ?: DestinationReachPolicy.REACH_METERS
+        val policyReach = destinationReachPolicy ?: return DestinationReachPolicy.REACH_METERS
+        var widest = 0
+        for (member in (coupleUserIds + initiatorUserId).distinct()) {
+            widest = maxOf(widest, policyReach.contactReachMetersFor(member) ?: DestinationReachPolicy.REACH_METERS)
+        }
+        return widest
     }
 
     /**
-     * Refuses (PSYNC_DISTANCE_NOT_ALLOWED, the deck-size pattern) a create or suggestion whose radius, as the
-     * deal would snap it, is beyond the couple's reach. Never clamped silently: both partners agree to the
-     * setup they see.
+     * Refuses (PSYNC_DISTANCE_NOT_ALLOWED, the deck-size pattern) a radius, as the deal would snap it,
+     * beyond the couple's reach. Used at create, at suggest, and again at the deal: the reach can shrink
+     * after both agreed (a plan lapsed, the home area filled up), and the deal then refuses visibly (the
+     * Start taps are undone and the setup offers a smaller distance or See plans), never clamped behind
+     * their backs.
      */
     suspend fun requireRadiusAllowed(
         initiatorUserId: UUID,
+        coupleUserIds: Collection<UUID>,
         filters: SwipeDeckRequestDto,
     ) {
-        val max = maxRadiusMetersFor(initiatorUserId) ?: return
+        val max = maxRadiusMetersFor(initiatorUserId, coupleUserIds) ?: return
         if (DiscoveryRadiusSteps.snapUp(filters.radiusMeters) > max) throw PsyncException(PSYNC_DISTANCE_NOT_ALLOWED)
-    }
-
-    /**
-     * The filters the deal ranks with: the agreed ones, the radius capped at the couple's reach as it is at
-     * the deal. Only lowers a radius that create or suggest already accepted, for a plan that has since
-     * lapsed; the deal gains no new refusal.
-     */
-    suspend fun dealFilters(
-        initiatorUserId: UUID,
-        filters: SwipeDeckRequestDto,
-    ): SwipeDeckRequestDto {
-        val max = maxRadiusMetersFor(initiatorUserId) ?: return filters
-        return if (DiscoveryRadiusSteps.snapUp(filters.radiusMeters) > max) filters.copy(radiusMeters = max) else filters
     }
 }

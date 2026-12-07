@@ -42,9 +42,10 @@ internal class PsyncDeckCoordinator(
         val generator = deckGenerator ?: throw PsyncException(PSYNC_DECK_EMPTY)
 
         val oversample = (session.deckSize * 2).coerceAtMost(PSYNC_MAX_RANK_LIMIT)
-        // P-4 M2: the agreed filters, strictly (the Psync rank never relaxes), with the radius held to the
-        // couple's plan reach as it is now (a plan that lapsed since the setup deals no farther than it allows).
-        val dealFilters = reach?.dealFilters(session.initiatorUserId, session.filters) ?: session.filters
+        // P-4 M2: the agreed filters, strictly (the Psync rank never relaxes). A radius beyond the couple's
+        // reach as it is now (a plan lapsed since the setup) is refused visibly, never clamped.
+        reach?.requireRadiusAllowed(session.initiatorUserId, listOf(session.initiatorUserId, partnerId), session.filters)
+        val dealFilters = session.filters
         // P-4 M12: cards both partners answered in an earlier session within 30 days stay out. Only cards
         // BOTH answered, in the same session: a lone decision never removes a card for the couple, and a
         // card neither reached comes back. Read before ranking so they never take an oversampled slot.
