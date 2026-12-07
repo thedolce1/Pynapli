@@ -187,6 +187,19 @@ class SwipeService(
                 runCatching { UUID.fromString(text) }.getOrNull() ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
             }
         if (pairSessionId != null) return pairLikeBack(viewerUserId, targetUserId, pairSessionId, policy, likeCap)
+        return individualLikeBack(viewerUserId, targetUserId, policy, likeCap)
+    }
+
+    /**
+     * A like-back of one liker (no `pairSessionId`, or a couple's card whose pair is no longer shown to the
+     * viewer, P-5 L9a). The like cap was already checked by [likeBack].
+     */
+    private suspend fun individualLikeBack(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        policy: com.pynapli.server.subscriptions.EntitlementPolicy?,
+        likeCap: SwipeLikeCap?,
+    ): SwipeActionResponseDto {
         if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("INVALID_SWIPE_TARGET")
         // Someone hiding from the viewer: the same answer as when there is no like to answer.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
@@ -260,6 +273,11 @@ class SwipeService(
         val result =
             repository.pairLikeBack(viewerUserId, sessionId, gated, travelLocationId, likeCap, clock.instant())
                 ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
+        // P-5 L9a: the pair is no longer shown to the viewer (a partner's partner_visibility changed since the
+        // card was folded), so the feed now shows each like on its own. The tap answers the card's own person
+        // as an individual like-back (no mirror either: mirrorPsyncPairMatch reads the same rule), and the
+        // client names exactly who matched (likeBackFeedback), as for any partial answer.
+        if (result.pairNotShown) return individualLikeBack(viewerUserId, cardActorUserId, policy, likeCap)
         if (result.likeCapReached) throw outOfLikes()
         result.matches.keys.forEach { partner -> contactBlockVisibility?.noteActToward(viewerUserId, partner) }
         sideEffects.deliverPlanned(result.sideEffects)

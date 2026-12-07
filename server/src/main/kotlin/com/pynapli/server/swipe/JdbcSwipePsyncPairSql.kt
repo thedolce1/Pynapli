@@ -2,6 +2,7 @@ package com.pynapli.server.swipe
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockPairsForTransaction
+import com.pynapli.server.discovery.CoupleVerifiedFilterSql
 import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
@@ -27,6 +28,8 @@ data class PairLikeBackResult(
     val sideEffects: List<MatchSideEffect>,
     val newlyMatched: Set<UUID> = emptySet(),
     val likeCapReached: Boolean = false,
+    // P-5 L9a: the pair is no longer shown to the viewer (psyncPairShownTo); nothing was written.
+    val pairNotShown: Boolean = false,
 )
 
 /**
@@ -148,6 +151,37 @@ internal fun Connection.hasLivePass(
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
+/**
+ * Psync P-5 L9a: the couple [partnerUserIds] counts as a pair toward [viewerUserId] only while EVERY
+ * partner's partner_visibility lets the viewer see their linked partner
+ * (CoupleVerifiedFilterSql.ownerShowsPartnerToViewer, the predicate the "liked you together" fold and the
+ * together-match moment read). Read now, inside the caller's transaction: a `matches_only` partner the
+ * viewer has just matched in this transaction shows their partner. A partner with no settings row reads as
+ * the column default ('public'), as the fold does.
+ */
+internal fun Connection.psyncPairShownTo(
+    viewerUserId: UUID,
+    partnerUserIds: Collection<UUID>,
+): Boolean {
+    val partners = partnerUserIds.distinct()
+    if (partners.isEmpty()) return false
+    return prepareStatement(
+        """
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM discovery_settings pair_ds
+            CROSS JOIN (SELECT ?::uuid AS id) AS pair_viewer
+            WHERE pair_ds.user_id = ANY(?::uuid[])
+              AND NOT ${CoupleVerifiedFilterSql.ownerShowsPartnerToViewer(settings = "pair_ds", owner = "pair_ds.user_id", viewer = "pair_viewer.id")}
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, viewerUserId)
+        statement.setArray(2, createArrayOf("uuid", partners.toTypedArray()))
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+}
+
 private fun Connection.togetherOpen(userId: UUID): Boolean =
     prepareStatement("SELECT COALESCE(together_enabled, false) FROM discovery_settings WHERE user_id = ?").use { statement ->
         statement.setObject(1, userId)
@@ -186,7 +220,8 @@ internal fun Connection.insertTogetherMatchRow(
  * and answerable, the other partner is matched too and the together row is written: exactly what
  * resolution would have made had the viewer liked first. A live Swipe pass by the viewer on the other
  * partner stops it (they said no to that person). Not together-open: nothing here; the other partner's
- * like stays pending and the card keeps offering it.
+ * like stays pending and the card keeps offering it. Nor when the pair is not shown to the viewer
+ * (psyncPairShownTo, P-5 L9a).
  *
  * Returns the other partner's match and its announcement when one was made (or already existed); null
  * when nothing applies. No like row is written for the viewer toward the other partner and nothing is
@@ -207,6 +242,10 @@ internal fun Connection.mirrorPsyncPairMatch(
     if (!togetherOpen(viewerUserId)) return null
     if (!psyncPartnerAnswerable(viewerUserId, partner, pair.sessionId)) return null
     if (hasLivePass(viewerUserId, partner)) return null
+    // P-5 L9a: the two count as a pair toward the viewer only while both partners' partner_visibility lets
+    // the viewer see their partner (the fold's and the moment's rule). Otherwise nothing is mirrored: only
+    // the matched partner is matched, the other's like stays answerable on its own, no together row.
+    if (!psyncPairShownTo(viewerUserId, participants)) return null
     val existing = findMatchBetween(viewerUserId, partner)
     val partnerMatch = existing ?: upsertMatch(viewerUserId, partner, matchIdFactory)
     // L4: the together row only while the couple is still linked; after an unlink both matches stand as
@@ -232,6 +271,7 @@ data class PsyncPairMirror(
  * every like-back gate is checked here, under the Swipe pair locks for the viewer and each of them,
  * taken in sorted order (as Swipe and resolution take them).
  *
+ * - The pair no longer shown to the viewer (P-5 L9a, psyncPairShownTo): rolled back, `pairNotShown`.
  * - Nobody answerable: rolled back, null. The service has already answered OUT_OF_LIKES for a used-up cap
  *   before anything about the partners was read, so reading them first here leaks nothing.
  * - The like cap (Free) is counted ONCE for the card, and only when a new like will be recorded: some
@@ -255,6 +295,13 @@ internal fun Connection.pairLikeBackTransaction(
     if (partners.isEmpty()) return null
     inTransaction {
         lockPairsForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, partners.map { viewerUserId to it })
+        // P-5 L9a: a pairSessionId (cached while the card was folded) is honoured only while the pair is still
+        // shown to the viewer. Otherwise nothing is written or counted here; the service answers the card's
+        // own person as an individual like-back.
+        if (!psyncPairShownTo(viewerUserId, psyncSessionParticipantIds(sessionId))) {
+            rollback()
+            return PairLikeBackResult(matches = emptyMap(), together = false, sideEffects = emptyList(), pairNotShown = true)
+        }
         val answerable = partners.filter { psyncPartnerAnswerable(viewerUserId, it, sessionId) }
         if (answerable.isEmpty()) {
             rollback()
