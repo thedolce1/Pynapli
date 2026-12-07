@@ -24,7 +24,7 @@ internal data class SwipeCardIdentity(
     /** The soonest announced trip into the viewer's own area (the Grid's Visiting soon rule); none on Psync. */
     val visitingFrom: LocalDate? = null,
     val visitingUntil: LocalDate? = null,
-    /** What the profile peek shows of their tags (never boundaries); empty on a Psync card. */
+    /** What the profile peek shows of their tags (never boundaries); empty in a Psync snapshot (each deck read fills them, P-4). */
     val lifestyleTags: List<String> = emptyList(),
     val experienceLevel: String? = null,
     val logisticsTags: List<String> = emptyList(),

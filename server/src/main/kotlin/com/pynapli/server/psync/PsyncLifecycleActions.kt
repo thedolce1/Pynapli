@@ -26,6 +26,8 @@ internal class PsyncLifecycleActions(
     private val json: Json,
     // Lifestyle tags in Psync filters need an age-verified suggester (null in tests: allowed).
     private val viewerTrustRepository: com.pynapli.server.grid.GridViewerTrustRepository? = null,
+    // P-4 M2: the radius a setup may ask for is capped at the couple's plan reach (the initiator's plan).
+    private val reach: PsyncReach = PsyncReach(subscriptionService, null),
 ) {
     private suspend fun ageVerified(userId: UUID): Boolean = viewerTrustRepository?.isAgeVerified(userId) ?: true
 
@@ -65,6 +67,8 @@ internal class PsyncLifecycleActions(
                 throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
             requirePsyncTravelAllowed(location, policy)
+            // P-4 M2: no farther than the couple's plan reach (refused, never clamped behind their backs).
+            reach.requireRadiusAllowed(userId, request.filters)
             // "Limited Psync sessions", per couple (founder decision 2026-12-05, F3): the couple shares one
             // allowance whoever starts. Plans are 2-for-1 for linked couples (a member's entitlement already
             // includes their linked partner's subscription), so the initiator's policy is the couple's plan.
@@ -180,6 +184,8 @@ internal class PsyncLifecycleActions(
                 throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
         }
+        // P-4 M2: the suggested radius is held to the couple's plan reach too (the initiator's plan).
+        existing?.initiatorUserId?.let { initiator -> reach.requireRadiusAllowed(initiator, request.filters) }
         val filtersJson =
             json.encodeToString(
                 SwipeDeckRequestDto.serializer(),

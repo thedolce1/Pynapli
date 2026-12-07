@@ -51,8 +51,12 @@ class PsyncSessionService(
     photoEligibility: com.pynapli.server.media.MediaThumbnailRepository? = null,
     // S2-7: Psync card dots follow the Swipe surface's presence rule (null: the plain Redis answer).
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // P-4 M2: the couple's reach is solo Swipe's contact reach for the initiator's plan (null: the flat
+    // 100 km floor for Free and Social; Select is always the largest step).
+    destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
+    private val reach = PsyncReach(subscriptionService, destinationReachPolicy)
 
     // P-2: the deck-size cap the setup screens offer (the initiator's plan, which is the couple's).
     private val maxDeckSizeFor: suspend (UUID) -> Int? = { userId -> subscriptionService?.getPolicy(userId)?.psyncMaxDeckSize }
@@ -70,6 +74,7 @@ class PsyncSessionService(
             contactBlockVisibility = contactBlockVisibility,
             photoEligibility = photoEligibility,
             presenceVisibility = presenceVisibility,
+            reach = reach,
         )
     private val activeSessions =
         PsyncActiveSessionActions(
@@ -102,6 +107,7 @@ class PsyncSessionService(
             clock = clock,
             json = json,
             viewerTrustRepository = viewerTrustRepository,
+            reach = reach,
         )
 
     suspend fun create(
@@ -213,7 +219,11 @@ class PsyncSessionService(
         val withCap =
             if (beforeTheDeal) {
                 val initiator = runCatching { UUID.fromString(initiatorUserId) }.getOrNull()
-                copy(maxDeckSize = initiator?.let { maxDeckSizeFor(it) })
+                // P-4: and how far it may reach, for the deck-empty screen's "Widen distance".
+                copy(
+                    maxDeckSize = initiator?.let { maxDeckSizeFor(it) },
+                    maxRadiusMeters = initiator?.let { reach.maxRadiusMetersFor(it) },
+                )
             } else {
                 this
             }

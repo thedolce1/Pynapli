@@ -180,6 +180,25 @@ interface PsyncSessionRepository {
     ): Set<UUID> = emptySet()
 
     /**
+     * P-4 M12: the targets [userA] and [userB] BOTH answered (like, Pineapple Like or pass) in the same
+     * earlier Psync session, the later of the two decisions at or after [since]. Whatever link row the
+     * session was on: it is the two people. A decision only one of them made is never in it. Abstract on
+     * purpose, so a deck can't forget the rule by omission.
+     */
+    suspend fun coupleAnsweredTargets(
+        userA: UUID,
+        userB: UUID,
+        since: Instant,
+    ): Set<UUID>
+
+    /**
+     * P-4 L4 "In common": [targetUserIds]' own tags, exactly what the profile peek shows anyone (lifestyle,
+     * experience, logistics, intents; never boundaries). Read on every deck read, so a Psync card's In common
+     * is the target's current profile, not the dealt snapshot. Abstract on purpose.
+     */
+    suspend fun peekTagsAmong(targetUserIds: List<UUID>): Map<UUID, PsyncPeekTags>
+
+    /**
      * Of [candidateIds], those that pass the partner filters and "No single men" for every one of
      * [viewers] (PartnerFilterSql.matchingCandidateIds: the partner gate repeated per viewer),
      * [hiddenFromViewerIds] being the union of the people hiding from any of them. Psync passes both

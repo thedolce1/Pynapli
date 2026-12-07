@@ -52,6 +52,10 @@ data class PsyncSessionDto(
     // couple's), sent before the deal so the setup only offers sizes the server will take. Null when the
     // server doesn't say (started or ended sessions, no billing): offer every size; the server still checks.
     val maxDeckSize: Int? = null,
+    // P-4: the farthest radius the couple's plan reaches (the initiator's plan: Free and Social their contact
+    // reach, Select the largest step), sent before the deal so "Widen distance" only proposes a radius the
+    // server will take. Null when the server doesn't say. Only the plan's reach, nothing about anyone.
+    val maxRadiusMeters: Int? = null,
 )
 
 @Serializable

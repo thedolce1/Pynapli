@@ -179,6 +179,7 @@ internal fun psyncStatusFor(code: String): HttpStatusCode =
         -> HttpStatusCode.TooManyRequests
         "PSYNC_NOT_PARTICIPANT",
         "PSYNC_DECK_SIZE_NOT_ALLOWED",
+        "PSYNC_DISTANCE_NOT_ALLOWED",
         "AGE_VERIFICATION_REQUIRED",
         "PSYNC_SESSION_LIMIT_REACHED",
         "PSYNC_TRAVEL_NOT_ALLOWED",

@@ -686,8 +686,13 @@ class ServerDependencies(
                     com.pynapli.server.swipe
                         .JdbcRecentlyDealtLookup(database.dataSource)
                         .let { dealt ->
+                            // P-4 L4: and the ids on the viewer's live Psync deck (Psync writes no solo
+                            // swipe_deck_cards since P-1), under the deck read's own per-viewer bound.
+                            val psyncDeck = com.pynapli.server.psync.PsyncPresenceWatchLookup(database.dataSource, core.contactBlockVisibility)
                             com.pynapli.server.presence.SwipePresenceWatchScope { viewerId, userIds ->
-                                dealt.recentlyDealtAmong(viewerId, userIds)
+                                val solo = dealt.recentlyDealtAmong(viewerId, userIds)
+                                val rest = userIds - solo
+                                if (rest.isEmpty()) solo else solo + psyncDeck.liveDeckAmong(viewerId, rest)
                             }
                         },
                 presenceOfflineScanner = core.presenceOfflineScanner,

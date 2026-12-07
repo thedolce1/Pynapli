@@ -106,6 +106,14 @@ class JdbcPsyncSessionRepository(
         targetUserIds: List<UUID>,
     ): Set<UUID> = dataSource.psyncAlreadySettledTargets(partnerUserIds, targetUserIds)
 
+    override suspend fun coupleAnsweredTargets(
+        userA: UUID,
+        userB: UUID,
+        since: Instant,
+    ): Set<UUID> = dataSource.psyncCoupleAnsweredTargets(userA, userB, since)
+
+    override suspend fun peekTagsAmong(targetUserIds: List<UUID>): Map<UUID, PsyncPeekTags> = dataSource.psyncPeekTagsAmong(targetUserIds)
+
     override suspend fun partnerFilterMatches(
         viewers: List<UUID>,
         candidateIds: List<UUID>,

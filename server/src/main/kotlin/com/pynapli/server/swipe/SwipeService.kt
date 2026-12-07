@@ -119,7 +119,10 @@ class SwipeService(
         viewerUserId: UUID,
         partnerUserId: UUID,
         request: SwipeDeckRequestDto,
-    ): SwipeDeckResponseDto = deckQuery.queryDeck(viewerUserId, request, psyncPartnerUserId = partnerUserId)
+        // P-4: people left out before ranking (both partners answered them in Psync within 30 days).
+        excludedUserIds: Set<UUID> = emptySet(),
+    ): SwipeDeckResponseDto =
+        deckQuery.queryDeck(viewerUserId, request, psyncPartnerUserId = partnerUserId, psyncExcludedUserIds = excludedUserIds)
 
     suspend fun submitAction(
         viewerUserId: UUID,
