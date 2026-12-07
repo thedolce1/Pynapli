@@ -30,10 +30,14 @@ WHERE p.session_id = m.session_id
   AND p.final_dropped_unanswered IS DISTINCT FROM m.max_dropped;
 
 -- ... and freeze their recap counts as they read today, before the decision retention can remove them.
+-- Reviewed is capped at the (equalised) deck size, so no legacy recap says more reviewed than dealt.
 UPDATE psync_session_participants p
-SET final_reviewed = (
-        SELECT COUNT(*) FROM psync_session_actions a
-        WHERE a.session_id = p.session_id AND a.actor_user_id = p.user_id
+SET final_reviewed = LEAST(
+        (
+            SELECT COUNT(*) FROM psync_session_actions a
+            WHERE a.session_id = p.session_id AND a.actor_user_id = p.user_id
+        ),
+        GREATEST(s.deck_size - COALESCE(p.final_dropped_unanswered, 0), 0)
     ),
     final_both_liked = (
         SELECT COUNT(*) FROM (

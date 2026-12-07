@@ -89,12 +89,13 @@ internal object JdbcActivityFeedSql {
          -- Psync P-5 L9a: "liked you together" says the two are a couple, so it names the pair only while
          -- BOTH partners' partner_visibility lets the recipient see their linked partner (the rule a card's
          -- partner mini follows). Checked from both sides on every row, so the two rows of one couple agree
-         -- and neither folds: each like then shows on its own.
+         -- and neither folds: each like then shows on its own. A partner with no settings row reads as the
+         -- column default ('public'), as everywhere else.
          AND ${CoupleVerifiedFilterSql.ownerShowsPartnerToViewer(settings = "actor_settings", owner = "actor.id", viewer = "ae.recipient_user_id")}
-         AND EXISTS (
+         AND NOT EXISTS (
              SELECT 1 FROM discovery_settings pair_settings
              WHERE pair_settings.user_id = pair_user.id
-               AND ${CoupleVerifiedFilterSql.ownerShowsPartnerToViewer(settings = "pair_settings", owner = "pair_user.id", viewer = "ae.recipient_user_id")}
+               AND NOT ${CoupleVerifiedFilterSql.ownerShowsPartnerToViewer(settings = "pair_settings", owner = "pair_user.id", viewer = "ae.recipient_user_id")}
          )
         LEFT JOIN profiles pair_profile
           ON pair_profile.user_id = pair_user.id

@@ -131,16 +131,14 @@ class JdbcMatchCelebrationRepository(
                       AND psm.created_at >= ?
                       -- Psync P-5 L9a: one "match with the two of them" moment says they are a couple, so it
                       -- pairs them only while BOTH partners' partner_visibility lets the viewer see their
-                      -- linked partner; otherwise each match is its own moment.
+                      -- linked partner; otherwise each match is its own moment. A participant with no
+                      -- settings row reads as the column default ('public').
                       AND NOT EXISTS (
                           SELECT 1
                           FROM psync_session_participants owner_pp
-                          LEFT JOIN discovery_settings owner_ds ON owner_ds.user_id = owner_pp.user_id
+                          JOIN discovery_settings owner_ds ON owner_ds.user_id = owner_pp.user_id
                           WHERE owner_pp.session_id = psm.session_id
-                            AND (
-                                owner_ds.user_id IS NULL
-                                OR NOT $PAIR_PARTNER_SHOWN_TO_TARGET_SQL
-                            )
+                            AND NOT $PAIR_PARTNER_SHOWN_TO_TARGET_SQL
                       )
                     """.trimIndent(),
                 ).use { statement ->

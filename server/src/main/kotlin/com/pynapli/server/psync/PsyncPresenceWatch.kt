@@ -17,12 +17,14 @@ import javax.sql.DataSource
  * - a card of a session the viewer takes part in, still live (active or paused), dealt in the last 24
  *   hours (the Swipe bound);
  * - minus a card no longer valid for the couple (psyncInvalidTargets: Swipe's eligibility rule, a block
- *   either way, a hide or a report by either partner), minus someone hiding from the viewer ("Hide from
- *   people you know": the shared deck holds them for the partner, never for this viewer), minus an
+ *   either way, a hide or a report by either partner), minus someone hiding from the viewer or from their
+ *   session partner ("Hide from people you know", P-5 M8: off the shared deck for both), minus an
  *   unmatched pair (the Swipe lookup's rule);
- * - a partner mini only on such a card, as the dealt snapshot shows it, and only when that partner is not
- *   unmatched with, hiding from, blocked either way by, hidden or reported by the viewer, and passes
- *   Swipe's eligibility rule (stricter than the deck read's strip, never looser).
+ * - a partner mini only on such a card, as the dealt snapshot shows it, and only when that partner is still
+ *   the owner's linked partner shown to both session partners (P-5 L9a, the deck read's own rule:
+ *   psyncLinkedPartnersShownToAll), is not unmatched with, hiding from either partner, blocked either way
+ *   by, hidden or reported by the viewer, and passes Swipe's eligibility rule (never looser than the deck
+ *   read).
  *
  * The Swipe surface's own presence gate (PresenceVisibility) still applies on top, as for every Swipe id,
  * so a Psync dot is privacy-equivalent to a Swipe dot.

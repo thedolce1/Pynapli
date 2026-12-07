@@ -29,8 +29,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The edges of "Hide from people you know" (TRUST_AND_SAFETY_SPEC, "Contact Blocks"): per-viewer
- * Psync counts when X answered A's card before the bind; group threads (A's non-message acts never move
+ * The edges of "Hide from people you know" (TRUST_AND_SAFETY_SPEC, "Contact Blocks"): Psync counts, one
+ * for the couple since P-5 (M8), when X answered A's card before the bind; group threads (A's non-message acts never move
  * X's thread, "read" ignores A, A's timer notice is attributed to nobody); the durable read/written
  * exemption, also after a real retention purge; a match X was never shown; the bind/act race in both
  * orders; the flip hiding A's backlog; the bounded settle; tombstone growth; the sweep claim; the
@@ -52,7 +52,7 @@ class ContactBlockEdgesIntegrationTest :
             resolver.resolveRecent()
         }
 
-        "Psync: X passed A's card before the bind; X's deck size stays consistent everywhere and nobody finishes early" {
+        "Psync P-5 M8: X passed A's card before the bind; the card leaves both decks, one size everywhere, and nobody finishes early" {
             runBlocking<Unit> {
                 val graph = ContactBlockTestGraph(dataSource)
                 seedPair()
@@ -70,21 +70,25 @@ class ContactBlockEdgesIntegrationTest :
                 assertEquals(setOf(A), graph.visibility.hiddenFrom(X))
 
                 val deckForX = service.getDeck(sessionId, X)
+                val deckForQ = service.getDeck(sessionId, Q)
                 assertEquals(listOf(OTHER.toString()), deckForX.cards.map { it.card.userId })
-                assertEquals(fullSize, deckForX.deckSize, "the answered hidden card still counts for X")
+                assertEquals(listOf(OTHER.toString()), deckForQ.cards.map { it.card.userId }, "off Q's deck too")
+                assertEquals(fullSize - 1, deckForX.deckSize, "dropped for the couple, answered or not")
+                assertEquals(deckForX.deckSize, deckForQ.deckSize, "the same size for both partners")
                 assertEquals(deckForX.deckSize, service.get(sessionId, X).deckSize, "session DTO agrees")
+                assertEquals(deckForX.deckSize, service.get(sessionId, Q).deckSize)
                 assertEquals(deckForX.deckSize, service.current(X).session?.deckSize)
 
                 val answer = service.submitAction(sessionId, X, SubmitPsyncActionRequestDto(deckForX.cards.single().cardToken, "pass"))
                 assertEquals(deckForX.deckSize, answer.deckSize, "action response agrees")
+                assertEquals(1, answer.actedCount, "the answer on A's card no longer counts")
                 assertFalse(answer.sessionCompleted, "Q hasn't finished")
-                service.act(sessionId, Q, A, "pass")
                 service.act(sessionId, Q, OTHER, "pass")
                 assertEquals(PSYNC_COMPLETED, service.get(sessionId, X).status)
             }
         }
 
-        "Psync: bound before the session; every count X gets leaves A's card out" {
+        "Psync P-5 M8: bound before the session; A is dealt to neither partner and every count agrees" {
             runBlocking<Unit> {
                 val graph = ContactBlockTestGraph(dataSource)
                 seedPair()
@@ -96,11 +100,13 @@ class ContactBlockEdgesIntegrationTest :
                 val service = psync(dataSource, graph, listOf(A, OTHER))
                 val sessionId = service.activeSession(X, Q)
 
-                val forQ = service.getDeck(sessionId, Q).deckSize
-                val forX = service.getDeck(sessionId, X).deckSize
-                assertEquals(forQ - 1, forX)
-                assertEquals(forX, service.get(sessionId, X).deckSize)
-                assertEquals(forQ, service.get(sessionId, Q).deckSize)
+                val forQ = service.getDeck(sessionId, Q)
+                val forX = service.getDeck(sessionId, X)
+                assertEquals(listOf(OTHER.toString()), forQ.cards.map { it.card.userId })
+                assertEquals(forQ.deckSize, forX.deckSize)
+                assertEquals(1, forX.deckSize)
+                assertEquals(forX.deckSize, service.get(sessionId, X).deckSize)
+                assertEquals(forQ.deckSize, service.get(sessionId, Q).deckSize)
             }
         }
 
