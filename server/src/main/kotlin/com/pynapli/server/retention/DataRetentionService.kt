@@ -31,6 +31,17 @@ import javax.sql.DataSource
  * - **Gender lock fingerprints** (V154, S2-4c) past their 12 months: never read once expired.
  * - **Play notification payloads** (`raw_payload`) older than [rtdnPayloadGrace]: the processed
  *   result is kept, the raw purchase JSON is not needed after that.
+ * - **Psync card snapshots** (P-5 M11): [psyncCardSnapshotGrace] after a session ended (completed,
+ *   expired or cancelled), each dealt card's stored `SwipeCardDto` (name, photos, bio, partner mini) is
+ *   cut down to the target id. Nothing reads a snapshot once the session has ended: the recap lists
+ *   together matches from `psync_session_matches` and current profiles, and the M12 exclusion, the
+ *   refund sweep and P-3b like-back read ids and decisions only.
+ * - **Psync decisions and cards** (P-5 M11): [psyncDecisionGrace] after a session ended, its
+ *   `psync_session_actions` and `psync_session_cards` rows are deleted. The recap reads the counts
+ *   frozen at completion (V163); the M12 exclusion looks back 30 days; P-3b like-back reads the
+ *   delivered `swipe_actions` rows, which stay. A session holding a Pineapple Like still owed back
+ *   (never delivered, not yet refunded) waits for the refund sweep. The session row, its participants
+ *   and its `psync_session_matches` stay (recap, Activity, the together-match pairing).
  *
  * Every step deletes in batches of [batchSize] so a backlog never holds long locks.
  */
@@ -40,6 +51,8 @@ class DataRetentionService(
     private val deadSessionGrace: Duration = Duration.ofDays(30),
     private val rtdnPayloadGrace: Duration = Duration.ofDays(90),
     private val batchSize: Int = 500,
+    private val psyncCardSnapshotGrace: Duration = Duration.ofDays(7),
+    private val psyncDecisionGrace: Duration = Duration.ofDays(90),
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -50,6 +63,9 @@ class DataRetentionService(
                 rtdnPayloads = repeatBatches { it.deleteBatch(CLEAR_OLD_RTDN_PAYLOADS, rtdnPayloadGrace.seconds) },
                 pendingSignups = repeatBatches { it.deleteBatch(DELETE_EXPIRED_PENDING_SIGNUPS, 0L) },
                 genderLockFingerprints = repeatBatches { it.deleteBatch(DELETE_EXPIRED_GENDER_LOCK_FINGERPRINTS, 0L) },
+                // Decisions first: a session past both windows is purged whole, never minimised first.
+                psyncDecisionSessions = repeatBatches { it.deleteBatch(PURGE_OLD_PSYNC_DECISIONS, psyncDecisionGrace.seconds) },
+                psyncSnapshotSessions = repeatBatches { it.deleteBatch(MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS, psyncCardSnapshotGrace.seconds) },
             )
         }
 
@@ -193,6 +209,74 @@ class DataRetentionService(
             )
             """.trimIndent()
 
+        // Psync P-5 M11, one batch of ended sessions at a time (V163 idx_psync_sessions_retention). Each
+        // session is marked, so a rerun skips it: idempotent.
+        val MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS =
+            """
+            WITH batch AS (
+                SELECT s.id
+                FROM psync_sessions s
+                WHERE s.status IN ('completed', 'expired', 'cancelled')
+                  AND s.decisions_purged_at IS NULL
+                  AND s.cards_minimised_at IS NULL
+                  AND COALESCE(s.ended_at, s.expires_at) < now() - make_interval(secs => ?)
+                ORDER BY COALESCE(s.ended_at, s.expires_at)
+                LIMIT ?
+                FOR UPDATE OF s SKIP LOCKED
+            ),
+            minimised AS (
+                UPDATE psync_session_cards c
+                SET card_snapshot = jsonb_build_object('userId', c.target_user_id::text, 'displayName', '')
+                WHERE c.session_id IN (SELECT id FROM batch)
+                RETURNING c.id
+            )
+            UPDATE psync_sessions s
+            SET cards_minimised_at = now()
+            WHERE s.id IN (SELECT id FROM batch)
+            """.trimIndent()
+
+        val PURGE_OLD_PSYNC_DECISIONS =
+            """
+            WITH batch AS (
+                SELECT s.id
+                FROM psync_sessions s
+                WHERE s.status IN ('completed', 'expired', 'cancelled')
+                  AND s.decisions_purged_at IS NULL
+                  AND COALESCE(s.ended_at, s.expires_at) < now() - make_interval(secs => ?)
+                  -- A spent Pineapple Like never delivered and not yet refunded keeps its row for the refund
+                  -- sweep (claimUndeliveredPsyncPineappleRefunds).
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM psync_session_actions a
+                      WHERE a.session_id = s.id
+                        AND a.consumed_inventory_id IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM swipe_actions sa
+                            WHERE sa.psync_session_id = a.session_id
+                              AND sa.actor_user_id = a.actor_user_id
+                              AND sa.target_user_id = a.target_user_id
+                        )
+                  )
+                ORDER BY COALESCE(s.ended_at, s.expires_at)
+                LIMIT ?
+                FOR UPDATE OF s SKIP LOCKED
+            ),
+            decisions AS (
+                DELETE FROM psync_session_actions a
+                WHERE a.session_id IN (SELECT id FROM batch)
+                RETURNING a.id
+            ),
+            cards AS (
+                DELETE FROM psync_session_cards c
+                WHERE c.session_id IN (SELECT id FROM batch)
+                RETURNING c.id
+            )
+            UPDATE psync_sessions s
+            SET decisions_purged_at = now(),
+                cards_minimised_at = COALESCE(s.cards_minimised_at, now())
+            WHERE s.id IN (SELECT id FROM batch)
+            """.trimIndent()
+
         val CLEAR_OLD_RTDN_PAYLOADS =
             """
             UPDATE play_store_rtdn_events
@@ -215,8 +299,13 @@ data class DataRetentionSummary(
     val rtdnPayloads: Int,
     val pendingSignups: Int = 0,
     val genderLockFingerprints: Int = 0,
+    // Psync P-5 M11: sessions whose card snapshots were minimised / whose decisions and cards were deleted.
+    val psyncSnapshotSessions: Int = 0,
+    val psyncDecisionSessions: Int = 0,
 ) {
-    val total: Int get() = expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints
+    val total: Int get() =
+        expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
+            psyncSnapshotSessions + psyncDecisionSessions
 }
 
 class DataRetentionWorker(
@@ -239,13 +328,15 @@ class DataRetentionWorker(
                             if (summary.total > 0) {
                                 val resetCodes = summary.passwordResetCodes // a count, not a secret
                                 logger.info(
-                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={}",
+                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
                                     summary.rtdnPayloads,
                                     summary.pendingSignups,
                                     summary.genderLockFingerprints, // a count, never a fingerprint
+                                    summary.psyncSnapshotSessions,
+                                    summary.psyncDecisionSessions,
                                 )
                             }
                         }
