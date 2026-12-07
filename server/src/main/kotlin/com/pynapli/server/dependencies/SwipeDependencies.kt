@@ -150,9 +150,17 @@ internal fun buildSwipeDependencies(
     return SwipeDependencies(
         swipeService = swipeService,
         psyncSessionService = psyncSessionService,
-        // Closes out sessions nobody comes back to (abandoned mid-deck, partner link ended) so
-        // their likes are still delivered. Requests do the same sweep, so 5 minutes is plenty.
-        psyncSessionExpiryWorker = PsyncSessionExpiryWorker(psyncSessionService, intervalMillis = 5 * 60 * 1000L),
+        // P-6 M9: the only global Psync close-out. Requests close out only the caller's own sessions, so this
+        // resolves sessions nobody comes back to (abandoned mid-deck, partner link ended), expires lapsed
+        // invites and refunds undelivered Pineapple Likes for everyone else. Every 30-60 s (30 s plus up to
+        // 30 s of jitter), one replica per tick.
+        psyncSessionExpiryWorker =
+            PsyncSessionExpiryWorker(
+                psyncSessionService,
+                intervalMillis = 30 * 1000L,
+                jobLock = PostgresJobLock(dataSource),
+                maxJitterMillis = 30 * 1000L,
+            ),
         matchCelebrationService =
             com.pynapli.server.swipe.MatchCelebrationService(
                 repository =

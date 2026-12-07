@@ -299,13 +299,28 @@ internal class PsyncActiveSessionActions(
      * Resolve every started session whose deadline has passed (including ones whose partner link
      * ended). Returns how many were resolved. One failing session never blocks the rest.
      */
-    suspend fun resolveOverdue(): Int =
-        repository.listOverdueStartedSessions(clock.instant()).count { overdue ->
+    suspend fun resolveOverdue(): Int = resolveEach(repository.listOverdueStartedSessions(clock.instant()))
+
+    /**
+     * P-6 M9: [resolveOverdue] for [userId]'s own sessions only, on the request path. The background sweep
+     * (PsyncSessionExpiryWorker) resolves everyone else's.
+     */
+    suspend fun resolveOverdueFor(userId: UUID): Int = resolveEach(repository.listOverdueStartedSessionsForUser(userId, clock.instant()))
+
+    /**
+     * Resolve each overdue session and announce it. Only the call that actually completed it announces
+     * (`newlyCompleted`): when the background sweep and a read race for the same session, the loser's
+     * completion is an idempotent no-op and sends nothing, so every side effect fires once. Returns how many
+     * this call completed.
+     */
+    private suspend fun resolveEach(overdueSessions: List<PsyncOverdueSession>): Int =
+        overdueSessions.count { overdue ->
             runCatching {
                 val outcome = resolveAs(overdue.sessionId, overdue.initiatorUserId)
+                val completedHere = outcome is PsyncSessionRepository.CompleteOutcome.Completed && outcome.newlyCompleted
                 // The deadline (or an unlink) resolved it: no partner's own action did.
-                if (outcome is PsyncSessionRepository.CompleteOutcome.Completed) announceResolved(outcome, actingUserId = null)
-                outcome is PsyncSessionRepository.CompleteOutcome.Completed
+                if (completedHere) announceResolved(outcome as PsyncSessionRepository.CompleteOutcome.Completed, actingUserId = null)
+                completedHere
             }.getOrDefault(false)
         }
 
@@ -483,9 +498,9 @@ internal class PsyncActiveSessionActions(
         val live = session.status == PSYNC_STATUS_ACTIVE || (allowPaused && session.status == PSYNC_STATUS_PAUSED)
         if (!live) throw PsyncException("PSYNC_INVALID_STATE")
         // Past its deadline (or its partner link ended): no more swiping. Resolve it now so the
-        // caller's refetch finds the recap.
+        // caller's refetch finds the recap. P-6 M9: only the caller's own overdue sessions, never everyone's.
         if (!session.expiresAt.isAfter(clock.instant())) {
-            resolveOverdue()
+            resolveOverdueFor(userId)
             throw PsyncException("PSYNC_INVALID_STATE")
         }
         return session

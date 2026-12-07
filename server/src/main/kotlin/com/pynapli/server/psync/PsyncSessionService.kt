@@ -103,6 +103,7 @@ class PsyncSessionService(
             events = events,
             pineappleRefunds = pineappleRefunds,
             resolveOverdueStarted = { activeSessions.resolveOverdue() },
+            resolveOverdueStartedFor = { userId -> activeSessions.resolveOverdueFor(userId) },
             travelLocationRepository = travelLocationRepository,
             clock = clock,
             json = json,
@@ -155,7 +156,7 @@ class PsyncSessionService(
                 // P-2: a lapsed invite is refused under the lock. Close it out now (and tell both
                 // partners), so the caller's refetch finds it expired instead of a ready setup that can't
                 // start. Never replaces the refusal.
-                if (refused.code == "PSYNC_INVALID_STATE") runCatching { lifecycle.expireStale() }
+                if (refused.code == "PSYNC_INVALID_STATE") runCatching { lifecycle.expireStaleFor(userId) }
                 throw refused
             }
         return started.forViewer(userId)
