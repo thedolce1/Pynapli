@@ -4,7 +4,6 @@ import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
 import com.pynapli.server.swipe.SwipeLiveLikeSql
 import com.pynapli.server.swipe.SwipeMutualMatchSql
-import com.pynapli.server.swipe.isPairUnmatched
 import com.pynapli.server.swipe.membersInGoodStandingAmong
 import com.pynapli.server.swipe.psyncPairShownTo
 import java.sql.Connection
@@ -91,6 +90,10 @@ internal fun Connection.resolveMatches(
     val invalidTargets = psyncInvalidTargets(listOf(initiator, partner), sharedCandidates)
     // M6: both partners' live Swipe decisions on the candidates, read under the pair locks.
     val liveSwipe = liveSwipeDecisions(listOf(initiator, partner), sharedCandidates)
+    // P-6 M10: the per-target gate reads below, made once for every candidate still valid (a handful of
+    // set-based queries instead of up to eight round trips per target under the locks). Same rules, read at
+    // the same point (after the pair locks); nothing this resolution writes changes them for another target.
+    val gates = resolutionGates(listOf(initiator, partner), sharedCandidates.filterNot { it in invalidTargets })
     val delivered = mutableListOf<PsyncDeliveredLike>()
 
     val matches =
@@ -98,24 +101,24 @@ internal fun Connection.resolveMatches(
             for (target in sharedCandidates) {
                 val aLike = likedByInitiator.getValue(target)
                 val bLike = likedByPartner.getValue(target)
-                // Blocks, hides, reports and ineligibility override all match state (P-1). blockedBetween
-                // is the original block check, kept as a backstop.
+                // Blocks, hides, reports and ineligibility override all match state (P-1). The block read is
+                // the original block check (blockedBetween), kept as a backstop.
                 if (target in invalidTargets) continue
-                if (blockedBetween(target, initiator) || blockedBetween(target, partner)) continue
+                if (target in gates.blocked) continue
                 // Unmatch (S2-1): a pair that unmatched never matches again, and a like from a partner the
                 // target unmatched (or who unmatched the target) is treated as never sent, which leaves the
                 // other partner's like lone.
-                if (isPairUnmatched(initiator, target) || isPairUnmatched(partner, target)) continue
+                if (target in gates.unmatched) continue
                 // M6: a live Swipe pass by either partner beats the Psync likes. Nothing is delivered.
                 if (liveSwipe[initiator to target] == LIVE_SWIPE_PASS || liveSwipe[partner to target] == LIVE_SWIPE_PASS) continue
-                val tLikesA = targetLikesPartner(target, initiator)
-                val tLikesB = targetLikesPartner(target, partner)
+                val tLikesA = (target to initiator) in gates.targetLikes
+                val tLikesB = (target to partner) in gates.targetLikes
                 // S2-4a "Who can like me" (always, every plan): each partner's like counts only if the target
                 // takes likes from the couple's kind (a linked partner is a couple), or already likes that
                 // partner (a match path, which tells the couple nothing a match does not). The deck never
                 // deals a target who refuses couples; this catches a setting changed mid-session.
-                if (!tLikesA && !targetAdmitsLikeFrom(target, initiator, together = true)) continue
-                if (!tLikesB && !targetAdmitsLikeFrom(target, partner, together = true)) continue
+                if (!tLikesA && (target to initiator) !in gates.admits) continue
+                if (!tLikesB && (target to partner) !in gates.admits) continue
 
                 // Shared: deliver each partner's like as a normal swipe like so the target can see it and
                 // like back later. False: that partner's live Swipe like already stands (M6), nothing new.
@@ -133,7 +136,8 @@ internal fun Connection.resolveMatches(
                 val matchB = if (tLikesB) upsertMatch(partner, target, matchIdFactory) else null
                 // P-5 L9a: a together match pairs the couple toward the target, so it needs the target together-open
                 // and the pair shown to them (both partners' partner_visibility, the rule R2 and the like-back use).
-                if (togetherEnabled(target) && psyncPairShownTo(target, listOf(initiator, partner))) {
+                // The pair check stays per target, after this target's ordinary matches are made (P-6 M10).
+                if (target in gates.togetherOpen && psyncPairShownTo(target, listOf(initiator, partner))) {
                     val togetherA = matchA ?: upsertMatch(initiator, target, matchIdFactory)
                     val togetherB = matchB ?: upsertMatch(partner, target, matchIdFactory)
                     insertSessionMatch(session.id, target, kind = "together", ownerUserId = null, matchId = togetherB)
@@ -317,6 +321,11 @@ internal fun Connection.likedTargetsByActor(
             }
         }
     }
+
+/*
+ * Single-pair reads. Resolution reads their batched forms (PsyncResolutionReads.kt, P-6 M10); these stay as
+ * the per-pair definitions the batched reads are checked against (PsyncScaleP6IntegrationTest).
+ */
 
 internal fun Connection.togetherEnabled(userId: UUID): Boolean =
     prepareStatement(
