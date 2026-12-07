@@ -32,5 +32,9 @@ internal fun ActivityEventRecord.toDto(
         pairUserId = pairUserId?.toString(),
         pairDisplayName = pairDisplayName,
         noteText = noteText,
+        // Only a folded "liked you together" row keeps its pair (foldPairLikes strips the rest).
+        pairSessionId = pairSessionId?.takeIf { pairUserId != null },
+        likeBackAvailable = likeAnswerable,
+        matched = likeMatched == true && likeAnswerable != true,
     )
 }

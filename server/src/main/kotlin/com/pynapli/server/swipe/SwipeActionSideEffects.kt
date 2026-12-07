@@ -30,4 +30,9 @@ internal class SwipeActionSideEffects(
                 }
         delivery.deliverNow(effects) { ids -> repository.markSideEffectsDelivered(ids, clock.instant()) }
     }
+
+    /** P-3b: effects a repository call already wrote to the outbox (a pair like-back), delivered now. */
+    suspend fun deliverPlanned(effects: List<MatchSideEffect>) {
+        delivery.deliverNow(effects) { ids -> repository.markSideEffectsDelivered(ids, clock.instant()) }
+    }
 }

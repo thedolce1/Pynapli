@@ -24,6 +24,8 @@ class ApiPublicProfileRepository(
 
     override suspend fun loadProfileFromSwipe(userId: String): AppResult<PublicProfileDto> = apiClient.getPublicProfileFromSwipe(userId)
 
+    override suspend fun likeBack(userId: String) = apiClient.likeBack(userId)
+
     override suspend fun sendFlirt(
         userId: String,
         source: String?,

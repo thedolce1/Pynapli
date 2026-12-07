@@ -52,6 +52,24 @@ class PairLikeFoldTest {
     }
 
     @Test
+    fun aCouplesCardOffersLikeBackWhileEitherLikeCanBeAnsweredThenReadsAsMatched() {
+        val mayaMatched = like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1").copy(likeLive = true, likeMatched = true)
+        val alexWaiting = like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1").copy(likeLive = true, likeMatched = false)
+        val alexMatched = alexWaiting.copy(likeMatched = true)
+
+        val waiting = listOf(mayaMatched, alexWaiting).foldPairLikeRows(blockedRelatedIds = emptySet())
+        val done = listOf(mayaMatched, alexMatched).foldPairLikeRows(blockedRelatedIds = emptySet())
+
+        // One row either way (P-3b R3: the reveal counts the couple once), spanning both events.
+        assertEquals(1, waiting.size)
+        assertEquals(0 to 1, waiting.single().firstIndex to waiting.single().lastIndex)
+        assertEquals(true, waiting.single().record.likeAnswerable)
+        assertEquals(1, done.size)
+        assertEquals(false, done.single().record.likeAnswerable)
+        assertEquals(true, done.single().record.likeMatched)
+    }
+
+    @Test
     fun aBlockedOrMissingPartnerLeavesAnOrdinaryLike() {
         val blocked = listOf(like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1"), like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1"))
         val onlyOneListed = listOf(like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1"))

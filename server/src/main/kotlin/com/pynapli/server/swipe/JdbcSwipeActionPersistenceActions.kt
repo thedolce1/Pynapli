@@ -105,6 +105,7 @@ internal class JdbcSwipeActionPersistenceActions(
         matchIdFactory: () -> UUID,
         likeCap: SwipeLikeCap?,
         now: Instant,
+        pairPartner: PsyncPairPartner? = null,
     ): SwipeActionResult? =
         dataSource.withConnection { connection ->
             connection.likeBackTransaction(
@@ -113,6 +114,34 @@ internal class JdbcSwipeActionPersistenceActions(
                 targetUserId,
                 travelLocationId,
                 matchIdFactory,
+                now = now,
+                likeCap = likeCap,
+                pairPartner = pairPartner,
+            )
+        }
+
+    suspend fun findPsyncPairPartner(
+        viewerUserId: UUID,
+        likedUserId: UUID,
+    ): PsyncPairPartner? = dataSource.withConnection { connection -> connection.findPsyncPairPartner(viewerUserId, likedUserId) }
+
+    suspend fun psyncSessionParticipants(sessionId: UUID): List<UUID> = dataSource.withConnection { connection -> connection.psyncSessionParticipantIds(sessionId) }
+
+    suspend fun pairLikeBack(
+        viewerUserId: UUID,
+        sessionId: UUID,
+        partnerUserIds: List<UUID>,
+        travelLocationId: UUID?,
+        likeCap: SwipeLikeCap?,
+        now: Instant,
+    ): PairLikeBackResult? =
+        dataSource.withConnection { connection ->
+            connection.pairLikeBackTransaction(
+                viewerUserId = viewerUserId,
+                sessionId = sessionId,
+                partnerUserIds = partnerUserIds,
+                travelLocationId = travelLocationId,
+                matchIdFactory = UUID::randomUUID,
                 now = now,
                 likeCap = likeCap,
             )
@@ -133,6 +162,7 @@ internal class JdbcSwipeActionPersistenceActions(
         matchIdFactory: () -> UUID,
         requireMatch: Boolean,
         likeCap: SwipeLikeCap? = null,
+        pairPartner: PsyncPairPartner? = null,
     ): SwipeActionResult =
         dataSource.withConnection { connection ->
             connection.recordSwipeActionTransaction(
@@ -149,6 +179,7 @@ internal class JdbcSwipeActionPersistenceActions(
                 now = now,
                 requireMatch = requireMatch,
                 likeCap = likeCap,
+                pairPartner = pairPartner,
             ) {
                 markDeckCardActionRecorded(
                     sessionId = sessionId,

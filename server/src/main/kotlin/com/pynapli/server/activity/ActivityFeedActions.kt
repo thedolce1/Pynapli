@@ -70,23 +70,32 @@ internal class ActivityFeedActions(
         }
 
         val pageLimit = normalizedLimit.coerceAtMost(remainingReveal)
+        // P-3b R3: a couple's "liked you together" card is ONE row (two like events), for the page and for
+        // the capped reveal alike, so enough events are read for pageLimit rows of two, plus one. Folded partners
+        // carried from an earlier page are read again and dropped, so the read grows by their count: otherwise a
+        // read holding only carried partners would end the feed early (the page limit shrinks between pages on a
+        // capped plan).
+        val carriedConsumed = cursor?.consumedEventIds.orEmpty()
+        val fetchLimit = pageLimit * 2 + 1 + carriedConsumed.size
         val events =
             repository.listActivity(
                 ActivityFeedQuery(
                     recipientUserId = recipientUserId,
                     eventTypes = tab.eventTypes,
-                    limit = pageLimit + 1,
+                    limit = fetchLimit,
                     cursor = cursor,
                 ),
             )
+        // A couple card's folded partner already shown on an earlier page never comes back as its own row.
+        val unconsumed = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
         val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(recipientUserId).orEmpty()
         val hiddenFromRecipient = contactBlockVisibility?.hiddenFrom(recipientUserId).orEmpty()
         val blockVisible =
             if (blockedRelatedIds.isEmpty() && hiddenFromRecipient.isEmpty()) {
-                events
+                unconsumed
             } else {
                 // Backstop: the SQL already leaves out anyone hiding from the recipient.
-                events.filterNot { it.actorUserId in blockedRelatedIds || it.actorUserId in hiddenFromRecipient }
+                unconsumed.filterNot { it.actorUserId in blockedRelatedIds || it.actorUserId in hiddenFromRecipient }
             }
         val visible =
             if (riskPolicyService == null) {
@@ -100,24 +109,49 @@ internal class ActivityFeedActions(
                     }
                 }
             }
-        val revealed = visible.take(pageLimit)
-        val seenCount = (cursor?.seenCount ?: 0) + revealed.size
-        val hasMoreVisibleInFetchedPage = visible.size > pageLimit
+        // Fold first, then reveal rows (P-3b R3): a revealed couple card always carries both partners, and
+        // the pair name never names someone blocked or hiding from the recipient.
+        val folded = visible.foldPairLikeRows(blockedRelatedIds + hiddenFromRecipient)
+        // A page is never more than pageLimit rows. Rows are taken in order, so every event before the first
+        // row left out is consumed (a taken row's own event, or a taken couple card's folded partner).
+        val revealedRows = folded.take(pageLimit)
+        val firstLeftOut = folded.getOrNull(revealedRows.size)
+        val anchorIndex =
+            when {
+                revealedRows.isEmpty() -> -1
+                firstLeftOut != null -> firstLeftOut.firstIndex - 1
+                else -> visible.lastIndex
+            }
+        val seenCount = (cursor?.seenCount ?: 0) + revealedRows.size
+        // More rows past the ones taken: in this read, or possibly beyond it when it was full.
+        val hasMoreVisibleInFetchedPage = firstLeftOut != null || events.size >= fetchLimit
         val canPageWithinReveal = policy.fullActivityReveal || seenCount < policy.activityRevealLimit
         val nextCursor =
-            if (hasMoreVisibleInFetchedPage && canPageWithinReveal && revealed.isNotEmpty()) {
-                cursorCodec.encode(cursorScopeHash, revealed.last().toCursorAnchor(seenCount))
+            if (hasMoreVisibleInFetchedPage && canPageWithinReveal && anchorIndex >= 0) {
+                // Anchored at the last event of the consumed prefix, so a row between a couple card and its
+                // folded partner is served next, and the folded partners past the anchor travel with the
+                // cursor so they never come back as rows of their own.
+                val anchorEvent = visible[anchorIndex]
+                val anchorRawIndex = events.indexOfFirst { it.eventId == anchorEvent.eventId }
+                val stillAhead =
+                    carriedConsumed.filter { id ->
+                        val rawIndex = events.indexOfFirst { it.eventId == id }
+                        rawIndex < 0 || rawIndex > anchorRawIndex
+                    }
+                val foldedAhead = revealedRows.filter { it.lastIndex > anchorIndex }.map { visible[it.lastIndex].eventId }
+                val consumedAhead = (foldedAhead + stillAhead).distinct().take(ACTIVITY_MAX_LIMIT).toSet()
+                cursorCodec.encode(cursorScopeHash, anchorEvent.toCursorAnchor(seenCount, consumedAhead))
             } else {
                 null
             }
         val gatedCount =
             if (!policy.fullActivityReveal && nextCursor == null) {
-                (visible.size - revealed.size).coerceAtLeast(0)
+                // As before: "more waiting" (at most one, counted in rows), never how many.
+                if (folded.size > revealedRows.size) 1 else 0
             } else {
                 0
             }
-        // The pair name on a "liked you together" row never names someone hiding from the recipient.
-        val rows = revealed.foldPairLikes(blockedRelatedIds + hiddenFromRecipient)
+        val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
         return ActivityFeedResponseDto(
             items = rows.map { it.toDto(mediaAssetUrlResolver, images) },
@@ -132,23 +166,59 @@ internal class ActivityFeedActions(
 /**
  * A Psync couple who both liked the recipient produce two like events (each is a real like the
  * recipient can answer). Shown once: "Maya & Alex liked you together" on the first, the second
- * dropped. If the partner is blocked, gone, or their own like isn't on this page, the row stays an
- * ordinary single like.
+ * dropped. If the partner is blocked, gone, or their own like isn't in this read, the row stays an
+ * ordinary single like. P-3b: the card stays one row whatever each like's state (so a capped reveal never
+ * splits the couple), with the couple's Like back state (withCoupleLikeState).
  */
-internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> {
-    val shown = mutableSetOf<Pair<String, java.util.UUID>>()
-    return mapNotNull { event ->
+internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> = foldPairLikeRows(blockedRelatedIds).map { it.record }
+
+/** One feed row and the positions of the events it stands for ([firstIndex] the row's own, [lastIndex] a folded partner's). */
+internal data class FoldedActivityRow(
+    val record: ActivityEventRecord,
+    val firstIndex: Int,
+    val lastIndex: Int,
+)
+
+/** [foldPairLikes], keeping which events each row consumed (for the reveal count and the cursor). */
+internal fun List<ActivityEventRecord>.foldPairLikeRows(blockedRelatedIds: Set<java.util.UUID>): List<FoldedActivityRow> {
+    val consumed = BooleanArray(size)
+    val rows = mutableListOf<FoldedActivityRow>()
+    for (index in indices) {
+        if (consumed[index]) continue
+        consumed[index] = true
+        val event = this[index]
         val partner = event.pairUserId?.takeIf { it !in blockedRelatedIds && event.pairDisplayName != null }
         val session = event.pairSessionId
-        if (partner == null || session == null) return@mapNotNull event.copy(pairUserId = null, pairDisplayName = null)
-        val partnerAlsoListed = any { it.actorUserId == partner && it.pairSessionId == session }
-        when {
-            !partnerAlsoListed -> event.copy(pairUserId = null, pairDisplayName = null)
-            (session to partner) in shown -> null
-            else -> {
-                shown += session to event.actorUserId
-                event
+        val partnerIndex =
+            if (partner == null || session == null) {
+                -1
+            } else {
+                (index + 1 until size).firstOrNull { other ->
+                    !consumed[other] &&
+                        this[other].actorUserId == partner &&
+                        this[other].pairSessionId == session
+                } ?: -1
             }
+        if (partnerIndex < 0) {
+            rows += FoldedActivityRow(event.copy(pairUserId = null, pairDisplayName = null), index, index)
+        } else {
+            consumed[partnerIndex] = true
+            rows += FoldedActivityRow(event.withCoupleLikeState(this[partnerIndex]), index, partnerIndex)
         }
     }
+    return rows
+}
+
+/**
+ * P-3b R4: a couple's card stands for both likes. It offers Like back while either partner's like can still
+ * be answered (answering the card answers whoever can be, the other already matched or gone); otherwise it
+ * reads as matched when either matched, or as lapsed.
+ */
+private fun ActivityEventRecord.withCoupleLikeState(partner: ActivityEventRecord): ActivityEventRecord {
+    if (likeLive == null && partner.likeLive == null) return this
+    val answerable = likeAnswerable == true || partner.likeAnswerable == true
+    return copy(
+        likeLive = answerable,
+        likeMatched = !answerable && (likeMatched == true || partner.likeMatched == true),
+    )
 }

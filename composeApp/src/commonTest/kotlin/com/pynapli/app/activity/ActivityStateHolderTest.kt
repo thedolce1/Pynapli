@@ -30,9 +30,11 @@ class ActivityStateHolderTest {
         }
 
     @Test
-    fun aCoupleWhoLikedYouTogetherIsOneCardAndLikingBackAnswersBoth() =
+    fun aCoupleWhoLikedYouTogetherIsOneCardAndLikingBackAnswersBothInOneCall() =
         runTest {
-            val like = activityEvent(eventId = "pair-1", type = "swipe_like").copy(pairUserId = "alex-1", pairDisplayName = "Alex")
+            val like =
+                activityEvent(eventId = "pair-1", type = "swipe_like")
+                    .copy(pairUserId = "alex-1", pairDisplayName = "Alex", pairSessionId = "session-1")
             val repository = FakeActivityFeedRepository(result = AppResult.Success(ActivityFeedUi(items = listOf(like))))
             val stateHolder = ActivityStateHolder(repository)
             stateHolder.load()
@@ -41,9 +43,55 @@ class ActivityStateHolderTest {
             assertEquals("liked you together", like.activityText())
             stateHolder.likeBack(like)
 
-            assertEquals(listOf("actor-1", "alex-1"), repository.likedBack)
+            // P-3b R1: ONE call answers the couple; no individual like-backs.
+            assertEquals(listOf("actor-1" to "session-1"), repository.likedBackCouples)
+            assertEquals(emptyList<String>(), repository.likedBack)
             assertEquals("It's a match with Maya & Alex. Say hi in Messages.", stateHolder.state.value.actionFeedback)
         }
+
+    @Test
+    fun aCoupleCardWhereOnlyOnePartnerMatchedSaysSoHonestly() =
+        runTest {
+            val like =
+                activityEvent(eventId = "pair-1", type = "swipe_like")
+                    .copy(pairUserId = "alex-1", pairDisplayName = "Alex", pairSessionId = "session-1")
+            val repository =
+                FakeActivityFeedRepository(result = AppResult.Success(ActivityFeedUi(items = listOf(like))))
+            repository.coupleMatches = listOf("actor-1")
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            stateHolder.likeBack(like)
+
+            assertEquals(1, repository.likedBackCouples.size)
+            assertEquals("It's a match with Maya. Say hi in Messages.", stateHolder.state.value.actionFeedback)
+        }
+
+    @Test
+    fun aCoupleCardWhereOnlyThePartnerMatchedNamesThePartner() =
+        runTest {
+            val like =
+                activityEvent(eventId = "pair-1", type = "swipe_like")
+                    .copy(pairUserId = "alex-1", pairDisplayName = "Alex", pairSessionId = "session-1")
+            val repository = FakeActivityFeedRepository(result = AppResult.Success(ActivityFeedUi(items = listOf(like))))
+            repository.coupleMatches = listOf("alex-1")
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            stateHolder.likeBack(like)
+
+            assertEquals("It's a match with Alex. Say hi in Messages.", stateHolder.state.value.actionFeedback)
+        }
+
+    @Test
+    fun aLapsedOrMatchedLikeIsNotOfferedLikeBack() {
+        val like = activityEvent(eventId = "like-1", type = "swipe_like")
+
+        assertEquals(true, like.likeBackOffered(), "an older server sends no state: offered")
+        assertEquals(true, like.copy(likeBackAvailable = true).likeBackOffered())
+        assertFalse(like.copy(likeBackAvailable = false).likeBackOffered(), "the like lapsed")
+        assertFalse(like.copy(likeBackAvailable = false, matched = true).likeBackOffered(), "already matched")
+    }
 
     @Test
     fun silentRefreshKeepsExistingFeedWhenRefreshFails() =
@@ -308,6 +356,32 @@ private class FakeActivityFeedRepository(
     private val results: MutableList<AppResult<ActivityFeedUi>> = mutableListOf(),
 ) : ActivityFeedRepository {
     val likedBack = mutableListOf<String>()
+    val likedBackCouples = mutableListOf<Pair<String, String>>()
+
+    // Who a couple's card matches (P-3b); null: both people on the card.
+    var coupleMatches: List<String>? = null
+
+    override suspend fun likeBackCouple(
+        userId: String,
+        pairSessionId: String,
+    ): com.pynapli.shared.core.result.AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto> {
+        likedBackCouples += userId to pairSessionId
+        val matched = coupleMatches ?: listOf(userId, "alex-1")
+
+        fun matchFor(id: String) =
+            com.pynapli.shared.network.dto.MatchDto(
+                matchId = "m-$id",
+                matchedUserId = id,
+                createdAt = "2026-11-11T00:00:00Z",
+            )
+        return com.pynapli.shared.core.result.AppResult.Success(
+            com.pynapli.shared.network.dto.SwipeActionResponseDto(
+                recorded = true,
+                match = matched.getOrNull(0)?.let { id -> matchFor(id) },
+                pairMatch = matched.getOrNull(1)?.let { id -> matchFor(id) },
+            ),
+        )
+    }
 
     override suspend fun likeBack(userId: String): com.pynapli.shared.core.result.AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto> {
         likedBack += userId

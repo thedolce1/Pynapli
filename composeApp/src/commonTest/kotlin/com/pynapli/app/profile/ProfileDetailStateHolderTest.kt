@@ -16,6 +16,35 @@ import kotlin.test.assertEquals
 
 class ProfileDetailStateHolderTest {
     @Test
+    fun aProfileWhoseLikeIsRevealedOffersLikeBackAndItIsOneIndividualCall() =
+        runTest {
+            val repository = RecordingPublicProfileRepository(likeBackAvailable = true)
+            val stateHolder = ProfileDetailStateHolder(repository)
+            stateHolder.open(sampleCard("user-l"))
+
+            assertEquals(LikeBackUi(done = false), stateHolder.state.value.profileLikeBackOffer)
+            stateHolder.likeBack()
+            stateHolder.likeBack()
+
+            assertEquals(listOf("user-l"), repository.likeBackCalls, "answered once")
+            assertEquals(
+                true,
+                stateHolder.state.value.profileLikeBackOffer
+                    ?.done,
+            )
+            assertEquals("It's a match with User user-l. Say hi in Messages.", stateHolder.state.value.likeBackFeedback)
+        }
+
+    @Test
+    fun aProfileWithoutARevealedLikeOffersNoLikeBack() =
+        runTest {
+            val stateHolder = ProfileDetailStateHolder(RecordingPublicProfileRepository(likeBackAvailable = false))
+            stateHolder.open(sampleCard("user-n"))
+
+            assertEquals(null, stateHolder.state.value.profileLikeBackOffer)
+        }
+
+    @Test
     fun sendSparkFromTonightTagsFlirtWithPlayingTonightSource() =
         runTest {
             val repository = RecordingPublicProfileRepository()
@@ -155,9 +184,27 @@ private fun sampleCard(userId: String): GridProfileCardUi =
         distanceLabel = null,
     )
 
-private class RecordingPublicProfileRepository : PublicProfileRepository {
+private class RecordingPublicProfileRepository(
+    private val likeBackAvailable: Boolean = false,
+) : PublicProfileRepository {
     val flirtCalls = mutableListOf<Pair<String, String?>>()
     val reportCalls = mutableListOf<Triple<String, String, String?>>()
+    val likeBackCalls = mutableListOf<String>()
+
+    override suspend fun likeBack(userId: String): AppResult<com.pynapli.shared.network.dto.SwipeActionResponseDto> {
+        likeBackCalls += userId
+        return AppResult.Success(
+            com.pynapli.shared.network.dto.SwipeActionResponseDto(
+                recorded = true,
+                match =
+                    com.pynapli.shared.network.dto.MatchDto(
+                        matchId = "m-$userId",
+                        matchedUserId = userId,
+                        createdAt = "2026-12-06T00:00:00Z",
+                    ),
+            ),
+        )
+    }
 
     override suspend fun loadProfile(userId: String): AppResult<PublicProfileDto> =
         AppResult.Success(
@@ -172,6 +219,7 @@ private class RecordingPublicProfileRepository : PublicProfileRepository {
                 allowGridMessages = true,
                 allowFlirts = true,
                 allowAlbumRequests = true,
+                likeBackAvailable = likeBackAvailable,
             ),
         )
 

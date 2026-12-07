@@ -24,19 +24,40 @@ internal suspend fun likeBackRevealsLiker(
     viewerUserId: UUID,
     likerUserId: UUID,
 ): Boolean {
-    if (policy.fullActivityReveal) return true
-    val activity = activityService ?: return false
-    val liker = likerUserId.toString()
-    return LIKE_BACK_REVEAL_TABS.any { tab ->
+    val revealed = likeBackRevealedLikerIds(activityService, policy, viewerUserId) ?: return true
+    return likerUserId in revealed
+}
+
+/**
+ * P-3b review (R6 timing): every liker [viewerUserId]'s Likes You reveals, by the rule of
+ * [likeBackRevealsLiker], or null when the plan reveals everyone (Select). On a capped plan BOTH tabs are
+ * always read whole (no early exit), so the work done never depends on who liked the viewer.
+ */
+internal suspend fun likeBackRevealedLikerIds(
+    activityService: ActivityService?,
+    policy: EntitlementPolicy,
+    viewerUserId: UUID,
+): Set<UUID>? {
+    if (policy.fullActivityReveal) return null
+    val activity = activityService ?: return emptySet()
+    val revealed = mutableSetOf<UUID>()
+    for (tab in LIKE_BACK_REVEAL_TABS) {
         activity
             .listActivity(viewerUserId, limit = ACTIVITY_MAX_LIMIT, tabText = tab.value)
             .items
             // The feed already stops at the reveal limit on this plan; take() keeps that true even for an
             // Activity service wired without plans.
             .take(policy.activityRevealLimit)
-            .any { row -> row.type in LIKE_EVENT_TYPES && (row.actorUserId == liker || row.pairUserId == liker) }
+            .filter { row -> row.type in LIKE_EVENT_TYPES }
+            .forEach { row ->
+                row.actorUserId.toUuidOrNull()?.let(revealed::add)
+                row.pairUserId?.toUuidOrNull()?.let(revealed::add)
+            }
     }
+    return revealed
 }
+
+private fun String.toUuidOrNull(): UUID? = runCatching { UUID.fromString(this) }.getOrNull()
 
 private val LIKE_BACK_REVEAL_TABS = listOf(ActivityFeedTab.FLIRTS, ActivityFeedTab.ALL)
 

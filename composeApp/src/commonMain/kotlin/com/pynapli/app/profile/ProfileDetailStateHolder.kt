@@ -181,6 +181,36 @@ class ProfileDetailStateHolder(
     }
 
     /**
+     * P-3b R6: the profile's own "Like back" (offered when PublicProfileDto.likeBackAvailable): an individual
+     * like-back. The answer names who matched: this person, and their partner too when the server answered
+     * a Psync couple's shared like as the couple (`pairMatch`).
+     */
+    suspend fun likeBack() {
+        val current = _state.value
+        val profile = current.profile ?: return
+        if (current.likedBack || current.isLikingBack) return
+        _state.update { it.copy(isLikingBack = true, likeBackFeedback = null, errorMessage = null) }
+        val result = repository.likeBack(profile.userId)
+        // A newer open owns the sheet now: drop this answer.
+        if (_state.value.profile?.userId != profile.userId) return
+        when (result) {
+            is AppResult.Success -> {
+                val feedback =
+                    when {
+                        result.value.match != null && result.value.pairMatch != null ->
+                            "It's a match with ${profile.displayName} and their partner. Say hi in Messages."
+                        result.value.match != null -> "It's a match with ${profile.displayName}. Say hi in Messages."
+                        else -> "You liked ${profile.displayName} back."
+                    }
+                _state.update { it.copy(isLikingBack = false, likedBack = true, likeBackFeedback = feedback) }
+            }
+
+            is AppResult.Failure ->
+                _state.update { it.copy(isLikingBack = false, errorMessage = result.error.message) }
+        }
+    }
+
+    /**
      * Stars or un-stars the open profile (private Favorites). Optimistic: the star flips at once and
      * reverts if the server refuses (cap reached, person gone). The other person is never told.
      */

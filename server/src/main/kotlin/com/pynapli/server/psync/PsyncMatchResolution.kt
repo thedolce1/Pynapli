@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.swipe.SWIPE_PAIR_LOCK_NAMESPACE
+import com.pynapli.server.swipe.SwipeLiveLikeSql
 import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.isPairUnmatched
 import com.pynapli.server.swipe.membersInGoodStandingAmong
@@ -314,21 +315,17 @@ internal fun Connection.togetherEnabled(userId: UUID): Boolean =
         statement.executeQuery().use { rs -> if (!rs.next()) false else rs.getBoolean(1) }
     }
 
+/**
+ * The target's live like on a partner: the shared Swipe definition (SwipeLiveLikeSql.liveLikeExists), so a
+ * Pineapple Like counts, a rewound or retired like does not, and a like sent in Travel mode counts only
+ * within its 24-hour tail after the trip ended (P-3b R5).
+ */
 internal fun Connection.targetLikesPartner(
     targetUserId: UUID,
     partnerUserId: UUID,
 ): Boolean =
     prepareStatement(
-        """
-        SELECT EXISTS (
-            SELECT 1 FROM swipe_actions
-            WHERE actor_user_id = ? AND target_user_id = ?
-              -- Same definition of a live like as the Swipe match query (JdbcSwipeActionSql):
-              -- a Pineapple Like counts, a rewound like does not.
-              AND action IN ('like', 'pineapple_like')
-              AND rewound_at IS NULL
-        )
-        """.trimIndent(),
+        "SELECT ${SwipeLiveLikeSql.liveLikeExists(likerExpr = "?", likedExpr = "?")}",
     ).use { statement ->
         statement.setObject(1, targetUserId)
         statement.setObject(2, partnerUserId)

@@ -27,6 +27,32 @@ internal fun ActivityEventDto.activityText(): String =
 /** "Maya & Alex" for a like a linked couple made together in Psync; otherwise the actor's name. */
 internal fun ActivityEventDto.displayNames(): String = pairDisplayName?.let { "$actorDisplayName & $it" } ?: actorDisplayName
 
+/**
+ * P-3b: what answering this like said, naming exactly who matched (the response's `match` and
+ * `pairMatch`): "It's a match with Maya & Alex", "It's a match with Maya" when only Maya went through,
+ * or "You liked … back" when nobody matched. A second match outside the row (a together match made by
+ * liking one partner back) reads as "… and their partner".
+ */
+internal fun ActivityEventDto.likeBackFeedback(response: com.pynapli.shared.network.dto.SwipeActionResponseDto): String {
+    val matchedIds = listOfNotNull(response.match?.matchedUserId, response.pairMatch?.matchedUserId).distinct()
+    if (matchedIds.isEmpty()) return "You liked ${displayNames()} back."
+    val names =
+        matchedIds
+            .sortedBy { it != actorUserId }
+            .map { id ->
+                when (id) {
+                    actorUserId -> actorDisplayName
+                    pairUserId -> pairDisplayName ?: "their partner"
+                    else -> "their partner"
+                }
+            }
+    val who = if (names.size == 2 && names[1] == "their partner") "${names[0]} and their partner" else names.joinToString(" & ")
+    return "It's a match with $who. Say hi in Messages."
+}
+
+/** P-3b R4: a like row can still be answered (older servers send no state: offer it). */
+internal fun ActivityEventDto.likeBackOffered(): Boolean = !matched && likeBackAvailable != false
+
 internal fun ActivityEventDto.isUnreadBadgeActivity(): Boolean =
     !seen &&
         when (type) {

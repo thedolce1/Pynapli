@@ -165,29 +165,22 @@ class ActivityStateHolder(
     /**
      * Like back someone who liked the viewer, straight from their Activity card. A match goes to
      * Matches and Messages on its own (the server opens the conversation); here it's just named.
+     * A couple who liked you together (P-3b): ONE call answers the card as the couple, and the
+     * message names exactly who matched (never "A & B" when only one went through).
      */
     suspend fun likeBack(item: com.pynapli.shared.network.dto.ActivityEventDto) {
         if (item.eventId in _state.value.likedBackEventIds) return
         _state.update { it.copy(likedBackEventIds = it.likedBackEventIds + item.eventId, actionFeedback = null, errorMessage = null) }
-        when (val result = repository.likeBack(item.actorUserId)) {
+        val pairSessionId = item.pairSessionId?.takeIf { item.pairUserId != null }
+        val result =
+            if (pairSessionId != null) {
+                repository.likeBackCouple(item.actorUserId, pairSessionId)
+            } else {
+                repository.likeBack(item.actorUserId)
+            }
+        when (result) {
             is AppResult.Success -> {
-                // A couple who liked you together: answering the card likes both of them back.
-                // Each match is still its own conversation (PSYNC_SPEC: no silent partner adds).
-                val partnerMatched =
-                    item.pairUserId?.let { partnerId ->
-                        (repository.likeBack(partnerId) as? AppResult.Success)?.value?.match != null
-                    } ?: false
-                val matched = result.value.match != null || partnerMatched
-                _state.update {
-                    it.copy(
-                        actionFeedback =
-                            if (matched) {
-                                "It's a match with ${item.displayNames()}. Say hi in Messages."
-                            } else {
-                                "You liked ${item.displayNames()} back."
-                            },
-                    )
-                }
+                _state.update { it.copy(actionFeedback = item.likeBackFeedback(result.value)) }
             }
             is AppResult.Failure ->
                 _state.update {

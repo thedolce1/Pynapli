@@ -87,6 +87,9 @@ data class ActivityCursorAnchor(
     val occurredAt: Instant,
     val eventId: UUID,
     val seenCount: Int,
+    // P-3b R3: events past the anchor already shown on an earlier page (a couple card's folded partner),
+    // left out of the next page so they never come back as a row of their own.
+    val consumedEventIds: Set<UUID> = emptySet(),
 )
 
 data class ActivityEventRecord(
@@ -112,13 +115,24 @@ data class ActivityEventRecord(
     val pairSessionId: String? = null,
     // pineapple_like: the note the sender added, if any.
     val noteText: String? = null,
-)
+    // P-3b R4 (likes only, null otherwise): the like can still be answered (live, pair never unmatched),
+    // and the pair already matched.
+    val likeLive: Boolean? = null,
+    val likeMatched: Boolean? = null,
+) {
+    /** P-3b: a like row's Like back state: answerable (live and not matched), matched, or neither (lapsed). */
+    val likeAnswerable: Boolean? get() = likeLive?.let { live -> live && likeMatched != true }
+}
 
-fun ActivityEventRecord.toCursorAnchor(seenCount: Int): ActivityCursorAnchor =
+fun ActivityEventRecord.toCursorAnchor(
+    seenCount: Int,
+    consumedEventIds: Set<UUID> = emptySet(),
+): ActivityCursorAnchor =
     ActivityCursorAnchor(
         occurredAt = occurredAt,
         eventId = eventId,
         seenCount = seenCount,
+        consumedEventIds = consumedEventIds,
     )
 
 data class AlbumRequestEventRecord(

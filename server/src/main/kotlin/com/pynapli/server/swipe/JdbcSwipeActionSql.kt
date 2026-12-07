@@ -2,6 +2,7 @@ package com.pynapli.server.swipe
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockPairForTransaction
+import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.subscriptions.IncludedAllowance
 import com.pynapli.server.subscriptions.consumePremiumInventoryRecordReturningId
 import com.pynapli.server.subscriptions.reconcileIncludedAllowances
@@ -30,12 +31,19 @@ internal fun Connection.recordSwipeActionTransaction(
     requireMatch: Boolean = false,
     // S2-6a: the actor's like cap (Free). Counted only for a plain like that lands here (consumeSwipeLike).
     likeCap: SwipeLikeCap? = null,
+    // P-3b R2: the other partner of the Psync couple whose shared like the target sent (read unlocked by
+    // the caller), so both pair locks are taken up front in sorted order. Null: not a Psync like.
+    pairPartner: PsyncPairPartner? = null,
     afterInsert: Connection.() -> Unit = {},
 ): SwipeActionResult {
     inTransaction {
         // A likes B and B likes A at the same moment: each insert-then-check would miss the other's
         // uncommitted like and neither would make the match. Both directions take this one lock.
-        lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, actorUserId, targetUserId)
+        // With a Psync couple's like, the other partner's pair lock too (sorted, so no deadlock).
+        lockPairsForTransaction(
+            SWIPE_PAIR_LOCK_NAMESPACE,
+            listOfNotNull(actorUserId to targetUserId, pairPartner?.let { actorUserId to it.partnerUserId }),
+        )
         var inventoryId = consumedInventoryId
         if (spendInventory != null) {
             // A replay of an action that already went through spends nothing. This must come
@@ -95,14 +103,17 @@ internal fun Connection.recordSwipeActionTransaction(
             rollback()
             return SwipeActionResult(recorded = false, match = null, newlyRecorded = false, sideEffects = emptyList(), requiredMatchMissing = true)
         }
+        // P-3b R2: a match with one partner of a Psync couple's shared like is answered as resolution would
+        // answer it: a together-open target matches the other partner too (mirrorPsyncPairMatch).
+        val mirror = if (match != null && pairPartner != null) mirrorPsyncPairMatch(actorUserId, targetUserId, pairPartner, matchIdFactory) else null
         // Crash-safe side effects: what this like or match owes is written in this same
         // transaction, so it can't be lost between the commit and its delivery.
-        val sideEffects = MatchSideEffectPlans.forSwipe(actorUserId, targetUserId, action, match)
+        val sideEffects = MatchSideEffectPlans.forSwipe(actorUserId, targetUserId, action, match) + mirror?.sideEffects.orEmpty()
         insertMatchSideEffects(sideEffects, now)
         afterInsert()
 
         commit()
-        return SwipeActionResult(recorded = true, match = match, sideEffects = sideEffects)
+        return SwipeActionResult(recorded = true, match = match, sideEffects = sideEffects, pairMatch = mirror?.match)
     }
 }
 
@@ -125,9 +136,22 @@ internal fun Connection.likeBackTransaction(
     matchIdFactory: () -> UUID,
     now: Instant = Instant.now(),
     likeCap: SwipeLikeCap? = null,
+    // P-3b R2: as for recordSwipeActionTransaction.
+    pairPartner: PsyncPairPartner? = null,
 ): SwipeActionResult? {
     inTransaction {
-        lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, viewerUserId, targetUserId)
+        lockPairsForTransaction(
+            SWIPE_PAIR_LOCK_NAMESPACE,
+            listOfNotNull(viewerUserId to targetUserId, pairPartner?.let { viewerUserId to it.partnerUserId }),
+        )
+        // P-3b: already matched (a repeat, or an old client's second call for a couple's card that the first
+        // call answered as the couple): the match stands. Nothing is counted against the cap and nothing is
+        // announced again.
+        val standing = findMatchBetween(viewerUserId, targetUserId)
+        if (standing != null && !isPairUnmatched(viewerUserId, targetUserId)) {
+            commit()
+            return SwipeActionResult(recorded = true, match = standing, newlyRecorded = false, sideEffects = emptyList())
+        }
         if (likeCap != null && !viewerHasStandingLike(viewerUserId, targetUserId) && !consumeSwipeLike(viewerUserId, likeCap, now)) {
             rollback()
             return SwipeActionResult(
@@ -138,14 +162,11 @@ internal fun Connection.likeBackTransaction(
                 likeCapReached = true,
             )
         }
-        // Same target rule as a Swipe like (audit #8): an inactive, deleted, hidden or quarantined /
-        // terminated liker can't be liked back into a match (and a push). An unmatched pair never
-        // matches again. Both answer as "nothing to like back".
-        if (
-            !targetHasActivePositiveSwipe(targetUserId, viewerUserId) ||
-            !likeBackTargetEligible(targetUserId) ||
-            isPairUnmatched(viewerUserId, targetUserId)
-        ) {
+        // The shared answerable rule (P-3b L2, SwipeAnswerableLikeSql): a live like; the same target rule as
+        // a Swipe like (audit #8: an inactive, deleted, hidden or quarantined / terminated liker can't be
+        // liked back into a match and a push); never an unmatched pair; no block, profile hide or report
+        // either way. Each answers as "nothing to like back".
+        if (!likeAnswerableNow(viewerUserId, targetUserId)) {
             rollback()
             return null
         }
@@ -161,12 +182,15 @@ internal fun Connection.likeBackTransaction(
         }
         val inserted = insertSwipeAction(actionId, viewerUserId, targetUserId, "like", null, null, travelLocationId)
         val match = upsertMatch(viewerUserId, targetUserId, matchIdFactory)
-        // The like goes to Likes You only when it is new; the match is announced either way (a
-        // repeat is harmless: every delivery step is idempotent).
-        val sideEffects = MatchSideEffectPlans.forSwipe(viewerUserId, targetUserId, "like", match, likeNewlyRecorded = inserted)
+        // P-3b R2: the other partner of a couple's shared like, when the viewer is together-open.
+        val mirror = pairPartner?.let { mirrorPsyncPairMatch(viewerUserId, targetUserId, it, matchIdFactory) }
+        // The like goes to Likes You only when it is new; the match is announced (every delivery step is
+        // idempotent).
+        val sideEffects =
+            MatchSideEffectPlans.forSwipe(viewerUserId, targetUserId, "like", match, likeNewlyRecorded = inserted) + mirror?.sideEffects.orEmpty()
         insertMatchSideEffects(sideEffects, now)
         commit()
-        return SwipeActionResult(recorded = true, match = match, newlyRecorded = inserted, sideEffects = sideEffects)
+        return SwipeActionResult(recorded = true, match = match, newlyRecorded = inserted, sideEffects = sideEffects, pairMatch = mirror?.match)
     }
 }
 
@@ -254,7 +278,7 @@ internal fun Connection.rewindSwipeActionTransaction(
     }
 }
 
-private fun Connection.insertSwipeAction(
+internal fun Connection.insertSwipeAction(
     actionId: UUID,
     actorUserId: UUID,
     targetUserId: UUID,
@@ -401,7 +425,7 @@ private fun Connection.targetHasActivePositiveSwipe(
  * The viewer already has an unrewound like or Pineapple Like on the target, so a like-back records
  * nothing new (the insert below meets the live-decision index) and must count nothing.
  */
-private fun Connection.viewerHasStandingLike(
+internal fun Connection.viewerHasStandingLike(
     viewerUserId: UUID,
     targetUserId: UUID,
 ): Boolean =
@@ -420,31 +444,36 @@ private fun Connection.viewerHasStandingLike(
     }
 
 /**
- * Like-back target rule: the person who liked the viewer is still an active, undeleted, visible member
- * outside the quarantine / terminate risk tiers (as for a Swipe like; location and deck visibility do
- * not apply, since the like is answered from Activity).
+ * P-3b L2: whether [likerUserId]'s like on [viewerUserId] can be answered by the viewer now
+ * ([SwipeAnswerableLikeSql]; with [sessionId], only the like that Psync session delivered). Whether the
+ * pair already matched is not part of it: callers that care check that themselves.
  */
-private fun Connection.likeBackTargetEligible(targetUserId: UUID): Boolean =
-    prepareStatement(
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM users target
-            JOIN profiles target_profile
-              ON target_profile.user_id = target.id
-            LEFT JOIN account_risk_states target_risk
-              ON target_risk.user_id = target.id
-            WHERE target.id = ?
-              AND target.status = 'active'
-              AND target.deleted_at IS NULL
-              AND target_profile.visibility_status = 'visible'
-              AND COALESCE(target_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
-        )
-        """.trimIndent(),
-    ).use { statement ->
-        statement.setObject(1, targetUserId)
+internal fun Connection.likeAnswerableNow(
+    viewerUserId: UUID,
+    likerUserId: UUID,
+    sessionId: UUID? = null,
+): Boolean {
+    val sql =
+        if (sessionId == null) {
+            """
+            WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS liker_id)
+            SELECT ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id")}
+            FROM pair
+            """.trimIndent()
+        } else {
+            """
+            WITH pair AS (SELECT ?::uuid AS viewer_id, ?::uuid AS liker_id, ?::uuid AS session_id)
+            SELECT ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "pair.liker_id", likedExpr = "pair.viewer_id", sessionExpr = "pair.session_id")}
+            FROM pair
+            """.trimIndent()
+        }
+    return prepareStatement(sql).use { statement ->
+        statement.setObject(1, viewerUserId)
+        statement.setObject(2, likerUserId)
+        if (sessionId != null) statement.setObject(3, sessionId)
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
+}
 
 private val POSITIVE_SWIPE_ACTIONS = setOf("like", "pineapple_like")
 
@@ -462,6 +491,23 @@ internal object SwipeLiveLikeSql {
     fun liveLikeExists(
         likerExpr: String,
         likedExpr: String,
+    ): String = liveLike(likerExpr, likedExpr, sessionExpr = null)
+
+    /**
+     * P-3b: [liveLikeExists] for the like a Psync session delivered: the row is tagged with the session
+     * [sessionExpr] (`psync_session_id`), so only that session's delivered like counts (a partner's
+     * earlier Swipe like that stood in for it is not "from that session").
+     */
+    fun liveSessionLikeExists(
+        likerExpr: String,
+        likedExpr: String,
+        sessionExpr: String,
+    ): String = liveLike(likerExpr, likedExpr, sessionExpr)
+
+    private fun liveLike(
+        likerExpr: String,
+        likedExpr: String,
+        sessionExpr: String?,
     ): String =
         """
         EXISTS (
@@ -477,8 +523,78 @@ internal object SwipeLiveLikeSql {
                   OR live_like_tl.active_until IS NULL
                   OR live_like_tl.active_until > now() - INTERVAL '24 hours'
               )
+              ${if (sessionExpr == null) "" else "AND live_like.psync_session_id = $sessionExpr"}
         )
         """.trimIndent()
+}
+
+/**
+ * P-3b L2: ONE rule for "this live like from the liker can be answered by the liked person now", shared
+ * by the Likes You feed (`like_live`), the profile's Like back offer (JdbcLikeBackOfferLookup), the
+ * individual like-back (likeBackTransaction) and the couple's like-back (psyncPartnerAnswerable), so the
+ * app never offers a Like back the server refuses. A boolean SQL expression over SQL expressions naming
+ * user ids (and a session id); it binds no parameters of its own, so it can sit inside a positionally
+ * bound query. The expressions are repeated, so pass column references, never `?`.
+ *  - the like is live ([SwipeLiveLikeSql]: not rewound or retired, inside the Travel 24-hour tail); with
+ *    [sessionExpr], it is the like that Psync session delivered;
+ *  - the liker is an active, undeleted, visible member outside the quarantine / terminate risk tiers (the
+ *    like-back target rule; location and deck visibility do not apply);
+ *  - the pair never unmatched (S2-1);
+ *  - no block, profile hide or safety report between them, in either direction.
+ * Not part of it: whether the pair already matched (each caller decides), and "Hide from people you know"
+ * (it needs the viewer's token: the services and the feed apply it themselves).
+ */
+internal object SwipeAnswerableLikeSql {
+    fun answerableLikeExists(
+        likerExpr: String,
+        likedExpr: String,
+        sessionExpr: String? = null,
+    ): String {
+        val live =
+            if (sessionExpr == null) {
+                SwipeLiveLikeSql.liveLikeExists(likerExpr = likerExpr, likedExpr = likedExpr)
+            } else {
+                SwipeLiveLikeSql.liveSessionLikeExists(likerExpr = likerExpr, likedExpr = likedExpr, sessionExpr = sessionExpr)
+            }
+        return """
+            (
+            $live
+            AND EXISTS (
+                SELECT 1
+                FROM users answer_liker
+                JOIN profiles answer_liker_profile
+                  ON answer_liker_profile.user_id = answer_liker.id
+                LEFT JOIN account_risk_states answer_liker_risk
+                  ON answer_liker_risk.user_id = answer_liker.id
+                WHERE answer_liker.id = $likerExpr
+                  AND answer_liker.status = 'active'
+                  AND answer_liker.deleted_at IS NULL
+                  AND answer_liker_profile.visibility_status = 'visible'
+                  AND COALESCE(answer_liker_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM swipe_unmatches answer_unmatch
+                WHERE answer_unmatch.user_a = LEAST($likerExpr, $likedExpr)
+                  AND answer_unmatch.user_b = GREATEST($likerExpr, $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM user_blocks answer_block
+                WHERE (answer_block.blocker_user_id = $likedExpr AND answer_block.blocked_user_id = $likerExpr)
+                   OR (answer_block.blocker_user_id = $likerExpr AND answer_block.blocked_user_id = $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM user_hidden_profiles answer_hide
+                WHERE (answer_hide.hider_user_id = $likedExpr AND answer_hide.hidden_user_id = $likerExpr)
+                   OR (answer_hide.hider_user_id = $likerExpr AND answer_hide.hidden_user_id = $likedExpr)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM safety_reports answer_report
+                WHERE (answer_report.reporter_user_id = $likedExpr AND answer_report.reported_user_id = $likerExpr)
+                   OR (answer_report.reporter_user_id = $likerExpr AND answer_report.reported_user_id = $likedExpr)
+            )
+            )
+            """.trimIndent()
+    }
 }
 
 /**

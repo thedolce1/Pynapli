@@ -26,6 +26,8 @@ internal object JdbcActivityRowMappers {
             pairDisplayName = rs.getString("pair_display_name"),
             pairSessionId = rs.getString("pair_session_id"),
             noteText = rs.getString("note_text"),
+            likeLive = rs.getBoolean("like_live").takeUnless { rs.wasNull() },
+            likeMatched = rs.getBoolean("like_matched").takeUnless { rs.wasNull() },
         )
     }
 

@@ -195,8 +195,32 @@ internal class SwipeSubmitAction(
             else -> Unit
         }
 
+        // P-3b R2: the target's live like came from a Psync couple: the other partner, so the record takes
+        // both pair locks and a together-open viewer's match answers the couple (as resolution would). A
+        // partner hiding from the viewer is never matched this way.
+        val pairPartner =
+            if (action != SwipeAction.PASS) psyncPairPartnerFor(repository, contactBlockVisibility, viewerUserId, targetUserId) else null
+
         suspend fun record(requireMatch: Boolean): SwipeActionResult =
             profile("swipe.action.record") {
+                if (pairPartner != null) {
+                    return@profile repository.recordSwipeActionAndMarkCardWithPair(
+                        actionId = actionId,
+                        actorUserId = viewerUserId,
+                        targetUserId = targetUserId,
+                        action = action,
+                        sessionId = actionTokens.sessionId,
+                        cardTokenHash = actionTokens.cardTokenHash,
+                        now = clock.instant(),
+                        noteText = noteText,
+                        travelLocationId = preconditions.viewerTravelLocationId,
+                        spendInventory = spendInventory,
+                        includedAllowance = includedAllowance,
+                        requireMatch = requireMatch,
+                        likeCap = countedLikeCap,
+                        pairPartner = pairPartner,
+                    )
+                }
                 repository.recordSwipeActionAndMarkCard(
                     actionId = actionId,
                     actorUserId = viewerUserId,
@@ -245,15 +269,39 @@ internal class SwipeSubmitAction(
         }
         // A like the target can see: if the target hides from the viewer (a bind that raced this like), the pair is now exempt.
         if (action != SwipeAction.PASS) contactBlockVisibility?.noteActToward(viewerUserId, targetUserId)
+        result.pairMatch?.let { pairMatch -> contactBlockVisibility?.noteActToward(viewerUserId, pairMatch.otherThan(viewerUserId)) }
         sideEffects.deliver(result, actorUserId = viewerUserId, targetUserId = targetUserId, action = action)
         val match = result.match
 
         return SwipeActionResponseDto(
             recorded = result.recorded,
             match = match?.toDto(viewerUserId),
+            pairMatch = result.pairMatch?.toDto(viewerUserId),
         )
     }
 }
 
 /** S2-1: the dealt card was already swiped (another device raced this one). The swipe is already saved. */
 internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"
+
+/**
+ * P-3b R2: the other partner of the Psync couple whose shared like [likedUserId] sent [viewerUserId] (read
+ * unlocked; the record re-checks it under the locks), unless that partner hides from the viewer ("Hide from
+ * people you know", which only the service can read).
+ */
+internal suspend fun psyncPairPartnerFor(
+    repository: SwipeRepository,
+    contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility?,
+    viewerUserId: UUID,
+    likedUserId: UUID,
+): PsyncPairPartner? {
+    val pair = repository.findPsyncPairPartner(viewerUserId, likedUserId) ?: return null
+    // "Hide from people you know", either direction: the other partner is matched without the viewer acting
+    // on them, so a viewer hiding from them must not be revealed to them by a match push.
+    if (contactBlockVisibility?.isHiddenFrom(viewerUserId, pair.partnerUserId) == true) return null
+    if (contactBlockVisibility?.isHiddenFrom(pair.partnerUserId, viewerUserId) == true) return null
+    return pair
+}
+
+/** The other person in this match. */
+internal fun MatchRecord.otherThan(userId: UUID): UUID = if (userA == userId) userB else userA

@@ -415,6 +415,12 @@ class ServerDependencies(
                             broadcaster = core.presenceBroadcaster,
                             scope = profileActivityScope,
                         ),
+                    likeBackOffer =
+                        com.pynapli.server.swipe.JdbcLikeBackOfferLookup(
+                            dataSource = database.dataSource,
+                            activityService = activityService,
+                            subscriptionService = commerceTravel.subscriptionService,
+                        ),
                 )
             val profileLinkService =
                 ProfileLinkService(

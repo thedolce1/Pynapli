@@ -1,6 +1,7 @@
 package com.pynapli.server.activity
 
 import com.pynapli.server.contactblocks.ContactBlockSql
+import com.pynapli.server.swipe.SwipeAnswerableLikeSql
 
 internal object JdbcActivityFeedSql {
     val ACTIVITY_FEED_QUERY =
@@ -32,6 +33,19 @@ internal object JdbcActivityFeedSql {
                ae.metadata->>'pairSessionId' AS pair_session_id,
                album_request.status AS album_request_status,
                like_note.note_text AS note_text,
+               -- P-3b R4 (likes only): the like can still be answered (the shared rule, L2: live, inside its
+               -- Travel 24-hour tail; liker in good standing; never unmatched; no block, hide or report
+               -- either way), and whether the pair already matched.
+               CASE WHEN ae.event_type IN ('swipe_like', 'pineapple_like') THEN
+                   ${SwipeAnswerableLikeSql.answerableLikeExists(likerExpr = "ae.actor_user_id", likedExpr = "ae.recipient_user_id")}
+               END AS like_live,
+               CASE WHEN ae.event_type IN ('swipe_like', 'pineapple_like') THEN
+                   EXISTS (
+                       SELECT 1 FROM matches like_match
+                       WHERE (like_match.user_a = ae.actor_user_id AND like_match.user_b = ae.recipient_user_id)
+                          OR (like_match.user_a = ae.recipient_user_id AND like_match.user_b = ae.actor_user_id)
+                   )
+               END AS like_matched,
                actor_settings.show_distance AS actor_show_distance,
                -- Location privacy (L-10/L-14): the public bucket of the cell-to-cell distance between
                -- both people's effective locations, so it never moves with a few metres and never

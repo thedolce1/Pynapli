@@ -195,8 +195,12 @@ internal fun PynapliOverlays(
     // Likes You: a profile opened from a like offers "Like back", answered through Activity's own
     // like-back (same rules, pair likes, and the tile's done state).
     val activityState = activityStateHolder?.state?.collectAsState()?.value
+    // P-3b R4: a like that lapsed or was already answered by a match offers nothing from the event; the
+    // profile's own offer (R6) still applies.
     val likeBackEvent =
-        profileDetailState.likeBackEventId?.let { eventId -> activityState?.items?.firstOrNull { it.eventId == eventId } }
+        profileDetailState.likeBackEventId
+            ?.let { eventId -> activityState?.items?.firstOrNull { it.eventId == eventId } }
+            ?.takeIf { event -> !event.matched && event.likeBackAvailable != false }
     if ((overlayOwnsProfilePeek || psyncOwnsProfilePeek) && profileDetailState.visible) {
         // Unified profile peek: the exact same ProfileDetailSheet as Grid/Swipe (one profile
         // experience app-wide), with block/report/hide and the shared sheet chrome.
@@ -252,10 +256,18 @@ internal fun PynapliOverlays(
             },
             distanceUnit = appSettingsState.settings.distanceUnit,
             onToggleFavorite = { scope.launch { profileDetailStateHolder.toggleFavorite() } },
-            likeBack = likeBackEvent?.let { event -> LikeBackUi(done = event.eventId in activityState?.likedBackEventIds.orEmpty()) },
+            likeBack =
+                likeBackEvent?.let { event -> LikeBackUi(done = event.eventId in activityState?.likedBackEventIds.orEmpty()) }
+                    ?: profileDetailState.profileLikeBackOffer,
             onLikeBack = {
                 val event = likeBackEvent
-                if (event != null && activityStateHolder != null) scope.launch { activityStateHolder.likeBack(event) }
+                // From a Likes You card (a couple's card answers the couple, in one call); otherwise the
+                // profile's own individual like-back.
+                if (event != null && activityStateHolder != null) {
+                    scope.launch { activityStateHolder.likeBack(event) }
+                } else {
+                    scope.launch { profileDetailStateHolder.likeBack() }
+                }
             },
         )
     }

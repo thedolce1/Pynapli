@@ -2,6 +2,9 @@ package com.pynapli.app.profile
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -103,5 +106,45 @@ class ProfileDetailFavoritesInteractionTest {
             onNodeWithContentDescription("Remove from Favorites").assertExists()
             onNodeWithText("Liked back").assertExists()
             onNodeWithTag(ProfileDetailTags.LIKE_BACK).assertIsNotEnabled()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aGridProfileWhoseLikeIsRevealedOffersLikeBackAndOneWithoutOffersNone() =
+        runComposeUiTest {
+            var likeBacks = 0
+            var likeBackAvailable by mutableStateOf(true)
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        val state =
+                            ProfileDetailUiState(
+                                selectedCard = card,
+                                profile = profile(favorite = false, lastActive = null).copy(likeBackAvailable = likeBackAvailable),
+                            )
+                        ProfileDetailSheet(
+                            state = state,
+                            onDismiss = {},
+                            onMessage = {},
+                            onSpark = {},
+                            onRequestAlbum = {},
+                            onViewPrivateAlbum = {},
+                            onHide = {},
+                            onBlock = {},
+                            onReport = { _, _ -> },
+                            // P-3b R6: the profile's own offer, as the Grid passes it.
+                            likeBack = state.profileLikeBackOffer,
+                            onLikeBack = { likeBacks += 1 },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(ProfileDetailTags.LIKE_BACK).performClick()
+            assertEquals(1, likeBacks)
+
+            likeBackAvailable = false
+            waitForIdle()
+            onNodeWithTag(ProfileDetailTags.LIKE_BACK).assertDoesNotExist()
         }
 }
