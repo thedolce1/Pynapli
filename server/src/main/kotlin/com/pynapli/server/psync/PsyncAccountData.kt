@@ -54,6 +54,12 @@ internal fun Connection.cancelLivePsyncSessionsOf(userId: UUID): Int =
  * touches sessions ended 7 days or more ago, and this member's own live sessions were cancelled (and
  * locked) by [cancelLivePsyncSessionsOf] just before. Runs before the deletion takes FOR UPDATE on the
  * users row, as cancelLivePsyncSessionsOf requires.
+ *
+ * The lock is FOR NO KEY UPDATE, not FOR UPDATE: it still conflicts with the sweep's FOR UPDATE (so the
+ * sweep skips these sessions), but not with the FOR KEY SHARE a P-3b like-back or R2 mirror takes on an
+ * ended session's row when it inserts a together row (psync_session_matches.session_id FK) after its own
+ * swipe_actions / matches inserts took FOR KEY SHARE on this member's users row. With FOR UPDATE here that
+ * like-back would wait on the session while this deletion's later anonymisation waits on the users row.
  */
 internal fun Connection.erasePsyncDataOf(userId: UUID): Int {
     prepareStatement(
@@ -69,7 +75,7 @@ internal fun Connection.erasePsyncDataOf(userId: UUID): Int {
               SELECT a.session_id FROM psync_session_actions a WHERE a.actor_user_id = ?
           )
         ORDER BY s.id
-        FOR UPDATE OF s
+        FOR NO KEY UPDATE OF s
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
