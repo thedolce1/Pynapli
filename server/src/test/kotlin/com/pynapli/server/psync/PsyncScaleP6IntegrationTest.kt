@@ -58,6 +58,7 @@ class PsyncScaleP6IntegrationTest :
             candidates: List<UUID>,
             clock: Clock = Clock.systemUTC(),
             broadcaster: PsyncBroadcaster? = null,
+            pineappleInventory: PsyncPineappleInventory? = null,
         ): PsyncSessionService =
             PsyncSessionService(
                 repository = JdbcPsyncSessionRepository(dataSource),
@@ -76,6 +77,7 @@ class PsyncScaleP6IntegrationTest :
                 hiddenProfileRepository = JdbcHiddenProfileRepository(dataSource),
                 activityService = ActivityService(JdbcActivityRepository(dataSource, contactBlockTokens = ContactBlockTokens.localDevelopment())),
                 broadcaster = broadcaster,
+                pineappleInventory = pineappleInventory,
                 clock = clock,
             )
 
@@ -416,7 +418,218 @@ class PsyncScaleP6IntegrationTest :
                 assertTrue(few > 0)
             }
         }
+
+        // P-7: the M10 gate reads (PsyncResolutionReads.targetLiveLikesOn, targetsAdmittingLikesFrom) on the like
+        // states the first scenario leaves out. `likes_from` is NOT NULL (V149), so an explicit NULL can't be
+        // stored; a row with the default empty array and no row at all are the two "admits everyone" states.
+        "M10: batched reads equal the single-pair reads for an expired Travel like, a rewound like, empty likes_from and a Psync-delivered like" {
+            runBlocking {
+                val (initiator, partner) = linkedCouple()
+                val travelExpired = person("TravelExpired")
+                val rewound = person("Rewound")
+                val noSettings = person("NoSettings")
+                val emptyLikesFrom = person("EmptyLikesFrom")
+                val psyncDelivered = person("PsyncDelivered")
+                val filler = person("Filler")
+                val liked = listOf(travelExpired, rewound, noSettings, emptyLikesFrom, psyncDelivered)
+                val svc = service(liked + filler)
+                val sessionId = svc.dealt(initiator, partner)
+                for (target in liked) {
+                    svc.actOn(sessionId, initiator, target, "like")
+                    svc.actOn(sessionId, partner, target, "like")
+                }
+
+                // A like on the initiator sent on a trip that ended 25 hours ago: past its 24-hour tail, not live.
+                val trip = UUID.randomUUID()
+                dataSource.p6Exec(
+                    """
+                    INSERT INTO travel_locations (id, user_id, city, geom, active_from, active_until, status)
+                    VALUES (?, ?, 'Las Vegas', ST_GeogFromText('POINT(-115.17 36.11)'), now() - interval '3 days', now() - interval '25 hours', 'expired')
+                    """.trimIndent(),
+                    trip,
+                    travelExpired,
+                )
+                dataSource.p6Exec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, travel_location_id) VALUES (?, ?, ?, 'like', ?)",
+                    UUID.randomUUID(),
+                    travelExpired,
+                    initiator,
+                    trip,
+                )
+                // A like on the initiator, rewound: not live.
+                dataSource.p6Exec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, rewound_at) VALUES (?, ?, ?, 'like', now())",
+                    UUID.randomUUID(),
+                    rewound,
+                    initiator,
+                )
+                dataSource.p6Exec("INSERT INTO discovery_settings (user_id, likes_from) VALUES (?, '{}'::text[])", emptyLikesFrom)
+                // A live like on the partner that another couple's session delivered (tagged with that session): live.
+                val (other, _) = linkedCouple()
+                val otherSession = svc.invited(other)
+                dataSource.p6Exec(
+                    "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, psync_session_id) VALUES (?, ?, ?, 'like', ?)",
+                    UUID.randomUUID(),
+                    psyncDelivered,
+                    partner,
+                    otherSession,
+                )
+                val partners = listOf(initiator, partner)
+
+                // 1. Each batched read answers as its single-pair read.
+                dataSource.connection.use { c ->
+                    val gates = c.resolutionGates(partners, liked)
+                    for (target in liked) {
+                        assertEquals(c.togetherEnabled(target), target in gates.togetherOpen, "together $target")
+                        for (p in partners) {
+                            assertEquals(c.targetLikesPartner(target, p), (target to p) in gates.targetLikes, "likes $target")
+                            assertEquals(c.targetAdmitsLikeFrom(target, p, together = true), (target to p) in gates.admits, "admits $target")
+                        }
+                    }
+                    // And the values themselves, so a rule change in both forms at once is still caught.
+                    assertEquals(setOf(psyncDelivered to partner), gates.targetLikes)
+                    assertEquals(liked.flatMapTo(HashSet()) { t -> partners.map { t to it } }, gates.admits)
+                }
+
+                // 2. The batched resolution and the per-target one, each rolled back, agree.
+                val session = dataSource.connection.use { it.loadSession(Json, sessionId) }!!
+                val legacy =
+                    dataSource.p6RolledBack { c ->
+                        c.p6LegacyResolveMatches(session, UUID::randomUUID, emptySet()).normalised() to c.p6Outcome(sessionId, partners)
+                    }
+                val batched =
+                    dataSource.p6RolledBack { c ->
+                        c.resolveMatches(session, UUID::randomUUID, emptySet()).normalised() to c.p6Outcome(sessionId, partners)
+                    }
+                assertEquals(legacy, batched)
+
+                // 3. The real completion: four plain shared likes delivered both ways; the partner the target
+                // already likes (through a Psync-delivered row) gets an ordinary match, the initiator's like waits.
+                val completed = JdbcPsyncSessionRepository(dataSource).complete(sessionId, initiator, Instant.now())
+                assertIs<PsyncSessionRepository.CompleteOutcome.Completed>(completed)
+                assertEquals(
+                    setOf(Triple(partner, psyncDelivered, PSYNC_MATCH_KIND_ORDINARY)),
+                    completed.resolvedMatches.map { Triple(it.partnerUserId, it.targetUserId, it.kind) }.toSet(),
+                )
+                assertEquals(
+                    listOf(travelExpired, rewound, noSettings, emptyLikesFrom).flatMapTo(HashSet()) { t -> partners.map { it to t } } +
+                        (initiator to psyncDelivered),
+                    completed.deliveredLikes.mapTo(HashSet()) { it.actorUserId to it.targetUserId },
+                )
+            }
+        }
+
+        // P-7: the pair-shown read (psyncPairShownTo in resolveMatches) is the one read per target; it runs only for a
+        // together-open target who already likes a partner. Everything else stays batched.
+        "M10: a target who already likes a partner adds one read only when together-open, however many likes are shared" {
+            runBlocking {
+                suspend fun readsToResolve(
+                    shared: Int,
+                    liker: String,
+                ): Int {
+                    val (initiator, partner) = linkedCouple()
+                    val targets = List(shared) { person("T$it") }
+                    if (liker != "none") dataSource.p6Swipe(targets.first(), initiator, "like")
+                    if (liker == "together") dataSource.p6SetTogetherEnabled(targets.first())
+                    val svc = service(targets + person("Fill"))
+                    val sessionId = svc.dealt(initiator, partner)
+                    for (target in targets) {
+                        svc.actOn(sessionId, initiator, target, "like")
+                        svc.actOn(sessionId, partner, target, "like")
+                    }
+                    val counting = P6CountingDataSource(dataSource)
+                    val completed = JdbcPsyncSessionRepository(counting).complete(sessionId, initiator, Instant.now())
+                    assertIs<PsyncSessionRepository.CompleteOutcome.Completed>(completed)
+                    val kinds = completed.resolvedMatches.map { it.kind }
+                    when (liker) {
+                        "none" -> assertEquals(emptyList<String>(), kinds)
+                        "notOpen" -> assertEquals(listOf(PSYNC_MATCH_KIND_ORDINARY), kinds, "the match path ran")
+                        else -> assertEquals(listOf("together", "together"), kinds, "the together path ran")
+                    }
+                    return counting.reads()
+                }
+
+                val base = readsToResolve(2, "none")
+                val notOpenFew = readsToResolve(2, "notOpen")
+                val notOpenMany = readsToResolve(12, "notOpen")
+                val togetherFew = readsToResolve(2, "together")
+                val togetherMany = readsToResolve(12, "together")
+                assertEquals(base, notOpenFew, "an ordinary match writes, it reads nothing more")
+                assertEquals(notOpenFew, notOpenMany)
+                assertEquals(base + 1, togetherFew, "one pair-shown read for the together-open target")
+                assertEquals(togetherFew, togetherMany)
+            }
+        }
+
+        // P-7: a session cancelled by a ban has no completion hook, so its refund is the worker's sweep
+        // (PsyncLifecycleActions.expireStale -> pineappleRefunds.sweep); a read (expireStaleFor) never sweeps.
+        "M9: a ban-cancelled started session's Pineapple Like is refunded by the worker's tick, once" {
+            runBlocking {
+                val (initiator, partner) = linkedCouple()
+                val target = person("Tess")
+                val filler = person("Fill")
+                val inventory = P6PineappleInventory(dataSource, initiator, quantity = 1)
+                val svc = service(listOf(target, filler), pineappleInventory = inventory)
+                val sessionId = svc.dealt(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "pineapple_like")
+                assertEquals(0, inventory.remaining())
+
+                assertTrue(
+                    com.pynapli.server.moderation
+                        .JdbcAdminRiskRepository(dataSource)
+                        .banAccount(partner, "moderator-1", "confirmed abuse") != null,
+                )
+                assertEquals("cancelled", statusOf(sessionId))
+                // The innocent partner's own reads close out only overdue or lapsed sessions; they don't sweep refunds.
+                svc.current(initiator)
+                svc.get(sessionId, initiator)
+                assertEquals(0, inventory.remaining(), "the refund waits for the worker")
+
+                val worker = PsyncSessionExpiryWorker(svc, intervalMillis = 60_000)
+                worker.runOnce()
+                assertEquals(1, inventory.remaining(), "refunded on the tick")
+                worker.runOnce()
+                assertEquals(1, inventory.remaining(), "and never twice")
+                assertEquals(0, dataSource.p6Count("SELECT COUNT(*) FROM swipe_actions WHERE psync_session_id = ?", sessionId))
+            }
+        }
     })
+
+/** Pineapple Like inventory backed by a real `premium_inventory` row (as PsyncEligibilityEnforcementIntegrationTest). */
+private class P6PineappleInventory(
+    private val dataSource: DataSource,
+    private val ownerUserId: UUID,
+    quantity: Int,
+) : PsyncPineappleInventory {
+    val inventoryId: UUID = UUID.randomUUID()
+
+    init {
+        dataSource.p6Exec(
+            "INSERT INTO premium_inventory (id, user_id, inventory_type, quantity, source) VALUES (?, ?, 'pineapple_like', ?, 'dev')",
+            inventoryId,
+            ownerUserId,
+            quantity,
+        )
+    }
+
+    override suspend fun consume(userId: UUID): UUID? =
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE premium_inventory SET quantity = quantity - 1 WHERE id = ? AND user_id = ? AND quantity > 0",
+                ).use { statement ->
+                    statement.setObject(1, inventoryId)
+                    statement.setObject(2, userId)
+                    if (statement.executeUpdate() > 0) inventoryId else null
+                }
+        }
+
+    override suspend fun refund(inventoryId: UUID) {
+        dataSource.p6Exec("UPDATE premium_inventory SET quantity = quantity + 1 WHERE id = ?", inventoryId)
+    }
+
+    fun remaining(): Int = dataSource.p6Count("SELECT quantity FROM premium_inventory WHERE id = ?", inventoryId)
+}
 
 /** One target per gate (PSYNC_SPEC "Resolution and notifications (P-3)"), plus a filler nobody answers. */
 private class P6Targets(
