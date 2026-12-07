@@ -156,7 +156,9 @@ $script:ApiToken = Get-ApiToken $ApiUser
 $script:DeviceToken = Get-ApiToken $DeviceUser
 
 # The seeded couple's Psync sessions are limited per day (P-2: Social 5). Repeated QA runs would hit that
-# limit, so move this dev couple's earlier sessions out of the rolling day. Dev database only.
+# limit, so move this dev couple's earlier sessions out of the rolling day. Cards they both answered stay out
+# of their decks for 30 days (P-4 M12), which would thin the seeded deck run after run, so their earlier
+# answers are aged past that window too. Dev database only.
 $apiUserId = (Invoke-Api GET "/v1/me" $script:ApiToken).user.userId
 $deviceUserId = (Invoke-Api GET "/v1/me" $script:DeviceToken).user.userId
 $dbName = if ($env:PYNAPLI_DATABASE_NAME) { $env:PYNAPLI_DATABASE_NAME } elseif ($env:PYNAPLI_DATABASE_URL -match '/([^/?]+)(\?|$)') { $Matches[1] } else { 'pynapli_dev' }
@@ -165,6 +167,8 @@ UPDATE psync_sessions s SET started_at = s.started_at - interval '2 days'
 WHERE s.started_at > now() - interval '25 hours'
   AND EXISTS (SELECT 1 FROM psync_session_participants a WHERE a.session_id = s.id AND a.user_id = '$apiUserId')
   AND EXISTS (SELECT 1 FROM psync_session_participants b WHERE b.session_id = s.id AND b.user_id = '$deviceUserId');
+UPDATE psync_session_actions SET created_at = created_at - interval '31 days'
+WHERE actor_user_id IN ('$apiUserId', '$deviceUserId') AND created_at > now() - interval '31 days';
 "@
 $output = docker exec pynapli-postgres psql -U pynapli -d $dbName -v ON_ERROR_STOP=1 -c $freeAllowance 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Could not free the dev couple's Psync allowance: $output" }
