@@ -9,9 +9,10 @@ import io.ktor.server.routing.routing
 import org.slf4j.LoggerFactory
 
 /**
- * PS-4b: server-driven Psync session stream. Emits convenience deltas (partner started/
- * finished, session activated/completed/paused/resumed, nudge) to the authenticated viewer.
- * Never carries swipe-by-swipe detail; HTTP fetch remains canonical.
+ * PS-4b: server-driven Psync session stream. Emits convenience deltas (setup updated, partner
+ * started/finished, session activated/completed/paused/resumed, nudge, and P-3's both_liked; see
+ * PsyncBroadcaster) to the authenticated viewer. Never carries swipe-by-swipe detail; HTTP fetch
+ * remains canonical.
  */
 fun Application.configurePsyncStreamRoutes(
     authService: AuthService,

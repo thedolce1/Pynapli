@@ -15,8 +15,8 @@ import kotlin.random.Random
 
 /**
  * Periodic Psync maintenance (PSYNC_SPEC "Session idle > expiration", "Scale (P-6)"). Each tick closes out
- * every session past its deadline: a started one is resolved (likes made so far are delivered, matches
- * resolve), one that never started becomes `expired`. It also refunds Pineapple Likes that were never
+ * every session past its deadline: a started one is resolved (shared likes made so far are delivered,
+ * matches resolve), one that never started becomes `expired`. It also refunds Pineapple Likes that were never
  * delivered, including those of sessions cancelled elsewhere (an unlink, a ban, a gender change).
  *
  * P-6 M9: this is the only global sweep. A request closes out only the caller's own sessions

@@ -139,7 +139,8 @@ data class DiscoverySettingsDto(
     // Defaults true so existing clients see the documented passport behavior.
     val visibleWhileTraveling: Boolean = true,
     // PSYNC_SPEC: solo passthrough matches are private by default; opt in to let a
-    // linked partner see them in the shared Psync recap. Defaults false (private).
+    // linked partner see them in the shared Psync recap. Defaults false (private). Only sessions
+    // resolved before P-3 have any: a like one partner makes alone is never delivered now.
     val sharePsyncSoloMatches: Boolean = false,
     // PROFILE_SETTINGS_SPEC partner visibility: public | matches_only | verified_only | hidden.
     // Controls who can see this profile's linked-partner mini. Defaults public.
