@@ -87,4 +87,4 @@ internal fun decodeCardSnapshot(
 ): SwipeCardDto =
     raw
         ?.let { runCatching { json.decodeFromString(SwipeCardDto.serializer(), it) }.getOrNull() }
-        ?: SwipeCardDto(userId = targetUserId.toString(), displayName = "")
+        ?: SwipeCardDto(userId = targetUserId.toString(), displayName = "", rankToken = "")
