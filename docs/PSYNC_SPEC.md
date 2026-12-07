@@ -360,7 +360,7 @@ Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionS
 
 ### Privacy and retention (P-5)
 
-Written 2026-12-07, not yet built or run (server only; no client or API change).
+Built 2026-12-07 (server only; no client or API change): suites green, two adversarial reviews, emulator Psync, Activity and Swipe QA pass.
 
 **One drop set for the couple (M8).** Whatever one partner sees about the shared deck, the other sees too, so comparing screens reveals nothing about the other's blocks, hides or contacts.
 
@@ -899,7 +899,7 @@ Avoid:
   - M12: cards both partners answered in the same earlier session both answered all the way through, within 30 days, are left out (before and after ranking); a lone decision or an unanswered card comes back; no `swipe_actions` for passes; V162 index;
   - L4: In common per viewer (peek tags read per deck read); next-photo prefetch; live dots through the Swipe presence socket and a watch scope covering the live Psync deck.
   - Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
-- [ ] Privacy and retention (P-5, see "Privacy and retention (P-5)"). Written 2026-12-07, not yet built or run:
+- [x] Privacy and retention (P-5, see "Privacy and retention (P-5)"). Built 2026-12-07:
   - M8: one drop set for the couple (contact hides by either partner included), the same deck size and acted count for both, frozen recap counts (V163);
   - M11: card snapshots cut to ids after 7 days, cards and decisions deleted after 90 (never while a Pineapple Like is owed back); account deletion erases the member from every deck history and deletes their decisions;
   - L8: recap matches re-filtered on every read per viewer (global state plus the viewer's own relationships, never the other partner's); `togetherMatchCount` never shrinks and can grow by a later like-back, the other counts frozen;
