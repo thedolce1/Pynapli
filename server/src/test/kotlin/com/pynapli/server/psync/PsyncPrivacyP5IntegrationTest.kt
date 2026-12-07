@@ -126,8 +126,7 @@ class PsyncPrivacyP5IntegrationTest :
             two: UUID,
         ): Int = dataSource.p5Count("SELECT COUNT(*) FROM matches WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?)", one, two, two, one)
 
-        fun frozenDropped(sessionId: UUID): List<Int> =
-            dataSource.p5Ints("SELECT final_dropped_unanswered FROM psync_session_participants WHERE session_id = ? ORDER BY user_id", sessionId)
+        fun frozenDropped(sessionId: UUID): List<Int> = dataSource.p5Ints("SELECT final_dropped_unanswered FROM psync_session_participants WHERE session_id = ? ORDER BY user_id", sessionId)
 
         /** The parts of a recap that must not move once the session has ended (endedAt is moved by the tests). */
         fun PsyncRecapDto.frozenParts() = listOf(profilesReviewed, bothLikedCount, togetherMatchCount, togetherMatches.map { it.targetUserId })
@@ -273,7 +272,12 @@ class PsyncPrivacyP5IntegrationTest :
                 val lookup = PsyncPresenceWatchLookup(dataSource, graph.visibility)
                 val sessionId = svc.dealt(initiator, partner)
                 for (viewer in listOf(initiator, partner)) {
-                    val card = svc.getDeck(sessionId, viewer).cards.single().card
+                    val card =
+                        svc
+                            .getDeck(sessionId, viewer)
+                            .cards
+                            .single()
+                            .card
                     assertEquals(mini.toString(), card.linkedPartner?.userId)
                     assertTrue(card.coupleVerified)
                 }
@@ -286,7 +290,12 @@ class PsyncPrivacyP5IntegrationTest :
                 dataSource.p5Exec("INSERT INTO matches (id, user_a, user_b) VALUES (?, ?, ?)", UUID.randomUUID(), first, second)
 
                 for (viewer in listOf(initiator, partner)) {
-                    val card = svc.getDeck(sessionId, viewer).cards.single().card
+                    val card =
+                        svc
+                            .getDeck(sessionId, viewer)
+                            .cards
+                            .single()
+                            .card
                     assertNull(card.linkedPartner, "no mini for either partner")
                     assertFalse(card.coupleVerified)
                 }
@@ -337,7 +346,13 @@ class PsyncPrivacyP5IntegrationTest :
                 val coupleCard = activity().listActivity(liked, tabText = "flirts").items
                 assertEquals(1, coupleCard.size, "one couple card while both show their partner")
                 assertNotNull(coupleCard.single().pairUserId)
-                assertNotNull(celebrations.listUncelebrated(matched).items.single().pairUserId)
+                assertNotNull(
+                    celebrations
+                        .listUncelebrated(matched)
+                        .items
+                        .single()
+                        .pairUserId,
+                )
 
                 dataSource.p5Exec("UPDATE discovery_settings SET partner_visibility = 'hidden' WHERE user_id = ?", partner)
 
