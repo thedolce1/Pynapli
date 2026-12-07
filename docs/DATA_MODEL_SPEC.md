@@ -180,7 +180,7 @@ every change must keep.
 
 - Together matches still reference individual users, and **target consent is required for
   together-mode matching**.
-- Psync: no compatibility score; recaps are aggregate; solo pass-through is private by default.
+- Psync: no compatibility score; recaps are aggregate; only likes both partners made are delivered (a lone like stays in `psync_session_actions`); legacy solo pass-through matches stay private by default.
 - Swipe mutual match (V149, S2-4a): `profiles.looking_for text[] NOT NULL DEFAULT '{}'` ("Looking
   for") and `discovery_settings.likes_from text[] NOT NULL DEFAULT '{}'` ("Who can like me"), each with a
   CHECK that every element is a member kind (`couple`, `single_woman`, `single_man`, `single_other`);
