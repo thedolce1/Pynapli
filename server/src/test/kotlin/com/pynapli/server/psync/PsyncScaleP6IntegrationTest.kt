@@ -271,6 +271,8 @@ class PsyncScaleP6IntegrationTest :
                     // The gates, set after the deal and the swipes (mid-session).
                     dataSource.p6Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), initiator, t.blockedByInitiator)
                     dataSource.p6Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), t.blocksPartner, partner)
+                    dataSource.p6Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), t.blocksInitiator, initiator)
+                    dataSource.p6Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), partner, t.blockedByPartner)
                     dataSource.p6Unmatch(initiator, t.unmatchedInitiator)
                     dataSource.p6Unmatch(t.unmatchedPartner, partner)
                     dataSource.p6Swipe(initiator, t.passedByInitiator, "pass")
@@ -400,6 +402,8 @@ private class P6Targets(
     val plain = person("Plain")
     val blockedByInitiator = person("BlockedByI")
     val blocksPartner = person("BlocksP")
+    val blocksInitiator = person("BlocksI")
+    val blockedByPartner = person("BlockedByP")
     val unmatchedInitiator = person("UnmatchedI")
     val unmatchedPartner = person("UnmatchedP")
     val passedByInitiator = person("PassedByI")
@@ -418,6 +422,8 @@ private class P6Targets(
             plain,
             blockedByInitiator,
             blocksPartner,
+            blocksInitiator,
+            blockedByPartner,
             unmatchedInitiator,
             unmatchedPartner,
             passedByInitiator,
