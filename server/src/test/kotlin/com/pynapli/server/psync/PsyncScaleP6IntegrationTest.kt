@@ -441,8 +441,7 @@ private class P6Targets(
     val dealt = liked + filler
 }
 
-private fun PsyncResolution.normalised(): Pair<List<Triple<UUID, UUID, String>>, List<PsyncDeliveredLike>> =
-    matches.map { Triple(it.partnerUserId, it.targetUserId, it.kind) } to deliveredLikes
+private fun PsyncResolution.normalised(): Pair<List<Triple<UUID, UUID, String>>, List<PsyncDeliveredLike>> = matches.map { Triple(it.partnerUserId, it.targetUserId, it.kind) } to deliveredLikes
 
 private data class P6Outcome(
     val sessionLikes: Set<Pair<UUID, UUID>>,
