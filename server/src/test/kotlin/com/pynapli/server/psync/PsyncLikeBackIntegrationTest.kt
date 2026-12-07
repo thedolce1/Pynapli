@@ -268,6 +268,50 @@ class PsyncLikeBackIntegrationTest :
             }
         }
 
+        // ---- P-5 L9a: partner_visibility decides whether the two count as a pair ----------------------
+
+        "P-5: a together-open member who likes one partner of a couple hiding their partner matches that partner only, with no together row" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                dataSource.p3bSetTogetherEnabled(target)
+                dataSource.p3bSetPartnerVisibility(b, "hidden")
+                val service = swipeService(plans = false)
+
+                val response = service.submitAction(target, service.dealtRequest(target, a, SwipeAction.LIKE, UUID.randomUUID()))
+
+                assertEquals(a.toString(), response.match?.matchedUserId)
+                assertNull(response.pairMatch, "no mirror: the pair is not shown to the target")
+                assertEquals(0, matchesBetween(target, b))
+                assertEquals(0, togetherRows(sessionId, target))
+                assertEquals(0, matchPushesTo(b))
+                // B's like stays answerable, on its own row (no fold either).
+                val bRow = flirts(target, plans = false).single { it.actorUserId == b.toString() }
+                assertNull(bRow.pairUserId)
+                assertEquals(true, bRow.likeBackAvailable)
+            }
+        }
+
+        "P-5: a pairSessionId cached while the couple was shown is answered as an individual like-back once a partner hides their partner" {
+            runBlocking {
+                val (a, b, target) = seed("Ava", "Ben", "Tess")
+                val sessionId = resolveSharedLike(a, b, target)
+                dataSource.p3bSetTogetherEnabled(target)
+                val card = flirts(target, plans = false).single()
+                assertEquals(sessionId.toString(), card.pairSessionId, "folded while both show their partner")
+
+                dataSource.p3bSetPartnerVisibility(a, "hidden")
+                val response = swipeService(plans = false).likeBack(target, LikeBackRequestDto(card.actorUserId, pairSessionId = card.pairSessionId))
+
+                val other = if (card.actorUserId == a.toString()) b else a
+                assertEquals(card.actorUserId, response.match?.matchedUserId, "the card's own person is answered")
+                assertNull(response.pairMatch, "never the couple: no pair like-back and no R2 mirror")
+                assertEquals(0, matchesBetween(target, other))
+                assertEquals(0, togetherRows(sessionId, target))
+                assertEquals(0, matchPushesTo(other))
+            }
+        }
+
         "an old client's two individual like-backs on a together-open member charge one like and announce each match once" {
             runBlocking {
                 val (a, b, target) = seed("Ava", "Ben", "Tess")
@@ -804,6 +848,19 @@ private fun DataSource.p3bSetTogetherEnabled(userId: UUID) =
         """.trimIndent(),
         userId,
     )
+
+/** P-5 L9a: [userId]'s partner_visibility ('public', 'verified_only', 'matches_only' or 'hidden'). */
+private fun DataSource.p3bSetPartnerVisibility(
+    userId: UUID,
+    visibility: String,
+) = p3bExec(
+    """
+    INSERT INTO discovery_settings (user_id, partner_visibility) VALUES (?, ?)
+    ON CONFLICT (user_id) DO UPDATE SET partner_visibility = EXCLUDED.partner_visibility
+    """.trimIndent(),
+    userId,
+    visibility,
+)
 
 /** "Hide from people you know": [blocker] hides from the member whose target token is [hiddenFromToken]. */
 private fun DataSource.p3bContactBlock(

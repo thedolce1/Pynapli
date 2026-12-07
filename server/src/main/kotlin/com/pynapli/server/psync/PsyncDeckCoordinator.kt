@@ -68,6 +68,9 @@ internal class PsyncDeckCoordinator(
                 add(session.initiatorUserId)
                 add(partnerId)
                 addAll(blockedOrHiddenTargets(session.initiatorUserId, partnerId))
+                // P-5 M8: someone hiding from EITHER partner ("Hide from people you know") is never dealt,
+                // so both partners get the same deck and the same count from the start.
+                addAll(hiddenFromAny(listOf(session.initiatorUserId, partnerId)))
                 // The ranker ran from the initiator's side only. Drop anyone EITHER partner has
                 // already swiped on, matched with or reported, so nobody is asked twice.
                 addAll(repository.alreadySettledTargets(listOf(session.initiatorUserId, partnerId), rankedIds))
@@ -141,22 +144,13 @@ internal class PsyncDeckCoordinator(
         drops: PsyncDeckDrops? = null,
     ): PsyncDeckResponseDto {
         val partnerId = session.partnerIdForInitiator()
-        // P-1: a card drops from BOTH views once it no longer holds for the couple (blocks, hides, reports,
-        // or the target no longer passes Swipe's eligibility rule).
-        val (deckCards, invalidated) = drops ?: dropsFor(session)
-        // "Hide from people you know", per person: a card of someone hiding from THIS viewer is left out
-        // of this viewer's view of the shared deck only (their partner still sees and answers it, so the
-        // hidden person's world is the same whether or not the address was theirs), and a partner mini
-        // of such a person comes off the card (with the couple badge).
-        val hiddenFromViewer = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
-        // A dealt card is stored whole, partner mini (with age and gender marks) included. A partner
-        // the viewer has since blocked, been blocked by or hidden comes off on read, like the contact
-        // hide above (review 2026-12-01): the stored deal never outranks a later block.
-        val partnerGone =
-            hiddenFromViewer +
-                blockRepository?.listBlockedRelatedUserIds(viewerUserId).orEmpty() +
-                hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty()
-        val cards = deckCards.filterNot { it.targetUserId in invalidated || it.targetUserId in hiddenFromViewer }
+        val participantIds = session.participants.map { it.userId }
+        // P-1 + P-5 M8: a card drops from BOTH views once it no longer holds for the couple (blocks, hides,
+        // reports, the target no longer passes Swipe's eligibility rule, or the target hides from EITHER
+        // partner with "Hide from people you know"). One set for both, so both partners see the same cards
+        // and the same deck size, and neither can compare counts to learn about the other's blocks.
+        val (deckCards, invalidated, hiddenFromEither) = drops ?: dropsFor(session)
+        val cards = deckCards.filterNot { it.targetUserId in invalidated }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
         // P-3: "You both liked": only cards the viewer liked and the partner liked too, decided in SQL, so the
         // partner's other decisions never reach this read. Derived on every read, so it always reflects the
@@ -176,6 +170,14 @@ internal class PsyncDeckCoordinator(
             } else {
                 repository.liveTonightTargets(listOfNotNull(session.initiatorUserId, partnerId), tonightCandidates)
             }
+        // P-5 L9a: a dealt card is stored whole, partner mini included. The mini shows only while that partner
+        // is still the target's linked partner and may be shown to BOTH partners now (the owner's
+        // partner_visibility, blocks either way, hides: CoupleVerifiedFilterSql.partnerShownToViewer), and
+        // hides from neither ("Hide from people you know"): the deal's strictest rule, re-read, so a later
+        // partner_visibility change, unlink, block or hide takes the mini off at once, for both partners.
+        val miniOwners = cards.filter { it.snapshot.linkedPartner != null }.map { it.targetUserId }
+        val shownPartners =
+            if (miniOwners.isEmpty()) emptyMap() else repository.linkedPartnersShownToAll(participantIds, miniOwners)
         val snapshots =
             cards.map { card ->
                 card.snapshot
@@ -190,7 +192,9 @@ internal class PsyncDeckCoordinator(
                         visitingFrom = null,
                         visitingUntil = null,
                     ).let { snapshot ->
-                        if (snapshot.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() } in partnerGone) {
+                        val mini = snapshot.linkedPartner ?: return@let snapshot
+                        val miniId = runCatching { UUID.fromString(mini.userId) }.getOrNull()
+                        if (miniId == null || miniId in hiddenFromEither || shownPartners[card.targetUserId] != miniId) {
                             snapshot.copy(linkedPartner = null, coupleVerified = false)
                         } else {
                             snapshot
@@ -217,24 +221,22 @@ internal class PsyncDeckCoordinator(
                     bothLiked = card.targetUserId in bothLiked,
                 )
             }
-        // Every dropped card this viewer already answered still counts toward their deck, so their count
-        // and their acted count stay consistent; only unanswered ones come off (P-1: all dropped cards,
-        // not only contact hides, so the count matches what completion waits for).
+        // P-5 M8: the deck size is the dealt size minus every dropped card, answered or not: the same number
+        // for both partners (the card list above is the same for both too).
         val progress =
             PsyncDeckProgress.of(
                 session = session,
                 deckTargetIds = deckCards.map { it.targetUserId },
-                invalidated = invalidated,
-                hiddenFromViewer = hiddenFromViewer,
+                dropped = invalidated,
                 answered = myActions.keys,
             )
         return PsyncDeckResponseDto(sessionId = session.id.toString(), deckSize = progress.deckSize, cards = items)
     }
 
     /**
-     * P-1: each participant's progress through the shared deck, counting only cards still valid for them.
-     * A dropped card (blocks, hides, reports, ineligibility, someone hiding from that participant) they
-     * never answered is no longer waited for, so a card dropped mid-session can't hold completion hostage.
+     * P-1 / P-5: each participant's progress through the shared deck. A dropped card (blocks, hides, reports,
+     * ineligibility, someone hiding from either partner) is gone for both: never waited for and never
+     * counted, so a card dropped mid-session can't hold completion hostage and the two counts never differ.
      */
     suspend fun progressByParticipant(
         session: PsyncSession,
@@ -248,31 +250,35 @@ internal class PsyncDeckCoordinator(
                 PsyncDeckProgress.of(
                     session = session,
                     deckTargetIds = deckTargetIds,
-                    invalidated = invalidated,
-                    hiddenFromViewer = contactBlockVisibility?.hiddenFrom(userId).orEmpty(),
+                    dropped = invalidated,
                     answered = repository.listActionsForActor(session.id, userId).mapTo(HashSet()) { it.targetUserId },
                 )
         }
     }
 
-    /** P-1: [session]'s dealt cards and which of them no longer hold for the couple, in one read each. */
+    /** P-1 / P-5: [session]'s dealt cards and which of them are dropped for the couple, in one read each. */
     suspend fun dropsFor(session: PsyncSession): PsyncDeckDrops {
         val deckCards = repository.listDeckCards(session.id)
-        val invalidated = droppedForCouple(session.participants.map { it.userId }, deckCards.map { it.targetUserId })
-        return PsyncDeckDrops(deckCards, invalidated)
+        val participantIds = session.participants.map { it.userId }
+        // Read once per deck read or submit: the drop set and the deck read's partner-mini strip both use it.
+        val hiddenFromCouple = if (deckCards.isEmpty()) emptySet() else hiddenFromAny(participantIds)
+        val invalidated = droppedForCouple(participantIds, deckCards.map { it.targetUserId }, hiddenFromCouple)
+        return PsyncDeckDrops(deckCards, invalidated, hiddenFromCouple)
     }
 
     /**
-     * P-1: the deck targets that no longer hold for the couple, from the repository's one deck-scoped read
+     * P-1 / P-5 M8: the deck targets dropped for the couple: the repository's one deck-scoped read
      * (psyncInvalidTargets: Swipe's eligibility rule, blocks either way, hides and reports by either
-     * partner). Contact hides are per viewer and are applied separately.
+     * partner) plus everyone hiding from EITHER partner ("Hide from people you know"). One set, applied to
+     * both partners.
      */
     private suspend fun droppedForCouple(
         participantIds: List<UUID>,
         deckTargetIds: List<UUID>,
+        hiddenFromCouple: Set<UUID>,
     ): Set<UUID> {
         if (deckTargetIds.isEmpty()) return emptySet()
-        val dropped = repository.invalidDeckTargets(participantIds, deckTargetIds)
+        val dropped = repository.invalidDeckTargets(participantIds, deckTargetIds) + hiddenFromCouple
         // Only the asked-about cards, whatever an implementation returns.
         return deckTargetIds.filterTo(HashSet()) { it in dropped }
     }
@@ -280,31 +286,36 @@ internal class PsyncDeckCoordinator(
     /** Everyone hiding from [userId] ("Hide from people you know"); empty when that feature is not wired. */
     suspend fun hiddenFrom(userId: UUID): Set<UUID> = contactBlockVisibility?.hiddenFrom(userId).orEmpty()
 
+    /** P-5 M8: everyone hiding from any of [userIds] (the couple's union); empty when not wired. */
+    suspend fun hiddenFromAny(userIds: List<UUID>): Set<UUID> {
+        val visibility = contactBlockVisibility ?: return emptySet()
+        val hidden = HashSet<UUID>()
+        for (userId in userIds.distinct()) hidden += visibility.hiddenFrom(userId)
+        return hidden
+    }
+
     /**
-     * How many cards of [sessionId]'s deck [userId] never gets and never answered (every dropped card:
-     * blocks, hides, reports, ineligibility, people hiding from them). A card they answered before it
-     * dropped stays counted, since their acted count holds it. Zero before a deck is dealt.
+     * P-5 M8: how many of [sessionId]'s dealt cards are dropped for the couple, answered or not. One count,
+     * the same for both partners, so the deck size each is shown is the same. Zero before a deck is dealt.
      *
      * Live only while the session is active or paused. Once it has ended the count is the one frozen at
-     * completion (PsyncSessionParticipant.finalDroppedUnanswered), or zero for a session that never
-     * completed (cancelled), so re-fetching an old session can't reveal what later happened to its targets.
+     * completion (PsyncSessionParticipant.finalDroppedUnanswered; the larger row for a session completed
+     * before P-5, which V163 equalised), or zero for a session that never completed (cancelled), so
+     * re-fetching an old session can't reveal what later happened to its targets.
      */
-    suspend fun droppedUnansweredCount(
+    suspend fun droppedCount(
         sessionId: UUID,
         status: String,
         participantIds: List<UUID>,
-        userId: UUID,
     ): Int {
         if (status !in PSYNC_STARTED_STATUSES) {
             if (status != PSYNC_STATUS_COMPLETED) return 0
             val session = repository.findById(sessionId, withDisplayNames = false) ?: return 0
-            return session.participants.firstOrNull { it.userId == userId }?.finalDroppedUnanswered ?: 0
+            return session.participants.mapNotNull { it.finalDroppedUnanswered }.maxOrNull() ?: 0
         }
         val deckTargetIds = repository.listDeckCards(sessionId).map { it.targetUserId }
         if (deckTargetIds.isEmpty()) return 0
-        val dropped = droppedForCouple(participantIds, deckTargetIds) + contactBlockVisibility?.hiddenFrom(userId).orEmpty()
-        val answered = repository.listActionsForActor(sessionId, userId).mapTo(HashSet()) { it.targetUserId }
-        return deckTargetIds.count { it in dropped && it !in answered }
+        return droppedForCouple(participantIds, deckTargetIds, hiddenFromAny(participantIds)).size
     }
 
     /**
@@ -318,15 +329,6 @@ internal class PsyncDeckCoordinator(
     ) {
         contactBlockVisibility?.noteActToward(actorUserId, targetUserId)
     }
-
-    /**
-     * "Hide from people you know": [targetUserId] hides from [userId], so [userId] can't act on that
-     * card (the deck response already leaves it out for them; their partner still can).
-     */
-    suspend fun targetHidesFrom(
-        userId: UUID,
-        targetUserId: UUID,
-    ): Boolean = contactBlockVisibility?.isHiddenFrom(userId, targetUserId) == true
 
     /** Targets blocked (either direction) or hidden by EITHER partner — invalid for the deck. */
     suspend fun blockedOrHiddenTargets(
@@ -342,7 +344,7 @@ internal class PsyncDeckCoordinator(
                 addAll(it.listHiddenProfileIds(partnerA))
                 addAll(it.listHiddenProfileIds(partnerB))
             }
-            // "Hide from people you know" is applied per person, not here (see buildDeckResponse).
+            // "Hide from people you know" is added by the deal itself (hiddenFromAny, P-5 M8).
         }
 
     fun issueCardToken(
@@ -377,34 +379,39 @@ internal class PsyncDeckCoordinator(
             .onlineSwipeUserIdsFor(presenceService, userIds, presenceVisibility)
 }
 
-/** A session's dealt cards and the targets among them dropped for the couple (P-1). */
+/**
+ * A session's dealt cards and the targets among them dropped for the couple (P-1). [hiddenFromCouple]:
+ * everyone hiding from either partner ("Hide from people you know", P-5 M8), read once with the drops and
+ * reused by the deck read's partner-mini strip.
+ */
 internal data class PsyncDeckDrops(
     val deckCards: List<PsyncSessionCard>,
     val invalidated: Set<UUID>,
+    val hiddenFromCouple: Set<UUID>,
 )
 
 /**
- * One participant's place in the shared deck. [deckSize]: the cards they get or already answered.
- * [finished]: every card still valid for them is answered.
+ * One participant's place in the shared deck (P-5 M8). [deckSize]: the dealt cards minus every dropped
+ * card, answered or not, the same for both partners. [acted]: this participant's answers on cards not
+ * dropped. [finished]: every card not dropped is answered.
  */
 internal data class PsyncDeckProgress(
     val deckSize: Int,
+    val acted: Int,
     val finished: Boolean,
 ) {
     companion object {
         fun of(
             session: PsyncSession,
             deckTargetIds: List<UUID>,
-            invalidated: Set<UUID>,
-            hiddenFromViewer: Set<UUID>,
+            dropped: Set<UUID>,
             answered: Set<UUID>,
         ): PsyncDeckProgress {
-            val droppedUnanswered =
-                deckTargetIds.count { (it in invalidated || it in hiddenFromViewer) && it !in answered }
-            val validUnanswered =
-                deckTargetIds.count { it !in invalidated && it !in hiddenFromViewer && it !in answered }
+            val droppedCount = deckTargetIds.count { it in dropped }
+            val validUnanswered = deckTargetIds.count { it !in dropped && it !in answered }
             return PsyncDeckProgress(
-                deckSize = (session.deckSize - droppedUnanswered).coerceAtLeast(0),
+                deckSize = (session.deckSize - droppedCount).coerceAtLeast(0),
+                acted = deckTargetIds.count { it !in dropped && it in answered },
                 finished = deckTargetIds.isNotEmpty() && validUnanswered == 0,
             )
         }

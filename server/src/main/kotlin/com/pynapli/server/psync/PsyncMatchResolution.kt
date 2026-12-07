@@ -6,6 +6,7 @@ import com.pynapli.server.swipe.SwipeLiveLikeSql
 import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.isPairUnmatched
 import com.pynapli.server.swipe.membersInGoodStandingAmong
+import com.pynapli.server.swipe.psyncPairShownTo
 import java.sql.Connection
 import java.util.UUID
 
@@ -33,7 +34,8 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
  *  - each partner's like is written to `swipe_actions`, tagged with the session, and (when the target has
  *    not liked that partner back) announced as a pending like; two pending likes fold into the target's
  *    "liked you together" card (PsyncSideEffectPlans);
- *  - together match: the target is together-open and already likes at least one partner;
+ *  - together match: the target is together-open, already likes at least one partner, and is shown the pair
+ *    (P-5 L9a: both partners' partner_visibility lets the target see their linked partner);
  *  - otherwise, a partner the target already likes gets their ordinary match from the delivered like (the
  *    like went out and was reciprocated). It is not a together match and is not recorded as a Psync match.
  *
@@ -44,6 +46,7 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
  *
  * Gates, each of which makes the target not shared:
  *  - P-1 eligibility: the target no longer holds for the couple (psyncInvalidTargets), or a block either way;
+ *  - P-5 M8: the target hides from either partner ("Hide from people you know", [alsoDropped]);
  *  - P-1 standing: a participant no longer in good standing (membersInGoodStandingAmong) has no likes;
  *  - S2-1 unmatch: a partner who unmatched the target, or was unmatched by them;
  *  - S2-4a "Who can like me": the target takes likes from neither the couple's kind nor already likes that
@@ -58,6 +61,9 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
 internal fun Connection.resolveMatches(
     session: PsyncSession,
     matchIdFactory: () -> UUID,
+    // P-5 M8: targets dropped for the couple beyond psyncInvalidTargets (people hiding from either partner,
+    // "Hide from people you know"). Never resolved, like any dropped card.
+    alsoDropped: Set<UUID> = emptySet(),
 ): PsyncResolution {
     val initiator = session.initiatorUserId
     val partner =
@@ -70,7 +76,7 @@ internal fun Connection.resolveMatches(
     val likedByInitiator = if (initiator in inGoodStanding) likedTargetsByActor(session.id, initiator) else emptyMap()
     val likedByPartner = if (partner in inGoodStanding) likedTargetsByActor(session.id, partner) else emptyMap()
     // F1: only a target both partners liked can deliver anything; a lone like is never read further.
-    val sharedCandidates = targets.filter { it in likedByInitiator && it in likedByPartner }
+    val sharedCandidates = targets.filter { it in likedByInitiator && it in likedByPartner && it !in alsoDropped }
     if (sharedCandidates.isEmpty()) return PsyncResolution(emptyList(), emptyList())
     // The target may be swiping on a partner right now. Take the same per-pair lock Swipe takes before
     // any check or insert below, or either side could miss the other. All of them up front and in sorted
@@ -118,22 +124,27 @@ internal fun Connection.resolveMatches(
                 if (aDelivered && !tLikesA) delivered += PsyncDeliveredLike(initiator, target, aLike.action)
                 if (bDelivered && !tLikesB) delivered += PsyncDeliveredLike(partner, target, bLike.action)
 
-                if ((tLikesA || tLikesB) && togetherEnabled(target)) {
-                    val matchA = upsertMatch(initiator, target, matchIdFactory)
-                    val matchB = upsertMatch(partner, target, matchIdFactory)
-                    insertSessionMatch(session.id, target, kind = "together", ownerUserId = null, matchId = matchB)
-                    add(PsyncResolvedMatch(initiator, target, matchA, "together"))
-                    add(PsyncResolvedMatch(partner, target, matchB, "together"))
+                if (!tLikesA && !tLikesB) continue
+                // A partner the target already likes matches through their delivered like, as any reciprocated
+                // like does. Made first, so the visibility check below counts it like R2 does (a `matches_only`
+                // partner the target has just matched shows their partner): the same consent state gives the same
+                // result on every path.
+                val matchA = if (tLikesA) upsertMatch(initiator, target, matchIdFactory) else null
+                val matchB = if (tLikesB) upsertMatch(partner, target, matchIdFactory) else null
+                // P-5 L9a: a together match pairs the couple toward the target, so it needs the target together-open
+                // and the pair shown to them (both partners' partner_visibility, the rule R2 and the like-back use).
+                if (togetherEnabled(target) && psyncPairShownTo(target, listOf(initiator, partner))) {
+                    val togetherA = matchA ?: upsertMatch(initiator, target, matchIdFactory)
+                    val togetherB = matchB ?: upsertMatch(partner, target, matchIdFactory)
+                    insertSessionMatch(session.id, target, kind = "together", ownerUserId = null, matchId = togetherB)
+                    add(PsyncResolvedMatch(initiator, target, togetherA, "together"))
+                    add(PsyncResolvedMatch(partner, target, togetherB, "together"))
                     continue
                 }
-                // Not together-open: a partner the target already likes matches through their delivered
-                // like, as any reciprocated like does. Their ordinary match, not a Psync one (no provenance row).
-                if (tLikesA) {
-                    add(PsyncResolvedMatch(initiator, target, upsertMatch(initiator, target, matchIdFactory), PSYNC_MATCH_KIND_ORDINARY))
-                }
-                if (tLikesB) {
-                    add(PsyncResolvedMatch(partner, target, upsertMatch(partner, target, matchIdFactory), PSYNC_MATCH_KIND_ORDINARY))
-                }
+                // Not together-open, or the pair not shown: the liked partners' ordinary matches, not Psync ones (no
+                // provenance row), and nothing names the pair.
+                matchA?.let { add(PsyncResolvedMatch(initiator, target, it, PSYNC_MATCH_KIND_ORDINARY)) }
+                matchB?.let { add(PsyncResolvedMatch(partner, target, it, PSYNC_MATCH_KIND_ORDINARY)) }
             }
         }
     // A like that resolved into a match (a together match can include a partner the target never

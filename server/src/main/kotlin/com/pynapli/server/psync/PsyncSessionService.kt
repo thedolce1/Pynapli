@@ -80,7 +80,7 @@ class PsyncSessionService(
         PsyncActiveSessionActions(
             repository = repository,
             deckCoordinator = deckCoordinator,
-            recapBuilder = PsyncRecapBuilder(repository),
+            recapBuilder = PsyncRecapBuilder(repository, hiddenFrom = deckCoordinator::hiddenFrom),
             events = events,
             pineappleInventory = pineappleInventory,
             pineappleRefunds = pineappleRefunds,
@@ -207,10 +207,11 @@ class PsyncSessionService(
     suspend fun expireStale(): Int = lifecycle.expireStale()
 
     /**
-     * The deck size this person sees is their own deck's: one less per unanswered card dropped for them
-     * (P-1: blocks, hides, reports, ineligibility, and "Hide from people you know"), the same count the
-     * deck read and completion use, so no count anywhere says a profile was left out. Live while the
-     * session is active or paused; frozen once it has ended (PsyncDeckCoordinator.droppedUnansweredCount).
+     * The deck size is the shared deck's: the dealt size minus every card dropped for the couple (P-1:
+     * blocks, hides, reports, ineligibility; P-5 M8: someone hiding from either partner), answered or not.
+     * The same number for both partners and the same count the deck read and completion use, so no count
+     * says a profile was left out for one of them. Live while the session is active or paused; frozen once
+     * it has ended (PsyncDeckCoordinator.droppedCount). [userId] only shapes the setup caps above.
      */
     private suspend fun PsyncSessionDto.forViewer(userId: UUID): PsyncSessionDto {
         val sessionId = runCatching { UUID.fromString(id) }.getOrNull() ?: return this
@@ -228,7 +229,7 @@ class PsyncSessionService(
                 this
             }
         val participantIds = participants.mapNotNull { runCatching { UUID.fromString(it.userId) }.getOrNull() }
-        val dropped = deckCoordinator.droppedUnansweredCount(sessionId, status, participantIds, userId)
+        val dropped = deckCoordinator.droppedCount(sessionId, status, participantIds)
         return if (dropped == 0) withCap else withCap.copy(deckSize = (deckSize - dropped).coerceAtLeast(0))
     }
 }

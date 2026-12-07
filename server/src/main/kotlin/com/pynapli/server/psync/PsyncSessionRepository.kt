@@ -232,6 +232,32 @@ interface PsyncSessionRepository {
         targetUserIds: List<UUID>,
     ): Set<UUID>
 
+    /**
+     * P-5 L9a: of [ownerUserIds] (deck targets whose dealt card carries a partner mini), each owner's current
+     * linked partner when that partner may be shown to EVERY one of [viewers] now
+     * (CoupleVerifiedFilterSql.partnerShownToViewer: the partner is active and visible, no block either way,
+     * not hidden by the viewer, and the owner's partner_visibility allows the viewer). An owner who is no
+     * longer linked, or whose partner fails for any viewer, is absent. Contact hides are the caller's.
+     * Abstract on purpose, with no default, so a mini can't survive by omission.
+     */
+    suspend fun linkedPartnersShownToAll(
+        viewers: List<UUID>,
+        ownerUserIds: List<UUID>,
+    ): Map<UUID, UUID>
+
+    /**
+     * P-5 L8: of [targetUserIds] (an ended session's listed together matches), those [viewerUserId]'s recap no
+     * longer lists, read per viewer like that viewer's own Matches: the target is globally gone (Swipe's
+     * eligibility rule, the deck's: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe), or
+     * the VIEWER's own relationship with them ended (a block either way, a profile hide either way, the
+     * viewer's report, an unmatch). The other partner's relationships are never read. Contact hides are the
+     * caller's. Abstract on purpose, with no default, so nothing can fail open.
+     */
+    suspend fun recapGoneForViewer(
+        viewerUserId: UUID,
+        targetUserIds: List<UUID>,
+    ): Set<UUID>
+
     /** The shared ordered deck cards for a session (position ascending). */
     suspend fun listDeckCards(sessionId: UUID): List<PsyncSessionCard>
 
@@ -303,8 +329,10 @@ interface PsyncSessionRepository {
      * `psync_session_matches` provenance for together matches, set status='completed' and ended_at,
      * all under a `FOR UPDATE` lock. Requires the session to be `active` or `paused`; if it is already
      * `completed` this is an idempotent no-op (no re-resolution) that returns the current session.
-     * [hiddenFromFor] gives the people hiding from a participant, so the completion can freeze each
-     * participant's dropped-and-unanswered count (P-1, PsyncSessionParticipant.finalDroppedUnanswered).
+     * [hiddenFromFor] gives the people hiding from a participant: P-5 M8 adds them, for either partner, to
+     * the couple's drop set, which resolution skips and the frozen counts leave out (V157, V163).
+     * P-5 L9b: when the session's partner link is no longer active, nothing is resolved (no like delivered,
+     * no match); the session still completes and its counts are frozen.
      */
     suspend fun complete(
         sessionId: UUID,

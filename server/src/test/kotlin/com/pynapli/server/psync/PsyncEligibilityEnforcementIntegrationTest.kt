@@ -549,7 +549,7 @@ class PsyncEligibilityEnforcementIntegrationTest :
             }
         }
 
-        "a dropped card one partner already answered still counts for them, and nobody finishes early" {
+        "P-5 M8: a dropped card one partner already answered comes off both decks, and nobody finishes early" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val a = seedTarget("A")
@@ -561,13 +561,17 @@ class PsyncEligibilityEnforcementIntegrationTest :
 
                 dataSource.p1Exec(ineligibleBy.getValue("banned"), gone)
 
-                // Partner never answered it: their deck is one smaller. The initiator answered it: theirs is not.
+                // One drop set for the couple: the card is gone for both, answered or not, so the two deck sizes
+                // are the same and comparing them reveals nothing (before P-5 the initiator's said 3).
                 assertEquals(2, svc.getDeck(sessionId, partner).deckSize)
-                assertEquals(3, svc.getDeck(sessionId, initiator).deckSize)
+                assertEquals(2, svc.getDeck(sessionId, initiator).deckSize)
                 svc.actOn(sessionId, partner, a, "pass")
                 svc.actOn(sessionId, partner, b, "pass")
                 val answer = svc.actOn(sessionId, initiator, a, "pass")
                 assertFalse(answer.sessionCompleted)
+                // The answer on the dropped card no longer counts either: 1 of 2, never 2 of 2.
+                assertEquals(1, answer.actedCount)
+                assertEquals(2, answer.deckSize)
                 assertEquals("active", dataSource.p1StatusOf(sessionId))
                 assertTrue(svc.actOn(sessionId, initiator, b, "pass").sessionCompleted)
             }

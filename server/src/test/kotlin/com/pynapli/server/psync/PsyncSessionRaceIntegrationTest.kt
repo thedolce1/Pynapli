@@ -186,6 +186,17 @@ class PsyncSessionRaceIntegrationTest :
                             targetUserIds: List<java.util.UUID>,
                         ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
 
+                        // P-5: named, not left to `by`, so the fake always answers the mini and recap re-checks.
+                        override suspend fun linkedPartnersShownToAll(
+                            viewers: List<java.util.UUID>,
+                            ownerUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, java.util.UUID> = jdbc.linkedPartnersShownToAll(viewers, ownerUserIds)
+
+                        override suspend fun recapGoneForViewer(
+                            viewerUserId: java.util.UUID,
+                            targetUserIds: List<java.util.UUID>,
+                        ): Set<java.util.UUID> = jdbc.recapGoneForViewer(viewerUserId, targetUserIds)
+
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(
                             partnerUserIds: List<UUID>,
@@ -236,6 +247,17 @@ class PsyncSessionRaceIntegrationTest :
                         override suspend fun peekTagsAmong(
                             targetUserIds: List<java.util.UUID>,
                         ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
+                        // P-5: named, not left to `by`, so the fake always answers the mini and recap re-checks.
+                        override suspend fun linkedPartnersShownToAll(
+                            viewers: List<java.util.UUID>,
+                            ownerUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, java.util.UUID> = jdbc.linkedPartnersShownToAll(viewers, ownerUserIds)
+
+                        override suspend fun recapGoneForViewer(
+                            viewerUserId: java.util.UUID,
+                            targetUserIds: List<java.util.UUID>,
+                        ): Set<java.util.UUID> = jdbc.recapGoneForViewer(viewerUserId, targetUserIds)
 
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(
@@ -294,6 +316,17 @@ class PsyncSessionRaceIntegrationTest :
                         override suspend fun peekTagsAmong(
                             targetUserIds: List<java.util.UUID>,
                         ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
+                        // P-5: named, not left to `by`, so the fake always answers the mini and recap re-checks.
+                        override suspend fun linkedPartnersShownToAll(
+                            viewers: List<java.util.UUID>,
+                            ownerUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, java.util.UUID> = jdbc.linkedPartnersShownToAll(viewers, ownerUserIds)
+
+                        override suspend fun recapGoneForViewer(
+                            viewerUserId: java.util.UUID,
+                            targetUserIds: List<java.util.UUID>,
+                        ): Set<java.util.UUID> = jdbc.recapGoneForViewer(viewerUserId, targetUserIds)
 
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(

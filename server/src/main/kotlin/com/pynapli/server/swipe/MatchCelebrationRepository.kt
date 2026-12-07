@@ -129,6 +129,17 @@ class JdbcMatchCelebrationRepository(
                     WHERE psm.kind = 'together'
                       AND psm.target_user_id = ?
                       AND psm.created_at >= ?
+                      -- Psync P-5 L9a: one "match with the two of them" moment says they are a couple, so it
+                      -- pairs them only while BOTH partners' partner_visibility lets the viewer see their
+                      -- linked partner; otherwise each match is its own moment. A participant with no
+                      -- settings row reads as the column default ('public').
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM psync_session_participants owner_pp
+                          JOIN discovery_settings owner_ds ON owner_ds.user_id = owner_pp.user_id
+                          WHERE owner_pp.session_id = psm.session_id
+                            AND NOT $PAIR_PARTNER_SHOWN_TO_TARGET_SQL
+                      )
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, viewerUserId)
@@ -182,6 +193,14 @@ private fun Connection.insertCelebrations(
         statement.setObject(4, viewerUserId)
         statement.executeUpdate()
     }
+
+/** Psync P-5 L9a: the session participant's partner_visibility lets the together-match target see their partner. */
+private val PAIR_PARTNER_SHOWN_TO_TARGET_SQL =
+    com.pynapli.server.discovery.CoupleVerifiedFilterSql.ownerShowsPartnerToViewer(
+        settings = "owner_ds",
+        owner = "owner_pp.user_id",
+        viewer = "psm.target_user_id",
+    )
 
 /** The first approved, ready profile photo of OWNER_ID: the same photo the deck and Grid lead with. */
 private const val FIRST_PROFILE_PHOTO_SQL =

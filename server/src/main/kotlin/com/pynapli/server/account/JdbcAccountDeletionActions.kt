@@ -8,6 +8,7 @@ import com.pynapli.server.db.withConnection
 import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.psync.cancelLivePsyncSessionsOf
+import com.pynapli.server.psync.erasePsyncDataOf
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
 import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -54,6 +55,9 @@ internal class JdbcAccountDeletionActions(
                 // anonymisation would wait on that session row while the completion waits on this user row,
                 // a deadlock. Session rows first, users key lock second, the order the completion takes.
                 connection.cancelLivePsyncSessionsOf(userId)
+                // P-5 M11: their name, photos and bio leave every Psync deck history, and their own Psync
+                // decisions are deleted (no FK cascade fires on a soft delete).
+                connection.erasePsyncDataOf(userId)
 
                 hideProfile(connection, userId)
                 removeFromDiscovery(connection, userId)

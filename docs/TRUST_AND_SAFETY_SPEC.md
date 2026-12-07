@@ -1114,7 +1114,7 @@ caches, which stay free of per-viewer exclusions.
 | Grid (incl. Visiting soon, travel) | `GridService` | dropped with hides; partner mini and couple badge stripped; out of "Verified couples only" | two-worlds, binding (partner, rank cache) |
 | Swipe deck, rewind, like-back, submit | `SwipeDeckQueryAction`, `SwipeRewindAction`, `SwipeService.likeBack`, `SwipeSubmitAction` | excluded before ranking (after the cache); minis stripped; rewind refuses; like-back `LIKE_BACK_NOT_AVAILABLE`; stale card `INVALID_SWIPE_TARGET`; a raced like flips the row to exempt | two-worlds, binding |
 | Swipe "Who can like me" (S2-4a) | `SwipeMutualMatchSql.partnerShownToTargetSql` (deck rank, shared pool selection, submit, rewind) | **deliberately NOT applied** (decided 2026-12-03): whether a liker counts as a couple toward X never reads the liker's partner's contact blocks, because doing so would make a block observable to the blocker's couple (add an address, watch which kind-restricted profiles are dealt). Accepted residual: X, contact-blocked by A's partner, who admits couples but not A's gender kind, can receive A's like and infer A has a partner hidden from them (never who) | `SwipeMutualMatchIntegrationTest` (a bound block changes nothing) |
-| Psync decks and submits | `PsyncDeckCoordinator`, `PsyncActiveSessionActions`, `SwipeService.queryDeckForPsync` | **per person**: the shared deck still holds A (so X's partner Q sees and answers A, and A's world is the same either way); X's view leaves A's card out and X's submit on it is `PSYNC_INVALID_CARD`; every `deckSize` X gets (deck, action response, session DTOs: create/accept/start/pause/resume/get/current/leave) drops by one per hidden card X hasn't answered, while a card X answered before the bind stays counted (so X's count and acted count agree and nobody finishes early); each partner finishes at their own count | Psync, edges |
+| Psync decks and submits | `PsyncDeckCoordinator`, `PsyncActiveSessionActions`, `SwipeService.queryDeckForPsync` | **for the couple** (Psync P-5 M8, replacing the per-person rule): someone hiding from EITHER partner is never dealt, and a bind landing mid-session drops the card from BOTH partners' decks; submit on it is `PSYNC_INVALID_CARD` for both and resolution never delivers a like on it (the bind holds). Every `deckSize` is the dealt size minus every dropped card, answered or not, the same for both partners, so neither partner's count reveals the other's contacts. Hides present at the deal are left out before the deck is cut, so only a bind landing mid-session shortens a deck (accepted residuals under "X-side signals") | Psync, edges, P-5 |
 | Psync together matches | `PsyncMatchResolution` (rows kept), `MatchCelebrationService`, `MessagingService.openMatchConversation`, inbox listing, export | A–X match rows stay; no moment for X (the hidden half of a pair moment drops, P's own moment stays); no hint (subjects of the change); the A–X conversation is never listed; X's export leaves the match out | Psync |
 | Playing Tonight feed and map zones | `TonightFeedService` | dropped like a blocked owner; map zones come from the feed rows; there are no server-side aggregate counts | binding (Tonight) |
 | Favorites | `FavoriteService` | can't be starred (`PROFILE_NOT_FOUND`), dropped from the list, minis stripped | two-worlds |
@@ -1179,8 +1179,14 @@ parameter of the deletion and export classes is required, so neither can be buil
   address (timing). In a group with a hidden A, X's sort time falls back to their last visible message
   when A caused the last bump, losing earlier non-message bumps by others; a timer notice by nobody
   says someone X can't see changed the timer, and the effective timer is still the strictest of all
-  active participants, A included. In a Psync session X's deck is one card short of the requested size
-  per unanswered hidden card.
+  active participants, A included. In a Psync session, people hiding from either partner are left out
+  before the deck is cut, so the deck shows no gap for them; only a hide that lands mid-session takes a
+  card off, for both partners (P-5). Accepted residuals (PSYNC_SPEC "Privacy and retention (P-5)"): that
+  mid-session card vanishes for X's partner Q too, while Q may still see A in solo Swipe or the Grid,
+  which hints at a tie between A and the couple (rare and ambiguous; per-viewer counts, the alternative,
+  leaked to the partner on every session); a partner mini needs the strictest of both partners, so a mini
+  shown on the Grid may be absent on Psync (ambiguous across several causes); the messaging partner-offer
+  de-duplication (`JdbcMessagingPartnerOfferSql.kt`) assumes the target knows the pair.
 - **A-side residuals:** for a push or realtime hint A causes, the skipped write or emit for X is one
   insert or one in-memory emit, the same as for a recipient with no device or the kind turned off. A's
   acts in the 5–30 s before a bind reach X and then vanish.

@@ -1,6 +1,8 @@
 package com.pynapli.server.psync
 
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.discovery.CoupleVerifiedFilterSql
+import com.pynapli.server.swipe.swipeEligibleTargetsAmong
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Instant
@@ -110,6 +112,128 @@ internal suspend fun DataSource.psyncPeekTagsAmong(targetUserIds: List<UUID>): M
                     }
                 }
             }
+    }
+}
+
+/**
+ * P-5 L9a: each of [ownerUserIds]' current linked partner, when that partner may be shown to every one of
+ * [viewers] now. The rule is the profile's and the deal's (CoupleVerifiedFilterSql.partnerShownToViewer,
+ * repeated per viewer): the partner is active, not deleted, visible, not incognito, outside the quarantine
+ * and terminate tiers, no block either way with the viewer, not hidden by the viewer, and the owner's
+ * partner_visibility allows the viewer (public; verified only for a verified viewer; matches only for a
+ * viewer the owner matched; hidden never). Viewer ids are bound as one array, so the rule text carries no
+ * placeholders.
+ */
+internal suspend fun DataSource.psyncLinkedPartnersShownToAll(
+    viewers: List<UUID>,
+    ownerUserIds: List<UUID>,
+): Map<UUID, UUID> {
+    val owners = ownerUserIds.distinct()
+    val viewerIds = viewers.distinct()
+    if (owners.isEmpty() || viewerIds.isEmpty()) return emptyMap()
+    val shownToViewer =
+        CoupleVerifiedFilterSql.partnerShownToViewer(
+            partnerUser = "pu",
+            partnerProfile = "pp",
+            partnerSettings = "pds",
+            partnerRisk = "pr",
+            ownerSettings = "ods",
+            owner = "o.id",
+            viewer = "v.id",
+        )
+    return withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT o.id AS owner_id, pu.id AS partner_id
+                FROM unnest(?::uuid[]) AS o(id)
+                JOIN user_profile_links upl
+                  ON upl.user_id = o.id
+                 AND upl.status = 'active'
+                 AND upl.unlinked_at IS NULL
+                JOIN users pu ON pu.id = upl.linked_user_id
+                JOIN profiles pp ON pp.user_id = pu.id
+                JOIN discovery_settings pds ON pds.user_id = pu.id
+                JOIN discovery_settings ods ON ods.user_id = o.id
+                LEFT JOIN account_risk_states pr ON pr.user_id = pu.id
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM unnest(?::uuid[]) AS v(id)
+                    WHERE NOT (
+                        $shownToViewer
+                    )
+                )
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setArray(1, connection.createArrayOf("uuid", owners.toTypedArray()))
+                statement.setArray(2, connection.createArrayOf("uuid", viewerIds.toTypedArray()))
+                statement.executeQuery().use { rs ->
+                    buildMap {
+                        while (rs.next()) put(rs.getObject("owner_id", UUID::class.java), rs.getObject("partner_id", UUID::class.java))
+                    }
+                }
+            }
+    }
+}
+
+/**
+ * P-5 L8: of [targetUserIds], the ones [viewerUserId]'s recap no longer lists, per viewer, mirroring that
+ * viewer's own Matches (a partner's block removes the partner's match, never the viewer's):
+ *
+ * - the target is globally gone: Swipe's eligibility rule, the deck's own global-state rule
+ *   (swipeEligibleTargetsAmong: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe);
+ * - or the VIEWER's own relationship with the target ended: a block either way,
+ *   the viewer's own profile hide (a hide is one-way, as on Grid and Swipe: the target hiding the viewer is
+ *   never read, or the list would say so), the viewer's report, or an unmatch (S2-1, either side).
+ *
+ * The other partner's blocks, hides, reports and unmatches are never read, so one partner's recap never
+ * says what the other did. "Hide from people you know" is the caller's (PsyncRecapBuilder).
+ */
+internal suspend fun DataSource.psyncRecapGoneForViewer(
+    viewerUserId: UUID,
+    targetUserIds: List<UUID>,
+): Set<UUID> {
+    val targets = targetUserIds.distinct()
+    if (targets.isEmpty()) return emptySet()
+    return withConnection { connection ->
+        val eligible = connection.swipeEligibleTargetsAmong(targets)
+        val ended: Set<UUID> =
+            connection
+                .prepareStatement(
+                    """
+                    SELECT t.id
+                    FROM unnest(?::uuid[]) AS t(id)
+                    CROSS JOIN (SELECT ?::uuid AS id) AS v
+                    WHERE EXISTS (
+                              SELECT 1 FROM user_blocks ub
+                              WHERE (ub.blocker_user_id = v.id AND ub.blocked_user_id = t.id)
+                                 OR (ub.blocker_user_id = t.id AND ub.blocked_user_id = v.id)
+                          )
+                       OR EXISTS (
+                              -- A profile hide is one-way everywhere (Grid, Swipe, Matches): only the
+                              -- viewer's own hide removes the entry, so the list never says the target hid them.
+                              SELECT 1 FROM user_hidden_profiles uhp
+                              WHERE uhp.hider_user_id = v.id AND uhp.hidden_user_id = t.id
+                          )
+                       OR EXISTS (
+                              SELECT 1 FROM safety_reports sr
+                              WHERE sr.reporter_user_id = v.id
+                                AND sr.reported_user_id = t.id
+                          )
+                       OR EXISTS (
+                              SELECT 1 FROM swipe_unmatches su
+                              WHERE su.user_a = LEAST(v.id, t.id)
+                                AND su.user_b = GREATEST(v.id, t.id)
+                          )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setArray(1, connection.createArrayOf("uuid", targets.toTypedArray()))
+                    statement.setObject(2, viewerUserId)
+                    statement.executeQuery().use { rs ->
+                        buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) }
+                    }
+                }
+        targets.filterNotTo(HashSet()) { it in eligible } + ended
     }
 }
 
