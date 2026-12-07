@@ -20,4 +20,17 @@ object DiscoveryRadiusSteps {
 
     /** Index of [meters]'s step in [METERS] (after [snapUp]). */
     fun indexOf(meters: Int): Int = METERS.indexOf(snapUp(meters))
+
+    /**
+     * P-4 "Widen distance": the step after [currentMeters]'s (as the server snaps it) that is still within
+     * [maxMeters] (null: up to [MAX_METERS]), or null when there is none.
+     */
+    fun nextWiderWithin(
+        currentMeters: Int,
+        maxMeters: Int?,
+    ): Int? {
+        val current = snapUp(currentMeters)
+        val cap = maxMeters ?: MAX_METERS
+        return METERS.firstOrNull { it > current && it <= cap }
+    }
 }

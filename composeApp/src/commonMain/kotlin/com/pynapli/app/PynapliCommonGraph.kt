@@ -300,6 +300,9 @@ class PynapliCommonGraph(
             appVisible = gridStateHolder.appVisible,
         )
 
+    // P-4 L4: the Psync deck's live dots use the same presence client (AppOverlays runs its coordinator).
+    private val psyncPresenceStreamClient: PresenceStreamClient = presenceStreamClient
+
     val activityRealtimeCoordinator =
         ActivityRealtimeCoordinator(activityStreamClient, activityStateHolder, onMatch = matchCelebrationStateHolder::refresh)
 
@@ -362,6 +365,7 @@ class PynapliCommonGraph(
             signInMethodsStateHolder = signInMethodsStateHolder,
             boostStateHolder = boostStateHolder,
             genderGateStateHolder = genderGateStateHolder,
+            presenceStreamClient = psyncPresenceStreamClient,
         )
     }
 
