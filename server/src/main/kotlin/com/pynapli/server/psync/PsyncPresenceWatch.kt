@@ -38,8 +38,8 @@ class PsyncPresenceWatchLookup(
         val asked = userIds.filterNot { it == viewerUserId }.distinct()
         if (asked.isEmpty()) return emptySet()
         val hiddenFromViewer = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
-        return dataSource.withConnection { connection ->
-            val cards =
+        val cards =
+            dataSource.withConnection { connection ->
                 connection
                     .prepareStatement(
                         """
@@ -76,7 +76,22 @@ class PsyncPresenceWatchLookup(
                             }
                         }
                     }
-            if (cards.isEmpty()) return@withConnection emptySet()
+            }
+        if (cards.isEmpty()) return emptySet()
+        // P-5 M8: a card of someone hiding from the viewer's session partner is off the shared deck for the
+        // viewer too, so it is off the watch as well.
+        val hiddenFromCoPartner: Set<UUID> =
+            contactBlockVisibility
+                ?.let { visibility -> cards.mapNotNull { it.coPartner }.distinct().flatMapTo(HashSet()) { visibility.hiddenFrom(it) } }
+                .orEmpty()
+        // P-5 L9a: a partner mini only while the deck read would show it to both partners now.
+        val shownMinis = HashSet<Pair<UUID, UUID>>()
+        for ((coPartner, group) in cards.filter { it.partner != null }.groupBy { it.coPartner }) {
+            dataSource
+                .psyncLinkedPartnersShownToAll(listOfNotNull(viewerUserId, coPartner), group.map { it.owner })
+                .forEach { (owner, partner) -> shownMinis += owner to partner }
+        }
+        return dataSource.withConnection { connection ->
             val unmatched = connection.listUnmatchedUserIds(viewerUserId)
             // Cards no longer valid for each couple (both partners of that session), as the deck read drops them.
             val invalidOwners =
@@ -90,10 +105,17 @@ class PsyncPresenceWatchLookup(
             val gone = unmatched + hiddenFromViewer
             buildSet {
                 cards.forEach { card ->
-                    if (card.owner in invalidOwners || card.owner in gone) return@forEach
+                    if (card.owner in invalidOwners || card.owner in gone || card.owner in hiddenFromCoPartner) return@forEach
                     add(card.owner)
                     val partner = card.partner ?: return@forEach
-                    if (partner != viewerUserId && partner !in invalidPartners && partner !in gone) add(partner)
+                    if (partner != viewerUserId &&
+                        partner !in invalidPartners &&
+                        partner !in gone &&
+                        partner !in hiddenFromCoPartner &&
+                        (card.owner to partner) in shownMinis
+                    ) {
+                        add(partner)
+                    }
                 }
             }.filterTo(HashSet()) { it in asked }
         }

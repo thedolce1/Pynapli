@@ -47,9 +47,16 @@ data class PsyncSessionParticipant(
     // PS-2: the both-tap-Start gate. The deck is generated + the session flips to
     // 'active' only when every participant has started.
     val started: Boolean = false,
-    // P-1: dealt cards dropped for this participant that they never answered, frozen at completion
-    // (V157). Null until the session completes, and for a session that was cancelled instead.
+    // P-1: dealt cards dropped from the deck, frozen at completion (V157). Since P-5 (M8) it is the
+    // couple's one count, the same on both rows: every dealt card dropped for either partner, answered or
+    // not. Null until the session completes, and for a session that was cancelled instead.
     val finalDroppedUnanswered: Int? = null,
+    // P-5: this participant's own answers on the cards that were not dropped, frozen at completion (V163);
+    // the recap's "profiles reviewed". Null for a session that did not complete.
+    val finalReviewed: Int? = null,
+    // P-5: the session's both-liked count over the cards that were not dropped, frozen at completion
+    // (V163), the same on both rows. Null for a session that did not complete.
+    val finalBothLiked: Int? = null,
 )
 
 /**

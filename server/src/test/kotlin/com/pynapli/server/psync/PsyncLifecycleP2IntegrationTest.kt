@@ -167,6 +167,17 @@ class PsyncLifecycleP2IntegrationTest :
                             targetUserIds: List<java.util.UUID>,
                         ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
 
+                        // P-5: named, not left to `by`, so the fake always answers the mini and recap re-checks.
+                        override suspend fun linkedPartnersShownToAll(
+                            viewers: List<java.util.UUID>,
+                            ownerUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, java.util.UUID> = jdbc.linkedPartnersShownToAll(viewers, ownerUserIds)
+
+                        override suspend fun recapHiddenTargets(
+                            partnerUserIds: List<java.util.UUID>,
+                            targetUserIds: List<java.util.UUID>,
+                        ): Set<java.util.UUID> = jdbc.recapHiddenTargets(partnerUserIds, targetUserIds)
+
                         override suspend fun findById(
                             sessionId: UUID,
                             withDisplayNames: Boolean,

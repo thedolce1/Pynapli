@@ -174,9 +174,9 @@ internal class PsyncActiveSessionActions(
         val card =
             repository.findCardByTokenHash(sessionId, deckTokenCodec.tokenHash(request.cardToken))
                 ?: throw PsyncException("PSYNC_INVALID_CARD")
-        if (deckCoordinator.targetHidesFrom(userId, card.targetUserId)) throw PsyncException("PSYNC_INVALID_CARD")
-        // P-1: a card dropped for the couple (blocks, hides, reports, or the target no longer passes
-        // Swipe's eligibility rule) is refused like a vanished card, before a Pineapple Like is spent. If it
+        // P-1: a card dropped for the couple (blocks, hides, reports, the target no longer passes Swipe's
+        // eligibility rule, or, since P-5, the target hides from EITHER partner with "Hide from people you
+        // know") is refused like a vanished card, before a Pineapple Like is spent. If it
         // was the last card anyone owed, resolve the session now: nobody could finish it otherwise.
         // One drop pass per submit: reused for the progress below (answers are re-read there, after the record).
         val drops = deckCoordinator.dropsFor(session)
@@ -217,8 +217,8 @@ internal class PsyncActiveSessionActions(
         // No contact-hide note here: a Psync like is private until resolution delivers it, and a lone one never
         // is. announceResolved notes the pairs a completion actually delivered.
 
-        // Each person's deck leaves out the cards dropped for them (P-1: blocks, hides, reports,
-        // ineligibility, people hiding from them), so each finishes when no card still valid for them is
+        // The shared deck leaves out the cards dropped for the couple (P-1: blocks, hides, reports,
+        // ineligibility; P-5: people hiding from either partner), so each finishes when no card left on it is
         // unanswered, and the session completes once that holds for both.
         val progress = deckCoordinator.progressByParticipant(session, drops)
         val mine = progress[userId]
@@ -235,8 +235,9 @@ internal class PsyncActiveSessionActions(
 
         return PsyncActionResponseDto(
             recorded = outcome.newlyRecorded,
-            actedCount = outcome.actedCount,
-            // The size this person's deck has (one less per unanswered card dropped for them).
+            // P-5 M8: answers on the cards still on the deck, so it never exceeds the deck size.
+            actedCount = mine?.acted ?: outcome.actedCount,
+            // The shared deck's size: the dealt size minus every dropped card, the same for both partners.
             deckSize = mine?.deckSize ?: session.deckSize,
             sessionCompleted = completed,
             bothLiked = bothLiked,
@@ -308,7 +309,10 @@ internal class PsyncActiveSessionActions(
             }.getOrDefault(false)
         }
 
-    /** Every completion path, with contact hides for the frozen deck count (P-1). */
+    /**
+     * Every completion path, with contact hides for the couple's drop set (P-1 / P-5 M8): the frozen counts,
+     * and resolution skips a target hiding from either partner.
+     */
     private suspend fun resolveAs(
         sessionId: UUID,
         userId: UUID,

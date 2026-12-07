@@ -50,7 +50,7 @@ internal fun ResultSet.toDeckCard(json: Json): PsyncSessionCard =
         position = getInt("position"),
         targetUserId = getObject("target_user_id", UUID::class.java),
         cardTokenHash = getString("card_token_hash"),
-        snapshot = json.decodeFromString(SwipeCardDto.serializer(), getString("card_snapshot")),
+        snapshot = decodeCardSnapshot(json, getString("card_snapshot"), getObject("target_user_id", UUID::class.java)),
         dealtAt = getTimestamp("dealt_at").toInstant(),
     )
 
@@ -71,4 +71,20 @@ internal fun ResultSet.toParticipant(): PsyncSessionParticipant =
         started = getBoolean("started"),
         displayName = getString("display_name"),
         finalDroppedUnanswered = getInt("final_dropped_unanswered").takeUnless { wasNull() },
+        finalReviewed = getInt("final_reviewed").takeUnless { wasNull() },
+        finalBothLiked = getInt("final_both_liked").takeUnless { wasNull() },
     )
+
+/**
+ * P-5 (M11): a card's stored snapshot. The retention sweep minimises an ended session's snapshots to the
+ * target id, and account deletion minimises the cards that show the deleted member; anything that no longer
+ * decodes reads as that bare card instead of failing the read (no name, photo or bio).
+ */
+internal fun decodeCardSnapshot(
+    json: Json,
+    raw: String?,
+    targetUserId: UUID,
+): SwipeCardDto =
+    raw
+        ?.let { runCatching { json.decodeFromString(SwipeCardDto.serializer(), it) }.getOrNull() }
+        ?: SwipeCardDto(userId = targetUserId.toString(), displayName = "")

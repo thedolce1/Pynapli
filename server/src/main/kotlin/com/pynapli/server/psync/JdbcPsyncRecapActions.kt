@@ -17,7 +17,8 @@ internal suspend fun DataSource.completePsyncSession(
     userId: UUID,
     now: Instant,
     matchIdFactory: () -> UUID,
-    // P-1: everyone hiding from a participant ("Hide from people you know"), for the frozen deck count.
+    // P-1 / P-5 M8: everyone hiding from a participant ("Hide from people you know"). For either partner they
+    // join the couple's drop set: never resolved, left out of the frozen counts.
     hiddenFromFor: suspend (UUID) -> Set<UUID> = { emptySet() },
 ): CompleteOutcome =
     withContext(Dispatchers.IO) {
@@ -38,18 +39,33 @@ internal suspend fun DataSource.completePsyncSession(
                     return@inTransaction CompleteOutcome.InvalidState
                 }
 
+                // P-5 M8: one drop set for the couple. People hiding from EITHER partner join P-1's rule
+                // (resolveMatches reads psyncInvalidTargets itself), so a card dropped for one partner is
+                // never resolved for the other either.
+                val hiddenFromCouple = HashSet<UUID>()
+                for (participant in session.participants) hiddenFromCouple += hiddenFromFor(participant.userId)
+
+                // P-3: whether the couple is still linked as this resolves (an unlink ends a started session by
+                // putting its deadline in the past), read in this transaction for the "results are in" push.
+                // P-5 L9b: read BEFORE resolving. Shared likes are the joint decision of a couple; once the link
+                // that made the session has ended (and was not restored), they are not delivered at all: no
+                // swipe_actions row, no match, no together row. Spent Pineapple Likes are refunded by the sweep
+                // (no swipe_actions row). The same link check as P-3b (psyncSessionLinkActive).
+                val partnerLinkActive = connection.isPartnerLinkActive(session.partnerLinkId)
+
                 // P-3 (F1): only likes both partners made are delivered, so nothing here touches a like cap.
-                val resolved = connection.resolveMatches(session, matchIdFactory)
-                connection.freezeDroppedUnanswered(session, hiddenFromFor)
+                val resolved =
+                    if (partnerLinkActive) {
+                        connection.resolveMatches(session, matchIdFactory, alsoDropped = hiddenFromCouple)
+                    } else {
+                        PsyncResolution(emptyList(), emptyList())
+                    }
+                connection.freezeCompletionCounts(session, hiddenFromCouple)
                 connection.setSessionStatus(sessionId, PSYNC_STATUS_COMPLETED, endedAt = now)
                 // Crash-safe side effects: the matches' announcements and the delivered likes are
                 // written in this same transaction, so a crash before delivery can't lose them.
                 val sideEffects = PsyncSideEffectPlans.forCompletion(sessionId, resolved.matches, resolved.deliveredLikes)
                 connection.insertMatchSideEffects(sideEffects, now)
-
-                // P-3: whether the couple is still linked as this resolves (an unlink ends a started session by
-                // putting its deadline in the past), read in this transaction for the "results are in" push.
-                val partnerLinkActive = connection.isPartnerLinkActive(session.partnerLinkId)
 
                 val updated =
                     connection.loadSession(json, sessionId)
@@ -82,28 +98,43 @@ internal fun Connection.isPartnerLinkActive(partnerLinkId: UUID): Boolean =
     }
 
 /**
- * P-1: store each participant's dropped-and-unanswered card count as it stands at completion, under the
- * session row lock, by the rule the live count uses (PsyncDeckProgress: the couple's drop set plus the
- * people hiding from that participant, minus the cards they answered). An ended session's deck size is
- * read from this, never live, so a target's later incognito, ban, block or hide can't change it.
+ * P-1 / P-5: freeze the session's counts as they stand at completion, under the session row lock, by the
+ * rule the live counts use (PsyncDeckProgress). The couple's drop set is P-1's (psyncInvalidTargets) plus
+ * [hiddenFromCouple] (people hiding from either partner), and it is the same for both partners:
+ *
+ * - `final_dropped_unanswered` (V157): every dropped card, answered or not, the same on both rows (M8: the
+ *   two deck sizes never differ, so comparing them reveals nothing);
+ * - `final_reviewed` (V163): each participant's own answers on the cards not dropped;
+ * - `final_both_liked` (V163): cards not dropped that both liked, the same on both rows.
+ *
+ * An ended session's deck size and recap are read from these, never live, so a target's later incognito,
+ * ban, block, hide or deletion, and the decision retention sweep, can't change them.
  */
-internal suspend fun Connection.freezeDroppedUnanswered(
+internal fun Connection.freezeCompletionCounts(
     session: PsyncSession,
-    hiddenFromFor: suspend (UUID) -> Set<UUID>,
+    hiddenFromCouple: Set<UUID>,
 ) {
     val targets = deckTargetIds(session.id)
     val participantIds = session.participants.map { it.userId }
     val invalid: Set<UUID> = if (targets.isEmpty()) emptySet() else psyncInvalidTargets(participantIds, targets)
+    val kept = targets.filterNot { it in invalid || it in hiddenFromCouple }
+    val dropped = targets.size - kept.size
+    val likedBy = participantIds.map { likedTargetsByActor(session.id, it).keys }
+    val bothLiked = if (likedBy.size < 2) 0 else kept.count { target -> likedBy.all { target in it } }
     for (participantId in participantIds) {
-        val hidden: Set<UUID> = if (targets.isEmpty()) emptySet() else hiddenFromFor(participantId)
         val answered = answeredTargets(session.id, participantId)
-        val dropped = targets.count { (it in invalid || it in hidden) && it !in answered }
         prepareStatement(
-            "UPDATE psync_session_participants SET final_dropped_unanswered = ? WHERE session_id = ? AND user_id = ?",
+            """
+            UPDATE psync_session_participants
+            SET final_dropped_unanswered = ?, final_reviewed = ?, final_both_liked = ?
+            WHERE session_id = ? AND user_id = ?
+            """.trimIndent(),
         ).use { statement ->
             statement.setInt(1, dropped)
-            statement.setObject(2, session.id)
-            statement.setObject(3, participantId)
+            statement.setInt(2, kept.count { it in answered })
+            statement.setInt(3, bothLiked)
+            statement.setObject(4, session.id)
+            statement.setObject(5, participantId)
             statement.executeUpdate()
         }
     }

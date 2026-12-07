@@ -44,6 +44,7 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
  *
  * Gates, each of which makes the target not shared:
  *  - P-1 eligibility: the target no longer holds for the couple (psyncInvalidTargets), or a block either way;
+ *  - P-5 M8: the target hides from either partner ("Hide from people you know", [alsoDropped]);
  *  - P-1 standing: a participant no longer in good standing (membersInGoodStandingAmong) has no likes;
  *  - S2-1 unmatch: a partner who unmatched the target, or was unmatched by them;
  *  - S2-4a "Who can like me": the target takes likes from neither the couple's kind nor already likes that
@@ -58,6 +59,9 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
 internal fun Connection.resolveMatches(
     session: PsyncSession,
     matchIdFactory: () -> UUID,
+    // P-5 M8: targets dropped for the couple beyond psyncInvalidTargets (people hiding from either partner,
+    // "Hide from people you know"). Never resolved, like any dropped card.
+    alsoDropped: Set<UUID> = emptySet(),
 ): PsyncResolution {
     val initiator = session.initiatorUserId
     val partner =
@@ -70,7 +74,7 @@ internal fun Connection.resolveMatches(
     val likedByInitiator = if (initiator in inGoodStanding) likedTargetsByActor(session.id, initiator) else emptyMap()
     val likedByPartner = if (partner in inGoodStanding) likedTargetsByActor(session.id, partner) else emptyMap()
     // F1: only a target both partners liked can deliver anything; a lone like is never read further.
-    val sharedCandidates = targets.filter { it in likedByInitiator && it in likedByPartner }
+    val sharedCandidates = targets.filter { it in likedByInitiator && it in likedByPartner && it !in alsoDropped }
     if (sharedCandidates.isEmpty()) return PsyncResolution(emptyList(), emptyList())
     // The target may be swiping on a partner right now. Take the same per-pair lock Swipe takes before
     // any check or insert below, or either side could miss the other. All of them up front and in sorted
