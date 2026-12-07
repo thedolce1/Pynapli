@@ -413,7 +413,7 @@ Proof: `PsyncPrivacyP5IntegrationTest` (incl. the V163 backfill run from the mig
 
 ### Scale (P-6)
 
-Written 2026-12-07, not yet built or run. No product rule changes: every P-1 to P-5 rule holds as written above. No API, DTO or migration change.
+Built 2026-12-07 (suites green, review, emulator Psync and Activity QA pass). Accept, decline and suggest close out the caller's lapsed sessions first, so a lapsed invite never revives. No product rule changes: every P-1 to P-5 rule holds as written above. No API, DTO or migration change.
 
 **Only the background worker sweeps every session (M9).**
 
@@ -923,7 +923,7 @@ Avoid:
   - L9a: `partner_visibility` on the deck mini, the presence watch, the couple card, the together moment, P-3b R2's mirror and a cached `pairSessionId` (answered as an individual like-back);
   - L9b: an unlink mid-session delivers nothing; Pineapple Likes refunded;
   - Proof: `PsyncPrivacyP5IntegrationTest`.
-- [ ] Scale (P-6, see "Scale (P-6)"). Written 2026-12-07, not yet built or run:
+- [x] Scale (P-6, see "Scale (P-6)"). Built 2026-12-07:
   - M9: the global expiry sweep runs only in `PsyncSessionExpiryWorker` (30-60 s with jitter, one replica per tick, `runOnce()`); reads, create and a refused Start close out only the caller's own sessions; every close-out's side effects fire once;
   - M10: resolution's per-target gate reads (blocks, unmatches, the target's likes, Who can like me, together-open) are set-based, read after the pair locks; the pair-shown check and the writes stay per target;
   - Proof: `PsyncScaleP6IntegrationTest`.
