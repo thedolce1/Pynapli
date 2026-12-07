@@ -157,17 +157,23 @@ internal class PsyncLifecycleActions(
         if (riskPolicyService?.isSocialActionRestricted(userId) == true) {
             throw PsyncException("RISK_RESTRICTED")
         }
+        // P-6: no read swept a lapsed invite out of the way first (the global sweep is the worker's), so close
+        // out the caller's own before answering, or a lapsed invite would turn ready and look live.
+        expireStaleFor(userId)
         return repository.accept(sessionId, userId, clock.instant()).toDtoOrThrow().also { tellPartner(it, userId) }
     }
 
     suspend fun deny(
         sessionId: UUID,
         userId: UUID,
-    ): PsyncSessionDto =
-        repository.deny(sessionId, userId, clock.instant()).toDtoOrThrow().also {
+    ): PsyncSessionDto {
+        // P-6: a lapsed invite closes out as expired (with its Activity card), never as a decline.
+        expireStaleFor(userId)
+        return repository.deny(sessionId, userId, clock.instant()).toDtoOrThrow().also {
             pineappleRefunds.sweep()
             tellPartner(it, userId)
         }
+    }
 
     suspend fun suggestFilters(
         sessionId: UUID,
@@ -176,6 +182,8 @@ internal class PsyncLifecycleActions(
     ): PsyncSessionDto {
         // The re-suggested filters are validated and age-gated for the suggester, like the first set.
         requirePsyncFiltersAllowed(request.filters) { ageVerified(userId) }
+        // P-6: a lapsed setup is closed out first, so a suggestion never revives it.
+        expireStaleFor(userId)
         // Only a participant's suggestion is checked against the plan: anyone else falls through to the
         // repository's refusal, so a plan check never answers for a session the caller isn't in.
         val existing = repository.findById(sessionId)?.takeIf { session -> session.participants.any { it.userId == userId } }

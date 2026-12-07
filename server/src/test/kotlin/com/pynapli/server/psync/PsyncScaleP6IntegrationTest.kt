@@ -14,6 +14,7 @@ import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
+import com.pynapli.shared.network.dto.SuggestPsyncFiltersRequestDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
 import io.kotest.core.spec.style.StringSpec
@@ -247,6 +248,28 @@ class PsyncScaleP6IntegrationTest :
                 assertEquals(0, dataSource.p6Count("SELECT COUNT(*) FROM psync_session_cards WHERE session_id = ?", sessionId))
                 assertEquals(2, broadcaster.count(sessionId, PsyncBroadcaster.SESSION_UPDATED))
                 assertEquals("invited", statusOf(otherInvite), "another couple's invite waits for the worker")
+            }
+        }
+
+        "M9: accepting, declining or suggesting on a lapsed invite closes it out as expired, never revives it" {
+            runBlocking {
+                for (answer in listOf("accept", "deny", "suggest")) {
+                    PynapliTestDatabase.reset()
+                    val (initiator, partner) = linkedCouple()
+                    val target = person("Tess")
+                    val sessionId = service(listOf(target), clock = at(invitedAt)).invited(initiator)
+                    val late = service(listOf(target), clock = at(lapsed))
+
+                    assertFailsWith<PsyncException>(answer) {
+                        when (answer) {
+                            "accept" -> late.accept(sessionId, partner)
+                            "deny" -> late.deny(sessionId, partner)
+                            else -> late.suggestFilters(sessionId, partner, SuggestPsyncFiltersRequestDto(SwipeDeckRequestDto()))
+                        }
+                    }
+                    assertEquals("expired", statusOf(sessionId), answer)
+                    assertEquals(1, dataSource.p6ActivityCount(partner, "psync_expired"), answer)
+                }
             }
         }
 
