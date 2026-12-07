@@ -1,5 +1,8 @@
 package com.pynapli.app.psync
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -20,6 +23,7 @@ import com.pynapli.shared.network.dto.PsyncRecapDto
 import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import com.pynapli.shared.profile.ProfileTagSet
 import kotlin.test.Test
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
@@ -79,6 +83,7 @@ private class StaticPsyncRepository(
     }
 
     var suggestedDeckSize: Int? = null
+    var suggestedFilters: SwipeDeckRequestDto? = null
 
     override suspend fun suggestFilters(
         sessionId: String,
@@ -86,6 +91,7 @@ private class StaticPsyncRepository(
         deckSize: Int?,
     ): AppResult<PsyncSessionDto> {
         suggestedDeckSize = deckSize
+        suggestedFilters = filters
         return AppResult.Success(current ?: session("configuring"))
     }
 
@@ -219,9 +225,10 @@ class PsyncSessionScreenTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aPsyncCardShowsWhoTheyAreButNeverInCommon() =
+    fun aPsyncCardShowsWhoTheyAreAndInCommonWithTheViewer() =
         runComposeUiTest {
-            // S2-4b: identity fields show as on Swipe; In common is per viewer, never on the couple's deck.
+            // S2-4b: identity fields show as on Swipe. P-4 L4: In common is per viewer: the card carries the
+            // target's own tags (read per deck read) and each partner's screen compares them to their own.
             val tagged =
                 PsyncDeckCardDto(
                     card =
@@ -239,10 +246,16 @@ class PsyncSessionScreenTest {
                     viewerAction = null,
                 )
             val repo = StaticPsyncRepository(current = session("active"), deck = listOf(tagged))
-            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            var viewerTags by mutableStateOf<ProfileTagSet?>(ProfileTagSet(lifestyleTags = listOf("soft_swap")))
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}, viewerTags = viewerTags) }
             waitForIdle()
 
             onNodeWithTag(SwipeTestTags.TONIGHT_PILL, useUnmergedTree = true).assertExists()
+            onNodeWithTag(SwipeTestTags.IN_COMMON_ROW, useUnmergedTree = true).assertExists()
+
+            // Without the viewer's own profile there is nothing to compare: no row.
+            viewerTags = null
+            waitForIdle()
             onNodeWithTag(SwipeTestTags.IN_COMMON_ROW, useUnmergedTree = true).assertDoesNotExist()
         }
 
@@ -530,5 +543,84 @@ class PsyncSessionScreenTest {
             onNodeWithTag(PsyncSessionTags.deckSizeChip(25)).assertDoesNotExist()
             onNodeWithTag(PsyncSessionTags.deckSizeChip(50)).assertDoesNotExist()
             onNodeWithTag(PsyncSessionTags.EDIT_FILTERS_BUTTON).assertExists()
+        }
+
+    // ---- P-4: Widen distance ------------------------------------------------------------------
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anEmptyDealOffersOneTapToWidenTheDistanceWithinThePlan() =
+        runComposeUiTest {
+            val empty =
+                session("ready").copy(
+                    deckEmpty = true,
+                    filters = SwipeDeckRequestDto(radiusMeters = 25_000, minimumAge = 30),
+                    maxRadiusMeters = 100_000,
+                )
+            val repo = StaticPsyncRepository(current = empty)
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithText("Widen to 50 km").assertExists()
+            onNodeWithTag(PsyncSessionTags.WIDEN_UPGRADE_BUTTON).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.WIDEN_DISTANCE_BUTTON).performClick()
+            waitForIdle()
+            // Suggested, not applied: the partner agrees to it like any other change.
+            kotlin.test.assertEquals(SwipeDeckRequestDto(radiusMeters = 50_000, minimumAge = 30), repo.suggestedFilters)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anEmptyDealAtThePlansFarthestOffersThePlansInstead() =
+        runComposeUiTest {
+            var openedStore = false
+            val atReach =
+                session("ready").copy(deckEmpty = true, filters = SwipeDeckRequestDto(radiusMeters = 100_000), maxRadiusMeters = 100_000)
+            val repo = StaticPsyncRepository(current = atReach)
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}, onOpenStore = { openedStore = true }) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.WIDEN_DISTANCE_BUTTON).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.WIDEN_UPGRADE_BUTTON).performClick()
+            kotlin.test.assertTrue(openedStore)
+            kotlin.test.assertNull(repo.suggestedFilters, "nothing is suggested beyond the plan's reach")
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anEmptyDealAtTheLargestDistanceOffersNoWidening() =
+        runComposeUiTest {
+            val widest =
+                session("ready").copy(deckEmpty = true, filters = SwipeDeckRequestDto(radiusMeters = 500_000), maxRadiusMeters = 500_000)
+            setContent { PsyncSessionScreen(stateHolder = holder(StaticPsyncRepository(current = widest)), onBack = {}) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.DECK_EMPTY).assertExists()
+            onNodeWithTag(PsyncSessionTags.WIDEN_DISTANCE_BUTTON).assertDoesNotExist()
+            onNodeWithTag(PsyncSessionTags.WIDEN_UPGRADE_BUTTON).assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aDistanceBeyondThePlanOffersThePlans() =
+        runComposeUiTest {
+            var openedStore = false
+            val repo =
+                object : PsyncRepository by StaticPsyncRepository(current = null) {
+                    override suspend fun createSession(
+                        deckSize: Int,
+                        filters: SwipeDeckRequestDto,
+                    ): AppResult<PsyncSessionDto> =
+                        AppResult.Failure(
+                            AppError("PSYNC_DISTANCE_NOT_ALLOWED", "That's farther than your plan reaches. Pick a smaller distance, or upgrade to reach farther."),
+                        )
+                }
+            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}, onOpenStore = { openedStore = true }) }
+            waitForIdle()
+
+            onNodeWithTag(PsyncSessionTags.START_PSYNC_BUTTON).performClick()
+            waitForIdle()
+            onNodeWithTag(PsyncSessionTags.SEE_PLANS_BUTTON).performClick()
+            kotlin.test.assertTrue(openedStore)
         }
 }

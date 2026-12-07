@@ -1135,8 +1135,15 @@ offline while the deck is on screen.
   fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
   id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
   no lookup or a failed one leaves nothing live. Without this a Swipe watch could follow any member id at
-  any distance, including someone who turned the Grid off. Psync cards are not watched (not live), so
-  Psync decks are not in the lookup.
+  any distance, including someone who turned the Grid off. Since P-4 (2026-12-06, written, not yet built
+  or run) the watch scope also covers the viewer's live Psync deck: ids not dealt solo are looked up in
+  `PsyncPresenceWatchLookup.liveDeckAmong` (composed in `ServerDependencies.swipePresenceWatchScope`), which
+  answers a card's owner, or the partner mini shown on a valid owner card, from an active or paused Psync
+  session the viewer is a partner in, dealt in the last 24 hours, still valid for the couple (the deck's
+  own drop check for the viewer and their co-partner: blocks, hides, reports, eligibility, "Hide from
+  people you know"), not unmatched with the viewer and not hiding from them. Nothing else: an ended
+  session's deck, someone else's session and solo-only rules are unchanged. Kept separate from
+  `JdbcRecentlyDealtLookup`, which Viewed Me from Swipe also reads.
 - **Emission.** Each transition is gated once, at emission: one read of the surfaces the member could be
   shown on (`JdbcPresenceSurfaceEligibility`, in `PresenceService` and `PresenceOfflineScanner`),
   carried with it through the broadcaster and the Redis relay (`PresenceTransition`, topic
@@ -1192,7 +1199,11 @@ offline while the deck is on screen.
   advances, and flips the owner's and the partner mini's dot in place (`SwipeStateHolder.applyPresenceDelta`).
   Its own socket: open only while the Swipe screen is composed (`SwipeStateHolder.setOnScreen`) and the
   app is visible, closed otherwise; the Grid's socket keeps its own window whatever tab shows.
-- **Psync cards** keep their deal-time dot (now through the Swipe gate); they are not live.
+- **Psync cards** (P-4): live like Swipe. `PsyncPresenceStreamCoordinator` opens its own Swipe-surface
+  socket while the Psync deck is live (`PsyncStateHolder.presenceWatchedUserIds`: the same
+  `swipePresenceWindowIds` window over the remaining cards, empty otherwise, which closes it) and the app
+  is visible, and flips dots in place (`PsyncStateHolder.applyPresenceDelta`). Deal-time dots still go
+  through the Swipe gate. Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`.
 - **Not applied:** "Who can like me" (`likes_from`) is a dealing rule, not a visibility rule, and is not
   read by the presence gate (the Grid never reads it either).
 - Tests: `PresenceSwipeSurfaceIntegrationTest` (surfaces, dealt-only Swipe watch, one socket switching

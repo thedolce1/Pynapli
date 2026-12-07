@@ -1,9 +1,12 @@
 package com.pynapli.app.psync
 
+import com.pynapli.app.swipe.swipePresenceWindowIds
+import com.pynapli.app.swipe.withPresence
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.CurrentPsyncSessionDto
+import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.PsyncDeckResponseDto
 import com.pynapli.shared.network.dto.PsyncRecapDto
@@ -11,9 +14,6 @@ import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SubmitPsyncActionRequestDto
 import com.pynapli.shared.network.dto.SuggestPsyncFiltersRequestDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
-import com.pynapli.app.swipe.swipePresenceWindowIds
-import com.pynapli.app.swipe.withPresence
-import com.pynapli.shared.network.dto.PresenceDeltaDto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

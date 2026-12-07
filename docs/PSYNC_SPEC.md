@@ -334,6 +334,29 @@ Open (not P-3b):
 
 Proof: `PsyncLikeBackIntegrationTest`, `PairLikeFoldTest`, `ActivityStateHolderTest`, `ProfileDetailStateHolderTest`, `ProfileDetailFavoritesInteractionTest`.
 
+### Deck rules (P-4)
+
+**Strict filters, never relaxed (M2).** The couple agreed to a setup, so the deal holds to it exactly. The Psync path of the Swipe rank (`SwipeDeckQueryAction` with a Psync partner) returns the strict page and never runs the Swipe relaxation ladder (age, looking-for, lifestyle, verified, radius doubling), so no Psync card is ever `outsideYourFilters`. A short deck is dealt as is (`deck_size` becomes what was dealt, P-2 L1); nobody at all is `PSYNC_DECK_EMPTY` (P-2 M3).
+
+**Widening is only ever suggested.** The deck-empty screen offers one tap, "Widen to <next step>": the next `DiscoveryRadiusSteps` step after the agreed radius (as the server snaps it) that is within the couple's reach. It goes through the normal suggest flow (`suggestFilters` with only the radius changed), so the partner approves it like any change. At the plan's farthest, short of the largest step, the screen says the plan reaches no farther and offers See plans; at the largest step it offers nothing. Change filters and Try again stay.
+
+**The couple's reach (M2).** The couple's plan is the initiator's (2-for-1: a linked partner's subscription is the couple's plan, whoever pays). Select reaches the largest radius step (500 km). Free and Social reach what solo Swipe's contact reach allows for the initiator (`DestinationReachPolicy`: at least 100 km, wider in a sparse home area), and 100 km where the policy isn't wired. The server says it before the deal as `PsyncSessionDto.maxRadiusMeters` (null without billing).
+- Create and suggest **refuse** a radius beyond the reach (after snapping up to its step) with `PSYNC_DISTANCE_NOT_ALLOWED` (403, "That's farther than your plan reaches. Pick a smaller distance, or upgrade to reach farther."); the client offers See plans for it like the other plan limits. Refused, never clamped behind the couple's backs: what they agreed is what is dealt.
+- The deal **clamps** the radius to the reach as it is at the deal: a plan that lapsed between setup and Start deals no farther than the plan now allows (the stored setup is not changed).
+
+**Both-answered cards stay out for 30 days (M12).** A card BOTH partners answered (like, pass or Pineapple Like, any mix) in the SAME earlier session within the last 30 days is left out of the next deal: read before ranking (`PsyncSessionRepository.coupleAnsweredTargets`, passed as exclusions to the rank so they never take an oversampled slot) and dropped again after it. Any earlier session counts, whatever its status. A decision only one partner made does not remove the card (the other never saw it decided), decisions the partners made in different sessions never add up, and a card neither reached comes back. After 30 days the card can be dealt again. Index: `idx_psync_session_actions_actor_target` (V162). Psync decisions stay in `psync_session_actions`: a pass or a lone like is never written to `swipe_actions` (only a shared like is delivered, P-3), so solo Swipe is unchanged. No leak: the exclusion only ever removes a card from the couple's own deck, and only on both partners' own answers, so it says nothing either partner couldn't see on their own deck.
+
+**In common per viewer (L4).** A Psync card snapshot stays tag-free (it is shared by both partners). Each deck read fills the target's own peek tags (lifestyle, experience, logistics, intents) from their profile (`peekTagsAmong`), the same for both partners, and each partner's screen compares them with that partner's own tags, so In common is per viewer and never shows one partner's tags to the other.
+
+**Photos and live dots (L4).** The Psync deck prefetches the next cards' photos like Swipe (`SwipeImagePrefetchEffect`); card photos already re-issue the `v1-card-1080` rendition on each read when it is ready (else the original). While the deck is live, the client runs the presence socket on the Swipe surface for the top card, the next two and their partner minis (`PsyncPresenceStreamCoordinator`, the Swipe window). The server's Swipe presence watch scope covers the viewer's live Psync deck (`PsyncPresenceWatchLookup`: an active or paused session the viewer is in, cards dealt within 24 hours, still valid for the couple, not unmatched or hidden, and a partner mini only on a valid owner card), and nothing else; see SWIPE_IMPLEMENTATION_SPEC "Presence".
+
+Open (not P-4):
+
+- The setup screen's distance control is not yet capped by the plan reach before the invite; a Free couple picking more than their reach is refused with See plans on Send.
+- A partner mini's live dot follows the presence socket only within the Swipe window (top three cards), like Swipe.
+
+Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
+
 ## Deck Rules
 
 Psync decks should be bounded.
@@ -815,6 +838,11 @@ Avoid:
   - review fixes: one shared answerable SQL rule (`SwipeAnswerableLikeSql`) for the feed, R6 and every like-back; R1 charges only when an answerable partner is new; the together row only while the couple is still linked; contact hides checked both ways in R1/R2; R6 does the same work whether or not a liker exists (no `profile.likeBack` span); a Likes You page never exceeds its limit (folded partners carried in the cursor); deploy the server before clients;
   - R3: the couple's card is one revealed row, revealing both; R4: `likeBackAvailable` / `matched` on feed rows; R5: resolution uses the Swipe live-like definition (expired Travel like makes no match); R6: `PublicProfileDto.likeBackAvailable`;
   - No migration. Proof: `PsyncLikeBackIntegrationTest`, `PairLikeFoldTest`, `ActivityStateHolderTest`, `ProfileDetailStateHolderTest`, `ProfileDetailFavoritesInteractionTest`.
+- [ ] Deck rules (P-4, see "Deck rules (P-4)"). Written 2026-12-06, not yet built or run:
+  - M2: the deal is strict (no relaxation); a short deck is dealt as is; one-tap "Widen distance" is a suggestion within the couple's reach, See plans at the plan's farthest; create/suggest refuse a radius beyond the reach (`PSYNC_DISTANCE_NOT_ALLOWED`), the deal clamps to the reach at deal time; `PsyncSessionDto.maxRadiusMeters`;
+  - M12: cards both partners answered in the same earlier session within 30 days are left out (before and after ranking); a lone decision or an unanswered card comes back; no `swipe_actions` for passes; V162 index;
+  - L4: In common per viewer (peek tags read per deck read); next-photo prefetch; live dots through the Swipe presence socket and a watch scope covering the live Psync deck.
+  - Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionScreenTest`.
 - [x] Activity integration exists. (PS-4a: resolved together matches (and, before P-3, solo matches) replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
 - [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge, and P-3's both_liked — keyed to the recipient; never swipe-by-swipe detail. `both_liked` is the one delta tied to a card: it fires on the second like of a card, only to the two partners, carries no card, and reveals only a mutual like (a like or pass the partner made alone is never sent). HTTP fetch stays canonical.)

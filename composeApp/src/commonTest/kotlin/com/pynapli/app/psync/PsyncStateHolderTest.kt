@@ -3,6 +3,8 @@ package com.pynapli.app.psync
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.CurrentPsyncSessionDto
+import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
+import com.pynapli.shared.network.dto.PresenceDeltaDto
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.PsyncDeckCardDto
 import com.pynapli.shared.network.dto.PsyncDeckResponseDto
@@ -11,6 +13,7 @@ import com.pynapli.shared.network.dto.PsyncRecapDto
 import com.pynapli.shared.network.dto.PsyncSessionDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.network.dto.SwipeDeckRequestDto
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -750,4 +753,127 @@ class PsyncStateHolderTest {
         assertEquals("You both liked Sam.", psyncBothLikedNotice("  Sam  "))
         assertEquals("You both liked them.", psyncBothLikedNotice(" "))
     }
+
+    // ---- P-4: Widen distance, live dots ---------------------------------------------------
+
+    private fun emptyDeal(
+        radiusMeters: Int,
+        maxRadiusMeters: Int?,
+    ): PsyncSessionDto =
+        session("ready", partnerApproved = true, deckEmpty = true).copy(
+            filters = SwipeDeckRequestDto(radiusMeters = radiusMeters, minimumAge = 30),
+            maxRadiusMeters = maxRadiusMeters,
+        )
+
+    @Test
+    fun widenDistanceSuggestsTheNextStepKeepingTheRestOfTheSetup() =
+        runTest {
+            val repo = FakePsyncRepository().apply { current = emptyDeal(radiusMeters = 25_000, maxRadiusMeters = 100_000) }
+            val holder = holder(repo)
+            holder.refresh()
+            assertEquals(PsyncWidenOffer.Widen(50_000), holder.state.value.session!!.widenOffer)
+
+            holder.widenDistance()
+
+            assertTrue(repo.calls.contains("suggestFilters"), "through the normal suggest flow: the partner agrees to it")
+            assertEquals(SwipeDeckRequestDto(radiusMeters = 50_000, minimumAge = 30), repo.lastFilters)
+            assertNull(repo.lastSuggestedDeckSize, "the deck size stays as agreed")
+        }
+
+    @Test
+    fun widenDistanceNeverSuggestsBeyondThePlanReach() =
+        runTest {
+            val repo = FakePsyncRepository().apply { current = emptyDeal(radiusMeters = 100_000, maxRadiusMeters = 100_000) }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.widenDistance()
+
+            assertEquals(PsyncWidenOffer.Upgrade, holder.state.value.session!!.widenOffer)
+            assertTrue(repo.calls.none { it == "suggestFilters" }, "at the plan's farthest there is nothing to suggest")
+        }
+
+    @Test
+    fun theWidenOfferFollowsTheRadiusStepsAndThePlanReach() {
+        fun offer(
+            radius: Int,
+            max: Int?,
+        ) = emptyDeal(radius, max).toUi(VIEWER).widenOffer
+
+        assertEquals(PsyncWidenOffer.Widen(5_000), offer(2_000, 100_000))
+        // A radius between steps widens to the step after the one the server snaps it up to.
+        assertEquals(PsyncWidenOffer.Widen(50_000), offer(20_000, 100_000))
+        assertEquals(PsyncWidenOffer.Upgrade, offer(100_000, 100_000), "Free at its reach: See plans")
+        assertEquals(PsyncWidenOffer.Widen(500_000), offer(250_000, 500_000), "Select reaches the largest step")
+        assertEquals(PsyncWidenOffer.None, offer(500_000, 500_000), "at the largest step: nothing")
+        assertEquals(PsyncWidenOffer.Widen(250_000), offer(100_000, null), "not said: up to the largest step, the server still checks")
+        assertEquals(PsyncWidenOffer.None, offer(500_000, null))
+    }
+
+    @Test
+    fun thePresenceWatchIsTheTopOfTheLiveDeckWithPartnerMinisAndNothingOnceItEnds() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck =
+                        listOf(
+                            deckCard("a", viewerAction = "pass"),
+                            deckCard("b").let { it.copy(card = it.card.copy(linkedPartner = LinkedPartnerMiniDto(userId = "mini-b"))) },
+                            deckCard("c"),
+                            deckCard("d"),
+                            deckCard("e"),
+                        )
+                }
+            val holder = holder(repo)
+            assertEquals(emptySet<String>(), holder.presenceWatchedUserIds.first(), "no live deck: no socket")
+            holder.refresh()
+
+            // Answered cards are behind the viewer; the window is the Swipe deck's (top card and the next two).
+            assertEquals(setOf("t-b", "mini-b", "t-c", "t-d"), holder.presenceWatchedUserIds.first())
+
+            // Paused, the deck is out of sight: the socket closes until it resumes.
+            repo.current = session("paused")
+            holder.refresh()
+            assertEquals(emptySet<String>(), holder.presenceWatchedUserIds.first())
+        }
+
+    @Test
+    fun aPresenceDeltaLightsTheOwnersDotAndThePartnerMinisDot() =
+        runTest {
+            val repo =
+                FakePsyncRepository().apply {
+                    current = session("active")
+                    deck =
+                        listOf(
+                            deckCard("a").let { it.copy(card = it.card.copy(linkedPartner = LinkedPartnerMiniDto(userId = "mini-a"))) },
+                            deckCard("b"),
+                        )
+                }
+            val holder = holder(repo)
+            holder.refresh()
+
+            holder.applyPresenceDelta(PresenceDeltaDto(userId = "t-a", online = true, lastActiveAt = "2026-12-06T12:00:00Z"))
+            val a =
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+            assertTrue(a.online && a.card.online, "the owner's dot, on the card and its UI row")
+
+            holder.applyPresenceDelta(PresenceDeltaDto(userId = "mini-a", online = true, lastActiveAt = "2026-12-06T12:00:00Z"))
+            assertTrue(
+                holder.state.value.deck
+                    .first { it.cardToken == "a" }
+                    .card.linkedPartner!!
+                    .online,
+            )
+
+            // Someone not on the deck changes nothing.
+            val before = holder.state.value
+            holder.applyPresenceDelta(PresenceDeltaDto(userId = "stranger", online = true, lastActiveAt = "2026-12-06T12:00:00Z"))
+            assertTrue(before === holder.state.value)
+            assertTrue(
+                holder.state.value.deck
+                    .none { it.cardToken == "b" && it.online },
+            )
+        }
 }
