@@ -246,8 +246,10 @@ class PsyncSessionScreenTest {
                     viewerAction = null,
                 )
             val repo = StaticPsyncRepository(current = session("active"), deck = listOf(tagged))
+            // One holder for the whole test: flipping viewerTags recomposes the screen, not the deck.
+            val stateHolder = holder(repo)
             var viewerTags by mutableStateOf<ProfileTagSet?>(ProfileTagSet(lifestyleTags = listOf("soft_swap")))
-            setContent { PsyncSessionScreen(stateHolder = holder(repo), onBack = {}, viewerTags = viewerTags) }
+            setContent { PsyncSessionScreen(stateHolder = stateHolder, onBack = {}, viewerTags = viewerTags) }
             waitForIdle()
 
             onNodeWithTag(SwipeTestTags.TONIGHT_PILL, useUnmergedTree = true).assertExists()

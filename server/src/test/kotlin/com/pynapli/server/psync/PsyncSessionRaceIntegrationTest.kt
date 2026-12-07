@@ -175,6 +175,17 @@ class PsyncSessionRaceIntegrationTest :
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val failing =
                     object : PsyncSessionRepository by jdbc {
+                        // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
+                        override suspend fun coupleAnsweredTargets(
+                            userA: java.util.UUID,
+                            userB: java.util.UUID,
+                            since: java.time.Instant,
+                        ): Set<java.util.UUID> = jdbc.coupleAnsweredTargets(userA, userB, since)
+
+                        override suspend fun peekTagsAmong(
+                            targetUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(
                             partnerUserIds: List<UUID>,
@@ -215,6 +226,17 @@ class PsyncSessionRaceIntegrationTest :
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val completesFirst =
                     object : PsyncSessionRepository by jdbc {
+                        // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
+                        override suspend fun coupleAnsweredTargets(
+                            userA: java.util.UUID,
+                            userB: java.util.UUID,
+                            since: java.time.Instant,
+                        ): Set<java.util.UUID> = jdbc.coupleAnsweredTargets(userA, userB, since)
+
+                        override suspend fun peekTagsAmong(
+                            targetUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(
                             partnerUserIds: List<UUID>,
@@ -262,6 +284,17 @@ class PsyncSessionRaceIntegrationTest :
                 val request = AtomicReference<Job>()
                 val cancelsMidWrite =
                     object : PsyncSessionRepository by jdbc {
+                        // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
+                        override suspend fun coupleAnsweredTargets(
+                            userA: java.util.UUID,
+                            userB: java.util.UUID,
+                            since: java.time.Instant,
+                        ): Set<java.util.UUID> = jdbc.coupleAnsweredTargets(userA, userB, since)
+
+                        override suspend fun peekTagsAmong(
+                            targetUserIds: List<java.util.UUID>,
+                        ): Map<java.util.UUID, PsyncPeekTags> = jdbc.peekTagsAmong(targetUserIds)
+
                         // P-1: named, not left to `by`, so the fake always answers the deck's drop check.
                         override suspend fun invalidDeckTargets(
                             partnerUserIds: List<UUID>,
