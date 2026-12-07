@@ -32,7 +32,7 @@ every change must keep.
 | Location and travel | `user_locations`, `travel_locations`, `travel_trips`, `travel_places`, `travel_places_dataset` |
 | Partner linking | `user_profile_links`, `linked_partner_benefits` (no writer; the partner benefit is computed live from links + subscriptions) |
 | Swipe | `swipe_deck_sessions`, `swipe_deck_cards`, `swipe_actions`, `matches` |
-| Psync | `psync_sessions`, `psync_session_participants`, `psync_session_cards`, `psync_session_actions`, `psync_session_matches` |
+| Psync | `psync_sessions` (P-5 retention markers `cards_minimised_at`, `decisions_purged_at`, V163), `psync_session_participants` (frozen `final_dropped_unanswered`, `final_reviewed`, `final_both_liked`), `psync_session_cards` (snapshots cut to the target id 7 days after the session ended; deleted after 90), `psync_session_actions` (deleted 90 days after the session ended, or at the actor's account deletion), `psync_session_matches` |
 | Playing Tonight | `tonight_sessions`, `tonight_session_participants` |
 | Messaging | `conversations`, `conversation_participants`, `direct_conversations`, `messages`, `message_media_reveals`, `message_review_queue`, `partner_chat_invites` |
 | Media and albums | `media_assets`, `media_albums`, `media_album_items`, `media_album_access_grants`, `media_album_access_requests` |
