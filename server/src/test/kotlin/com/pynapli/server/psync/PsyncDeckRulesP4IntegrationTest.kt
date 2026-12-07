@@ -402,6 +402,8 @@ class PsyncDeckRulesP4IntegrationTest :
                 val (initiator, partner) = linkedCouple()
                 val target = person("Target")
                 val mini = person("Mini")
+                // P-5 L9a: a mini is watched only while it is the target's real, shown linked partner.
+                dataSource.p4InsertActiveLink(target, mini)
                 val stranger = person("Stranger")
                 val outsider = person("Outsider")
                 val svc = service(FixedRanker(listOf(target), partnerMinis = mapOf(target to mini)))

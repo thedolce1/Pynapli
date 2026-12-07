@@ -5,7 +5,6 @@ import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.psync.JdbcPsyncSessionRepository
 import com.pynapli.server.psync.PsyncDeckGenerator
-import com.pynapli.server.psync.PsyncException
 import com.pynapli.server.psync.PsyncSessionService
 import com.pynapli.server.swipe.JdbcMatchCelebrationRepository
 import com.pynapli.server.swipe.MatchCelebrationService
@@ -23,7 +22,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -31,8 +29,9 @@ import kotlin.test.assertTrue
  * Psync and "Hide from people you know": a together match can pair X with A without X ever acting
  * toward A (X liked A's partner P; A and P both liked X in their session). The match rows stay, so A's
  * world is the same whatever the address was; X never sees A in the match moment, the inbox, Activity,
- * realtime hints or the export. And a shared Psync deck is filtered per person, so A stays in the deck
- * of X's partner Q (A keeps getting Q's answers either way).
+ * realtime hints or the export. And since P-5 (M8) a shared Psync deck is filtered for the couple: someone
+ * hiding from EITHER partner is off the deck for both, so the two partners always see the same cards and
+ * the same deck size, and nothing about A reaches X's partner Q either.
  */
 class ContactBlockPsyncIntegrationTest :
     StringSpec({
@@ -147,7 +146,7 @@ class ContactBlockPsyncIntegrationTest :
             }
         }
 
-        "a shared deck is filtered per person: A stays in Q's deck, X never gets A's card, and both still finish" {
+        "P-5 M8: someone hiding from one partner is dealt to neither: the same cards and deck size for both, and both still finish" {
             runBlocking<Unit> {
                 val graph = ContactBlockTestGraph(dataSource)
                 dataSource.insertDiscoverableUser(A, "Alex", age = 34, longitude = -122.0800, latitude = 37.4200)
@@ -165,19 +164,13 @@ class ContactBlockPsyncIntegrationTest :
                 val deckForQ = service.getDeck(sessionId, Q)
 
                 assertEquals(listOf(OTHER.toString()), deckForX.cards.map { it.card.userId })
-                assertEquals(setOf(A.toString(), OTHER.toString()), deckForQ.cards.map { it.card.userId }.toSet())
-                assertEquals(deckForQ.deckSize - 1, deckForX.deckSize)
-                // Q's token for A's card doesn't work for X.
-                val tokenForA = deckForQ.cards.first { it.card.userId == A.toString() }.cardToken
-                assertEquals(
-                    "PSYNC_INVALID_CARD",
-                    assertFailsWith<PsyncException> { service.submitAction(sessionId, X, SubmitPsyncActionRequestDto(tokenForA, "like")) }.code,
-                )
+                assertEquals(listOf(OTHER.toString()), deckForQ.cards.map { it.card.userId }, "A is off Q's deck too")
+                assertEquals(deckForQ.deckSize, deckForX.deckSize, "the two deck sizes never differ")
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM psync_session_cards WHERE session_id = ? AND target_user_id = ?", sessionId, A), "A is never dealt")
 
-                service.act(sessionId, Q, A, "like")
                 service.act(sessionId, Q, OTHER, "pass")
                 val last = service.submitAction(sessionId, X, SubmitPsyncActionRequestDto(deckForX.cards.single().cardToken, "pass"))
-                assertTrue(last.sessionCompleted, "X finishes at their own count, so the session completes")
+                assertTrue(last.sessionCompleted, "both finish the same deck, so the session completes")
             }
         }
 
@@ -234,7 +227,7 @@ class ContactBlockPsyncIntegrationTest :
             }
         }
 
-        "a bind landing mid-session holds until the shared like is delivered, then flips to exempt at completion" {
+        "P-5 M8: a bind landing mid-session drops the card for both partners: nothing is delivered and the bind holds" {
             runBlocking<Unit> {
                 val graph = ContactBlockTestGraph(dataSource)
                 seedCoupleXQAndA()
@@ -248,14 +241,17 @@ class ContactBlockPsyncIntegrationTest :
                 graph.resolver.resolveRecent()
                 assertEquals(setOf(A), graph.visibility.hiddenFrom(X), "bound while X's like is undelivered")
 
-                // Q's like makes it shared and completes the session (X already answered A's card).
-                service.act(sessionId, Q, A, "like")
+                // P-5 M8: A now hides from X, so A's card is off the shared deck for BOTH partners: Q can't answer
+                // it, and with no card left the deck read completes the session. X's like is never delivered.
+                val deckForQ = service.getDeck(sessionId, Q)
+                assertTrue(deckForQ.cards.none { it.card.userId == A.toString() }, "A's card is off Q's deck too")
                 assertEquals("completed", service.get(sessionId, Q).status)
-                assertEquals(1, graph.count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ? AND psync_session_id = ?", X, A, sessionId))
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ? AND target_user_id = ?", X, A))
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM matches WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?)", A, X, X, A))
 
-                // The completion noted the delivered act: exempt from now on, the bound row a tombstone.
-                assertTrue(graph.visibility.hiddenFrom(X).isEmpty(), "flipped to exempt once A can see X's like")
-                assertEquals(1, graph.count("SELECT COUNT(*) FROM contact_blocks WHERE blocker_user_id = ? AND released_at IS NOT NULL", A))
+                // Nothing A could see happened, so the bind holds.
+                assertEquals(setOf(A), graph.visibility.hiddenFrom(X), "still bound: nothing was delivered")
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM contact_blocks WHERE blocker_user_id = ? AND released_at IS NOT NULL", A))
             }
         }
     })
