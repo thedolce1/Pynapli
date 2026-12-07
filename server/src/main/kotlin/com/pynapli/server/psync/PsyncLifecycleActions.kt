@@ -21,6 +21,8 @@ internal class PsyncLifecycleActions(
     private val pineappleRefunds: PsyncPineappleRefunds,
     // Resolves started sessions past their deadline; returns how many.
     private val resolveOverdueStarted: suspend () -> Int,
+    // P-6 M9: resolves the started sessions past their deadline that one member takes part in; returns how many.
+    private val resolveOverdueStartedFor: suspend (UUID) -> Int,
     private val travelLocationRepository: com.pynapli.server.location.TravelLocationRepository?,
     private val clock: Clock,
     private val json: Json,
@@ -82,6 +84,9 @@ internal class PsyncLifecycleActions(
             }
         }
 
+        // P-6 M9: a lapsed invite of the couple's is closed out here, as any read's sweep used to, so it never
+        // holds the couple's one open-session slot until the background sweep reaches it.
+        expireStaleFor(userId)
         if (repository.hasNonTerminalSessionForLink(link.linkId)) {
             throw PsyncException("PSYNC_SESSION_ALREADY_ACTIVE")
         }
@@ -233,8 +238,9 @@ internal class PsyncLifecycleActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
-        // Reads expire stale sessions first so an elapsed session never reads as live.
-        expireStale()
+        // Reads close out the caller's own stale sessions first so an elapsed session never reads as live
+        // (P-6 M9: only the caller's; the background sweep closes out everyone else's).
+        expireStaleFor(userId)
         val session = repository.findById(sessionId, withDisplayNames = true)
         if (session == null || session.participants.none { it.userId == userId }) {
             throw PsyncException("PSYNC_SESSION_NOT_FOUND")
@@ -244,8 +250,8 @@ internal class PsyncLifecycleActions(
     }
 
     suspend fun current(userId: UUID): CurrentPsyncSessionDto {
-        // Sweep first so an expired session is never returned as current.
-        expireStale()
+        // The caller's own stale sessions first, so an expired session is never returned as current (P-6 M9).
+        expireStaleFor(userId)
         val session = repository.findCurrentForUser(userId, clock.instant()) ?: return CurrentPsyncSessionDto()
         return CurrentPsyncSessionDto(session = repository.releaseIfLegacyAutoPaused(session, events, withDisplayNames = true).toDto())
     }
@@ -253,14 +259,34 @@ internal class PsyncLifecycleActions(
     /**
      * Close out every session past its deadline: a started one is resolved (decisions made so far
      * count), one that never started becomes 'expired'. Returns how many sessions were closed.
+     * P-6 M9: the background sweep's (PsyncSessionExpiryWorker); requests use [expireStaleFor].
      */
     suspend fun expireStale(): Int {
         val resolved = resolveOverdueStarted()
         val expired = repository.expireStale(clock.instant())
-        events.recordExpired(expired)
-        expired.forEach { events.emitDelta(it.sessionId, PsyncBroadcaster.SESSION_UPDATED, it.participantUserIds) }
+        announceExpired(expired)
         // Also covers sessions cancelled elsewhere (a partner unlinking), which have no hook here.
         pineappleRefunds.sweep()
         return resolved + expired.size
+    }
+
+    /**
+     * P-6 M9: [expireStale] for [userId]'s own sessions only, on the request path, so a read never sees its
+     * own lapsed session as live without sweeping everyone's. The same close-out and side effects, each fired
+     * once: only the call whose transaction flips (or completes) a session announces it, whether that is this
+     * read or the background sweep. Resolved sessions sweep refunds as they are announced; an expired one never
+     * started, so it holds no Pineapple Like, and refunds for sessions cancelled elsewhere wait for the sweep.
+     */
+    suspend fun expireStaleFor(userId: UUID): Int {
+        val resolved = resolveOverdueStartedFor(userId)
+        val expired = repository.expireStaleForUser(userId, clock.instant())
+        announceExpired(expired)
+        return resolved + expired.size
+    }
+
+    /** psync_expired Activity cards for both partners (idempotent per recipient and session) and the delta. */
+    private suspend fun announceExpired(expired: List<PsyncExpiredSession>) {
+        events.recordExpired(expired)
+        expired.forEach { events.emitDelta(it.sessionId, PsyncBroadcaster.SESSION_UPDATED, it.participantUserIds) }
     }
 }

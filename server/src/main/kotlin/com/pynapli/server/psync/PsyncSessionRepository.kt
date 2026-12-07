@@ -99,8 +99,22 @@ interface PsyncSessionRepository {
         now: Instant,
     ): PsyncSession?
 
-    /** Sweep stale non-terminal sessions to 'expired'. Returns the swept sessions + participants. */
+    /**
+     * Sweep stale non-terminal sessions to 'expired'. Returns the swept sessions + participants. Only the
+     * transaction that flips a session returns it, so its side effects fire once whoever sweeps it.
+     */
     suspend fun expireStale(now: Instant): List<PsyncExpiredSession>
+
+    /**
+     * P-6 M9: [expireStale] for the sessions [userId] takes part in only, so a read closes out the caller's
+     * own lapsed sessions without sweeping everyone's. The same rule and the same once-only flip: a session
+     * the background sweep (or another read) has already expired is never returned again. Abstract on
+     * purpose, so a read can't silently stop expiring.
+     */
+    suspend fun expireStaleForUser(
+        userId: UUID,
+        now: Instant,
+    ): List<PsyncExpiredSession>
 
     /**
      * Started (active or paused) sessions whose deadline has passed, each with a participant to
@@ -108,6 +122,15 @@ interface PsyncSessionRepository {
      * show up here too.
      */
     suspend fun listOverdueStartedSessions(now: Instant): List<PsyncOverdueSession> = emptyList()
+
+    /**
+     * P-6 M9: [listOverdueStartedSessions] for the sessions [userId] takes part in only. Abstract on
+     * purpose, so a read can't silently stop resolving the caller's overdue session.
+     */
+    suspend fun listOverdueStartedSessionsForUser(
+        userId: UUID,
+        now: Instant,
+    ): List<PsyncOverdueSession>
 
     /** The initiator's location moved before the deck started: record it and ask both again. */
     suspend fun resetLocation(

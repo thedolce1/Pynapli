@@ -175,6 +175,17 @@ class PsyncSessionRaceIntegrationTest :
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val failing =
                     object : PsyncSessionRepository by jdbc {
+                        // P-6: named, not left to `by`, so the fake always answers a read's own close-out.
+                        override suspend fun expireStaleForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncExpiredSession> = jdbc.expireStaleForUser(userId, now)
+
+                        override suspend fun listOverdueStartedSessionsForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncOverdueSession> = jdbc.listOverdueStartedSessionsForUser(userId, now)
+
                         // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
                         override suspend fun coupleAnsweredTargets(
                             userA: java.util.UUID,
@@ -237,6 +248,17 @@ class PsyncSessionRaceIntegrationTest :
                 val jdbc = JdbcPsyncSessionRepository(dataSource)
                 val completesFirst =
                     object : PsyncSessionRepository by jdbc {
+                        // P-6: named, not left to `by`, so the fake always answers a read's own close-out.
+                        override suspend fun expireStaleForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncExpiredSession> = jdbc.expireStaleForUser(userId, now)
+
+                        override suspend fun listOverdueStartedSessionsForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncOverdueSession> = jdbc.listOverdueStartedSessionsForUser(userId, now)
+
                         // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
                         override suspend fun coupleAnsweredTargets(
                             userA: java.util.UUID,
@@ -306,6 +328,17 @@ class PsyncSessionRaceIntegrationTest :
                 val request = AtomicReference<Job>()
                 val cancelsMidWrite =
                     object : PsyncSessionRepository by jdbc {
+                        // P-6: named, not left to `by`, so the fake always answers a read's own close-out.
+                        override suspend fun expireStaleForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncExpiredSession> = jdbc.expireStaleForUser(userId, now)
+
+                        override suspend fun listOverdueStartedSessionsForUser(
+                            userId: java.util.UUID,
+                            now: java.time.Instant,
+                        ): List<PsyncOverdueSession> = jdbc.listOverdueStartedSessionsForUser(userId, now)
+
                         // P-4: named, not left to `by`, so the fake always answers the deal's exclusion and In common reads.
                         override suspend fun coupleAnsweredTargets(
                             userA: java.util.UUID,

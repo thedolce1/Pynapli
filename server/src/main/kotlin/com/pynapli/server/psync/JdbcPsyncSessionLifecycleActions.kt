@@ -435,18 +435,28 @@ internal suspend fun DataSource.resetPsyncAfterFailedDeal(
         }
     }
 
-internal suspend fun DataSource.listOverdueStartedPsyncSessions(now: Instant): List<PsyncOverdueSession> =
+/**
+ * Started sessions past their deadline (resolved, never expired). P-6 M9: with [userId], only the sessions
+ * that member takes part in, for a read closing out the caller's own; null for the background sweep.
+ */
+internal suspend fun DataSource.listOverdueStartedPsyncSessions(
+    now: Instant,
+    userId: UUID? = null,
+): List<PsyncOverdueSession> =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection
                 .prepareStatement(
                     """
-                    SELECT id, initiator_user_id FROM psync_sessions
-                    WHERE status IN ('active', 'paused')
-                      AND expires_at <= ?
+                    SELECT s.id, s.initiator_user_id FROM psync_sessions s
+                    WHERE s.status IN ('active', 'paused')
+                      AND s.expires_at <= ?
+                      ${if (userId == null) "" else PSYNC_CALLER_PARTICIPATES}
+                    ORDER BY s.id
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setTimestamp(1, Timestamp.from(now))
+                    if (userId != null) statement.setObject(2, userId)
                     statement.executeQuery().use { rs ->
                         buildList {
                             while (rs.next()) {
@@ -463,40 +473,87 @@ internal suspend fun DataSource.listOverdueStartedPsyncSessions(now: Instant): L
         }
     }
 
-internal suspend fun DataSource.expireStalePsyncSessions(now: Instant): List<PsyncExpiredSession> =
+/** P-6 M9: restricts a `psync_sessions s` query to the sessions the bound user id takes part in. */
+private const val PSYNC_CALLER_PARTICIPATES =
+    "AND EXISTS (SELECT 1 FROM psync_session_participants caller WHERE caller.session_id = s.id AND caller.user_id = ?)"
+
+/** P-6 M9: whether [userId] takes part in a session that never started and is past its deadline. Unlocked. */
+private fun Connection.hasStaleUnstartedSessionFor(
+    userId: UUID,
+    now: Instant,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM psync_sessions s
+            WHERE s.status IN ($PSYNC_EXPIRABLE_STATUS_LIST)
+              AND s.expires_at <= ?
+              $PSYNC_CALLER_PARTICIPATES
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(now))
+        statement.setObject(2, userId)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+
+/**
+ * Flip sessions that never started and are past their deadline to 'expired'. Rows are locked (in id order)
+ * and re-checked under the lock, so only the transaction that flips a session returns it: the background
+ * sweep and a read racing it never both report the same session, and its side effects fire once.
+ *
+ * P-6 M9: with [userId], only the sessions that member takes part in (a read closing out the caller's own),
+ * behind an unlocked probe so a poll with nothing stale opens no transaction. Null: every session (the
+ * background sweep, PsyncSessionExpiryWorker).
+ */
+internal suspend fun DataSource.expireStalePsyncSessions(
+    now: Instant,
+    userId: UUID? = null,
+): List<PsyncExpiredSession> =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
-            connection.inTransaction {
-                val expiredIds =
-                    connection
-                        .prepareStatement(
-                            """
-                            SELECT id FROM psync_sessions
-                            WHERE status IN ($PSYNC_EXPIRABLE_STATUS_LIST)
-                              AND expires_at <= ?
-                            FOR UPDATE
-                            """.trimIndent(),
-                        ).use { statement ->
-                            statement.setTimestamp(1, Timestamp.from(now))
-                            statement.executeQuery().use { rs ->
-                                buildList { while (rs.next()) add(rs.getObject("id", UUID::class.java)) }
-                            }
-                        }
-                if (expiredIds.isEmpty()) return@inTransaction emptyList()
+            if (userId != null && !connection.hasStaleUnstartedSessionFor(userId, now)) {
+                emptyList()
+            } else {
+                connection.expireStaleInTransaction(now, userId)
+            }
+        }
+    }
 
-                val participantsBySession = connection.participantIdsForSessions(expiredIds)
-                connection
-                    .prepareStatement(
-                        "UPDATE psync_sessions SET status = 'expired', ended_at = ? WHERE id = ANY(?)",
-                    ).use { statement ->
-                        statement.setTimestamp(1, Timestamp.from(now))
-                        statement.setArray(2, connection.createArrayOf("uuid", expiredIds.toTypedArray()))
-                        statement.executeUpdate()
-                    }
-
-                expiredIds.map { sessionId ->
-                    PsyncExpiredSession(sessionId, participantsBySession[sessionId].orEmpty())
+private fun Connection.expireStaleInTransaction(
+    now: Instant,
+    userId: UUID?,
+): List<PsyncExpiredSession> =
+    inTransaction {
+        val expiredIds =
+            prepareStatement(
+                """
+                SELECT s.id FROM psync_sessions s
+                WHERE s.status IN ($PSYNC_EXPIRABLE_STATUS_LIST)
+                  AND s.expires_at <= ?
+                  ${if (userId == null) "" else PSYNC_CALLER_PARTICIPATES}
+                ORDER BY s.id
+                FOR UPDATE OF s
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setTimestamp(1, Timestamp.from(now))
+                if (userId != null) statement.setObject(2, userId)
+                statement.executeQuery().use { rs ->
+                    buildList { while (rs.next()) add(rs.getObject("id", UUID::class.java)) }
                 }
             }
+        if (expiredIds.isEmpty()) return@inTransaction emptyList()
+
+        val participantsBySession = participantIdsForSessions(expiredIds)
+        prepareStatement(
+            "UPDATE psync_sessions SET status = 'expired', ended_at = ? WHERE id = ANY(?)",
+        ).use { statement ->
+            statement.setTimestamp(1, Timestamp.from(now))
+            statement.setArray(2, createArrayOf("uuid", expiredIds.toTypedArray()))
+            statement.executeUpdate()
+        }
+
+        expiredIds.map { sessionId ->
+            PsyncExpiredSession(sessionId, participantsBySession[sessionId].orEmpty())
         }
     }
