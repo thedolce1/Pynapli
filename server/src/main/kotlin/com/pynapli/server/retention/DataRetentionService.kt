@@ -209,7 +209,8 @@ class DataRetentionService(
             )
             """.trimIndent()
 
-        // Psync P-5 M11, one batch of ended sessions at a time (V163 idx_psync_sessions_retention). Each
+        // Psync P-5 M11, one batch of ended sessions at a time (V163 idx_psync_sessions_retention_minimise and
+        // _purge, whose predicates are these WHERE clauses: keep them in step). Each
         // session is marked, so a rerun skips it: idempotent.
         val MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS =
             """

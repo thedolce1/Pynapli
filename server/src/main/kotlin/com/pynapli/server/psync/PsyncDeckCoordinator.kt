@@ -149,7 +149,7 @@ internal class PsyncDeckCoordinator(
         // reports, the target no longer passes Swipe's eligibility rule, or the target hides from EITHER
         // partner with "Hide from people you know"). One set for both, so both partners see the same cards
         // and the same deck size, and neither can compare counts to learn about the other's blocks.
-        val (deckCards, invalidated) = drops ?: dropsFor(session)
+        val (deckCards, invalidated, hiddenFromEither) = drops ?: dropsFor(session)
         val cards = deckCards.filterNot { it.targetUserId in invalidated }
         val myActions = repository.listActionsForActor(session.id, viewerUserId).associate { it.targetUserId to it.action }
         // P-3: "You both liked": only cards the viewer liked and the partner liked too, decided in SQL, so the
@@ -178,7 +178,6 @@ internal class PsyncDeckCoordinator(
         val miniOwners = cards.filter { it.snapshot.linkedPartner != null }.map { it.targetUserId }
         val shownPartners =
             if (miniOwners.isEmpty()) emptyMap() else repository.linkedPartnersShownToAll(participantIds, miniOwners)
-        val hiddenFromEither = if (miniOwners.isEmpty()) emptySet() else hiddenFromAny(participantIds)
         val snapshots =
             cards.map { card ->
                 card.snapshot
@@ -260,8 +259,11 @@ internal class PsyncDeckCoordinator(
     /** P-1 / P-5: [session]'s dealt cards and which of them are dropped for the couple, in one read each. */
     suspend fun dropsFor(session: PsyncSession): PsyncDeckDrops {
         val deckCards = repository.listDeckCards(session.id)
-        val invalidated = droppedForCouple(session.participants.map { it.userId }, deckCards.map { it.targetUserId })
-        return PsyncDeckDrops(deckCards, invalidated)
+        val participantIds = session.participants.map { it.userId }
+        // Read once per deck read or submit: the drop set and the deck read's partner-mini strip both use it.
+        val hiddenFromCouple = if (deckCards.isEmpty()) emptySet() else hiddenFromAny(participantIds)
+        val invalidated = droppedForCouple(participantIds, deckCards.map { it.targetUserId }, hiddenFromCouple)
+        return PsyncDeckDrops(deckCards, invalidated, hiddenFromCouple)
     }
 
     /**
@@ -273,9 +275,10 @@ internal class PsyncDeckCoordinator(
     private suspend fun droppedForCouple(
         participantIds: List<UUID>,
         deckTargetIds: List<UUID>,
+        hiddenFromCouple: Set<UUID>,
     ): Set<UUID> {
         if (deckTargetIds.isEmpty()) return emptySet()
-        val dropped = repository.invalidDeckTargets(participantIds, deckTargetIds) + hiddenFromAny(participantIds)
+        val dropped = repository.invalidDeckTargets(participantIds, deckTargetIds) + hiddenFromCouple
         // Only the asked-about cards, whatever an implementation returns.
         return deckTargetIds.filterTo(HashSet()) { it in dropped }
     }
@@ -312,7 +315,7 @@ internal class PsyncDeckCoordinator(
         }
         val deckTargetIds = repository.listDeckCards(sessionId).map { it.targetUserId }
         if (deckTargetIds.isEmpty()) return 0
-        return droppedForCouple(participantIds, deckTargetIds).size
+        return droppedForCouple(participantIds, deckTargetIds, hiddenFromAny(participantIds)).size
     }
 
     /**
@@ -376,10 +379,15 @@ internal class PsyncDeckCoordinator(
             .onlineSwipeUserIdsFor(presenceService, userIds, presenceVisibility)
 }
 
-/** A session's dealt cards and the targets among them dropped for the couple (P-1). */
+/**
+ * A session's dealt cards and the targets among them dropped for the couple (P-1). [hiddenFromCouple]:
+ * everyone hiding from either partner ("Hide from people you know", P-5 M8), read once with the drops and
+ * reused by the deck read's partner-mini strip.
+ */
 internal data class PsyncDeckDrops(
     val deckCards: List<PsyncSessionCard>,
     val invalidated: Set<UUID>,
+    val hiddenFromCouple: Set<UUID> = emptySet(),
 )
 
 /**

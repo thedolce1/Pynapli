@@ -53,10 +53,19 @@ WHERE s.id = p.session_id
   AND s.status = 'completed';
 
 -- The retention sweep finds ended sessions by when they ended (a session cancelled without an ended_at
--- falls back to its deadline), oldest first, among those not yet purged.
-CREATE INDEX IF NOT EXISTS idx_psync_sessions_retention
+-- falls back to its deadline), oldest first. One partial index per sweep step, each predicate the step's
+-- own WHERE (DataRetentionService), so neither step walks sessions it has already handled:
+-- MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS (not yet minimised, not yet purged) ...
+CREATE INDEX IF NOT EXISTS idx_psync_sessions_retention_minimise
     ON psync_sessions ((COALESCE(ended_at, expires_at)))
-    WHERE status IN ('completed', 'expired', 'cancelled') AND decisions_purged_at IS NULL;
+    WHERE status IN ('completed', 'expired', 'cancelled')
+      AND decisions_purged_at IS NULL
+      AND cards_minimised_at IS NULL;
+-- ... and PURGE_OLD_PSYNC_DECISIONS (not yet purged).
+CREATE INDEX IF NOT EXISTS idx_psync_sessions_retention_purge
+    ON psync_sessions ((COALESCE(ended_at, expires_at)))
+    WHERE status IN ('completed', 'expired', 'cancelled')
+      AND decisions_purged_at IS NULL;
 
 -- Account deletion minimises every card that shows the deleted member: as the target, or as a target's
 -- partner mini (the expression the presence watch also reads).
