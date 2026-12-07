@@ -691,6 +691,41 @@ class PsyncLikeBackIntegrationTest :
                 }
             }
         }
+
+        "a shrinking page size never ends the feed early on folded couple partners carried by the cursor" {
+            runBlocking {
+                val (a1, a2, a3, x, target) = seed("Ana", "Ari", "Asa", "Xen", "Tom")
+                val (b1, b2, b3, k) = seed("Bea", "Bo", "Bri", "Kit")
+                // Newest first: three couple cards' first likes, X, their partners' likes, then K.
+                val couples = listOf(a1 to b1, a2 to b2, a3 to b3)
+                val sessions = couples.map { UUID.randomUUID().toString() }
+                couples.forEachIndexed { i, (a, b) ->
+                    dataSource.p3bLikeEvent(target, a, minutesAgo = 1 + i, pair = b, session = sessions[i])
+                }
+                dataSource.p3bLikeEvent(target, x, minutesAgo = 4)
+                couples.forEachIndexed { i, (a, b) ->
+                    dataSource.p3bLikeEvent(target, b, minutesAgo = 5 + i, pair = a, session = sessions[i])
+                }
+                dataSource.p3bLikeEvent(target, k, minutesAgo = 8)
+                val activity = activityService(plans = false)
+
+                // The page size shrinks between pages, as a capped plan's remaining reveal makes it do.
+                val limits = listOf(3, 1, 1, 1, 1, 1)
+                val rows = mutableListOf<ActivityEventDto>()
+                var cursor: String? = null
+                for (limit in limits) {
+                    val page = activity.listActivity(target, limit = limit, tabText = "flirts", cursorText = cursor)
+                    rows += page.items
+                    cursor = page.nextCursor ?: break
+                }
+
+                assertEquals(
+                    listOf(a1, a2, a3, x, k).map { it.toString() },
+                    rows.map { it.actorUserId },
+                    "every row is served once, K included",
+                )
+            }
+        }
     })
 
 /** An active Psync session of [a] and [b] (linked) over one card, [target], liked by both. */

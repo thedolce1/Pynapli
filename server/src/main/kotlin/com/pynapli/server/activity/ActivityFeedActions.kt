@@ -71,8 +71,12 @@ internal class ActivityFeedActions(
 
         val pageLimit = normalizedLimit.coerceAtMost(remainingReveal)
         // P-3b R3: a couple's "liked you together" card is ONE row (two like events), for the page and for
-        // the capped reveal alike, so enough events are read for pageLimit rows of two, plus one.
-        val fetchLimit = pageLimit * 2 + 1
+        // the capped reveal alike, so enough events are read for pageLimit rows of two, plus one. Folded partners
+        // carried from an earlier page are read again and dropped, so the read grows by their count: otherwise a
+        // read holding only carried partners would end the feed early (the page limit shrinks between pages on a
+        // capped plan).
+        val carriedConsumed = cursor?.consumedEventIds.orEmpty()
+        val fetchLimit = pageLimit * 2 + 1 + carriedConsumed.size
         val events =
             repository.listActivity(
                 ActivityFeedQuery(
@@ -83,7 +87,6 @@ internal class ActivityFeedActions(
                 ),
             )
         // A couple card's folded partner already shown on an earlier page never comes back as its own row.
-        val carriedConsumed = cursor?.consumedEventIds.orEmpty()
         val unconsumed = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
         val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(recipientUserId).orEmpty()
         val hiddenFromRecipient = contactBlockVisibility?.hiddenFrom(recipientUserId).orEmpty()
@@ -136,7 +139,7 @@ internal class ActivityFeedActions(
                         rawIndex < 0 || rawIndex > anchorRawIndex
                     }
                 val foldedAhead = revealedRows.filter { it.lastIndex > anchorIndex }.map { visible[it.lastIndex].eventId }
-                val consumedAhead = (stillAhead + foldedAhead).distinct().take(ACTIVITY_MAX_LIMIT).toSet()
+                val consumedAhead = (foldedAhead + stillAhead).distinct().take(ACTIVITY_MAX_LIMIT).toSet()
                 cursorCodec.encode(cursorScopeHash, anchorEvent.toCursorAnchor(seenCount, consumedAhead))
             } else {
                 null

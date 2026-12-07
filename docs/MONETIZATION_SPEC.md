@@ -741,7 +741,7 @@ Do not experiment with:
 - [x] Every filter is free (founder decision 2, 2026-11-26, G2-4); saved filter presets are gated. Lifestyle filters need age verification (safety, not payment).
 - [x] Rewind is gated to Social/Select for latest eligible Like/Pass.
 - [x] Free like cap: 50 Swipe likes per 12 hours from the first like, Social/Select unlimited, `OUT_OF_LIKES` (no reset time sent or shown, founder rule 2026-12-04), vague out-of-likes sheet; like-backs counted (lone-partner Psync likes were counted until P-3, which stops delivering them), like-back only on a revealed liker (S2-6a and its review; suites green, emulator QA passed; the no-refill-time rework of 2026-12-04 is built, suites green, emulator QA passed).
-- [~] One like per couple card (P-3b, PSYNC_SPEC "Liking back a couple (P-3b)"); an already-matched like-back counts nothing. Written 2026-12-06, not yet built or run.
+- [x] One like per couple card (P-3b, PSYNC_SPEC "Liking back a couple (P-3b)"); an already-matched like-back counts nothing. Built 2026-12-06: reviewed twice, all suites green, emulator Activity, Swipe and Psync QA pass.
 - [x] Psync sessions are limited per couple (Free 1, Social 5, Select unlimited a day; the couple's shared 2-for-1 plan; vague refusal). P-2 F3, built 2026-12-06; relinking does not reset it.
 - [x] Boost inventory exists.
 - [x] One active Boost per person, enforced by the database (V101) as well as the activation lock.

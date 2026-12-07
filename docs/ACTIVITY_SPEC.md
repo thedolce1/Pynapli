@@ -665,7 +665,7 @@ Avoid:
   `BoostPolicy`); proof `BoostViewedMeUnlockIntegrationTest`.
 - [x] Flirts appear in Activity, not Messages.
 - [x] Likes You appears in Activity.
-- [~] A couple's "liked you together" card is one revealed row with one Like back call, `likeBackAvailable` / `matched` per row, honest partial-match copy (P-3b, PSYNC_SPEC "Liking back a couple (P-3b)"). Written 2026-12-06, not yet built or run. Proof: `PsyncLikeBackIntegrationTest`, `PairLikeFoldTest`, `ActivityStateHolderTest`.
+- [x] A couple's "liked you together" card is one revealed row with one Like back call, `likeBackAvailable` / `matched` per row, honest partial-match copy (P-3b, PSYNC_SPEC "Liking back a couple (P-3b)"). Built 2026-12-06: reviewed twice, all suites green, emulator Activity, Swipe and Psync QA pass. Proof: `PsyncLikeBackIntegrationTest`, `PairLikeFoldTest`, `ActivityStateHolderTest`.
 - [x] Likes You (Flirts) and Views render the Grid's own card in the Grid's 3-up layout, with the activity
   and any Pineapple Like note as a caption; gating is the server's Activity reveal rule, unchanged.
 - [x] A like opened from Likes You offers Like back in the shared profile sheet (Activity's like-back).
