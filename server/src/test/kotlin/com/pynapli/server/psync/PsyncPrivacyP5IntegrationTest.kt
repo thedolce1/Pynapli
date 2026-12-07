@@ -274,6 +274,44 @@ class PsyncPrivacyP5IntegrationTest :
             }
         }
 
+        "L9a: a matches_only partner the target already likes is matched first, so resolution pairs the couple as R2 would" {
+            runBlocking {
+                val graph = ContactBlockTestGraph(dataSource)
+                val (initiator, partner) = linkedCouple()
+                val target = togetherOpenTarget("Tess", likedAlready = initiator)
+                dataSource.p5Exec(
+                    """
+                    INSERT INTO discovery_settings (user_id, partner_visibility) VALUES (?, 'matches_only')
+                    ON CONFLICT (user_id) DO UPDATE SET partner_visibility = EXCLUDED.partner_visibility
+                    """.trimIndent(),
+                    initiator,
+                )
+                val svc = service(graph, listOf(target))
+                val sessionId = svc.dealt(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                assertEquals(1, dataSource.p5Count("SELECT COUNT(*) FROM psync_session_matches WHERE session_id = ? AND kind = 'together'", sessionId))
+                assertEquals(1, matchesBetween(initiator, target))
+                assertEquals(1, matchesBetween(partner, target))
+            }
+        }
+
+        "L8: a target who hides the viewer's profile stays on the viewer's recap list (a hide is one-way)" {
+            runBlocking {
+                val graph = ContactBlockTestGraph(dataSource)
+                val (initiator, partner) = linkedCouple()
+                val target = togetherOpenTarget("Tess", likedAlready = initiator)
+                val svc = service(graph, listOf(target))
+                val sessionId = svc.dealt(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "like")
+
+                dataSource.p5Exec("INSERT INTO user_hidden_profiles (id, hider_user_id, hidden_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), target, initiator)
+                assertEquals(listOf(target.toString()), svc.getRecap(sessionId, initiator).togetherMatches.map { it.targetUserId })
+            }
+        }
+
         "L8: a together match whose account is deleted leaves both recaps' lists" {
             runBlocking {
                 val graph = ContactBlockTestGraph(dataSource)

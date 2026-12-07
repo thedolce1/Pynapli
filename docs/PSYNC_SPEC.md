@@ -396,6 +396,8 @@ Accepted residuals:
 
 - A contact hide landing mid-session takes the card off the other partner's deck too. That partner may still see the person in solo Swipe or the Grid, which hints at a tie between the person and the couple. Accepted: it is rare and ambiguous, and per-viewer counts (the alternative) leaked to the partner on every session.
 - A partner mini needs the strictest of both partners (shown to both), so a mini shown on the Grid may be absent on Psync. Ambiguous across several causes; accepted.
+- The recap's `togetherMatchCount` never shrinks, while its list drops entries per viewer, so the gap between them can stand for a target who went incognito, turned Swipe off or travels hidden, or for the viewer's own report (a report does not remove the match from Matches). Accepted: the list says nothing about the other partner, and global state is the same for both partners.
+- In the recap filter a profile hide counts only when the viewer made it (one-way, as on Grid and Swipe); a block counts either way.
 - The messaging partner-offer de-duplication (`JdbcMessagingPartnerOfferSql.kt`: offers only in the first of a together match's two conversations) assumes the target knows the pair. A together row written while the pair was shown stays if a partner later hides their partner.
 
 Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_sessions` briefly and builds its indexes non-concurrently (fine at today's scale). Deploy with no overlap between old and new instances: an old instance completing a session after V163 leaves `final_reviewed` and `final_both_liked` NULL (read safely, above).

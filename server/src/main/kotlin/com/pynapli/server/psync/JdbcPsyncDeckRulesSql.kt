@@ -182,8 +182,9 @@ internal suspend fun DataSource.psyncLinkedPartnersShownToAll(
  *
  * - the target is globally gone: Swipe's eligibility rule, the deck's own global-state rule
  *   (swipeEligibleTargetsAmong: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe);
- * - or the VIEWER's own relationship with the target ended: a block either way, a profile hide either way,
- *   the viewer's report, or an unmatch (S2-1, either side).
+ * - or the VIEWER's own relationship with the target ended: a block either way,
+ *   the viewer's own profile hide (a hide is one-way, as on Grid and Swipe: the target hiding the viewer is
+ *   never read, or the list would say so), the viewer's report, or an unmatch (S2-1, either side).
  *
  * The other partner's blocks, hides, reports and unmatches are never read, so one partner's recap never
  * says what the other did. "Hide from people you know" is the caller's (PsyncRecapBuilder).
@@ -209,9 +210,10 @@ internal suspend fun DataSource.psyncRecapGoneForViewer(
                                  OR (ub.blocker_user_id = t.id AND ub.blocked_user_id = v.id)
                           )
                        OR EXISTS (
+                              -- A profile hide is one-way everywhere (Grid, Swipe, Matches): only the
+                              -- viewer's own hide removes the entry, so the list never says the target hid them.
                               SELECT 1 FROM user_hidden_profiles uhp
-                              WHERE (uhp.hider_user_id = v.id AND uhp.hidden_user_id = t.id)
-                                 OR (uhp.hider_user_id = t.id AND uhp.hidden_user_id = v.id)
+                              WHERE uhp.hider_user_id = v.id AND uhp.hidden_user_id = t.id
                           )
                        OR EXISTS (
                               SELECT 1 FROM safety_reports sr

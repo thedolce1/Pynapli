@@ -184,10 +184,10 @@ Retention should be defined by category:
 - Verification raw data: deleted as soon as possible after result.
 - Psync (couple sync swipe):
   - The profiles shown in a session are reduced to an internal id 7 days after the session ends.
-  - Private Psync decisions (likes and passes that were not delivered) are deleted 90 days after the session ends. A session with a pending Pineapple Like refund is kept until the refund is processed.
+  - A session's cards and its likes and passes are deleted 90 days after the session ends; for a session with a pending Pineapple Like refund, this waits until the refund is processed.
   - Likes both partners made are delivered like ordinary Swipe likes and are kept like them.
-  - The session's summary counts and its record of which matches it made are kept with the session, also after an unmatch or an account deletion.
-  - When you delete your account, your name, photos and bio are removed from Psync session cards and your own Psync decisions are deleted. An internal id may remain in other members' session records: in their session cards and decisions until those are deleted, and in a session's match record, which is kept.
+  - The session itself, who took part in it, its summary counts and its record of which matches it made are kept, also after an unmatch or an account deletion.
+  - When you delete your account, your name, photos and bio are removed from Psync session cards and your own Psync decisions are deleted. An internal id may remain in session records: as a participant, in other members' session cards and decisions until those are deleted, and in a session's match record, which is kept.
 - Gender lock record after deletion: when you delete your account, we keep for up to 12 months a one-way coded form of your email address, of a canonical form of that address (so variants of the same mailbox, such as a "+" tag or, for Gmail, added dots, count as the same address), and of your sign-in account, together with the gender on your profile, only to stop the gender lock being reset by re-registering; it cannot be turned back into your email. The record is dated only to the month, not the day or moment you deleted, and is not stored alongside the rest of your deleted account.
 
 ## Account Deletion

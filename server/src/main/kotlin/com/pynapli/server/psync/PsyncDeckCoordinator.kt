@@ -387,7 +387,7 @@ internal class PsyncDeckCoordinator(
 internal data class PsyncDeckDrops(
     val deckCards: List<PsyncSessionCard>,
     val invalidated: Set<UUID>,
-    val hiddenFromCouple: Set<UUID> = emptySet(),
+    val hiddenFromCouple: Set<UUID>,
 )
 
 /**
