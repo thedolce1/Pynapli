@@ -402,7 +402,7 @@ Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_s
 
 Open (not P-5):
 
-- Resolution's together match (`resolveMatches`: a together-open target who already likes one partner) does not read `partner_visibility` toward the target, so it can pair the couple for a target the pair is not shown to, as R2 did before this fix.
+- Resolution's together match (`resolveMatches`) needs the pair shown to the target too (`psyncPairShownTo`, the rule R2 and the like-back use). Not shown: each partner the target already likes gets their ordinary match, with no together row. A `matches_only` partner the target has not matched yet counts as not shown (safe side).
 - "Bring your partner" in Chat ignores `partner_visibility` on purpose (Chat Rules).
 - The partners' own decisions about a deleted target stay (an anonymised id) until the 90-day purge.
 - A legacy session's equalised dropped count is the larger of the two, so one partner's old deck size can read one or two smaller than it did.

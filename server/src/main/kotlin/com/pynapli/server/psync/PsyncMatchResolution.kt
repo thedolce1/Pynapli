@@ -6,6 +6,7 @@ import com.pynapli.server.swipe.SwipeLiveLikeSql
 import com.pynapli.server.swipe.SwipeMutualMatchSql
 import com.pynapli.server.swipe.isPairUnmatched
 import com.pynapli.server.swipe.membersInGoodStandingAmong
+import com.pynapli.server.swipe.psyncPairShownTo
 import java.sql.Connection
 import java.util.UUID
 
@@ -33,7 +34,8 @@ internal const val PSYNC_MATCH_KIND_ORDINARY = "ordinary"
  *  - each partner's like is written to `swipe_actions`, tagged with the session, and (when the target has
  *    not liked that partner back) announced as a pending like; two pending likes fold into the target's
  *    "liked you together" card (PsyncSideEffectPlans);
- *  - together match: the target is together-open and already likes at least one partner;
+ *  - together match: the target is together-open, already likes at least one partner, and is shown the pair
+ *    (P-5 L9a: both partners' partner_visibility lets the target see their linked partner);
  *  - otherwise, a partner the target already likes gets their ordinary match from the delivered like (the
  *    like went out and was reciprocated). It is not a together match and is not recorded as a Psync match.
  *
@@ -122,7 +124,10 @@ internal fun Connection.resolveMatches(
                 if (aDelivered && !tLikesA) delivered += PsyncDeliveredLike(initiator, target, aLike.action)
                 if (bDelivered && !tLikesB) delivered += PsyncDeliveredLike(partner, target, bLike.action)
 
-                if ((tLikesA || tLikesB) && togetherEnabled(target)) {
+                // P-5 L9a: a together match pairs the couple toward the target, so it needs the pair shown to
+                // them (both partners' partner_visibility, the rule R2 and the like-back use). Not shown: each
+                // partner the target already likes gets their ordinary match below, and nothing names the pair.
+                if ((tLikesA || tLikesB) && togetherEnabled(target) && psyncPairShownTo(target, listOf(initiator, partner))) {
                     val matchA = upsertMatch(initiator, target, matchIdFactory)
                     val matchB = upsertMatch(partner, target, matchIdFactory)
                     insertSessionMatch(session.id, target, kind = "together", ownerUserId = null, matchId = matchB)

@@ -250,6 +250,30 @@ class PsyncPrivacyP5IntegrationTest :
             }
         }
 
+        "L9a: resolution never pairs a couple for a target the pair is hidden from; the liked partner matches alone" {
+            runBlocking {
+                val graph = ContactBlockTestGraph(dataSource)
+                val (initiator, partner) = linkedCouple()
+                val target = togetherOpenTarget("Tess", likedAlready = initiator)
+                dataSource.p5Exec(
+                    """
+                    INSERT INTO discovery_settings (user_id, partner_visibility) VALUES (?, 'hidden')
+                    ON CONFLICT (user_id) DO UPDATE SET partner_visibility = EXCLUDED.partner_visibility
+                    """.trimIndent(),
+                    partner,
+                )
+                val svc = service(graph, listOf(target))
+                val sessionId = svc.dealt(initiator, partner)
+                svc.actOn(sessionId, initiator, target, "like")
+                svc.actOn(sessionId, partner, target, "like")
+                assertEquals("completed", svc.get(sessionId, initiator).status)
+
+                assertEquals(0, dataSource.p5Count("SELECT COUNT(*) FROM psync_session_matches WHERE session_id = ?", sessionId), "no together row")
+                assertEquals(1, matchesBetween(initiator, target), "the partner the target liked matches through the delivered like")
+                assertEquals(0, matchesBetween(partner, target), "nothing pairs the hidden partner with the couple")
+            }
+        }
+
         "L8: a together match whose account is deleted leaves both recaps' lists" {
             runBlocking {
                 val graph = ContactBlockTestGraph(dataSource)
