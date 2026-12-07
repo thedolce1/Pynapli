@@ -367,34 +367,46 @@ Written 2026-12-07, not yet built or run (server only; no client or API change).
 - The drop set is P-1's rule (`psyncInvalidTargets`: Swipe eligibility, blocks either way, hides and reports by either partner) plus everyone hiding from EITHER partner with "Hide from people you know" (`PsyncDeckCoordinator.hiddenFromAny`). The deal leaves those people out up front.
 - A dropped card is off both decks, refused on submit for both, and never resolved: a like both partners made on it is not delivered (`resolveMatches(alsoDropped)`).
 - The deck size is the dealt size minus every dropped card, answered or not, the same for both. The acted count in the action response counts answers on cards still on the deck only, so it never exceeds the deck size.
-- Completion freezes one dropped count (`final_dropped_unanswered`, both rows), each partner's own answers on cards not dropped (`final_reviewed`, V163) and the both-liked count over cards not dropped (`final_both_liked`, V163). The recap reads these. V163 makes the dropped count of sessions completed before P-5 equal on both rows (the larger) and freezes their recap counts as they read at migration.
+- The deal leaves out everyone hiding from either partner before the deck is cut, so only a hide that lands mid-session shortens a deck.
+- Completion freezes one dropped count (`final_dropped_unanswered`, both rows), each partner's own answers on cards not dropped (`final_reviewed`, V163) and the both-liked count over cards not dropped (`final_both_liked`, V163). The recap reads these. V163 makes the dropped count of sessions completed before P-5 equal on both rows (the larger) and freezes their recap counts as they read at migration, reviewed capped at the equalised deck size.
+- A completed session with NULL `final_reviewed` / `final_both_liked` (completed by an older replica after V163) reads safely: the recap counts the decisions still stored, so it reads 0 once the 90-day purge has deleted them. Its deck size reads the larger of the two rows' `final_dropped_unanswered`.
 
 **Card snapshots and decisions are not kept forever (M11).** Nothing reads a dealt card's stored profile once its session has ended: the recap lists together matches from `psync_session_matches` and current profiles; the M12 exclusion, the refund sweep and the P-3b like-back read ids and decisions.
 
 - 7 days after a session ended (completed, expired or cancelled), the retention worker cuts each card snapshot down to the target id (`MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS`; marker `psync_sessions.cards_minimised_at`, V163).
 - 90 days after it ended, the worker deletes the session's `psync_session_actions` and `psync_session_cards` together (`PURGE_OLD_PSYNC_DECISIONS`; marker `decisions_purged_at`). A session holding a Pineapple Like still owed back (never delivered, not yet refunded) waits for the refund sweep. The M12 exclusion looks back only 30 days, so it never misses a purged decision.
 - Kept: the session and participant rows (with the frozen counts), `psync_session_matches`, delivered `swipe_actions` and the matches.
-- Both steps run in batches, oldest first, skip locked rows and mark each session, so a rerun is a no-op.
+- Both steps run in batches, oldest first, skip locked rows and mark each session, so a rerun is a no-op. Each step has its own partial index whose predicate is the step's WHERE (V163 `idx_psync_sessions_retention_minimise`, `idx_psync_sessions_retention_purge`), so neither walks sessions it already handled.
 - Account deletion (soft, so no FK cascade fires), in the deletion transaction after the live sessions are cancelled (`erasePsyncDataOf`): every card showing the member as the target is cut to the id; every card showing them as a partner mini loses the mini and the couple badge; the member's own Psync decisions are deleted. Their partners' recaps read the frozen counts, so they don't change.
+- Lock order with the sweep: deletion runs once per request with no retry, so it first locks every ended session whose cards or decisions it writes (`ORDER BY id FOR UPDATE`), then writes them. The sweep takes sessions with `SKIP LOCKED` and writes only the cards and decisions of sessions it holds, so the two never deadlock; deletion waits at most for the sweep's current batch.
+- `psync_session_matches` rows are kept with the session (no retention step); an unmatch deletes the `matches` row and leaves `match_id` NULL.
 
-**The recap re-filters on every read (L8).** The listed together matches leave out, for BOTH partners, anyone who now fails the deck's rule from either partner's side (banned, deleted, incognito, off Swipe, blocked either way, hidden or reported by either), anyone unmatched with either partner, and anyone hiding from either partner (`PsyncSessionRepository.recapHiddenTargets` plus `hiddenFromAny`). The counts stay frozen: a together match that later leaves the list still counts in `togetherMatchCount` (the match leaving Matches says the same thing).
+**The recap re-filters on every read, per viewer (L8).** Each partner's list of together matches mirrors that partner's own Matches (`PsyncSessionRepository.recapGoneForViewer` plus the viewer's contact hides): an entry leaves when the target is globally gone (Swipe's eligibility rule, the deck's: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe), or when the VIEWER's own relationship with the target ended (a block either way, a profile hide either way, the viewer's report, an unmatch, or the target hiding from the viewer with "Hide from people you know"). The other partner's blocks, hides, reports and unmatches are never read: if one partner blocks the target, the target leaves that partner's list only, as one partner's block ends only that partner's match. `togetherMatchCount` counts every together row of the session, never the filtered list: it never shrinks, and it can grow after completion when the target likes the couple back (P-3b writes a together row). The other recap counts are frozen.
 
 **A hidden partner is never revealed (L9a).** The owner's `partner_visibility` (with blocks and hides) now holds on every Psync surface, read live, by the deal's strictest rule (shown to BOTH session partners):
 
 - The deck's partner mini and couple badge (`linkedPartnersShownToAll`: still the target's active linked partner, `CoupleVerifiedFilterSql.partnerShownToViewer` for both partners, and hiding from neither). A later `partner_visibility` change, unlink, block or hide takes the mini off both cards at once. The presence watch follows the same rule.
 - The "liked you together" card in Activity (P-3b) folds only while both partners' `partner_visibility` lets the recipient see their partner; otherwise each like shows on its own.
 - The together-match moment pairs the couple only on the same condition; otherwise each match is its own moment.
+- P-3b counts the two as a pair toward a member only on the same condition (`psyncPairShownTo`, read in the transaction): R2's mirror (a Swipe like or individual like-back on one partner also matching the other) does nothing otherwise, so only that partner is matched, the other's like stays answerable and no together row or `pairMatch` is written. A pair like-back whose `pairSessionId` was cached while the card was folded answers the card's own person as an individual like-back once the pair is no longer shown (`PairLikeBackResult.pairNotShown`); the client names exactly who matched, as for any partial answer.
 
 **An unlink mid-session delivers nothing (L9b).** Shared likes are the joint decision of a couple. When the link has ended by the time a started session resolves, it still completes (frozen counts, recap), but no like is delivered, no match is made and no together row is written. Spent Pineapple Likes are refunded by the usual sweep (no `swipe_actions` row). A couple who unlinked and linked again before the resolution reads as linked (the link row is reused): accepted.
 
+Accepted residuals:
+
+- A contact hide landing mid-session takes the card off the other partner's deck too. That partner may still see the person in solo Swipe or the Grid, which hints at a tie between the person and the couple. Accepted: it is rare and ambiguous, and per-viewer counts (the alternative) leaked to the partner on every session.
+- A partner mini needs the strictest of both partners (shown to both), so a mini shown on the Grid may be absent on Psync. Ambiguous across several causes; accepted.
+- The messaging partner-offer de-duplication (`JdbcMessagingPartnerOfferSql.kt`: offers only in the first of a together match's two conversations) assumes the target knows the pair. A together row written while the pair was shown stays if a partner later hides their partner.
+
+Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_sessions` briefly and builds its indexes non-concurrently (fine at today's scale). Deploy with no overlap between old and new instances: an old instance completing a session after V163 leaves `final_reviewed` and `final_both_liked` NULL (read safely, above).
+
 Open (not P-5):
 
-- P-3b R2's auto-match (a together-open member's individual answer also matches the session partner) and its `pairMatch` response are not gated by `partner_visibility`. An unfolded like carries no `pairSessionId`, so R1 is not offered for it, but R2 still pairs a together-open member with both partners.
 - "Bring your partner" in Chat ignores `partner_visibility` on purpose (Chat Rules).
 - The partners' own decisions about a deleted target stay (an anonymised id) until the 90-day purge.
 - A legacy session's equalised dropped count is the larger of the two, so one partner's old deck size can read one or two smaller than it did.
 
-Proof: `PsyncPrivacyP5IntegrationTest`, `ContactBlockPsyncIntegrationTest`, `PsyncEligibilityEnforcementIntegrationTest`, `PsyncDeckRulesP4IntegrationTest`.
+Proof: `PsyncPrivacyP5IntegrationTest` (incl. the V163 backfill run from the migration file), `PsyncLikeBackIntegrationTest` (P-5 L9a cases), `ContactBlockPsyncIntegrationTest`, `PsyncEligibilityEnforcementIntegrationTest`, `PsyncDeckRulesP4IntegrationTest`.
 
 ## Deck Rules
 
@@ -887,8 +899,8 @@ Avoid:
 - [ ] Privacy and retention (P-5, see "Privacy and retention (P-5)"). Written 2026-12-07, not yet built or run:
   - M8: one drop set for the couple (contact hides by either partner included), the same deck size and acted count for both, frozen recap counts (V163);
   - M11: card snapshots cut to ids after 7 days, cards and decisions deleted after 90 (never while a Pineapple Like is owed back); account deletion erases the member from every deck history and deletes their decisions;
-  - L8: recap matches re-filtered on every read from both partners' sides, counts frozen;
-  - L9a: `partner_visibility` on the deck mini, the presence watch, the couple card and the together moment;
+  - L8: recap matches re-filtered on every read per viewer (global state plus the viewer's own relationships, never the other partner's); `togetherMatchCount` never shrinks and can grow by a later like-back, the other counts frozen;
+  - L9a: `partner_visibility` on the deck mini, the presence watch, the couple card, the together moment, P-3b R2's mirror and a cached `pairSessionId` (answered as an individual like-back);
   - L9b: an unlink mid-session delivers nothing; Pineapple Likes refunded;
   - Proof: `PsyncPrivacyP5IntegrationTest`.
 - [x] Activity integration exists. (PS-4a: resolved together matches (and, before P-3, solo matches) replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
