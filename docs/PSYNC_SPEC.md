@@ -400,7 +400,7 @@ Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_s
 
 Open (not P-5):
 
-- A partner mini one partner reported stays on the other partner's card and presence watch: the mini rule (`psyncLinkedPartnersShownToAll`) reads blocks and hides for both partners but reports for the viewer only (P-7 finding; product call, test disabled in `PsyncCloseOutP7IntegrationTest`).
+- A partner mini either partner reported stays on both partners' cards (the mini rule, `psyncLinkedPartnersShownToAll`, reads blocks and hides but no reports), and on the other partner's presence watch (the watch drops a mini only the viewer reported). P-7 finding; product call; test disabled in `PsyncCloseOutP7IntegrationTest`.
 - "Bring your partner" in Chat ignores `partner_visibility` on purpose (Chat Rules).
 - The partners' own decisions about a deleted target stay (an anonymised id) until the 90-day purge.
 - A legacy session's equalised dropped count is the larger of the two, so one partner's old deck size can read one or two smaller than it did.
