@@ -599,8 +599,7 @@ Fields worth knowing:
   `PsyncMatchDto.conversationId: String? = null` on each together match: the couple's group with that
   target when the viewer is an active member of it (open by id); null otherwise and from older servers.
 - P-8, Psync couple group (MESSAGING_SPEC "Psync couple group"): a together match opens one conversation
-  `kind = "group"`, `origin = "psync"` (a new origin value; clients that switch on origin treat unknown
-  values as a group). It is listed and carries `newMatch` / `matchedUserId` like a matched 1:1 (for the
+  `kind = "group"`, `origin = "psync"` (a new origin value, never accepted from a client). It is listed and carries `newMatch` / `matchedUserId` like a matched 1:1 (for the
   target, `matchedUserId` names one partner still matched; Unmatch with the group's id ends both). The
   group id is also on `MatchDto.conversationId` (the `match` and `pairMatch` of `SwipeActionResponseDto`
   from `POST /v1/swipe/actions` and `POST /v1/swipe/like-back`), `MatchCelebrationDto.conversationId`

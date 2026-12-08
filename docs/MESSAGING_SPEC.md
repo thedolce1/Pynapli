@@ -80,6 +80,10 @@ start in a group without an invite.
   (`MatchCelebrationDto.conversationId`), the Psync recap (`PsyncMatchDto.conversationId`) and the
   Activity match row (`ActivityEventDto.conversationId`) name the group, only to an active member of it;
   clients open it by id and fall back to the 1:1 when the id is absent (older servers).
+- **A partner-to-target 1:1 stays possible (deliberate):** the group never stops either partner and the
+  target from having their own 1:1 by the ordinary rules (the Grid with the recipient's first-message
+  setting, or the swipe-origin match route); it is just never opened automatically for a together match.
+  A Grid 1:1 they already had is never touched or moved.
 - **Blocks:** a block between two of the three closes the group for those two (the ordinary group rule:
   a blocked participant closes it for both sides); the third person keeps it. Accepted residual: B keeps
   a group in which T, blocked by A or blocking A, can no longer read B.

@@ -76,6 +76,7 @@ internal fun ConversationDto.partnerInviteUiState(viewerUserId: String?): Partne
 internal fun String.originLabel(): String? =
     when (this) {
         "swipe" -> "Match"
+        "psync" -> "Psync match"
         "intro_note" -> "Intro"
         else -> null
     }

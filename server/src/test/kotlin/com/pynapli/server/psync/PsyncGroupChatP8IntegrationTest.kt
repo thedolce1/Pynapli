@@ -22,6 +22,7 @@ import com.pynapli.server.swipe.MatchSideEffectKind
 import com.pynapli.server.swipe.SwipeService
 import com.pynapli.server.swipe.dealtRequest
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
 import com.pynapli.shared.network.dto.LikeBackRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SwipeAction
@@ -161,6 +162,11 @@ class PsyncGroupChatP8IntegrationTest :
                     )
                 assertEquals(group, recaps.getRecap(sessionId, a).togetherMatches.single().conversationId)
                 assertEquals(group, recaps.getRecap(sessionId, b).togetherMatches.single().conversationId)
+
+                // A leaves (unmatching T from the group): A's recap never names the group again; B's still does.
+                swipe(messaging).unmatch(a, UnmatchRequestDto(t.toString(), conversationId = group))
+                assertTrue(recaps.getRecap(sessionId, a).togetherMatches.none { it.conversationId == group })
+                assertEquals(group, recaps.getRecap(sessionId, b).togetherMatches.single().conversationId)
             }
         }
 
@@ -237,6 +243,10 @@ class PsyncGroupChatP8IntegrationTest :
 
                 assertEquals(1, dataSource.p8PsyncGroupsOf(a, b, t))
                 assertEquals(0, dataSource.p8SwipeOneToOnes(a, t) + dataSource.p8SwipeOneToOnes(b, t))
+                // The Activity match row (ActivityEventDto.conversationId) names the group to both people.
+                val group = assertNotNull(messaging.findPsyncGroupConversationId(t, b)).toString()
+                assertEquals(listOf<String?>(group), activity().listActivity(t, tabText = "matches").items.map { it.conversationId })
+                assertEquals(listOf<String?>(group), activity().listActivity(b, tabText = "matches").items.map { it.conversationId })
             }
         }
 
@@ -341,25 +351,27 @@ class PsyncGroupChatP8IntegrationTest :
             }
         }
 
-        "an existing 1:1 between a partner and the target is left as it is beside the group" {
+        "an existing Grid 1:1 between a partner and the target is never touched or moved by the group" {
             runBlocking {
                 val (a, b, t) = seed("Ava", "Ben", "Tess")
                 togetherMatch(a, b, t)
                 val messaging = messaging()
-                messaging.openMatchConversation(a, t)
-                val oneToOne =
+                val grid =
                     messaging
-                        .listConversations(a)
-                        .items
-                        .single { it.origin == "swipe" }
-                        .conversationId
+                        .createDirectConversation(a, CreateDirectConversationRequestDto(targetUserId = t.toString(), origin = "grid"))
+                        .conversation.conversationId
+                messaging.sendMessage(a, grid, SendMessageRequestDto(body = "Hey from the Grid"))
+                val gridUpdatedAt = dataSource.p8Text("SELECT updated_at::text FROM conversations WHERE id = ?", UUID.fromString(grid))
 
-                messaging.openPsyncGroupConversation(a, t)
+                delivery(messaging).deliver(matchEffect(a, t))
+                delivery(messaging).deliver(matchEffect(b, t))
 
                 assertEquals(1, dataSource.p8PsyncGroupsOf(a, b, t))
-                assertEquals(1, dataSource.p8SwipeOneToOnes(a, t))
-                assertTrue(messaging.listed(a, oneToOne))
-                messaging.sendMessage(t, oneToOne, SendMessageRequestDto(body = "Still here"))
+                assertEquals(0, dataSource.p8SwipeOneToOnes(a, t), "no swipe 1:1 minted")
+                assertEquals("grid", dataSource.p8Text("SELECT origin FROM conversations WHERE id = ?", UUID.fromString(grid)))
+                assertEquals(gridUpdatedAt, dataSource.p8Text("SELECT updated_at::text FROM conversations WHERE id = ?", UUID.fromString(grid)), "not brought forward")
+                assertTrue(messaging.listed(a, grid))
+                messaging.sendMessage(t, grid, SendMessageRequestDto(body = "Still here"))
             }
         }
 
@@ -674,6 +686,17 @@ private fun DataSource.p8Count(
                 rs.next()
                 rs.getInt(1)
             }
+        }
+    }
+
+private fun DataSource.p8Text(
+    sql: String,
+    vararg params: Any,
+): String? =
+    connection.use { connection ->
+        connection.prepareStatement(sql).use { statement ->
+            params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+            statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
         }
     }
 

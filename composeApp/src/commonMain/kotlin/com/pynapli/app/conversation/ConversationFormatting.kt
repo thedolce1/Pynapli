@@ -19,6 +19,8 @@ internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): Con
 internal fun String.conversationOriginLabel(): String =
     when (this) {
         "swipe" -> "MATCH"
+        // P-8: a Psync together match's group of the couple and the target.
+        "psync" -> "PSYNC MATCH"
         "intro_note" -> "INTRO NOTE"
         else -> "FROM GRID"
     }

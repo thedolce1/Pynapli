@@ -63,6 +63,10 @@ class ContactBlockPsyncIntegrationTest :
                     com.pynapli.server.safety
                         .JdbcHiddenProfileRepository(dataSource),
                 matchConversationOpener = graph.messaging.matchConversationOpener,
+                // P-8, wired as production wires it: a contact hide between the target and a partner rules
+                // the couple group out, so the pairs get their 1:1s and X never sees a conversation with A.
+                psyncGroupConversationOpener = graph.messaging.psyncGroupConversationOpener,
+                psyncGroupConversationLookup = graph.messaging.psyncGroupConversationLookup,
                 activityService = graph.activity,
                 notificationPublisher = graph.notifications,
                 contactBlockVisibility = graph.visibility,
@@ -124,6 +128,8 @@ class ContactBlockPsyncIntegrationTest :
                 assertNull(moments.single().pairUserId)
                 val inbox = graph.messaging.listConversations(X, null).items
                 assertTrue(inbox.none { conversation -> conversation.participants.any { it.userId == A.toString() } }, "no conversation with A for X")
+                // P-8: A hides from X, so no couple group is made (it would seat X with A).
+                assertEquals(0, graph.count("SELECT COUNT(*) FROM conversations WHERE origin = 'psync'"))
                 assertTrue(
                     graph.activity
                         .listActivity(X)
