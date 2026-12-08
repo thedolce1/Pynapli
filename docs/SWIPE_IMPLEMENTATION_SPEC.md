@@ -214,7 +214,11 @@ optionally carries `noteText`:
   `PINEAPPLE_LIKE_NOTE_TOO_LONG`). A note on any other action is `INVALID_SWIPE_ACTION`, and so is the
   retired `intro_note` action.
 - One Pineapple Like unit is spent either way, in the record transaction under the pair lock;
-  rewinding refunds it.
+  rewinding a Pineapple Like without a note refunds it. **RT-4 (red team R7, 2026-12-08):** a note is
+  delivered the moment it is recorded (the target's deck, Likes You and Activity show it at once), so
+  rewinding a Pineapple Like with a note undoes the swipe but never refunds the unit, and for 7 days after
+  that rewind the same sender can't attach a note to the same person (`PINEAPPLE_LIKE_NOTE_COOLDOWN`, 409:
+  refuses the note, not the like; nothing spent; the copy never says when notes come back).
 - It is a positive swipe: matches in both orders, can be liked back from Activity, counts in Psync.
 - The recipient's `Allow notes with Pineapple Likes` toggle off refuses only the note
   (`PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED`, nothing spent). The client reopens the Pineapple Like sheet
@@ -305,7 +309,8 @@ Current MVP implementation:
 - Social and Select users can server-rewind the latest eligible Like or Pass.
 - The server soft-rewinds the previous action, keeps history, and issues a fresh deck session/card token for the restored card.
 - Local queued swipes can be undone before sync.
-- Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction.
+- Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction,
+  unless it carried a note (RT-4, R7: delivered, so never refunded; 7-day note cooldown on that person).
 - **Bound (S2-1, 2026-12-01):** only the viewer's single most recent
   decision (by `created_at`, rewound or not) can come back: one step, as on Tinder. It must be under
   24 hours old, never a like delivered from Psync (`psync_session_id` set, it belongs to the "liked you
@@ -1586,7 +1591,9 @@ used to browse someone else without leaving a view, and it can never add a view.
   page below a threshold, deduping against pending actions.
 - [x] Rewind is server-aware for the latest eligible Like/Pass/Pineapple Like and local queued
   actions. **Pineapple Like inventory is refunded atomically** with the rewind
-  (`swipe_actions.consumed_inventory_id`, same transaction).
+  (`swipe_actions.consumed_inventory_id`, same transaction), except a Pineapple Like with a note, which
+  is never refunded, and the sender can't note that person for 7 days after (RT-4, R7, 2026-12-08;
+  `SwipeConcurrencyIntegrationTest`).
 - [x] S2-1 correctness and safety (2026-12-01): stale deck recovery
   (24-hour card-token window, client re-deal keeping the queue), unmatch, like-back target rule
   (inactive / deleted / hidden / quarantined / terminated likers refused), `isSwipeActionTargetEligible`

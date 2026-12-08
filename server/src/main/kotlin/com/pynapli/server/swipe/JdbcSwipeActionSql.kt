@@ -270,7 +270,10 @@ internal fun Connection.rewindSwipeActionTransaction(
                     return false
                 }
 
-        refundPremiumInventory(rewoundAction.consumedInventoryId, rewoundAt)
+        // RT-4 (R7): a Pineapple Like that carried a note was delivered the moment it was recorded (the
+        // target's deck, Likes You and Activity show the note at once), so rewinding it undoes the swipe
+        // but never gives the unit back: otherwise one unit could deliver a note again and again.
+        if (!rewoundAction.hadNote) refundPremiumInventory(rewoundAction.consumedInventoryId, rewoundAt)
         insertDeckSession(session)
         insertDeckCards(listOf(card))
         commit()
@@ -348,7 +351,7 @@ private fun Connection.markSwipeActionRewound(
               WHERE sr.reporter_user_id = sa.actor_user_id
                 AND sr.reported_user_id = sa.target_user_id
           )
-        RETURNING sa.consumed_inventory_id
+        RETURNING sa.consumed_inventory_id, sa.note_text IS NOT NULL AS had_note
         """.trimIndent(),
     ).use { statement ->
         statement.setTimestamp(1, Timestamp.from(rewoundAt))
@@ -359,6 +362,7 @@ private fun Connection.markSwipeActionRewound(
             if (rs.next()) {
                 RewoundSwipeAction(
                     consumedInventoryId = rs.getObject("consumed_inventory_id", UUID::class.java),
+                    hadNote = rs.getBoolean("had_note"),
                 )
             } else {
                 null
@@ -387,7 +391,40 @@ private fun Connection.refundPremiumInventory(
 
 private data class RewoundSwipeAction(
     val consumedInventoryId: UUID?,
+    // RT-4 (R7): the rewound action was a Pineapple Like with a note (already delivered: no refund).
+    val hadNote: Boolean,
 )
+
+/**
+ * RT-4 (R7): whether [actorUserId] rewound a Pineapple Like with a note to [targetUserId] at or after
+ * [since]. Retired likes (expired, replaced by a like-back) also carry `rewound_at`, with a
+ * `retired_reason` (V146); only the actor's own rewinds count.
+ */
+internal fun Connection.rewoundPineappleNoteSince(
+    actorUserId: UUID,
+    targetUserId: UUID,
+    since: Instant,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM swipe_actions
+            WHERE actor_user_id = ?
+              AND target_user_id = ?
+              AND action = 'pineapple_like'
+              AND note_text IS NOT NULL
+              AND rewound_at IS NOT NULL
+              AND retired_reason IS NULL
+              AND rewound_at >= ?
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, actorUserId)
+        statement.setObject(2, targetUserId)
+        statement.setTimestamp(3, Timestamp.from(since))
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
 
 private fun Connection.createMatchForMutualPositiveSwipe(
     actorUserId: UUID,

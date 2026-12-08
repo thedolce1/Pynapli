@@ -126,14 +126,19 @@ internal fun Connection.insertMediaMessage(
     pixelWidth: Int?,
     pixelHeight: Int?,
     body: String,
+    // RT-4 (R5): a first message's caption goes through the same hold as text (held / visible).
+    moderationStatus: String = MessageModerationStatus.VISIBLE,
+    bodyFingerprint: String? = null,
+    safetyReason: String? = null,
     clientIdempotencyKey: String?,
 ): MessageRecord =
     prepareStatement(
         """
         INSERT INTO messages (
-            id, conversation_id, sender_user_id, body, moderation_status, media_asset_id, client_idempotency_key
+            id, conversation_id, sender_user_id, body, moderation_status, body_fingerprint, safety_reason,
+            media_asset_id, client_idempotency_key
         )
-        VALUES (?, ?, ?, ?, 'visible', ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
         """.trimIndent(),
     ).use { statement ->
@@ -141,11 +146,16 @@ internal fun Connection.insertMediaMessage(
         statement.setObject(2, conversationId)
         statement.setObject(3, userId)
         statement.setString(4, body)
-        statement.setObject(5, mediaAssetId)
-        statement.setString(6, clientIdempotencyKey)
+        statement.setString(5, moderationStatus)
+        statement.setString(6, bodyFingerprint)
+        statement.setString(7, safetyReason)
+        statement.setObject(8, mediaAssetId)
+        statement.setString(9, clientIdempotencyKey)
         statement.executeQuery().use { rs ->
             rs.next()
-            rs.toMessageRecord(deliveryStatus = MESSAGE_DELIVERY_SENT).copy(
+            val deliveryStatus =
+                if (moderationStatus == MessageModerationStatus.HELD) MESSAGE_DELIVERY_HELD_FOR_REVIEW else MESSAGE_DELIVERY_SENT
+            rs.toMessageRecord(deliveryStatus = deliveryStatus).copy(
                 mediaContentType = contentType,
                 mediaWidth = pixelWidth,
                 mediaHeight = pixelHeight,

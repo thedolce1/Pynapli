@@ -150,6 +150,15 @@ internal class SwipeSubmitAction(
         if (noteText != null && !preconditions.targetAcceptsNotes) {
             throw SwipeException("PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED")
         }
+        // RT-4 (R7): after rewinding a Pineapple Like with a note, the same sender can't put a new note
+        // in front of the same person for a while (the rewind already gave nothing back). Refuses the
+        // note, not the like, and reads only the viewer's own history, so it says nothing about the
+        // target. The answer never says when notes come back.
+        if (noteText != null &&
+            repository.hasRewoundPineappleNoteSince(viewerUserId, targetUserId, clock.instant().minus(PINEAPPLE_NOTE_REWIND_COOLDOWN))
+        ) {
+            throw SwipeException(PINEAPPLE_LIKE_NOTE_COOLDOWN)
+        }
         // A Pineapple Like (with or without a note) spends its unit inside the record transaction, so
         // a retry, a second request for the same person, or a failed insert can never cost the user a
         // unit for nothing.
@@ -280,6 +289,12 @@ internal class SwipeSubmitAction(
         )
     }
 }
+
+/** RT-4 (R7): a note to someone whose noted Pineapple Like the sender rewound recently. */
+internal const val PINEAPPLE_LIKE_NOTE_COOLDOWN = "PINEAPPLE_LIKE_NOTE_COOLDOWN"
+
+/** RT-4 (R7): how long after rewinding a noted Pineapple Like the sender can't note the same person. */
+internal val PINEAPPLE_NOTE_REWIND_COOLDOWN: java.time.Duration = java.time.Duration.ofDays(7)
 
 /** S2-1: the dealt card was already swiped (another device raced this one). The swipe is already saved. */
 internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"

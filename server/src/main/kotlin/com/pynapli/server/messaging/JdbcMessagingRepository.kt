@@ -165,6 +165,9 @@ class JdbcMessagingRepository(
         pixelWidth: Int?,
         pixelHeight: Int?,
         body: String,
+        moderationStatus: String,
+        bodyFingerprint: String?,
+        safetyReason: String?,
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
     ): MessageRecord? =
@@ -176,9 +179,19 @@ class JdbcMessagingRepository(
             pixelWidth = pixelWidth,
             pixelHeight = pixelHeight,
             body = body,
+            moderationStatus = moderationStatus,
+            bodyFingerprint = bodyFingerprint,
+            safetyReason = safetyReason,
             clientIdempotencyKey = clientIdempotencyKey,
             messageIdFactory = messageIdFactory,
         )
+
+    override suspend fun isMediaAssetAlreadySent(
+        userId: UUID,
+        conversationId: UUID,
+        mediaAssetId: UUID,
+        clientIdempotencyKey: String?,
+    ): Boolean = dataSource.isMessagingMediaAssetSpent(userId, conversationId, mediaAssetId, clientIdempotencyKey)
 
     override suspend fun recordMediaReveal(
         userId: UUID,

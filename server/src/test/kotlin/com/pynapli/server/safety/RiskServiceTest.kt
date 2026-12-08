@@ -72,6 +72,20 @@ class RiskServiceTest {
     }
 
     @Test
+    fun reportScoringPolicyCountsOnlyQualifiedReportersExceptUnderage() {
+        // RT-4 (R8): an unqualified reporter adds nothing, except an underage report (protects minors).
+        val policy = ReportScoringPolicy()
+        assertEquals(true, policy.countsTowardRisk("report.spam_or_fake_profile", qualifiedReporter = true))
+        assertEquals(false, policy.countsTowardRisk("report.spam_or_fake_profile", qualifiedReporter = false))
+        assertEquals(false, policy.countsTowardRisk("report.harassment_or_threats", qualifiedReporter = false))
+        assertEquals(true, policy.countsTowardRisk("report.underage_user", qualifiedReporter = false))
+        assertEquals(
+            0,
+            policy.countedDelta(currentScore = 0, requestedDelta = 30, duplicate = false, distinctReporters = 2, countsTowardRisk = false),
+        )
+    }
+
+    @Test
     fun recordRateLimitHitStoresActionSignal() =
         runBlocking {
             val repository = InMemoryRiskRepository()

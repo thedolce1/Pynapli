@@ -75,7 +75,11 @@ interface MessagingRepository {
         messageId: UUID,
     ): MessageRecord?
 
-    /** Creates a media message ([mediaAssetId] attached, [body] optional caption). */
+    /**
+     * Creates a media message ([mediaAssetId] attached, [body] optional caption). A held first message
+     * ([moderationStatus] held, RT-4 R5) is queued for review like held text. Throws MEDIA_ALREADY_SENT
+     * when the asset already went out in another message.
+     */
     suspend fun sendMediaMessage(
         userId: UUID,
         conversationId: UUID,
@@ -84,9 +88,23 @@ interface MessagingRepository {
         pixelWidth: Int?,
         pixelHeight: Int?,
         body: String,
+        moderationStatus: String = MessageModerationStatus.VISIBLE,
+        bodyFingerprint: String? = null,
+        safetyReason: String? = null,
         clientIdempotencyKey: String? = null,
         messageIdFactory: () -> UUID = UUID::randomUUID,
     ): MessageRecord?
+
+    /**
+     * RT-4 (R5): whether [mediaAssetId] already went out in a message, other than a replay of [userId]'s
+     * own send in [conversationId] under [clientIdempotencyKey]. False in test fakes by default.
+     */
+    suspend fun isMediaAssetAlreadySent(
+        userId: UUID,
+        conversationId: UUID,
+        mediaAssetId: UUID,
+        clientIdempotencyKey: String?,
+    ): Boolean = false
 
     /**
      * Records [userId]'s reveal of a media message (idempotent) and returns the message loaded for

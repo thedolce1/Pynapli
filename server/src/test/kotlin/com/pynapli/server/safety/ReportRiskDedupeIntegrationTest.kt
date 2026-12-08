@@ -31,7 +31,31 @@ class ReportRiskDedupeIntegrationTest {
         PynapliTestDatabase.reset()
     }
 
-    private suspend fun user(email: String) = UUID.fromString(auth.signUpVerified(email, "report-password-1", platform = "android", appVersion = "1.0").user.userId)
+    private suspend fun user(
+        email: String,
+        deviceId: String? = null,
+    ) = UUID.fromString(
+        auth.signUpVerified(email, "report-password-1", deviceId = deviceId, platform = "android", appVersion = "1.0").user.userId,
+    )
+
+    /** RT-4 (R8): a reporter whose reports count: at least 7 days old and photo-verified. */
+    private fun qualify(userId: UUID) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE users SET created_at = now() - interval '8 days' WHERE id = ?").use {
+                it.setObject(1, userId)
+                it.executeUpdate()
+            }
+            connection.prepareStatement("UPDATE profiles SET face_photo_verified_at = now() WHERE user_id = ?").use {
+                it.setObject(1, userId)
+                it.executeUpdate()
+            }
+        }
+    }
+
+    private suspend fun qualifiedUser(
+        email: String,
+        deviceId: String? = null,
+    ): UUID = user(email, deviceId).also { qualify(it) }
 
     private suspend fun report(
         reporter: UUID,
@@ -117,7 +141,7 @@ class ReportRiskDedupeIntegrationTest {
     @Test
     fun aRepeatReportCountsAgainOnceTheWindowHasPassed() =
         runBlocking {
-            val reporter = user("patient@example.com")
+            val reporter = qualifiedUser("patient@example.com")
             val target = user("subject@example.com")
             report(reporter, target, ReportCategory.SPAM_OR_FAKE_PROFILE)
             dataSource.connection.use { connection ->
@@ -132,6 +156,92 @@ class ReportRiskDedupeIntegrationTest {
             report(reporter, target, ReportCategory.SPAM_OR_FAKE_PROFILE)
 
             assertEquals(30, risk.getState(target)!!.score)
+        }
+
+    @Test
+    fun twoFreshUnverifiedReportersWithNoContactCannotQuarantine() =
+        runBlocking {
+            // RT-4 (R8): report brigading. Throwaways' reports reach the moderation queue but add no points.
+            val target = user("woman@example.com")
+            val throwaways = listOf(user("t1@example.com"), user("t2@example.com"))
+            throwaways.forEach { reporter ->
+                listOf(
+                    ReportCategory.NON_CONSENSUAL_CONTENT,
+                    ReportCategory.PRIVATE_INFO_DOXXING,
+                    ReportCategory.HARASSMENT_OR_THREATS,
+                    ReportCategory.IMPERSONATION,
+                    ReportCategory.SPAM_OR_FAKE_PROFILE,
+                ).forEach { report(reporter, target, it) }
+            }
+
+            val state = risk.getState(target)
+            assertTrue(state == null || state.score == 0, "unqualified reports add no points, got ${state?.score}")
+            assertEquals(10, count("SELECT count(*) FROM safety_reports WHERE reported_user_id = ?", target), "moderators still see every report")
+            assertEquals(
+                10,
+                count(
+                    "SELECT count(*) FROM account_risk_events WHERE user_id = ? AND source = 'report' AND metadata ->> 'countsTowardRisk' = 'false'",
+                    target,
+                ),
+                "every report is in the ledger at zero weight",
+            )
+        }
+
+    @Test
+    fun twoQualifiedReportersOnDistinctDevicesCanStillQuarantine() =
+        runBlocking {
+            val target = user("rival@example.com")
+            val first = qualifiedUser("q1@example.com", deviceId = "phone-one")
+            val second = qualifiedUser("q2@example.com", deviceId = "phone-two")
+
+            listOf(
+                ReportCategory.NON_CONSENSUAL_CONTENT,
+                ReportCategory.PRIVATE_INFO_DOXXING,
+                ReportCategory.HARASSMENT_OR_THREATS,
+            ).forEach { report(first, target, it) }
+            assertEquals(69, risk.getState(target)!!.score, "one reporter stops short of quarantine")
+
+            report(second, target, ReportCategory.IMPERSONATION)
+            assertEquals("quarantine", risk.getState(target)!!.tier)
+        }
+
+    @Test
+    fun twoQualifiedReportersOnTheSameDeviceCountOnce() =
+        runBlocking {
+            val target = user("couple@example.com")
+            val first = qualifiedUser("same1@example.com", deviceId = "shared-phone")
+            val second = qualifiedUser("same2@example.com", deviceId = "shared-phone")
+
+            listOf(
+                ReportCategory.NON_CONSENSUAL_CONTENT,
+                ReportCategory.PRIVATE_INFO_DOXXING,
+                ReportCategory.HARASSMENT_OR_THREATS,
+            ).forEach { report(first, target, it) }
+            report(second, target, ReportCategory.IMPERSONATION)
+
+            val state = risk.getState(target)!!
+            assertEquals(69, state.score, "one phone is one reporter")
+            assertTrue(state.tier !in setOf("quarantine", "terminate"))
+        }
+
+    @Test
+    fun priorContactFromTheReportedPersonQualifiesAFreshReporter() =
+        runBlocking {
+            val target = user("matched@example.com")
+            val reporter = user("fresh@example.com")
+            dataSource.connection.use { connection ->
+                connection.prepareStatement("INSERT INTO matches (id, user_a, user_b) VALUES (?, ?, ?)").use {
+                    val (a, b) = if (reporter.toString() < target.toString()) reporter to target else target to reporter
+                    it.setObject(1, UUID.randomUUID())
+                    it.setObject(2, a)
+                    it.setObject(3, b)
+                    it.executeUpdate()
+                }
+            }
+
+            report(reporter, target, ReportCategory.SPAM_OR_FAKE_PROFILE)
+
+            assertEquals(15, risk.getState(target)!!.score)
         }
 
     @Test

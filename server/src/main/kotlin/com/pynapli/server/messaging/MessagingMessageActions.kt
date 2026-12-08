@@ -106,6 +106,22 @@ internal class MessagingMessageActions(
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
         requireFirstMessageStillAllowed(userId, conversationId)
 
+        // RT-4 (R5): a photo as the first message passes the same first-message gates as text: the
+        // first-message rate limit here, and the link / duplicate hold on its caption below. All before
+        // the asset is prepared (which marks it ready), so a refused send changes nothing.
+        val isFirstMessage = !repository.hasSentMessageInConversation(userId, conversationId)
+        if (isFirstMessage && rateLimitService?.check(userId, RateLimitedAction.FIRST_MESSAGE)?.allowed == false) {
+            throw MessagingException("RATE_LIMITED")
+        }
+        // RT-4 (R5): a chat photo goes out once. Read here so a reuse is refused before any work; the
+        // send transaction's ledger row (V171) stays the authority for races.
+        if (repository.isMediaAssetAlreadySent(userId, conversationId, mediaAssetId, clientIdempotencyKey)) {
+            throw MessagingException(MEDIA_ALREADY_SENT)
+        }
+        // An empty caption has nothing to hold, and every caption-less photo would share one fingerprint
+        // (the third would be held as a duplicate), so only a caption is judged and fingerprinted.
+        val safetyDecision = if (caption.isEmpty()) null else evaluateMessageSafety(userId, caption, isFirstMessage)
+
         val prepared =
             gateway.prepareOutboundMedia(userId, mediaAssetId)
                 ?: throw MessagingException("INVALID_MEDIA")
@@ -119,11 +135,19 @@ internal class MessagingMessageActions(
                 pixelWidth = prepared.pixelWidth,
                 pixelHeight = prepared.pixelHeight,
                 body = caption,
+                moderationStatus = safetyDecision?.moderationStatus ?: MessageModerationStatus.VISIBLE,
+                bodyFingerprint = safetyDecision?.bodyFingerprint,
+                safetyReason = safetyDecision?.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
         val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
         val message = dtoMapper.toDto(record = messageRecord, viewerUserId = userId, conversation = conversation)
+        if (message.status == MessageModerationStatus.HELD) {
+            // Held like text: no delta, no push; the recipient sees nothing until a moderator releases it.
+            safetyDecision?.let { recordHeldMessageRiskSignal(userId, message, it) }
+            return message
+        }
         publishCreatedMessage(userId, conversationId, message, conversation?.participants.orEmpty())
         return message
     }

@@ -86,7 +86,7 @@ class RiskScoringIntegrationTest {
             val riskService = RiskService(JdbcRiskRepository(dataSource))
             val policy = RiskPolicyService(riskService)
             val user = createUser()
-            val reporter = createUser() // actor_user_id FKs users(id)
+            val reporter = createUser().also { qualify(it) } // actor_user_id FKs users(id)
 
             // Below the quarantine threshold: not restricted.
             riskService.recordReportCreated(UUID.randomUUID(), reporter, user, "profile", "spam_or_fake_profile")
@@ -94,9 +94,10 @@ class RiskScoringIntegrationTest {
             assertEquals(false, policy.shouldHideFromDiscovery(user))
 
             // Accumulate report signals from several reporters across the quarantine threshold ->
-            // restricted + hidden. (One reporter alone can't: ReportScoringPolicy, AUDIT-15.)
+            // restricted + hidden. (One reporter alone can't: ReportScoringPolicy, AUDIT-15. RT-4: only
+            // qualified reporters add points, so these are 7+ days old and photo-verified.)
             repeat(3) {
-                val another = createUser()
+                val another = createUser().also { qualify(it) }
                 riskService.recordReportCreated(UUID.randomUUID(), another, user, "profile", "harassment_or_threats")
             }
             assertEquals(true, policy.isSocialActionRestricted(user))
@@ -106,6 +107,19 @@ class RiskScoringIntegrationTest {
             repeat(3) { riskService.recordAgeVerificationPassed(user) }
             assertEquals(false, policy.isSocialActionRestricted(user))
         }
+
+    private fun qualify(userId: UUID) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE users SET created_at = now() - interval '8 days' WHERE id = ?").use {
+                it.setObject(1, userId)
+                it.executeUpdate()
+            }
+            connection.prepareStatement("UPDATE profiles SET face_photo_verified_at = now() WHERE user_id = ?").use {
+                it.setObject(1, userId)
+                it.executeUpdate()
+            }
+        }
+    }
 
     private suspend fun createUser(): UUID {
         val userId = UUID.randomUUID()

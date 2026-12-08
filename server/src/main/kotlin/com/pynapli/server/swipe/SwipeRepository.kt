@@ -348,7 +348,9 @@ interface SwipeRepository {
      * Pineapple Like (`consumed_inventory_id IS NOT NULL`) the implementation
      * MUST refund the matching `premium_inventory` row atomically inside the
      * same transaction as the action's rewound_at update — `SwipeService.rewind`
-     * relies on this to keep inventory accounting consistent.
+     * relies on this to keep inventory accounting consistent. RT-4 (R7): except a
+     * Pineapple Like that carried a note, which was delivered when recorded and is
+     * never refunded.
      */
     suspend fun rewindSwipeAction(
         actionId: UUID,
@@ -358,6 +360,16 @@ interface SwipeRepository {
         card: SwipeDeckSessionCardRecord,
         rewoundAt: Instant,
     ): Boolean
+
+    /**
+     * RT-4 (R7): whether [actorUserId] rewound a Pineapple Like with a note to [targetUserId] at or after
+     * [since] (the note cooldown). False by default, for fakes.
+     */
+    suspend fun hasRewoundPineappleNoteSince(
+        actorUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean = false
 
     /**
      * Unmatch (S2-1): ends the match between the two, silently and for good (JdbcSwipeUnmatchSql).

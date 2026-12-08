@@ -51,6 +51,9 @@ private fun Connection.selectReports(
                 WHEN 'under_review' THEN 1
                 ELSE 2
             END ASC,
+            -- RT-4 (R8): severe reports (a minor, threats, non-consensual imagery) are urgent: first in
+            -- their status, from any reporter, qualified for risk points or not.
+            CASE WHEN category IN ('underage_user', 'harassment_or_threats', 'non_consensual_content') THEN 0 ELSE 1 END ASC,
             created_at ASC,
             id ASC
         LIMIT ?

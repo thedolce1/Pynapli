@@ -76,6 +76,12 @@ interface RiskRepository {
  * - with fewer than [quarantineMinDistinctReporters] distinct reporters in the window, a report can
  *   lift the score to [singleReporterCeiling] at most (just under quarantine);
  * - with more, to [reportCeiling] at most (just under terminate). Terminate needs a moderator.
+ * RT-4 (red team R8, report brigading): a report adds risk points only from a qualified reporter, one
+ * with prior contact with the reported person (a match, a visible message from them, or a like, Spark or
+ * album request from them) or with [reporterMinTenure] of account age and photo verification. Reasons in
+ * [alwaysCountedReasons] (an underage report) count from anyone, so nothing that protects minors gets
+ * weaker. Reporters count as distinct only on distinct devices. An uncounted report is still stored, in
+ * the moderation queue and in the ledger at zero weight.
  * Other risk signals (media scans, rate limits, location, devices) are unaffected.
  */
 data class ReportScoringPolicy(
@@ -83,15 +89,24 @@ data class ReportScoringPolicy(
     val quarantineMinDistinctReporters: Int = 2,
     val singleReporterCeiling: Int = 69,
     val reportCeiling: Int = 89,
+    val reporterMinTenure: java.time.Duration = java.time.Duration.ofDays(7),
+    val alwaysCountedReasons: Set<String> = setOf("report.underage_user"),
 ) {
+    /** RT-4 (R8): whether a report for [reason] from a reporter who is (not) [qualifiedReporter] adds points. */
+    fun countsTowardRisk(
+        reason: String,
+        qualifiedReporter: Boolean,
+    ): Boolean = qualifiedReporter || reason in alwaysCountedReasons
+
     /** The delta to apply for a report given the current score and what the window already holds. */
     fun countedDelta(
         currentScore: Int,
         requestedDelta: Int,
         duplicate: Boolean,
         distinctReporters: Int,
+        countsTowardRisk: Boolean = true,
     ): Int {
-        if (duplicate || requestedDelta <= 0) return 0
+        if (!countsTowardRisk || duplicate || requestedDelta <= 0) return 0
         val ceiling = if (distinctReporters >= quarantineMinDistinctReporters) reportCeiling else singleReporterCeiling
         return (minOf(currentScore + requestedDelta, ceiling) - currentScore).coerceAtLeast(0)
     }

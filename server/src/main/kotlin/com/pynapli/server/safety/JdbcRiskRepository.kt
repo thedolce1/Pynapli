@@ -2,6 +2,7 @@ package com.pynapli.server.safety
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.profilelink.accountsShareDevice
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
@@ -222,8 +223,13 @@ class JdbcRiskRepository(
                 val currentScore = connection.lockRiskScore(userId)
                 val windowSeconds = policy.window.seconds
                 val duplicate = connection.hasRecentReportEvent(userId, reporterUserId, reason, windowSeconds)
-                val distinctReporters = connection.distinctRecentReporters(userId, reporterUserId, windowSeconds)
-                val counted = policy.countedDelta(currentScore, requestedDelta, duplicate, distinctReporters)
+                // RT-4 (R8): only a qualified reporter's report adds points (an underage report always does),
+                // and reporters on one device count once.
+                val qualifiedReporter = connection.isQualifiedReporter(reporterUserId, userId, policy.reporterMinTenure.seconds)
+                val countsTowardRisk = policy.countsTowardRisk(reason, qualifiedReporter)
+                val distinctReporters =
+                    connection.distinctRecentReporters(userId, reporterUserId.takeIf { countsTowardRisk }, windowSeconds)
+                val counted = policy.countedDelta(currentScore, requestedDelta, duplicate, distinctReporters, countsTowardRisk)
                 val state =
                     connection.upsertRiskState(userId, counted, RiskDecayPolicy.isDecayable(RiskService.SOURCE_REPORT), now)
                 val event =
@@ -238,7 +244,8 @@ class JdbcRiskRepository(
                         metadataJson =
                             metadataJson.withJsonFields(
                                 "\"requestedDelta\":$requestedDelta,\"countedDelta\":$counted," +
-                                    "\"duplicate\":$duplicate,\"distinctReporters\":$distinctReporters",
+                                    "\"duplicate\":$duplicate,\"distinctReporters\":$distinctReporters," +
+                                    "\"qualifiedReporter\":$qualifiedReporter,\"$COUNTS_TOWARD_RISK_KEY\":$countsTowardRisk",
                             ),
                     )
                 connection.commit()
@@ -289,34 +296,107 @@ class JdbcRiskRepository(
             }
         }
 
-    /** Distinct accounts that reported [userId] in the window, counting [reporterUserId] (this report). */
+    /**
+     * Distinct accounts whose reports of [userId] in the window count toward risk, plus
+     * [countingReporterUserId] (this report, when it counts). RT-4 (R8): a report event that did not count
+     * (`countsTowardRisk` false in its metadata) is left out; events from before RT-4 carry no flag and
+     * count, as they did. Reporters that share a device (signup device hash or session device id) count
+     * once: each reporter counts only if it shares no device with a reporter already counted.
+     */
     private fun Connection.distinctRecentReporters(
         userId: UUID,
-        reporterUserId: UUID,
+        countingReporterUserId: UUID?,
         windowSeconds: Long,
-    ): Int =
-        prepareStatement(
-            """
-            SELECT count(DISTINCT reporter)
-            FROM (
-                SELECT actor_user_id AS reporter
+    ): Int {
+        val earlier =
+            prepareStatement(
+                """
+                SELECT DISTINCT actor_user_id
                 FROM account_risk_events
                 WHERE user_id = ?
                   AND source = '${RiskService.SOURCE_REPORT}'
                   AND actor_user_id IS NOT NULL
                   AND created_at > now() - make_interval(secs => ?::double precision)
-                UNION ALL
-                SELECT ?::uuid
-            ) reporters
+                  AND COALESCE(metadata ->> '$COUNTS_TOWARD_RISK_KEY', 'true') = 'true'
+                ORDER BY actor_user_id
+                LIMIT $MAX_REPORTERS_COMPARED
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setLong(2, windowSeconds)
+                statement.executeQuery().use { rs ->
+                    buildList {
+                        while (rs.next()) add(rs.getObject(1, UUID::class.java))
+                    }
+                }
+            }
+        val reporters = (earlier + listOfNotNull(countingReporterUserId)).distinct()
+        val counted = mutableListOf<UUID>()
+        for (reporter in reporters) {
+            if (counted.none { accountsShareDevice(it, reporter) }) counted += reporter
+        }
+        return counted.size
+    }
+
+    /**
+     * RT-4 (R8): whether [reporterUserId] may move [reportedUserId]'s risk score with a report: prior
+     * contact that the reported person took part in (a match; a visible message from them in a
+     * conversation the reporter is in; a like, Pineapple Like, Spark, album request or other activity from
+     * them to the reporter, except a profile view), or an account at least [minTenureSeconds] old with
+     * photo verification. The reporter's own message, like or profile view doesn't count: a throwaway
+     * can make those alone.
+     */
+    private fun Connection.isQualifiedReporter(
+        reporterUserId: UUID,
+        reportedUserId: UUID,
+        minTenureSeconds: Long,
+    ): Boolean =
+        prepareStatement(
+            """
+            SELECT EXISTS (
+                       SELECT 1
+                       FROM users u
+                       JOIN profiles p ON p.user_id = u.id
+                       WHERE u.id = ?
+                         AND u.created_at <= now() - make_interval(secs => ?::double precision)
+                         AND p.face_photo_verified_at IS NOT NULL
+                   )
+                OR EXISTS (
+                       SELECT 1
+                       FROM matches m
+                       WHERE (m.user_a = ? AND m.user_b = ?)
+                          OR (m.user_a = ? AND m.user_b = ?)
+                   )
+                OR EXISTS (
+                       SELECT 1
+                       FROM messages msg
+                       JOIN conversation_participants cp
+                         ON cp.conversation_id = msg.conversation_id
+                        AND cp.user_id = ?
+                       WHERE msg.sender_user_id = ?
+                         AND msg.message_type = 'user'
+                         AND msg.moderation_status = 'visible'
+                   )
+                OR EXISTS (
+                       SELECT 1
+                       FROM activity_events ae
+                       WHERE ae.actor_user_id = ?
+                         AND ae.recipient_user_id = ?
+                         AND ae.event_type <> 'profile_view'
+                   )
             """.trimIndent(),
         ).use { statement ->
-            statement.setObject(1, userId)
-            statement.setLong(2, windowSeconds)
+            statement.setObject(1, reporterUserId)
+            statement.setLong(2, minTenureSeconds)
             statement.setObject(3, reporterUserId)
-            statement.executeQuery().use { rs ->
-                rs.next()
-                rs.getInt(1)
-            }
+            statement.setObject(4, reportedUserId)
+            statement.setObject(5, reportedUserId)
+            statement.setObject(6, reporterUserId)
+            statement.setObject(7, reporterUserId)
+            statement.setObject(8, reportedUserId)
+            statement.setObject(9, reportedUserId)
+            statement.setObject(10, reporterUserId)
+            statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
         }
 
     override suspend fun getState(userId: UUID): AccountRiskStateRecord? =
@@ -620,6 +700,15 @@ class JdbcRiskRepository(
     private fun String.withJsonFields(fields: String): String {
         val body = trim().removePrefix("{").removeSuffix("}").trim()
         return if (body.isEmpty()) "{$fields}" else "{$body,$fields}"
+    }
+
+    private companion object {
+        // RT-4 (R8): the report event's metadata flag that says whether it counted toward risk.
+        const val COUNTS_TOWARD_RISK_KEY = "countsTowardRisk"
+
+        // Bounds the per-report device comparison; a target with more distinct counting reporters in the
+        // window is far past the two-reporter ceiling anyway.
+        const val MAX_REPORTERS_COMPARED = 20
     }
 
     private fun riskTierCase(scoreExpression: String): String =

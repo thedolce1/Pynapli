@@ -340,6 +340,12 @@ class JdbcSwipeRepository(
             rewoundAt = rewoundAt,
         )
 
+    override suspend fun hasRewoundPineappleNoteSince(
+        actorUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean = dataSource.withConnection { connection -> connection.rewoundPineappleNoteSince(actorUserId, targetUserId, since) }
+
     override suspend fun unmatch(
         viewerUserId: UUID,
         targetUserId: UUID,
