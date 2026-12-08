@@ -26,7 +26,12 @@ internal class JdbcAdminPartnerLinkReviewRepository(
                 unlinks = connection.unlinks(userId),
                 // The same survivor-safe count partner_hopping reads (ProfileLinkService, 90 days).
                 distinctPartnersLast90Days =
-                    connection.distinctPartnersSince(userId, java.time.Instant.now().minus(java.time.Duration.ofDays(90))),
+                    connection.distinctPartnersSince(
+                        userId,
+                        java.time.Instant
+                            .now()
+                            .minus(java.time.Duration.ofDays(90)),
+                    ),
             )
         }
 

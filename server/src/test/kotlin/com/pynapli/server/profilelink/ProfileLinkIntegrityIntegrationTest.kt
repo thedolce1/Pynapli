@@ -436,7 +436,15 @@ class ProfileLinkIntegrityIntegrationTest {
             }
 
             assertEquals(0, count("SELECT count(*) FROM profile_link_history WHERE user_id = ? OR linked_user_id = ?", hopper, hopper))
-            assertEquals(3, repository.distinctPartnersActivatedSince(hopper, java.time.Instant.now().minus(java.time.Duration.ofDays(90))))
+            assertEquals(
+                3,
+                repository.distinctPartnersActivatedSince(
+                    hopper,
+                    java.time.Instant
+                        .now()
+                        .minus(java.time.Duration.ofDays(90)),
+                ),
+            )
             assertEquals(
                 1,
                 count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '$reason'", hopper),
