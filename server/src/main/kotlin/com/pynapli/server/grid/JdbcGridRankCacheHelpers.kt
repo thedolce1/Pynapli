@@ -46,6 +46,7 @@ internal fun Connection.findGridViewerLocationCacheKey(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         ) viewer_location
         WHERE geom IS NOT NULL
@@ -79,6 +80,7 @@ internal fun Connection.viewerHasActiveTravelLocation(viewerUserId: UUID): Boole
             WHERE user_id = ?
               AND status = 'active'
               AND active_until IS NULL
+              AND pynapli_travel_held(user_id)
         )
         """.trimIndent(),
     ).use { statement ->

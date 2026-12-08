@@ -2,6 +2,7 @@ package com.pynapli.server.location
 
 import com.pynapli.server.grid.GridService
 import com.pynapli.server.grid.JdbcGridRepository
+import com.pynapli.server.grid.grantTestPlan
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -50,6 +51,8 @@ class TravelPublicPointIntegrationTest :
             // The traveller lives in Sudbury; the local lives at the hotel.
             dataSource.insertDiscoverableUser(traveller, "Traveller", age = 40, longitude = -80.99001, latitude = 46.49)
             dataSource.insertDiscoverableUser(hotelLocal, "Local", age = 38, longitude = -79.5370, latitude = 43.6387)
+            // RT-2 (R2): Travel and planned trips count only while the owner's plan holds them.
+            dataSource.grantTestPlan(traveller, "select")
             val travel = TravelLocationService(JdbcTravelLocationRepository(dataSource), placeRepository = places)
             val grid =
                 GridService(

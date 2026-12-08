@@ -13,7 +13,8 @@ internal data class PsyncLocation(
 )
 
 internal suspend fun TravelLocationRepository?.psyncLocationFor(initiatorUserId: UUID): PsyncLocation {
-    val travel = this?.findActive(initiatorUserId) ?: return PsyncLocation(null, null)
+    // RT-2 (R2): a Travel row the initiator's plan no longer holds counts for nothing; the deck is home.
+    val travel = this?.findActiveHeld(initiatorUserId) ?: return PsyncLocation(null, null)
     return PsyncLocation(travel.id, travel.label())
 }
 

@@ -721,12 +721,20 @@ internal fun DataSource.insertActiveTravelLocation(
     insertActiveTravelLocationReturningId(userId, city, latitude, longitude)
 }
 
+/**
+ * An active Travel row, as Travel mode writes it, for someone whose plan holds Travel: RT-2 (R2) readers
+ * ignore a row whose owner's plan can't (`pynapli_travel_held`, V166), so the traveller also gets a
+ * stored Social entitlement (the least plan that holds Travel). [withPlan] = false writes the row alone:
+ * a lapsed traveller.
+ */
 internal fun DataSource.insertActiveTravelLocationReturningId(
     userId: UUID,
     city: String,
     latitude: Double,
     longitude: Double,
+    withPlan: Boolean = true,
 ): UUID {
+    if (withPlan) grantTestPlan(userId, "social")
     val id = UUID.randomUUID()
     connection.use { connection ->
         connection
@@ -745,6 +753,31 @@ internal fun DataSource.insertActiveTravelLocationReturningId(
             }
     }
     return id
+}
+
+/**
+ * A stored entitlement of [tier] ('social' or 'select', source 'promo', open-ended) for [userId], so
+ * `pynapli_plan_tier_rank` (V166) sees a plan. Test repositories that fake the plan (StaticSubscriptionRepository)
+ * never read it.
+ */
+internal fun DataSource.grantTestPlan(
+    userId: UUID,
+    tier: String,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                INSERT INTO entitlements (id, user_id, tier, source, source_id, starts_at, ends_at, status)
+                VALUES (?, ?, ?, 'promo', NULL, now() - interval '1 day', NULL, 'active')
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, UUID.randomUUID())
+                statement.setObject(2, userId)
+                statement.setString(3, tier)
+                statement.executeUpdate()
+            }
+    }
 }
 
 internal fun DataSource.insertClearedTravelLocation(

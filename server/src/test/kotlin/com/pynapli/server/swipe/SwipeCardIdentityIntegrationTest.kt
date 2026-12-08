@@ -1,6 +1,7 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.grid.JdbcGridRepository
+import com.pynapli.server.grid.grantTestPlan
 import com.pynapli.server.grid.hydrateGridCards
 import com.pynapli.server.grid.insertBlock
 import com.pynapli.server.grid.insertDiscoverableUser
@@ -424,6 +425,7 @@ private fun DataSource.insertTrip(
     endsOn: LocalDate,
     announce: Boolean,
 ): UUID {
+    grantTestPlan(userId, "select")
     val tripId = UUID.randomUUID()
     connection.use { connection ->
         connection

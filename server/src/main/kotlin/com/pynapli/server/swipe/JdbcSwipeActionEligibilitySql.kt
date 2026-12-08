@@ -26,6 +26,7 @@ internal fun Connection.isSwipeActionTargetEligible(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         )
         SELECT EXISTS (
@@ -43,6 +44,7 @@ internal fun Connection.isSwipeActionTargetEligible(
               ON target_travel.user_id = target.id
              AND target_travel.status = 'active'
              AND target_travel.active_until IS NULL
+             AND pynapli_travel_held(target_travel.user_id)
             LEFT JOIN account_risk_states target_risk
               ON target_risk.user_id = target.id
             WHERE target.id = ?
@@ -124,6 +126,7 @@ internal fun Connection.checkSwipeActionPreconditions(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         )
         SELECT
@@ -165,6 +168,7 @@ internal fun Connection.checkSwipeActionPreconditions(
                   ON target_travel.user_id = target.id
                  AND target_travel.status = 'active'
                  AND target_travel.active_until IS NULL
+                 AND pynapli_travel_held(target_travel.user_id)
                 LEFT JOIN account_risk_states target_risk
                   ON target_risk.user_id = target.id
                 WHERE target.id = ?

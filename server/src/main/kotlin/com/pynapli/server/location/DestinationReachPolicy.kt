@@ -279,6 +279,7 @@ class JdbcDestinationReachRepository(
                           ON tl.user_id = u.id
                          AND tl.status = 'active'
                          AND tl.active_until IS NULL
+                         AND pynapli_travel_held(tl.user_id)
                         LEFT JOIN account_risk_states ars ON ars.user_id = u.id
                         WHERE u.id = (SELECT id FROM peer)
                     ),
@@ -372,6 +373,7 @@ class JdbcDestinationReachRepository(
                           ON tl.user_id = u.id
                          AND tl.status = 'active'
                          AND tl.active_until IS NULL
+                         AND pynapli_travel_held(tl.user_id)
                         LEFT JOIN account_risk_states ars ON ars.user_id = u.id
                     )
                     SELECT DISTINCT t.user_id
@@ -417,6 +419,7 @@ internal object DestinationReachSql {
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = (SELECT id FROM actor)
         )
         """.trimIndent()
@@ -529,6 +532,7 @@ internal object DestinationReachSql {
                   AND tie_trip.announce_to_locals = true
                   AND tie_trip.ends_on >= current_date
                   AND tie_trip.starts_on <= current_date + 14
+                  AND pynapli_trips_held(tie_trip.user_id)
                   AND pynapli_coarse_distance_m(
                       tie_ac.geom,
                       ST_SetSRID(ST_MakePoint(tie_trip.longitude, tie_trip.latitude), 4326)::geography

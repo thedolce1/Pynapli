@@ -201,7 +201,7 @@ internal class SwipeDeckQueryAction(
                 when {
                     browseCenter != null -> SWIPE_BROWSE_RELAX_CAP_METERS
                     contactReachMeters == null -> SWIPE_MAX_RADIUS_METERS
-                    travelLocationRepository?.findActive(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
+                    travelLocationRepository?.findActiveHeld(viewerUserId) != null -> SWIPE_MAX_RADIUS_METERS
                     else -> homeRelaxCapMeters(radiusMeters = radiusMeters, contactReachMeters = contactReachMeters)
                 }
             return SwipeDeckRelaxation.steps(

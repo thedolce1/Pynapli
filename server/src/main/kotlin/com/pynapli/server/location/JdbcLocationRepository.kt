@@ -81,6 +81,7 @@ class JdbcLocationRepository(
                                WHERE tl.user_id = user_locations.user_id
                                  AND tl.status = 'active'
                                  AND tl.active_until IS NULL
+                                 AND pynapli_travel_held(tl.user_id)
                            ) AS travel_session_active
                     FROM user_locations
                     WHERE user_id = ?

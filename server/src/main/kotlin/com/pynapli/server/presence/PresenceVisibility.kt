@@ -175,6 +175,7 @@ internal fun broadcastablePredicate(surfaces: Set<PresenceSurface>): String =
             WHERE tl.user_id = u.id
               AND tl.status = 'active'
               AND tl.active_until IS NULL
+              AND pynapli_travel_held(tl.user_id)
         )
     )
     """.trimIndent()

@@ -409,6 +409,7 @@ class JdbcTonightFeedRepository(
                   ON tl.user_id = ul.user_id
                  AND tl.status = 'active'
                  AND tl.active_until IS NULL
+                 AND pynapli_travel_held(tl.user_id)
                 WHERE ul.user_id = ?
             )
             SELECT ts.id AS session_id,
@@ -490,6 +491,7 @@ class JdbcTonightFeedRepository(
               ON owner_travel.user_id = owner_user.id
              AND owner_travel.status = 'active'
              AND owner_travel.active_until IS NULL
+             AND pynapli_travel_held(owner_travel.user_id)
             LEFT JOIN account_risk_states owner_risk ON owner_risk.user_id = owner_user.id
             -- T4b: the session's venue check-in, if any (at most one: session_id is its key). Before the
             -- city-point lateral, whose condition reads it.

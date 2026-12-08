@@ -101,6 +101,7 @@ object CoarseLocation {
             JOIN travel_locations near_travel
               ON near_travel.status = 'active'
              AND near_travel.active_until IS NULL
+             AND pynapli_travel_held(near_travel.user_id)
              AND ST_DWithin($viewer.geom, near_travel.geom, ?)
             """.trimIndent()
         } else {
@@ -117,6 +118,7 @@ object CoarseLocation {
             JOIN travel_locations inner_travel
               ON inner_travel.status = 'active'
              AND inner_travel.active_until IS NULL
+             AND pynapli_travel_held(inner_travel.user_id)
              AND ST_DWithin($viewer.geom, inner_travel.geom, $innerPadded)
             UNION
             """.trimIndent() + "\n" + widePoolIdsSql(viewer)
@@ -147,6 +149,7 @@ object CoarseLocation {
             FROM travel_locations pool_travel
             WHERE pool_travel.status = 'active'
               AND pool_travel.active_until IS NULL
+              AND pynapli_travel_held(pool_travel.user_id)
               AND ST_DWithin($viewer.geom, pool_travel.geom, ?)
             ORDER BY pool_travel.geom <-> $viewer.geom
             LIMIT $WIDE_POOL_CAP

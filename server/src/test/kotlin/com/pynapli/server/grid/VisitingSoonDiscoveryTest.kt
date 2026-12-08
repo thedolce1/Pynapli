@@ -239,6 +239,7 @@ private fun DataSource.insertTrip(
     latitude: Double = 37.7749,
     longitude: Double = -122.4194,
 ) {
+    grantTestPlan(userId, "select")
     connection.use { connection ->
         connection
             .prepareStatement(

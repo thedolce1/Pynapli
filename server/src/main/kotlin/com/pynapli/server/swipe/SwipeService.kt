@@ -245,7 +245,7 @@ class SwipeService(
         if (policy != null && !likeBackRevealsLiker(activityService, policy, viewerUserId, targetUserId)) {
             throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         }
-        val travelLocationId = travelLocationRepository?.findActive(viewerUserId)?.id
+        val travelLocationId = travelLocationRepository?.findActiveHeld(viewerUserId)?.id
         // P-3b R2: a liker whose live like came from a Psync couple.
         val pairPartner = psyncPairPartnerFor(repository, contactBlockVisibility, viewerUserId, targetUserId)
         val result =
@@ -307,7 +307,7 @@ class SwipeService(
                     (policy == null || likeBackRevealsLiker(activityService, policy, viewerUserId, partner))
             }
         if (gated.isEmpty()) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
-        val travelLocationId = travelLocationRepository?.findActive(viewerUserId)?.id
+        val travelLocationId = travelLocationRepository?.findActiveHeld(viewerUserId)?.id
         val result =
             repository.pairLikeBack(viewerUserId, sessionId, gated, travelLocationId, likeCap, clock.instant())
                 ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")

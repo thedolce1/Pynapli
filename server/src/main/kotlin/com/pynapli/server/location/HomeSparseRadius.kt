@@ -90,6 +90,7 @@ class JdbcHomeSparseRadius(
                   WHERE tl.user_id = ul.user_id
                     AND tl.status = 'active'
                     AND tl.active_until IS NULL
+                    AND pynapli_travel_held(tl.user_id)
               )
             """.trimIndent(),
         ).use { statement ->
@@ -169,6 +170,7 @@ class JdbcHomeSparseRadius(
                           WHERE away.user_id = u.id
                             AND away.status = 'active'
                             AND away.active_until IS NULL
+                            AND pynapli_travel_held(away.user_id)
                       )
                       AND NOT (u.id = ANY(?::uuid[]))
                       AND $discoverable
@@ -194,6 +196,7 @@ class JdbcHomeSparseRadius(
                     LEFT JOIN account_risk_states ars ON ars.user_id = u.id
                     WHERE tl.status = 'active'
                       AND tl.active_until IS NULL
+                      AND pynapli_travel_held(tl.user_id)
                       AND ST_DWithin(tl.geom, $center, ?)
                       AND ds.visible_while_traveling = true
                       AND NOT (u.id = ANY(?::uuid[]))

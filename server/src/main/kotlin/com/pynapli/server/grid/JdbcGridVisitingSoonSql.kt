@@ -53,6 +53,7 @@ internal fun Connection.queryVisitingSoonRank(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         ),
         trips_here AS (
@@ -88,6 +89,7 @@ internal fun Connection.queryVisitingSoonRank(
               ON target_travel.user_id = u.id
              AND target_travel.status = 'active'
              AND target_travel.active_until IS NULL
+             AND pynapli_travel_held(target_travel.user_id)
             WHERE u.id <> ?
               AND u.status = 'active'
               AND u.deleted_at IS NULL
@@ -177,7 +179,10 @@ internal const val VISITING_SOON_WINDOW_DAYS = 14
  * The "Visiting soon" trip rule, on the `travel_trips` alias [trip]: planned, announced to locals by its
  * owner (opt-in per trip), not over, and starting within [VISITING_SOON_WINDOW_DAYS]. Shared by the
  * Grid's Visiting soon rank and the Swipe card's visiting dates (S2-4b). No bind parameters.
+ *
+ * RT-2 (R2): and only while the owner is still on Select (planning trips is Select): a lapsed,
+ * refunded or unlinked owner's trips stop showing the moment the plan ends (`pynapli_trips_held`, V166).
  */
 internal fun announcedTripSoonSql(trip: String): String =
     "($trip.status = 'planned' AND $trip.announce_to_locals = true AND $trip.ends_on >= current_date " +
-        "AND $trip.starts_on <= current_date + $VISITING_SOON_WINDOW_DAYS)"
+        "AND $trip.starts_on <= current_date + $VISITING_SOON_WINDOW_DAYS AND pynapli_trips_held($trip.user_id))"

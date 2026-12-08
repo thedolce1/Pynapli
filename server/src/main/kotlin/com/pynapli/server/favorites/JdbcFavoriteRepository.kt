@@ -136,6 +136,7 @@ private val LIST_VISIBLE_FAVORITES =
           ON tl.user_id = ul.user_id
          AND tl.status = 'active'
          AND tl.active_until IS NULL
+         AND pynapli_travel_held(tl.user_id)
         WHERE ul.user_id = ?
     ),
     visible AS (
@@ -157,6 +158,7 @@ private val LIST_VISIBLE_FAVORITES =
           ON target_travel.user_id = u.id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         LEFT JOIN viewer_location v ON true
         WHERE f.user_id = ?
           AND u.status = 'active'

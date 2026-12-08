@@ -15,6 +15,7 @@ internal object JdbcActivityFeedSql {
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         )
         SELECT ae.id AS event_id,
@@ -131,6 +132,7 @@ internal object JdbcActivityFeedSql {
           ON actor_travel.user_id = actor.id
          AND actor_travel.status = 'active'
          AND actor_travel.active_until IS NULL
+         AND pynapli_travel_held(actor_travel.user_id)
         LEFT JOIN LATERAL (
             SELECT r.status
             FROM media_album_access_requests r
