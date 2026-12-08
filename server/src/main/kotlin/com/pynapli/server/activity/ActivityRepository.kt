@@ -20,6 +20,16 @@ interface ActivityRepository {
         targetUserId: UUID,
     ): Boolean
 
+    /**
+     * RT-1 (red team R11): the target's "Who can like me" admits [actorUserId], read exactly as a Swipe like
+     * reads it (SwipeMutualMatchSql.likesFromAdmitsSql), or the pair has matched (a match is consent both
+     * ways). Gates flirts and private album requests. True in test fakes.
+     */
+    suspend fun likesFromAdmits(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ): Boolean = true
+
     suspend fun recordSwipeInterest(
         actorUserId: UUID,
         targetUserId: UUID,

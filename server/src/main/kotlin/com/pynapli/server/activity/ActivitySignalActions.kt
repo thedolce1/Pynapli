@@ -115,6 +115,8 @@ internal class ActivitySignalActions(
         }
         if (targetHidesFrom(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
         if (isUnmatched(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
+        // RT-1 (R11): "Who can like me" gates a flirt as it gates a like, with this endpoint's one refusal.
+        if (!repository.likesFromAdmits(senderUserId, targetUserId)) throw ActivityException("FLIRT_NOT_ALLOWED")
         if (rateLimitService?.check(senderUserId, RateLimitedAction.FLIRT)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
@@ -158,6 +160,8 @@ internal class ActivitySignalActions(
         }
         if (targetHidesFrom(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         if (isUnmatched(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
+        // RT-1 (R11): "Who can like me" gates an album request as it gates a like, with this endpoint's one refusal.
+        if (!repository.likesFromAdmits(requesterUserId, targetUserId)) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         if (rateLimitService?.check(requesterUserId, RateLimitedAction.ALBUM_REQUEST)?.allowed == false) {
             throw ActivityException("RATE_LIMITED")
         }
