@@ -773,8 +773,36 @@ Risk controls:
   (no linkable account, the target hiding from the requester (a hider's own invite stays accepted and
   kept out of the target's summary, so it never tells the hider anything), a block either way, an unmatch either way, the target
   linked or recently unlinked, the target declined this requester in the last 7 days) is one
-  `LINK_INVITE_NOT_AVAILABLE` (403, "You can't send a link request to this person right now."). Accepting
-  an invite is unchanged.
+  `LINK_INVITE_NOT_AVAILABLE` (403, "You can't send a link request to this person right now.").
+- RT-3 (red team R3, R4, C1-C4, 2026-12-08), link integrity:
+  - **A link needs two real accounts (C1).** Inviting needs the requester's own approved profile photo and
+    declared gender (`PROFILE_LINK_PHOTO_REQUIRED`, `PROFILE_LINK_GENDER_REQUIRED`, 403, told plainly).
+  - **Accepting re-checks both sides (R3).** The acceptor's own state first, with its own codes:
+    `RISK_RESTRICTED` (quarantine / terminate), the photo and gender codes, `PROFILE_LINK_ALREADY_LINKED`,
+    `PROFILE_LINK_COOLDOWN`. Then the inviter's: restricted tier, not active, no approved photo, no
+    gender, or cooling down. Any of those is one `LINK_ACCEPT_NOT_AVAILABLE` (403, "This link can't be
+    completed right now."), and the invite is declined whatever the cause, so nothing tells the causes
+    apart. Declining an invite stays open to everyone.
+  - **Couple status needs a partner who stands (C1).** A member counts as a couple (own kind, "Matches
+    you", the liker side of "Who can like me", a Psync like, starting Psync) only while the partner passes
+    the viewer-free half of the partner-mini gate: active, profile visible, not incognito, not quarantined
+    or terminated (`MemberKindSql.hasActivePartner` / `partnerStands`). What a viewer may know about
+    someone else's partner ("No single men", partner filters, a target's kinds, Tonight owner kinds) was
+    already the full partner-mini gate (`LinkedPartnerFilterSql.visiblePartnerExists`).
+  - **Deletion can't grief (R4).** Deleting an account declines its pending invites both ways (an active
+    link still ends `unlinked`). Only links that were actually active count as unlinks.
+  - **Escalating cooldown (C4).** After an unlink a member's own next link waits 7 days; with 2 unlinks in
+    90 days, 14; with 3 or more, 30; counted from the latest. Enforced for the requester at invite and
+    for both people at accept. `profile_link_unlinks` (V169, trigger-kept, one row per ended active link,
+    removed only with an account) is the source. The code stays `PROFILE_LINK_COOLDOWN`; the count is
+    never told.
+  - **Signals, never blocks (C2, C4).** At activation, a shared device (a signup device hash in
+    `account_device_links`, or the same session device id in `user_sessions`, compared in SQL only) sets
+    `user_profile_links.device_overlap` on both rows and raises `partner_link.link_device_overlap` (+5)
+    on both accounts. Three or more distinct partners first activated within 90 days
+    (`profile_link_history`) raise `partner_link.partner_hopping` (+15). Neither reaches watch (30) on its
+    own. No sign-up IP is stored anywhere, so IP overlap is not compared (adding IP collection is a
+    privacy decision, not taken here).
 
 Suspicious pattern:
 

@@ -63,13 +63,21 @@ Moderation priority: (1) underage / CSAM / imminent harm, (2) threats, violence,
   7 business days; CSAM and confirmed severe fraud may be non-appealable per policy/legal review.
 - **Photo verification:** the reviewer compares the selfie's pose with the issued instruction and its
   face with the profile photos. Selfie URLs are short-lived signed URLs; selfies are deleted 7 days after
-  the decision. Rejections and revokes need a reason the user sees.
+  the decision. Rejections and revokes need a reason the user sees. RT-3 (red team C3, 2026-12-08): each
+  queue item also carries the declared gender key, the active linked partner's latest unpurged selfie and
+  profile photos (`partnerUserId`, `partnerSelfieUrl`, `partnerProfilePhotoUrls`; one face verifying both
+  accounts shows here), and `sharesDeviceWithOtherAccount`, a yes/no from the signup device ledger, never
+  a count. API only: no admin UI exists in the repo.
 - **Age verification:** never show raw ID documents, raw biometric media, or provider data beyond
   what is needed.
 - **Billing:** no silent permanent paid entitlements without elevated permission; every billing action
   needs a reason and an audit row.
 - **Partner links:** admins don't change relationship state casually; users keep their own ability to
-  unlink. No force-unlink action exists.
+  unlink. No force-unlink action exists. RT-3 (red team C2, C4, 2026-12-08): the review
+  (`GET /v1/admin/partner-links/{userId}`) shows `deviceOverlap` per link and `currentLinkDeviceOverlap`
+  (shared device at activation), `pairHistory` (every partner on record from `profile_link_history`:
+  first invite each way, first acceptance), `unlinkedAts` and `unlinksLast90Days` (from
+  `profile_link_unlinks`).
 - **Private albums:** sensitive; never browsed without report/flag context; every access audited.
 - **Playing Tonight:** show zone, never exact location.
 - **Psync:** never show a partner's swipe-by-swipe history by default.
