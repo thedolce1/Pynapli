@@ -1433,8 +1433,13 @@ private class InMemoryMessagingRepository(
                 }
             if (existing != null) return existing
         }
-        // RT-4 (R5): mirrors the V171 ledger, one message per chat photo.
-        if (mediaAssetId in mediaSends) throw MessagingException("MEDIA_ALREADY_SENT")
+        // RT-4 (R5): mirrors the V171 ledger, one message per chat photo; the sender's own retry in the
+        // same conversation gets the original.
+        mediaSends[mediaAssetId]?.let { sentId ->
+            val original = messagesByConversation.values.flatten().firstOrNull { it.messageId == sentId }
+            if (original != null && original.senderUserId == userId && original.conversationId == conversationId) return original
+            throw MessagingException("MEDIA_ALREADY_SENT")
+        }
         val record =
             MessageRecord(
                 messageId = messageIdFactory(),
@@ -1474,12 +1479,8 @@ private class InMemoryMessagingRepository(
     ): Boolean {
         val messageId = mediaSends[mediaAssetId] ?: return false
         val original = messagesByConversation.values.flatten().firstOrNull { it.messageId == messageId } ?: return true
-        val replay =
-            clientIdempotencyKey != null &&
-                original.senderUserId == userId &&
-                original.conversationId == conversationId &&
-                idempotencyKeys[messageId] == clientIdempotencyKey
-        return !replay
+        val ownRetry = original.senderUserId == userId && original.conversationId == conversationId
+        return !ownRetry
     }
 
     override suspend fun recordMediaReveal(

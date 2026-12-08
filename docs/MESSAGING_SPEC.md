@@ -331,8 +331,8 @@ Message media rules:
   duplicate rule. All before the asset is prepared, so a refused send changes nothing.
 - **A chat photo goes out once (RT-4, R5).** An uploaded chat photo is bound to the one message that
   sent it (V171 `message_media_sends`, primary key on the asset, written in the send transaction); any
-  other send of it is `MEDIA_ALREADY_SENT` (409), while a replay of the same send (same idempotency key)
-  returns the original message. Rows sent before V171 bind each asset to its earliest message. A purged
+  other send of it is `MEDIA_ALREADY_SENT` (409), while the sender's own retry into the same conversation (any idempotency key)
+  gets the original message back. Rows sent before V171 bind each asset to its earliest message. A purged
   message leaves its asset spent.
 
 ## Message States

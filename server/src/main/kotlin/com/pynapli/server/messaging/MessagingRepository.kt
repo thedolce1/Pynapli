@@ -96,8 +96,9 @@ interface MessagingRepository {
     ): MessageRecord?
 
     /**
-     * RT-4 (R5): whether [mediaAssetId] already went out in a message, other than a replay of [userId]'s
-     * own send in [conversationId] under [clientIdempotencyKey]. False in test fakes by default.
+     * RT-4 (R5): whether [mediaAssetId] already went out in a message, other than [userId]'s own message in
+     * [conversationId] (a retried send, which the send answers with the original whatever its
+     * [clientIdempotencyKey]). False in test fakes by default.
      */
     suspend fun isMediaAssetAlreadySent(
         userId: UUID,

@@ -135,6 +135,9 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
             clientIdempotencyKey?.let { key ->
                 connection.findMessageByIdempotencyKey(userId, conversationId, key)?.let { return@withContext it }
             }
+            // The same sender sending the same photo into the same conversation again (a retry that lost its
+            // response, with or without a key) gets the original message back rather than a refusal.
+            connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId)?.let { return@withContext it }
             try {
                 connection.inTransaction {
                     val message =
@@ -181,6 +184,14 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
                 } else {
                     throw error
                 }
+            } catch (error: MessagingException) {
+                // Two sends of the same photo racing: the loser's own retry gets the winner's message;
+                // anyone else's stays refused.
+                if (error.code == MEDIA_ALREADY_SENT) {
+                    connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId) ?: throw error
+                } else {
+                    throw error
+                }
             }
         }
     }
@@ -206,21 +217,60 @@ private fun Connection.bindMediaAssetToMessage(
     }
 
 /**
+ * RT-4 (R5): [userId]'s own message in [conversationId] that sent [mediaAssetId], if the photo went out
+ * there (a retried send is answered with it). Delivery status mirrors the stored moderation status.
+ */
+private fun Connection.findOwnSentMediaMessage(
+    userId: UUID,
+    conversationId: UUID,
+    mediaAssetId: UUID,
+): MessageRecord? =
+    prepareStatement(
+        """
+        SELECT m.id, m.conversation_id, m.sender_user_id, m.body, m.created_at, m.moderation_status,
+               m.deleted_at, m.message_type, m.media_asset_id
+        FROM message_media_sends s
+        JOIN messages m ON m.id = s.message_id
+        WHERE s.media_asset_id = ?
+          AND m.sender_user_id = ?
+          AND m.conversation_id = ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, mediaAssetId)
+        statement.setObject(2, userId)
+        statement.setObject(3, conversationId)
+        statement.executeQuery().use { rs ->
+            if (!rs.next()) {
+                null
+            } else {
+                val moderationStatus = rs.getString("moderation_status")
+                rs.toMessageRecord(
+                    deliveryStatus =
+                        when {
+                            rs.getTimestamp("deleted_at") != null -> MESSAGE_DELIVERY_DELETED
+                            moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
+                            else -> MESSAGE_DELIVERY_SENT
+                        },
+                )
+            }
+        }
+    }
+
+/**
  * RT-4 (R5): whether [mediaAssetId] already went out in a message other than [userId]'s own message in
- * [conversationId] under [clientIdempotencyKey] (a replay of that same send, answered with the original).
+ * [conversationId] (a retry of that same send, answered with the original by the send itself).
  */
 internal suspend fun DataSource.isMessagingMediaAssetSpent(
     userId: UUID,
     conversationId: UUID,
     mediaAssetId: UUID,
-    clientIdempotencyKey: String?,
 ): Boolean =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection
                 .prepareStatement(
                     """
-                    SELECT m.sender_user_id, m.conversation_id, m.client_idempotency_key
+                    SELECT m.sender_user_id, m.conversation_id
                     FROM message_media_sends s
                     LEFT JOIN messages m ON m.id = s.message_id
                     WHERE s.media_asset_id = ?
@@ -231,12 +281,10 @@ internal suspend fun DataSource.isMessagingMediaAssetSpent(
                         if (!rs.next()) {
                             false
                         } else {
-                            val replay =
-                                clientIdempotencyKey != null &&
-                                    rs.getObject("sender_user_id", UUID::class.java) == userId &&
-                                    rs.getObject("conversation_id", UUID::class.java) == conversationId &&
-                                    rs.getString("client_idempotency_key") == clientIdempotencyKey
-                            !replay
+                            val ownRetry =
+                                rs.getObject("sender_user_id", UUID::class.java) == userId &&
+                                    rs.getObject("conversation_id", UUID::class.java) == conversationId
+                            !ownRetry
                         }
                     }
                 }

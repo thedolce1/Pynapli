@@ -191,7 +191,7 @@ class JdbcMessagingRepository(
         conversationId: UUID,
         mediaAssetId: UUID,
         clientIdempotencyKey: String?,
-    ): Boolean = dataSource.isMessagingMediaAssetSpent(userId, conversationId, mediaAssetId, clientIdempotencyKey)
+    ): Boolean = dataSource.isMessagingMediaAssetSpent(userId, conversationId, mediaAssetId)
 
     override suspend fun recordMediaReveal(
         userId: UUID,

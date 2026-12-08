@@ -341,8 +341,8 @@ class JdbcRiskRepository(
     /**
      * RT-4 (R8): whether [reporterUserId] may move [reportedUserId]'s risk score with a report: prior
      * contact that the reported person took part in (a match; a visible message from them in a
-     * conversation the reporter is in; a like, Pineapple Like, Spark, album request or other activity from
-     * them to the reporter, except a profile view), or an account at least [minTenureSeconds] old with
+     * conversation the reporter is in; a like, Pineapple Like, Spark, album request or grant, or match
+     * event from them to the reporter), or an account at least [minTenureSeconds] old with
      * photo verification. The reporter's own message, like or profile view doesn't count: a throwaway
      * can make those alone.
      */
@@ -382,7 +382,11 @@ class JdbcRiskRepository(
                        FROM activity_events ae
                        WHERE ae.actor_user_id = ?
                          AND ae.recipient_user_id = ?
-                         AND ae.event_type <> 'profile_view'
+                         -- Allow-list: only acts the reported person aimed at the reporter. Never a profile
+                         -- view, a Tonight or Psync broadcast, or anything a stranger can trigger alone.
+                         AND ae.event_type IN (
+                             'flirt', 'swipe_like', 'pineapple_like', 'intro_note', 'album_request', 'album_granted', 'match'
+                         )
                    )
             """.trimIndent(),
         ).use { statement ->
