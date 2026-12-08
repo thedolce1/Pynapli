@@ -430,6 +430,9 @@ class ServerDependencies(
                     notificationPublisher = core.notificationService,
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    unmatchLookup =
+                        com.pynapli.server.swipe
+                            .JdbcUnmatchLookup(database.dataSource),
                 )
             val adminUserLookupService =
                 AdminUserLookupService(

@@ -62,6 +62,8 @@ internal fun Connection.insertMessageMediaReveal(
          AND cp.user_id = ?
          AND cp.left_at IS NULL
          AND cp.invitation_status = 'active'
+         -- RT-1 (D2): never a photo from before the viewer joined (viewerHistoryWindowSql's rule).
+         AND (cp.invited_at IS NULL OR m.created_at >= cp.joined_at)
         WHERE m.id = ?
           AND m.media_asset_id IS NOT NULL
           AND m.deleted_at IS NULL

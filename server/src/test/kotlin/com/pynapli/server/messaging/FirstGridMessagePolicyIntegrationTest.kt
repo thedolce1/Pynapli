@@ -1,0 +1,139 @@
+package com.pynapli.server.messaging
+
+import com.pynapli.server.grid.insertDiscoverableUser
+import com.pynapli.server.grid.insertMatch
+import com.pynapli.server.safety.JdbcBlockRepository
+import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
+import com.pynapli.shared.network.dto.SendMessageRequestDto
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
+import javax.sql.DataSource
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/**
+ * RT-1 (red team R10): an empty Grid thread does not pre-authorise later messages. The recipient's "who can
+ * message me" is read again on the first message; once the thread has started, or the pair has matched, it
+ * is not.
+ */
+class FirstGridMessagePolicyIntegrationTest {
+    private val dataSource: DataSource = PynapliTestDatabase.dataSource
+    private val alex = UUID.fromString("00000000-0000-0000-0000-000000000f11")
+    private val sam = UUID.fromString("00000000-0000-0000-0000-000000000f12")
+
+    @BeforeTest
+    fun reset() {
+        PynapliTestDatabase.reset()
+        dataSource.insertDiscoverableUser(alex, "Alex", 35, -79.38, 43.65)
+        dataSource.insertDiscoverableUser(sam, "Sam", 33, -79.382, 43.652)
+    }
+
+    private fun service(): MessagingService =
+        MessagingService(
+            JdbcMessagingRepository(
+                dataSource,
+                contactBlockTokens =
+                    com.pynapli.server.contactblocks.ContactBlockTokens
+                        .localDevelopment(),
+            ),
+            blockRepository = JdbcBlockRepository(dataSource),
+        )
+
+    private fun samStopsGridMessages() {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE discovery_settings SET allow_grid_messages = false WHERE user_id = ?").use { statement ->
+                statement.setObject(1, sam)
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    private suspend fun MessagingService.openGridThread(): String =
+        createDirectConversation(
+            alex,
+            CreateDirectConversationRequestDto(targetUserId = sam.toString(), origin = "grid"),
+        ).conversation.conversationId
+
+    @Test
+    fun theFirstMessageIsRefusedWhenTheRecipientTightenedTheirPolicyAfterTheOpen() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            samStopsGridMessages()
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
+    @Test
+    fun aStartedThreadKeepsGoingAfterThePolicyChanges() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            samStopsGridMessages()
+
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Still here"))
+        }
+
+    private fun sql(
+        statementSql: String,
+        conversationId: String,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(statementSql).use { statement ->
+                statement.setObject(1, UUID.fromString(conversationId))
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    @Test
+    fun aPartnerInviteTurningTheThreadIntoAGroupDoesNotSkipTheRecheck() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            samStopsGridMessages()
+            // A partner invite marks the thread a group before anyone accepts (review finding on RT-1).
+            sql("UPDATE conversations SET kind = 'group' WHERE id = ?", conversationId)
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
+    @Test
+    fun aHeldFirstMessageDoesNotCountAsAStartedThread() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            sql("UPDATE messages SET moderation_status = 'held' WHERE conversation_id = ?", conversationId)
+            samStopsGridMessages()
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hello again"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
+    @Test
+    fun aMatchSinceTheOpenLetsThePairTalk() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            samStopsGridMessages()
+            dataSource.insertMatch(alex, sam)
+
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "We matched"))
+        }
+}

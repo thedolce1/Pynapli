@@ -450,16 +450,23 @@ $thirdPartyApprovedXml = Capture-MessagesStage "thirdPartyApproved" "07_messages
 Assert-TextPresent $thirdPartyApprovedXml "Maya, Alex" "Third-party approved Messages"
 
 Tap-Text "Maya, Alex"
-Wait-ForAnyText @("You were invited to join this chat.", "Join us when you are ready.") 30 | Out-Null
+# RT-1 (red team R1, decision D2): an invited partner reads none of the chat, so the prompt sits over
+# "No messages yet." and the seeded "Join us when you are ready." stays out of sight.
+Wait-ForAnyText @("You were invited to join this chat.") 30 | Out-Null
 $invitedPromptXml = Capture-MessagesStage "invitedPartnerPrompt" "08_messages_invited_partner_prompt"
 Assert-TextPresent $invitedPromptXml "Decline" "Invited partner prompt"
 
 Tap-Text "Accept"
 # "Message" dropped: it matched the nav tab, so this returned before the accept had applied. The
 # assertion below is the real check, and it now gets a settled screen to run against.
-Wait-ForAnyText @("Join us when you are ready.") 30 | Out-Null
+# D2: after joining, the partner reads only from when they joined, so the pre-join message stays hidden.
+$acceptDeadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 500
+    $acceptXml = Dump-Ui "wait_accept_applied"
+} while ($null -ne (Find-NodeByText $acceptXml "You were invited to join this chat.") -and (Get-Date) -lt $acceptDeadline)
 $invitedAcceptedXml = Capture-MessagesStage "invitedPartnerAccepted" "09_messages_invited_partner_accepted"
-Assert-TextPresent $invitedAcceptedXml "Join us when you are ready." "Invited partner accepted"
+Assert-TextPresent $invitedAcceptedXml "Maya" "Invited partner accepted"
 
 Write-Summary @{
     passed = $true

@@ -14,6 +14,44 @@ internal fun Connection.targetAllowsConversation(
         else -> false
     }
 
+/**
+ * RT-1 (red team R10): opening a Grid thread checks the recipient's "who can message me" once, and an
+ * empty thread is invisible to them until the first message. So the first user message re-reads it: in a
+ * direct Grid thread with no user message yet, [userId] may post only if the other person still allows a
+ * Grid conversation from them now, or the pair has matched since (a match always lets them talk). True for
+ * any other thread (a match or Psync thread, a group, or one already started).
+ */
+internal fun Connection.firstGridMessageAllowed(
+    userId: UUID,
+    conversationId: UUID,
+): Boolean {
+    val recipient =
+        prepareStatement(
+            """
+            SELECT CASE WHEN dc.user_a_id = ? THEN dc.user_b_id ELSE dc.user_a_id END AS recipient_user_id
+            FROM conversations c
+            JOIN direct_conversations dc ON dc.conversation_id = c.id
+            WHERE c.id = ?
+              AND c.origin = 'grid'
+              AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM messages m
+                  WHERE m.conversation_id = c.id
+                    AND m.message_type = 'user'
+                    AND m.moderation_status = 'visible'
+              )
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setObject(2, conversationId)
+            statement.setObject(3, userId)
+            statement.executeQuery().use { rs ->
+                if (rs.next()) rs.getObject("recipient_user_id", UUID::class.java) else null
+            }
+        } ?: return true
+    return targetAllowsGridConversation(userId, recipient) || targetAllowsSwipeConversation(userId, recipient)
+}
+
 private fun Connection.targetAllowsGridConversation(
     viewerUserId: UUID,
     targetUserId: UUID,

@@ -45,6 +45,12 @@ class JdbcProfileLinkRepository(
             since = since,
         )
 
+    override suspend fun hasRecentDeclinedInvite(
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean = readActions.hasRecentDeclinedInvite(requesterUserId, targetUserId, since)
+
     override suspend fun createInvitation(
         requesterUserId: UUID,
         targetUserId: UUID,

@@ -59,7 +59,7 @@ class SwipeLikeBackIntegrationTest :
             }
         }
 
-        "a blocked pair can't like back" {
+        "a blocked pair can't like back, with the same answer as a like that isn't there (RT-1 R9)" {
             runBlocking {
                 val viewer = UUID.randomUUID()
                 val liker = UUID.randomUUID()
@@ -76,7 +76,12 @@ class SwipeLikeBackIntegrationTest :
                 }
 
                 val error = assertFailsWith<SwipeException> { service().likeBack(viewer, LikeBackRequestDto(liker.toString())) }
-                assertEquals("INVALID_SWIPE_TARGET", error.code)
+                assertEquals("LIKE_BACK_NOT_AVAILABLE", error.code)
+                // Someone who never liked the viewer answers exactly the same.
+                val stranger = UUID.randomUUID()
+                dataSource.insertDiscoverableUser(stranger, "Stranger", 33, -79.382, 43.652)
+                val noLike = assertFailsWith<SwipeException> { service().likeBack(viewer, LikeBackRequestDto(stranger.toString())) }
+                assertEquals(error.code, noLike.code)
             }
         }
     })

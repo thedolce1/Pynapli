@@ -24,6 +24,8 @@ class ProfileLinkService(
     // "Hide from people you know": an invite from someone hiding from the viewer is never shown to the
     // viewer and can't be answered by them; the sender sees it pending, as if unanswered.
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // RT-1 (R6): an unmatched pair (either direction) can't invite each other to link.
+    private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -125,22 +127,46 @@ class ProfileLinkService(
         return getSummary(viewerUserId)
     }
 
+    /**
+     * RT-1 (red team R6): an invite's refusals never say anything about the target. What the requester
+     * already knows of themselves is told plainly (self, their own link, their own recent unlink); every
+     * refusal that depends on the target (missing or not linkable, the target hiding from the requester, a block either way,
+     * an unmatch either way, already linked, a recent unlink, a decline of this requester in the last 7
+     * days) is one code, LINK_INVITE_NOT_AVAILABLE, with one status and one neutral message.
+     */
     private suspend fun validateCanRequestLink(
         requesterUserId: UUID,
         targetUserId: UUID,
     ) {
         if (requesterUserId == targetUserId) throw ProfileLinkException("PROFILE_LINK_SELF_FORBIDDEN")
-        if (!repository.isLinkableUser(targetUserId)) throw ProfileLinkException("PROFILE_LINK_TARGET_NOT_FOUND")
-        // Someone hiding from the requester: the same answer as a missing account.
-        if (contactBlockVisibility?.isHiddenFrom(requesterUserId, targetUserId) == true) {
-            throw ProfileLinkException("PROFILE_LINK_TARGET_NOT_FOUND")
+        if (repository.hasActiveLink(requesterUserId)) throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
+        val unlinkCooldownSince = clock.instant().minus(linkActivationCooldown)
+        if (repository.findRecentUnlinkForEitherUser(requesterUserId, requesterUserId, unlinkCooldownSince) != null) {
+            throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
         }
-        validatePairCanLink(requesterUserId, targetUserId)
-        validateLinkActivationCooldown(requesterUserId, targetUserId)
+        if (!targetAvailableForInvite(requesterUserId, targetUserId, unlinkCooldownSince)) {
+            throw ProfileLinkException(LINK_INVITE_NOT_AVAILABLE)
+        }
         repository.findPendingBetween(requesterUserId, targetUserId)?.let {
             throw ProfileLinkException("PROFILE_LINK_INVITE_EXISTS")
         }
     }
+
+    private suspend fun targetAvailableForInvite(
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        unlinkCooldownSince: java.time.Instant,
+    ): Boolean =
+        repository.isLinkableUser(targetUserId) &&
+            // The target hiding from the requester. Not the other way round on purpose: a hider's own invite
+            // must behave exactly as if nothing were bound (it is kept out of the target's summary instead),
+            // or the refusal would tell the hider this account owns an address they added.
+            contactBlockVisibility?.isHiddenFrom(requesterUserId, targetUserId) != true &&
+            blockRepository?.isBlockedEitherWay(requesterUserId, targetUserId) != true &&
+            unmatchLookup?.isUnmatched(requesterUserId, targetUserId) != true &&
+            !repository.hasActiveLink(targetUserId) &&
+            repository.findRecentUnlinkForEitherUser(targetUserId, targetUserId, unlinkCooldownSince) == null &&
+            !repository.hasRecentDeclinedInvite(requesterUserId, targetUserId, clock.instant().minus(LINK_DECLINE_COOLDOWN))
 
     private suspend fun validatePairCanLink(
         userIdA: UUID,
@@ -195,3 +221,9 @@ class ProfileLinkException(
 ) : RuntimeException(code)
 
 private val LINK_ACTIVATION_COOLDOWN: Duration = Duration.ofDays(7)
+
+/** RT-1 (R6): after a decline, the same requester can't invite the same person again for this long. */
+private val LINK_DECLINE_COOLDOWN: Duration = Duration.ofDays(7)
+
+/** RT-1 (R6): the one refusal of an invite for anything about the target. */
+const val LINK_INVITE_NOT_AVAILABLE = "LINK_INVITE_NOT_AVAILABLE"

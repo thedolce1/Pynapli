@@ -68,8 +68,8 @@
       }
     },
     "invitedPartnerPrompt": {
-      "requiredTexts": ["Maya", "You were invited to join this chat.", "Join us when you are ready.", "Accept", "Decline"],
-      "forbiddenTexts": ["Request failed", "Illegal input", "Exception"],
+      "requiredTexts": ["Maya", "You were invited to join this chat.", "No messages yet.", "Accept", "Decline"],
+      "forbiddenTexts": ["Join us when you are ready.", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
         "minHeight": 600,
@@ -79,8 +79,8 @@
       }
     },
     "invitedPartnerAccepted": {
-      "requiredTexts": ["Maya", "Join us when you are ready.", "Message"],
-      "forbiddenTexts": ["Joined chat", "You were invited to join this chat.", "Request failed", "Exception"],
+      "requiredTexts": ["Maya", "Message"],
+      "forbiddenTexts": ["Join us when you are ready.", "Joined chat", "You were invited to join this chat.", "Request failed", "Exception"],
       "image": {
         "minWidth": 320,
         "minHeight": 600,

@@ -42,6 +42,42 @@ class JdbcActivityRepository(
             }
         }
 
+    override suspend fun likesFromAdmits(
+        actorUserId: UUID,
+        targetUserId: UUID,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            dataSource.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        """
+                        WITH ids AS (SELECT ?::uuid AS actor_id, ?::uuid AS target_id)
+                        SELECT (
+                            NOT EXISTS (
+                                SELECT 1
+                                FROM discovery_settings ds
+                                WHERE ds.user_id = ids.target_id
+                                  AND NOT ${com.pynapli.server.swipe.SwipeMutualMatchSql.likesFromAdmitsSql(settings = "ds", targetId = "ids.target_id", actorId = "ids.actor_id")}
+                            )
+                            OR EXISTS (
+                                SELECT 1 FROM matches m
+                                WHERE m.user_a = LEAST(ids.actor_id, ids.target_id)
+                                  AND m.user_b = GREATEST(ids.actor_id, ids.target_id)
+                            )
+                        ) AS admitted
+                        FROM ids
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, actorUserId)
+                        statement.setObject(2, targetUserId)
+                        // likesFromAdmitsSql's one placeholder: the actor's partner's hidden-from set, bound
+                        // empty exactly as the Swipe like binds it.
+                        statement.setArray(3, connection.createArrayOf("uuid", emptyArray<UUID>()))
+                        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean("admitted") }
+                    }
+            }
+        }
+
     override suspend fun recordFlirt(
         senderUserId: UUID,
         targetUserId: UUID,

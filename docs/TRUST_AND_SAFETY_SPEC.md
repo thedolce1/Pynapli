@@ -767,6 +767,14 @@ Risk controls:
 - Fraud detection for cycling partners.
 - Verification requirement if abuse detected.
 - Server-side partner-link activation cooldown after recent unlink; unlink itself remains available.
+- RT-1 (red team R6, 2026-12-08): a link invite says nothing about the target. The requester's own state
+  keeps its code (`PROFILE_LINK_SELF_FORBIDDEN`, `PROFILE_LINK_ALREADY_LINKED` for their own link,
+  `PROFILE_LINK_COOLDOWN` for their own recent unlink, `RISK_RESTRICTED`); every target-dependent refusal
+  (no linkable account, the target hiding from the requester (a hider's own invite stays accepted and
+  kept out of the target's summary, so it never tells the hider anything), a block either way, an unmatch either way, the target
+  linked or recently unlinked, the target declined this requester in the last 7 days) is one
+  `LINK_INVITE_NOT_AVAILABLE` (403, "You can't send a link request to this person right now."). Accepting
+  an invite is unchanged.
 
 Suspicious pattern:
 
@@ -1127,7 +1135,7 @@ caches, which stay free of per-viewer exclusions.
 | Met in person (options, confirm, take back, export) | `MetInPersonService.snapshot` (reuses `ContactBlockVisibility.hiddenFrom` and messaging's `isConversationHiddenFor`), `JdbcMetInPersonSql.conversationPartnersVisibleTo` (`ContactBlockSql.notHiddenFromViewer`) | a conversation whose every current co-participant hides from X answers `MET_IN_PERSON_NOT_AVAILABLE`, exactly like an unknown conversation (options, confirm and take back alike); in a group A is never offered, confirmable or named as a partner; X's export leaves out confirmations X gave A. The weekly badge batch is untouched: it reads only stored confirmations, which only the guarded endpoint writes, and its output (A's badge) is shown only where A's profile is, which already hides A from X | `MetInPersonContactBlockIntegrationTest` |
 | Message realtime (deltas, typing) | `MessagingRealtimePublisher` | no hint to anyone the actor, an invited partner, or a subject of the change hides from | two-worlds, Psync |
 | Partner chat invites, bring-your-partner note | `MessagingDtoMapper`, `JdbcMessagingPartnerOfferSql` | invites naming A stripped; A never named or considered in the offer | conversations |
-| Partner link invites | `ProfileLinkService` | not in X's summary (tombstones: invites sent before the release); accept/decline `PROFILE_LINK_INVITE_NOT_FOUND`; X→A `PROFILE_LINK_TARGET_NOT_FOUND`; admin view unfiltered | two-worlds |
+| Partner link invites | `ProfileLinkService` | not in X's summary (tombstones: invites sent before the release); accept/decline `PROFILE_LINK_INVITE_NOT_FOUND`; X→A `LINK_INVITE_NOT_AVAILABLE` (RT-1; was `PROFILE_LINK_TARGET_NOT_FOUND`); admin view unfiltered | two-worlds |
 | Private albums | `MediaPrivateAlbumAccessActions` | open/request `MEDIA_ALBUM_NOT_FOUND`/`INVALID_ALBUM_REQUEST_TARGET` | not integration-tested |
 | Presence stream | `PresenceStreamRoutes` | no presence of A | not integration-tested |
 | X's data export | `AccountDataExportArchiver` | Activity, album grants/requests received, conversations whose every other participant hides from X (the inbox rule), link invites, matches with A left out (tombstones: those dated before the release) | two-worlds, Psync |

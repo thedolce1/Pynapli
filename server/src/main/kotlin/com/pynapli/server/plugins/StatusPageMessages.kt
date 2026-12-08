@@ -102,6 +102,8 @@ internal fun userSafeMessage(code: String): String =
         "PROFILE_LINK_INVITE_NOT_FOUND" -> "Link invite was not found."
         "PROFILE_LINK_NOT_FOUND" -> "Linked profile was not found."
         "PROFILE_LINK_COOLDOWN" -> "Partner linking is temporarily limited after a recent unlink."
+        // RT-1 (R6): one neutral answer for anything about the person invited.
+        "LINK_INVITE_NOT_AVAILABLE" -> "You can't send a link request to this person right now."
         "INVALID_LATITUDE" -> "Latitude is not valid."
         "INVALID_LONGITUDE" -> "Longitude is not valid."
         "INVALID_ACCURACY" -> "Location accuracy is not valid."
