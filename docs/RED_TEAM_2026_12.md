@@ -94,7 +94,10 @@ The options as they were put:
    - `markRead` and own-message delete still admit invited rows. No read is affected.
    - A delete delta can name a message from before someone joined.
    - People who joined before RT-1 lose the earlier history they could see until now. Say this in the release notes.
-2. **RT-2 Entitlement leaks** (R2, R12, M2): Travel read gate and switch-off, couple policy for Psync, refund clawback.
+2. **RT-2 Entitlement leaks** (R2, R12, M2): Travel read gate and switch-off, couple policy for Psync, refund clawback. **Built 2026-12-08** (V166-V168).
+   - **Cost of the gate:** a per-row plan check, about 21 µs a call on dev data, once V168's `subscriptions(user_id, current_period_end)` index is in place. Without it, the V167 status window bypassed the partial index and scanned the whole table on every call.
+   - **If travellers in one radius reach the thousands:** store a `plan_held_until` on `travel_locations` instead.
+   - **A refund is stored as `revoked`** even when Google has already set the expiry to the revoke time, so the clawback runs.
 3. **RT-3 Link integrity** (R3, R4, C1, C2, C3, C4): the fake-couple defences that need no founder decision.
 4. **RT-4 Messaging and like gates** (R5, R7, R8).
 5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint).
