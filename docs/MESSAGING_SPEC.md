@@ -18,14 +18,14 @@ Core rule:
 | Swipe | Mutual match | Match-gated |
 | Intro Note | Paid/high-intent exception | Activity item until accepted |
 | Mutual flirt | Optional soft match | Can unlock chat if product enables it |
-| Psync together match | Target consent + both linked partners liked | Together-mode chat eligible |
+| Psync together match | Target consent + both linked partners liked | One group of the couple and the target (P-8, `psync` origin) |
 | Partner invite | All required accepts | Partner joins existing chat |
 
 Grid first-message settings (the recipient's `grid_message_policy`, server-enforced when a Grid
 conversation is opened): everyone, verified members only (sender photo-verified, `profiles.verified_at`),
 matches only, or no one. Blocks and risk gates apply first. Every refusal is the same
 `MESSAGING_NOT_ALLOWED`, so it never reveals which option refused. The setting gates opening only: an
-existing thread keeps working from the inbox. Swipe and Psync match chats (`swipe` origin) never read
+existing thread keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
 it. The public profile's `allowGridMessages` applies the same rule for the viewer, so the Message
 button matches what the server allows.
 
@@ -49,8 +49,40 @@ uniform `MESSAGING_NOT_ALLOWED`.
 - Solo thread: two individual users.
 - Match thread: created from Swipe match.
 - Partner-invited thread: one or both linked partners have joined by consent.
-- Psync together thread: eligible only after a valid together match.
+- Psync couple group (P-8, founder decision F2): made only by a valid together match (below).
 - Event/Tonight thread: optional later, tied to event or Tonight context.
+
+### Psync couple group (P-8)
+
+A Psync together match (a `psync_session_matches` row of kind `together`: both linked partners liked the
+target in one session and the target answered as together-open, answered the couple's card, or liked one
+partner in Swipe while together-open) opens ONE group conversation holding partner A, partner B and the
+target T, instead of a 1:1 per partner. The together match is the consent, so this is the one place people
+start in a group without an invite.
+
+- **Shape:** `conversations` kind `group`, origin `psync`, created by T; three active
+  `conversation_participants` (nobody invited); no `direct_conversations` row; `psync_match_conversations`
+  (V164) names the trio and is unique per (couple, target), so the same three matching together again reuse
+  it. Never keyed on a side effect's `pairSessionId`, which ordinary Psync matches carry too.
+- **Creation:** in match side-effect delivery (`MatchSideEffectDelivery`), get-or-create under both Swipe
+  pair locks of the trio; idempotent whichever MATCH effect arrives first, or if only one does (a
+  like-back or the R2 mirror). Gates, read in that transaction: both matches exist; no block among the
+  three; no unmatch between T and either partner; no "Hide from people you know" between T and either
+  partner, either way; all three active, not deleted, visible and outside quarantine/terminate. When a
+  gate fails, each pair whose match still exists gets its ordinary swipe 1:1 instead, so a valid match
+  always reaches Messages. An existing group is reused as it is: someone who left is never brought back
+  (that pair then falls back to its 1:1). An existing 1:1 between a partner and T is left alone.
+- **Alive:** visible and usable only while T and at least one partner are active participants.
+- **Listing and rail:** listed for each of the three while empty, as a matched 1:1 is; ONE rail item per
+  person (T has two matches in it, one item; `psync_group_rail_acknowledgements`, V164), cleared for all
+  three, for good, by the first visible message.
+- **Opening it:** the swipe/like-back response (`MatchDto.conversationId`), the match moment
+  (`MatchCelebrationDto.conversationId`), the Psync recap (`PsyncMatchDto.conversationId`) and the
+  Activity match row (`ActivityEventDto.conversationId`) name the group, only to an active member of it;
+  clients open it by id and fall back to the 1:1 when the id is absent (older servers).
+- **Blocks:** a block between two of the three closes the group for those two (the ordinary group rule:
+  a blocked participant closes it for both sides); the third person keeps it. Accepted residual: B keeps
+  a group in which T, blocked by A or blocking A, can no longer read B.
 
 No thread type is a shared account. Participants are always individual accounts.
 
@@ -99,8 +131,13 @@ unmatch, and from older servers). `POST /v1/swipe/unmatch` (SWIPE_IMPLEMENTATION
   message or profile report can still be filed and moderators still see the text. A group (a partner
   was invited in) that holds the unmatched pair is hidden from both of them, as with a block; the other
   people in it keep it.
-- Psync together matches are separate 1:1 matches with separate conversations; an unmatch ends only
-  the viewer's own.
+- Psync couple group (P-8): a together match is two matches in one group. Unmatch from the group sends
+  the group's `conversationId` (`UnmatchRequestDto.conversationId`): T ends BOTH matches atomically
+  (both pair locks, sorted), both partners leave, and the group is gone for all three; a partner ends only
+  their own match with T and leaves, so the other partner and T keep talking. Without the id (older
+  clients) only the named pair's match ends; in a psync group the partner of that pair always leaves,
+  whoever unmatched, so T unmatching A leaves B and T talking. Matches made before P-8 keep their two 1:1s,
+  and an unmatch there ends only the viewer's own.
 - The rail reveals only that the two matched, which both already know. Matches made before V115 whose
   conversation has any message are cleared for both; those without messages show as before.
 - The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a
@@ -201,20 +238,20 @@ actions (Send a message, Keep swiping): partner invites live in the conversation
   gets the same generic `MESSAGING_NOT_ALLOWED` as before.
 - **What the offer reveals.** It names only partners the viewer could already see on that person's card.
   Its absence on a match is shared by several ordinary reasons (the viewer is risk-restricted, the
-  partner was invited before, this is the later Psync conversation, or a block), so it does not say
+  partner was invited before or is already in the thread, or a block), so it does not say
   which. What stays inferable, and was before this feature: a viewer who knows none of the other reasons
   applies can conclude that some block exists among the people involved, never who; and the manual
   invite's `MESSAGING_NOT_ALLOWED` still tells the inviter that their partner and someone in the chat
   are blocked, as it always has (the refusal itself cannot be hidden without inviting silently).
 - **Risk:** a quarantined or terminated viewer is not offered their partner (the invite would be refused
   with `RISK_RESTRICTED`).
-- **One group per Psync together match:** a together match opens one conversation per partner with the
-  target, so offers appear only in the one opened first, for everyone in it, from the start; the second
-  offers nothing while the first still has its match. The four never get two groups or duplicate
-  invites. Only a recorded together match (`psync_session_matches`, with the session's two partners as
-  recorded at match time) counts: everyone in it already knows the pair, and the rule ignores whether
-  the two are still linked, so it reveals nothing about their link later; one partner's private solo
-  match never changes the other partner's offers.
+- **Psync couple group (P-8):** a together match opens one group already holding both partners, so
+  neither partner is offered the other; the target is offered their own partner (couple + couple reaches
+  four through the ordinary invite and approval). Offers there need the viewer to be an active participant
+  with a match with another active participant. The earlier "second Psync conversation offers nothing"
+  dedupe is gone: together matches made before P-8 keep their two 1:1s, and each offers like any match
+  (both couples could then build two groups of four; accepted for those legacy pairs). One partner's
+  private solo match never changes the other partner's offers.
 
 Four people (couple + couple) after a match, both invites sent in parallel: Alex opens the match (1)
 and taps Invite Jo (1); Sam opens it (1), approves Jo (1) and taps Invite Riley (1); Alex approves Riley
@@ -358,7 +395,8 @@ Current implementation note:
 - [x] Message expiry exists only with clear system messaging.
 - [x] Server owns message permissions.
 - [x] Message/conversation realtime refetches canonical HTTP state.
-- [x] A new match appears in both people's Messages straight away. (Swipe and Psync matches get-or-create the swipe-origin direct conversation (`MatchConversationOpener`, implemented by `MessagingService`) and push a `conversation_updated` delta to both, so the match shows in the new-matches rail without anyone tapping Message first. A conversation that already exists is reused; a blocked pair gets none; a Psync together match opens each partner's own conversation and never adds the partner.)
+- [x] A new match appears in both people's Messages straight away. (Swipe and Psync matches get-or-create the swipe-origin direct conversation (`MatchConversationOpener`, implemented by `MessagingService`) and push a `conversation_updated` delta to both, so the match shows in the new-matches rail without anyone tapping Message first. A conversation that already exists is reused; a blocked pair gets none. P-8: a Psync together match opens ONE `psync` group of the couple and the target instead, falling back to the 1:1s when a gate fails.)
+- [x] P-8 Psync couple group: V164 tables, creation in match delivery (resolution, like-back, R2), listing and one rail item per person, group-aware Unmatch (`UnmatchRequestDto.conversationId`), partner offers without the old dedupe, group id on the match response, moment, recap and Activity, client open-by-id. Tests: `PsyncGroupChatP8IntegrationTest`, `BringPartnerOfferIntegrationTest`, `PsyncSessionServiceIntegrationTest`, `ConversationStateHolderTest`.
 - [x] The server decides the new-matches rail (`ConversationDto.newMatch`, per viewer): a fresh match shows for both people until the first message, and a match that reuses an existing Grid conversation shows for each person until they open it; any visible message clears it for both, durably, so a purge of expired messages never brings it back (V115 `match_inbox_acknowledgements`; `MatchInboxRailIntegrationTest`, `NewMatchesRailTest`). Before this, the non-creator never saw an empty match conversation, and a match with an existing Grid thread never reached the rail.
 
 ## Do Not Implement

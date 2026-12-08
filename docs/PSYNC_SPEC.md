@@ -316,7 +316,7 @@ Deploy note (P-3b): ship the server before clients. An older server ignores `pai
 
 Open (not P-3b):
 
-- Couple-to-couple four-person matches (P-8).
+- Couple-to-couple four-person matches: no dedicated match type. Since P-8 the together match opens the couple's group with the target, and the target brings their own partner through the ordinary partner invite (Chat Rules).
 - A couple's liker is dealt past "Matches you" in Swipe like anyone: accepted, Likes You is the route and exempting them would leak likes.
 - Stand-in Swipe likes (M6: a partner's standing Swipe like counted for their Psync like) carry no session, so they are not part of R1/R2.
 - A couple split across a feed read (the partner's event outside the events read for that page, roughly twice the page limit) shows as two single likes.
@@ -394,7 +394,7 @@ Accepted residuals:
 - A partner mini needs the strictest of both partners (shown to both), so a mini shown on the Grid may be absent on Psync. Ambiguous across several causes; accepted.
 - The recap's `togetherMatchCount` never shrinks, while its list drops entries per viewer, so the gap between them can stand for a target who went incognito, turned Swipe off or travels hidden, or for the viewer's own report (a report does not remove the match from Matches). Accepted: the list says nothing about the other partner, and global state is the same for both partners.
 - In the recap filter a profile hide counts only when the viewer made it (one-way, as on Grid and Swipe); a block counts either way.
-- The messaging partner-offer de-duplication (`JdbcMessagingPartnerOfferSql.kt`: offers only in the first of a together match's two conversations) assumes the target knows the pair. A together row written while the pair was shown stays if a partner later hides their partner.
+- Removed in P-8: the messaging partner-offer de-duplication (offers only in the first of a together match's two conversations) is gone, since a together match now opens one group. A together row written while the pair was shown still stays if a partner later hides their partner; the group it made stays too (the target already knows the pair).
 
 Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_sessions` briefly and builds its indexes non-concurrently (fine at today's scale). Deploy with no overlap between old and new instances: an old instance completing a session after V163 leaves `final_reviewed` and `final_both_liked` NULL (read safely, above).
 
@@ -467,8 +467,7 @@ Result:
 
 - Psync Together Match appears in Activity.
 - Both linked partners can see the together match.
-- A chat can be created only according to chat consent rules.
-- Partner chat invite still requires explicit acceptance if not auto-created by mutually agreed Psync flow.
+- One group conversation of the couple and the target opens (P-8, founder decision F2; Chat Rules). The together match is the consent for these three; anyone else joins only by the ordinary partner invite with its accepts.
 
 ### Solo Passthrough Match (retired, P-3)
 
@@ -497,19 +496,25 @@ Partner invite rules still apply:
 - Private album access is separate.
 - Blocks override all match/chat state.
 
-Today a together match opens each partner's own direct conversation with the target (two match rows,
-two conversations, no invites). "Bring your partner" (MESSAGING_SPEC) makes offers only in the one
-opened first: there the initiating partner can bring the other and the target can bring their own
-partner, at the same time; the second conversation offers nothing to either of its people, so the four
-never end up with two groups or duplicate invites. Every join is still the ordinary partner invite
-with its accepts. The rule keys on the together match as recorded at match time (the session's two
-partners), which all three already know about, and on the first conversation still having its match;
-it ignores whether the couple are still linked, so it never shows the target a later link change, and
-it does not depend on anyone's partner visibility. Each invitee's accept counts only for the group as
-it was: if the other partner joins first, an earlier yes is reset and given again (MESSAGING_SPEC
-"Several invites at once").
+P-8 (founder decision F2): a together match opens ONE group conversation holding both partners and the
+target (two match rows, one `psync` group, no invites; MESSAGING_SPEC "Psync couple group"). The together
+match is the consent of all three, so this is not a silent add: nobody outside the trio is ever placed in
+it. It keys on the together match as recorded at match time (the `psync_session_matches` together row and
+the session's two partners), never on `pairSessionId`; it ignores whether the couple are still linked and
+does not depend on anyone's partner visibility. Made in match delivery under both pair locks, once per
+trio, whichever path made the match (resolution, P-3b like-back, R2 mirror); when a block, unmatch,
+contact hide or account state rules the group out at that moment, each still-matched pair gets its
+ordinary 1:1 instead. It lives while the target and at least one partner are in it.
 
-An ordinary match from a shared like (P-3) is that partner's own conversation; the other partner is not included and may be invited later if chat permissions allow. The target answering the couple later follows "Liking back a couple (P-3b)": answering the couple's card matches both (a together match, each its own conversation), an individual answer matches the other partner too only when the target is together-open, and a partner who can't be answered is left out with honest copy.
+- **Unmatch:** from the group the target ends both matches at once and the group is gone; a partner ends
+  only their own and leaves, so the other partner and the target keep talking.
+- **"Bring your partner":** neither partner is offered the other (both are in); the target is offered
+  their own partner, so couple + couple reaches four by the ordinary invite and accepts. Each invitee's
+  accept counts only for the group as it was (MESSAGING_SPEC "Several invites at once").
+- **Before P-8:** together matches made earlier keep their two 1:1s; the old "offers only in the first
+  conversation" de-duplication is gone, so each of those offers like any match.
+
+An ordinary match from a shared like (P-3) is that partner's own conversation; the other partner is not included and may be invited later if chat permissions allow. The target answering the couple later follows "Liking back a couple (P-3b)": answering the couple's card matches both (a together match, in the couple's one group since P-8), an individual answer matches the other partner too only when the target is together-open, and a partner who can't be answered is left out with honest copy.
 
 ## Privacy Rules
 
@@ -686,7 +691,7 @@ Avoid:
 - [x] Swipes are private during session. (PS-2: `psync_session_actions`, one decision per actor+target; `getDeck` carries the caller's OWN action only — a partner's choices are never exposed.)
 - [x] Together match requires target consent. (Together match needs both partners' likes, target `discovery_settings.together_enabled`, target reciprocation (a live like on at least one partner) and the pair shown to the target (P-5 L9a); otherwise a partner the target already likes gets an ordinary match from the shared like (P-3).)
 - [x] Solo passthrough is private by default. (Retired by P-3: lone likes are no longer delivered, so no new solo matches. PS-3: solo match is the liking partner's standard match; the recap's `soloMatchCount` is always the VIEWER's own. PS-6d: opt-in `discovery_settings.share_psync_solo_matches` lets a partner surface their solo count to the other via `partnerSoloMatchCount` — null unless they opted in.)
-- [x] Psync likes reach the target only when both partners liked (F1, P-3). (On completion each partner's like of a shared target is written to `swipe_actions`, tagged `psync_session_id` (V80), and an unanswered one appears in the target's Likes You as an ordinary like from that individual; the target answering later follows "Liking back a couple (P-3b)" (the couple's card matches both in one call; an individual answer matches the other partner too when the target is together-open). Passes are never delivered; a dropped target delivers nothing; a live Swipe pass by either partner stops both likes, and a partner's live Swipe like stands in for their Psync like (M6). Reciprocity uses the Swipe definition of a live like: Pineapple Likes count, rewound likes don't. When both partners liked the same person, each delivered like carries the other partner and the session (`activity_events.metadata` `pairUserId`/`pairSessionId`), and the target's Activity folds the two into one "Maya & Alex liked you together" card; liking it back answers both in one call (P-3b), each match still its own conversation. A like one partner made alone is never delivered or matched (P-3).)
+- [x] Psync likes reach the target only when both partners liked (F1, P-3). (On completion each partner's like of a shared target is written to `swipe_actions`, tagged `psync_session_id` (V80), and an unanswered one appears in the target's Likes You as an ordinary like from that individual; the target answering later follows "Liking back a couple (P-3b)" (the couple's card matches both in one call; an individual answer matches the other partner too when the target is together-open). Passes are never delivered; a dropped target delivers nothing; a live Swipe pass by either partner stops both likes, and a partner's live Swipe like stands in for their Psync like (M6). Reciprocity uses the Swipe definition of a live like: Pineapple Likes count, rewound likes don't. When both partners liked the same person, each delivered like carries the other partner and the session (`activity_events.metadata` `pairUserId`/`pairSessionId`), and the target's Activity folds the two into one "Maya & Alex liked you together" card; liking it back answers both in one call (P-3b), both matches in the couple's one group (P-8). A like one partner made alone is never delivered or matched (P-3).)
 - [x] Ending a started session keeps what was decided. (A session that has a deck is never discarded. When a partner leaves or the 24h deadline passes, it is resolved like a finished deck: shared likes made so far are delivered, matches resolve, and the recap is available with `profilesReviewed` counting what the viewer actually got through. Cards nobody reached are dropped, never treated as passes. A session past its deadline (24 hours from the deal, P-2) refuses further swipes. Only a session that never started is cancelled (decline, leave, unlink) or expired. When the partner link ends, a started session resolves with nothing delivered (P-5 L9b). `PsyncSessionExpiryWorker` runs the same close-out for every session every 30-60 s (P-6: reads close out only the caller's own), so a session nobody returns to is still resolved. A partner who drops off pauses nothing (P-2 H5).)
 - [x] Pineapple Likes spend inventory in Psync. (A new Pineapple Like consumes one from the actor's `premium_inventory`, refused with `PINEAPPLE_LIKE_INVENTORY_REQUIRED` when none is left; an idempotent replay spends nothing. The spent row is stored on `psync_session_actions.consumed_inventory_id` (V81) and carried onto the delivered swipe like so a later Swipe rewind refunds it. A Pineapple Like that is never delivered (a lone like, a cancelled or unlinked session, a dropped target, or a partner's standing Swipe like) is refunded exactly once.)
 - [x] Sessions are limited per couple. (`EntitlementPolicy.psyncDailySessionLimit`: Free 1, Social 5, Select unlimited, founder decision 2026-12-05 (F3). Counted as sessions the two partners took part in together that were dealt in a rolling 24 hours, whoever started them, under the couple's shared 2-for-1 plan; a declined, cancelled or expired invite costs nothing; over the limit, create returns `PSYNC_SESSION_LIMIT_REACHED` (403) with no hint of when it frees up. Accepting, declining, leaving and reporting are never limited. Built in P-2; unlinking and relinking does not reset it.)
@@ -753,6 +758,13 @@ Avoid:
   - this spec, API_CONTRACT_SPEC "Psync" (every route, DTO, error code and delta) and the audit row brought in line with the code; stale code comments fixed;
   - tests for the gaps the P-4 to P-6 reviews flagged: the presence watch (paused session, contact hides, unmatched / blocked / reported minis, the co-partner's hides and reports, a viewer who is only a card), the 30-day exclusion with a former partner, `DiscoveryRadiusSteps.nextWiderWithin`, the `pairNotShown` like-back charge, a one-partner contact hide in the recap, a hidden pair at resolution, R2 with `matches_only`, a relink before resolution, more M10 equivalence like states, the match-path read count, and a ban-cancelled refund via the worker;
   - Proof: `PsyncCloseOutP7IntegrationTest`, `PsyncCloseOutP7PrivacyIntegrationTest`, `PsyncScaleP6IntegrationTest`, `DiscoveryRadiusStepsTest`.
+- [x] One group chat per together match (P-8, founder decision F2; see "Chat Rules"). Built 2026-12-07, not yet run through the gates:
+  - V164: `psync` conversation origin, `psync_match_conversations` (one group per couple + target), `psync_group_rail_acknowledgements`;
+  - creation in match delivery for resolution, P-3b like-back and the R2 mirror; idempotent in either effect order or with one effect; falls back to 1:1s when a block, unmatch, contact hide or account state rules it out;
+  - listed empty for all three, one rail item per person; Unmatch with the group's `conversationId` (the target ends both atomically, a partner ends their own and leaves); partner offers without the old dedupe;
+  - the group id on the swipe/like-back response, the match moment, the recap and the Activity match row, only to members; clients open by id and fall back to the 1:1;
+  - Proof: `PsyncGroupChatP8IntegrationTest`, `BringPartnerOfferIntegrationTest`, `PsyncSessionServiceIntegrationTest`, `ConversationStateHolderTest`.
+  - Open: two-device QA (Android, web); a block between two of the three leaves the third person a group one side can no longer read; a partner who left the group can be brought back by the other partner's ordinary invite.
 - [x] Activity integration exists. (PS-4a: resolved together matches (and, before P-3, solo matches) replay into the existing match→Activity feed + realtime delta + MATCH push for both parties — a partner's private solo match never surfaces to the other. PS-4b: realtime session channel (`/v1/psync/stream`) + nudge (60s cooldown). PS-4c: dedicated `psync_invite`/`psync_started`/`psync_recap`/`psync_expired` Activity feed cards (idempotent per recipient+session+type, under the Invites tab), wired to create/activate/complete/expiry.)
 - [x] Ktor owns session and match state. (Server-authoritative throughout: status machine, deck generation, private actions, and PS-3 match resolution all run server-side under `FOR UPDATE`.)
 - [x] WebSocket events do not reveal private swipes. (PS-4b: `/v1/psync/stream` emits session-level convenience deltas only — session_updated/partner_started/session_active/partner_finished/session_completed/session_paused/session_resumed/nudge, and P-3's both_liked — keyed to the recipient; never swipe-by-swipe detail. `both_liked` is the one delta tied to a card: it fires on the second like of a card, only to the two partners, carries no card, and reveals only a mutual like (a like or pass the partner made alone is never sent). HTTP fetch stays canonical.)
