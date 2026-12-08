@@ -70,6 +70,7 @@ internal fun Connection.listConversationIds(
                c.created_by_user_id = v.viewer
                OR viewer_cp.invitation_status = 'invited'
                OR $MATCHED_DIRECT_CONVERSATION_FOR_VIEWER_CLAUSE
+               OR $PSYNC_GROUP_FOR_VIEWER_CLAUSE
                OR EXISTS (
                    SELECT 1
                    FROM messages hm
@@ -87,6 +88,8 @@ internal fun Connection.listConversationIds(
                      AND NOT $HIDDEN_SENDER_OF_HM
                )
             )
+            -- Psync couple group (P-8): only while the target and at least one partner are still in it.
+            AND $PSYNC_GROUP_ALIVE_CLAUSE
             AND (
                 NOT EXISTS (
                     SELECT 1 FROM conversation_participants other_cp
@@ -252,6 +255,10 @@ internal fun Connection.loadConversation(
         }
     }
 
+    // Psync couple group (P-8): gone for everyone once the target, or both partners, are no longer in it.
+    val psyncTrio = if (origin == PSYNC_CONVERSATION_ORIGIN) findPsyncGroupTrioOf(conversationId) else null
+    if (origin == PSYNC_CONVERSATION_ORIGIN && !psyncGroupAlive(conversationId)) return null
+
     val effectiveExpirySeconds = participants.effectiveExpirySeconds()
     // Open invites the viewer is party to: all of them for an active participant (inviter or
     // approver), only their own for an invited person.
@@ -288,8 +295,18 @@ internal fun Connection.loadConversation(
         partnerInvites = viewerInvites,
         viewerExpirySeconds = participants.firstOrNull { it.userId == userId }?.messageExpirySeconds,
         effectiveExpirySeconds = effectiveExpirySeconds,
-        newMatch = loadNewMatch(userId, conversationId, viewerContactToken),
-        matchedUserId = loadMatchedUserId(userId, conversationId),
+        newMatch =
+            if (psyncTrio != null) {
+                loadPsyncGroupNewMatch(userId, conversationId, viewerContactToken)
+            } else {
+                loadNewMatch(userId, conversationId, viewerContactToken)
+            },
+        matchedUserId =
+            if (psyncTrio != null) {
+                loadPsyncGroupMatchedUserId(userId, psyncTrio)
+            } else {
+                loadMatchedUserId(userId, conversationId)
+            },
     )
 }
 

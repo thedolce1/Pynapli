@@ -34,6 +34,16 @@ class JdbcMessagingRepository(
             conversationIdFactory = conversationIdFactory,
         )
 
+    override suspend fun openPsyncGroupConversation(
+        userA: UUID,
+        userB: UUID,
+    ): PsyncGroupOpening = dataSource.openPsyncGroupConversation(userA, userB, contactBlockTokens)
+
+    override suspend fun findPsyncGroupConversationId(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): UUID? = dataSource.withConnection { connection -> connection.findPsyncGroupFor(viewerUserId, otherUserId) }
+
     override suspend fun getConversationDetail(
         userId: UUID,
         conversationId: UUID,

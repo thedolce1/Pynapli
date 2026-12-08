@@ -48,12 +48,23 @@ class SwipeService(
     // S2-7: a dealt or rewound card's online dots (owner and partner mini) show only for members the
     // Swipe deck could show, the same rule as the live presence stream's Swipe surface.
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // P-8: a Psync together match (P-3b like-back, R2 mirror) opens the couple's one group with the target.
+    psyncGroupConversationOpener: com.pynapli.server.messaging.PsyncGroupConversationOpener? = null,
+    // P-8: the match response names that group for the viewer (MatchDto.conversationId).
+    private val psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
 ) {
     private val dtoMapper = SwipeDtoMapper(mediaAssetUrlResolver, mediaImages)
     private val sideEffects =
         SwipeActionSideEffects(
             repository = repository,
-            delivery = MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener, matchSideEffectLiveness),
+            delivery =
+                MatchSideEffectDelivery(
+                    activityService,
+                    notificationPublisher,
+                    matchConversationOpener,
+                    matchSideEffectLiveness,
+                    psyncGroupOpener = psyncGroupConversationOpener,
+                ),
             clock = clock,
         )
     private val deckPageBuilder = SwipeDeckPageBuilder(deckTokenCodec, dtoMapper)
@@ -131,7 +142,32 @@ class SwipeService(
         val response = submitAction.submitAction(viewerUserId, request)
         // Authoritative match KPI (ProductMetrics): a mutual like just created a match.
         if (response.match != null) productMetrics?.record(com.pynapli.server.metrics.ProductMetrics.MATCH_CREATED)
-        return response
+        return withPsyncGroup(viewerUserId, response)
+    }
+
+    /**
+     * P-8: a match that made (or is half of) a Psync together match names the couple's group with the target,
+     * so the match moment's "Send a message" opens it by id instead of minting a 1:1 beside it. Read after the
+     * side effects were delivered (the group is made by the first MATCH effect); null when the viewer is not
+     * in a live group with that person.
+     */
+    private suspend fun withPsyncGroup(
+        viewerUserId: UUID,
+        response: SwipeActionResponseDto,
+    ): SwipeActionResponseDto {
+        val lookup = psyncGroupConversationLookup ?: return response
+        val match = response.match ?: return response
+        val matchConversation =
+            runCatching { UUID.fromString(match.matchedUserId) }.getOrNull()?.let { lookup.findFor(viewerUserId, it) }
+        val pairConversation =
+            response.pairMatch
+                ?.let { runCatching { UUID.fromString(it.matchedUserId) }.getOrNull() }
+                ?.let { lookup.findFor(viewerUserId, it) }
+        if (matchConversation == null && pairConversation == null) return response
+        return response.copy(
+            match = match.copy(conversationId = matchConversation?.toString()),
+            pairMatch = response.pairMatch?.copy(conversationId = pairConversation?.toString()),
+        )
     }
 
     suspend fun rewind(viewerUserId: UUID): SwipeRewindResponseDto = rewindAction.rewind(viewerUserId)
@@ -186,8 +222,8 @@ class SwipeService(
             request.pairSessionId?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
                 runCatching { UUID.fromString(text) }.getOrNull() ?: throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
             }
-        if (pairSessionId != null) return pairLikeBack(viewerUserId, targetUserId, pairSessionId, policy, likeCap)
-        return individualLikeBack(viewerUserId, targetUserId, policy, likeCap)
+        if (pairSessionId != null) return withPsyncGroup(viewerUserId, pairLikeBack(viewerUserId, targetUserId, pairSessionId, policy, likeCap))
+        return withPsyncGroup(viewerUserId, individualLikeBack(viewerUserId, targetUserId, policy, likeCap))
     }
 
     /**

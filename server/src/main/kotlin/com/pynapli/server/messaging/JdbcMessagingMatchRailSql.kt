@@ -195,6 +195,8 @@ internal fun Connection.acknowledgeMatchInInbox(
  * transaction, that made the message visible. Writes nothing once both are cleared.
  */
 internal fun Connection.consumeMatchInInbox(conversationId: UUID) {
+    // A Psync couple group's one rail item per person (P-8) ends the same way; a no-op for anything else.
+    consumePsyncGroupInInbox(conversationId)
     prepareStatement(
         """
         INSERT INTO match_inbox_acknowledgements (match_id, user_id, rail_cleared)

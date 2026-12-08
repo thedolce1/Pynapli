@@ -22,6 +22,8 @@ class MatchCelebrationService(
     // match made by the hidden person's partner and themselves) is never celebrated for the viewer,
     // and the hidden half of a pair moment drops, leaving the visible partner's own moment.
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // P-8: a together match's moment names the couple's group with the target (only to a member of it).
+    private val psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
 ) {
     suspend fun listUncelebrated(viewerUserId: UUID): MatchCelebrationsResponseDto {
         val since = clock.instant().minus(CELEBRATION_WINDOW)
@@ -66,6 +68,7 @@ class MatchCelebrationService(
                     pairDisplayName = pair?.otherDisplayName,
                     pairPhotoUrl = pair?.otherPhotoMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
                     createdAt = record.createdAt.toString(),
+                    conversationId = psyncGroupConversationLookup?.findFor(viewerUserId, record.otherUserId)?.toString(),
                 )
             }
         return MatchCelebrationsResponseDto(items = items, viewerPhotoUrl = viewerPhotoUrl)

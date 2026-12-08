@@ -586,6 +586,8 @@ class ServerDependencies(
                     psyncBroadcaster = core.psyncBroadcaster,
                     productMetrics = core.productMetrics,
                     matchConversationOpener = messaging.messagingService.matchConversationOpener,
+                    psyncGroupConversationOpener = messaging.messagingService.psyncGroupConversationOpener,
+                    psyncGroupConversationLookup = messaging.messagingService.psyncGroupConversationLookup,
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImageResolver = media.mediaImageResolver,
                     browseCenters = commerceTravel.destinationBrowseService.asResolver(),

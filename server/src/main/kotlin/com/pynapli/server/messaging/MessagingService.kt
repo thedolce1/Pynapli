@@ -114,6 +114,51 @@ class MessagingService(
         )
     }
 
+    /** [PsyncGroupConversationOpener] backed by this service; see [openPsyncGroupConversation]. */
+    val psyncGroupConversationOpener: PsyncGroupConversationOpener =
+        PsyncGroupConversationOpener { a, b -> openPsyncGroupConversation(a, b) }
+
+    /**
+     * Psync couple group (P-8): get-or-create the group of the together match [userA] and [userB] belong to,
+     * then tell all three people's Messages to refetch (as [openMatchConversation] does for a pair). Nobody
+     * made this change, so the delta names all three as its subjects and hints nothing about who hides from
+     * whom. A group that can't be made is reported back ([PsyncGroupOpening.Refused]); the caller opens the
+     * ordinary 1:1s.
+     */
+    suspend fun openPsyncGroupConversation(
+        userA: UUID,
+        userB: UUID,
+    ): PsyncGroupOpening {
+        if (userA == userB) return PsyncGroupOpening.NotTogether
+        val opening = repository.openPsyncGroupConversation(userA, userB)
+        if (opening is PsyncGroupOpening.Opened) {
+            val conversation =
+                opening.participantUserIds.firstNotNullOfOrNull { viewer ->
+                    repository.getConversationDetail(viewer, opening.conversationId, limit = 1)?.conversation
+                }
+            if (conversation != null) {
+                realtimePublisher.publishDelta(
+                    type = MessageDeltaType.CONVERSATION_UPDATED,
+                    conversationId = conversation.conversationId,
+                    participants = conversation.participants,
+                    statuses = MessagingParticipantStatuses.visible,
+                    subjectUserIds = opening.participantUserIds,
+                )
+            }
+        }
+        return opening
+    }
+
+    /** [PsyncGroupConversationLookup] backed by this service; see [findPsyncGroupConversationId]. */
+    val psyncGroupConversationLookup: PsyncGroupConversationLookup =
+        PsyncGroupConversationLookup { viewer, other -> findPsyncGroupConversationId(viewer, other) }
+
+    /** The live Psync couple group the viewer is in for their together match with [otherUserId], if any. */
+    suspend fun findPsyncGroupConversationId(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): UUID? = repository.findPsyncGroupConversationId(viewerUserId, otherUserId)
+
     suspend fun listConversations(
         userId: UUID,
         cursorText: String? = null,
@@ -248,3 +293,7 @@ class MessagingException(
 // The origin a match opens its conversation with. The new-matches rail itself is decided by the
 // server per viewer (ConversationRecord.newMatch), not by origin.
 internal const val MATCH_CONVERSATION_ORIGIN = "swipe"
+
+// The origin of a Psync couple group (P-8). Server-made only: never accepted from a client
+// (MessagingServiceDefaults.origins).
+internal const val PSYNC_CONVERSATION_ORIGIN = "psync"

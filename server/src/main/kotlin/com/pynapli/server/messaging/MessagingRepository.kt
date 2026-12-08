@@ -25,6 +25,24 @@ interface MessagingRepository {
         before: MessagePageCursor? = null,
     ): ConversationDetailRecord?
 
+    /**
+     * Psync couple group (P-8): get-or-create the group of the together match [userA] and [userB] belong to
+     * (JdbcMessagingPsyncGroupSql). The default (test fakes) knows of no together match.
+     */
+    suspend fun openPsyncGroupConversation(
+        userA: UUID,
+        userB: UUID,
+    ): PsyncGroupOpening = PsyncGroupOpening.NotTogether
+
+    /**
+     * The live Psync couple group of the together match between [viewerUserId] and [otherUserId], when the
+     * viewer is an active participant of it; null otherwise (and in test fakes).
+     */
+    suspend fun findPsyncGroupConversationId(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): UUID? = null
+
     suspend fun markConversationRead(
         userId: UUID,
         conversationId: UUID,

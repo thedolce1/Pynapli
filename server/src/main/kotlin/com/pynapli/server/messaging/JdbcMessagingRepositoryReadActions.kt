@@ -51,6 +51,7 @@ internal suspend fun DataSource.markMessagingConversationRead(
             if (updatedRows == 0) return@withContext null
             // Opening a conversation marks it read: that is the viewer acting on a new match.
             connection.acknowledgeMatchInInbox(userId, conversationId)
+            connection.acknowledgePsyncGroupInInbox(userId, conversationId)
             connection.loadConversation(userId, conversationId, viewerContactToken)
         }
     }

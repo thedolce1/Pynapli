@@ -24,6 +24,12 @@ data class MatchCelebrationDto(
     val pairDisplayName: String? = null,
     val pairPhotoUrl: String? = null,
     val createdAt: String,
+    /**
+     * P-8: a Psync together match opens ONE group conversation (the couple and the target). Its id, when the
+     * viewer is a member of it: "Send a message" opens it by id instead of a 1:1. Null for any other match,
+     * and from older servers.
+     */
+    val conversationId: String? = null,
 )
 
 @Serializable
