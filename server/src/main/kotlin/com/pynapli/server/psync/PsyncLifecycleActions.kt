@@ -59,7 +59,8 @@ internal class PsyncLifecycleActions(
         val location = travelLocationRepository.psyncLocationFor(userId)
 
         val link =
-            repository.findActiveLink(userId)
+            repository
+                .findActiveLink(userId)
                 // RT-3 (C1): a hidden, incognito or quarantined partner doesn't make a couple for Psync.
                 ?.takeIf { repository.partnerStands(it.partnerUserId) }
                 ?: throw PsyncException("PSYNC_NO_LINKED_PARTNER")

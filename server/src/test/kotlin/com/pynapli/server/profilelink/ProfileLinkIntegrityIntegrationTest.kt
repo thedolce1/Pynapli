@@ -369,8 +369,7 @@ class ProfileLinkIntegrityIntegrationTest {
             userId,
         )
 
-    private fun ownKinds(userId: UUID): Set<String> =
-        dataSource.connection.use { connection -> connection.loadSwipeMutualMatch(userId, showEveryone = false).viewerKinds }
+    private fun ownKinds(userId: UUID): Set<String> = dataSource.connection.use { connection -> connection.loadSwipeMutualMatch(userId, showEveryone = false).viewerKinds }
 
     private fun linkStatus(
         requester: UUID,
