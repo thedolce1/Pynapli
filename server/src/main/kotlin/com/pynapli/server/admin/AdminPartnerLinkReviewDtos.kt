@@ -19,6 +19,21 @@ data class AdminPartnerLinkReviewDto(
     val recentUnlinkCount: Int,
     val reportsAgainstUserCount: Int,
     val reportsAgainstCurrentPartnerCount: Int,
+    // RT-3 (C2): the current link was activated while the two accounts shared a device.
+    val currentLinkDeviceOverlap: Boolean = false,
+    // RT-3 (C4): every partner on record (profile_link_history) and when active links ended
+    // (profile_link_unlinks), newest first. Partner hopping and the escalating cooldown read these.
+    val pairHistory: List<AdminPartnerLinkHistoryDto> = emptyList(),
+    val unlinkedAts: List<String> = emptyList(),
+    val unlinksLast90Days: Int = 0,
+)
+
+@Serializable
+data class AdminPartnerLinkHistoryDto(
+    val otherUserId: String,
+    val firstInvitedByUserAt: String? = null,
+    val firstInvitedByOtherAt: String? = null,
+    val firstAcceptedAt: String? = null,
 )
 
 @Serializable
@@ -31,4 +46,6 @@ data class AdminPartnerLinkDto(
     val createdAt: String,
     val acceptedAt: String? = null,
     val unlinkedAt: String? = null,
+    // RT-3 (C2): shared device at activation (a boolean; no device value is ever stored or shown).
+    val deviceOverlap: Boolean = false,
 )

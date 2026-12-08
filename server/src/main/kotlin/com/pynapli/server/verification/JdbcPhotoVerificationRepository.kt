@@ -210,9 +210,56 @@ class JdbcPhotoVerificationRepository(
                     """
                     SELECT pv.id, pv.user_id, pv.pose_key, pv.submitted_at, pv.face_count, pv.media_asset_id,
                            p.display_name,
-                           COALESCE(photos.ids, ARRAY[]::uuid[]) AS profile_photo_ids
+                           COALESCE(photos.ids, ARRAY[]::uuid[]) AS profile_photo_ids,
+                           p.gender AS declared_gender,
+                           partner.partner_user_id,
+                           partner_selfie.media_asset_id AS partner_selfie_id,
+                           COALESCE(partner_photos.ids, ARRAY[]::uuid[]) AS partner_photo_ids,
+                           EXISTS (
+                               SELECT 1
+                               FROM account_device_links d1
+                               JOIN account_device_links d2
+                                 ON d2.device_hash = d1.device_hash
+                                AND d2.user_id <> d1.user_id
+                               WHERE d1.user_id = pv.user_id
+                           ) AS shares_device
                     FROM photo_verifications pv
                     LEFT JOIN profiles p ON p.user_id = pv.user_id
+                    -- RT-3 (C3): the active linked partner, their latest selfie still held, their photos.
+                    LEFT JOIN LATERAL (
+                        SELECT upl.linked_user_id AS partner_user_id
+                        FROM user_profile_links upl
+                        WHERE upl.user_id = pv.user_id
+                          AND upl.status = 'active'
+                          AND upl.unlinked_at IS NULL
+                        LIMIT 1
+                    ) partner ON true
+                    LEFT JOIN LATERAL (
+                        SELECT ppv.media_asset_id
+                        FROM photo_verifications ppv
+                        WHERE ppv.user_id = partner.partner_user_id
+                          AND ppv.media_asset_id IS NOT NULL
+                          AND ppv.selfie_purged_at IS NULL
+                        ORDER BY ppv.submitted_at DESC NULLS LAST, ppv.id DESC
+                        LIMIT 1
+                    ) partner_selfie ON true
+                    LEFT JOIN LATERAL (
+                        SELECT array_agg(media_asset_id ORDER BY sort_order, added_at DESC) AS ids
+                        FROM (
+                            SELECT mai.media_asset_id, mai.sort_order, mai.added_at
+                            FROM media_albums ma
+                            JOIN media_album_items mai ON mai.album_id = ma.id AND mai.removed_at IS NULL
+                            JOIN media_assets m ON m.id = mai.media_asset_id AND m.deleted_at IS NULL
+                            WHERE ma.owner_user_id = partner.partner_user_id
+                              AND ma.kind = 'profile'
+                              AND ma.deleted_at IS NULL
+                              AND m.processing_status = 'ready'
+                              AND m.moderation_status = 'approved'
+                              AND m.intended_album_kind = 'profile'
+                            ORDER BY mai.sort_order, mai.added_at DESC
+                            LIMIT 6
+                        ) partner_ranked
+                    ) partner_photos ON true
                     LEFT JOIN LATERAL (
                         SELECT array_agg(media_asset_id ORDER BY sort_order, added_at DESC) AS ids
                         FROM (
@@ -256,6 +303,12 @@ class JdbcPhotoVerificationRepository(
                                         selfieMediaAssetId = rs.getObject("media_asset_id", UUID::class.java),
                                         profilePhotoMediaAssetIds =
                                             (rs.getArray("profile_photo_ids").array as Array<*>).map { it as UUID },
+                                        declaredGender = rs.getString("declared_gender"),
+                                        partnerUserId = rs.getObject("partner_user_id", UUID::class.java),
+                                        partnerSelfieMediaAssetId = rs.getObject("partner_selfie_id", UUID::class.java),
+                                        partnerProfilePhotoMediaAssetIds =
+                                            (rs.getArray("partner_photo_ids").array as Array<*>).map { it as UUID },
+                                        sharesDeviceWithOtherAccount = rs.getBoolean("shares_device"),
                                     ),
                                 )
                             }

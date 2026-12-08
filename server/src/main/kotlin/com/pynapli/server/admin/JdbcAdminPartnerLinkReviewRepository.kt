@@ -20,7 +20,66 @@ internal class JdbcAdminPartnerLinkReviewRepository(
                 links = links,
                 reportsAgainstUserCount = connection.reportsAgainst(userId),
                 reportsAgainstCurrentPartnerCount = currentPartnerId?.let { connection.reportsAgainst(it) } ?: 0,
+                pairHistory = connection.pairHistory(userId),
+                unlinkedAts = connection.unlinkedAts(userId),
             )
+        }
+
+    /** RT-3 (C2, C4): every partner on record (profile_link_history, both directed rows folded per partner). */
+    private fun Connection.pairHistory(userId: UUID): List<AdminPartnerLinkHistoryFact> =
+        prepareStatement(
+            """
+            SELECT other_user_id,
+                   max(invited_by_user) AS invited_by_user,
+                   max(invited_by_other) AS invited_by_other,
+                   min(first_accepted_at) AS first_accepted_at
+            FROM (
+                SELECT linked_user_id AS other_user_id,
+                       first_invited_at AS invited_by_user,
+                       NULL::timestamptz AS invited_by_other,
+                       first_accepted_at
+                FROM profile_link_history
+                WHERE user_id = ?
+                UNION ALL
+                SELECT user_id AS other_user_id,
+                       NULL::timestamptz AS invited_by_user,
+                       first_invited_at AS invited_by_other,
+                       first_accepted_at
+                FROM profile_link_history
+                WHERE linked_user_id = ?
+            ) h
+            GROUP BY other_user_id
+            ORDER BY min(COALESCE(first_accepted_at, invited_by_user, invited_by_other)) DESC NULLS LAST
+            LIMIT 50
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setObject(2, userId)
+            statement.executeQuery().use { rs ->
+                buildList {
+                    while (rs.next()) {
+                        add(
+                            AdminPartnerLinkHistoryFact(
+                                otherUserId = rs.getObject("other_user_id", UUID::class.java),
+                                firstInvitedByUserAt = rs.getTimestamp("invited_by_user")?.toInstant(),
+                                firstInvitedByOtherAt = rs.getTimestamp("invited_by_other")?.toInstant(),
+                                firstAcceptedAt = rs.getTimestamp("first_accepted_at")?.toInstant(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+    /** RT-3 (C4): when this user's active links ended (profile_link_unlinks, V169), newest first. */
+    private fun Connection.unlinkedAts(userId: UUID): List<java.time.Instant> =
+        prepareStatement(
+            "SELECT unlinked_at FROM profile_link_unlinks WHERE user_id = ? ORDER BY unlinked_at DESC LIMIT 50",
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.executeQuery().use { rs ->
+                buildList { while (rs.next()) add(rs.getTimestamp(1).toInstant()) }
+            }
         }
 
     override suspend fun recordReviewAudit(
@@ -57,7 +116,7 @@ internal class JdbcAdminPartnerLinkReviewRepository(
     private fun Connection.links(userId: UUID): List<AdminPartnerLinkFact> =
         prepareStatement(
             """
-            SELECT id, user_id, linked_user_id, status, created_at, accepted_at, unlinked_at
+            SELECT id, user_id, linked_user_id, status, created_at, accepted_at, unlinked_at, device_overlap
             FROM user_profile_links
             WHERE user_id = ? OR linked_user_id = ?
             ORDER BY created_at DESC
@@ -81,6 +140,7 @@ internal class JdbcAdminPartnerLinkReviewRepository(
                                 createdAt = rs.getTimestamp("created_at").toInstant(),
                                 acceptedAt = rs.getTimestamp("accepted_at")?.toInstant(),
                                 unlinkedAt = rs.getTimestamp("unlinked_at")?.toInstant(),
+                                deviceOverlap = rs.getBoolean("device_overlap"),
                             ),
                         )
                     }
