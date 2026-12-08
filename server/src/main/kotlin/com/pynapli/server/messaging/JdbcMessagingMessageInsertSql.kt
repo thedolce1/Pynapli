@@ -79,14 +79,15 @@ internal fun Connection.findMessageByIdempotencyKey(
                 null
             } else {
                 val moderationStatus = rs.getString("moderation_status")
-                rs.toMessageRecord(
-                    deliveryStatus =
-                        when {
-                            rs.getTimestamp("deleted_at") != null -> MESSAGE_DELIVERY_DELETED
-                            moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
-                            else -> MESSAGE_DELIVERY_SENT
-                        },
-                ).withReplayMedia(rs)
+                rs
+                    .toMessageRecord(
+                        deliveryStatus =
+                            when {
+                                rs.getTimestamp("deleted_at") != null -> MESSAGE_DELIVERY_DELETED
+                                moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
+                                else -> MESSAGE_DELIVERY_SENT
+                            },
+                    ).withReplayMedia(rs)
             }
         }
     }

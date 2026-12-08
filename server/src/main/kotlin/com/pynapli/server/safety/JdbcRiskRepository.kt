@@ -559,6 +559,7 @@ class JdbcRiskRepository(
         TENURE("tenure"),
         NONE("none"),
     }
+
     override suspend fun getState(userId: UUID): AccountRiskStateRecord? =
         dataSource.withConnection { connection ->
             val now = clock.instant()

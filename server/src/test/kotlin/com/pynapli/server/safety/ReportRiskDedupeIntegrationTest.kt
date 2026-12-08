@@ -386,7 +386,9 @@ class ReportRiskDedupeIntegrationTest {
             val stranger = user("stranger@example.com")
             val contacted = user("contact-lane@example.com").also { contact(it, target) }
             val minorReporter = user("minor-lane@example.com")
-            val admin = com.pynapli.server.moderation.JdbcAdminReportRepository(dataSource)
+            val admin =
+                com.pynapli.server.moderation
+                    .JdbcAdminReportRepository(dataSource)
 
             report(stranger, target, ReportCategory.HARASSMENT_OR_THREATS) // unqualified: normal lane
             report(contacted, target, ReportCategory.SPAM_OR_FAKE_PROFILE) // normal lane
@@ -408,6 +410,7 @@ class ReportRiskDedupeIntegrationTest {
             val normal = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "normal")
             assertEquals(listOf(ReportCategory.HARASSMENT_OR_THREATS, ReportCategory.SPAM_OR_FAKE_PROFILE), normal.map { it.category })
         }
+
     @Test
     fun priorContactFromTheReportedPersonQualifiesAFreshReporter() =
         runBlocking {

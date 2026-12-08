@@ -1285,7 +1285,8 @@ class MessagingServiceTest {
 
             assertEquals("visible", first.status)
             assertEquals(emptyList(), repository.reviewQueue)
-        }}
+        }
+}
 
 private fun restrictedRiskPolicy(tier: String = "quarantine"): RiskPolicyService =
     RiskPolicyService { userId ->
@@ -1845,6 +1846,7 @@ private class InMemoryMessagingRepository(
             messages.map { if (it.messageId == messageId) it.copy(status = "removed") else it }.toMutableList()
         }
     }
+
     fun messagesSnapshot(conversationId: String): List<MessageRecord> = messagesByConversation[UUID.fromString(conversationId)].orEmpty().toList()
 
     private fun unreadCount(
