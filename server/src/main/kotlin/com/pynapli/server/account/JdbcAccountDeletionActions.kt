@@ -421,11 +421,16 @@ internal class JdbcAccountDeletionActions(
             statement.setObject(2, userId)
             statement.executeUpdate()
         }
-        // RT-3 (C4): the unlink log (V169) too. Runs after endActivePartnerLinks, whose unlink the trigger
-        // has just logged, so nothing naming this account is left behind.
-        connection.prepareStatement("DELETE FROM profile_link_unlinks WHERE user_id = ? OR linked_user_id = ?").use { statement ->
+        // RT-3 (C4): the unlink log (V169). Runs after endActivePartnerLinks, whose unlink the trigger has
+        // just logged. This account's own rows go; on the other person's rows only this account's id is
+        // cleared, so their unlink still counts toward their cooldown (a throwaway that deletes itself
+        // must not reset its partner's escalation).
+        connection.prepareStatement("DELETE FROM profile_link_unlinks WHERE user_id = ?").use { statement ->
             statement.setObject(1, userId)
-            statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
+        connection.prepareStatement("UPDATE profile_link_unlinks SET linked_user_id = NULL WHERE linked_user_id = ?").use { statement ->
+            statement.setObject(1, userId)
             statement.executeUpdate()
         }
         // S2-4c: the gender change history (V151) goes with the person too (users is anonymised, not

@@ -293,6 +293,30 @@ class ProfileLinkIntegrityIntegrationTest {
         }
 
     @Test
+    fun anExPartnerDeletingThemselvesDoesNotResetTheCooldown() =
+        runBlocking {
+            val a = member(30)
+            val throwaway = member(31)
+            service.acceptInvitation(throwaway, invite(a, throwaway))
+            service.unlinkCurrent(a)
+
+            JdbcAccountLifecycleRepository(
+                dataSource,
+                ContactBlockTokens.localDevelopment(),
+                metInPersonAccountData = MetInPersonAccountData.localDevelopment(),
+            ).deleteAccount(throwaway)
+
+            assertEquals(1, count("SELECT count(*) FROM profile_link_unlinks WHERE user_id = ? AND linked_user_id IS NULL", a))
+            assertEquals(0, count("SELECT count(*) FROM profile_link_unlinks WHERE user_id = ?", throwaway))
+            val other = member(32)
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(a, CreateProfileLinkInvitationRequestDto(targetUserId = other.toString()))
+                }
+            assertEquals("PROFILE_LINK_COOLDOWN", error.code)
+        }
+
+    @Test
     fun aThirdDistinctPartnerIn90DaysRaisesPartnerHopping() =
         runBlocking {
             val hopper = member(26)

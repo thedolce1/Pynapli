@@ -11,8 +11,9 @@ import java.util.UUID
  * S2-4a Swipe mutual match (SWIPE_IMPLEMENTATION_SPEC "Mutual match (S2-4a)"), for ONE deck viewer.
  *
  * Kinds are the Tonight T2 kinds ([TonightMemberKinds]), always derived server-side:
- *  - the VIEWER's own kinds ([viewerKinds]): `couple` with an active link to an active partner (either
- *    direction), else their gender's single kinds; none while they have not picked a gender
+ *  - the VIEWER's own kinds ([viewerKinds]): `couple` with an active link (either direction) to a partner
+ *    who stands (active, visible, not incognito, not quarantined: [MemberKindSql.partnerStands], RT-3 C1),
+ *    else their gender's single kinds; none while they have not picked a gender
  *    ([MemberKindSql.ownKinds]). A Psync deck's viewer is the couple: `couple` ([psync]).
  *  - a TARGET's kinds as THIS viewer may know them: `couple` only when their linked partner is shown to
  *    this viewer ([LinkedPartnerFilterSql.visiblePartnerExists], the gate behind the partner mini, so
@@ -415,8 +416,8 @@ internal object SwipeMutualMatchSql {
 
     /**
      * "Who can like me" for a PSYNC like (no binds): the target admits the actor's OWN kinds
-     * ([MemberKindSql.ownKinds]: `couple` while linked, the couple swiping together; no partner gate, a
-     * documented choice), with no live-like exemption (PsyncMatchResolution keeps its own explicit
+     * ([MemberKindSql.ownKinds]: `couple` while linked to a partner who stands, the couple swiping
+     * together; no per-target partner gate, a documented choice), with no live-like exemption (PsyncMatchResolution keeps its own explicit
      * "the target already likes this partner" match path).
      */
     fun likesFromAdmitsOwnKindsSql(

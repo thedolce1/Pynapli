@@ -793,8 +793,9 @@ Risk controls:
     link still ends `unlinked`). Only links that were actually active count as unlinks.
   - **Escalating cooldown (C4).** After an unlink a member's own next link waits 7 days; with 2 unlinks in
     90 days, 14; with 3 or more, 30; counted from the latest. Enforced for the requester at invite and
-    for both people at accept. `profile_link_unlinks` (V169, trigger-kept, one row per ended active link,
-    removed only with an account) is the source. The code stays `PROFILE_LINK_COOLDOWN`; the count is
+    for both people at accept. `profile_link_unlinks` (V169, trigger-kept, one row per ended active link)
+    is the source. Deleting an account removes its own rows and clears its id from the other person's,
+    so a throwaway that deletes itself never resets its partner's cooldown. The code stays `PROFILE_LINK_COOLDOWN`; the count is
     never told.
   - **Signals, never blocks (C2, C4).** At activation, a shared device (a signup device hash in
     `account_device_links`, or the same session device id in `user_sessions`, compared in SQL only) sets

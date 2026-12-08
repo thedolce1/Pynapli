@@ -9,11 +9,13 @@ ALTER TABLE user_profile_links ADD COLUMN IF NOT EXISTS device_overlap BOOLEAN N
 -- never an unlink). One row per directed link row per unlink, so a pair that links and unlinks twice
 -- counts twice, which `user_profile_links` (rows reused on relink) and `profile_link_history` (first
 -- invite / first acceptance only) cannot show. Kept by a trigger in the same transaction as every
--- unlink, so no code path can skip it. Removed only with an account (JdbcAccountDeletionActions).
+-- unlink, so no code path can skip it. When an account is deleted its own rows go, and on the other
+-- person's rows the partner id is cleared (JdbcAccountDeletionActions): the survivor keeps the time of
+-- the unlink, so a throwaway that deletes itself never wipes the other account's cooldown or count.
 CREATE TABLE IF NOT EXISTS profile_link_unlinks (
     id BIGSERIAL PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    linked_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    linked_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
     unlinked_at TIMESTAMPTZ NOT NULL
 );
 

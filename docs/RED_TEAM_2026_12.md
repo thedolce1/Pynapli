@@ -108,7 +108,8 @@ The options as they were put:
 
    Accepted residuals:
    - Declining an inviter-refused invite starts RT-1's 7-day re-invite rule for that inviter toward the acceptor, even when the cause was a photo they can re-add.
-   - Account deletion removes the unlink log and link history naming the deleted account, so throwaways that delete themselves also erase their part in someone's hopping count.
+   - Account deletion removes the link history (`profile_link_history`) naming the deleted account, so throwaways that delete themselves drop out of someone's `partner_hopping` count. The unlink log keeps the survivor's unlink times (the partner id is cleared), so the escalating cooldown survives a throwaway's deletion.
+   - `partner_hopping` (+15) is raised again on every activation while the count stays at 3 or more, so it accumulates.
    - Tonight together sessions still read any active link (the partner approves the session themselves).
    - The pair checks at accept still answer a block or the inviter's own link with distinct codes (RT-1 residual).
    - Couple-status gating treats a missing profile or settings row as the defaults (visible, not incognito).
