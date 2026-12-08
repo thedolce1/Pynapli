@@ -183,6 +183,8 @@ internal fun psyncStatusFor(code: String): HttpStatusCode =
         "AGE_VERIFICATION_REQUIRED",
         "PSYNC_SESSION_LIMIT_REACHED",
         "PSYNC_TRAVEL_NOT_ALLOWED",
+        "PSYNC_PARTNER_AGE_VERIFICATION_REQUIRED",
+        "PINEAPPLE_LIKE_INVENTORY_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PSYNC_SESSION_NOT_FOUND",
         "PSYNC_INVALID_CARD",

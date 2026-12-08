@@ -15,7 +15,8 @@ import java.util.UUID
  *    starts its 30 days afresh (a rewind-and-re-pass loop never recycles early);
  *  - rewind is untouched: it only ever reaches a decision under 24 hours old.
  *
- * Psync decks keep excluding every live decision of either partner (JdbcPsyncDeckActions): recycling
+ * Psync deals keep excluding every live decision of either partner (PsyncDeckCoordinator,
+ * alreadySettledTargets): recycling
  * is a solo-deck rule, so a Psync like is never delivered on top of an expired pass.
  *
  * One fragment, used by every place that asks "does a live decision still exclude this target": the

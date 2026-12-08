@@ -5,7 +5,7 @@ import java.util.UUID
 
 /**
  * The one rule for "may this member be swiped on right now", shared by solo Swipe's action-time checks
- * (JdbcSwipeActionEligibilitySql) and Psync (deck read, submit, resolution: PSYNC_SPEC "Eligibility").
+ * (JdbcSwipeActionEligibilitySql) and Psync (deck read, submit, resolution: PSYNC_SPEC "Eligibility and enforcement (P-1)").
  * Placeholder-free fragments, so interpolating them never shifts a caller's positional binds.
  */
 internal object SwipeTargetEligibilitySql {
@@ -79,7 +79,7 @@ internal fun Connection.swipeEligibleTargetsAmong(targetUserIds: Collection<UUID
 
 /**
  * Of [userIds], those whose account standing ([SwipeTargetEligibilitySql.accountStandingSql]) still lets
- * them act: a Psync like from anyone else is not delivered (PSYNC_SPEC "Eligibility").
+ * them act: a Psync like from anyone else is not delivered (PSYNC_SPEC "Eligibility and enforcement (P-1)").
  */
 internal fun Connection.membersInGoodStandingAmong(userIds: Collection<UUID>): Set<UUID> {
     val ids = userIds.distinct()

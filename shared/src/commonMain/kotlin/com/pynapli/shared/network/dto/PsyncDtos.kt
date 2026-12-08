@@ -2,7 +2,8 @@ package com.pynapli.shared.network.dto
 
 import kotlinx.serialization.Serializable
 
-// PSYNC_SPEC: Psync synchronized-swipe session DTOs (PS-1 negotiation lifecycle only).
+// PSYNC_SPEC: Psync synchronized-swipe session DTOs (setup, shared deck, private swipes, recap, deltas;
+// every route: API_CONTRACT_SPEC "Psync").
 // Filters are the Swipe SwipeDeckRequestDto so the Psync deck reuses Swipe filtering;
 // request-time fields (cursor) are stripped server-side before persistence.
 

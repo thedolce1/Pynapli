@@ -552,6 +552,62 @@ depth".
   other member's payload. Rules: SWIPE_IMPLEMENTATION_SPEC "Mutual match (S2-4a)".
 - `GET /v1/matches` was removed. Matches reach users through conversations.
 
+### Psync
+
+Rules: [PSYNC_SPEC.md](PSYNC_SPEC.md). Code: `psync/PsyncSessionRoutes.kt`, `psync/PsyncStreamRoutes.kt`,
+DTOs in `shared/network/dto/PsyncDtos.kt`, client `shared/network/PsyncApi.kt`. All routes are bearer-authed.
+A session id that is not a UUID or unknown answers `404 PSYNC_SESSION_NOT_FOUND`. A non-participant gets the
+same 404 on the session read, deck, actions, recap and nudge, and `403 PSYNC_NOT_PARTICIPANT` on the setup and
+lifecycle steps. A step the session's status does not
+allow answers `409 PSYNC_INVALID_STATE`. Status codes: `psyncStatusFor` (`plugins/StatusPageStatusCodes.kt`);
+any code it does not list answers 400.
+
+| Method and path | Request | Response | Errors beyond the three above |
+|---|---|---|---|
+| `POST /v1/psync/sessions` | `CreatePsyncSessionRequestDto { filters: SwipeDeckRequestDto, deckSize = 25 }` (empty body: defaults) | `PsyncSessionDto` | `RISK_RESTRICTED` 403, `INVALID_PSYNC_DECK_SIZE` 400 (1..50), `INVALID_PSYNC_FILTER` 400, `AGE_VERIFICATION_REQUIRED` 403 (lifestyle tags, caller), `PSYNC_NO_LINKED_PARTNER` 400, `PSYNC_DECK_SIZE_NOT_ALLOWED` 403, `PSYNC_TRAVEL_NOT_ALLOWED` 403, `PSYNC_DISTANCE_NOT_ALLOWED` 403, `PSYNC_SESSION_LIMIT_REACHED` 403, `PSYNC_SESSION_ALREADY_ACTIVE` 409, `PSYNC_PARTNER_AGE_VERIFICATION_REQUIRED` 403 |
+| `POST /v1/psync/sessions/{id}/accept` | none | `PsyncSessionDto` | `RISK_RESTRICTED` 403 |
+| `POST /v1/psync/sessions/{id}/deny` | none | `PsyncSessionDto` (`cancelled`) | refused once the deck is dealt (`PSYNC_INVALID_STATE`) |
+| `POST /v1/psync/sessions/{id}/suggest-filters` | `SuggestPsyncFiltersRequestDto { filters, deckSize: Int? = null }` (missing body: `PSYNC_INVALID_STATE`) | `PsyncSessionDto` (`configuring`, approvals and Start taps reset) | `INVALID_PSYNC_FILTER`, `AGE_VERIFICATION_REQUIRED`, `PSYNC_PARTNER_AGE_VERIFICATION_REQUIRED`, `INVALID_PSYNC_DECK_SIZE`, `PSYNC_DECK_SIZE_NOT_ALLOWED`, `PSYNC_DISTANCE_NOT_ALLOWED` (plan checks only for a participant) |
+| `POST /v1/psync/sessions/{id}/start` | none | `PsyncSessionDto` (`ready` with the caller's `started`, or `active` once both tapped) | `PSYNC_DECK_EMPTY` 409, `PSYNC_LOCATION_CHANGED` 409, `PSYNC_DISTANCE_NOT_ALLOWED` 403 (reach shrank since both agreed), `RATE_LIMITED` 429 (empty-deal retries, 12 an hour), `PSYNC_INVALID_STATE` (a lapsed invite: closed out as `expired`) |
+| `POST /v1/psync/sessions/{id}/leave` | none | `PsyncSessionDto` (`cancelled` before the deal, `completed` after) | none |
+| `GET /v1/psync/sessions/{id}/deck` | none | `PsyncDeckResponseDto { sessionId, deckSize, cards: [PsyncDeckCardDto { card: SwipeCardDto, cardToken, viewerAction, bothLiked }] }` | `PSYNC_INVALID_STATE` (not active or paused) |
+| `POST /v1/psync/sessions/{id}/actions` | `SubmitPsyncActionRequestDto { cardToken, action: like \| pass \| pineapple_like }` (missing body: `PSYNC_INVALID_CARD`) | `PsyncActionResponseDto { recorded, actedCount, deckSize, sessionCompleted, bothLiked }` | `PSYNC_INVALID_ACTION` 400, `RISK_RESTRICTED` 403, `RATE_LIMITED` 429 (`SWIPE_ACTION`), `PSYNC_INVALID_CARD` 404 (bad token or dropped card), `PINEAPPLE_LIKE_INVENTORY_REQUIRED` 403, `PSYNC_INVALID_STATE` (paused, ended or past the deadline) |
+| `POST /v1/psync/sessions/{id}/pause` | none | `PsyncSessionDto` (`paused`) | none |
+| `POST /v1/psync/sessions/{id}/resume` | none | `PsyncSessionDto` (`active`) | none |
+| `POST /v1/psync/sessions/{id}/complete` | none | `PsyncRecapDto` (ends the session for both) | none |
+| `GET /v1/psync/sessions/{id}/recap` | none | `PsyncRecapDto` | `PSYNC_INVALID_STATE` (not completed) |
+| `POST /v1/psync/sessions/{id}/nudge` | none | `PsyncNudgeResponseDto { sent }` | `PSYNC_NUDGE_COOLDOWN` 429 (one a minute) |
+| `GET /v1/psync/sessions/{id}` | none | `PsyncSessionDto` | none |
+| `GET /v1/me/psync/session` | none | `CurrentPsyncSessionDto { session: PsyncSessionDto?, maxDeckSize: Int? }` | none |
+
+Fields worth knowing:
+
+- `PsyncSessionDto`: `status` (`invited | configuring | ready | active | paused | completed | expired |
+  cancelled`), `participants[]` (`PsyncParticipantDto { role, consentStatus, approved, started }`),
+  `locationLabel` (the Travel destination, or null for home), `deckEmpty` (P-2: both tapped Start and nobody
+  matched; back to `ready`), and before the deal only `maxDeckSize` (P-2) and `maxRadiusMeters` (P-4): the
+  couple's plan caps, null when not known (offer everything; the server still checks). `deckSize` is the
+  dealt count after the deal, minus dropped cards.
+- `PsyncDeckCardDto.viewerAction` and `bothLiked` are the caller's own: never the partner's decision.
+- `PsyncActionResponseDto.recorded = false`: an earlier decision on the card stands; refetch the deck.
+- `PsyncRecapDto`: `profilesReviewed`, `bothLikedCount`, `togetherMatchCount` (never shrinks),
+  `togetherMatches[]` (re-filtered per viewer on every read), `soloMatchCount` / `partnerSoloMatchCount`
+  (sessions resolved before P-3 only), `filtersSummary`, `startedAt`, `endedAt`.
+- Realtime: `/v1/psync/stream` sends `PsyncRealtimeDeltaDto { sessionId, type, occurredAt }`, types
+  `session_updated`, `partner_started`, `session_active`, `partner_finished`, `session_completed`,
+  `session_paused`, `session_resumed`, `nudge`, `both_liked` (`PsyncBroadcaster`). No swipe detail; refetch
+  over HTTP.
+
+Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe above):
+
+- `POST /v1/swipe/like-back` `LikeBackRequestDto { targetUserId, pairSessionId: String? }` returns
+  `SwipeActionResponseDto { match, pairMatch, likesRemaining }`; `409 LIKE_BACK_NOT_AVAILABLE`, `409 OUT_OF_LIKES`.
+  A `pairSessionId` whose pair is no longer shown to the caller answers as an individual like-back (P-5 L9a).
+- `ActivityEventDto` likes carry `pairUserId`, `pairSessionId`, `likeBackAvailable`, `matched`; `nextCursor`
+  may carry `consumedEventIds` (folded partners past the anchor); an older replica answers
+  `INVALID_ACTIVITY_CURSOR`.
+- `PublicProfileDto.likeBackAvailable`.
+
 ### Activity
 
 - Tabs: `all`, `views`, `flirts` (taps, swipe likes, Pineapple Likes, notes), `matches`, `requests`
@@ -730,7 +786,7 @@ Presence subscribe frame (client to server): `PresenceStreamSubscribeDto { userI
 frame replaces the socket's watch. `surface` missing (or `"grid"`) watches with the Grid's eligibility,
 at most 200 ids; `"swipe"` (S2-7) with the Swipe deck's (`swipe_visible`), at most 12 ids, and live only
 for ids dealt to the viewer in the last 24 hours and not unmatched (a card's owner or the partner shown
-on it; S2-7 reviews; read again every 5 minutes on a long-lived socket, and an id that drops out is sent
+on it; S2-7 reviews), or on the viewer's own live Psync deck (`PsyncPresenceWatchLookup`, PSYNC_SPEC "Deck rules (P-4)"; read again every 5 minutes on a long-lived socket, and an id that drops out is sent
 the ordinary "offline" frame); any other value is ignored. Non-eligible, never-dealt, blocked or hiding ids answer the same
 "offline" snapshot frame as anyone offline and get no transitions (SWIPE_IMPLEMENTATION_SPEC "Live
 presence on the deck"). Deltas to clients stay `PresenceDeltaDto`; the surfaces a transition is live on

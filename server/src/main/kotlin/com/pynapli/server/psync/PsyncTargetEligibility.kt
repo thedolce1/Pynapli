@@ -7,12 +7,13 @@ import java.util.UUID
 import javax.sql.DataSource
 
 /**
- * P-1 (PSYNC_SPEC "Eligibility"): of [targetUserIds], the dealt cards that no longer hold for the couple
+ * P-1 (PSYNC_SPEC "Eligibility and enforcement (P-1)"): of [targetUserIds], the dealt cards that no longer hold for the couple
  * [partnerUserIds]. A card drops when the target is no longer swipeable (Swipe's own rule,
  * SwipeTargetEligibilitySql: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe, hidden
  * while traveling), or when either partner blocks or is blocked by them, has hidden them, or reported them.
  * Read on every deck read, on submit and at resolution, so all three agree on which cards are gone.
- * "Hide from people you know" is per viewer and is not part of this set (PsyncDeckCoordinator).
+ * "Hide from people you know" is read separately (it needs the contact-block tokens): everyone hiding from either
+ * partner joins the couple's drop set beside this one (P-5 M8, PsyncDeckCoordinator.hiddenFromAny).
  */
 internal fun Connection.psyncInvalidTargets(
     partnerUserIds: List<UUID>,

@@ -892,8 +892,8 @@ member's "Who can like me" is always enforced. Code: `SwipeMutualMatch` / `Swipe
     someone whose rule no longer admits the viewer has nothing to rewind (`NOTHING_TO_REWIND`), whether or
     not that person likes the viewer.
   - Psync: a partner's like on a target that does not admit that partner's own kinds is not delivered
-    and makes no match, unless the target already likes that partner: that is a match path (the like
-    becomes a solo or together match), not an exemption to probe with. The Psync deck itself deals only
+    and makes no match, unless the target already likes that partner: that is a match path (the shared like
+    becomes an ordinary or together match), not an exemption to probe with. The Psync deck itself deals only
     targets that admit `couple`.
   - Accepted: likes already received are not withdrawn when someone narrows "Who can like me" (they
     stay in Likes You and can match by like-back).
@@ -1135,8 +1135,8 @@ offline while the deck is on screen.
   fresh dealt row, so a rewound card is covered too; the pruner keeps rows two days past that. Any other
   id gets the identical "offline" snapshot frame and no transitions, exactly like an ineligible member;
   no lookup or a failed one leaves nothing live. Without this a Swipe watch could follow any member id at
-  any distance, including someone who turned the Grid off. Since P-4 (2026-12-06, written, not yet built
-  or run) the watch scope also covers the viewer's live Psync deck: ids not dealt solo are looked up in
+  any distance, including someone who turned the Grid off. Since P-4 (2026-12-06)
+  the watch scope also covers the viewer's live Psync deck: ids not dealt solo are looked up in
   `PsyncPresenceWatchLookup.liveDeckAmong` (composed in `ServerDependencies.swipePresenceWatchScope`), which
   answers a card's owner, or the partner mini shown on a valid owner card, from an active or paused Psync
   session the viewer is a partner in, dealt in the last 24 hours, still valid for the couple (the deck's
@@ -1683,7 +1683,7 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [ ] S2-7 live presence on the deck (2026-12-05; built, three independent reviews, all suites green, emulator-verified: dot appears and clears live, Swipe-only member live on Swipe): a Swipe
   surface on the presence stream with its own eligibility (`swipe_visible`), the top three cards and
   their partners live while Swipe is on screen, deal-time dots through the same gate (see "Live presence
-  on the deck"). Psync cards stayed deal-time until P-4 (live since, written, not yet built or run). Privacy review fixes (2026-12-05): a
+  on the deck"). Psync cards are live too since P-4. Privacy review fixes (2026-12-05): a
   Swipe watch is live only for cards dealt to the viewer, transitions carry their surfaces from
   emission, a 10-socket presence cap, and a settings change that drops a surface sends that surface an
   offline. Second review (2026-12-05): the dealt answer is read again every 5

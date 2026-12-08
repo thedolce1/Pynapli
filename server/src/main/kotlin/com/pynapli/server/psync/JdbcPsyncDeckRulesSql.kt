@@ -119,7 +119,7 @@ internal suspend fun DataSource.psyncPeekTagsAmong(targetUserIds: List<UUID>): M
  * P-5 L9a: each of [ownerUserIds]' current linked partner, when that partner may be shown to every one of
  * [viewers] now. The rule is the profile's and the deal's (CoupleVerifiedFilterSql.partnerShownToViewer,
  * repeated per viewer): the partner is active, not deleted, visible, not incognito, outside the quarantine
- * and terminate tiers, no block either way with the viewer, not hidden by the viewer, and the owner's
+ * and terminate tiers, no block either way with the viewer, not hidden or reported by the viewer, and the owner's
  * partner_visibility allows the viewer (public; verified only for a verified viewer; matches only for a
  * viewer the owner matched; hidden never). Viewer ids are bound as one array, so the rule text carries no
  * placeholders.
@@ -162,6 +162,12 @@ internal suspend fun DataSource.psyncLinkedPartnersShownToAll(
                     WHERE NOT (
                         $shownToViewer
                     )
+                       -- A report holds for the couple as it does for card owners (P-1): a mini either
+                       -- partner reported is shown to neither.
+                       OR EXISTS (
+                           SELECT 1 FROM safety_reports sr
+                           WHERE sr.reporter_user_id = v.id AND sr.reported_user_id = pu.id
+                       )
                 )
                 """.trimIndent(),
             ).use { statement ->
