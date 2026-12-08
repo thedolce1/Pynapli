@@ -201,6 +201,16 @@ class SubscriptionService(
 
     suspend fun getPolicy(userId: UUID): EntitlementPolicy = entitlementActions.getPolicy(userId)
 
+    /**
+     * R12 (RT-2): the couple's policy for something they do together (Psync): the best of each
+     * member's policy ([EntitlementPolicy.coupleBest]), so it is the same whichever partner asks.
+     */
+    suspend fun getCouplePolicy(
+        userId: UUID,
+        partnerUserIds: Collection<UUID>,
+    ): EntitlementPolicy =
+        (partnerUserIds - userId).distinct().fold(getPolicy(userId)) { best, partner -> best.coupleBest(getPolicy(partner)) }
+
     suspend fun consumePineappleLikeInventory(userId: UUID): Boolean = inventoryActions.consumePineappleLikeInventory(userId)
 
     /**

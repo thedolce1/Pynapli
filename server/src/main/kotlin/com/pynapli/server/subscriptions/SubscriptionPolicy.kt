@@ -31,7 +31,28 @@ data class EntitlementPolicy(
     val fullActivityReveal: Boolean
         get() = activityRevealLimit == Int.MAX_VALUE
 
+    /**
+     * R12 (RT-2): the better of two partners' policies, for what a couple does together (Psync). The
+     * higher tier's policy (on a tie, this one), with the Psync limits each the larger of the two. A
+     * linked partner's subscription is already in both members' policies (2-for-1), but a promo or admin
+     * grant is per person, so without this the couple's limits would depend on who started.
+     */
+    fun coupleBest(other: EntitlementPolicy): EntitlementPolicy {
+        val base = if (tierRank(other.tier) > tierRank(tier)) other else this
+        return base.copy(
+            psyncMaxDeckSize = maxOf(psyncMaxDeckSize, other.psyncMaxDeckSize),
+            psyncDailySessionLimit = maxOf(psyncDailySessionLimit, other.psyncDailySessionLimit),
+        )
+    }
+
     companion object {
+        private fun tierRank(tier: String): Int =
+            when (tier) {
+                SubscriptionTier.SELECT -> 2
+                SubscriptionTier.SOCIAL -> 1
+                else -> 0
+            }
+
         fun unrestricted(): EntitlementPolicy =
             EntitlementPolicy(
                 tier = SubscriptionTier.SELECT,
