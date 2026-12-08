@@ -3,6 +3,7 @@ package com.pynapli.server.location
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.security.PasswordHasher
+import com.pynapli.server.grid.grantTestPlan
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.signUpVerified
 import com.pynapli.shared.network.dto.PlanTravelTripRequestDto
@@ -30,7 +31,11 @@ class TravelTripServiceIntegrationTest {
         PynapliTestDatabase.reset()
     }
 
-    private suspend fun user(email: String) = UUID.fromString(auth.signUpVerified(email, "trip-password-1", platform = "android", appVersion = "1.0").user.userId)
+    // RT-2 (R2, V167): the owner's own Travel view reads the plan gate, so travellers hold a plan.
+    private suspend fun user(email: String) =
+        UUID
+            .fromString(auth.signUpVerified(email, "trip-password-1", platform = "android", appVersion = "1.0").user.userId)
+            .also { dataSource.grantTestPlan(it, "select") }
 
     private fun trip(
         city: String,

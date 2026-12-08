@@ -130,9 +130,11 @@ class SubscriptionRefundClawbackIntegrationTest {
             val token = playSubscription(member, SubscriptionTier.SELECT)
             service.activateBoost(member)
             assertEquals(1, activeBoostCount(member))
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE), "the period's units exist first")
 
-            // A refund of last month's order, not the current period's.
+            // A refund of last month's order, not the current period's; Google may send it twice.
             refund(token, "refund-old-order", orderId = OLD_ORDER)
+            refund(token, "refund-old-order-again", orderId = OLD_ORDER)
 
             assertEquals("revoked", subscriptionStatus(token), "the revoke itself is unchanged")
             assertEquals(1, activeBoostCount(member), "the included Boost is not ended")
@@ -147,6 +149,7 @@ class SubscriptionRefundClawbackIntegrationTest {
             val member = user()
             val token = playSubscription(member, SubscriptionTier.SELECT)
             service.activateBoost(member)
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE), "the period's units exist first")
             verifier.result = PlayStorePurchaseVerificationResult.Invalid("PURCHASE_NOT_FOUND")
 
             service.syncDuePlayStoreSubscriptions()
@@ -164,6 +167,8 @@ class SubscriptionRefundClawbackIntegrationTest {
             val member = user()
             val token = playSubscription(member, SubscriptionTier.SELECT)
             service.activateBoost(member)
+            assertEquals(1, activeBoostCount(member))
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE), "the period's units exist first")
             verifier.result =
                 PlayStorePurchaseVerificationResult.Verified(
                     VerifiedPlayStoreSubscriptionPurchase(
