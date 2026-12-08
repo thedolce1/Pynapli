@@ -26,7 +26,8 @@ import javax.sql.DataSource
  *    alone, leaves no dead group behind for anyone.
  *  - Listed for each of the three while empty, as a matched direct pair's conversation is
  *    ([PSYNC_GROUP_FOR_VIEWER_CLAUSE]), and ONE new-matches rail item per person
- *    (`psync_group_rail_acknowledgements`, V164), cleared for all three by the first visible message.
+ *    (`psync_group_rail_acknowledgements`, V164), cleared for each person by the first message they can see
+ *    (never by one from someone hiding from them; [consumePsyncGroupInInbox]).
  */
 
 /**
@@ -294,9 +295,13 @@ private fun Connection.coupleActivelyLinked(trio: PsyncGroupTrio): Boolean =
     }
 
 /**
- * A MATCH side effect of one of the trio's pairs is still undelivered (`match_side_effect_outbox`): the group's
- * creation is still owed. Once every such effect was delivered, the delivery already decided between the group
- * and the 1:1s, and a later lookup must never re-decide it (the gates are not stable over time).
+ * The group's creation is still owed: a MATCH side effect of one of the trio's pairs is still undelivered
+ * (`match_side_effect_outbox`), and no pair of the trio has a 1:1 yet. Once every such effect was delivered,
+ * the delivery already decided between the group and the 1:1s, and a later lookup must never re-decide it (the
+ * gates are not stable over time). The 1:1 check covers a fallback delivery that opened the 1:1s and then
+ * failed a later step (the push write), leaving its row undelivered, and a row the drainer gave up on after
+ * opening them; a Grid 1:1 the pair already had also makes the lookup wait for the delivery (the client's
+ * fallback then reuses that 1:1, minting nothing).
  */
 private fun Connection.psyncGroupDeliveryPending(trio: PsyncGroupTrio): Boolean =
     prepareStatement(
@@ -312,14 +317,24 @@ private fun Connection.psyncGroupDeliveryPending(trio: PsyncGroupTrio): Boolean 
                   OR (m.user_a = LEAST(?::uuid, ?::uuid) AND m.user_b = GREATEST(?::uuid, ?::uuid))
               )
         )
+        AND NOT EXISTS (
+            SELECT 1
+            FROM direct_conversations dc
+            WHERE (LEAST(dc.user_a_id, dc.user_b_id) = LEAST(?::uuid, ?::uuid)
+                   AND GREATEST(dc.user_a_id, dc.user_b_id) = GREATEST(?::uuid, ?::uuid))
+               OR (LEAST(dc.user_a_id, dc.user_b_id) = LEAST(?::uuid, ?::uuid)
+                   AND GREATEST(dc.user_a_id, dc.user_b_id) = GREATEST(?::uuid, ?::uuid))
+        )
         """.trimIndent(),
     ).use { statement ->
         var index = 1
-        for (partner in trio.partners) {
-            statement.setObject(index++, partner)
-            statement.setObject(index++, trio.targetUserId)
-            statement.setObject(index++, partner)
-            statement.setObject(index++, trio.targetUserId)
+        repeat(2) {
+            for (partner in trio.partners) {
+                statement.setObject(index++, partner)
+                statement.setObject(index++, trio.targetUserId)
+                statement.setObject(index++, partner)
+                statement.setObject(index++, trio.targetUserId)
+            }
         }
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }

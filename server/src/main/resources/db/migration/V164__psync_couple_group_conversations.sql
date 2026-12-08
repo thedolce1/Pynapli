@@ -41,7 +41,8 @@ CREATE INDEX idx_psync_session_matches_together_target
 -- The new-matches rail for a Psync couple group (ConversationDto.newMatch), keyed on the conversation
 -- rather than a match: the target has two matches in the group but exactly one rail item. Same rule as
 -- match_inbox_acknowledgements (V115): rail_cleared = true is durable (written for all three people when a
--- message becomes visible, or for the opener alone when they open a group that already has messages);
+-- message becomes visible, only for its sender while the sender hides from anyone, or for the opener
+-- alone when they open a group that already has messages they can see);
 -- false records an open of the still-empty group.
 CREATE TABLE psync_group_rail_acknowledgements (
     conversation_id UUID NOT NULL REFERENCES psync_match_conversations(conversation_id) ON DELETE CASCADE,

@@ -94,7 +94,8 @@ start in a group without an invite.
   (`MatchCelebrationDto.conversationId`), the Psync recap (`PsyncMatchDto.conversationId`) and the
   Activity match row (`ActivityEventDto.conversationId`) name the group, only to an active member of it,
   and when several groups hold the pair, the newest live one the viewer is in. If the group is still
-  owed (a MATCH effect of the trio not yet delivered: the fast path failed and the drainer hasn't run),
+  owed (a MATCH effect of the trio not yet delivered: the fast path failed and the drainer hasn't run;
+  and no pair of the trio has a 1:1, which a fallback delivery that failed a later step would have opened),
   the response, moment and recap lookups first run the same idempotent, locked opener (and its gates),
   so "Send a message" never mints a 1:1 beside a group the drainer makes a moment later; once delivery
   ran, a lookup never re-decides (it never makes a group beside 1:1s delivery opened). Delivery opens the

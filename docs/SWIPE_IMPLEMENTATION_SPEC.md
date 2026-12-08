@@ -1396,6 +1396,8 @@ people, the actor's match conversation in Messages, and the match push to the ta
 - Every delivery step is idempotent (Activity rows are unique per pair and type, the conversation
   is get-or-create, the push carries an idempotency key), so the fast path and the drainer never
   duplicate. An unmatch deletes the match and any undelivered announcement with it.
+- A MATCH effect opens the match conversation (or the P-8 Psync couple group) before it writes the
+  match Activity row, so an Activity row never exists ahead of the conversation it may name.
 - Opening the match conversation now reports failures (it used to swallow them) so the outbox can
   retry it. The push is still best effort: the notification service logs and drops its own write
   errors, so the outbox cannot retry a lost push.
