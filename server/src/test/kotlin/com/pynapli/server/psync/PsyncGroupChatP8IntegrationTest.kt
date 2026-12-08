@@ -19,6 +19,7 @@ import com.pynapli.server.swipe.MatchCelebrationService
 import com.pynapli.server.swipe.MatchSideEffect
 import com.pynapli.server.swipe.MatchSideEffectDelivery
 import com.pynapli.server.swipe.MatchSideEffectKind
+import com.pynapli.server.swipe.SwipeException
 import com.pynapli.server.swipe.SwipeService
 import com.pynapli.server.swipe.dealtRequest
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -520,6 +521,188 @@ class PsyncGroupChatP8IntegrationTest :
             }
         }
 
+        "T's Unmatch counts only partners still in the group: A left, so only B's match ends and A's match and 1:1 stay" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+                // With both partners in it, T's Unmatch ends both (the client shows the couple copy, no report).
+                assertTrue(messaging.getConversationDetail(t, group).conversation.unmatchEndsPsyncMatch)
+                assertTrue(!messaging.getConversationDetail(a, group).conversation.unmatchEndsPsyncMatch, "a partner's Unmatch ends one match")
+                val oneToOne =
+                    messaging
+                        .createDirectConversation(a, CreateDirectConversationRequestDto(targetUserId = t.toString(), origin = "grid"))
+                        .conversation.conversationId
+                messaging.sendMessage(a, oneToOne, SendMessageRequestDto(body = "Hi from the Grid"))
+
+                // A leaves the group (not an unmatch): A's match with T stands.
+                messaging.leaveConversation(a, group)
+                val detail = messaging.getConversationDetail(t, group).conversation
+                assertEquals(b.toString(), detail.matchedUserId, "only a partner still in the group is named")
+                assertTrue(!detail.unmatchEndsPsyncMatch, "one partner left in it: the named copy, which ends one match")
+
+                // Even a stale client naming A ends only the match with B, the partner still in the group.
+                assertTrue(swipe(messaging).unmatch(t, UnmatchRequestDto(a.toString(), conversationId = group)).unmatched)
+
+                assertEquals(1, dataSource.p8Count("SELECT COUNT(*) FROM matches WHERE user_a = LEAST(?::uuid, ?::uuid) AND user_b = GREATEST(?::uuid, ?::uuid)", a, t, a, t))
+                assertEquals(0, dataSource.p8Count("SELECT COUNT(*) FROM matches WHERE user_a = LEAST(?::uuid, ?::uuid) AND user_b = GREATEST(?::uuid, ?::uuid)", b, t, b, t))
+                assertEquals(0, dataSource.p8Count("SELECT COUNT(*) FROM swipe_unmatches WHERE user_a = LEAST(?::uuid, ?::uuid) AND user_b = GREATEST(?::uuid, ?::uuid)", a, t, a, t))
+                assertTrue(messaging.listed(a, oneToOne), "A's 1:1 with T stays")
+                assertTrue(messaging.listed(t, oneToOne))
+                messaging.sendMessage(t, oneToOne, SendMessageRequestDto(body = "Still here"))
+                assertTrue(!messaging.listed(t, group), "no partner left in the group: gone")
+            }
+        }
+
+        "someone outside the group passing its id to Unmatch only ends their own pair" {
+            runBlocking {
+                val (a, b, t, c) = seed("Ava", "Ben", "Tess", "Cleo")
+                togetherMatch(a, b, t)
+                dataSource.insertMatch(c, t)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+
+                assertTrue(swipe(messaging).unmatch(c, UnmatchRequestDto(t.toString(), conversationId = group)).unmatched)
+
+                assertEquals(0, dataSource.p8Count("SELECT COUNT(*) FROM matches WHERE user_a = LEAST(?::uuid, ?::uuid) AND user_b = GREATEST(?::uuid, ?::uuid)", c, t, c, t))
+                assertEquals(2, dataSource.p8Count("SELECT COUNT(*) FROM matches WHERE ? IN (user_a, user_b)", t), "A-T and B-T stand")
+                assertEquals(3, dataSource.p8ActiveParticipants(UUID.fromString(group)))
+                for (person in listOf(a, b, t)) assertTrue(messaging.listed(person, group), "still listed for $person")
+                // Nor naming a partner: C has no match with A, so it is C's own (absent) pair, refused as such.
+                val refusal = assertFailsWith<SwipeException> { swipe(messaging).unmatch(c, UnmatchRequestDto(a.toString(), conversationId = group)) }
+                assertEquals("MATCH_NOT_FOUND", refusal.code)
+                assertEquals(2, dataSource.p8Count("SELECT COUNT(*) FROM matches WHERE ? IN (user_a, user_b)", t))
+            }
+        }
+
+        // ---- Stale trios, unlinked couples, a group still owed ----------------------------------------
+
+        "after A relinks from X to B and matches T together again, A's lookups name the new group, else the old one A is still in" {
+            runBlocking {
+                val (a, x, t, b) = seed("Ava", "Xan", "Tess", "Ben")
+                togetherMatch(a, x, t)
+                val messaging = messaging()
+                val old = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(x, t)).conversationId
+                dataSource.p8Unlink(a, x)
+                // The new couple's together match with the same target (A and T are already matched).
+                val later = dataSource.p8SeedSession(a, b, t)
+                dataSource.insertMatch(b, t)
+                dataSource.p8Exec(
+                    "INSERT INTO psync_session_matches (id, session_id, target_user_id, kind, owner_user_id, match_id) VALUES (?, ?, ?, 'together', NULL, NULL)",
+                    UUID.randomUUID(),
+                    later,
+                    t,
+                )
+
+                val fresh = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(b, t))
+                assertTrue(fresh.created)
+                assertTrue(fresh.conversationId != old)
+                assertEquals(fresh.conversationId, messaging.findPsyncGroupConversationId(a, t), "A: the newest live group A is in")
+                assertEquals(fresh.conversationId, messaging.findPsyncGroupConversationId(t, a), "T: the same")
+                assertEquals(old, messaging.findPsyncGroupConversationId(x, t), "X only ever had the old one")
+
+                // A leaves the new group: A's lookup falls back to the old group A is still in, not a dead trio.
+                messaging.leaveConversation(a, fresh.conversationId.toString())
+                assertEquals(old, messaging.findPsyncGroupConversationId(a, t))
+            }
+        }
+
+        "a couple who unlinked before delivery gets the 1:1s, no group; a group made before an unlink stays" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                dataSource.p8Unlink(a, b)
+                val messaging = messaging()
+
+                delivery(messaging).deliver(matchEffect(a, t))
+                delivery(messaging).deliver(matchEffect(b, t))
+
+                assertEquals(0, dataSource.p8PsyncGroupsOf(a, b, t))
+                assertEquals(1, dataSource.p8SwipeOneToOnes(a, t))
+                assertEquals(1, dataSource.p8SwipeOneToOnes(b, t))
+
+                val (c, d, u) = seed("Cleo", "Dan", "Uma")
+                togetherMatch(c, d, u)
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(c, u)).conversationId.toString()
+                dataSource.p8Unlink(c, d)
+                for (person in listOf(c, d, u)) assertTrue(messaging.listed(person, group), "still listed for $person after the unlink")
+            }
+        }
+
+        "a lookup makes a group still owed (its MATCH effect undelivered), but never one whose delivery already ran" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                val messaging = messaging()
+                val celebrations =
+                    MatchCelebrationService(
+                        JdbcMatchCelebrationRepository(dataSource),
+                        psyncGroupConversationLookup = messaging.psyncGroupConversationLookup,
+                    )
+
+                // Delivered already (whatever it decided): the lookup makes nothing.
+                val delivered = dataSource.p8OutboxMatch(a, t, delivered = true)
+                assertNull(messaging.resolvePsyncGroupConversationId(a, t))
+                assertEquals(0, dataSource.p8PsyncGroupsOf(a, b, t))
+
+                // The fast path failed: the effect is still owed. The match moment's lookup opens the group first.
+                dataSource.p8Exec("UPDATE match_side_effect_outbox SET delivered_at = NULL WHERE id = ?", delivered)
+                val moment = celebrations.listUncelebrated(b).items.single()
+                assertEquals(1, dataSource.p8PsyncGroupsOf(a, b, t))
+                val group = assertNotNull(messaging.findPsyncGroupConversationId(b, t)).toString()
+                assertEquals(group, moment.conversationId)
+                // The drainer then finds it (no 1:1 minted beside it).
+                delivery(messaging).deliver(matchEffect(a, t))
+                assertEquals(1, dataSource.p8PsyncGroupsOf(a, b, t))
+                assertEquals(0, dataSource.p8SwipeOneToOnes(a, t) + dataSource.p8SwipeOneToOnes(b, t))
+            }
+        }
+
+        "a still-owed group the gates refuse: the lookup answers null and makes nothing" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                dataSource.p8Exec("INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id) VALUES (?, ?, ?)", UUID.randomUUID(), t, a)
+                dataSource.p8OutboxMatch(b, t, delivered = false)
+                val messaging = messaging()
+
+                assertNull(messaging.resolvePsyncGroupConversationId(b, t))
+                assertEquals(0, dataSource.p8PsyncGroupsOf(a, b, t))
+                assertEquals(0, dataSource.p8SwipeOneToOnes(b, t), "the lookup never opens 1:1s; the delivery does")
+            }
+        }
+
+        "a message from someone hiding from the viewer never clears the viewer's rail item" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+                // B hides from T after the group was made.
+                dataSource.p8Exec(
+                    "INSERT INTO contact_blocks (id, blocker_user_id, email_token, target_token) VALUES (?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    b,
+                    "email-token-${UUID.randomUUID()}",
+                    tokens.targetToken(t),
+                )
+
+                messaging.sendMessage(b, group, SendMessageRequestDto(body = "Hi"))
+
+                assertEquals(listOf(group), messaging.newMatchItems(t), "T can't see B's message: still a new match")
+                assertTrue(messaging.newMatchItems(a).isEmpty(), "A sees it")
+                assertTrue(messaging.newMatchItems(b).isEmpty(), "the sender's own item clears")
+                // Opening it doesn't clear T's item either (nothing T can see was posted).
+                messaging.markConversationRead(t, group)
+                assertEquals(listOf(group), messaging.newMatchItems(t))
+
+                // A message T can see clears T's item.
+                messaging.sendMessage(a, group, SendMessageRequestDto(body = "Hey"))
+                assertTrue(messaging.newMatchItems(t).isEmpty())
+            }
+        }
+
         // ---- Partner offers --------------------------------------------------------------------------
 
         "partner offers in the group: neither partner is offered the other; T is offered their own partner" {
@@ -761,3 +944,40 @@ private fun DataSource.p8Uuid(
             }
         }
     }
+
+/** The couple unlink (both directions of the link end). */
+private fun DataSource.p8Unlink(
+    a: UUID,
+    b: UUID,
+) = p8Exec(
+    """
+    UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now(), updated_at = now()
+    WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)
+    """.trimIndent(),
+    a,
+    b,
+    b,
+    a,
+)
+
+/** A MATCH side effect in the outbox for the match of [actor] and [target], delivered or still owed; its id. */
+private fun DataSource.p8OutboxMatch(
+    actor: UUID,
+    target: UUID,
+    delivered: Boolean,
+): UUID {
+    val id = UUID.randomUUID()
+    p8Exec(
+        """
+        INSERT INTO match_side_effect_outbox
+            (id, kind, actor_user_id, target_user_id, match_id, created_at, next_attempt_at, delivered_at)
+        VALUES (?, 'match', ?, ?, ?, now(), now(), CASE WHEN ? THEN now() ELSE NULL END)
+        """.trimIndent(),
+        id,
+        actor,
+        target,
+        p8MatchId(actor, target),
+        delivered,
+    )
+    return id
+}
