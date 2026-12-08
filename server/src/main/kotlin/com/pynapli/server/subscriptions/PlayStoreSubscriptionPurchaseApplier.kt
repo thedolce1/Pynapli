@@ -6,9 +6,12 @@ import java.util.UUID
 internal class PlayStoreSubscriptionPurchaseApplier(
     private val repository: SubscriptionRepository,
     private val invalidateEntitlement: (UUID) -> Unit,
-    // M2/R2 (RT-2): runs after a subscription is stored as revoked (a refund, a voided purchase, a
-    // revocation Google reports): claws back the included units and ends the Travel it paid for.
-    private val onRevoked: suspend (UUID) -> Unit = {},
+    // M2/R2 (RT-2): runs after a subscription is stored as revoked; ends the Travel the plan no longer
+    // holds. `clawBack` is true only for a real refund of the current period (Google reports
+    // SUBSCRIPTION_STATE_REVOKED, or a voided purchase of the subscription's latest order): only then are
+    // the period's unspent included units forfeited (irreversible). An Invalid verification (HTTP
+    // 400/404, product mismatch) or a voided old renewal order revokes as before, without forfeiting.
+    private val onRevoked: suspend (userId: UUID, clawBack: Boolean) -> Unit = { _, _ -> },
 ) {
     suspend fun applyVerifiedPurchase(
         userId: UUID,
@@ -33,7 +36,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(userId)
-        if (subscription.status == "revoked") onRevoked(userId)
+        if (subscription.status == "revoked") onRevoked(userId, true)
         return subscription
     }
 
@@ -43,6 +46,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
         orderId: String? = null,
         externalStatus: String,
         verifiedAt: Instant,
+        clawBack: Boolean = false,
     ): SubscriptionRecord {
         val subscription =
             repository.upsertVerifiedPlayStoreSubscriptionPurchase(
@@ -60,7 +64,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(stored.userId)
-        onRevoked(stored.userId)
+        onRevoked(stored.userId, clawBack)
         return subscription
     }
 }

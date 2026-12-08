@@ -8,6 +8,7 @@ import com.pynapli.shared.network.dto.SubmitPlayStoreSubscriptionPurchaseRequest
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionInventoryResponseDto
 import com.pynapli.shared.network.dto.SubscriptionPurchaseSyncResponseDto
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -30,6 +31,7 @@ class SubscriptionService(
     // TravelPlanEnforcement.endUnheldFor; readers already ignore such rows (V166).
     private val onPlanLost: suspend (Collection<UUID>) -> Unit = {},
 ) {
+    private val logger = LoggerFactory.getLogger(SubscriptionService::class.java)
     private val entitlementCache =
         SubscriptionEntitlementCache(
             ttl = entitlementCacheTtl,
@@ -39,7 +41,7 @@ class SubscriptionService(
         PlayStoreSubscriptionPurchaseApplier(
             repository = repository,
             invalidateEntitlement = entitlementCache::invalidate,
-            onRevoked = { userId -> afterSubscriptionRevoked(userId) },
+            onRevoked = { userId, clawBack -> afterSubscriptionRevoked(userId, clawBack) },
         )
     private val playStoreRtdnProcessor =
         PlayStoreRtdnProcessor(
@@ -150,25 +152,42 @@ class SubscriptionService(
     }
 
     /**
-     * M2 + R2 (RT-2): a subscription was just stored as revoked (refund, voided purchase, revocation).
-     * For the subscriber and every partner it covered: re-read the plan, claw back the unspent included
-     * units it granted (and a running Boost they paid for) where the plan no longer includes them, then
-     * end Travel the plan no longer holds. Purchased units and Boosts stand. Idempotent, so a repeated
-     * notification changes nothing.
+     * M2 + R2 (RT-2): a subscription was just stored as revoked. For the subscriber and every partner it
+     * covered: when [clawBack] (a real refund of the current period: Google's REVOKED state, or a voided
+     * purchase of the latest order), re-read the plan and claw back the unspent included units it granted
+     * (and a running Boost they paid for) where the plan no longer includes them; then, always, end Travel
+     * the plan no longer holds. Purchased units and Boosts stand. Idempotent, so a repeated notification
+     * changes nothing.
+     *
+     * Never throws: it runs inside an RTDN (before the event is marked processed) and inside the sync
+     * worker's batch loop, and a failure here must neither abort the batch nor fail the notification
+     * after the revoke itself was stored. A failed clawback is logged at error level (no identifiers)
+     * for ops to reconcile; it is not retried.
      */
-    private suspend fun afterSubscriptionRevoked(subscriberUserId: UUID) {
-        val affected = (listOf(subscriberUserId) + repository.listLinkedPartnerUserIds(subscriberUserId)).distinct()
+    private suspend fun afterSubscriptionRevoked(
+        subscriberUserId: UUID,
+        clawBack: Boolean,
+    ) {
+        val affected =
+            runCatching { (listOf(subscriberUserId) + repository.listLinkedPartnerUserIds(subscriberUserId)).distinct() }
+                .onFailure { error -> logger.error("Revocation follow-up could not list covered partners", error) }
+                .getOrDefault(listOf(subscriberUserId))
         affected.forEach { entitlementActions.invalidateEntitlement(it) }
-        val now = clock.instant()
-        for (userId in affected) {
-            val entitlement = entitlementActions.getEntitlement(userId)
-            repository.forfeitIncludedAllowances(
-                userId = userId,
-                allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(entitlement, type) },
-                now = now,
-            )
+        if (clawBack) {
+            val now = clock.instant()
+            for (userId in affected) {
+                runCatching {
+                    val entitlement = entitlementActions.getEntitlement(userId)
+                    repository.forfeitIncludedAllowances(
+                        userId = userId,
+                        allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(entitlement, type) },
+                        now = now,
+                    )
+                }.onFailure { error -> logger.error("Refund clawback of included units failed; needs manual reconcile", error) }
+            }
         }
         runCatching { onPlanLost(affected) }
+            .onFailure { error -> logger.warn("Ending Travel after a revocation failed; the sweep will retry", error) }
     }
 
     fun getInventory(): SubscriptionInventoryResponseDto = SubscriptionCatalog.inventory()

@@ -243,6 +243,9 @@ data class PlayStoreSubscriptionVerificationCandidate(
     val status: String,
     val currentPeriodStart: Instant,
     val currentPeriodEnd: Instant,
+    // The subscription's latest Play order id as last verified (subscriptions.external_order_id), so a
+    // voided-purchase notification can tell a refund of the current period from one of an old renewal.
+    val latestOrderId: String? = null,
 )
 
 data class PlayStoreRtdnEventInsert(

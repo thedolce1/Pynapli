@@ -18,19 +18,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * RT-2 (red team M2): a store refund or revocation of a subscription takes back what it granted and
- * was not yet spent. The subscriber's and the covered partner's unspent included units are forfeited
- * for the period, a running Boost paid from the included allowance ends, purchased units and a Boost
- * bought separately stand, Travel is ended (onPlanLost), and a repeated notification changes nothing.
+ * RT-2 (red team M2): a store refund of the current period (a voided purchase of the latest order, or
+ * Google's REVOKED state) takes back what it granted and was not yet spent. Other revocations (an
+ * Invalid verification, a voided old renewal order) revoke as before without forfeiting. On a refund
+ * the subscriber's and the covered partner's unspent included units are forfeited for the period, a
+ * running Boost paid from the included allowance ends, purchased units and a Boost bought separately
+ * stand, Travel is re-checked (onPlanLost), and a repeated notification changes nothing.
  */
 class SubscriptionRefundClawbackIntegrationTest {
     private val dataSource = PynapliTestDatabase.dataSource
     private val clock = RefundTestClock(Instant.parse("2026-11-02T10:00:00Z"))
     private val planLost = mutableListOf<UUID>()
+    private val verifier = ScriptedPlayStoreVerifier()
     private val service =
         SubscriptionService(
             repository = JdbcSubscriptionRepository(dataSource),
             clock = clock,
+            playStorePurchaseVerifier = verifier,
             entitlementCacheTtl = Duration.ZERO,
             onPlanLost = { userIds -> planLost.addAll(userIds) },
         )
@@ -39,6 +43,7 @@ class SubscriptionRefundClawbackIntegrationTest {
     fun reset() {
         PynapliTestDatabase.reset()
         planLost.clear()
+        verifier.result = PlayStorePurchaseVerificationResult.VerificationUnavailable
     }
 
     @Test
@@ -118,11 +123,89 @@ class SubscriptionRefundClawbackIntegrationTest {
             assertEquals(1, activeBoostCount(member), "a Boost the member paid for separately stands")
         }
 
+    @Test
+    fun aVoidedOldRenewalOrderRevokesButDoesNotClawBack() =
+        runBlocking<Unit> {
+            val member = user()
+            val token = playSubscription(member, SubscriptionTier.SELECT)
+            service.activateBoost(member)
+            assertEquals(1, activeBoostCount(member))
+
+            // A refund of last month's order, not the current period's.
+            refund(token, "refund-old-order", orderId = OLD_ORDER)
+
+            assertEquals("revoked", subscriptionStatus(token), "the revoke itself is unchanged")
+            assertEquals(1, activeBoostCount(member), "the included Boost is not ended")
+            assertEquals(0, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertTrue(includedWithheld(member) > 0, "withheld, not forfeited: they return with a plan")
+            assertTrue(planLost.contains(member), "Travel is still re-checked")
+        }
+
+    @Test
+    fun anInvalidSyncResultRevokesButDoesNotClawBack() =
+        runBlocking<Unit> {
+            val member = user()
+            val token = playSubscription(member, SubscriptionTier.SELECT)
+            service.activateBoost(member)
+            verifier.result = PlayStorePurchaseVerificationResult.Invalid("PURCHASE_NOT_FOUND")
+
+            service.syncDuePlayStoreSubscriptions()
+
+            assertEquals("revoked", subscriptionStatus(token))
+            assertEquals(1, activeBoostCount(member), "the included Boost is not ended")
+            assertEquals(0, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertTrue(includedWithheld(member) > 0, "withheld, not forfeited")
+            assertTrue(planLost.contains(member))
+        }
+
+    @Test
+    fun aRevokedStateFromGoogleClawsBack() =
+        runBlocking<Unit> {
+            val member = user()
+            val token = playSubscription(member, SubscriptionTier.SELECT)
+            service.activateBoost(member)
+            verifier.result =
+                PlayStorePurchaseVerificationResult.Verified(
+                    VerifiedPlayStoreSubscriptionPurchase(
+                        productId = SubscriptionProductId.PLAY_SELECT_MONTHLY,
+                        purchaseToken = token,
+                        latestOrderId = LATEST_ORDER,
+                        subscriptionState = "SUBSCRIPTION_STATE_REVOKED",
+                        acknowledgementState = null,
+                        currentPeriodStart = clock.instant().minus(Duration.ofHours(1)),
+                        currentPeriodEnd = clock.instant().plus(Duration.ofDays(30)),
+                    ),
+                )
+
+            service.handlePlayStoreRealTimeDeveloperNotification(
+                PlayStoreRtdnEnvelope(
+                    messageId = "revoked-state",
+                    rawPayload = "{}",
+                    notification =
+                        PlayStoreDeveloperNotificationDto(
+                            packageName = "com.pynapli.app",
+                            subscriptionNotification =
+                                PlayStoreSubscriptionNotificationDto(
+                                    notificationType = 12,
+                                    purchaseToken = token,
+                                    subscriptionId = SubscriptionProductId.PLAY_SELECT_MONTHLY,
+                                ),
+                        ),
+                ),
+            )
+
+            assertEquals("revoked", subscriptionStatus(token))
+            assertEquals(0, activeBoostCount(member), "the included Boost ends")
+            assertEquals(0, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(0, includedWithheld(member), "forfeited")
+        }
+
     // ---- Helpers --------------------------------------------------------------------------------
 
     private suspend fun refund(
         purchaseToken: String,
         messageId: String,
+        orderId: String = LATEST_ORDER,
     ) {
         service.handlePlayStoreRealTimeDeveloperNotification(
             PlayStoreRtdnEnvelope(
@@ -134,7 +217,7 @@ class SubscriptionRefundClawbackIntegrationTest {
                         voidedPurchaseNotification =
                             PlayStoreVoidedPurchaseNotificationDto(
                                 purchaseToken = purchaseToken,
-                                orderId = "GPA.0000-0000-0000-0002",
+                                orderId = orderId,
                                 productType = 1,
                                 refundType = 1,
                             ),
@@ -179,15 +262,16 @@ class SubscriptionRefundClawbackIntegrationTest {
         update(
             """
             INSERT INTO subscriptions (
-                id, user_id, platform, external_subscription_id, external_product_id, tier, status,
+                id, user_id, platform, external_subscription_id, external_product_id, external_order_id, tier, status,
                 current_period_start, current_period_end
             )
-            VALUES (?, ?, 'play_store', ?, ?, ?, 'active', ?, ?)
+            VALUES (?, ?, 'play_store', ?, ?, ?, ?, 'active', ?, ?)
             """.trimIndent(),
             UUID.randomUUID(),
             userId,
             token,
             SubscriptionProductId.PLAY_SELECT_MONTHLY,
+            LATEST_ORDER,
             tier,
             Timestamp.from(clock.instant().minus(Duration.ofHours(1))),
             Timestamp.from(clock.instant().plus(Duration.ofDays(30))),
@@ -246,6 +330,17 @@ class SubscriptionRefundClawbackIntegrationTest {
             Timestamp.from(clock.instant()),
         )
 
+    private fun subscriptionStatus(purchaseToken: String): String =
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("SELECT status FROM subscriptions WHERE external_subscription_id = ?").use { statement ->
+                statement.setString(1, purchaseToken)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getString(1)
+                }
+            }
+        }
+
     private fun update(
         sql: String,
         vararg params: Any,
@@ -271,6 +366,21 @@ class SubscriptionRefundClawbackIntegrationTest {
                 }
             }
         }
+}
+
+private const val LATEST_ORDER = "GPA.0000-0000-0000-0002..1"
+private const val OLD_ORDER = "GPA.0000-0000-0000-0002..0"
+
+/** A Play verifier whose answer the test sets. */
+private class ScriptedPlayStoreVerifier : PlayStorePurchaseVerifier {
+    @Volatile
+    var result: PlayStorePurchaseVerificationResult = PlayStorePurchaseVerificationResult.VerificationUnavailable
+
+    override suspend fun verifySubscriptionPurchase(
+        packageName: String,
+        productId: String,
+        purchaseToken: String,
+    ): PlayStorePurchaseVerificationResult = result
 }
 
 /** A clock the test moves by hand. */

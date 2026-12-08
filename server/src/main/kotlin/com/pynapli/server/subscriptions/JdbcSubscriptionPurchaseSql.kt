@@ -200,6 +200,7 @@ private val LIST_PLAY_STORE_SUBSCRIPTIONS_DUE_FOR_VERIFICATION_QUERY =
            status,
            current_period_start,
            current_period_end,
+           external_order_id,
            last_verified_at
     FROM subscriptions
     WHERE platform = 'play_store'
@@ -232,7 +233,8 @@ private val FIND_PLAY_STORE_SUBSCRIPTION_BY_PURCHASE_TOKEN_QUERY =
            tier,
            status,
            current_period_start,
-           current_period_end
+           current_period_end,
+           external_order_id
     FROM subscriptions
     WHERE platform = 'play_store'
       AND external_subscription_id = ?

@@ -22,6 +22,7 @@ internal fun ResultSet.toPlayStoreSubscriptionVerificationCandidate(): PlayStore
         status = getString("status"),
         currentPeriodStart = getTimestamp("current_period_start").toInstant(),
         currentPeriodEnd = getTimestamp("current_period_end").toInstant(),
+        latestOrderId = getString("external_order_id"),
     )
 
 internal fun ResultSet.toStoredEntitlementRecord(): StoredEntitlementRecord =

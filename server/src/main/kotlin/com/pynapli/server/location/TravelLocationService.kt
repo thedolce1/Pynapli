@@ -40,8 +40,10 @@ class TravelLocationService(
      */
     suspend fun getCurrent(viewerUserId: UUID): TravelLocationDto? {
         // Read is open to all tiers — paid-tier gating only matters for SET.
-        // Free users always read null because they can't have an active row.
-        return repository.findActive(viewerUserId)?.toDto()
+        // RT-2 (R2): the owner sees what everyone else sees: a row whose plan lapsed (beyond V167's
+        // one-hour renewal buffer) reads as off, even while the sweep keeps it for three days in case
+        // the renewal lands, in which case it reads as on again.
+        return repository.findActiveHeld(viewerUserId)?.toDto()
     }
 
     suspend fun set(

@@ -10,8 +10,8 @@ interface TravelLocationRepository {
     /**
      * [findActive], but only while the owner's current plan can hold Travel (RT-2, R2:
      * `pynapli_travel_held`, V166). What discovery and reach read: a lapsed, refunded or unlinked
-     * member's row counts for nobody, even before it is ended. The owner's own view and the trip
-     * bookkeeping use [findActive]. Default: [findActive] (fakes without a plan model).
+     * member's row counts for nobody, even before it is ended; the owner's own view reads it too
+     * (V167). Trip bookkeeping uses [findActive]. Default: [findActive] (fakes without a plan model).
      */
     suspend fun findActiveHeld(userId: UUID): TravelLocationRecord? = findActive(userId)
 
