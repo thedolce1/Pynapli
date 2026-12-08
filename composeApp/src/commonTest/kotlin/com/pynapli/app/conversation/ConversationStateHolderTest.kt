@@ -394,7 +394,12 @@ class ConversationStateHolderTest {
 
             assertEquals(emptyList(), repository.createdDirectTargets)
             assertEquals("psync-group-1", repository.detailRequests.first())
-            assertEquals("psync-group-1", stateHolder.state.value.detail?.conversation?.conversationId)
+            assertEquals(
+                "psync-group-1",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
         }
 
     @Test

@@ -133,8 +133,7 @@ class PsyncGroupChatP8IntegrationTest :
             conversationId: String,
         ): Boolean = listConversations(viewer).items.any { it.conversationId == conversationId }
 
-        suspend fun MessagingService.newMatchItems(viewer: UUID): List<String> =
-            listConversations(viewer).items.filter { it.newMatch == true }.map { it.conversationId }
+        suspend fun MessagingService.newMatchItems(viewer: UUID): List<String> = listConversations(viewer).items.filter { it.newMatch == true }.map { it.conversationId }
 
         // ---- Creation: the three paths -------------------------------------------------------------
 
@@ -160,13 +159,34 @@ class PsyncGroupChatP8IntegrationTest :
                         repository = JdbcPsyncSessionRepository(dataSource),
                         psyncGroupConversationLookup = messaging.psyncGroupConversationLookup,
                     )
-                assertEquals(group, recaps.getRecap(sessionId, a).togetherMatches.single().conversationId)
-                assertEquals(group, recaps.getRecap(sessionId, b).togetherMatches.single().conversationId)
+                assertEquals(
+                    group,
+                    recaps
+                        .getRecap(sessionId, a)
+                        .togetherMatches
+                        .single()
+                        .conversationId,
+                )
+                assertEquals(
+                    group,
+                    recaps
+                        .getRecap(sessionId, b)
+                        .togetherMatches
+                        .single()
+                        .conversationId,
+                )
 
                 // A leaves (unmatching T from the group): A's recap never names the group again; B's still does.
                 swipe(messaging).unmatch(a, UnmatchRequestDto(t.toString(), conversationId = group))
                 assertTrue(recaps.getRecap(sessionId, a).togetherMatches.none { it.conversationId == group })
-                assertEquals(group, recaps.getRecap(sessionId, b).togetherMatches.single().conversationId)
+                assertEquals(
+                    group,
+                    recaps
+                        .getRecap(sessionId, b)
+                        .togetherMatches
+                        .single()
+                        .conversationId,
+                )
             }
         }
 
@@ -512,7 +532,14 @@ class PsyncGroupChatP8IntegrationTest :
 
                 assertNull(messaging.markConversationRead(a, group).partnerOffers?.bringPartner)
                 assertNull(messaging.markConversationRead(b, group).partnerOffers?.bringPartner)
-                assertEquals(r.toString(), messaging.markConversationRead(t, group).partnerOffers?.bringPartner?.partnerUserId)
+                assertEquals(
+                    r.toString(),
+                    messaging
+                        .markConversationRead(t, group)
+                        .partnerOffers
+                        ?.bringPartner
+                        ?.partnerUserId,
+                )
             }
         }
 
@@ -534,14 +561,35 @@ class PsyncGroupChatP8IntegrationTest :
                 val targetMoments = celebrations.listUncelebrated(t).items
                 assertTrue(targetMoments.isNotEmpty())
                 assertTrue(targetMoments.all { it.conversationId == group })
-                assertEquals(group, celebrations.listUncelebrated(a).items.single().conversationId)
-                assertEquals(group, celebrations.listUncelebrated(b).items.single().conversationId)
+                assertEquals(
+                    group,
+                    celebrations
+                        .listUncelebrated(a)
+                        .items
+                        .single()
+                        .conversationId,
+                )
+                assertEquals(
+                    group,
+                    celebrations
+                        .listUncelebrated(b)
+                        .items
+                        .single()
+                        .conversationId,
+                )
 
                 // A leaves (unmatching T): the lookup no longer names the group to A, only to B and T.
                 swipe(messaging).unmatch(a, UnmatchRequestDto(t.toString(), conversationId = group))
                 assertNull(messaging.findPsyncGroupConversationId(a, t))
                 assertNull(messaging.findPsyncGroupConversationId(a, b), "the couple are never each other's counterpart")
-                assertEquals(group, celebrations.listUncelebrated(b).items.single().conversationId)
+                assertEquals(
+                    group,
+                    celebrations
+                        .listUncelebrated(b)
+                        .items
+                        .single()
+                        .conversationId,
+                )
             }
         }
     })

@@ -273,7 +273,16 @@ class ConversationStateHolder(
     /** The unmatch request itself, with [ConversationUiState.isUnmatching] already set. */
     private suspend fun finishUnmatch(targetUserId: String): Boolean =
         // P-8: the open conversation goes with it, so in a Psync couple group the target ends both matches.
-        when (val result = repository.unmatch(targetUserId, conversationId = _state.value.detail?.conversation?.conversationId)) {
+        when (
+            val result =
+                repository.unmatch(
+                    targetUserId,
+                    conversationId =
+                        _state.value.detail
+                            ?.conversation
+                            ?.conversationId,
+                )
+        ) {
             is AppResult.Success -> {
                 dismiss()
                 true

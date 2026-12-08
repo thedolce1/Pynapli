@@ -356,7 +356,11 @@ class SwipeService(
         // P-8: from a Psync couple group the caller is in, the target unmatches both partners atomically (a
         // partner the target only). Any other conversation id (or none, an older client) is the per-pair
         // unmatch; an id that doesn't parse is ignored the same way.
-        val conversationId = request.conversationId?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val conversationId =
+            request.conversationId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
         val now = clock.instant()
         val outcome =
             conversationId?.let { repository.unmatchInPsyncGroup(viewerUserId, targetUserId, it, now) }
