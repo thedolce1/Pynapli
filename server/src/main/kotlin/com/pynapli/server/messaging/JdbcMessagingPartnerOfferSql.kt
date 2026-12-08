@@ -17,16 +17,15 @@ import java.util.UUID
  *    rule: the owner's partner_visibility allows this viewer
  *    (CoupleVerifiedFilterSql.ownerShowsPartnerToViewer), and the partner is visible, not incognito,
  *    not quarantined/terminated, not hidden by the viewer and not blocked either way with the viewer.
- * Nothing is offered unless the viewer is an active participant of a matched pair's conversation, and
- * nothing at all when:
- *  - a block exists in either direction between any two of the people who would end up together (the
- *    present participants and every candidate). A partner the viewer may not see is never a candidate,
- *    so their blocks never change what the viewer sees;
- *  - the conversation is the later of a Psync together match's two conversations. A together match
- *    (psync_session_matches, with the session's two participants as recorded) opens one conversation
- *    per partner with the target; offers appear only in the one opened first, while both still have
- *    their match. Everyone in a together match already knows the pair, and the rule ignores whether
- *    they are still linked, so it reveals nothing; one partner's solo match never counts.
+ * Nothing is offered unless the viewer is an active participant of a matched pair's conversation, or of a
+ * Psync couple group (P-8) in which the viewer has a match with another active participant; and nothing at
+ * all when a block exists in either direction between any two of the people who would end up together (the
+ * present participants and every candidate). A partner the viewer may not see is never a candidate, so
+ * their blocks never change what the viewer sees.
+ *
+ * A partner already in the conversation (active or invited) is never offered or named: in a Psync couple
+ * group the two partners are both members from the start, so neither is offered the other, while the target
+ * is still offered their own partner (couple + couple reaches four through the ordinary invite and approval).
  */
 internal fun Connection.loadPartnerOffers(
     viewerUserId: UUID,
@@ -111,14 +110,35 @@ private val PARTNER_OFFER_QUERY =
           AND cp.invitation_status IN ('active', 'invited')
     ),
     pair AS (
-        SELECT dc.user_a_id, dc.user_b_id, c.created_at, c.id, args.viewer_id
+        SELECT c.id, args.viewer_id
         FROM args
-        JOIN direct_conversations dc ON dc.conversation_id = args.conversation_id
-        JOIN conversations c ON c.id = dc.conversation_id
-        JOIN matches mt
-          ON LEAST(mt.user_a, mt.user_b) = LEAST(dc.user_a_id, dc.user_b_id)
-         AND GREATEST(mt.user_a, mt.user_b) = GREATEST(dc.user_a_id, dc.user_b_id)
+        JOIN conversations c ON c.id = args.conversation_id
         WHERE EXISTS (SELECT 1 FROM present WHERE user_id = args.viewer_id AND invitation_status = 'active')
+          AND (
+              -- A matched pair's direct conversation (the match survives the switch to a group).
+              EXISTS (
+                  SELECT 1
+                  FROM direct_conversations dc
+                  JOIN matches mt
+                    ON LEAST(mt.user_a, mt.user_b) = LEAST(dc.user_a_id, dc.user_b_id)
+                   AND GREATEST(mt.user_a, mt.user_b) = GREATEST(dc.user_a_id, dc.user_b_id)
+                  WHERE dc.conversation_id = c.id
+              )
+              -- P-8: a Psync couple group (no direct pair): the viewer has a match with another active
+              -- participant of it.
+              OR (
+                  c.origin = 'psync'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM present other_p
+                      JOIN matches psync_mt
+                        ON psync_mt.user_a = LEAST(other_p.user_id, args.viewer_id)
+                       AND psync_mt.user_b = GREATEST(other_p.user_id, args.viewer_id)
+                      WHERE other_p.user_id <> args.viewer_id
+                        AND other_p.invitation_status = 'active'
+                  )
+              )
+          )
     ),
     candidates AS (
         SELECT owner_cp.user_id AS owner_user_id,
@@ -192,28 +212,6 @@ private val PARTNER_OFFER_QUERY =
         SELECT 1 FROM swipe_unmatches su
         WHERE (su.user_a = candidates.partner_user_id AND su.user_b IN (SELECT user_id FROM present))
            OR (su.user_b = candidates.partner_user_id AND su.user_a IN (SELECT user_id FROM present))
-    )
-    AND NOT EXISTS (
-        SELECT 1
-        FROM pair
-        JOIN psync_session_matches together
-          ON together.kind = 'together'
-         AND together.target_user_id IN (pair.user_a_id, pair.user_b_id)
-        JOIN psync_session_participants this_partner
-          ON this_partner.session_id = together.session_id
-         AND this_partner.user_id IN (pair.user_a_id, pair.user_b_id)
-         AND this_partner.user_id <> together.target_user_id
-        JOIN psync_session_participants other_partner
-          ON other_partner.session_id = together.session_id
-         AND other_partner.user_id <> this_partner.user_id
-        JOIN direct_conversations sibling
-          ON LEAST(sibling.user_a_id, sibling.user_b_id) = LEAST(other_partner.user_id, together.target_user_id)
-         AND GREATEST(sibling.user_a_id, sibling.user_b_id) = GREATEST(other_partner.user_id, together.target_user_id)
-        JOIN conversations sibling_conversation ON sibling_conversation.id = sibling.conversation_id
-        JOIN matches sibling_match
-          ON LEAST(sibling_match.user_a, sibling_match.user_b) = LEAST(sibling.user_a_id, sibling.user_b_id)
-         AND GREATEST(sibling_match.user_a, sibling_match.user_b) = GREATEST(sibling.user_a_id, sibling.user_b_id)
-        WHERE (sibling_conversation.created_at, sibling_conversation.id) < (pair.created_at, pair.id)
     )
     ORDER BY owner_user_id
     """.trimIndent()
