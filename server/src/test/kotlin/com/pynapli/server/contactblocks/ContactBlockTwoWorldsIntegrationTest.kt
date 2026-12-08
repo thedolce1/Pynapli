@@ -1,7 +1,9 @@
 package com.pynapli.server.contactblocks
 
 import com.pynapli.server.account.JdbcAccountDataExportArchiver
+import com.pynapli.server.grid.insertApprovedProfilePhoto
 import com.pynapli.server.grid.insertDiscoverableUser
+import com.pynapli.server.grid.setProfileGender
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.ActivityFeedResponseDto
 import com.pynapli.shared.network.dto.ActivitySummaryDto
@@ -197,6 +199,9 @@ private fun runWorld(
     runBlocking {
         val graph = ContactBlockTestGraph(dataSource)
         dataSource.insertDiscoverableUser(A, "Alex", age = 34, longitude = -122.0800, latitude = 37.4200)
+        // RT-3 (C1): A sends a partner invite below, which needs A's own photo and gender.
+        dataSource.insertApprovedProfilePhoto(A)
+        dataSource.setProfileGender(A, "woman")
         dataSource.insertDiscoverableUser(X, "Sam", age = 41, longitude = -122.0810, latitude = 37.4210)
         dataSource.insertDiscoverableUser(OTHER_1, "Riley", age = 29, longitude = -122.0820, latitude = 37.4190)
         dataSource.insertDiscoverableUser(OTHER_2, "Jo", age = 38, longitude = -122.0790, latitude = 37.4220)
