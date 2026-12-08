@@ -208,8 +208,7 @@ class SubscriptionService(
     suspend fun getCouplePolicy(
         userId: UUID,
         partnerUserIds: Collection<UUID>,
-    ): EntitlementPolicy =
-        (partnerUserIds - userId).distinct().fold(getPolicy(userId)) { best, partner -> best.coupleBest(getPolicy(partner)) }
+    ): EntitlementPolicy = (partnerUserIds - userId).distinct().fold(getPolicy(userId)) { best, partner -> best.coupleBest(getPolicy(partner)) }
 
     suspend fun consumePineappleLikeInventory(userId: UUID): Boolean = inventoryActions.consumePineappleLikeInventory(userId)
 
