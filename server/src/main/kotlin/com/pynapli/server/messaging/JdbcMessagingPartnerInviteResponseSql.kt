@@ -12,9 +12,20 @@ internal fun Connection.acceptOpenPartnerInvite(
     val partnerAccepted =
         invite.partnerStatus == PARTNER_INVITE_ACCEPTED ||
             role == PartnerInviteUserRole.InvitedPartner
+    // RT-1 (consent default, "no silent adds"): in a Psync couple group EVERY active participant other than
+    // the inviter approves a newcomer, read live at each accept (someone who became active since must
+    // approve too); any one decline declines (declineOpenPartnerInvite). Elsewhere one approval, as before.
+    val everyoneMustApprove = conversationOrigin(conversationId) == PSYNC_CONVERSATION_ORIGIN
+    if (everyoneMustApprove && role == PartnerInviteUserRole.ThirdPartyApprover) {
+        recordPartnerInviteApproval(invite.inviteId, userId)
+    }
     val thirdPartyAccepted =
-        invite.thirdPartyStatus == PARTNER_INVITE_ACCEPTED ||
-            role == PartnerInviteUserRole.ThirdPartyApprover
+        if (everyoneMustApprove) {
+            everyApproverApproved(conversationId, invite)
+        } else {
+            invite.thirdPartyStatus == PARTNER_INVITE_ACCEPTED ||
+                role == PartnerInviteUserRole.ThirdPartyApprover
+        }
     val fullyAccepted = partnerAccepted && thirdPartyAccepted
     // Activating the invitee must not put blocked people together: re-check against everyone present
     // (active participants and other open invitees), whoever's accept completes it. The generic
@@ -35,8 +46,10 @@ internal fun Connection.acceptOpenPartnerInvite(
     ).use { statement ->
         statement.setBoolean(1, role == PartnerInviteUserRole.InvitedPartner)
         statement.setString(2, PARTNER_INVITE_ACCEPTED)
-        statement.setBoolean(3, role == PartnerInviteUserRole.ThirdPartyApprover)
-        statement.setString(4, PARTNER_INVITE_ACCEPTED)
+        // A Psync group's chat approval is "accepted" only once everyone approved (and back to pending if
+        // someone who has not approved became active since); elsewhere the approver's yes sets it.
+        statement.setBoolean(3, everyoneMustApprove || role == PartnerInviteUserRole.ThirdPartyApprover)
+        statement.setString(4, if (thirdPartyAccepted) PARTNER_INVITE_ACCEPTED else PARTNER_INVITE_PENDING)
         statement.setBoolean(5, fullyAccepted)
         statement.setObject(6, invite.inviteId)
         statement.executeUpdate()
@@ -94,6 +107,66 @@ internal fun Connection.declineOpenPartnerInvite(
     }
     touchConversation(conversationId, causedByUserId = invite.invitedPartnerUserId)
 }
+
+private fun Connection.conversationOrigin(conversationId: UUID): String? =
+    prepareStatement("SELECT origin FROM conversations WHERE id = ?").use { statement ->
+        statement.setObject(1, conversationId)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getString("origin") else null }
+    }
+
+/** RT-1: [approverUserId]'s yes to [inviteId] (V165), kept until the invite is gone. Idempotent. */
+private fun Connection.recordPartnerInviteApproval(
+    inviteId: UUID,
+    approverUserId: UUID,
+) {
+    prepareStatement(
+        """
+        INSERT INTO partner_chat_invite_approvals (invite_id, approver_user_id)
+        VALUES (?, ?)
+        ON CONFLICT (invite_id, approver_user_id) DO NOTHING
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, inviteId)
+        statement.setObject(2, approverUserId)
+        statement.executeUpdate()
+    }
+}
+
+/**
+ * RT-1: every active participant of [conversationId] other than [invite]'s inviter (and the invitee, who is
+ * not active) has approved it. Read now, so the set is who is in the chat at this accept.
+ */
+private fun Connection.everyApproverApproved(
+    conversationId: UUID,
+    invite: PartnerChatInviteRecord,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM conversation_participants cp
+            WHERE cp.conversation_id = ?
+              AND cp.left_at IS NULL
+              AND cp.invitation_status = 'active'
+              AND cp.user_id <> ?
+              AND cp.user_id <> ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM partner_chat_invite_approvals pa
+                  WHERE pa.invite_id = ?
+                    AND pa.approver_user_id = cp.user_id
+              )
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, invite.inviterUserId)
+        statement.setObject(3, invite.invitedPartnerUserId)
+        statement.setObject(4, invite.inviteId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
 
 private fun Connection.activateInvitedPartner(
     conversationId: UUID,

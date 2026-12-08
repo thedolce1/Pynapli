@@ -23,6 +23,7 @@ import com.pynapli.server.swipe.SwipeException
 import com.pynapli.server.swipe.SwipeService
 import com.pynapli.server.swipe.dealtRequest
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
 import com.pynapli.shared.network.dto.LikeBackRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
@@ -723,6 +724,85 @@ class PsyncGroupChatP8IntegrationTest :
                         ?.bringPartner
                         ?.partnerUserId,
                 )
+            }
+        }
+
+        // ---- RT-1: a fourth person needs everyone's yes; a joiner reads from when they joined -----------
+
+        "RT-1: T's partner joins the group only after both partners approve, and reads it only from joining" {
+            runBlocking {
+                val (a, b, t, r) = seed("Ava", "Ben", "Tess", "Rae")
+                togetherMatch(a, b, t)
+                dataSource.p8Link(t, r)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+                messaging.sendMessage(a, group, SendMessageRequestDto(body = "Before Rae"))
+                dataSource.p8Exec("UPDATE messages SET created_at = created_at - interval '1 minute' WHERE conversation_id = ?", UUID.fromString(group))
+
+                messaging.inviteLinkedPartnerToConversation(t, group)
+                messaging.acceptPartnerInvite(r, group)
+                messaging.acceptPartnerInvite(a, group)
+                suspend fun statusOfRae(): String =
+                    messaging
+                        .getConversationDetail(t, group)
+                        .conversation.participants
+                        .single { it.userId == r.toString() }
+                        .status
+                assertEquals(ConversationParticipantStatus.INVITED, statusOfRae(), "one partner's yes is not enough")
+                assertTrue(messaging.getConversationDetail(r, group).messages.isEmpty(), "an invited person reads nothing")
+
+                messaging.acceptPartnerInvite(b, group)
+                assertEquals(ConversationParticipantStatus.ACTIVE, statusOfRae())
+                assertTrue(messaging.getConversationDetail(r, group).messages.isEmpty(), "nothing from before Rae joined")
+                messaging.sendMessage(b, group, SendMessageRequestDto(body = "Hi Rae"))
+                assertEquals(listOf("Hi Rae"), messaging.getConversationDetail(r, group).messages.map { it.body })
+                assertEquals(listOf("Before Rae", "Hi Rae"), messaging.getConversationDetail(t, group).messages.map { it.body })
+            }
+        }
+
+        "RT-1: either partner declining keeps the fourth person out" {
+            runBlocking {
+                val (a, b, t, r) = seed("Ava", "Ben", "Tess", "Rae")
+                togetherMatch(a, b, t)
+                dataSource.p8Link(t, r)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+
+                messaging.inviteLinkedPartnerToConversation(t, group)
+                messaging.acceptPartnerInvite(r, group)
+                messaging.acceptPartnerInvite(a, group)
+                messaging.declinePartnerInvite(b, group)
+
+                assertTrue(
+                    messaging
+                        .getConversationDetail(t, group)
+                        .conversation.participants
+                        .none { it.userId == r.toString() },
+                )
+            }
+        }
+
+        "RT-1 (D2): a partner who left and is re-invited reads the group only from the rejoin" {
+            runBlocking {
+                val (a, b, t) = seed("Ava", "Ben", "Tess")
+                togetherMatch(a, b, t)
+                val messaging = messaging()
+                val group = assertIs<PsyncGroupOpening.Opened>(messaging.openPsyncGroupConversation(t, a)).conversationId.toString()
+                val groupId = UUID.fromString(group)
+                messaging.sendMessage(t, group, SendMessageRequestDto(body = "Hi both"))
+                dataSource.p8Exec("UPDATE messages SET created_at = created_at - interval '1 minute' WHERE conversation_id = ?", groupId)
+                messaging.leaveConversation(a, group)
+                messaging.sendMessage(t, group, SendMessageRequestDto(body = "While Ava was away"))
+                dataSource.p8Exec("UPDATE messages SET created_at = created_at - interval '1 minute' WHERE conversation_id = ?", groupId)
+
+                messaging.inviteLinkedPartnerToConversation(b, group)
+                messaging.acceptPartnerInvite(a, group)
+                messaging.acceptPartnerInvite(t, group)
+
+                assertTrue(messaging.getConversationDetail(a, group).messages.isEmpty(), "the gap never comes back")
+                messaging.sendMessage(t, group, SendMessageRequestDto(body = "Welcome back"))
+                assertEquals(listOf("Welcome back"), messaging.getConversationDetail(a, group).messages.map { it.body })
+                assertEquals(3, messaging.getConversationDetail(b, group).messages.size, "an original member reads it all")
             }
         }
 
