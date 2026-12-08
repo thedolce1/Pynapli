@@ -749,7 +749,7 @@ Avoid:
   - M9: the global expiry sweep runs only in `PsyncSessionExpiryWorker` (30-60 s with jitter, one replica per tick, `runOnce()`); reads, create and a refused Start close out only the caller's own sessions; every close-out's side effects fire once;
   - M10: resolution's per-target gate reads (blocks, unmatches, the target's likes, Who can like me, together-open) are set-based, read after the pair locks; the pair-shown check and the writes stay per target;
   - Proof: `PsyncScaleP6IntegrationTest`.
-- [ ] Docs and tests close-out (P-7). Written 2026-12-07, not yet built or run:
+- [x] Docs and tests close-out (P-7). Built 2026-12-07 (suites green, nothing skipped):
   - this spec, API_CONTRACT_SPEC "Psync" (every route, DTO, error code and delta) and the audit row brought in line with the code; stale code comments fixed;
   - tests for the gaps the P-4 to P-6 reviews flagged: the presence watch (paused session, contact hides, unmatched / blocked / reported minis, the co-partner's hides and reports, a viewer who is only a card), the 30-day exclusion with a former partner, `DiscoveryRadiusSteps.nextWiderWithin`, the `pairNotShown` like-back charge, a one-partner contact hide in the recap, a hidden pair at resolution, R2 with `matches_only`, a relink before resolution, more M10 equivalence like states, the match-path read count, and a ban-cancelled refund via the worker;
   - Proof: `PsyncCloseOutP7IntegrationTest`, `PsyncCloseOutP7PrivacyIntegrationTest`, `PsyncScaleP6IntegrationTest`, `DiscoveryRadiusStepsTest`.
