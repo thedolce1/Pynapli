@@ -72,6 +72,9 @@ internal class PlayStoreSubscriptionPurchaseApplier(
 internal val ACTIVE_PLAY_STORE_SUBSCRIPTION_STATUSES = setOf("active", "grace")
 
 private fun VerifiedPlayStoreSubscriptionPurchase.toSubscriptionStatus(now: Instant): String {
+    // RT-2 (M2): a revoke wins over the date. Google sets a revoked line item's expiry to the revoke time,
+    // so checking the date first stored a refund as "expired" and the clawback never ran.
+    if (subscriptionState == "SUBSCRIPTION_STATE_REVOKED") return "revoked"
     if (currentPeriodEnd <= now) return "expired"
     return when (subscriptionState) {
         "SUBSCRIPTION_STATE_ACTIVE",

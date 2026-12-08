@@ -178,7 +178,8 @@ class SubscriptionRefundClawbackIntegrationTest {
                         subscriptionState = "SUBSCRIPTION_STATE_REVOKED",
                         acknowledgementState = null,
                         currentPeriodStart = clock.instant().minus(Duration.ofHours(1)),
-                        currentPeriodEnd = clock.instant().plus(Duration.ofDays(30)),
+                        // Google sets a revoked line item's expiry to the revoke time, so it is already past.
+                        currentPeriodEnd = clock.instant().minus(Duration.ofMinutes(1)),
                     ),
                 )
 
