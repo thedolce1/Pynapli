@@ -7,6 +7,7 @@ import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
+import com.pynapli.shared.network.dto.MatchDto
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
@@ -367,7 +368,54 @@ class ConversationStateHolderTest {
 
             assertTrue(unmatched)
             assertEquals(listOf("target"), repository.unmatchedTargets)
+            // P-8: the open conversation's id goes along, so a Psync couple group ends as a whole.
+            assertEquals(listOf<String?>("conversation-1"), repository.unmatchedConversationIds)
             assertFalse(stateHolder.state.value.visible)
+        }
+
+    @Test
+    fun aSwipeMatchNamingAPsyncGroupOpensThatGroupById() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.detailConversation = repository.conversation.copy(conversationId = "psync-group-1", kind = "group", origin = "psync")
+            val stateHolder = ConversationStateHolder(repository)
+
+            stateHolder.openSwipeMatch(
+                MatchDto(
+                    matchId = "match-1",
+                    matchedUserId = "target",
+                    matchedDisplayName = "Maya",
+                    matchedPhotoUrl = null,
+                    createdAt = "2026-12-07T18:00:00Z",
+                    conversationId = "psync-group-1",
+                ),
+                viewerUserId = "viewer",
+            )
+
+            assertEquals(emptyList(), repository.createdDirectTargets)
+            assertEquals("psync-group-1", repository.detailRequests.first())
+            assertEquals("psync-group-1", stateHolder.state.value.detail?.conversation?.conversationId)
+        }
+
+    @Test
+    fun aSwipeMatchWithoutAConversationIdStillGetsOrCreatesTheOneToOne() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+
+            stateHolder.openSwipeMatch(
+                MatchDto(
+                    matchId = "match-1",
+                    matchedUserId = "target",
+                    matchedDisplayName = "Maya",
+                    matchedPhotoUrl = null,
+                    createdAt = "2026-12-07T18:00:00Z",
+                ),
+                viewerUserId = "viewer",
+            )
+
+            assertEquals(listOf("target" to "swipe"), repository.createdDirectTargets)
+            assertEquals(emptyList(), repository.detailRequests)
         }
 
     @Test
@@ -455,6 +503,7 @@ private class FakeConversationRepository(
     var deletedMessageId: String? = null
     val reportedMessages = mutableListOf<Triple<String, String, String>>()
     val unmatchedTargets = mutableListOf<String>()
+    val unmatchedConversationIds = mutableListOf<String?>()
     var unmatchResult: AppResult<Unit> = AppResult.Success(Unit)
     val reportedProfiles = mutableListOf<Pair<String, String>>()
     var reportProfileResult: AppResult<Unit> = AppResult.Success(Unit)
@@ -467,7 +516,11 @@ private class FakeConversationRepository(
         return reportProfileResult
     }
 
-    override suspend fun unmatch(targetUserId: String): AppResult<Unit> {
+    override suspend fun unmatch(
+        targetUserId: String,
+        conversationId: String?,
+    ): AppResult<Unit> {
+        unmatchedConversationIds += conversationId
         unmatchedTargets += targetUserId
         return unmatchResult
     }
@@ -491,21 +544,29 @@ private class FakeConversationRepository(
     val sendIdempotencyKeys = mutableListOf<String?>()
     val sendResults = ArrayDeque<AppResult<MessageDto>>()
 
+    val createdDirectTargets = mutableListOf<Pair<String, String>>()
+    val detailRequests = mutableListOf<String>()
+
     override suspend fun createDirectConversation(
         targetUserId: String,
         origin: String,
-    ): AppResult<ConversationDetailDto> = AppResult.Failure(AppError("UNUSED", "Unused."))
+    ): AppResult<ConversationDetailDto> {
+        createdDirectTargets += targetUserId to origin
+        return AppResult.Failure(AppError("UNUSED", "Unused."))
+    }
 
     override suspend fun getConversationDetail(
         conversationId: String,
         before: String?,
-    ): AppResult<ConversationDetailDto> =
-        AppResult.Success(
+    ): AppResult<ConversationDetailDto> {
+        detailRequests += conversationId
+        return AppResult.Success(
             ConversationDetailDto(
                 conversation = detailConversation.copy(lastMessage = detailMessage),
                 messages = listOf(detailMessage),
             ),
         )
+    }
 
     override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> = AppResult.Success(detailConversation.copy(unreadCount = 0))
 
