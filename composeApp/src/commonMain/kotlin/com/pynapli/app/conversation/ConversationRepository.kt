@@ -64,8 +64,14 @@ interface ConversationRepository {
 
     suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto>
 
-    /** Unmatch [targetUserId] (S2-1): silent, mutual, idempotent. Default for test fakes. */
-    suspend fun unmatch(targetUserId: String): AppResult<Unit> =
+    /**
+     * Unmatch [targetUserId] (S2-1): silent, mutual, idempotent. [conversationId] is the open conversation (P-8:
+     * in a Psync couple group the target ends both partners' matches). Default for test fakes.
+     */
+    suspend fun unmatch(
+        targetUserId: String,
+        conversationId: String? = null,
+    ): AppResult<Unit> =
         AppResult.Failure(
             com.pynapli.shared.core.result
                 .AppError(code = "NOT_SUPPORTED", message = "Not available."),

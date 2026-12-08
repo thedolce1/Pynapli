@@ -638,6 +638,8 @@ private fun ColumnScope.ActivityTabContent(
                             matchedDisplayName = event.actorDisplayName,
                             matchedPhotoUrl = event.actorPhotoUrl,
                             createdAt = event.occurredAt,
+                            // P-8: a together match's Psync couple group, opened by id.
+                            conversationId = event.conversationId,
                         ),
                     viewerUserId = authState.session?.userId,
                 )

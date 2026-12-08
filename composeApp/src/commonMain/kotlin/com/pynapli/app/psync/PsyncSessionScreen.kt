@@ -104,6 +104,8 @@ object PsyncSessionTags {
 
     fun togetherMatchRow(userId: String) = "psync_together_match_$userId"
 
+    fun togetherMatchMessage(userId: String) = "psync_together_match_message_$userId"
+
     const val PARTNER_FINISHED = "psync_partner_finished"
     const val SETUP_SUMMARY = "psync_setup_summary"
     const val EDIT_FILTERS_BUTTON = "psync_edit_filters_button"
@@ -145,6 +147,8 @@ fun PsyncSessionScreen(
     distanceUnit: String = AppSettings.UNIT_METRIC,
     onOpenProfile: (SwipeCardDto) -> Unit = {},
     onOpenProfileById: (userId: String, displayName: String?) -> Unit = { _, _ -> },
+    // P-8: a recap together match's "Message" opens the couple's group by id.
+    onOpenConversationById: (conversationId: String, displayName: String?) -> Unit = { _, _ -> },
     onOpenStore: () -> Unit = {},
     onOpenProfileHub: () -> Unit = {},
     // The viewer's own Travel mode destination, if on: a session they start is dealt there.
@@ -242,6 +246,7 @@ fun PsyncSessionScreen(
                     RecapPhase(
                         state,
                         onOpenMatch = onOpenProfileById,
+                        onOpenConversation = onOpenConversationById,
                         onStartAnother = stateHolder::startAnother,
                         onDone = {
                             stateHolder.dismissFinished()
@@ -805,6 +810,7 @@ private fun EndSessionControl(onEnd: () -> Unit) {
 private fun RecapPhase(
     state: PsyncUiState,
     onOpenMatch: (userId: String, displayName: String?) -> Unit,
+    onOpenConversation: (conversationId: String, displayName: String?) -> Unit,
     onStartAnother: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -853,6 +859,20 @@ private fun RecapPhase(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
+                        // P-8: the couple's one group with this person, when the server names it.
+                        match.conversationId?.let { conversationId ->
+                            Text(
+                                "Message",
+                                color = PynapliColors.Accent,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier =
+                                    Modifier
+                                        .padding(end = 16.dp)
+                                        .clickableTag(PsyncSessionTags.togetherMatchMessage(match.userId)) {
+                                            onOpenConversation(conversationId, match.displayName)
+                                        },
+                            )
+                        }
                         Text("View", color = PynapliColors.Accent, style = MaterialTheme.typography.labelLarge)
                     }
                 }

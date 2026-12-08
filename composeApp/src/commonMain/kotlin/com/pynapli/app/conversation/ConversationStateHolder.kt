@@ -94,6 +94,16 @@ class ConversationStateHolder(
         match: MatchDto,
         viewerUserId: String?,
     ) {
+        // P-8: a Psync together match's ONE group (the couple and the target), named by the server: open it by
+        // id. Get-or-create by user id would mint a 1:1 beside it. Older servers send no id: the 1:1, as before.
+        match.conversationId?.let { conversationId ->
+            openConversationById(
+                conversationId = conversationId,
+                viewerUserId = viewerUserId,
+                title = match.matchedDisplayName ?: "Match",
+            )
+            return
+        }
         stateAccess.set(
             ConversationUiState(
                 titleOverride = match.matchedDisplayName ?: "Match",
@@ -262,7 +272,8 @@ class ConversationStateHolder(
 
     /** The unmatch request itself, with [ConversationUiState.isUnmatching] already set. */
     private suspend fun finishUnmatch(targetUserId: String): Boolean =
-        when (val result = repository.unmatch(targetUserId)) {
+        // P-8: the open conversation goes with it, so in a Psync couple group the target ends both matches.
+        when (val result = repository.unmatch(targetUserId, conversationId = _state.value.detail?.conversation?.conversationId)) {
             is AppResult.Success -> {
                 dismiss()
                 true
