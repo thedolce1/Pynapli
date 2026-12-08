@@ -112,6 +112,11 @@ class JdbcMessagingRepository(
         conversationId: UUID,
     ): Boolean = dataSource.hasSentMessagingMessageInConversation(userId, conversationId)
 
+    override suspend fun firstMessageStillAllowed(
+        userId: UUID,
+        conversationId: UUID,
+    ): Boolean = dataSource.withConnection { connection -> connection.firstGridMessageAllowed(userId, conversationId) }
+
     override suspend fun getActiveLinkedPartnerUserId(userId: UUID): UUID? = dataSource.getActiveLinkedPartnerUserId(userId)
 
     override suspend fun inviteLinkedPartner(

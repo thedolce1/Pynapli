@@ -108,6 +108,17 @@ interface MessagingRepository {
         messageId: UUID,
     ): UUID? = null
 
+    /**
+     * RT-1 (red team R10): whether [userId] may still post the first user message of [conversationId]. A
+     * direct Grid thread with no user message yet re-reads the recipient's "who can message me" now (the
+     * open-time check, [targetAllowsConversation]), unless the pair has matched since. True for anything
+     * else, and in test fakes.
+     */
+    suspend fun firstMessageStillAllowed(
+        userId: UUID,
+        conversationId: UUID,
+    ): Boolean = true
+
     suspend fun hasSentMessageInConversation(
         userId: UUID,
         conversationId: UUID,

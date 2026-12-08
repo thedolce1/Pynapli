@@ -43,8 +43,9 @@ internal class MessagingMessageActions(
             repository.getConversationDetail(userId, conversationId, limit = 1)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
+        requireFirstMessageStillAllowed(userId, conversationId)
 
-        val isFirstMessage = !repository.hasSentMessageInConversation(userId, conversationId)
+        val isFirstMessage =!repository.hasSentMessageInConversation(userId, conversationId)
         if (isFirstMessage && rateLimitService?.check(userId, RateLimitedAction.FIRST_MESSAGE)?.allowed == false) {
             throw MessagingException("RATE_LIMITED")
         }
@@ -103,6 +104,7 @@ internal class MessagingMessageActions(
             repository.getConversationDetail(userId, conversationId, limit = 1)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
+        requireFirstMessageStillAllowed(userId, conversationId)
 
         val prepared =
             gateway.prepareOutboundMedia(userId, mediaAssetId)
@@ -224,6 +226,20 @@ internal class MessagingMessageActions(
             recentDuplicateCount = recentDuplicateCount,
             bodyFingerprint = bodyFingerprint,
         )
+    }
+
+    /**
+     * RT-1 (R10): the first message of an empty Grid thread re-reads the recipient's "who can message me",
+     * so opening a thread never pre-authorises a later message the recipient no longer allows. The same
+     * refusal as a refused open.
+     */
+    private suspend fun requireFirstMessageStillAllowed(
+        userId: UUID,
+        conversationId: UUID,
+    ) {
+        if (!repository.firstMessageStillAllowed(userId, conversationId)) {
+            throw MessagingException("MESSAGING_NOT_ALLOWED")
+        }
     }
 
     private suspend fun requireUnrestrictedSocialAction(userId: UUID) {
