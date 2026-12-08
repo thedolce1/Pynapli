@@ -56,6 +56,8 @@ private fun AdminPartnerLinkReviewFacts.toDto(
             },
         unlinkedAts = unlinkedAts.map { it.toString() },
         unlinksLast90Days = unlinkedAts.count { it >= clock.instant().minus(Duration.ofDays(90)) },
+        unlinks = unlinks.map { AdminPartnerUnlinkDto(otherUserId = it.otherUserId?.toString(), unlinkedAt = it.unlinkedAt.toString()) },
+        distinctPartnersLast90Days = distinctPartnersLast90Days,
     )
 }
 

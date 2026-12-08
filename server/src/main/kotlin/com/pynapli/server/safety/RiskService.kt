@@ -116,15 +116,21 @@ class RiskService(
         userId: UUID,
         linkedUserId: UUID,
     ) {
-        recordEvent(
-            userId = userId,
-            actorUserId = null,
-            source = SOURCE_PARTNER_LINK,
-            reason = REASON_LINK_DEVICE_OVERLAP,
-            delta = LINK_DEVICE_OVERLAP_DELTA,
-            // The pair, for the moderator's link review; never the device value.
-            metadataJson = mapOf("linkedUserId" to linkedUserId.toString()).toJsonObjectString(),
-        )
+        // RT-3 review: at most once per account pair, ever. A couple that relinks on the same shared
+        // phone is one fact, not a new signal every time (partner_link points never decay).
+        val result =
+            repository.recordEventUnlessRecorded(
+                userId = userId,
+                actorUserId = null,
+                source = SOURCE_PARTNER_LINK,
+                reason = REASON_LINK_DEVICE_OVERLAP,
+                delta = LINK_DEVICE_OVERLAP_DELTA,
+                // The pair, for the moderator's link review; never the device value.
+                metadataJson = mapOf(LINKED_USER_ID_KEY to linkedUserId.toString()).toJsonObjectString(),
+                metadataKey = LINKED_USER_ID_KEY,
+                metadataValue = linkedUserId.toString(),
+            ) ?: return
+        travelEnforcement?.onTierChanged(userId, result.state.tier)
     }
 
     override suspend fun recordPartnerHopping(
@@ -132,18 +138,22 @@ class RiskService(
         distinctPartners: Int,
         windowDays: Long,
     ) {
-        recordEvent(
-            userId = userId,
-            actorUserId = null,
-            source = SOURCE_PARTNER_LINK,
-            reason = REASON_PARTNER_HOPPING,
-            delta = PARTNER_HOPPING_DELTA,
-            metadataJson =
-                mapOf(
-                    "distinctPartners" to distinctPartners.toString(),
-                    "windowDays" to windowDays.toString(),
-                ).toJsonObjectString(),
-        )
+        // RT-3 review: at most once per account per window (90 days), however many links follow.
+        val result =
+            repository.recordEventUnlessRecorded(
+                userId = userId,
+                actorUserId = null,
+                source = SOURCE_PARTNER_LINK,
+                reason = REASON_PARTNER_HOPPING,
+                delta = PARTNER_HOPPING_DELTA,
+                metadataJson =
+                    mapOf(
+                        "distinctPartners" to distinctPartners.toString(),
+                        "windowDays" to windowDays.toString(),
+                    ).toJsonObjectString(),
+                within = java.time.Duration.ofDays(windowDays),
+            ) ?: return
+        travelEnforcement?.onTierChanged(userId, result.state.tier)
     }
 
     override suspend fun recordReportCreated(
@@ -349,6 +359,7 @@ class RiskService(
         // RT-3 (C2): couples often share a phone, so this is a small nudge that only compounds with other
         // signals; on its own it never reaches watch (30), let alone friction (50).
         const val REASON_LINK_DEVICE_OVERLAP = "partner_link.link_device_overlap"
+        private const val LINKED_USER_ID_KEY = "linkedUserId"
         const val LINK_DEVICE_OVERLAP_DELTA = 5
 
         // RT-3 (C4): three or more distinct partners in 90 days. Stronger, still below watch on its own.

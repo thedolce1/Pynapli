@@ -12,7 +12,7 @@ import java.util.UUID
  *
  * Kinds are the Tonight T2 kinds ([TonightMemberKinds]), always derived server-side:
  *  - the VIEWER's own kinds ([viewerKinds]): `couple` with an active link (either direction) to a partner
- *    who stands (active, visible, not incognito, not quarantined: [MemberKindSql.partnerStands], RT-3 C1),
+ *    who stands (active, not deleted, not quarantined: [MemberKindSql.partnerStands], RT-3 C1),
  *    else their gender's single kinds; none while they have not picked a gender
  *    ([MemberKindSql.ownKinds]). A Psync deck's viewer is the couple: `couple` ([psync]).
  *  - a TARGET's kinds as THIS viewer may know them: `couple` only when their linked partner is shown to

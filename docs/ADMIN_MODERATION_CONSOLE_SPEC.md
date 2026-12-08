@@ -77,7 +77,9 @@ Moderation priority: (1) underage / CSAM / imminent harm, (2) threats, violence,
   (`GET /v1/admin/partner-links/{userId}`) shows `deviceOverlap` per link and `currentLinkDeviceOverlap`
   (shared device at activation), `pairHistory` (every partner on record from `profile_link_history`:
   first invite each way, first acceptance), `unlinkedAts` and `unlinksLast90Days` (from
-  `profile_link_unlinks`).
+  `profile_link_unlinks`). `pairHistory` loses a partner who deleted their account, so the review also
+  shows `unlinks` (each ended link with its partner, null once deleted) and `distinctPartnersLast90Days`,
+  the survivor-safe count `partner_hopping` reads.
 - **Private albums:** sensitive; never browsed without report/flag context; every access audited.
 - **Playing Tonight:** show zone, never exact location.
 - **Psync:** never show a partner's swipe-by-swipe history by default.

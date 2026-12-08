@@ -28,7 +28,8 @@ interface ProfileLinkRepository {
 
     /**
      * RT-1 (red team R6): [targetUserId] declined [requesterUserId]'s invite (the requester→target row is
-     * `declined`) at or after [since]. False in fakes that don't track declines.
+     * `declined`) at or after [since]. RT-3 review: only a decline the target made themselves
+     * (`declined_by_user_id`, V170), never a system decline. False in fakes that don't track declines.
      */
     suspend fun hasRecentDeclinedInvite(
         requesterUserId: UUID,
@@ -52,6 +53,16 @@ interface ProfileLinkRepository {
         recipientUserId: UUID,
         linkId: UUID,
     ): Boolean
+
+    /**
+     * RT-3 review: declines the invite for a system cause (an accept refused for an inviter-side reason),
+     * not as the recipient's own answer, so RT-1's 7-day re-invite rule doesn't bind the inviter. The
+     * default is the ordinary decline, for fakes.
+     */
+    suspend fun systemDeclineInvitation(
+        recipientUserId: UUID,
+        linkId: UUID,
+    ): Boolean = declineInvitation(recipientUserId, linkId)
 
     suspend fun unlinkCurrent(userId: UUID): Boolean
 
@@ -87,8 +98,9 @@ interface ProfileLinkRepository {
     ) = Unit
 
     /**
-     * RT-3 (C4): how many distinct partners [userId] first activated a link with at or after [since]
-     * (`profile_link_history.first_accepted_at`). Zero in fakes.
+     * RT-3 (C4): how many distinct partners [userId] has had a link with since [since]: links that ended
+     * in the window (`profile_link_unlinks`, which survives a partner's deletion; each deleted partner
+     * counts once per row) plus the current active one. Zero in fakes.
      */
     suspend fun distinctPartnersActivatedSince(
         userId: UUID,

@@ -782,11 +782,16 @@ Risk controls:
     `PROFILE_LINK_COOLDOWN`. Then the inviter's: restricted tier, not active, no approved photo, no
     gender, or cooling down. Any of those is one `LINK_ACCEPT_NOT_AVAILABLE` (403, "This link can't be
     completed right now."), and the invite is declined whatever the cause, so nothing tells the causes
-    apart. Declining an invite stays open to everyone.
+    apart. That decline is a system decline (`declined_by_user_id` null, V170): RT-1's 7-day re-invite
+    rule binds only a decline the target made themselves, so an inviter who fixes the cause (re-adds a
+    photo) can invite again at once. Deletion and the auto-decline when either person links elsewhere are
+    system declines too. Declining an invite stays open to everyone.
   - **Couple status needs a partner who stands (C1).** A member counts as a couple (own kind, "Matches
-    you", the liker side of "Who can like me", a Psync like, starting Psync) only while the partner passes
-    the viewer-free half of the partner-mini gate: active, profile visible, not incognito, not quarantined
-    or terminated (`MemberKindSql.hasActivePartner` / `partnerStands`). What a viewer may know about
+    you", the liker side of "Who can like me", a Psync like, starting Psync) only while the partner's
+    account is active, not deleted, and not quarantined or terminated (`MemberKindSql.hasActivePartner` /
+    `partnerStands`), the fake-partner defence. The partner's profile visibility, pause and incognito
+    never take couple status away: they are the partner's privacy toward other people, not what the
+    member is. What a viewer may know about
     someone else's partner ("No single men", partner filters, a target's kinds, Tonight owner kinds) was
     already the full partner-mini gate (`LinkedPartnerFilterSql.visiblePartnerExists`).
   - **Deletion can't grief (R4).** Deleting an account declines its pending invites both ways (an active
@@ -800,9 +805,11 @@ Risk controls:
   - **Signals, never blocks (C2, C4).** At activation, a shared device (a signup device hash in
     `account_device_links`, or the same session device id in `user_sessions`, compared in SQL only) sets
     `user_profile_links.device_overlap` on both rows and raises `partner_link.link_device_overlap` (+5)
-    on both accounts. Three or more distinct partners first activated within 90 days
-    (`profile_link_history`) raise `partner_link.partner_hopping` (+15). Neither reaches watch (30) on its
-    own. No sign-up IP is stored anywhere, so IP overlap is not compared (adding IP collection is a
+    on both accounts, at most once per account pair ever. Three or more distinct partners within 90 days
+    (links that ended in the window, from `profile_link_unlinks`, which survives a partner's account
+    deletion, each deleted partner counting once per unlink, plus the current link) raise
+    `partner_link.partner_hopping` (+15), at most once per account per 90 days. Neither reaches watch
+    (30) on its own. No sign-up IP is stored anywhere, so IP overlap is not compared (adding IP collection is a
     privacy decision, not taken here).
 
 Suspicious pattern:

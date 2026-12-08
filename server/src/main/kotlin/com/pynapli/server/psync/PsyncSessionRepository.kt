@@ -17,9 +17,10 @@ interface PsyncSessionRepository {
     suspend fun findActiveLink(userId: UUID): ActiveLink?
 
     /**
-     * RT-3 (red team C1): the linked partner still stands as half of a couple: the viewer-free partner-mini
-     * gate ([com.pynapli.server.discovery.MemberKindSql.partnerStands]: active, profile visible, not
-     * incognito, not quarantined/terminated). Starting Psync needs it. True in fakes.
+     * RT-3 (red team C1): the linked partner still stands as half of a couple
+     * ([com.pynapli.server.discovery.MemberKindSql.partnerStands]: active, not deleted, not
+     * quarantined/terminated; their visibility, pause and incognito don't matter). Starting Psync needs
+     * it. True in fakes.
      */
     suspend fun partnerStands(partnerUserId: UUID): Boolean = true
 

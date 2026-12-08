@@ -27,6 +27,17 @@ data class AdminPartnerLinkReviewFacts(
     // (profile_link_unlinks, V169), which the reused link rows above can't show.
     val pairHistory: List<AdminPartnerLinkHistoryFact> = emptyList(),
     val unlinkedAts: List<Instant> = emptyList(),
+    // RT-3 review (C4): the survivor-safe sources. profile_link_history above loses every partner who
+    // deleted their account; the unlink log keeps the row (partner id cleared), and this count is the
+    // one partner_hopping reads (distinct partners in 90 days, each deleted partner counted once).
+    val unlinks: List<AdminPartnerUnlinkFact> = emptyList(),
+    val distinctPartnersLast90Days: Int = 0,
+)
+
+/** One ended active link from `profile_link_unlinks`; [otherUserId] is null once that partner deleted their account. */
+data class AdminPartnerUnlinkFact(
+    val otherUserId: UUID?,
+    val unlinkedAt: Instant,
 )
 
 data class AdminPartnerLinkFact(

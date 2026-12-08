@@ -27,8 +27,10 @@ import kotlin.test.assertTrue
 
 /**
  * RT-3 link integrity (docs/RED_TEAM_2026_12.md R3, R4, C1, C2, C4): accept re-checks both accounts,
- * deletion leaves no cooldown on invitees, couple status needs a partner who stands, a shared device is
- * flagged, the cooldown escalates, and partner hopping raises a signal.
+ * deletion leaves no cooldown on invitees, couple status needs a partner who stands (not their privacy,
+ * only their account and risk tier), a shared device is flagged once per pair, the cooldown escalates,
+ * partner hopping survives throwaways deleting themselves, and a system decline never starts RT-1's
+ * re-invite rule.
  */
 class ProfileLinkIntegrityIntegrationTest {
     private val dataSource: DataSource = PynapliTestDatabase.dataSource
@@ -121,7 +123,7 @@ class ProfileLinkIntegrityIntegrationTest {
         }
 
     @Test
-    fun coupleStatusDropsWhileThePartnerIsHiddenOrQuarantined() =
+    fun coupleStatusSurvivesThePartnersPrivacyButNotTheirQuarantine() =
         runBlocking {
             val viewer = member(11)
             val partner = member(12)
@@ -131,18 +133,49 @@ class ProfileLinkIntegrityIntegrationTest {
             assertEquals(setOf(TonightMemberKinds.COUPLE), ownKinds(viewer))
             assertTrue(psync.partnerStands(partner))
 
-            exec("UPDATE profiles SET visibility_status = 'hidden' WHERE user_id = ?", partner)
-            assertEquals(setOf(TonightMemberKinds.SINGLE_WOMAN), ownKinds(viewer), "a hidden partner makes no couple")
-            assertFalse(psync.partnerStands(partner), "nor a Psync couple")
-
+            // The partner's privacy toward other people never changes what the member IS.
+            for (visibility in listOf("hidden", "paused")) {
+                exec("UPDATE profiles SET visibility_status = '$visibility' WHERE user_id = ?", partner)
+                assertEquals(setOf(TonightMemberKinds.COUPLE), ownKinds(viewer), "a $visibility partner keeps the couple")
+                assertTrue(psync.partnerStands(partner), "and Psync start ($visibility)")
+            }
             exec("UPDATE profiles SET visibility_status = 'visible' WHERE user_id = ?", partner)
-            quarantine(partner)
-            assertEquals(setOf(TonightMemberKinds.SINGLE_WOMAN), ownKinds(viewer), "nor a quarantined one")
-            assertFalse(psync.partnerStands(partner))
-
-            exec("DELETE FROM account_risk_states WHERE user_id = ?", partner)
             exec("UPDATE discovery_settings SET incognito = true WHERE user_id = ?", partner)
-            assertEquals(setOf(TonightMemberKinds.SINGLE_WOMAN), ownKinds(viewer), "nor an incognito one")
+            assertEquals(setOf(TonightMemberKinds.COUPLE), ownKinds(viewer), "an incognito partner keeps the couple")
+            assertTrue(psync.partnerStands(partner), "and Psync start (incognito)")
+
+            // The fake-partner defence: a quarantined partner makes no couple.
+            quarantine(partner)
+            assertEquals(setOf(TonightMemberKinds.SINGLE_WOMAN), ownKinds(viewer), "a quarantined partner makes no couple")
+            assertFalse(psync.partnerStands(partner), "nor a Psync couple")
+        }
+
+    // ---- RT-3 review: a system decline doesn't start RT-1's re-invite rule -----------------------------
+
+    @Test
+    fun aSystemDeclineLetsTheInviterInviteAgainButTheTargetsOwnDeclineStillBinds() =
+        runBlocking {
+            val inviter = member(40)
+            val acceptor = member(41)
+            val linkId = invite(inviter, acceptor)
+            exec("UPDATE media_assets SET deleted_at = now() WHERE owner_user_id = ?", inviter)
+
+            val refused = assertFailsWith<ProfileLinkException> { service.acceptInvitation(acceptor, linkId) }
+            assertEquals(LINK_ACCEPT_NOT_AVAILABLE, refused.code)
+            assertEquals("declined", linkStatus(inviter, acceptor))
+
+            // The inviter re-adds the photo and invites again at once.
+            exec("UPDATE media_assets SET deleted_at = NULL WHERE owner_user_id = ?", inviter)
+            val again = invite(inviter, acceptor)
+            assertEquals("pending", linkStatus(inviter, acceptor))
+
+            // The target's own decline still starts the 7-day rule.
+            service.declineInvitation(acceptor, again)
+            val blocked =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(inviter, CreateProfileLinkInvitationRequestDto(targetUserId = acceptor.toString()))
+                }
+            assertEquals(LINK_INVITE_NOT_AVAILABLE, blocked.code)
         }
 
     // ---- R4: delete-account griefing -----------------------------------------------------------------
@@ -211,6 +244,42 @@ class ProfileLinkIntegrityIntegrationTest {
 
             assertEquals(0, count("SELECT count(*) FROM user_profile_links WHERE device_overlap AND user_id = ?", inviter))
             assertEquals(0, count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND source = 'partner_link'", inviter))
+        }
+
+    @Test
+    fun relinkingTheSameDeviceSharingPairRaisesTheSignalOnce() =
+        runBlocking {
+            val a = member(38)
+            val b = member(39)
+            exec("INSERT INTO account_device_links (device_hash, user_id) VALUES ('rt3-hash-relink', ?)", a)
+            exec("INSERT INTO account_device_links (device_hash, user_id) VALUES ('rt3-hash-relink', ?)", b)
+
+            service.acceptInvitation(b, invite(a, b))
+            service.unlinkCurrent(a)
+            // Step past the 7-day cooldown without waiting.
+            exec("UPDATE profile_link_unlinks SET unlinked_at = unlinked_at - interval '8 days' WHERE user_id IN (?, ?)", a, b)
+            service.acceptInvitation(b, invite(a, b))
+
+            assertTrue(repository.hasActiveLink(a))
+            assertEquals(
+                2,
+                count(
+                    "SELECT count(*) FROM user_profile_links WHERE device_overlap AND status = 'active' AND (user_id = ? OR linked_user_id = ?)",
+                    a,
+                    a,
+                ),
+                "the relinked rows are still flagged",
+            )
+            for (user in listOf(a, b)) {
+                assertEquals(
+                    1,
+                    count(
+                        "SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '${RiskService.REASON_LINK_DEVICE_OVERLAP}'",
+                        user,
+                    ),
+                    "once per pair, ever",
+                )
+            }
         }
 
     // ---- C4: escalating cooldown and partner hopping --------------------------------------------------
@@ -323,19 +392,61 @@ class ProfileLinkIntegrityIntegrationTest {
             val earlier1 = member(27)
             val earlier2 = member(28)
             val third = member(29)
-            for (earlier in listOf(earlier1, earlier2)) {
-                exec(
-                    "INSERT INTO profile_link_history (user_id, linked_user_id, first_accepted_at) VALUES (?, ?, now() - interval '30 days')",
-                    hopper,
-                    earlier,
-                )
-            }
+            // Two earlier links that ended inside 90 days, past the cooldown (14 days after the second).
+            exec(
+                "INSERT INTO profile_link_unlinks (user_id, linked_user_id, unlinked_at) VALUES (?, ?, now() - interval '60 days')",
+                hopper,
+                earlier1,
+            )
+            exec(
+                "INSERT INTO profile_link_unlinks (user_id, linked_user_id, unlinked_at) VALUES (?, ?, now() - interval '30 days')",
+                hopper,
+                earlier2,
+            )
 
             service.acceptInvitation(third, invite(hopper, third))
 
             val reason = RiskService.REASON_PARTNER_HOPPING
             assertEquals(1, count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '$reason'", hopper))
             assertEquals(0, count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '$reason'", third))
+        }
+
+    @Test
+    fun throwawaysThatDeleteThemselvesStillCountTowardPartnerHoppingAndItIsRaisedOnce() =
+        runBlocking {
+            val hopper = member(33)
+            val lifecycle =
+                JdbcAccountLifecycleRepository(
+                    dataSource,
+                    ContactBlockTokens.localDevelopment(),
+                    metInPersonAccountData = MetInPersonAccountData.localDevelopment(),
+                )
+            val reason = RiskService.REASON_PARTNER_HOPPING
+            // Each step moves every unlink back just past the cooldown it set (7, 14, 30 days), so all
+            // three stay inside 90 days (54, 46 and 31 days ago at the end).
+            for ((n, stepDays) in listOf(34 to 8, 35 to 15, 36 to 31)) {
+                val throwaway = member(n)
+                service.acceptInvitation(throwaway, invite(hopper, throwaway))
+                service.unlinkCurrent(hopper)
+                assertNotNull(lifecycle.deleteAccount(throwaway))
+                exec(
+                    "UPDATE profile_link_unlinks SET unlinked_at = unlinked_at - make_interval(days => $stepDays) WHERE user_id = ?",
+                    hopper,
+                )
+            }
+
+            assertEquals(0, count("SELECT count(*) FROM profile_link_history WHERE user_id = ? OR linked_user_id = ?", hopper, hopper))
+            assertEquals(3, repository.distinctPartnersActivatedSince(hopper, java.time.Instant.now().minus(java.time.Duration.ofDays(90))))
+            assertEquals(
+                1,
+                count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '$reason'", hopper),
+                "raised at the third throwaway, whose two predecessors had already deleted themselves",
+            )
+
+            // A fourth partner inside the same 90 days doesn't raise it again.
+            val fourth = member(37)
+            service.acceptInvitation(fourth, invite(hopper, fourth))
+            assertEquals(1, count("SELECT count(*) FROM account_risk_events WHERE user_id = ? AND reason = '$reason'", hopper))
         }
 
     // ---- fixtures ------------------------------------------------------------------------------------

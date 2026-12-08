@@ -26,6 +26,16 @@ data class AdminPartnerLinkReviewDto(
     val pairHistory: List<AdminPartnerLinkHistoryDto> = emptyList(),
     val unlinkedAts: List<String> = emptyList(),
     val unlinksLast90Days: Int = 0,
+    // RT-3 review (C4): survivor-safe. Each ended link with its partner (null: that account was deleted,
+    // so pairHistory no longer names them) and the distinct-partner count partner_hopping reads.
+    val unlinks: List<AdminPartnerUnlinkDto> = emptyList(),
+    val distinctPartnersLast90Days: Int = 0,
+)
+
+@Serializable
+data class AdminPartnerUnlinkDto(
+    val otherUserId: String? = null,
+    val unlinkedAt: String,
 )
 
 @Serializable

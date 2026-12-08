@@ -26,6 +26,8 @@ internal class JdbcProfileLinkMutationActions(
                         SET status = 'pending',
                             accepted_at = NULL,
                             unlinked_at = NULL,
+                            -- RT-3 review: a fresh invite carries no earlier decline.
+                            declined_by_user_id = NULL,
                             updated_at = now()
                         WHERE user_profile_links.status IN ('declined', 'unlinked')
                         """.trimIndent(),
@@ -112,9 +114,15 @@ internal class JdbcProfileLinkMutationActions(
             }
         }
 
+    /**
+     * Declines a pending invite addressed to [recipientUserId]. [byRecipient]: the person declined it
+     * themselves (`declined_by_user_id` = them, V170), which is what RT-1's 7-day re-invite rule reads;
+     * false for a system decline (an accept refused for an inviter-side cause), which leaves it null.
+     */
     suspend fun declineInvitation(
         recipientUserId: UUID,
         linkId: UUID,
+        byRecipient: Boolean = true,
     ): Boolean =
         dataSource.withConnection { connection ->
             connection
@@ -122,6 +130,7 @@ internal class JdbcProfileLinkMutationActions(
                     """
                     UPDATE user_profile_links
                     SET status = 'declined',
+                        declined_by_user_id = CASE WHEN ? THEN linked_user_id END,
                         updated_at = now()
                     WHERE id = ?
                       AND linked_user_id = ?
@@ -129,8 +138,9 @@ internal class JdbcProfileLinkMutationActions(
                       AND unlinked_at IS NULL
                     """.trimIndent(),
                 ).use { statement ->
-                    statement.setObject(1, linkId)
-                    statement.setObject(2, recipientUserId)
+                    statement.setBoolean(1, byRecipient)
+                    statement.setObject(2, linkId)
+                    statement.setObject(3, recipientUserId)
                     statement.executeUpdate() > 0
                 }
         }

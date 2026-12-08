@@ -2,6 +2,7 @@ package com.pynapli.server.admin
 
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.moderation.insertAdminAuditLog
+import com.pynapli.server.profilelink.distinctPartnersSince
 import java.sql.Connection
 import java.util.UUID
 import javax.sql.DataSource
@@ -22,6 +23,10 @@ internal class JdbcAdminPartnerLinkReviewRepository(
                 reportsAgainstCurrentPartnerCount = currentPartnerId?.let { connection.reportsAgainst(it) } ?: 0,
                 pairHistory = connection.pairHistory(userId),
                 unlinkedAts = connection.unlinkedAts(userId),
+                unlinks = connection.unlinks(userId),
+                // The same survivor-safe count partner_hopping reads (ProfileLinkService, 90 days).
+                distinctPartnersLast90Days =
+                    connection.distinctPartnersSince(userId, java.time.Instant.now().minus(java.time.Duration.ofDays(90))),
             )
         }
 
@@ -79,6 +84,26 @@ internal class JdbcAdminPartnerLinkReviewRepository(
             statement.setObject(1, userId)
             statement.executeQuery().use { rs ->
                 buildList { while (rs.next()) add(rs.getTimestamp(1).toInstant()) }
+            }
+        }
+
+    /** RT-3 review (C4): each ended active link with its partner (null once they deleted their account), newest first. */
+    private fun Connection.unlinks(userId: UUID): List<AdminPartnerUnlinkFact> =
+        prepareStatement(
+            "SELECT linked_user_id, unlinked_at FROM profile_link_unlinks WHERE user_id = ? ORDER BY unlinked_at DESC LIMIT 50",
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.executeQuery().use { rs ->
+                buildList {
+                    while (rs.next()) {
+                        add(
+                            AdminPartnerUnlinkFact(
+                                otherUserId = rs.getObject("linked_user_id", UUID::class.java),
+                                unlinkedAt = rs.getTimestamp("unlinked_at").toInstant(),
+                            ),
+                        )
+                    }
+                }
             }
         }
 

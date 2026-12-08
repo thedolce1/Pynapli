@@ -102,7 +102,9 @@ class ProfileLinkService(
         // account state, a recent unlink), and the invite is declined, whatever the reason, so the
         // refusal and what follows it look the same for every cause.
         if (!inviterCanActivate(inviterUserId)) {
-            repository.declineInvitation(viewerUserId, linkId)
+            // A system decline: RT-1's 7-day re-invite rule doesn't apply, so an inviter who fixes the
+            // cause (re-adds a photo, say) can invite again at once.
+            repository.systemDeclineInvitation(viewerUserId, linkId)
             throw ProfileLinkException(LINK_ACCEPT_NOT_AVAILABLE)
         }
 

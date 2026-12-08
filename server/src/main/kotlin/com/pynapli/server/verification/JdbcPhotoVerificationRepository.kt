@@ -237,6 +237,8 @@ class JdbcPhotoVerificationRepository(
                     LEFT JOIN LATERAL (
                         SELECT ppv.media_asset_id
                         FROM photo_verifications ppv
+                        -- RT-3 review: never a soft-deleted selfie.
+                        JOIN media_assets pma ON pma.id = ppv.media_asset_id AND pma.deleted_at IS NULL
                         WHERE ppv.user_id = partner.partner_user_id
                           AND ppv.media_asset_id IS NOT NULL
                           AND ppv.selfie_purged_at IS NULL

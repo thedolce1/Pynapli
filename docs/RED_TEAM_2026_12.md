@@ -98,20 +98,21 @@ The options as they were put:
    - **Cost of the gate:** a per-row plan check, about 21 µs a call on dev data, once V168's `subscriptions(user_id, current_period_end)` index is in place. Without it, the V167 status window bypassed the partial index and scanned the whole table on every call.
    - **If travellers in one radius reach the thousands:** store a `plan_held_until` on `travel_locations` instead.
    - **A refund is stored as `revoked`** even when Google has already set the expiry to the revoke time, so the clawback runs.
-3. **RT-3 Link integrity** (R3, R4, C1, C2, C3, C4): the fake-couple defences that need no founder decision. **Built 2026-12-08** (V169; gates not yet run); details in TRUST_AND_SAFETY_SPEC "Partner Links".
+3. **RT-3 Link integrity** (R3, R4, C1, C2, C3, C4): the fake-couple defences that need no founder decision. **Built 2026-12-08** (V169, review fixes V170; gates not yet run); details in TRUST_AND_SAFETY_SPEC "Partner Links".
    - R3: accept refuses a restricted acceptor (`RISK_RESTRICTED`) and, neutrally, any inviter-side cause (`LINK_ACCEPT_NOT_AVAILABLE`, invite declined).
    - R4: deletion declines pending invites; only active links count as unlinks.
-   - C1: photo and gender at invite (own) and accept (both); couple status needs a partner who stands (active, visible, not incognito, not quarantined).
+   - C1: photo and gender at invite (own) and accept (both); couple status needs a partner who stands: account active, not deleted, not quarantined or terminated. The partner's visibility, pause and incognito don't affect it (review decision: a real couple stays a couple while one of them is private); what other people see of the partner keeps the partner-mini rules.
    - C2: shared signup device hash or session device id at activation sets `device_overlap` and raises `link_device_overlap`; no IP is stored anywhere, so no IP comparison.
-   - C3: the verification queue shows declared gender, the partner's selfie and photos, and a shared-device yes/no.
-   - C4: cooldown 7/14/30 days from `profile_link_unlinks`; `partner_hopping` at 3 distinct partners in 90 days.
+   - C3: the verification queue shows declared gender, the partner's selfie (never a soft-deleted one) and photos, and a shared-device yes/no.
+   - C4: cooldown 7/14/30 days from `profile_link_unlinks`; `partner_hopping` at 3 distinct partners in 90 days, counted from `profile_link_unlinks` plus the current link, so throwaways that delete themselves still count (each deleted partner once per unlink row). The admin link review shows the same count (`distinctPartnersLast90Days`) and each unlink with its partner (`unlinks`, null once deleted).
+   - Review fixes (V170): only the target's own decline (`declined_by_user_id`) starts RT-1's 7-day re-invite rule; a system decline (accept refused for an inviter-side cause, deletion, auto-decline when either links elsewhere) doesn't. `link_device_overlap` is raised at most once per account pair, `partner_hopping` at most once per account per 90 days. V169's backfill rows of already-deleted accounts follow the deletion rule.
 
    Accepted residuals:
-   - Declining an inviter-refused invite starts RT-1's 7-day re-invite rule for that inviter toward the acceptor, even when the cause was a photo they can re-add.
-   - Account deletion removes the link history (`profile_link_history`) naming the deleted account, so throwaways that delete themselves drop out of someone's `partner_hopping` count. The unlink log keeps the survivor's unlink times (the partner id is cleared), so the escalating cooldown survives a throwaway's deletion.
-   - `partner_hopping` (+15) is raised again on every activation while the count stays at 3 or more, so it accumulates.
+   - Starting Psync refuses when the partner is quarantined or terminated (`PSYNC_NO_LINKED_PARTNER`), which may reveal that state to their own partner.
+   - The readiness checks at accept (photo, gender, risk, cooldown) and the activation are not one transaction, so a state change in between (TOCTOU) can let one link through.
+   - Declines made before V170 inside the 7-day window are all treated as the target's own.
+   - `pairHistory` in the admin review still reads `profile_link_history`, so it no longer names a partner who deleted their account; `unlinks` and `distinctPartnersLast90Days` cover that.
    - Tonight together sessions still read any active link (the partner approves the session themselves).
    - The pair checks at accept still answer a block or the inviter's own link with distinct codes (RT-1 residual).
-   - Couple-status gating treats a missing profile or settings row as the defaults (visible, not incognito).
 4. **RT-4 Messaging and like gates** (R5, R7, R8).
 5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint).

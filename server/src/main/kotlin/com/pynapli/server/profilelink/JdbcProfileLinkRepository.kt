@@ -82,6 +82,16 @@ class JdbcProfileLinkRepository(
             linkId = linkId,
         )
 
+    override suspend fun systemDeclineInvitation(
+        recipientUserId: UUID,
+        linkId: UUID,
+    ): Boolean =
+        mutationActions.declineInvitation(
+            recipientUserId = recipientUserId,
+            linkId = linkId,
+            byRecipient = false,
+        )
+
     override suspend fun unlinkCurrent(userId: UUID): Boolean = mutationActions.unlinkCurrent(userId)
 
     override suspend fun recentUnlinkTimes(

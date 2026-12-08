@@ -161,6 +161,9 @@ internal class JdbcProfileLinkReadActions(
                         WHERE user_id = ?
                           AND linked_user_id = ?
                           AND status = 'declined'
+                          -- RT-3 review: only the target's own decline; a system decline (an accept
+                          -- refused for an inviter-side cause, deletion, a link made elsewhere) has none.
+                          AND declined_by_user_id = linked_user_id
                           AND updated_at >= ?
                     )
                     """.trimIndent(),
@@ -318,25 +321,59 @@ internal suspend fun accountsShareDeviceImpl(
             }
     }
 
+/**
+ * RT-3 (C4), survivor-safe: account deletion wipes `profile_link_history` for both sides, so this counts
+ * from `profile_link_unlinks` (which keeps the survivor's rows, the deleted partner's id cleared): the
+ * distinct known partners of links that ended at or after [since], plus each row whose partner was
+ * deleted (a distinct partner each: the id is gone, so throwaways can't be told apart, and a deleted
+ * account can't relink), plus the current active partner when not already counted.
+ */
 internal suspend fun distinctPartnersActivatedSinceImpl(
     dataSource: DataSource,
     userId: UUID,
     since: Instant,
+): Int = dataSource.withConnection { connection -> connection.distinctPartnersSince(userId, since) }
+
+/** The query behind [distinctPartnersActivatedSinceImpl], on an open connection (admin link review reuses it). */
+internal fun Connection.distinctPartnersSince(
+    userId: UUID,
+    since: Instant,
 ): Int =
-    dataSource.withConnection { connection ->
-        connection
-            .prepareStatement(
-                """
-                SELECT count(DISTINCT linked_user_id)
-                FROM profile_link_history
+    prepareStatement(
+        """
+        SELECT (
+            SELECT count(*)
+            FROM (
+                SELECT linked_user_id AS partner_id
+                FROM profile_link_unlinks
                 WHERE user_id = ?
-                  AND first_accepted_at >= ?
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setObject(1, userId)
-                statement.setTimestamp(2, Timestamp.from(since))
-                statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
-            }
+                  AND unlinked_at >= ?
+                  AND linked_user_id IS NOT NULL
+                UNION
+                SELECT CASE WHEN user_id = ? THEN linked_user_id ELSE user_id END
+                FROM user_profile_links
+                WHERE (user_id = ? OR linked_user_id = ?)
+                  AND status = 'active'
+                  AND unlinked_at IS NULL
+            ) known
+        ) + (
+            SELECT count(*)
+            FROM profile_link_unlinks
+            WHERE user_id = ?
+              AND unlinked_at >= ?
+              AND linked_user_id IS NULL
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        val sinceTs = Timestamp.from(since)
+        statement.setObject(1, userId)
+        statement.setTimestamp(2, sinceTs)
+        statement.setObject(3, userId)
+        statement.setObject(4, userId)
+        statement.setObject(5, userId)
+        statement.setObject(6, userId)
+        statement.setTimestamp(7, sinceTs)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
     }
 
 internal fun Connection.queryProfileLinks(
