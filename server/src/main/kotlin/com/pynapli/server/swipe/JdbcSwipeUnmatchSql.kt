@@ -5,6 +5,7 @@ import com.pynapli.server.db.lockPairForTransaction
 import com.pynapli.server.db.lockPairsForTransaction
 import com.pynapli.server.messaging.findPsyncGroupTrioOf
 import com.pynapli.server.messaging.leaveConversationInTransaction
+import com.pynapli.server.messaging.psyncGroupUnmatchCounterparts
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
@@ -116,12 +117,14 @@ internal fun Connection.unmatchTransaction(
  * the viewer's counterpart in it: the caller then unmatches the pair as usual.
  *  - A partner unmatches the target only (the same as a per-pair unmatch): they leave the group, so the other
  *    partner and the target keep talking.
- *  - The target unmatches BOTH partners atomically, in this one transaction, under both pair locks taken in
- *    sorted order (as every like, match and resolution takes them). Both partners leave, so the group is gone
- *    for everyone (the psync-group rule: it needs the target and a partner). Each pair's unmatch is exactly
- *    the per-pair one ([unmatchPairLocked]); silent for everyone.
- * UNMATCHED when any pair was unmatched by this call, ALREADY_UNMATCHED when none was but one already had
- * been, else NO_MATCH.
+ *  - The target unmatches every partner still an ACTIVE participant of the group and still matched (both, in
+ *    the usual case) atomically, in this one transaction, under the pair locks taken in sorted order (as every
+ *    like, match and resolution takes them). They leave, so the group is gone for everyone (the psync-group
+ *    rule: it needs the target and a partner). A partner who already left the group keeps their match with
+ *    the target, even when a stale request names them. Each pair's unmatch is exactly the per-pair one
+ *    ([unmatchPairLocked]); silent for everyone.
+ * Participation is read after the locks. UNMATCHED when any pair was unmatched by this call,
+ * ALREADY_UNMATCHED when none was but one already had been, else NO_MATCH.
  */
 internal fun Connection.unmatchInPsyncGroupTransaction(
     viewerUserId: UUID,
@@ -131,14 +134,28 @@ internal fun Connection.unmatchInPsyncGroupTransaction(
 ): UnmatchOutcome? =
     inTransaction<UnmatchOutcome?> {
         val trio = findPsyncGroupTrioOf(conversationId) ?: return@inTransaction null
-        if (!isActiveParticipant(conversationId, viewerUserId)) return@inTransaction null
-        val counterparts =
+        val candidates =
             when (viewerUserId) {
                 trio.targetUserId -> trio.partners.takeIf { targetUserId in it }
                 in trio.partners -> listOf(trio.targetUserId).takeIf { targetUserId == trio.targetUserId }
                 else -> null
             } ?: return@inTransaction null
-        lockPairsForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, counterparts.map { viewerUserId to it })
+        // Locks first (sorted), then participation and matches are read under them.
+        lockPairsForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, candidates.map { viewerUserId to it })
+        if (!isActiveParticipant(conversationId, viewerUserId)) return@inTransaction null
+        // Only counterparts still ACTIVE in the group: a partner who left it keeps their match with the target
+        // (and any 1:1 of theirs), whichever partner the (possibly stale) request named.
+        val counterparts = psyncGroupUnmatchCounterparts(viewerUserId, conversationId, trio)
+        if (counterparts.isEmpty()) {
+            // A partner whose target left: the group is gone, so the request is the ordinary per-pair one.
+            // The target with no partner left in it: nothing in this group to end (a repeat of an unmatch
+            // already done answers as one, idempotently).
+            return@inTransaction when {
+                viewerUserId != trio.targetUserId -> null
+                candidates.any { isPairUnmatched(viewerUserId, it) } -> UnmatchOutcome.ALREADY_UNMATCHED
+                else -> UnmatchOutcome.NO_MATCH
+            }
+        }
         val outcomes = counterparts.sortedBy { it.toString() }.map { other -> unmatchPairLocked(viewerUserId, other, now) }
         when {
             UnmatchOutcome.UNMATCHED in outcomes -> UnmatchOutcome.UNMATCHED

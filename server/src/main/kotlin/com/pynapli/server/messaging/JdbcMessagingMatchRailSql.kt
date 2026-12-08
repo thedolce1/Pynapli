@@ -194,9 +194,13 @@ internal fun Connection.acknowledgeMatchInInbox(
  * matched, the match leaves both people's rails for good. Call it on the connection, and inside the
  * transaction, that made the message visible. Writes nothing once both are cleared.
  */
-internal fun Connection.consumeMatchInInbox(conversationId: UUID) {
+internal fun Connection.consumeMatchInInbox(
+    conversationId: UUID,
+    // Who made the message visible (its sender): a Psync couple group never clears the rail of people they hide from.
+    senderUserId: UUID,
+) {
     // A Psync couple group's one rail item per person (P-8) ends the same way; a no-op for anything else.
-    consumePsyncGroupInInbox(conversationId)
+    consumePsyncGroupInInbox(conversationId, senderUserId)
     prepareStatement(
         """
         INSERT INTO match_inbox_acknowledgements (match_id, user_id, rail_cleared)

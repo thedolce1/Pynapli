@@ -131,13 +131,41 @@ sealed interface PsyncGroupOpening {
  * like-back the target is the actor) belong to, from `psync_session_matches` and the session's two
  * participants as recorded at match time. Null for any other match, including an ordinary Psync match (not
  * together-open, or the pair not shown: no together row). Never keyed on a side effect's `pairSessionId`,
- * which also marks ordinary Psync matches (it is the push-dedupe key). The earliest together row wins.
+ * which also marks ordinary Psync matches (it is the push-dedupe key).
+ *
+ * Several together rows can name the pair (the same couple again in a later session, or a partner who relinked
+ * with someone else and matched the same target together again). The newest wins, so a match effect opens the
+ * group of the together match that just happened. With [preferLiveGroupOf] (a viewer's lookup), a trio whose
+ * live group that viewer is an active participant of comes first, newest first, so a viewer is never sent to
+ * a stale trio's group while they are in a current one.
  */
 internal fun Connection.findPsyncTogetherTrio(
     userA: UUID,
     userB: UUID,
-): PsyncGroupTrio? =
-    prepareStatement(
+    preferLiveGroupOf: UUID? = null,
+): PsyncGroupTrio? {
+    val preferLive =
+        if (preferLiveGroupOf == null) {
+            ""
+        } else {
+            """
+            EXISTS (
+                SELECT 1
+                FROM psync_match_conversations pgx
+                JOIN conversations c ON c.id = pgx.conversation_id
+                JOIN conversation_participants pgx_me
+                  ON pgx_me.conversation_id = pgx.conversation_id
+                 AND pgx_me.user_id = ?::uuid
+                 AND pgx_me.left_at IS NULL
+                 AND pgx_me.invitation_status = 'active'
+                WHERE pgx.partner_low_user_id = LEAST(me.user_id, other.user_id)
+                  AND pgx.partner_high_user_id = GREATEST(me.user_id, other.user_id)
+                  AND pgx.target_user_id = pm.target_user_id
+                  AND $PSYNC_GROUP_ALIVE_CLAUSE
+            ) DESC,
+            """
+        }
+    return prepareStatement(
         """
         SELECT pm.session_id,
                pm.target_user_id,
@@ -154,7 +182,7 @@ internal fun Connection.findPsyncTogetherTrio(
           AND pm.target_user_id IN (?::uuid, ?::uuid)
           AND me.user_id <> pm.target_user_id
           AND other.user_id <> pm.target_user_id
-        ORDER BY pm.created_at ASC, pm.id ASC
+        ORDER BY $preferLive pm.created_at DESC, pm.id DESC
         LIMIT 1
         """.trimIndent(),
     ).use { statement ->
@@ -163,6 +191,7 @@ internal fun Connection.findPsyncTogetherTrio(
         statement.setObject(3, userA)
         statement.setObject(4, userA)
         statement.setObject(5, userB)
+        if (preferLiveGroupOf != null) statement.setObject(6, preferLiveGroupOf)
         statement.executeQuery().use { rs ->
             if (!rs.next()) {
                 null
@@ -176,6 +205,7 @@ internal fun Connection.findPsyncTogetherTrio(
             }
         }
     }
+}
 
 /** The trio's group, if one was made. */
 internal fun Connection.findPsyncGroupConversationId(trio: PsyncGroupTrio): UUID? =
@@ -225,7 +255,8 @@ internal fun Connection.psyncGroupAlive(conversationId: UUID): Boolean =
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
-private fun Connection.activeParticipantIds(conversationId: UUID): Set<UUID> =
+/** The conversation's active participants (not left, not merely invited). */
+internal fun Connection.activeParticipantIds(conversationId: UUID): Set<UUID> =
     prepareStatement(
         """
         SELECT user_id FROM conversation_participants
@@ -235,6 +266,77 @@ private fun Connection.activeParticipantIds(conversationId: UUID): Set<UUID> =
         statement.setObject(1, conversationId)
         statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
     }
+
+/**
+ * The couple are still actively linked to each other (either direction of `user_profile_links`), checked by
+ * their user ids rather than the session's `partner_link_id`, so a couple who unlinked and relinked still
+ * counts as linked. The same rule as the R2 mirror's `psyncSessionLinkActive`.
+ */
+private fun Connection.coupleActivelyLinked(trio: PsyncGroupTrio): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM user_profile_links upl
+            WHERE upl.status = 'active'
+              AND upl.unlinked_at IS NULL
+              AND (
+                  (upl.user_id = ? AND upl.linked_user_id = ?)
+                  OR (upl.user_id = ? AND upl.linked_user_id = ?)
+              )
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, trio.partnerLowUserId)
+        statement.setObject(2, trio.partnerHighUserId)
+        statement.setObject(3, trio.partnerHighUserId)
+        statement.setObject(4, trio.partnerLowUserId)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+
+/**
+ * A MATCH side effect of one of the trio's pairs is still undelivered (`match_side_effect_outbox`): the group's
+ * creation is still owed. Once every such effect was delivered, the delivery already decided between the group
+ * and the 1:1s, and a later lookup must never re-decide it (the gates are not stable over time).
+ */
+private fun Connection.psyncGroupDeliveryPending(trio: PsyncGroupTrio): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM match_side_effect_outbox o
+            JOIN matches m ON m.id = o.match_id
+            WHERE o.kind = 'match'
+              AND o.delivered_at IS NULL
+              AND (
+                  (m.user_a = LEAST(?::uuid, ?::uuid) AND m.user_b = GREATEST(?::uuid, ?::uuid))
+                  OR (m.user_a = LEAST(?::uuid, ?::uuid) AND m.user_b = GREATEST(?::uuid, ?::uuid))
+              )
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        var index = 1
+        for (partner in trio.partners) {
+            statement.setObject(index++, partner)
+            statement.setObject(index++, trio.targetUserId)
+            statement.setObject(index++, partner)
+            statement.setObject(index++, trio.targetUserId)
+        }
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+    }
+
+/**
+ * Read-only pre-check for a viewer's lookup ([findPsyncGroupFor]): the newest together match of [userA] and
+ * [userB] has no group yet while one of its MATCH effects is still undelivered, so the lookup should run the
+ * (idempotent, locked) opener before it reads. The opener checks the same again under the pair locks.
+ */
+internal fun Connection.psyncGroupCreationPending(
+    userA: UUID,
+    userB: UUID,
+): Boolean {
+    val trio = findPsyncTogetherTrio(userA, userB) ?: return false
+    if (findPsyncGroupConversationId(trio) != null) return false
+    return psyncGroupDeliveryPending(trio)
+}
 
 /** The trio's (partner, target) pairs whose `matches` row still exists. */
 private fun Connection.liveTrioPairs(trio: PsyncGroupTrio): List<Pair<UUID, UUID>> =
@@ -260,14 +362,16 @@ private fun Connection.matchExists(
  * The creation gates, read inside the creating transaction under both Swipe pair locks (partner-target): both
  * matches still exist; no block either way between any two of the three; no unmatch between the target and
  * either partner; no "Hide from people you know" between the target and either partner, either way (active
- * rows); all three accounts active, not deleted, with a visible profile (the swipe-origin conversation rule)
- * and outside the quarantine / terminate risk tiers.
+ * rows); the couple still actively linked to each other (a couple who unlinked before delivery gets the
+ * 1:1s; a group made earlier stays after a later unlink); all three accounts active, not deleted, with a
+ * visible profile (the swipe-origin conversation rule) and outside the quarantine / terminate risk tiers.
  */
 private fun Connection.psyncGroupGatesHold(
     trio: PsyncGroupTrio,
     tokens: ContactBlockTokens,
 ): Boolean {
     if (trio.partners.any { partner -> !matchExists(partner, trio.targetUserId) }) return false
+    if (!coupleActivelyLinked(trio)) return false
     val people = trio.people
     val target = trio.targetUserId
     // Each pair (hider, viewer token): the target hiding from a partner, and a partner hiding from the target.
@@ -384,12 +488,17 @@ private fun Connection.insertPsyncGroup(
  *
  * An existing group is reused as it is: a participant who left is never brought back. When it no longer
  * holds this pair as active participants, the pair falls back to its 1:1 ([PsyncGroupOpening.Refused]).
+ *
+ * [onlyIfDeliveryPending] (a viewer's lookup, not a delivery): create only while one of the trio's MATCH
+ * effects is still undelivered, read under the locks. Once delivery decided (group or 1:1s), a lookup never
+ * makes a group beside 1:1s the delivery already opened; it answers `Refused(emptyList())` and opens nothing.
  */
 internal suspend fun DataSource.openPsyncGroupConversation(
     userA: UUID,
     userB: UUID,
     tokens: ContactBlockTokens,
     conversationIdFactory: () -> UUID = UUID::randomUUID,
+    onlyIfDeliveryPending: Boolean = false,
 ): PsyncGroupOpening =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -405,6 +514,9 @@ internal suspend fun DataSource.openPsyncGroupConversation(
                         PsyncGroupOpening.Refused(listOf(userA to userB).filter { (a, b) -> matchExists(a, b) })
                     }
                 }
+                if (onlyIfDeliveryPending && !psyncGroupDeliveryPending(trio)) {
+                    return@inTransaction PsyncGroupOpening.Refused(emptyList())
+                }
                 if (!psyncGroupGatesHold(trio, tokens)) {
                     return@inTransaction PsyncGroupOpening.Refused(liveTrioPairs(trio))
                 }
@@ -416,10 +528,21 @@ internal suspend fun DataSource.openPsyncGroupConversation(
     }
 
 /**
+ * "Hide from people you know" for messages of `msg` and one viewer (`v.token`): sent by someone hiding from the
+ * viewer (or sent while they hid). The inbox listing's rule (JdbcMessagingConversationLookupSql
+ * HIDDEN_SENDER_OF_HM): such a message is not shown to the viewer, so it never counts as "posted" for them.
+ */
+private const val PSYNC_GROUP_HIDDEN_SENDER_OF_MSG =
+    "EXISTS (SELECT 1 FROM contact_blocks cb_msg WHERE cb_msg.target_token = v.token " +
+        "AND cb_msg.blocker_user_id = msg.sender_user_id " +
+        "AND (cb_msg.released_at IS NULL OR msg.created_at < cb_msg.released_at))"
+
+/**
  * The viewer's new-matches rail item for a Psync couple group: the viewer still has a match with an active
  * counterpart in it, has no `rail_cleared` acknowledgement for the group, and nothing the viewer can see has
- * been posted in it. One item per person (the target has two matches in it, one item). Hidden-from rule as
- * for a direct match: never with a counterpart hiding from the viewer, nor a match made while they hid.
+ * been posted in it (a message from someone hiding from the viewer doesn't count). One item per person (the
+ * target has two matches in it, one item). Hidden-from rule as for a direct match: never with a counterpart
+ * hiding from the viewer, nor a match made while they hid.
  */
 internal fun Connection.loadPsyncGroupNewMatch(
     userId: UUID,
@@ -454,6 +577,7 @@ internal fun Connection.loadPsyncGroupNewMatch(
                             )
                         )
                     )
+                    AND NOT $PSYNC_GROUP_HIDDEN_SENDER_OF_MSG
               )
         )
         """.trimIndent(),
@@ -464,33 +588,68 @@ internal fun Connection.loadPsyncGroupNewMatch(
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
+/** What the conversation's Unmatch does for one viewer in a Psync couple group. */
+internal data class PsyncGroupUnmatchTarget(
+    // Who the Unmatch names (ConversationDto.matchedUserId); null when the viewer has no match left in it.
+    val matchedUserId: UUID?,
+    // The Unmatch with the conversation's id ends more than one match (the target, both partners still in it).
+    val endsBothMatches: Boolean,
+)
+
 /**
- * Who the conversation's Unmatch names for the viewer in a Psync couple group: a partner viewer's match
- * counterpart is the target; the target's is one of the partners still matched with them (the Unmatch
- * call with the conversation's id ends both). Null when the viewer has no match left in the group.
+ * The viewer's match counterparts in a Psync couple group: only people who are still ACTIVE participants of
+ * it and still matched with the viewer (a partner who left the group is never named, and the target's Unmatch
+ * never ends a match with them). A partner viewer's counterpart is the target; the target's are the partners.
  */
-internal fun Connection.loadPsyncGroupMatchedUserId(
+internal fun Connection.psyncGroupUnmatchCounterparts(
     userId: UUID,
+    conversationId: UUID,
     trio: PsyncGroupTrio,
-): UUID? {
-    val counterparts = if (userId == trio.targetUserId) trio.partners else listOf(trio.targetUserId).takeIf { userId in trio.partners }.orEmpty()
-    return counterparts.firstOrNull { other -> matchExists(userId, other) }
+): List<UUID> {
+    val candidates =
+        when (userId) {
+            trio.targetUserId -> trio.partners
+            in trio.partners -> listOf(trio.targetUserId)
+            else -> return emptyList()
+        }
+    val active = activeParticipantIds(conversationId)
+    if (userId !in active) return emptyList()
+    return candidates.filter { other -> other in active && matchExists(userId, other) }
+}
+
+/**
+ * Who the conversation's Unmatch names for the viewer in a Psync couple group, and whether it ends both of
+ * the target's matches ([psyncGroupUnmatchCounterparts]). With both partners still in it, the target's Unmatch
+ * ends both (the client says so and names nobody); with one left, it names and ends that one only.
+ */
+internal fun Connection.loadPsyncGroupUnmatchTarget(
+    userId: UUID,
+    conversationId: UUID,
+    trio: PsyncGroupTrio,
+): PsyncGroupUnmatchTarget {
+    val counterparts = psyncGroupUnmatchCounterparts(userId, conversationId, trio)
+    return PsyncGroupUnmatchTarget(
+        matchedUserId = counterparts.firstOrNull(),
+        endsBothMatches = userId == trio.targetUserId && counterparts.size > 1,
+    )
 }
 
 /**
  * Opening a Psync couple group (the read mark): as for a direct match, a group that already has messages the
- * viewer can see leaves the viewer's rail for good; an empty one is recorded but stays. No-op for anything
- * that is not a psync group or a viewer outside the trio.
+ * viewer can see (never counting one from someone hiding from the viewer) leaves the viewer's rail for good;
+ * an empty one is recorded but stays. No-op for anything that is not a psync group or a viewer outside the trio.
  */
 internal fun Connection.acknowledgePsyncGroupInInbox(
     userId: UUID,
     conversationId: UUID,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ) {
     prepareStatement(
         """
+        WITH v AS (SELECT ?::uuid AS viewer, ?::text AS token)
         INSERT INTO psync_group_rail_acknowledgements (conversation_id, user_id, rail_cleared)
         SELECT pg.conversation_id,
-               ?,
+               v.viewer,
                EXISTS (
                    SELECT 1 FROM messages msg
                    WHERE msg.conversation_id = pg.conversation_id
@@ -500,31 +659,40 @@ internal fun Connection.acknowledgePsyncGroupInInbox(
                              msg.deleted_at IS NULL
                              AND (
                                  msg.moderation_status = 'visible'
-                                 OR (msg.moderation_status = 'held' AND msg.sender_user_id = ?)
+                                 OR (msg.moderation_status = 'held' AND msg.sender_user_id = v.viewer)
                              )
                          )
                      )
+                     AND NOT $PSYNC_GROUP_HIDDEN_SENDER_OF_MSG
                )
         FROM psync_match_conversations pg
+        CROSS JOIN v
         WHERE pg.conversation_id = ?
-          AND ?::uuid IN (pg.partner_low_user_id, pg.partner_high_user_id, pg.target_user_id)
+          AND v.viewer IN (pg.partner_low_user_id, pg.partner_high_user_id, pg.target_user_id)
         ON CONFLICT (conversation_id, user_id) DO UPDATE
         SET rail_cleared = psync_group_rail_acknowledgements.rail_cleared OR EXCLUDED.rail_cleared
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
-        statement.setObject(2, userId)
+        statement.setString(2, viewerContactToken)
         statement.setObject(3, conversationId)
-        statement.setObject(4, userId)
         statement.executeUpdate()
     }
 }
 
 /**
- * A message became visible in [conversationId]: if it is a Psync couple group, its rail item leaves all three
- * people's rails for good, in the message's own transaction (stored, so a purge never brings it back).
+ * A message by [senderUserId] became visible in [conversationId]: if it is a Psync couple group, its rail item
+ * leaves the three people's rails for good, in the message's own transaction (stored, so a purge never brings
+ * it back). Someone the sender hides from ("Hide from people you know") never sees the message, so it must not
+ * clear their item: contact-hide tokens are per viewer and can't be matched here, so while the sender has any
+ * active hide rule only the sender's own item is cleared durably. The others' items then follow the
+ * per-viewer check in [loadPsyncGroupNewMatch] (which leaves the hidden sender's messages out) and their own
+ * read mark ([acknowledgePsyncGroupInInbox]).
  */
-internal fun Connection.consumePsyncGroupInInbox(conversationId: UUID) {
+internal fun Connection.consumePsyncGroupInInbox(
+    conversationId: UUID,
+    senderUserId: UUID,
+) {
     prepareStatement(
         """
         INSERT INTO psync_group_rail_acknowledgements (conversation_id, user_id, rail_cleared)
@@ -534,25 +702,36 @@ internal fun Connection.consumePsyncGroupInInbox(conversationId: UUID) {
             VALUES (pg.partner_low_user_id), (pg.partner_high_user_id), (pg.target_user_id)
         ) AS person(user_id)
         WHERE pg.conversation_id = ?
+          AND (
+              person.user_id = ?
+              OR NOT EXISTS (
+                  SELECT 1 FROM contact_blocks cb_s
+                  WHERE cb_s.blocker_user_id = ?
+                    AND cb_s.released_at IS NULL
+              )
+          )
         ON CONFLICT (conversation_id, user_id) DO UPDATE
         SET rail_cleared = true
         WHERE NOT psync_group_rail_acknowledgements.rail_cleared
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, conversationId)
+        statement.setObject(2, senderUserId)
+        statement.setObject(3, senderUserId)
         statement.executeUpdate()
     }
 }
 
 /**
  * The live Psync couple group of the together match between [viewerUserId] and [otherUserId], when the viewer
- * is an active participant of it: what the match moment, the recap and Activity open instead of a 1:1.
+ * is an active participant of it: what the match moment, the recap and Activity open instead of a 1:1. When
+ * several trios name the pair, the newest live group the viewer is in wins ([findPsyncTogetherTrio]).
  */
 internal fun Connection.findPsyncGroupFor(
     viewerUserId: UUID,
     otherUserId: UUID,
 ): UUID? {
-    val trio = findPsyncTogetherTrio(viewerUserId, otherUserId) ?: return null
+    val trio = findPsyncTogetherTrio(viewerUserId, otherUserId, preferLiveGroupOf = viewerUserId) ?: return null
     val conversationId = findPsyncGroupConversationId(trio) ?: return null
     if (viewerUserId !in activeParticipantIds(conversationId)) return null
     return conversationId.takeIf { psyncGroupAlive(it) }

@@ -37,7 +37,19 @@ class JdbcMessagingRepository(
     override suspend fun openPsyncGroupConversation(
         userA: UUID,
         userB: UUID,
-    ): PsyncGroupOpening = dataSource.openPsyncGroupConversation(userA, userB, contactBlockTokens)
+        onlyIfDeliveryPending: Boolean,
+    ): PsyncGroupOpening =
+        dataSource.openPsyncGroupConversation(
+            userA = userA,
+            userB = userB,
+            tokens = contactBlockTokens,
+            onlyIfDeliveryPending = onlyIfDeliveryPending,
+        )
+
+    override suspend fun isPsyncGroupCreationPending(
+        userA: UUID,
+        userB: UUID,
+    ): Boolean = dataSource.withConnection { connection -> connection.psyncGroupCreationPending(userA, userB) }
 
     override suspend fun findPsyncGroupConversationId(
         viewerUserId: UUID,

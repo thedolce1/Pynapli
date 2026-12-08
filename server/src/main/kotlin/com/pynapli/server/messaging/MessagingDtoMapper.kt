@@ -92,6 +92,7 @@ internal class MessagingDtoMapper(
             effectiveMessageExpirySeconds = record.effectiveExpirySeconds,
             newMatch = record.newMatch,
             matchedUserId = record.matchedUserId?.toString(),
+            unmatchEndsPsyncMatch = record.unmatchEndsPsyncMatch,
             ownPartnerInviteCoolingDown = record.ownPartnerInviteCoolingDown,
             partnerOffers =
                 record.partnerOffers?.let { offers ->

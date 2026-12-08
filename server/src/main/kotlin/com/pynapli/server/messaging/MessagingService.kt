@@ -128,10 +128,12 @@ class MessagingService(
     suspend fun openPsyncGroupConversation(
         userA: UUID,
         userB: UUID,
+        onlyIfDeliveryPending: Boolean = false,
     ): PsyncGroupOpening {
         if (userA == userB) return PsyncGroupOpening.NotTogether
-        val opening = repository.openPsyncGroupConversation(userA, userB)
-        if (opening is PsyncGroupOpening.Opened) {
+        val opening = repository.openPsyncGroupConversation(userA, userB, onlyIfDeliveryPending)
+        // Only a group made now is news: a repeat (the second effect, a retry, a lookup) publishes nothing.
+        if (opening is PsyncGroupOpening.Opened && opening.created) {
             val conversation =
                 opening.participantUserIds.firstNotNullOfOrNull { viewer ->
                     repository.getConversationDetail(viewer, opening.conversationId, limit = 1)?.conversation
@@ -149,11 +151,30 @@ class MessagingService(
         return opening
     }
 
-    /** [PsyncGroupConversationLookup] backed by this service; see [findPsyncGroupConversationId]. */
+    /** [PsyncGroupConversationLookup] backed by this service; see [resolvePsyncGroupConversationId]. */
     val psyncGroupConversationLookup: PsyncGroupConversationLookup =
-        PsyncGroupConversationLookup { viewer, other -> findPsyncGroupConversationId(viewer, other) }
+        PsyncGroupConversationLookup { viewer, other -> resolvePsyncGroupConversationId(viewer, other) }
 
-    /** The live Psync couple group the viewer is in for their together match with [otherUserId], if any. */
+    /**
+     * What the Swipe / like-back responses, the match moment and the recap name: the live Psync couple group the
+     * viewer is in for their together match with [otherUserId]. When the together match's group is still owed
+     * (its MATCH effect not delivered yet: the fast path failed and the drainer hasn't run), the idempotent,
+     * locked opener runs first, so "Send a message" never falls back to minting a 1:1 beside a group the
+     * drainer makes a moment later. If the gates refuse (the delivery will open the 1:1s), null is right. A
+     * group whose delivery already ran is never made here, so a fallback the delivery chose is never re-decided.
+     */
+    suspend fun resolvePsyncGroupConversationId(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): UUID? {
+        if (viewerUserId == otherUserId) return null
+        if (repository.isPsyncGroupCreationPending(viewerUserId, otherUserId)) {
+            openPsyncGroupConversation(viewerUserId, otherUserId, onlyIfDeliveryPending = true)
+        }
+        return repository.findPsyncGroupConversationId(viewerUserId, otherUserId)
+    }
+
+    /** The live Psync couple group the viewer is in for their together match with [otherUserId], if any (read only). */
     suspend fun findPsyncGroupConversationId(
         viewerUserId: UUID,
         otherUserId: UUID,

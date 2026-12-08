@@ -258,6 +258,8 @@ internal fun Connection.loadConversation(
     // Psync couple group (P-8): gone for everyone once the target, or both partners, are no longer in it.
     val psyncTrio = if (origin == PSYNC_CONVERSATION_ORIGIN) findPsyncGroupTrioOf(conversationId) else null
     if (origin == PSYNC_CONVERSATION_ORIGIN && !psyncGroupAlive(conversationId)) return null
+    // Who Unmatch names, and whether it ends both of the target's matches (active counterparts only).
+    val psyncUnmatch = psyncTrio?.let { loadPsyncGroupUnmatchTarget(userId, conversationId, it) }
 
     val effectiveExpirySeconds = participants.effectiveExpirySeconds()
     // Open invites the viewer is party to: all of them for an active participant (inviter or
@@ -301,12 +303,8 @@ internal fun Connection.loadConversation(
             } else {
                 loadNewMatch(userId, conversationId, viewerContactToken)
             },
-        matchedUserId =
-            if (psyncTrio != null) {
-                loadPsyncGroupMatchedUserId(userId, psyncTrio)
-            } else {
-                loadMatchedUserId(userId, conversationId)
-            },
+        matchedUserId = psyncUnmatch?.matchedUserId ?: if (psyncTrio == null) loadMatchedUserId(userId, conversationId) else null,
+        unmatchEndsPsyncMatch = psyncUnmatch?.endsBothMatches == true,
     )
 }
 

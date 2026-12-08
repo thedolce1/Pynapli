@@ -119,7 +119,7 @@ class JdbcMessageModerationRepository(
             if (queueStatus == "released") {
                 // The released message is now visible to both: it ends a match's new-matches rail
                 // item for both people, in this transaction.
-                consumeMatchInInbox(queued.conversationId)
+                consumeMatchInInbox(queued.conversationId, senderUserId = queued.senderUserId)
                 touchConversation(queued.conversationId, causedByUserId = queued.senderUserId)
             }
             insertAdminAuditLog(

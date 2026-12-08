@@ -32,7 +32,18 @@ interface MessagingRepository {
     suspend fun openPsyncGroupConversation(
         userA: UUID,
         userB: UUID,
+        // A viewer's lookup, not a delivery: create only while a trio MATCH effect is still undelivered.
+        onlyIfDeliveryPending: Boolean = false,
     ): PsyncGroupOpening = PsyncGroupOpening.NotTogether
+
+    /**
+     * P-8: the newest together match of [userA] and [userB] has no group yet while one of its MATCH effects is
+     * still undelivered (a read-only pre-check; the opener checks again under its locks). False in test fakes.
+     */
+    suspend fun isPsyncGroupCreationPending(
+        userA: UUID,
+        userB: UUID,
+    ): Boolean = false
 
     /**
      * The live Psync couple group of the together match between [viewerUserId] and [otherUserId], when the
@@ -194,6 +205,9 @@ data class ConversationRecord(
     val ownPartnerInviteCoolingDown: Boolean? = null,
     // The viewer's match counterpart in this direct conversation, if the pair has a match (S2-1).
     val matchedUserId: UUID? = null,
+    // P-8: the viewer is the target of a Psync couple group with both partners still in it, so Unmatch here
+    // ends both matches (JdbcMessagingPsyncGroupSql.loadPsyncGroupUnmatchTarget).
+    val unmatchEndsPsyncMatch: Boolean = false,
 )
 
 data class ConversationPartnerOffersRecord(

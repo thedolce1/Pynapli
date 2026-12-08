@@ -70,7 +70,7 @@ internal suspend fun DataSource.sendMessagingTextMessage(
 
                 // A visible message ends a match's new-matches rail item for both people, in this
                 // transaction; a held one waits for release (JdbcMessageModerationRepository).
-                if (moderationStatus == MessageModerationStatus.VISIBLE) connection.consumeMatchInInbox(conversationId)
+                if (moderationStatus == MessageModerationStatus.VISIBLE) connection.consumeMatchInInbox(conversationId, senderUserId = userId)
                 connection.touchConversationAt(conversationId, message.createdAt, causedByUserId = userId)
                 connection.markSenderReadAt(userId, conversationId, message.createdAt)
 
@@ -143,7 +143,7 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
                         clientIdempotencyKey = clientIdempotencyKey,
                     )
                 // Ends a match's new-matches rail item for both people, with the message.
-                consumeMatchInInbox(conversationId)
+                consumeMatchInInbox(conversationId, senderUserId = userId)
                 touchConversationAt(conversationId, message.createdAt, causedByUserId = userId)
                 message
             }
@@ -180,7 +180,7 @@ internal suspend fun DataSource.setMessagingConversationExpiry(
                 }
                 val systemMessage = connection.insertSystemMessage(messageIdFactory(), userId, conversationId, systemMessageBody)
                 // A system notice is a visible message too: it ends a match's rail item for both.
-                connection.consumeMatchInInbox(conversationId)
+                connection.consumeMatchInInbox(conversationId, senderUserId = userId)
                 connection.touchConversation(conversationId, causedByUserId = userId)
                 val conversation =
                     connection.loadConversation(userId, conversationId) ?: run {

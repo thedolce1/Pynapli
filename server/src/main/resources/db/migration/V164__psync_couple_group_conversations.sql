@@ -31,6 +31,13 @@ CREATE TABLE psync_match_conversations (
 CREATE INDEX idx_psync_match_conversations_target ON psync_match_conversations(target_user_id);
 CREATE INDEX idx_psync_match_conversations_partner_high ON psync_match_conversations(partner_high_user_id);
 
+-- Every MATCH delivery, match moment, Swipe match response and recap row resolves "is this pair half of a
+-- together match?" by target (JdbcMessagingPsyncGroupSql.findPsyncTogetherTrio); V65's indexes all start
+-- with session_id, so without this each lookup would scan every together row.
+CREATE INDEX idx_psync_session_matches_together_target
+    ON psync_session_matches (target_user_id)
+    WHERE kind = 'together';
+
 -- The new-matches rail for a Psync couple group (ConversationDto.newMatch), keyed on the conversation
 -- rather than a match: the target has two matches in the group but exactly one rail item. Same rule as
 -- match_inbox_acknowledgements (V115): rail_cleared = true is durable (written for all three people when a

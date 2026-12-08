@@ -47,6 +47,9 @@ internal object JdbcActivityFeedSql {
                                AND ae.recipient_user_id IN (pg_act.partner_low_user_id, pg_act.partner_high_user_id))
                        )
                          AND ${com.pynapli.server.messaging.PSYNC_GROUP_ALIVE_CLAUSE}
+                       -- Several groups can hold the pair (a partner relinked and matched the target together
+                       -- again): the newest live one the recipient is in, as the lookup resolves it.
+                       ORDER BY pg_act.created_at DESC, pg_act.conversation_id DESC
                        LIMIT 1
                    ) END
                ) AS conversation_id,
