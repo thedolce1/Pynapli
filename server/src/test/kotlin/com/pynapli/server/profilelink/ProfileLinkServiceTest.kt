@@ -78,9 +78,23 @@ class ProfileLinkServiceTest {
             val now = Instant.parse("2026-04-29T12:00:10Z")
             val setup = ProfileLinkService(repository = repository, clock = Clock.fixed(now, ZoneOffset.UTC))
             setup.createInvitation(linked, CreateProfileLinkInvitationRequestDto(targetUserId = linkedPartner.toString()))
-            setup.acceptInvitation(linkedPartner, setup.getSummary(linkedPartner).incomingInvites.single().linkId)
+            setup.acceptInvitation(
+                linkedPartner,
+                setup
+                    .getSummary(linkedPartner)
+                    .incomingInvites
+                    .single()
+                    .linkId,
+            )
             setup.createInvitation(recentlyUnlinked, CreateProfileLinkInvitationRequestDto(targetUserId = exPartner.toString()))
-            setup.acceptInvitation(exPartner, setup.getSummary(exPartner).incomingInvites.single().linkId)
+            setup.acceptInvitation(
+                exPartner,
+                setup
+                    .getSummary(exPartner)
+                    .incomingInvites
+                    .single()
+                    .linkId,
+            )
             setup.unlinkCurrent(recentlyUnlinked)
 
             val service =
@@ -109,7 +123,14 @@ class ProfileLinkServiceTest {
             val service =
                 ProfileLinkService(repository = repository, clock = Clock.fixed(Instant.parse("2026-04-29T12:00:10Z"), ZoneOffset.UTC))
             service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
-            service.declineInvitation(target, service.getSummary(target).incomingInvites.single().linkId)
+            service.declineInvitation(
+                target,
+                service
+                    .getSummary(target)
+                    .incomingInvites
+                    .single()
+                    .linkId,
+            )
 
             val error =
                 assertFailsWith<ProfileLinkException> {
@@ -626,13 +647,14 @@ private class StaticUnmatchLookup(
     private val pairs: Set<Pair<UUID, UUID>>,
 ) : com.pynapli.server.swipe.UnmatchLookup {
     override suspend fun unmatchedWith(userId: UUID): Set<UUID> =
-        pairs.mapNotNull { (a, b) ->
-            when (userId) {
-                a -> b
-                b -> a
-                else -> null
-            }
-        }.toSet()
+        pairs
+            .mapNotNull { (a, b) ->
+                when (userId) {
+                    a -> b
+                    b -> a
+                    else -> null
+                }
+            }.toSet()
 }
 
 private class StaticBlockRepository(

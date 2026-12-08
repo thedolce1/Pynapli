@@ -45,7 +45,7 @@ internal class MessagingMessageActions(
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
         requireFirstMessageStillAllowed(userId, conversationId)
 
-        val isFirstMessage =!repository.hasSentMessageInConversation(userId, conversationId)
+        val isFirstMessage = !repository.hasSentMessageInConversation(userId, conversationId)
         if (isFirstMessage && rateLimitService?.check(userId, RateLimitedAction.FIRST_MESSAGE)?.allowed == false) {
             throw MessagingException("RATE_LIMITED")
         }

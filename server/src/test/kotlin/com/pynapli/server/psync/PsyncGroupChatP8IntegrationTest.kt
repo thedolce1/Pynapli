@@ -742,6 +742,7 @@ class PsyncGroupChatP8IntegrationTest :
                 messaging.inviteLinkedPartnerToConversation(t, group)
                 messaging.acceptPartnerInvite(r, group)
                 messaging.acceptPartnerInvite(a, group)
+
                 suspend fun statusOfRae(): String =
                     messaging
                         .getConversationDetail(t, group)
