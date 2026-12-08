@@ -44,6 +44,29 @@ class TravelLocationServiceTest {
         }
 
     @Test
+    fun aMemberWhosePlanLapsedCanStillSwitchTravelOff() =
+        runBlocking {
+            // RT-2 (R2): turning Travel off is never paywalled. A Social member sets it, the plan
+            // lapses (Free now), and clear() still works.
+            val viewer = UUID.randomUUID()
+            val repository = InMemoryTravelLocationRepository()
+            TravelLocationService(
+                repository = repository,
+                subscriptionService = paidSubscriptionService(viewer, SubscriptionTier.SOCIAL),
+                clock = clock,
+            ).set(viewer, validRequest("Tokyo", 35.6762, 139.6503))
+            val lapsed =
+                TravelLocationService(
+                    repository = repository,
+                    subscriptionService = SubscriptionService(StaticSubscriptionRepository(), clock = clock),
+                    clock = clock,
+                )
+
+            assertTrue(lapsed.clear(viewer))
+            assertEquals(0, repository.activeRowCount(viewer))
+        }
+
+    @Test
     fun socialTierCanActivateTravelOnceWithinThePreviewWindow() =
         runBlocking {
             // MONETIZATION_SPEC L186 "basic travel preview": Social tier gets full

@@ -107,6 +107,14 @@ class JdbcSubscriptionRepository(
         now: Instant,
     ) = inventory.reconcileIncludedAllowances(userId, allowances, now)
 
+    override suspend fun forfeitIncludedAllowances(
+        userId: UUID,
+        allowances: List<IncludedAllowance>,
+        now: Instant,
+    ): Int = inventory.forfeitIncludedAllowances(userId, allowances, now)
+
+    override suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> = inventory.listLinkedPartnerUserIds(subscriberUserId)
+
     override suspend fun creditPlayStoreProductPurchase(
         purchaseToken: String,
         userId: UUID,

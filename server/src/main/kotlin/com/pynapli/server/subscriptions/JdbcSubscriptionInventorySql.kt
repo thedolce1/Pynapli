@@ -132,16 +132,81 @@ internal fun Connection.insertBoostActivation(
     userId: UUID,
     startsAt: Instant,
     duration: Duration,
+    consumedInventoryId: UUID? = null,
 ): BoostActivationRecord =
     prepareStatement(INSERT_BOOST_ACTIVATION_QUERY).use { statement ->
         statement.setObject(1, UUID.randomUUID())
         statement.setObject(2, userId)
         statement.setTimestamp(3, Timestamp.from(startsAt))
         statement.setTimestamp(4, Timestamp.from(startsAt.plus(duration)))
+        if (consumedInventoryId == null) {
+            statement.setNull(5, Types.OTHER)
+        } else {
+            statement.setObject(5, consumedInventoryId)
+        }
         statement.executeQuery().use { rs ->
             rs.next()
             rs.toBoostActivationRecord()
         }
+    }
+
+/**
+ * M2 (RT-2): this period's withheld included units are forfeited (counted as spent), so they never
+ * come back within the period. Purchased rows have no `allowance_period_start` and are never touched.
+ */
+internal fun Connection.forfeitWithheldIncludedAllowances(
+    userId: UUID,
+    now: Instant,
+): Int =
+    prepareStatement(
+        """
+        UPDATE premium_inventory
+        SET allowance_withheld = 0,
+            updated_at = ?
+        WHERE user_id = ?
+          AND allowance_period_start IS NOT NULL
+          AND allowance_withheld > 0
+          AND expires_at > ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(now))
+        statement.setObject(2, userId)
+        statement.setTimestamp(3, Timestamp.from(now))
+        statement.executeUpdate()
+    }
+
+/**
+ * M2 (RT-2): ends [userId]'s running Boost when it was paid from the plan's included allowance (its
+ * consumed row carries `allowance_period_start`). 'canceled' takes it out of discovery (readers want
+ * status 'active'), the Viewed Me unlock and the Boost report. A Boost paid with purchased units, or
+ * one from before V166 (no consumed row recorded), stands.
+ */
+internal fun Connection.endIncludedAllowanceBoosts(
+    userId: UUID,
+    now: Instant,
+): Int =
+    prepareStatement(
+        """
+        UPDATE boost_activations ba
+        SET status = 'canceled',
+            ends_at = GREATEST(ba.starts_at + interval '1 millisecond', ?),
+            updated_at = ?
+        WHERE ba.user_id = ?
+          AND ba.status = 'active'
+          AND ba.ends_at > ?
+          AND EXISTS (
+              SELECT 1
+              FROM premium_inventory pi
+              WHERE pi.id = ba.consumed_inventory_id
+                AND pi.allowance_period_start IS NOT NULL
+          )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(now))
+        statement.setTimestamp(2, Timestamp.from(now))
+        statement.setObject(3, userId)
+        statement.setTimestamp(4, Timestamp.from(now))
+        statement.executeUpdate()
     }
 
 /**
@@ -400,9 +465,10 @@ private val INSERT_BOOST_ACTIVATION_QUERY =
         source,
         starts_at,
         ends_at,
-        status
+        status,
+        consumed_inventory_id
     )
-    VALUES (?, ?, 'boost', 'inventory', ?, ?, 'active')
+    VALUES (?, ?, 'boost', 'inventory', ?, ?, 'active', ?)
     RETURNING id AS boost_activation_id,
               user_id AS boost_user_id,
               boost_type,

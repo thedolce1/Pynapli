@@ -29,6 +29,8 @@ internal class CommerceTravelDependencies(
     val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy,
     // G3-F: the map picker's place search (PlaceSearchProvider; today the GeoNames directory).
     val destinationPlaceSearchService: com.pynapli.server.location.DestinationPlaceSearchService,
+    // RT-2 (R2): ends Travel rows whose owner's plan no longer holds Travel (events + a sweep).
+    val travelPlanEnforcement: com.pynapli.server.location.TravelPlanEnforcement,
 )
 
 internal fun buildCommerceTravelDependencies(
@@ -45,6 +47,9 @@ internal fun buildCommerceTravelDependencies(
     hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
 ): CommerceTravelDependencies {
+    val travelPlanEnforcement =
+        com.pynapli.server.location
+            .TravelPlanEnforcement(dataSource)
     val subscriptionService =
         SubscriptionService(
             repository = JdbcSubscriptionRepository(dataSource),
@@ -55,6 +60,7 @@ internal fun buildCommerceTravelDependencies(
             rateLimitService = rateLimitService,
             productMetrics = productMetrics,
             riskPolicyService = riskPolicyService,
+            onPlanLost = { userIds -> travelPlanEnforcement.endUnheldFor(userIds) },
         )
     // Destination rules come from PYNAPLI_TRAVEL_REGION_POLICY (empty = none); a malformed value
     // fails startup instead of silently allowing a destination ops meant to restrict.
@@ -102,6 +108,7 @@ internal fun buildCommerceTravelDependencies(
 
     return CommerceTravelDependencies(
         subscriptionService = subscriptionService,
+        travelPlanEnforcement = travelPlanEnforcement,
         destinationBrowseService = destinationBrowseService,
         destinationPlaceSearchService =
             com.pynapli.server.location.DestinationPlaceSearchService(

@@ -134,6 +134,21 @@ interface SubscriptionRepository {
         return activateBoost(userId, now, duration)
     }
 
+    /**
+     * M2 (RT-2): after a store refund or revocation, reconciles [userId]'s included units to the plan
+     * they hold now ([allowances]) and forfeits what that withheld this period; ends a running Boost
+     * paid from the included allowance when the plan no longer includes Boosts. Purchased units stand.
+     * Returns how many Boosts were ended. Default: nothing (test stubs without a database).
+     */
+    suspend fun forfeitIncludedAllowances(
+        userId: UUID,
+        allowances: List<IncludedAllowance>,
+        now: Instant,
+    ): Int = 0
+
+    /** Members covered by [subscriberUserId]'s subscription as their linked partner. Default: none. */
+    suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> = emptyList()
+
     /** Credits a one-time Play purchase once per purchase token (see V88). */
     suspend fun creditPlayStoreProductPurchase(
         purchaseToken: String,

@@ -184,6 +184,8 @@ class ServerDependencies(
     val boostReportService: com.pynapli.server.boosts.BoostReportService? = null,
     // V134: others see a new cell only after ~5 minutes in it; promotes for members who stopped sending.
     val publicLocationPromotionWorker: com.pynapli.server.location.PublicLocationPromotionWorker? = null,
+    // RT-2 (R2): ends Travel rows whose plan ran out by time (readers already ignore them).
+    val travelPlanEnforcementWorker: com.pynapli.server.location.TravelPlanEnforcementWorker? = null,
     // Tonight T3 safety check-in (TRUST_AND_SAFETY_SPEC "Safety check-in"), in-app only: member
     // routes and the due/overdue push worker.
     val safetyCheckInService: com.pynapli.server.safetycheckin.SafetyCheckInService? = null,
@@ -202,6 +204,7 @@ class ServerDependencies(
     override fun close() {
         runCatching { presenceOfflineScanner.close() }
         runCatching { publicLocationPromotionWorker?.close() }
+        runCatching { travelPlanEnforcementWorker?.close() }
         runCatching { playStoreSubscriptionSyncWorker?.close() }
         runCatching { activityRetentionWorker?.close() }
         runCatching { dataRetentionWorker?.close() }
@@ -329,6 +332,7 @@ class ServerDependencies(
                     unmatchLookup =
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
+                    onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -718,6 +722,9 @@ class ServerDependencies(
                 publicLocationPromotionWorker =
                     com.pynapli.server.location
                         .PublicLocationPromotionWorker(database.dataSource),
+                travelPlanEnforcementWorker =
+                    com.pynapli.server.location
+                        .TravelPlanEnforcementWorker(commerceTravel.travelPlanEnforcement),
                 ageVerificationService = ageVerificationService,
                 photoVerificationService = photoVerificationService,
                 photoVerificationRetentionWorker = photoVerificationRetentionWorker,

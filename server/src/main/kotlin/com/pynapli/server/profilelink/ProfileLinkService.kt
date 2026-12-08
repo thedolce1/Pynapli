@@ -26,6 +26,10 @@ class ProfileLinkService(
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // RT-1 (R6): an unmatched pair (either direction) can't invite each other to link.
     private val unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
+    // RT-2 (R2): after an unlink, both people's plans are re-read and a Travel row the plan no longer
+    // holds (a partner's subscription was the only thing paying for it) is ended. Readers already
+    // ignore it from the moment the link ends (pynapli_travel_held, V166); this ends it for good.
+    private val onUnlinked: suspend (Collection<UUID>) -> Unit = {},
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -121,9 +125,12 @@ class ProfileLinkService(
     }
 
     suspend fun unlinkCurrent(viewerUserId: UUID): ProfileLinksSummaryDto {
+        val partnerUserId = repository.getSummary(viewerUserId).current?.otherUserId
         if (!repository.unlinkCurrent(viewerUserId)) {
             throw ProfileLinkException("PROFILE_LINK_NOT_FOUND")
         }
+        // Best effort: the read gate already holds, and the Travel sweep catches anything missed here.
+        runCatching { onUnlinked(listOfNotNull(viewerUserId, partnerUserId)) }
         return getSummary(viewerUserId)
     }
 

@@ -25,6 +25,10 @@ class SubscriptionService(
     private val productMetrics: com.pynapli.server.metrics.ProductMetrics? = null,
     // Quarantined/terminated accounts can't start a Boost (TRUST_AND_SAFETY_SPEC social-action rule).
     private val riskPolicyService: com.pynapli.server.safety.RiskPolicyService? = null,
+    // R2 (RT-2): told who may have just lost their plan (a store revocation: the subscriber and the
+    // partners it covered; an admin revoke: that member), so their Travel rows are ended. Wired to
+    // TravelPlanEnforcement.endUnheldFor; readers already ignore such rows (V166).
+    private val onPlanLost: suspend (Collection<UUID>) -> Unit = {},
 ) {
     private val entitlementCache =
         SubscriptionEntitlementCache(
@@ -35,6 +39,7 @@ class SubscriptionService(
         PlayStoreSubscriptionPurchaseApplier(
             repository = repository,
             invalidateEntitlement = entitlementCache::invalidate,
+            onRevoked = { userId -> afterSubscriptionRevoked(userId) },
         )
     private val playStoreRtdnProcessor =
         PlayStoreRtdnProcessor(
@@ -133,12 +138,38 @@ class SubscriptionService(
         entitlementIdText: String,
         actorId: String,
         reason: String,
-    ): StoredEntitlementRecord =
-        entitlementActions.revokeStoredEntitlement(
-            entitlementIdText = entitlementIdText,
-            actorId = actorId,
-            reason = reason,
-        )
+    ): StoredEntitlementRecord {
+        val record =
+            entitlementActions.revokeStoredEntitlement(
+                entitlementIdText = entitlementIdText,
+                actorId = actorId,
+                reason = reason,
+            )
+        runCatching { onPlanLost(listOf(record.userId)) }
+        return record
+    }
+
+    /**
+     * M2 + R2 (RT-2): a subscription was just stored as revoked (refund, voided purchase, revocation).
+     * For the subscriber and every partner it covered: re-read the plan, claw back the unspent included
+     * units it granted (and a running Boost they paid for) where the plan no longer includes them, then
+     * end Travel the plan no longer holds. Purchased units and Boosts stand. Idempotent, so a repeated
+     * notification changes nothing.
+     */
+    private suspend fun afterSubscriptionRevoked(subscriberUserId: UUID) {
+        val affected = (listOf(subscriberUserId) + repository.listLinkedPartnerUserIds(subscriberUserId)).distinct()
+        affected.forEach { entitlementActions.invalidateEntitlement(it) }
+        val now = clock.instant()
+        for (userId in affected) {
+            val entitlement = entitlementActions.getEntitlement(userId)
+            repository.forfeitIncludedAllowances(
+                userId = userId,
+                allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(entitlement, type) },
+                now = now,
+            )
+        }
+        runCatching { onPlanLost(affected) }
+    }
 
     fun getInventory(): SubscriptionInventoryResponseDto = SubscriptionCatalog.inventory()
 

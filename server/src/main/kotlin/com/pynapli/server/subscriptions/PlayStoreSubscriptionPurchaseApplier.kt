@@ -6,6 +6,9 @@ import java.util.UUID
 internal class PlayStoreSubscriptionPurchaseApplier(
     private val repository: SubscriptionRepository,
     private val invalidateEntitlement: (UUID) -> Unit,
+    // M2/R2 (RT-2): runs after a subscription is stored as revoked (a refund, a voided purchase, a
+    // revocation Google reports): claws back the included units and ends the Travel it paid for.
+    private val onRevoked: suspend (UUID) -> Unit = {},
 ) {
     suspend fun applyVerifiedPurchase(
         userId: UUID,
@@ -30,6 +33,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(userId)
+        if (subscription.status == "revoked") onRevoked(userId)
         return subscription
     }
 
@@ -56,6 +60,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(stored.userId)
+        onRevoked(stored.userId)
         return subscription
     }
 }

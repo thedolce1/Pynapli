@@ -111,11 +111,13 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                 // The plan's monthly Boost, granted (once per period) or withheld before the spend,
                 // under the same lock, so it is spent ahead of purchased Boosts.
                 includedAllowance?.let { connection.reconcileIncludedAllowances(userId, listOf(it), now) }
-                if (!consumePremiumInventoryRecord(userId, "boost", now)) {
-                    return@inTransaction null
-                }
+                // M2 (RT-2): the row that paid is kept on the Boost, so a refunded plan's Boost can be
+                // told from one the member bought separately.
+                val consumedInventoryId =
+                    consumePremiumInventoryRecordReturningId(userId, "boost", now)
+                        ?: return@inTransaction null
                 BoostActivationResult(
-                    activation = insertBoostActivation(userId, now, duration),
+                    activation = insertBoostActivation(userId, now, duration, consumedInventoryId),
                     consumedInventory = true,
                 )
             }
@@ -166,6 +168,49 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                 )
                 ProductPurchaseCredit.Credited
             }
+        }
+
+    /**
+     * M2 (RT-2): a store refund or revocation of a subscription. Brings [userId]'s included units up to
+     * date for the plan they hold now ([allowances], read after the revocation), then forfeits what that
+     * took away: units withheld this period are counted as spent instead of waiting to come back, so a
+     * refund can't be followed by a fresh round of the same period's units. When the plan no longer
+     * includes Boosts, a running Boost paid from the included allowance ends now. Purchased units and
+     * Boosts paid with them are never touched (they carry no `allowance_period_start`). Idempotent.
+     * Returns how many Boosts were ended.
+     */
+    suspend fun forfeitIncludedAllowances(
+        userId: UUID,
+        allowances: List<IncludedAllowance>,
+        now: Instant,
+    ): Int =
+        dataSource.withConnection { connection ->
+            connection.inTransaction {
+                lockForTransaction(BOOST_ACTIVATION_LOCK_NAMESPACE, userId.toString())
+                connection.reconcileIncludedAllowances(userId, allowances, now)
+                connection.forfeitWithheldIncludedAllowances(userId, now)
+                val boostStillIncluded =
+                    allowances.any { it.inventoryType == com.pynapli.shared.network.dto.PremiumInventoryType.BOOST && it.quantity > 0 }
+                if (boostStillIncluded) 0 else connection.endIncludedAllowanceBoosts(userId, now)
+            }
+        }
+
+    /** The members [subscriberUserId]'s subscription covers as their linked partner (2-for-1). */
+    suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT upl.user_id
+                    FROM user_profile_links upl
+                    WHERE upl.linked_user_id = ?
+                      AND upl.status = 'active'
+                      AND upl.unlinked_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, subscriberUserId)
+                    statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+                }
         }
 
     suspend fun findActiveBoost(
