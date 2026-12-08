@@ -1,0 +1,90 @@
+# Red team: the sneaky man (2026-12-08)
+
+Four independent read-only reviews of `main` at 82d72e58, one per attack surface:
+- the 2-for-1 plan and linking economics;
+- fake couples and partner-hopping;
+- the sneaky partner and privacy attacks;
+- getting around gates, limits and safety controls.
+
+The orchestrator re-checked the highest-impact findings in the code; they are marked **verified**. The rest are as reported, with file and line evidence in the reviews.
+
+No blocker was found in the server-authority model. Entitlement is read from the server on every request, the like cap is atomic, links need consent on both sides, one link at a time is enforced by indexes, and re-contact after an unmatch is closed everywhere. The holes are in the rules around those cores.
+
+## Fix now (bugs; engineering calls, no founder decision needed)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| R1 | High, verified | **An invited partner reads the whole chat before the third party agrees.** The message query never checks the viewer's status, so an `invited` participant gets every text message. That covers B's 1:1 with T, or the couple group after A left and was re-invited. It holds even if T later declines. Photos are safe: reveal needs `active`. | Return no user messages to `invited` viewers. History after joining: see founder decision D2. |
+| R2 | High, verified | **Travel outlives the plan.** The tier is checked only when Travel is switched on. Discovery and reach read any active Travel row, and switching it off (`clear()`) is itself tier-gated. A lapsed, refunded or unlinked beneficiary keeps Select reach in the destination for free, and can't leave. Cheap to hand out: link a partner, they set Travel, then unlink. | Ignore or end Travel rows whose owner's current plan can't hold Travel. Let anyone switch Travel off. |
+| R3 | High, verified | **Accepting a link never checks risk.** Only the invite checks the requester. A quarantined man has his throwaway invite him and accepts, and becomes a "couple" while restricted. | Refuse activation when either side is restricted, and re-check that both accounts can link. |
+| R4 | Medium | **Delete-account griefing.** Deletion turns the account's pending invites into `unlinked` rows, which count as a 7-day link cooldown for every invitee. A throwaway can invite someone, delete itself, and block them from linking a real partner. Repeatable every week. | On deletion, mark pending invites declined or withdrawn. Count only accepted links for the cooldown. |
+| R5 | Medium, verified | **A photo as the first message skips the first-message gates.** `sendMedia` runs neither the first-message rate limit nor the link/duplicate hold. The caption is shown before the photo is revealed, and one approved image can be reused. Result: spam "add me t.me/…" to 100 new threads an hour. | Run the same first-message checks on the caption, and bind a chat photo to one send. |
+| R6 | Medium | **The link invite is an oracle and a re-contact path.** Refusals differ: blocked, already linked (even when partner visibility hides it), cooldown (a recent breakup). There is no unmatch or hide check, and a declined invite can be re-sent at once. | One refusal for all. Add unmatch and hide checks. Add a cooldown after a decline. |
+| R7 | Medium | **Pineapple Like notes repeat through rewind.** Rewind refunds the unit, so a note can be delivered, rewound and sent again, indefinitely. | No refund once a note has been delivered, or cap rewinds per target. |
+| R8 | Medium | **Report brigading.** Two throwaway reporters can push a woman or rival couple to quarantine (score 89 or more), which hides her. A reporter needs no prior contact, tenure, verification or separate device. | Count only reporters with contact, tenure or verification, on distinct devices. Or send report-only scores to review without hiding her. |
+| R9 | Low | **Like-back reveals a block:** blocked pairs get a different error code. | Use one code. |
+| R10 | Low | **An empty thread pre-authorises later messages:** the "who can message me" policy is read only when the thread is opened. | Re-check the policy on the first send. |
+| R11 | Low | Flirts and album requests ignore "Who can like me". | Apply the same gate. |
+| R12 | Low | **Psync limits follow the initiator's policy,** so promo-covered couples get different limits depending on who starts. | Use the couple's best policy. |
+
+## Fake couples and partner-hopping (mostly engineering; some founder decisions)
+
+The core problem: **one man with two accounts is a "couple" today.** A link needs nothing from the partner account: no photo, gender, verification or age verification. Any linked account passes "No single men". "Who can like me: couples", "Matches you" and Psync all count it, even if it is hidden or quarantined. Nothing compares the two accounts' devices. Engineering fixes (my call):
+
+| # | Fix |
+|---|---|
+| C1 | A link activates only when the partner account has a profile photo and a declared gender. Couple status (own kind, "No single men", "Who can like me") counts only while the partner passes the same visibility gate as the partner mini. |
+| C2 | Device / sign-up IP overlap between the two accounts at link time raises a risk signal. The admin link review shows it, with the link history. |
+| C3 | The photo-verification queue shows the reviewer the declared gender, the linked partner's selfie and photos, and other accounts on the same device. |
+| C4 | Partner-hopping: an escalating cooldown (7 days, then 14, then 30) and a risk signal at N distinct partners in M days, read from `profile_link_history`. That table is written today but never read. |
+
+**The verified-couple badge can be faked (blocker-grade for trust).** "Couple verified" means both accounts have photo verification. One man can verify both accounts with his own face, then swap the second account's photos for stolen photos of a woman. Verification survives a photo change, by an earlier founder decision. See decision D1.
+
+## Money (engineering, within existing pricing)
+
+| # | Finding | Fix |
+|---|---|---|
+| M1 | **Beneficiary rotation:** one subscription feeds a new linked account every 7 days. Each one immediately gets a full included allowance (Pineapple Likes, Boost) plus Select actions. | See decision D3 (pricing). |
+| M2 | **A refund keeps what the couple already spent.** After a Play refund, spent included units and live Boosts stand, and linking doubles what a refund-and-burn yields. | On revocation, zero unspent units from that subscription and end live Boosts. |
+
+## Enforcement evasion (needs a legal and privacy decision)
+
+**Delete and sign up again wipes everything (high, verified).** A quarantined or blocked man deletes his account and signs up with the same email. He comes back with a clean risk tier, and every block, hide and unmatch against him points at the dead id. Bans hold, but quarantine and blocks don't. The fix is to extend the deletion fingerprint (today it only keeps gender) to also keep the risk tier and the "blocked by" list. See decision D4.
+
+## Founder decisions
+
+**Decided 2026-12-08, all four as recommended:**
+- **D1:** a joint couple selfie, plus re-verification when either partner's main photo changes.
+- **D2:** someone joining a chat sees messages only from when they joined.
+- **D3:** the partner's included allowance starts after 7 days linked; tier features apply at once.
+- **D4:** a 12-month keyed deletion fingerprint carries the risk tier and the "blocked by" list, with a privacy-policy line.
+
+The options as they were put:
+
+- **D1 Verified couples:** what makes a couple "verified"?
+  - Recommended: a joint couple selfie (both faces, one pose), plus re-verification when the main photo changes.
+  - Alternatives: re-verify on photo change only; or keep today's rule (both accounts verified) and rely on C1-C4.
+- **D2 Chat history for someone joining:** when a partner joins an existing chat by invite (or rejoins the couple group), do they see the messages from before they joined?
+  - Recommended: no, they see only messages from when they joined.
+  - Alternative: yes, once the third party approves.
+- **D3 Beneficiary rotation (pricing):** cap how often a subscription's partner benefit can move.
+  - Recommended: the partner's included allowance (Pineapple Likes, Boost) starts after 7 days linked. Tier features apply at once.
+  - Alternative: at most one new beneficiary per billing period.
+- **D4 Deletion fingerprint:** keep a keyed hash of a deleted account's email and social identity for 12 months, with its risk tier and who blocked it. A re-sign-up then inherits quarantine and blocks.
+  - This needs a privacy-policy line, like the gender-lock fingerprint the founder already approved.
+
+## Decided by default (engineering or UX; reported, not asked)
+
+- **"You both liked" stays live during a session.** P-3 shipped it as the core moment. The inference it allows (a partner learns which cards the other liked) is inside the couple, by design, and is documented.
+- **The private 1:1 beside the couple group stays allowed.** Each person keeps their own chats, as the product spec says. Documented.
+- **Psync-group approvals: every active participant must approve a fourth person,** not just any one of them. This is a consent fix, made under the "no silent adds" rule.
+- **An invite refused because the partner and the target are unmatched** is documented as an inference (as the block case already is). A redesign isn't worth it.
+- **"Block both partners"** is a feature for the Messages comb, not this pass.
+
+## Proposed slices
+
+1. **RT-1 Privacy leaks** (R1, R6, R9, R10, R11, Psync-group approvals): small server fixes, plus D2.
+2. **RT-2 Entitlement leaks** (R2, R12, M2): Travel read gate and switch-off, couple policy for Psync, refund clawback.
+3. **RT-3 Link integrity** (R3, R4, C1, C2, C3, C4): the fake-couple defences that need no founder decision.
+4. **RT-4 Messaging and like gates** (R5, R7, R8).
+5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint).
