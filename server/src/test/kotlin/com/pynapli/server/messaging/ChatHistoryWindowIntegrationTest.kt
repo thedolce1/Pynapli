@@ -89,10 +89,17 @@ class ChatHistoryWindowIntegrationTest {
             val service = service()
             val conversationId = service.chatWithHistory()
             service.inviteLinkedPartnerToConversation(alex, conversationId)
+            val sortTimeAtInvite =
+                service
+                    .listConversations(jo, null)
+                    .items
+                    .single { it.conversationId == conversationId }
+                    .updatedAt
             service.sendMessage(sam, conversationId, SendMessageRequestDto(body = "Who is Jo?"))
 
             assertTrue(service.bodies(jo, conversationId).isEmpty(), "an invited person reads nothing")
             val listed = service.listConversations(jo, null).items.single { it.conversationId == conversationId }
+            assertEquals(sortTimeAtInvite, listed.updatedAt, "others' sends never move an invited person's thread")
             assertNull(listed.lastMessage, "no preview for an invited person")
             assertEquals(0, listed.unreadCount)
             // Accepting before the chat approves is still not being in.

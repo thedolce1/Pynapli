@@ -33,6 +33,21 @@ private const val HIDDEN_BUMPER_OF_C =
 internal val VIEWER_SORT_AT_SQL =
     """
     CASE
+        WHEN EXISTS (
+            SELECT 1 FROM conversation_participants icp
+            WHERE icp.conversation_id = c.id
+              AND icp.user_id = v.viewer
+              AND icp.left_at IS NULL
+              AND icp.invitation_status = 'invited'
+        )
+        THEN (
+            SELECT COALESCE(icp.invited_at, c.created_at) FROM conversation_participants icp
+            WHERE icp.conversation_id = c.id
+              AND icp.user_id = v.viewer
+              AND icp.left_at IS NULL
+              AND icp.invitation_status = 'invited'
+            LIMIT 1
+        )
         WHEN v.token <> '' AND c.updated_by_user_id IS NOT NULL AND $HIDDEN_BUMPER_OF_C
         THEN COALESCE(
             (
@@ -288,9 +303,20 @@ internal fun Connection.loadConversation(
         lastMessage = loadLastMessage(userId, conversationId, effectiveExpirySeconds, viewerContactToken),
         unreadCount = loadUnreadCount(userId, conversationId, viewerContactToken),
         // The viewer's own sort time, so a hidden sender's message never moves the thread up (and the
-        // inbox cursor, built from this, pages in the same order the listing sorts).
+        // inbox cursor, built from this, pages in the same order the listing sorts). RT-1: an invited
+        // viewer's sort time stays at their invite, so others' sends never move it.
         updatedAt =
-            (if (viewerContactToken.isNotEmpty()) loadViewerSortAt(userId, conversationId, viewerContactToken) else null)
+            (
+                if (viewerContactToken.isNotEmpty() || participants.any { it.userId == userId && it.status == "invited" }) {
+                    loadViewerSortAt(
+                        userId,
+                        conversationId,
+                        viewerContactToken,
+                    )
+                } else {
+                    null
+                }
+            )
                 ?: updatedAt
                 ?: return null,
         partnerInvite = viewerInvites.primaryFor(userId),

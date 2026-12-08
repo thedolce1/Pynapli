@@ -82,6 +82,50 @@ class FirstGridMessagePolicyIntegrationTest {
             service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Still here"))
         }
 
+    private fun sql(
+        statementSql: String,
+        conversationId: String,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(statementSql).use { statement ->
+                statement.setObject(1, UUID.fromString(conversationId))
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    @Test
+    fun aPartnerInviteTurningTheThreadIntoAGroupDoesNotSkipTheRecheck() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            samStopsGridMessages()
+            // A partner invite marks the thread a group before anyone accepts (review finding on RT-1).
+            sql("UPDATE conversations SET kind = 'group' WHERE id = ?", conversationId)
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
+    @Test
+    fun aHeldFirstMessageDoesNotCountAsAStartedThread() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            sql("UPDATE messages SET moderation_status = 'held' WHERE conversation_id = ?", conversationId)
+            samStopsGridMessages()
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hello again"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
     @Test
     fun aMatchSinceTheOpenLetsThePairTalk() =
         runBlocking<Unit> {

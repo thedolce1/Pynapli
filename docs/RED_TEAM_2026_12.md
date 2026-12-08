@@ -83,7 +83,17 @@ The options as they were put:
 
 ## Proposed slices
 
-1. **RT-1 Privacy leaks** (R1, R6, R9, R10, R11, Psync-group approvals): small server fixes, plus D2. **Built 2026-12-08** (gates not yet run).
+1. **RT-1 Privacy leaks** (R1, R6, R9, R10, R11, Psync-group approvals): small server fixes, plus D2. **Built 2026-12-08.** The independent review's fixes are in:
+   - The first-message recheck keys on a Grid thread, not on `kind = 'direct'`, so a partner invite can't skip it.
+   - A held first message doesn't count as a started thread.
+   - An invited viewer's inbox sort time stays at their invite.
+
+   Accepted residuals:
+   - The accept side of a link invite still gives distinct codes. These are mostly race-only, because linking auto-declines other invites.
+   - A Psync member who already approved still sees the Approve prompt. A repeat does nothing.
+   - `markRead` and own-message delete still admit invited rows. No read is affected.
+   - A delete delta can name a message from before someone joined.
+   - People who joined before RT-1 lose the earlier history they could see until now. Say this in the release notes.
 2. **RT-2 Entitlement leaks** (R2, R12, M2): Travel read gate and switch-off, couple policy for Psync, refund clawback.
 3. **RT-3 Link integrity** (R3, R4, C1, C2, C3, C4): the fake-couple defences that need no founder decision.
 4. **RT-4 Messaging and like gates** (R5, R7, R8).

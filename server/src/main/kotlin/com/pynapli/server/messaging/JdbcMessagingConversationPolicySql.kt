@@ -32,13 +32,13 @@ internal fun Connection.firstGridMessageAllowed(
             FROM conversations c
             JOIN direct_conversations dc ON dc.conversation_id = c.id
             WHERE c.id = ?
-              AND c.kind = 'direct'
               AND c.origin = 'grid'
               AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
               AND NOT EXISTS (
                   SELECT 1 FROM messages m
                   WHERE m.conversation_id = c.id
                     AND m.message_type = 'user'
+                    AND m.moderation_status = 'visible'
               )
             """.trimIndent(),
         ).use { statement ->
