@@ -17,6 +17,11 @@ class JdbcTravelLocationRepository(
             connection.selectActive(userId)
         }
 
+    override suspend fun findActiveHeld(userId: UUID): TravelLocationRecord? =
+        dataSource.withConnection { connection ->
+            connection.selectActive(userId, planHeldOnly = true)
+        }
+
     override suspend fun setActive(
         userId: UUID,
         request: TravelLocationUpsert,
@@ -118,7 +123,10 @@ class JdbcTravelLocationRepository(
             statement.executeUpdate()
         }
 
-    private fun Connection.selectActive(userId: UUID): TravelLocationRecord? =
+    private fun Connection.selectActive(
+        userId: UUID,
+        planHeldOnly: Boolean = false,
+    ): TravelLocationRecord? =
         prepareStatement(
             """
             SELECT id, user_id, city, region, country,
@@ -130,6 +138,7 @@ class JdbcTravelLocationRepository(
             WHERE user_id = ?
               AND status = '${TravelLocationStatus.ACTIVE}'
               AND active_until IS NULL
+              ${if (planHeldOnly) "AND pynapli_travel_held(user_id)" else ""}
             ORDER BY active_from DESC
             LIMIT 1
             """.trimIndent(),

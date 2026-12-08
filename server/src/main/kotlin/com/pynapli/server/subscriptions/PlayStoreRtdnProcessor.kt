@@ -223,12 +223,18 @@ internal class PlayStoreRtdnProcessor(
                 errorCode = "PURCHASE_NOT_LINKED",
             )
         }
+        // M2 (RT-2): forfeit included units only when the voided order is the current period's (the
+        // latest order we verified). A refund of an old renewal order keeps the revoke but does not
+        // claw back this period's units, and its order id is not stored over the latest one (so a
+        // second notification about that old order can't then look like the latest).
+        val voidsLatestOrder = isLatestOrder(notification.orderId, stored.latestOrderId)
         purchaseApplier.revokeStoredPurchase(
             stored = stored,
             purchaseToken = purchaseToken,
-            orderId = notification.orderId,
+            orderId = notification.orderId?.takeIf { voidsLatestOrder },
             externalStatus = "VOIDED_PURCHASE_REFUND_TYPE_${notification.refundType ?: 0}",
             verifiedAt = clock.instant(),
+            clawBack = voidsLatestOrder,
         )
         repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "processed")
         return envelope.result(
@@ -258,5 +264,14 @@ internal class PlayStoreRtdnProcessor(
 
     private companion object {
         const val PLAY_STORE_PRODUCT_TYPE_SUBSCRIPTION = 1
+
+        fun isLatestOrder(
+            voidedOrderId: String?,
+            latestOrderId: String?,
+        ): Boolean {
+            val voided = voidedOrderId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            val latest = latestOrderId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            return voided == latest
+        }
     }
 }

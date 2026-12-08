@@ -8,6 +8,14 @@ interface TravelLocationRepository {
     suspend fun findActive(userId: UUID): TravelLocationRecord?
 
     /**
+     * [findActive], but only while the owner's current plan can hold Travel (RT-2, R2:
+     * `pynapli_travel_held`, V166). What discovery and reach read: a lapsed, refunded or unlinked
+     * member's row counts for nobody, even before it is ended; the owner's own view reads it too
+     * (V167). Trip bookkeeping uses [findActive]. Default: [findActive] (fakes without a plan model).
+     */
+    suspend fun findActiveHeld(userId: UUID): TravelLocationRecord? = findActive(userId)
+
+    /**
      * Sets a new active travel location. Any prior active row for this user is
      * moved to status='cleared' with active_until = [now] in the same TX, so
      * the partial unique index `uniq_travel_locations_user_active` is honored.

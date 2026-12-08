@@ -116,6 +116,7 @@ internal class JdbcTonightCheckInRepository(
                                   WHERE tl.user_id = p.user_id
                                     AND tl.status = 'active'
                                     AND tl.active_until IS NULL
+                                    AND pynapli_travel_held(tl.user_id)
                               )
                           )
                     ) AS ready
@@ -366,7 +367,7 @@ internal class JdbcTonightCheckInRepository(
                           COALESCE(ds.visible_while_traveling, false) = true
                           OR NOT EXISTS (
                               SELECT 1 FROM travel_locations tl
-                              WHERE tl.user_id = sp.user_id AND tl.status = 'active' AND tl.active_until IS NULL
+                              WHERE tl.user_id = sp.user_id AND tl.status = 'active' AND tl.active_until IS NULL AND pynapli_travel_held(tl.user_id)
                           )
                       )
                     LIMIT 1

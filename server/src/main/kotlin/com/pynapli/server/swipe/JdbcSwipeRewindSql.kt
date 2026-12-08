@@ -35,6 +35,7 @@ private fun Connection.findLatestRewindableActionRow(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         ),
         -- Rewind bound (S2-1): only the viewer's single most recent SOLO decision can come back,
@@ -87,6 +88,7 @@ private fun Connection.findLatestRewindableActionRow(
           ON target_travel.user_id = u.id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         LEFT JOIN account_risk_states ars
           ON ars.user_id = u.id
         LEFT JOIN LATERAL (

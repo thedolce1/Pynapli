@@ -737,6 +737,27 @@ class PsyncLifecycleP2IntegrationTest :
             }
         }
 
+        "R12 (RT-2): a promo on the non-initiating partner gives the couple the same limits whoever starts" {
+            runBlocking {
+                // A promo is per person (a linked partner's subscription is shared, a grant is not), so the
+                // couple's Psync policy is the better of the two partners' plans.
+                val (freeOne, promoOne) = seedLinkedPair()
+                dataSource.p2InsertPromo(promoOne, "select")
+                val (otherFree, otherPromo) = seedLinkedPair()
+                dataSource.p2InsertPromo(otherPromo, "select")
+                val svc = service(listOf(seedTarget()), subscriptions = true)
+
+                assertEquals(50, svc.current(freeOne).maxDeckSize)
+                assertEquals(50, svc.current(promoOne).maxDeckSize)
+                // A Select-sized deck started by the partner without the promo.
+                assertEquals("invited", svc.create(freeOne, CreatePsyncSessionRequestDto(deckSize = 50)).status)
+                // The promo partner starts one; then the free partner starts a second the same day, Select-sized:
+                // the free partner's own plan would allow neither (one a day, decks of 10).
+                svc.leave(svc.activeSession(otherPromo, otherFree, deckSize = 10), otherPromo)
+                assertEquals("invited", svc.create(otherFree, CreatePsyncSessionRequestDto(deckSize = 50)).status)
+            }
+        }
+
         "leaving before the deal still cancels" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
@@ -827,6 +848,19 @@ private fun DataSource.p2InsertSubscription(
     UUID.randomUUID(),
     userId,
     "p2-$userId",
+    tier,
+)
+
+private fun DataSource.p2InsertPromo(
+    userId: UUID,
+    tier: String,
+) = p2Exec(
+    """
+    INSERT INTO entitlements (id, user_id, tier, source, starts_at, status)
+    VALUES (?, ?, ?, 'promo', now() - interval '1 hour', 'active')
+    """.trimIndent(),
+    UUID.randomUUID(),
+    userId,
     tier,
 )
 

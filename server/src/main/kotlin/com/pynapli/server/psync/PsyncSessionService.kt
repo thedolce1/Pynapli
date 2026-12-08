@@ -62,8 +62,14 @@ class PsyncSessionService(
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
     private val reach = PsyncReach(subscriptionService, destinationReachPolicy)
 
-    // P-2: the deck-size cap the setup screens offer (the initiator's plan, which is the couple's).
-    private val maxDeckSizeFor: suspend (UUID) -> Int? = { userId -> subscriptionService?.getPolicy(userId)?.psyncMaxDeckSize }
+    // P-2: the deck-size cap the setup screens offer. R12 (RT-2): the couple's best plan, so the same cap
+    // whichever partner asks; [partnerUserIds] null means "the asker's active link partner, if any".
+    private val maxDeckSizeFor: suspend (UUID, Collection<UUID>?) -> Int? = { userId, partnerUserIds ->
+        subscriptionService?.let { subscriptions ->
+            val partners = partnerUserIds ?: listOfNotNull(repository.findActiveLink(userId)?.partnerUserId)
+            subscriptions.getCouplePolicy(userId, partners).psyncMaxDeckSize
+        }
+    }
     private val pineappleRefunds = PsyncPineappleRefunds(repository, pineappleInventory)
     private val deckCoordinator =
         PsyncDeckCoordinator(
@@ -218,7 +224,7 @@ class PsyncSessionService(
         userId: UUID,
     ): PsyncSessionDto = lifecycle.get(sessionId, userId).forViewer(userId)
 
-    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId), maxDeckSize = maxDeckSizeFor(userId)) }
+    suspend fun current(userId: UUID): CurrentPsyncSessionDto = lifecycle.current(userId).let { it.copy(session = it.session?.forViewer(userId), maxDeckSize = maxDeckSizeFor(userId, null)) }
 
     suspend fun expireStale(): Int = lifecycle.expireStale()
 
@@ -236,10 +242,11 @@ class PsyncSessionService(
         val withCap =
             if (beforeTheDeal) {
                 val initiator = runCatching { UUID.fromString(initiatorUserId) }.getOrNull()
+                val coupleIds = participants.mapNotNull { p -> runCatching { UUID.fromString(p.userId) }.getOrNull() }
                 // P-4: and how far it may reach, for the deck-empty screen's "Widen distance".
                 copy(
-                    maxDeckSize = initiator?.let { maxDeckSizeFor(it) },
-                    maxRadiusMeters = initiator?.let { reach.maxRadiusMetersFor(it, participants.mapNotNull { p -> runCatching { UUID.fromString(p.userId) }.getOrNull() }) },
+                    maxDeckSize = initiator?.let { maxDeckSizeFor(it, coupleIds) },
+                    maxRadiusMeters = initiator?.let { reach.maxRadiusMetersFor(it, coupleIds) },
                 )
             } else {
                 this

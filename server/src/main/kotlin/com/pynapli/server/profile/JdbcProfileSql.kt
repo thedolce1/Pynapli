@@ -193,6 +193,7 @@ internal object JdbcProfileSql {
               ON viewer_travel.user_id = viewer_home.user_id
              AND viewer_travel.status = 'active'
              AND viewer_travel.active_until IS NULL
+             AND pynapli_travel_held(viewer_travel.user_id)
             WHERE viewer_home.user_id = ?
         ) viewer_location ON true
         LEFT JOIN LATERAL (
@@ -202,6 +203,7 @@ internal object JdbcProfileSql {
               ON target_travel.user_id = target_home.user_id
              AND target_travel.status = 'active'
              AND target_travel.active_until IS NULL
+             AND pynapli_travel_held(target_travel.user_id)
             WHERE target_home.user_id = u.id
         ) target_location ON true
         LEFT JOIN LATERAL (

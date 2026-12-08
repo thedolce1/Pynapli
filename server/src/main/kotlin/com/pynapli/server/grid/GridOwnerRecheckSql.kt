@@ -30,6 +30,7 @@ internal fun Connection.stillDiscoverableOnGrid(userIds: Collection<UUID>): Set<
           ON target_travel.user_id = u.id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         WHERE u.id = ANY(?::uuid[])
           AND u.status = 'active'
           AND u.deleted_at IS NULL

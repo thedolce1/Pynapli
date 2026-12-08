@@ -59,6 +59,7 @@ internal fun Connection.swipeEligibleTargetsAmong(targetUserIds: Collection<UUID
           ON target_travel.user_id = target.id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         LEFT JOIN account_risk_states target_risk
           ON target_risk.user_id = target.id
         WHERE ${SwipeTargetEligibilitySql.accountStandingSql(user = "target", risk = "target_risk")}

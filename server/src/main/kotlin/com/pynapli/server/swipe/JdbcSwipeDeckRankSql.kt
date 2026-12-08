@@ -110,6 +110,7 @@ internal fun Connection.queryDeckRank(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             CROSS JOIN LATERAL (SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom) cell
             WHERE ul.user_id = ?
         ),
@@ -430,6 +431,7 @@ internal fun deckCandidateJoinsSql(): String =
       ON target_travel.user_id = u.id
      AND target_travel.status = 'active'
      AND target_travel.active_until IS NULL
+     AND pynapli_travel_held(target_travel.user_id)
     LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
     LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
     CROSS JOIN LATERAL (

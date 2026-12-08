@@ -40,8 +40,10 @@ class TravelLocationService(
      */
     suspend fun getCurrent(viewerUserId: UUID): TravelLocationDto? {
         // Read is open to all tiers — paid-tier gating only matters for SET.
-        // Free users always read null because they can't have an active row.
-        return repository.findActive(viewerUserId)?.toDto()
+        // RT-2 (R2): the owner sees what everyone else sees: a row whose plan lapsed (beyond V167's
+        // one-hour renewal buffer) reads as off, even while the sweep keeps it for three days in case
+        // the renewal lands, in which case it reads as on again.
+        return repository.findActiveHeld(viewerUserId)?.toDto()
     }
 
     suspend fun set(
@@ -196,14 +198,14 @@ class TravelLocationService(
      * Returns true if an active row was cleared. False means there was nothing
      * active — not an error; the client just transitions back to local-only
      * state.
+     *
+     * Open to every plan (RT-2, R2): switching Travel off is never paywalled, so someone whose plan
+     * lapsed, was refunded or came from a partner they unlinked can always leave.
      */
-    suspend fun clear(viewerUserId: UUID): Boolean {
-        requireTravelTier(viewerUserId, applyRateLimit = false)
-        return repository.clearActive(viewerUserId, clock.instant())
-    }
+    suspend fun clear(viewerUserId: UUID): Boolean = repository.clearActive(viewerUserId, clock.instant())
 
     /**
-     * Per-call entitlement gate for set/clear (MONETIZATION_SPEC L152, L186, L222):
+     * Per-call entitlement gate for set (MONETIZATION_SPEC L152, L186, L222):
      * - **Free**: no travel mode → `ENTITLEMENT_REQUIRED`
      * - **Social**: "basic travel preview" — full feature but rate-limited to
      *   [SOCIAL_PREVIEW_ACTIVATIONS_PER_WINDOW] activations per
@@ -212,8 +214,7 @@ class TravelLocationService(
      *   with a try-again-in-Nd hint.
      * - **Select**: unlimited (no rate-limit check).
      *
-     * `clear()` only applies the tier gate, not the rate limit — Social users
-     * who are mid-preview should always be able to exit travel mode.
+     * `clear()` applies no gate at all: anyone can always exit travel mode.
      */
     private suspend fun requireTravelTier(
         viewerUserId: UUID,

@@ -72,6 +72,7 @@ internal fun Connection.hydrateSwipeCardIdentity(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         )
         SELECT pc.user_id,
@@ -92,6 +93,7 @@ internal fun Connection.hydrateSwipeCardIdentity(
           ON target_travel.user_id = pc.user_id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         LEFT JOIN LATERAL (
             SELECT t.starts_on, t.ends_on
             FROM travel_trips t

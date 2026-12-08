@@ -39,6 +39,7 @@ internal object TonightVenuePresenceSql {
                       WHERE listed_tl.user_id = listed_user.id
                         AND listed_tl.status = 'active'
                         AND listed_tl.active_until IS NULL
+                        AND pynapli_travel_held(listed_tl.user_id)
                   )
               )
         )

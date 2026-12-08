@@ -872,6 +872,7 @@ internal class JdbcTonightVenueRepository(
                   ON tl.user_id = ul.user_id
                  AND tl.status = 'active'
                  AND tl.active_until IS NULL
+                 AND pynapli_travel_held(tl.user_id)
                 WHERE ul.user_id = ?
             )
             SELECT tv.id, tv.name, tv.kind, tv.city_name,

@@ -118,6 +118,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.playStoreSubscriptionSyncWorker?.start()
     dependencies.presenceOfflineScanner.start()
     dependencies.publicLocationPromotionWorker?.start()
+    dependencies.travelPlanEnforcementWorker?.start()
     dependencies.contactBlockResolverWorker?.start()
     configureSerialization()
     configureStatusPages()

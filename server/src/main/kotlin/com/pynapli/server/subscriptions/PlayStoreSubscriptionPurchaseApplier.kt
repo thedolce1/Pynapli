@@ -6,6 +6,12 @@ import java.util.UUID
 internal class PlayStoreSubscriptionPurchaseApplier(
     private val repository: SubscriptionRepository,
     private val invalidateEntitlement: (UUID) -> Unit,
+    // M2/R2 (RT-2): runs after a subscription is stored as revoked; ends the Travel the plan no longer
+    // holds. `clawBack` is true only for a real refund of the current period (Google reports
+    // SUBSCRIPTION_STATE_REVOKED, or a voided purchase of the subscription's latest order): only then are
+    // the period's unspent included units forfeited (irreversible). An Invalid verification (HTTP
+    // 400/404, product mismatch) or a voided old renewal order revokes as before, without forfeiting.
+    private val onRevoked: suspend (userId: UUID, clawBack: Boolean) -> Unit = { _, _ -> },
 ) {
     suspend fun applyVerifiedPurchase(
         userId: UUID,
@@ -30,6 +36,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(userId)
+        if (subscription.status == "revoked") onRevoked(userId, true)
         return subscription
     }
 
@@ -39,6 +46,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
         orderId: String? = null,
         externalStatus: String,
         verifiedAt: Instant,
+        clawBack: Boolean = false,
     ): SubscriptionRecord {
         val subscription =
             repository.upsertVerifiedPlayStoreSubscriptionPurchase(
@@ -56,6 +64,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 verifiedAt = verifiedAt,
             )
         invalidateEntitlement(stored.userId)
+        onRevoked(stored.userId, clawBack)
         return subscription
     }
 }
@@ -63,6 +72,9 @@ internal class PlayStoreSubscriptionPurchaseApplier(
 internal val ACTIVE_PLAY_STORE_SUBSCRIPTION_STATUSES = setOf("active", "grace")
 
 private fun VerifiedPlayStoreSubscriptionPurchase.toSubscriptionStatus(now: Instant): String {
+    // RT-2 (M2): a revoke wins over the date. Google sets a revoked line item's expiry to the revoke time,
+    // so checking the date first stored a refund as "expired" and the clawback never ran.
+    if (subscriptionState == "SUBSCRIPTION_STATE_REVOKED") return "revoked"
     if (currentPeriodEnd <= now) return "expired"
     return when (subscriptionState) {
         "SUBSCRIPTION_STATE_ACTIVE",

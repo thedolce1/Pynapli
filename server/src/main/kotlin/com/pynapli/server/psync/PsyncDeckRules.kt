@@ -38,7 +38,8 @@ internal class PsyncReach(
         initiatorUserId: UUID,
         coupleUserIds: Collection<UUID>,
     ): Int? {
-        val policy = subscriptionService?.getPolicy(initiatorUserId) ?: return null
+        // R12 (RT-2): the couple's best plan, the same whichever partner started.
+        val policy = subscriptionService?.getCouplePolicy(initiatorUserId, coupleUserIds) ?: return null
         if (policy.tier == SubscriptionTier.SELECT) return DiscoveryRadiusSteps.MAX_METERS
         val policyReach = destinationReachPolicy ?: return DestinationReachPolicy.REACH_METERS
         var widest = 0

@@ -4,6 +4,7 @@ import com.pynapli.server.activity.ActivityException
 import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.activity.JdbcActivityRepository
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.grid.grantTestPlan
 import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertActiveTravelLocation
 import com.pynapli.server.grid.insertDiscoverableUser
@@ -420,6 +421,7 @@ private fun DataSource.reachTestInsertAnnouncedTrip(
     longitude: Double,
     latitude: Double,
 ) {
+    grantTestPlan(userId, "select")
     connection.use { connection ->
         connection
             .prepareStatement(

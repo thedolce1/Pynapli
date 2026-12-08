@@ -111,11 +111,13 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                 // The plan's monthly Boost, granted (once per period) or withheld before the spend,
                 // under the same lock, so it is spent ahead of purchased Boosts.
                 includedAllowance?.let { connection.reconcileIncludedAllowances(userId, listOf(it), now) }
-                if (!consumePremiumInventoryRecord(userId, "boost", now)) {
-                    return@inTransaction null
-                }
+                // M2 (RT-2): the row that paid is kept on the Boost, so a refunded plan's Boost can be
+                // told from one the member bought separately.
+                val consumedInventoryId =
+                    consumePremiumInventoryRecordReturningId(userId, "boost", now)
+                        ?: return@inTransaction null
                 BoostActivationResult(
-                    activation = insertBoostActivation(userId, now, duration),
+                    activation = insertBoostActivation(userId, now, duration, consumedInventoryId),
                     consumedInventory = true,
                 )
             }
@@ -166,6 +168,53 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                 )
                 ProductPurchaseCredit.Credited
             }
+        }
+
+    /**
+     * M2 (RT-2): a store refund or revocation of a subscription. Brings [userId]'s included units up to
+     * date for the plan they hold now ([allowances], read after the revocation). For each type the plan
+     * no longer includes at all, the period's withheld units are forfeited (counted as spent instead of
+     * waiting to come back) and, for Boosts, a running Boost paid from the included allowance ends now. A
+     * type the member still holds in part (a refunded Select partner of someone with their own Social)
+     * keeps what the remaining plan gives: forfeiting it would take units that plan still pays for.
+     * Purchased units and Boosts paid with them are never touched (no `allowance_period_start`).
+     * Idempotent. Returns how many Boosts were ended.
+     */
+    suspend fun forfeitIncludedAllowances(
+        userId: UUID,
+        allowances: List<IncludedAllowance>,
+        now: Instant,
+    ): Int =
+        dataSource.withConnection { connection ->
+            connection.inTransaction {
+                lockForTransaction(BOOST_ACTIVATION_LOCK_NAMESPACE, userId.toString())
+                connection.reconcileIncludedAllowances(userId, allowances, now)
+                val lostTypes = allowances.filter { it.quantity <= 0 }.map { it.inventoryType }
+                lostTypes.forEach { type -> connection.forfeitWithheldIncludedAllowances(userId, type, now) }
+                if (com.pynapli.shared.network.dto.PremiumInventoryType.BOOST in lostTypes) {
+                    connection.endIncludedAllowanceBoosts(userId, now)
+                } else {
+                    0
+                }
+            }
+        }
+
+    /** The members [subscriberUserId]'s subscription covers as their linked partner (2-for-1). */
+    suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT upl.user_id
+                    FROM user_profile_links upl
+                    WHERE upl.linked_user_id = ?
+                      AND upl.status = 'active'
+                      AND upl.unlinked_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, subscriberUserId)
+                    statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+                }
         }
 
     suspend fun findActiveBoost(

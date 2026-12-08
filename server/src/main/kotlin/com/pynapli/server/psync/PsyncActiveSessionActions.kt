@@ -60,7 +60,7 @@ internal class PsyncActiveSessionActions(
         // on, off, or moved it, dealing now would show them somewhere neither agreed to: ask again.
         val location = travelLocationRepository.psyncLocationFor(started.session.initiatorUserId)
         if (location.travelLocationId != started.session.travelLocationId) {
-            subscriptionService?.let { requirePsyncTravelAllowed(location, it.getPolicy(started.session.initiatorUserId)) }
+            subscriptionService?.let { requirePsyncTravelAllowed(location, it.getCouplePolicy(started.session.initiatorUserId, started.session.allParticipantIds())) }
             repository.resetLocation(sessionId, location.travelLocationId, location.label, clock.instant()).toDtoOrThrow()
             events.emitDelta(sessionId, PsyncBroadcaster.SESSION_UPDATED, started.session.allParticipantIds())
             throw PsyncException("PSYNC_LOCATION_CHANGED")

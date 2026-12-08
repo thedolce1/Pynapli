@@ -1,6 +1,7 @@
 package com.pynapli.server.psync
 
 import com.pynapli.server.contactblocks.ContactBlockTestGraph
+import com.pynapli.server.grid.grantTestPlan
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.swipe.SwipeDeckTokenCodec
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -201,6 +202,7 @@ class PsyncCardIdentityIntegrationTest {
 
     /** An announced trip into the initiator's own area, which a plain Swipe card would show as dates. */
     private fun insertAnnouncedTripHere(userId: UUID) {
+        dataSource.grantTestPlan(userId, "select")
         runSql(
             """
             INSERT INTO travel_trips (id, user_id, city, latitude, longitude, starts_on, ends_on, timezone, announce_to_locals)

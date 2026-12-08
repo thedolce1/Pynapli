@@ -25,6 +25,7 @@ internal fun Connection.findViewerLocationCacheKey(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             WHERE ul.user_id = ?
         ) viewer_location
         """.trimIndent(),
@@ -83,6 +84,7 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
               ON tl.user_id = ul.user_id
              AND tl.status = 'active'
              AND tl.active_until IS NULL
+             AND pynapli_travel_held(tl.user_id)
             CROSS JOIN LATERAL (SELECT pynapli_location_cell(${viewerCenterGeomSql(browseCenter)}) AS geom) cell
             WHERE ul.user_id = ?
         ),
@@ -122,6 +124,7 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
           ON target_travel.user_id = target.id
          AND target_travel.status = 'active'
          AND target_travel.active_until IS NULL
+         AND pynapli_travel_held(target_travel.user_id)
         WHERE target.status = 'active'
           AND target.deleted_at IS NULL
           AND target_profile.visibility_status = 'visible'

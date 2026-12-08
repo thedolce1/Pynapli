@@ -64,7 +64,8 @@ internal class PsyncLifecycleActions(
 
         // PSYNC_SPEC Monetization: the deck size is capped by the initiator's tier (Free is small).
         subscriptionService?.let { subscriptions ->
-            val policy = subscriptions.getPolicy(userId)
+            // R12 (RT-2): the couple's best plan (a promo on either partner counts), whoever starts.
+            val policy = subscriptions.getCouplePolicy(userId, listOf(link.partnerUserId))
             if (request.deckSize > policy.psyncMaxDeckSize) {
                 throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
@@ -191,12 +192,12 @@ internal class PsyncLifecycleActions(
             ?.participants
             ?.filter { it.userId != userId }
             ?.forEach { other -> requirePartnerAgeVerifiedForLifestyle(request.filters, other.userId) }
-        // P-2 M3: a new deck size, checked like the one at create (the cap is the initiator's tier).
+        // P-2 M3: a new deck size, checked like the one at create (R12, RT-2: the cap is the couple's best plan).
         request.deckSize?.let { deckSize ->
             requirePsyncDeckSize(deckSize)
-            val initiator = existing?.initiatorUserId
-            if (initiator != null && subscriptionService != null && deckSize > subscriptionService.getPolicy(initiator).psyncMaxDeckSize) {
-                throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
+            if (existing != null && subscriptionService != null) {
+                val couplePolicy = subscriptionService.getCouplePolicy(existing.initiatorUserId, existing.participants.map { it.userId })
+                if (deckSize > couplePolicy.psyncMaxDeckSize) throw PsyncException("PSYNC_DECK_SIZE_NOT_ALLOWED")
             }
         }
         // P-4 M2: the suggested radius is held to the couple's plan reach too (the initiator's plan).

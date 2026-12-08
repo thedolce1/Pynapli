@@ -308,6 +308,7 @@ private fun viewerLocationCte(browseCenter: BrowseCenter?): String =
           ON tl.user_id = ul.user_id
          AND tl.status = 'active'
          AND tl.active_until IS NULL
+         AND pynapli_travel_held(tl.user_id)
         WHERE ul.user_id = ?
     )
     """.trimIndent()
@@ -385,6 +386,7 @@ private fun Connection.selectPrecut(
             JOIN travel_locations scan_travel
               ON scan_travel.status = 'active'
              AND scan_travel.active_until IS NULL
+             AND pynapli_travel_held(scan_travel.user_id)
              AND ST_DWithin(v.geom, scan_travel.geom, ?)
         ),
         cut_bound AS MATERIALIZED (
@@ -419,6 +421,7 @@ private fun Connection.selectPrecut(
                    WHERE cut_extra_travel.user_id = cut_extra.user_id
                      AND cut_extra_travel.status = 'active'
                      AND cut_extra_travel.active_until IS NULL
+                     AND pynapli_travel_held(cut_extra_travel.user_id)
                      AND ST_DWithin(v.geom, cut_extra_travel.geom, ?)
                )
                $widePoolMembership
@@ -543,6 +546,7 @@ private fun Connection.selectHiddenDistanceKeys(
                        WHERE hd_travel.user_id = hd.user_id
                          AND hd_travel.status = 'active'
                          AND hd_travel.active_until IS NULL
+                         AND pynapli_travel_held(hd_travel.user_id)
                          AND ST_DWithin(v.geom, hd_travel.geom, ?)
                    )
                    $widePoolMembership
@@ -648,6 +652,7 @@ private fun Connection.hasTierOneCandidateOutsideCut(
                               WHERE probe_tl.user_id = probe_ma.owner_user_id
                                 AND probe_tl.status = 'active'
                                 AND probe_tl.active_until IS NULL
+                                AND pynapli_travel_held(probe_tl.user_id)
                                 AND ST_DWithin(v.geom, probe_tl.geom, ?)
                           )
                       )
@@ -676,6 +681,7 @@ private fun Connection.hasTierOneCandidateOutsideCut(
                         JOIN travel_locations probe_travel
                           ON probe_travel.status = 'active'
                          AND probe_travel.active_until IS NULL
+                         AND pynapli_travel_held(probe_travel.user_id)
                          AND ST_DWithin(v.geom, probe_travel.geom, $homeRadius)
                 """.trimIndent() + "\n" + widePool + "\n" +
                 """
@@ -781,6 +787,7 @@ private fun Connection.runGridRank(
               ON target_travel.user_id = u.id
              AND target_travel.status = 'active'
              AND target_travel.active_until IS NULL
+             AND pynapli_travel_held(target_travel.user_id)
             LEFT JOIN tier_boosted tier_boost ON tier_boost.user_id = u.id
             LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
             LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
