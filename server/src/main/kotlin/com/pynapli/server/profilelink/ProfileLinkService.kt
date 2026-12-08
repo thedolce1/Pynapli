@@ -130,7 +130,7 @@ class ProfileLinkService(
     /**
      * RT-1 (red team R6): an invite's refusals never say anything about the target. What the requester
      * already knows of themselves is told plainly (self, their own link, their own recent unlink); every
-     * refusal that depends on the target (missing or not linkable, hiding either way, a block either way,
+     * refusal that depends on the target (missing or not linkable, the target hiding from the requester, a block either way,
      * an unmatch either way, already linked, a recent unlink, a decline of this requester in the last 7
      * days) is one code, LINK_INVITE_NOT_AVAILABLE, with one status and one neutral message.
      */
@@ -158,8 +158,10 @@ class ProfileLinkService(
         unlinkCooldownSince: java.time.Instant,
     ): Boolean =
         repository.isLinkableUser(targetUserId) &&
+            // The target hiding from the requester. Not the other way round on purpose: a hider's own invite
+            // must behave exactly as if nothing were bound (it is kept out of the target's summary instead),
+            // or the refusal would tell the hider this account owns an address they added.
             contactBlockVisibility?.isHiddenFrom(requesterUserId, targetUserId) != true &&
-            contactBlockVisibility?.isHiddenFrom(targetUserId, requesterUserId) != true &&
             blockRepository?.isBlockedEitherWay(requesterUserId, targetUserId) != true &&
             unmatchLookup?.isUnmatched(requesterUserId, targetUserId) != true &&
             !repository.hasActiveLink(targetUserId) &&

@@ -59,7 +59,7 @@ class FirstGridMessagePolicyIntegrationTest {
 
     @Test
     fun theFirstMessageIsRefusedWhenTheRecipientTightenedTheirPolicyAfterTheOpen() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.openGridThread()
             samStopsGridMessages()
@@ -73,7 +73,7 @@ class FirstGridMessagePolicyIntegrationTest {
 
     @Test
     fun aStartedThreadKeepsGoingAfterThePolicyChanges() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.openGridThread()
             service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
@@ -84,7 +84,7 @@ class FirstGridMessagePolicyIntegrationTest {
 
     @Test
     fun aMatchSinceTheOpenLetsThePairTalk() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.openGridThread()
             samStopsGridMessages()

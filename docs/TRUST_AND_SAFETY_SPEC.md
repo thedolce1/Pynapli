@@ -770,7 +770,8 @@ Risk controls:
 - RT-1 (red team R6, 2026-12-08): a link invite says nothing about the target. The requester's own state
   keeps its code (`PROFILE_LINK_SELF_FORBIDDEN`, `PROFILE_LINK_ALREADY_LINKED` for their own link,
   `PROFILE_LINK_COOLDOWN` for their own recent unlink, `RISK_RESTRICTED`); every target-dependent refusal
-  (no linkable account, a contact hide either way, a block either way, an unmatch either way, the target
+  (no linkable account, the target hiding from the requester (a hider's own invite stays accepted and
+  kept out of the target's summary, so it never tells the hider anything), a block either way, an unmatch either way, the target
   linked or recently unlinked, the target declined this requester in the last 7 days) is one
   `LINK_INVITE_NOT_AVAILABLE` (403, "You can't send a link request to this person right now."). Accepting
   an invite is unchanged.

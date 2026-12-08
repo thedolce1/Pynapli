@@ -85,7 +85,7 @@ class ChatHistoryWindowIntegrationTest {
 
     @Test
     fun anInvitedPartnerReadsNoMessagesNoPreviewAndNoUnreadCount() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.chatWithHistory()
             service.inviteLinkedPartnerToConversation(alex, conversationId)
@@ -102,7 +102,7 @@ class ChatHistoryWindowIntegrationTest {
 
     @Test
     fun aJoinerReadsOnlyFromWhenTheyJoinedWhileTheOriginalPairReadsEverything() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.chatWithHistory()
             service.inviteLinkedPartnerToConversation(alex, conversationId)
@@ -128,7 +128,7 @@ class ChatHistoryWindowIntegrationTest {
 
     @Test
     fun aRejoinStartsTheWindowAgainAndNeverBringsBackTheGap() =
-        runBlocking {
+        runBlocking<Unit> {
             val service = service()
             val conversationId = service.chatWithHistory()
             service.bringJoIn(conversationId)
