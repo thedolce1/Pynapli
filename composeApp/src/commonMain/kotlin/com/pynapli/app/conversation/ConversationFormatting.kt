@@ -3,12 +3,21 @@ package com.pynapli.app.conversation
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 
+/**
+ * The open conversation's header: every other visible participant's name, as the inbox row shows it
+ * ([titleFor]), so a group (a Psync couple group, or a partner brought in) never reads as a 1:1.
+ */
 internal fun ConversationUiState.conversationTitle(): String {
-    val otherParticipant =
-        detail?.conversation?.participants?.firstOrNull {
-            viewerUserId == null || it.userId != viewerUserId
-        }
-    return otherParticipant?.displayName ?: titleOverride ?: selectedCard?.displayName ?: "Conversation"
+    val conversation = detail?.conversation
+    val hasOther =
+        conversation?.participants?.any { participant ->
+            participant.status in visibleConversationParticipantStatuses &&
+                (viewerUserId == null || participant.userId != viewerUserId)
+        } == true
+    return (if (hasOther) conversation?.titleFor(viewerUserId) else null)
+        ?: titleOverride
+        ?: selectedCard?.displayName
+        ?: "Conversation"
 }
 
 internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): ConversationParticipantDto? =
