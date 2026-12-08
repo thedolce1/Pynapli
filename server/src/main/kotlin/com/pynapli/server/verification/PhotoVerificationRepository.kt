@@ -161,6 +161,14 @@ data class PendingPhotoVerification(
     val faceCount: Int?,
     val selfieMediaAssetId: UUID?,
     val profilePhotoMediaAssetIds: List<UUID>,
+    // RT-3 (red team C3): reviewer context. The declared gender key, the active linked partner (their
+    // latest unpurged verification selfie and their profile photos), and whether another account shares
+    // a signup device with this one (a boolean, never a count).
+    val declaredGender: String? = null,
+    val partnerUserId: UUID? = null,
+    val partnerSelfieMediaAssetId: UUID? = null,
+    val partnerProfilePhotoMediaAssetIds: List<UUID> = emptyList(),
+    val sharesDeviceWithOtherAccount: Boolean = false,
 )
 
 data class PhotoVerificationQueueCursor(

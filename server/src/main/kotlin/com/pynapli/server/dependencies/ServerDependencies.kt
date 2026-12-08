@@ -437,6 +437,8 @@ class ServerDependencies(
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
                     onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
+                    // RT-3 (C2, C4): device overlap and partner hopping at activation.
+                    linkRiskSignalPublisher = core.riskService,
                 )
             val adminUserLookupService =
                 AdminUserLookupService(

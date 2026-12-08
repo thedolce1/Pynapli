@@ -23,6 +23,15 @@ data class AdminPhotoVerificationItemDto(
     val faceCount: Int? = null,
     val selfieUrl: String? = null,
     val profilePhotoUrls: List<String> = emptyList(),
+    // RT-3 (red team C3): the declared gender key (null when none), so a man verifying a "woman" profile
+    // stands out; the linked partner's selfie and photos (a partner who verified with the same face shows
+    // here; the selfie is null once purged after its retention); and whether another account shares a
+    // signup device with this one (yes/no only).
+    val declaredGender: String? = null,
+    val partnerUserId: String? = null,
+    val partnerSelfieUrl: String? = null,
+    val partnerProfilePhotoUrls: List<String> = emptyList(),
+    val sharesDeviceWithOtherAccount: Boolean = false,
 )
 
 @Serializable

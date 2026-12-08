@@ -143,6 +143,11 @@ class PhotoVerificationService(
                         faceCount = row.faceCount,
                         selfieUrl = row.selfieMediaAssetId?.let(selfieMedia::reviewUrl),
                         profilePhotoUrls = row.profilePhotoMediaAssetIds.mapNotNull(selfieMedia::profilePhotoUrl),
+                        declaredGender = row.declaredGender,
+                        partnerUserId = row.partnerUserId?.toString(),
+                        partnerSelfieUrl = row.partnerSelfieMediaAssetId?.let(selfieMedia::reviewUrl),
+                        partnerProfilePhotoUrls = row.partnerProfilePhotoMediaAssetIds.mapNotNull(selfieMedia::profilePhotoUrl),
+                        sharesDeviceWithOtherAccount = row.sharesDeviceWithOtherAccount,
                     )
                 },
             nextCursor = if (rows.size > limit) page.last().let { encodeCursor(it.submittedAt, it.verificationId) } else null,

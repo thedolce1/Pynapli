@@ -28,7 +28,8 @@ interface ProfileLinkRepository {
 
     /**
      * RT-1 (red team R6): [targetUserId] declined [requesterUserId]'s invite (the requester→target row is
-     * `declined`) at or after [since]. False in fakes that don't track declines.
+     * `declined`) at or after [since]. RT-3 review: only a decline the target made themselves
+     * (`declined_by_user_id`, V170), never a system decline. False in fakes that don't track declines.
      */
     suspend fun hasRecentDeclinedInvite(
         requesterUserId: UUID,
@@ -53,7 +54,71 @@ interface ProfileLinkRepository {
         linkId: UUID,
     ): Boolean
 
+    /**
+     * RT-3 review: declines the invite for a system cause (an accept refused for an inviter-side reason),
+     * not as the recipient's own answer, so RT-1's 7-day re-invite rule doesn't bind the inviter. The
+     * default is the ordinary decline, for fakes.
+     */
+    suspend fun systemDeclineInvitation(
+        recipientUserId: UUID,
+        linkId: UUID,
+    ): Boolean = declineInvitation(recipientUserId, linkId)
+
     suspend fun unlinkCurrent(userId: UUID): Boolean
+
+    /**
+     * RT-3 (C4): when [userId]'s links that were actually active ended, at or after [since], newest first
+     * (`profile_link_unlinks`, V169: every unlink, a relink of the same pair included). The default reads
+     * the single latest unlink, so fakes keep a flat first-step cooldown.
+     */
+    suspend fun recentUnlinkTimes(
+        userId: UUID,
+        since: Instant,
+    ): List<Instant> = listOfNotNull(findRecentUnlinkForEitherUser(userId, userId, since)?.unlinkedAt)
+
+    /**
+     * RT-3 (C1 / R3): what activating a link needs from [userId]'s account: active and undeleted, at least
+     * one approved profile photo, a declared gender. Fakes that don't model profiles are always ready.
+     */
+    suspend fun linkReadiness(userId: UUID): ProfileLinkReadiness = ProfileLinkReadiness.READY
+
+    /**
+     * RT-3 (C2): the two accounts share a device: a signup device hash (`account_device_links`) or a
+     * session device id (`user_sessions`), compared in SQL only. False in fakes.
+     */
+    suspend fun accountsShareDevice(
+        userIdA: UUID,
+        userIdB: UUID,
+    ): Boolean = false
+
+    /** RT-3 (C2): stamps `device_overlap` on both directed rows of the pair's active link. */
+    suspend fun markDeviceOverlap(
+        userIdA: UUID,
+        userIdB: UUID,
+    ) = Unit
+
+    /**
+     * RT-3 (C4): how many distinct partners [userId] has had a link with since [since]: links that ended
+     * in the window (`profile_link_unlinks`, which survives a partner's deletion; each deleted partner
+     * counts once per row) plus the current active one. Zero in fakes.
+     */
+    suspend fun distinctPartnersActivatedSince(
+        userId: UUID,
+        since: Instant,
+    ): Int = 0
+}
+
+/** RT-3: an account's own fitness to activate a partner link. */
+data class ProfileLinkReadiness(
+    val active: Boolean,
+    val hasApprovedPhoto: Boolean,
+    val hasGender: Boolean,
+) {
+    val ready: Boolean get() = active && hasApprovedPhoto && hasGender
+
+    companion object {
+        val READY = ProfileLinkReadiness(active = true, hasApprovedPhoto = true, hasGender = true)
+    }
 }
 
 data class ProfileLinksSummaryRecord(

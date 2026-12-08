@@ -44,6 +44,20 @@ private fun AdminPartnerLinkReviewFacts.toDto(
             },
         reportsAgainstUserCount = reportsAgainstUserCount,
         reportsAgainstCurrentPartnerCount = reportsAgainstCurrentPartnerCount,
+        currentLinkDeviceOverlap = current?.deviceOverlap == true,
+        pairHistory =
+            pairHistory.map {
+                AdminPartnerLinkHistoryDto(
+                    otherUserId = it.otherUserId.toString(),
+                    firstInvitedByUserAt = it.firstInvitedByUserAt?.toString(),
+                    firstInvitedByOtherAt = it.firstInvitedByOtherAt?.toString(),
+                    firstAcceptedAt = it.firstAcceptedAt?.toString(),
+                )
+            },
+        unlinkedAts = unlinkedAts.map { it.toString() },
+        unlinksLast90Days = unlinkedAts.count { it >= clock.instant().minus(Duration.ofDays(90)) },
+        unlinks = unlinks.map { AdminPartnerUnlinkDto(otherUserId = it.otherUserId?.toString(), unlinkedAt = it.unlinkedAt.toString()) },
+        distinctPartnersLast90Days = distinctPartnersLast90Days,
     )
 }
 
@@ -56,4 +70,5 @@ private fun AdminPartnerLinkFact.toDto(): AdminPartnerLinkDto =
         createdAt = createdAt.toString(),
         acceptedAt = acceptedAt?.toString(),
         unlinkedAt = unlinkedAt?.toString(),
+        deviceOverlap = deviceOverlap,
     )

@@ -104,6 +104,10 @@ internal fun userSafeMessage(code: String): String =
         "PROFILE_LINK_COOLDOWN" -> "Partner linking is temporarily limited after a recent unlink."
         // RT-1 (R6): one neutral answer for anything about the person invited.
         "LINK_INVITE_NOT_AVAILABLE" -> "You can't send a link request to this person right now."
+        // RT-3 (R3, C1): one neutral answer for anything about the person who sent the invite.
+        "LINK_ACCEPT_NOT_AVAILABLE" -> "This link can't be completed right now."
+        "PROFILE_LINK_PHOTO_REQUIRED" -> "Add a profile photo before you link with a partner."
+        "PROFILE_LINK_GENDER_REQUIRED" -> "Add your gender to your profile before you link with a partner."
         "INVALID_LATITUDE" -> "Latitude is not valid."
         "INVALID_LONGITUDE" -> "Longitude is not valid."
         "INVALID_ACCURACY" -> "Location accuracy is not valid."

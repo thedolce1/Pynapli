@@ -17,6 +17,14 @@ interface PsyncSessionRepository {
     suspend fun findActiveLink(userId: UUID): ActiveLink?
 
     /**
+     * RT-3 (red team C1): the linked partner still stands as half of a couple
+     * ([com.pynapli.server.discovery.MemberKindSql.partnerStands]: active, not deleted, not
+     * quarantined/terminated; their visibility, pause and incognito don't matter). Starting Psync needs
+     * it. True in fakes.
+     */
+    suspend fun partnerStands(partnerUserId: UUID): Boolean = true
+
+    /**
      * Sessions the couple [userA] and [userB] took part in together that actually started (a deck was
      * dealt) at or after [since], whichever of them started it (F3: the limit is per couple). Counted by
      * the two people, not the link row, so unlinking and linking again doesn't reset the allowance.

@@ -6,6 +6,7 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -83,6 +84,74 @@ class JdbcRiskRepository(
                     RiskMutationRecord(event = event, state = change.state)
                 }
             }
+        }
+
+    override suspend fun recordEventUnlessRecorded(
+        userId: UUID,
+        actorUserId: UUID?,
+        source: String,
+        reason: String,
+        delta: Int,
+        metadataJson: String,
+        metadataKey: String?,
+        metadataValue: String?,
+        within: Duration?,
+        eventIdFactory: () -> UUID,
+    ): RiskMutationRecord? =
+        dataSource.withConnection { connection ->
+            connection.inTransaction {
+                // The row lock serializes concurrent callers, as in recordEventOnce.
+                connection.lockRiskScore(userId)
+                val now = clock.instant()
+                if (connection.hasMatchingEvent(userId, reason, metadataKey, metadataValue, within?.let { now.minus(it) })) {
+                    null
+                } else {
+                    connection.applyDueDecay(userId, now)
+                    val change = connection.applyDelta(userId, delta, RiskDecayPolicy.isDecayable(source), metadataJson, now)
+                    val event =
+                        connection.insertRiskEvent(
+                            id = eventIdFactory(),
+                            userId = userId,
+                            actorUserId = actorUserId,
+                            source = source,
+                            reason = reason,
+                            delta = change.ledgerDelta,
+                            state = change.state,
+                            metadataJson = change.metadataJson,
+                        )
+                    RiskMutationRecord(event = event, state = change.state)
+                }
+            }
+        }
+
+    private fun Connection.hasMatchingEvent(
+        userId: UUID,
+        reason: String,
+        metadataKey: String?,
+        metadataValue: String?,
+        since: Instant?,
+    ): Boolean =
+        prepareStatement(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM account_risk_events
+                WHERE user_id = ?
+                  AND reason = ?
+                  AND (CAST(? AS text) IS NULL OR metadata ->> CAST(? AS text) = CAST(? AS text))
+                  AND (CAST(? AS timestamptz) IS NULL OR created_at >= CAST(? AS timestamptz))
+            )
+            """.trimIndent(),
+        ).use { statement ->
+            val sinceTs = since?.let { Timestamp.from(it) }
+            statement.setObject(1, userId)
+            statement.setString(2, reason)
+            statement.setString(3, metadataKey)
+            statement.setString(4, metadataKey)
+            statement.setString(5, metadataValue)
+            statement.setTimestamp(6, sinceTs)
+            statement.setTimestamp(7, sinceTs)
+            statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
         }
 
     /** The new state, and the delta and metadata the ledger row should carry for it. */

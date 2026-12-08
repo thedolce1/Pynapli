@@ -279,24 +279,15 @@ class JdbcTonightFeedRepository(
             """.trimIndent()
 
         /**
-         * T2: the viewer's own kinds (couple when they have an active linked partner, else their
-         * gender's single kinds), photo verification, and their own live or scheduled session's
-         * looking-for. Placeholders: now, then the viewer id.
+         * T2: the viewer's own kinds (couple when they have an active linked partner who stands,
+         * MemberKindSql.hasActivePartner, RT-3 C1; else their gender's single kinds), photo verification,
+         * and their own live or scheduled session's looking-for. Placeholders: now, then the viewer id.
          */
         private val VIEWER_MATCH_SQL =
             """
             SELECT CASE
-                       WHEN EXISTS (
-                           SELECT 1
-                           FROM user_profile_links l
-                           JOIN users lu
-                             ON lu.id = CASE WHEN l.user_id = me.id THEN l.linked_user_id ELSE l.user_id END
-                           WHERE (l.user_id = me.id OR l.linked_user_id = me.id)
-                             AND l.status = 'active'
-                             AND l.unlinked_at IS NULL
-                             AND lu.status = 'active'
-                             AND lu.deleted_at IS NULL
-                       ) THEN ARRAY['couple']::text[]
+                       WHEN ${com.pynapli.server.discovery.MemberKindSql.hasActivePartner("me.id")}
+                           THEN ARRAY['couple']::text[]
                        ELSE ${TonightKindSql.singleKinds("vp")}
                    END AS viewer_kinds,
                    COALESCE(vp.face_photo_verified_at IS NOT NULL, false) AS photo_verified,

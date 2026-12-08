@@ -82,5 +82,37 @@ class JdbcProfileLinkRepository(
             linkId = linkId,
         )
 
+    override suspend fun systemDeclineInvitation(
+        recipientUserId: UUID,
+        linkId: UUID,
+    ): Boolean =
+        mutationActions.declineInvitation(
+            recipientUserId = recipientUserId,
+            linkId = linkId,
+            byRecipient = false,
+        )
+
     override suspend fun unlinkCurrent(userId: UUID): Boolean = mutationActions.unlinkCurrent(userId)
+
+    override suspend fun recentUnlinkTimes(
+        userId: UUID,
+        since: Instant,
+    ): List<Instant> = readActions.recentUnlinkTimes(userId, since)
+
+    override suspend fun linkReadiness(userId: UUID): ProfileLinkReadiness = readActions.linkReadiness(userId)
+
+    override suspend fun accountsShareDevice(
+        userIdA: UUID,
+        userIdB: UUID,
+    ): Boolean = readActions.accountsShareDevice(userIdA, userIdB)
+
+    override suspend fun markDeviceOverlap(
+        userIdA: UUID,
+        userIdB: UUID,
+    ) = mutationActions.markDeviceOverlap(userIdA, userIdB)
+
+    override suspend fun distinctPartnersActivatedSince(
+        userId: UUID,
+        since: Instant,
+    ): Int = readActions.distinctPartnersActivatedSince(userId, since)
 }

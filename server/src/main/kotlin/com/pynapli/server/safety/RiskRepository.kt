@@ -1,5 +1,6 @@
 package com.pynapli.server.safety
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -28,6 +29,26 @@ interface RiskRepository {
         metadataJson: String = "{}",
         eventIdFactory: () -> UUID = UUID::randomUUID,
     ): RiskMutationRecord?
+
+    /**
+     * RT-3 review: records the event unless the account already has one with this [reason] that matches:
+     * with [metadataKey], only events whose metadata carries [metadataValue] under that key (one per
+     * pair, say); with [within], only events recorded in that long before now. Null, changing nothing,
+     * when it already has. Concurrent calls for the same account are serialized on its risk row. The
+     * default records unconditionally, for fakes.
+     */
+    suspend fun recordEventUnlessRecorded(
+        userId: UUID,
+        actorUserId: UUID?,
+        source: String,
+        reason: String,
+        delta: Int,
+        metadataJson: String = "{}",
+        metadataKey: String? = null,
+        metadataValue: String? = null,
+        within: Duration? = null,
+        eventIdFactory: () -> UUID = UUID::randomUUID,
+    ): RiskMutationRecord? = recordEvent(userId, actorUserId, source, reason, delta, metadataJson, eventIdFactory)
 
     /**
      * Records a user report's risk event under [ReportScoringPolicy] (TRUST_AND_SAFETY_SPEC, AUDIT-15):
