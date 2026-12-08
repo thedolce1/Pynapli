@@ -172,12 +172,13 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
 
     /**
      * M2 (RT-2): a store refund or revocation of a subscription. Brings [userId]'s included units up to
-     * date for the plan they hold now ([allowances], read after the revocation), then forfeits what that
-     * took away: units withheld this period are counted as spent instead of waiting to come back, so a
-     * refund can't be followed by a fresh round of the same period's units. When the plan no longer
-     * includes Boosts, a running Boost paid from the included allowance ends now. Purchased units and
-     * Boosts paid with them are never touched (they carry no `allowance_period_start`). Idempotent.
-     * Returns how many Boosts were ended.
+     * date for the plan they hold now ([allowances], read after the revocation). For each type the plan
+     * no longer includes at all, the period's withheld units are forfeited (counted as spent instead of
+     * waiting to come back) and, for Boosts, a running Boost paid from the included allowance ends now. A
+     * type the member still holds in part (a refunded Select partner of someone with their own Social)
+     * keeps what the remaining plan gives: forfeiting it would take units that plan still pays for.
+     * Purchased units and Boosts paid with them are never touched (no `allowance_period_start`).
+     * Idempotent. Returns how many Boosts were ended.
      */
     suspend fun forfeitIncludedAllowances(
         userId: UUID,
@@ -188,10 +189,13 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
             connection.inTransaction {
                 lockForTransaction(BOOST_ACTIVATION_LOCK_NAMESPACE, userId.toString())
                 connection.reconcileIncludedAllowances(userId, allowances, now)
-                connection.forfeitWithheldIncludedAllowances(userId, now)
-                val boostStillIncluded =
-                    allowances.any { it.inventoryType == com.pynapli.shared.network.dto.PremiumInventoryType.BOOST && it.quantity > 0 }
-                if (boostStillIncluded) 0 else connection.endIncludedAllowanceBoosts(userId, now)
+                val lostTypes = allowances.filter { it.quantity <= 0 }.map { it.inventoryType }
+                lostTypes.forEach { type -> connection.forfeitWithheldIncludedAllowances(userId, type, now) }
+                if (com.pynapli.shared.network.dto.PremiumInventoryType.BOOST in lostTypes) {
+                    connection.endIncludedAllowanceBoosts(userId, now)
+                } else {
+                    0
+                }
             }
         }
 

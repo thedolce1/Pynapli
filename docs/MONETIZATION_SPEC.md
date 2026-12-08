@@ -455,7 +455,8 @@ Current implementation:
 - **A refunded subscription takes back what it granted and was not spent (RT-2 M2, 2026-12-08).** On a
   Play revocation or refund (voided purchase, a revoked verification, `SUBSCRIPTION_STATE_REVOKED`),
   for the subscriber and every partner the subscription covered: the plan is re-read, the period's
-  unspent included units are forfeited (counted as spent, so they never come back within the period),
+  unspent included units of each type the remaining plan no longer includes are forfeited (counted as
+  spent, so they never come back within the period; a type still partly held keeps what that plan gives),
   a running Boost paid from the included allowance is set to `canceled`, and Travel the plan no longer
   holds is ended. Spent units can't be taken back. Purchased units, and Boosts paid with them, stand.
   Repeat-safe. App Store server notifications don't exist yet; the same hook applies when they do.

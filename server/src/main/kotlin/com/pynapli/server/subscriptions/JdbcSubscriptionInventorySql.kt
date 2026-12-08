@@ -151,11 +151,13 @@ internal fun Connection.insertBoostActivation(
     }
 
 /**
- * M2 (RT-2): this period's withheld included units are forfeited (counted as spent), so they never
- * come back within the period. Purchased rows have no `allowance_period_start` and are never touched.
+ * M2 (RT-2): this period's withheld included units of [inventoryType] are forfeited (counted as spent),
+ * so they never come back within the period. Only for a type the member's plan no longer includes at
+ * all. Purchased rows have no `allowance_period_start` and are never touched.
  */
 internal fun Connection.forfeitWithheldIncludedAllowances(
     userId: UUID,
+    inventoryType: String,
     now: Instant,
 ): Int =
     prepareStatement(
@@ -164,6 +166,7 @@ internal fun Connection.forfeitWithheldIncludedAllowances(
         SET allowance_withheld = 0,
             updated_at = ?
         WHERE user_id = ?
+          AND inventory_type = ?
           AND allowance_period_start IS NOT NULL
           AND allowance_withheld > 0
           AND expires_at > ?
@@ -171,7 +174,8 @@ internal fun Connection.forfeitWithheldIncludedAllowances(
     ).use { statement ->
         statement.setTimestamp(1, Timestamp.from(now))
         statement.setObject(2, userId)
-        statement.setTimestamp(3, Timestamp.from(now))
+        statement.setString(3, inventoryType)
+        statement.setTimestamp(4, Timestamp.from(now))
         statement.executeUpdate()
     }
 

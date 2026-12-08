@@ -83,6 +83,25 @@ class SubscriptionRefundClawbackIntegrationTest {
         }
 
     @Test
+    fun aPartnerWhoStillHoldsTheirOwnPlanKeepsWhatThatPlanGives() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            link(partner, subscriber)
+            link(subscriber, partner)
+            val token = playSubscription(subscriber, SubscriptionTier.SELECT)
+            playSubscription(partner, SubscriptionTier.SOCIAL)
+            // Covered by the Select subscription: 5 Pineapple Likes and a Boost this period.
+            assertEquals(5, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+
+            refund(token, "refund-partner-social")
+
+            // Their own Social still gives 1 Pineapple Like this period; only the Select extra is gone.
+            assertEquals(1, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(0, balance(partner, PremiumInventoryType.BOOST))
+        }
+
+    @Test
     fun aBoostBoughtSeparatelyKeepsRunningAfterARefund() =
         runBlocking<Unit> {
             val member = user()

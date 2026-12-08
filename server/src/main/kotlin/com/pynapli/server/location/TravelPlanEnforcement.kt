@@ -31,19 +31,10 @@ class TravelPlanEnforcement(
         if (userIds.isEmpty()) return 0
         return dataSource.withConnection { connection ->
             connection
-                .prepareStatement(
-                    """
-                    UPDATE travel_locations
-                    SET status = '${TravelLocationStatus.CLEARED}',
-                        active_until = now()
-                    WHERE user_id = ANY(?::uuid[])
-                      AND status = '${TravelLocationStatus.ACTIVE}'
-                      AND active_until IS NULL
-                      AND NOT pynapli_travel_held(user_id)
-                    """.trimIndent(),
-                ).use { statement ->
+                .prepareStatement(endUnheldSql("AND user_id = ANY(?::uuid[])"))
+                .use { statement ->
                     statement.setArray(1, connection.createArrayOf("uuid", userIds.distinct().toTypedArray()))
-                    statement.executeUpdate()
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
                 }
         }
     }
@@ -52,17 +43,37 @@ class TravelPlanEnforcement(
     suspend fun endAllUnheld(): Int =
         dataSource.withConnection { connection ->
             connection
-                .prepareStatement(
-                    """
-                    UPDATE travel_locations
-                    SET status = '${TravelLocationStatus.CLEARED}',
-                        active_until = now()
-                    WHERE status = '${TravelLocationStatus.ACTIVE}'
-                      AND active_until IS NULL
-                      AND NOT pynapli_travel_held(user_id)
-                    """.trimIndent(),
-                ).use { statement -> statement.executeUpdate() }
+                .prepareStatement(endUnheldSql(""))
+                .use { statement -> statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 } }
         }
+
+    /**
+     * Ends the matching unheld rows and returns how many. A running planned trip whose row this ends is
+     * cancelled with it, so it no longer lists as running (its Travel is gone; planned trips that have
+     * not started are left to the read gate and to the start check, which cancels them if still unheld).
+     */
+    private fun endUnheldSql(extraFilter: String): String =
+        """
+        WITH ended AS (
+            UPDATE travel_locations
+            SET status = '${TravelLocationStatus.CLEARED}',
+                active_until = now()
+            WHERE status = '${TravelLocationStatus.ACTIVE}'
+              AND active_until IS NULL
+              $extraFilter
+              AND NOT pynapli_travel_held(user_id)
+            RETURNING id
+        ),
+        cancelled_trips AS (
+            UPDATE travel_trips
+            SET status = 'cancelled',
+                updated_at = now()
+            WHERE status = 'active'
+              AND travel_location_id IN (SELECT id FROM ended)
+            RETURNING id
+        )
+        SELECT count(*)::integer FROM ended
+        """.trimIndent()
 }
 
 /** Ends Travel rows whose plan ran out by time (no event): about a minute after the read gate already ignores them. */
