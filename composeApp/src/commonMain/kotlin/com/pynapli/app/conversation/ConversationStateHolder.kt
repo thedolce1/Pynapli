@@ -301,7 +301,11 @@ class ConversationStateHolder(
     suspend fun unmatchAndReport(category: String): Boolean {
         val current = _state.value
         if (current.isUnmatching || current.isOpening) return false
-        val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
+        val conversation = current.detail?.conversation ?: return false
+        // P-8: an Unmatch that ends both partners' matches names nobody, so there is no one person to report
+        // here; reporting one of them goes through the message / profile report paths.
+        if (conversation.unmatchEndsPsyncMatch) return false
+        val targetUserId = conversation.matchedUserId ?: return false
         _state.update { it.copy(isUnmatching = true, errorMessage = null) }
         when (val report = repository.reportProfile(targetUserId, category)) {
             is AppResult.Success -> Unit

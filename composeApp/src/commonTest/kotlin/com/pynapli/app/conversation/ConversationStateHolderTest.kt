@@ -469,6 +469,32 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun aPsyncGroupUnmatchThatEndsBothMatchesOffersNoCombinedReportButStillUnmatches() =
+        runTest {
+            val repository = FakeConversationRepository()
+            // P-8: the target of a Psync couple group with both partners in it: Unmatch ends both, names nobody.
+            repository.conversation =
+                repository.conversation.copy(
+                    kind = "group",
+                    origin = "psync",
+                    matchedUserId = "target",
+                    unmatchEndsPsyncMatch = true,
+                )
+            repository.detailConversation = repository.conversation
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.unmatchAndReport("harassment_or_threats"))
+            assertEquals(emptyList(), repository.reportedProfiles)
+            assertEquals(emptyList(), repository.unmatchedTargets)
+            assertTrue(stateHolder.state.value.visible)
+
+            assertTrue(stateHolder.unmatch())
+            assertEquals(listOf("target"), repository.unmatchedTargets)
+            assertEquals(listOf<String?>("conversation-1"), repository.unmatchedConversationIds)
+        }
+
+    @Test
     fun aFailedReportLeavesTheMatchInPlace() =
         runTest {
             val repository = FakeConversationRepository()
