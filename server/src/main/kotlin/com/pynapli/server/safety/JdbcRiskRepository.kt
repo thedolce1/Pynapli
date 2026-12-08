@@ -223,12 +223,12 @@ class JdbcRiskRepository(
                 val currentScore = connection.lockRiskScore(userId)
                 val windowSeconds = policy.window.seconds
                 val duplicate = connection.hasRecentReportEvent(userId, reporterUserId, reason, windowSeconds)
-                // RT-4 (R8): only a qualified reporter's report adds points (an underage report always does),
+                // RT-4 (R8): only a qualified reporter's report adds points, whatever the category,
                 // and reporters on one device count once.
                 val qualification = connection.reporterQualification(reporterUserId, userId, policy.reporterMinTenure.seconds)
                 val qualifiedReporter = qualification != ReporterQualification.NONE
                 val countsTowardRisk = policy.countsTowardRisk(reason, qualifiedReporter)
-                // RT-4 review: a report that counts only through the tenure path (no contact, not underage).
+                // RT-4 review: a report that counts only through the tenure path (no contact).
                 // At most one such reporter counts toward the quarantine minimum.
                 val tenureOnly =
                     countsTowardRisk && qualification == ReporterQualification.TENURE && reason !in policy.alwaysCountedReasons

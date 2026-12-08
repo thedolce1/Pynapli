@@ -78,13 +78,13 @@ interface RiskRepository {
  * - with more, to [reportCeiling] at most (just under terminate). Terminate needs a moderator.
  * RT-4 (red team R8, report brigading): a report adds risk points only from a qualified reporter, one
  * with prior contact with the reported person (a match, a visible message from them, or a like, Spark or
- * album request from them) or with [reporterMinTenure] of account age and photo verification. Reasons in
- * [alwaysCountedReasons] (an underage report) count from anyone, so nothing that protects minors gets
- * weaker. Reporters count as distinct only on distinct devices. An uncounted report is still stored, in
+ * album request from them) or with [reporterMinTenure] of account age and photo verification. Every
+ * category follows this rule, an underage report included: age is confirmed at sign-up, as on Tinder and
+ * Grindr, and an underage report goes to moderators like any other (founder 2026-12-08). Reporters count as distinct only on distinct devices. An uncounted report is still stored, in
  * the moderation queue and in the ledger at zero weight.
  * RT-4 review: the tenure path needs a reporter outside quarantine and terminate, and at most
  * [maxTenureOnlyReporters] tenure-only reporter counts toward [quarantineMinDistinctReporters], so
- * quarantine needs a reporter with contact (or an underage report). Linked partners count as one reporter,
+ * quarantine needs a reporter with contact. Linked partners count as one reporter,
  * and so do all reporters with no device record. One reporter's counted points against one target in the
  * window stop at their largest single counted report ([reporterCapped]), not the sum across categories.
  * Other risk signals (media scans, rate limits, location, devices) are unaffected.
@@ -95,7 +95,7 @@ data class ReportScoringPolicy(
     val singleReporterCeiling: Int = 69,
     val reportCeiling: Int = 89,
     val reporterMinTenure: java.time.Duration = java.time.Duration.ofDays(7),
-    val alwaysCountedReasons: Set<String> = setOf("report.underage_user"),
+    val alwaysCountedReasons: Set<String> = emptySet(),
     val maxTenureOnlyReporters: Int = 1,
 ) {
     /**

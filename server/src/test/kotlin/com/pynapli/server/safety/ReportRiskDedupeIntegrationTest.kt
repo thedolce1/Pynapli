@@ -289,7 +289,7 @@ class ReportRiskDedupeIntegrationTest {
     fun tenureOnlyReportersCountOnceTowardQuarantine() =
         runBlocking {
             // RT-4 review: aged, verified accounts with no contact are one reporter at most; quarantine
-            // also needs someone the reported person was in contact with (or an underage report).
+            // also needs someone the reported person was in contact with.
             val target = user("tenure-target@example.com")
             val aged = (1..3).map { qualifiedUser("aged$it@example.com", deviceId = "phone-aged$it") }
             aged.forEach { report(it, target, ReportCategory.NON_CONSENSUAL_CONTENT) }
@@ -393,22 +393,25 @@ class ReportRiskDedupeIntegrationTest {
             report(stranger, target, ReportCategory.HARASSMENT_OR_THREATS) // unqualified: normal lane
             report(contacted, target, ReportCategory.SPAM_OR_FAKE_PROFILE) // normal lane
             report(contacted, target, ReportCategory.NON_CONSENSUAL_CONTENT) // qualified severe
-            report(minorReporter, target, ReportCategory.UNDERAGE_USER) // underage: severe from anyone
+            report(minorReporter, target, ReportCategory.UNDERAGE_USER) // unqualified underage: normal lane, like any category
 
             val all = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review")
             assertEquals(
                 listOf(
                     ReportCategory.NON_CONSENSUAL_CONTENT,
-                    ReportCategory.UNDERAGE_USER,
                     ReportCategory.HARASSMENT_OR_THREATS,
                     ReportCategory.SPAM_OR_FAKE_PROFILE,
+                    ReportCategory.UNDERAGE_USER,
                 ),
                 all.map { it.category },
             )
             val severe = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "severe")
-            assertEquals(listOf(ReportCategory.NON_CONSENSUAL_CONTENT, ReportCategory.UNDERAGE_USER), severe.map { it.category })
+            assertEquals(listOf(ReportCategory.NON_CONSENSUAL_CONTENT), severe.map { it.category })
             val normal = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "normal")
-            assertEquals(listOf(ReportCategory.HARASSMENT_OR_THREATS, ReportCategory.SPAM_OR_FAKE_PROFILE), normal.map { it.category })
+            assertEquals(
+                listOf(ReportCategory.HARASSMENT_OR_THREATS, ReportCategory.SPAM_OR_FAKE_PROFILE, ReportCategory.UNDERAGE_USER),
+                normal.map { it.category },
+            )
         }
 
     @Test
