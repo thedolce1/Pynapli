@@ -111,8 +111,9 @@ class ReportRiskDedupeIntegrationTest {
     @Test
     fun oneReporterFilingTheSameReasonThreeTimesCountsOnceButEveryReportIsKept() =
         runBlocking {
-            val reporter = user("reporter@example.com")
             val target = user("target@example.com")
+            // RT-4: only a qualified reporter's report adds points (contact with the target), underage included.
+            val reporter = user("reporter@example.com").also { contact(it, target) }
 
             repeat(3) {
                 val accepted = report(reporter, target, ReportCategory.UNDERAGE_USER)
@@ -128,8 +129,8 @@ class ReportRiskDedupeIntegrationTest {
     @Test
     fun oneReporterCyclingThroughCategoriesCannotQuarantineOrTerminate() =
         runBlocking {
-            val reporter = user("cycler@example.com")
             val target = user("victim@example.com")
+            val reporter = user("cycler@example.com").also { contact(it, target) }
 
             listOf(
                 ReportCategory.UNDERAGE_USER,
@@ -148,8 +149,9 @@ class ReportRiskDedupeIntegrationTest {
     fun twoDistinctReportersCanQuarantineButReportsAloneNeverTerminate() =
         runBlocking {
             val target = user("reported@example.com")
-            // Distinct phones (RT-4 review: reporters that share a device count as one).
-            val reporters = (1..5).map { user("r$it@example.com", deviceId = "phone-r$it") }
+            // Qualified (contact with the target) and on distinct phones (RT-4: reporters that share a device
+            // count as one).
+            val reporters = (1..5).map { user("r$it@example.com", deviceId = "phone-r$it").also { r -> contact(r, target) } }
 
             report(reporters[0], target, ReportCategory.UNDERAGE_USER)
             report(reporters[0], target, ReportCategory.NON_CONSENSUAL_CONTENT)
@@ -406,10 +408,10 @@ class ReportRiskDedupeIntegrationTest {
             val target = user("scanned@example.com")
             JdbcReportRepository(dataSource).createSystemReport(
                 reportedUserId = target,
-                targetType = ReportTargetType.PROFILE,
-                targetId = target.toString(),
+                targetType = ReportTargetType.MEDIA,
+                targetId = UUID.randomUUID().toString(),
                 category = ReportCategory.HARASSMENT_OR_THREATS,
-                note = "media scan",
+                note = "Automated media moderation flagged severe content.",
             )
             report(user("stranger-scan@example.com"), target, ReportCategory.SPAM_OR_FAKE_PROFILE)
             val admin =

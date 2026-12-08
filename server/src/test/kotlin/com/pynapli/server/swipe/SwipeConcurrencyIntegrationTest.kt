@@ -217,7 +217,7 @@ class SwipeConcurrencyIntegrationTest :
             }
         }
 
-        "a rewound Pineapple Like without a note is still refunded and leaves notes open" {
+        "a rewound Pineapple Like without a note is still refunded" {
             runBlocking {
                 val service = swipeService()
                 val (viewer, target) = seedPair(0)
