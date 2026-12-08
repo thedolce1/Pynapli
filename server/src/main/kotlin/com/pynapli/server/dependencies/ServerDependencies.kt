@@ -332,7 +332,6 @@ class ServerDependencies(
                     unmatchLookup =
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
-                    onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -437,6 +436,7 @@ class ServerDependencies(
                     unmatchLookup =
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
+                    onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
                 )
             val adminUserLookupService =
                 AdminUserLookupService(
