@@ -336,8 +336,9 @@ class SwipeService(
      * (the conversation is hidden and closed like a block's; its messages stay server-side, so a
      * report can still be filed), the pair is never dealt to each other or shown in each other's
      * Likes You again, and the Grid is not affected. Idempotent: a repeat, or the other person
-     * unmatching first, answers `unmatched = true`. A Psync together match is two 1:1 matches; this
-     * ends only the viewer's own.
+     * unmatching first, answers `unmatched = true`. A Psync together match is two matches in one group
+     * (P-8): with the group's `conversationId`, the target ends both at once and a partner ends only their
+     * own; without it (older clients), only the named pair's match ends.
      */
     suspend fun unmatch(
         viewerUserId: UUID,
@@ -352,7 +353,15 @@ class SwipeService(
         if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.UNMATCH)?.allowed == false) {
             throw SwipeException("RATE_LIMITED")
         }
-        return when (repository.unmatch(viewerUserId, targetUserId, clock.instant())) {
+        // P-8: from a Psync couple group the caller is in, the target unmatches both partners atomically (a
+        // partner the target only). Any other conversation id (or none, an older client) is the per-pair
+        // unmatch; an id that doesn't parse is ignored the same way.
+        val conversationId = request.conversationId?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        val now = clock.instant()
+        val outcome =
+            conversationId?.let { repository.unmatchInPsyncGroup(viewerUserId, targetUserId, it, now) }
+                ?: repository.unmatch(viewerUserId, targetUserId, now)
+        return when (outcome) {
             UnmatchOutcome.UNMATCHED,
             UnmatchOutcome.ALREADY_UNMATCHED,
             ->
