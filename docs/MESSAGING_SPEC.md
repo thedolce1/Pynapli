@@ -24,8 +24,10 @@ Core rule:
 Grid first-message settings (the recipient's `grid_message_policy`, server-enforced when a Grid
 conversation is opened): everyone, verified members only (sender photo-verified, `profiles.verified_at`),
 matches only, or no one. Blocks and risk gates apply first. Every refusal is the same
-`MESSAGING_NOT_ALLOWED`, so it never reveals which option refused. The setting gates opening only: an
-existing thread keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
+`MESSAGING_NOT_ALLOWED`, so it never reveals which option refused. The setting gates opening, and (RT-1,
+red team R10) the first user message of an empty direct Grid thread re-reads it (text and photo), so an
+empty thread opened earlier never pre-authorises a message the recipient no longer allows; a match since
+the open lets the pair talk. Once a thread has a user message it keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
 it. The public profile's `allowGridMessages` applies the same rule for the viewer, so the Message
 button matches what the server allows.
 
@@ -213,10 +215,21 @@ answered on its own (`partner_chat_invites` already allowed one open invite per 
   without changing anything, a decline is refused; otherwise the call acts only when exactly one open
   invite awaits this caller's approval, and is refused (`PARTNER_INVITE_NOT_FOUND`) when there are none
   or several. So a retry never approves someone else's invite.
-- **Approval rule as implemented (unchanged):** the third-party approval of an invite comes from any
-  one active participant who is not that invite's inviter. Invited people are not active, so an invited
-  person never approves another invite, and two partners invited at the same time cannot approve each
-  other in. The spec's "the other parties approve" (every one of them) is not what the code does.
+- **Approval rule:** in an ordinary thread the third-party approval of an invite comes from any one
+  active participant who is not that invite's inviter. In a Psync couple group (RT-1, 2026-12-08, consent
+  default) EVERY active participant other than the inviter must approve (`partner_chat_invite_approvals`,
+  V165, read live at each accept, so someone who became active since must approve too); any one decline
+  declines. Invited people are not active, so an invited person never approves another invite, and two
+  partners invited at the same time cannot approve each other in. Open: the client still shows Approve
+  to a group member who already approved while others have not (the server makes a repeat a no-op).
+- **History for someone joining (RT-1, red team R1, founder decision D2, 2026-12-08).** An invited
+  person reads no messages at all (thread, pagination, inbox preview, unread count) until they are
+  active, even after their own yes. Someone who joined by invite (`invited_at` set: a partner brought in,
+  or anyone re-invited after leaving, including a P-8 group member) reads only messages created at or
+  after their `joined_at` (set at activation); leaving and rejoining never brings back the gap. The people
+  a thread was made with (Grid open, match, Psync together match) read all of it. The same window gates
+  photo reveal. Not covered: an invited person's inbox row still moves up when the others write (no
+  content).
 - **An acceptance is for the group as it was.** An invitee who said yes and is still waiting for the
   chat's approval is set back to pending, in the same transaction, whenever the people already in the
   chat change: someone else becomes active (an invite completes) or an active person leaves. They must

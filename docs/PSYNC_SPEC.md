@@ -514,7 +514,10 @@ and at least one partner are in it.
   so the other partner and the target keep talking; a partner who already left keeps their match.
 - **"Bring your partner":** neither partner is offered the other (both are in); the target is offered
   their own partner, so couple + couple reaches four by the ordinary invite and accepts. Each invitee's
-  accept counts only for the group as it was (MESSAGING_SPEC "Several invites at once").
+  accept counts only for the group as it was (MESSAGING_SPEC "Several invites at once"). RT-1 (2026-12-08):
+  a fourth person joins only after every active member other than the inviter approves (both partners,
+  for the target's partner), and any one decline keeps them out; a newcomer, or a partner who left and
+  is re-invited, reads the group only from when they joined (founder decision D2).
 - **Before P-8:** together matches made earlier keep their two 1:1s; the old "offers only in the first
   conversation" de-duplication is gone, so each of those offers like any match.
 
