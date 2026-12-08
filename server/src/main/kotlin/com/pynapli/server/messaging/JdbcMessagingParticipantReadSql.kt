@@ -71,7 +71,10 @@ internal fun Connection.loadUnreadCount(
           ON cp.conversation_id = m.conversation_id
          AND cp.user_id = ?
          AND cp.left_at IS NULL
-         AND cp.invitation_status IN ('active', 'invited')
+         -- RT-1 (R1, D2): an invited viewer has nothing unread, and a joiner counts only from when they joined
+         -- (viewerHistoryWindowSql's rule).
+         AND cp.invitation_status = 'active'
+         AND (cp.invited_at IS NULL OR m.created_at >= cp.joined_at)
         WHERE m.conversation_id = ?
           AND m.sender_user_id <> ?
           AND m.deleted_at IS NULL

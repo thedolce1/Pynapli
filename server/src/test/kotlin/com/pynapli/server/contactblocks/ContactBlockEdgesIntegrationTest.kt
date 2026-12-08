@@ -169,6 +169,8 @@ class ContactBlockEdgesIntegrationTest :
                 )
 
                 // After A removes the address, the notice A wrote while hidden still names nobody.
+                // X joined by invite and reads only from when they joined (RT-1, D2): keep the notice inside that window.
+                graph.execute("UPDATE conversation_participants SET joined_at = joined_at - interval '2 minutes' WHERE user_id = ?", X)
                 graph.execute("UPDATE messages SET created_at = created_at - interval '1 minute' WHERE sender_user_id = ?", A)
                 graph.contactBlocks.remove(A, X_ADDRESS)
                 val afterRelease =

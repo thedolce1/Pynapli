@@ -5,6 +5,23 @@ import java.sql.Connection
 import java.sql.Timestamp
 import java.util.UUID
 
+/**
+ * RT-1 (red team R1, founder decision D2): which messages the viewer may read, correlated on [message] (a
+ * `messages` alias). Only an active participant reads any: an invited one reads none, not even a notice,
+ * until they are in. Someone who joined by invite (a partner brought in, or anyone re-invited after
+ * leaving: only an invite sets `invited_at`) reads only what was posted from when they became active
+ * (`joined_at`, set at activation), so a rejoin never brings back the gap. The people a conversation was
+ * made with (a Grid open, a match, a Psync together match: no invite) read all of it. One placeholder: the
+ * viewer.
+ */
+internal fun viewerHistoryWindowSql(message: String): String =
+    "EXISTS (SELECT 1 FROM conversation_participants hw_cp " +
+        "WHERE hw_cp.conversation_id = $message.conversation_id " +
+        "AND hw_cp.user_id = ? " +
+        "AND hw_cp.left_at IS NULL " +
+        "AND hw_cp.invitation_status = 'active' " +
+        "AND (hw_cp.invited_at IS NULL OR $message.created_at >= hw_cp.joined_at))"
+
 internal fun Connection.loadLastMessage(
     userId: UUID,
     conversationId: UUID,
@@ -60,6 +77,8 @@ internal fun Connection.loadLastMessage(
           )
           AND $MESSAGE_EXPIRY_FILTER
           AND (messages.message_type = 'system' OR ${ContactBlockSql.actNotHiddenFromViewer("messages.sender_user_id", "messages.created_at")})
+          -- RT-1: never a message from before the viewer joined, nothing for an invited viewer.
+          AND ${viewerHistoryWindowSql("messages")}
         ORDER BY created_at DESC, id DESC
         LIMIT 1
         """.trimIndent(),
@@ -73,6 +92,7 @@ internal fun Connection.loadLastMessage(
         statement.setObject(7, effectiveExpirySeconds, java.sql.Types.INTEGER)
         statement.setObject(8, effectiveExpirySeconds, java.sql.Types.INTEGER)
         statement.setString(9, viewerContactToken) // hidden-from rule
+        statement.setObject(10, userId) // RT-1 history window (viewer)
         statement.executeQuery().use { rs ->
             if (rs.next()) rs.enrichMessageMedia(rs.toMessageRecord(deliveryStatus = rs.getString("delivery_status"))) else null
         }
@@ -103,13 +123,8 @@ internal fun Connection.loadMessageForViewer(
         FROM messages
         WHERE id = ?
           AND deleted_at IS NULL
-          AND EXISTS (
-              SELECT 1 FROM conversation_participants cp
-              WHERE cp.conversation_id = messages.conversation_id
-                AND cp.user_id = ?
-                AND cp.left_at IS NULL
-                AND cp.invitation_status = 'active'
-          )
+          -- An active participant, and (RT-1) never a message from before they joined.
+          AND ${viewerHistoryWindowSql("messages")}
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId) // MESSAGE_MEDIA_SELECT_COLUMNS media_revealed (viewer)
@@ -145,6 +160,7 @@ internal fun Connection.loadMessages(
             statement.setObject(index++, effectiveExpirySeconds, java.sql.Types.INTEGER)
             statement.setObject(index++, effectiveExpirySeconds, java.sql.Types.INTEGER)
             statement.setString(index++, viewerContactToken) // hidden-from rule
+            statement.setObject(index++, userId) // RT-1 history window (viewer)
             if (before != null) {
                 val beforeTimestamp = Timestamp.from(before.createdAt)
                 statement.setTimestamp(index++, beforeTimestamp)
@@ -223,6 +239,8 @@ private fun buildMessagePageQuery(before: MessagePageCursor?): String =
               )
               AND $MESSAGE_EXPIRY_FILTER
               AND (messages.message_type = 'system' OR ${ContactBlockSql.actNotHiddenFromViewer("messages.sender_user_id", "messages.created_at")})
+              -- RT-1: never a message from before the viewer joined, nothing for an invited viewer.
+              AND ${viewerHistoryWindowSql("messages")}
             """.trimIndent(),
         )
         append('\n')
