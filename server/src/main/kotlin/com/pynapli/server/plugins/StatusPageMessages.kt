@@ -250,7 +250,6 @@ internal fun userSafeMessage(code: String): String =
         "OUT_OF_LIKES" -> "You're out of likes for now. Get unlimited likes with Social or Select."
         "PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED" -> "They aren't accepting notes with Pineapple Likes. Send it without the note."
         // RT-4 (R7): vague on purpose, like likes: never when notes come back.
-        "PINEAPPLE_LIKE_NOTE_COOLDOWN" -> "You took back a note to them recently. Send it without the note for now."
         "PINEAPPLE_LIKE_NOTE_TOO_LONG" -> "Notes with a Pineapple Like are 140 characters or less."
         "BOOST_INVENTORY_REQUIRED" -> "You do not have a Boost available."
         "BOOST_NOT_FOUND" -> "That Boost was not found."

@@ -84,8 +84,8 @@ interface RiskRepository {
  * the moderation queue and in the ledger at zero weight.
  * RT-4 review: the tenure path needs a reporter outside quarantine and terminate, and at most
  * [maxTenureOnlyReporters] tenure-only reporter counts toward [quarantineMinDistinctReporters], so
- * quarantine needs a reporter with contact. Linked partners count as one reporter,
- * and so do all reporters with no device record. One reporter's counted points against one target in the
+ * quarantine needs a reporter with contact. Linked partners count as one reporter, and so do
+ * reporters that share a device. One reporter's counted points against one target in the
  * window stop at their largest single counted report ([reporterCapped]), not the sum across categories.
  * Other risk signals (media scans, rate limits, location, devices) are unaffected.
  */
@@ -95,7 +95,6 @@ data class ReportScoringPolicy(
     val singleReporterCeiling: Int = 69,
     val reportCeiling: Int = 89,
     val reporterMinTenure: java.time.Duration = java.time.Duration.ofDays(7),
-    val alwaysCountedReasons: Set<String> = emptySet(),
     val maxTenureOnlyReporters: Int = 1,
 ) {
     /**
@@ -113,12 +112,6 @@ data class ReportScoringPolicy(
         fullReporters: Int,
         tenureOnlyReporters: Int,
     ): Int = fullReporters + minOf(tenureOnlyReporters, maxTenureOnlyReporters)
-
-    /** RT-4 (R8): whether a report for [reason] from a reporter who is (not) [qualifiedReporter] adds points. */
-    fun countsTowardRisk(
-        reason: String,
-        qualifiedReporter: Boolean,
-    ): Boolean = qualifiedReporter || reason in alwaysCountedReasons
 
     /** The delta to apply for a report given the current score and what the window already holds. */
     fun countedDelta(

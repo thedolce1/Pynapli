@@ -452,6 +452,9 @@ class SwipeStateHolderTest {
             assertEquals(restored, state.topCard)
             assertEquals(PINEAPPLE_NOTE_NOT_REFUNDED, state.errorCode)
             assertEquals("Your note was already delivered, so this Pineapple Like stays used.", state.errorMessage)
+            // The rewind worked: the notice is information, drawn neutral rather than as an error.
+            assertTrue(isInformationalSwipeNotice(state.errorCode))
+            assertFalse(isInformationalSwipeNotice("PINEAPPLE_LIKE_INVENTORY_REQUIRED"))
         }
 
     @Test

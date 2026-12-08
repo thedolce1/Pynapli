@@ -175,17 +175,6 @@ internal class SwipeSubmitAction(
         ) {
             throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
         }
-        // RT-4 (R7): after rewinding a Pineapple Like with a note, the same sender can't put a new note
-        // in front of the same person for a while (the rewind already gave nothing back). Refuses the
-        // note, not the like, and reads only the viewer's own history, so it says nothing about the
-        // target. The answer never says when notes come back. After the inventory refusal (a sender with
-        // no unit hears that first, RT-4 review) and before the reach decision, so it is the same answer
-        // whatever the target did.
-        if (noteText != null &&
-            repository.hasRewoundPineappleNoteSince(viewerUserId, targetUserId, clock.instant().minus(PINEAPPLE_NOTE_REWIND_COOLDOWN))
-        ) {
-            throw SwipeException(PINEAPPLE_LIKE_NOTE_COOLDOWN)
-        }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.
         // S2-2: the deck marks such cards (`beyondReach`, the same rule: only ties the viewer can see),
@@ -291,12 +280,6 @@ internal class SwipeSubmitAction(
         )
     }
 }
-
-/** RT-4 (R7): a note to someone whose noted Pineapple Like the sender rewound recently. */
-internal const val PINEAPPLE_LIKE_NOTE_COOLDOWN = "PINEAPPLE_LIKE_NOTE_COOLDOWN"
-
-/** RT-4 (R7): how long after rewinding a noted Pineapple Like the sender can't note the same person. */
-internal val PINEAPPLE_NOTE_REWIND_COOLDOWN: java.time.Duration = java.time.Duration.ofDays(7)
 
 /** S2-1: the dealt card was already swiped (another device raced this one). The swipe is already saved. */
 internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"

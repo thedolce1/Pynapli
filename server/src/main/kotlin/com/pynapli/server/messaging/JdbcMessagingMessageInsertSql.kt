@@ -78,16 +78,7 @@ internal fun Connection.findMessageByIdempotencyKey(
             if (!rs.next()) {
                 null
             } else {
-                val moderationStatus = rs.getString("moderation_status")
-                rs
-                    .toMessageRecord(
-                        deliveryStatus =
-                            when {
-                                rs.getTimestamp("deleted_at") != null -> MESSAGE_DELIVERY_DELETED
-                                moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
-                                else -> MESSAGE_DELIVERY_SENT
-                            },
-                    ).withReplayMedia(rs)
+                rs.toMessageRecord(deliveryStatus = rs.replayDeliveryStatus()).withReplayMedia(rs)
             }
         }
     }
@@ -103,6 +94,20 @@ internal const val MESSAGE_REPLAY_MEDIA_COLUMNS =
     (SELECT ma.pixel_width FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_width,
     (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_height
     """
+
+/**
+ * The delivery status a replayed send answers with, mirroring the stored row: deleted (or removed by a
+ * moderator) reads as deleted, held as held for review, visible as sent (RT-4 review).
+ */
+internal fun java.sql.ResultSet.replayDeliveryStatus(): String {
+    val moderationStatus = getString("moderation_status")
+    return when {
+        getTimestamp("deleted_at") != null -> MESSAGE_DELIVERY_DELETED
+        moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
+        moderationStatus == MessageModerationStatus.VISIBLE -> MESSAGE_DELIVERY_SENT
+        else -> MESSAGE_DELIVERY_DELETED
+    }
+}
 
 /** Marks [this] as a replay and fills its media facts from [MESSAGE_REPLAY_MEDIA_COLUMNS]. */
 internal fun MessageRecord.withReplayMedia(rs: java.sql.ResultSet): MessageRecord =

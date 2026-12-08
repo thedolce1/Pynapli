@@ -73,12 +73,13 @@ class RiskServiceTest {
 
     @Test
     fun reportScoringPolicyCountsOnlyQualifiedReportersInEveryCategory() {
-        // RT-4 (R8): an unqualified reporter adds nothing, in every category (age is confirmed at sign-up).
+        // RT-4 (R8): an unqualified reporter adds nothing, in every category (age is confirmed at sign-up,
+        // so there is no carve-out: a report counts only when its reporter qualifies).
         val policy = ReportScoringPolicy()
-        assertEquals(true, policy.countsTowardRisk("report.spam_or_fake_profile", qualifiedReporter = true))
-        assertEquals(false, policy.countsTowardRisk("report.spam_or_fake_profile", qualifiedReporter = false))
-        assertEquals(false, policy.countsTowardRisk("report.harassment_or_threats", qualifiedReporter = false))
-        assertEquals(false, policy.countsTowardRisk("report.underage_user", qualifiedReporter = false))
+        assertEquals(
+            30,
+            policy.countedDelta(currentScore = 0, requestedDelta = 30, duplicate = false, distinctReporters = 2, countsTowardRisk = true),
+        )
         assertEquals(
             0,
             policy.countedDelta(currentScore = 0, requestedDelta = 30, duplicate = false, distinctReporters = 2, countsTowardRisk = false),

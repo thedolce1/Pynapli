@@ -216,13 +216,12 @@ optionally carries `noteText`:
 - One Pineapple Like unit is spent either way, in the record transaction under the pair lock;
   rewinding a Pineapple Like without a note refunds it. **RT-4 (red team R7, 2026-12-08):** a note is
   delivered the moment it is recorded (the target's deck, Likes You and Activity show it at once), so
-  rewinding a Pineapple Like with a note undoes the swipe but never refunds the unit, and for 7 days after
-  that rewind the same sender can't attach a note to the same person (`PINEAPPLE_LIKE_NOTE_COOLDOWN`, 409:
-  refuses the note, not the like; nothing spent; the copy never says when notes come back). The
-  cooldown is checked after the inventory refusal, so a sender with no unit hears that first. The
+  rewinding a Pineapple Like with a note undoes the swipe but never refunds the unit. A new note to the
+  same person costs another Pineapple Like; there is no per-person note cooldown (KISS, founder
+  2026-12-08: the spent unit is the deterrent, and the recipient has block and the note toggle). The
   rewind response carries `pineappleRefunded` (false for a noted one, true for any other Pineapple Like,
   null otherwise) and the app shows "Your note was already delivered, so this Pineapple Like stays used."
-  as the deck's inline notice (RT-4 review).
+  as the deck's inline notice, drawn as neutral information rather than an error (RT-4 review).
 - It is a positive swipe: matches in both orders, can be liked back from Activity, counts in Psync.
 - The recipient's `Allow notes with Pineapple Likes` toggle off refuses only the note
   (`PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED`, nothing spent). The client reopens the Pineapple Like sheet
@@ -314,7 +313,7 @@ Current MVP implementation:
 - The server soft-rewinds the previous action, keeps history, and issues a fresh deck session/card token for the restored card.
 - Local queued swipes can be undone before sync.
 - Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction,
-  unless it carried a note (RT-4, R7: delivered, so never refunded; 7-day note cooldown on that person).
+  unless it carried a note (RT-4, R7: delivered, so never refunded).
 - **Bound (S2-1, 2026-12-01):** only the viewer's single most recent
   decision (by `created_at`, rewound or not) can come back: one step, as on Tinder. It must be under
   24 hours old, never a like delivered from Psync (`psync_session_id` set, it belongs to the "liked you

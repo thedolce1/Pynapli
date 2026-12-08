@@ -148,7 +148,7 @@ class ReportRiskDedupeIntegrationTest {
     fun twoDistinctReportersCanQuarantineButReportsAloneNeverTerminate() =
         runBlocking {
             val target = user("reported@example.com")
-            // Distinct phones: reporters with no device record at all count as one (RT-4 review).
+            // Distinct phones (RT-4 review: reporters that share a device count as one).
             val reporters = (1..5).map { user("r$it@example.com", deviceId = "phone-r$it") }
 
             report(reporters[0], target, ReportCategory.UNDERAGE_USER)
@@ -246,22 +246,6 @@ class ReportRiskDedupeIntegrationTest {
 
             val state = risk.getState(target)!!
             assertEquals(69, state.score, "one phone is one reporter")
-            assertTrue(state.tier !in setOf("quarantine", "terminate"))
-        }
-
-    @Test
-    fun reportersWithNoDeviceRecordCountTogether() =
-        runBlocking {
-            // RT-4 review: a client that sends no device id can't make a new reporter per account.
-            val target = user("nodevice@example.com")
-            val first = user("nd1@example.com").also { contact(it, target) }
-            val second = user("nd2@example.com").also { contact(it, target) }
-
-            report(first, target, ReportCategory.UNDERAGE_USER)
-            report(second, target, ReportCategory.UNDERAGE_USER)
-
-            val state = risk.getState(target)!!
-            assertEquals(69, state.score)
             assertTrue(state.tier !in setOf("quarantine", "terminate"))
         }
 
@@ -412,6 +396,31 @@ class ReportRiskDedupeIntegrationTest {
                 listOf(ReportCategory.HARASSMENT_OR_THREATS, ReportCategory.SPAM_OR_FAKE_PROFILE, ReportCategory.UNDERAGE_USER),
                 normal.map { it.category },
             )
+        }
+
+    @Test
+    fun aSevereSystemReportIsInTheSevereLane() =
+        runBlocking {
+            // RT-4 review: a machine report (e.g. a severe media-scan flag) has no qualified reporter
+            // behind it and still ranks severe.
+            val target = user("scanned@example.com")
+            JdbcReportRepository(dataSource).createSystemReport(
+                reportedUserId = target,
+                targetType = ReportTargetType.PROFILE,
+                targetId = target.toString(),
+                category = ReportCategory.HARASSMENT_OR_THREATS,
+                note = "media scan",
+            )
+            report(user("stranger-scan@example.com"), target, ReportCategory.SPAM_OR_FAKE_PROFILE)
+            val admin =
+                com.pynapli.server.moderation
+                    .JdbcAdminReportRepository(dataSource)
+
+            val severe = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "severe")
+            assertEquals(listOf(ReportCategory.HARASSMENT_OR_THREATS), severe.map { it.category })
+            assertEquals(listOf("system"), severe.map { it.source })
+            val normal = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "normal")
+            assertEquals(listOf(ReportCategory.SPAM_OR_FAKE_PROFILE), normal.map { it.category })
         }
 
     @Test

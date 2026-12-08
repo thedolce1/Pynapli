@@ -31,6 +31,9 @@ internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the pa
 internal const val PINEAPPLE_NOTE_NOT_REFUNDED = "PINEAPPLE_NOTE_NOT_REFUNDED"
 internal const val PINEAPPLE_NOTE_NOT_REFUNDED_MESSAGE = "Your note was already delivered, so this Pineapple Like stays used."
 
+/** RT-4 review: inline notices that report what happened, not a failure (drawn neutral, not in error red). */
+internal fun isInformationalSwipeNotice(code: String?): Boolean = code == PINEAPPLE_NOTE_NOT_REFUNDED
+
 // A deck this old is replaced when the app comes back (the server's deck session lasts 30 minutes).
 internal const val DECK_REFRESH_AFTER_MILLIS: Long = 25L * 60L * 1000L
 

@@ -986,6 +986,57 @@ class MessagingServiceTest {
         }
 
     @Test
+    fun resendAfterAHeldFirstMessageIsStillAFirstMessage() =
+        runBlocking {
+            // RT-4 review: a held first message does not open the thread, so an identical resend is held again.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000f1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000f2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val notifications = RecordingNotificationPublisher()
+            val service = MessagingService(repository = repository, notificationPublisher = notifications)
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+
+            val first = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+            val resend = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+
+            assertEquals("held", first.status)
+            assertEquals("held", resend.status)
+            assertEquals(emptyList(), notifications.events)
+            assertEquals(emptyList(), service.getConversationDetail(targetId, conversationId).messages)
+        }
+
+    @Test
+    fun settingTheTimerInAnEmptyThreadLeavesTheNextTextAFirstMessage() =
+        runBlocking {
+            // RT-4 review: the timer's system notice is not a conversation opener.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000f3")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000f4")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service =
+                MessagingService(
+                    repository = repository,
+                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SOCIAL)),
+                )
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+            service.setConversationExpiry(viewerId, conversationId, 86_400)
+
+            val message = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+
+            assertEquals("held", message.status)
+            assertEquals(MessageSafetyReason.LINK_FIRST_MESSAGE, repository.reviewQueue.single().reason)
+        }
+
+    @Test
     fun repeatedFirstMessageCopyIsHeldForReview() =
         runBlocking {
             val senderId = UUID.fromString("00000000-0000-0000-0000-000000000031")
@@ -1226,6 +1277,9 @@ class MessagingServiceTest {
 
             assertEquals(held.messageId, keyless.messageId)
             assertEquals(held.messageId, keyed.messageId)
+            // A moderator-removed original replays as deleted, so the sender's client drops it.
+            assertEquals("deleted", keyless.deliveryStatus)
+            assertEquals("deleted", keyed.deliveryStatus)
             assertNull(firstDelta.await())
             assertEquals(emptyList(), notifications.events)
             // The hold's risk signal was recorded once, by the original send only.
@@ -1555,14 +1609,14 @@ private class InMemoryMessagingRepository(
                 messagesByConversation[conversationId].orEmpty().firstOrNull {
                     it.senderUserId == userId && idempotencyKeys[it.messageId] == clientIdempotencyKey
                 }
-            if (existing != null) return existing.copy(replayed = true)
+            if (existing != null) return existing.asReplay()
         }
         // RT-4 (R5): mirrors the V171 ledger, one message per chat photo; the sender's own retry in the
         // same conversation gets the original.
         mediaSends[mediaAssetId]?.let { sentId ->
             val original = messagesByConversation.values.flatten().firstOrNull { it.messageId == sentId }
             if (original != null && original.senderUserId == userId && original.conversationId == conversationId) {
-                return original.copy(replayed = true)
+                return original.asReplay()
             }
             throw MessagingException("MEDIA_ALREADY_SENT")
         }
@@ -1755,7 +1809,7 @@ private class InMemoryMessagingRepository(
                 messagesByConversation[conversationId].orEmpty().firstOrNull {
                     it.senderUserId == userId && idempotencyKeys[it.messageId] == clientIdempotencyKey
                 }
-            if (existing != null) return existing.copy(replayed = true)
+            if (existing != null) return existing.asReplay()
         }
 
         val messageIndex = nextMessageIndex++
@@ -1825,7 +1879,12 @@ private class InMemoryMessagingRepository(
     override suspend fun hasSentMessageInConversation(
         userId: UUID,
         conversationId: UUID,
-    ): Boolean = messagesByConversation[conversationId].orEmpty().any { message -> message.senderUserId == userId }
+    ): Boolean =
+        messagesByConversation[conversationId].orEmpty().any { message ->
+            message.senderUserId == userId &&
+                message.messageType == "user" &&
+                message.status == MessageModerationStatus.VISIBLE
+        }
 
     override suspend fun countRecentMessagesByFingerprint(
         userId: UUID,
@@ -1846,6 +1905,19 @@ private class InMemoryMessagingRepository(
             messages.map { if (it.messageId == messageId) it.copy(status = "removed") else it }.toMutableList()
         }
     }
+
+    /** Mirrors `replayDeliveryStatus`: a moderator-removed original replays as deleted. */
+    private fun MessageRecord.asReplay(): MessageRecord =
+        copy(
+            replayed = true,
+            deliveryStatus =
+                when {
+                    deletedAt != null -> "deleted"
+                    status == MessageModerationStatus.HELD -> "held_for_review"
+                    status == MessageModerationStatus.VISIBLE -> "sent"
+                    else -> "deleted"
+                },
+        )
 
     fun messagesSnapshot(conversationId: String): List<MessageRecord> = messagesByConversation[UUID.fromString(conversationId)].orEmpty().toList()
 

@@ -227,11 +227,10 @@ class JdbcRiskRepository(
                 // and reporters on one device count once.
                 val qualification = connection.reporterQualification(reporterUserId, userId, policy.reporterMinTenure.seconds)
                 val qualifiedReporter = qualification != ReporterQualification.NONE
-                val countsTowardRisk = policy.countsTowardRisk(reason, qualifiedReporter)
+                val countsTowardRisk = qualifiedReporter
                 // RT-4 review: a report that counts only through the tenure path (no contact).
                 // At most one such reporter counts toward the quarantine minimum.
-                val tenureOnly =
-                    countsTowardRisk && qualification == ReporterQualification.TENURE && reason !in policy.alwaysCountedReasons
+                val tenureOnly = countsTowardRisk && qualification == ReporterQualification.TENURE
                 val distinctReporters =
                     connection.distinctRecentReporters(
                         userId = userId,
@@ -319,9 +318,8 @@ class JdbcRiskRepository(
      * events from before RT-4 carry no flag and count, as they did. RT-4 review: reporters are grouped
      * before counting, and a group counts once:
      * - reporters that share a device (signup device hash or session device id, [accountsShareDevice]);
-     * - reporters with an active partner link between them (a "couple" one person may run);
-     * - every reporter with no device record at all (no signup device hash, no session device id), as one
-     *   bucket: a client that sends no device id can't make a new reporter per account.
+     * - reporters with an active partner link between them (a "couple" one person may run).
+     * Reporters with no device record are compared only through partner links.
      * A group whose reporters all counted only through the tenure path is tenure-only, and at most
      * [ReportScoringPolicy.maxTenureOnlyReporters] of those count.
      */
@@ -378,7 +376,6 @@ class JdbcRiskRepository(
                 val b = ids[j]
                 val sameGroup =
                     when {
-                        a !in withDevice && b !in withDevice -> true
                         (a to b) in linkedPairs || (b to a) in linkedPairs -> true
                         a in withDevice && b in withDevice -> accountsShareDevice(a, b)
                         else -> false

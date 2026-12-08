@@ -292,7 +292,6 @@ internal fun swipeStatusFor(code: String): HttpStatusCode =
         "DESTINATION_SELECT_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED" -> HttpStatusCode.Conflict
-        "PINEAPPLE_LIKE_NOTE_COOLDOWN" -> HttpStatusCode.Conflict
         "PINEAPPLE_LIKE_NOTE_TOO_LONG" -> HttpStatusCode.BadRequest
         "LOCATION_REQUIRED" -> HttpStatusCode.BadRequest
         "LIKE_BACK_NOT_AVAILABLE" -> HttpStatusCode.Conflict

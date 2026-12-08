@@ -362,16 +362,6 @@ interface SwipeRepository {
     ): Boolean
 
     /**
-     * RT-4 (R7): whether [actorUserId] rewound a Pineapple Like with a note to [targetUserId] at or after
-     * [since] (the note cooldown). False by default, for fakes.
-     */
-    suspend fun hasRewoundPineappleNoteSince(
-        actorUserId: UUID,
-        targetUserId: UUID,
-        since: Instant,
-    ): Boolean = false
-
-    /**
      * Unmatch (S2-1): ends the match between the two, silently and for good (JdbcSwipeUnmatchSql).
      * The default changes nothing and reports no match, so a repository that can't unmatch never
      * pretends it did.

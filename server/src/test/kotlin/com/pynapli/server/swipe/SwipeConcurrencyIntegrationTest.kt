@@ -179,9 +179,9 @@ class SwipeConcurrencyIntegrationTest :
             }
         }
 
-        "a rewound Pineapple Like with a note is not refunded and the same note target cools down" {
+        "a rewound Pineapple Like with a note is not refunded" {
             // RT-4 (R7): the note was delivered when recorded, so a rewind undoes the swipe without
-            // giving the unit back, and the sender can't put a new note in front of the same person.
+            // giving the unit back. A new note to the same person costs another Pineapple Like.
             runBlocking {
                 val service = swipeService()
                 val (viewer, target) = seedPair(0)
@@ -212,11 +212,7 @@ class SwipeConcurrencyIntegrationTest :
                         action = SwipeAction.PINEAPPLE_LIKE,
                         noteText = "Hi again",
                     )
-                val refused = assertFailsWith<SwipeException> { service.submitAction(viewer, again) }
-                assertEquals(PINEAPPLE_LIKE_NOTE_COOLDOWN, refused.code)
-                // Nothing spent, and the same Pineapple Like without the note still goes through.
-                assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
-                assertTrue(service.submitAction(viewer, again.copy(noteText = null)).recorded)
+                assertTrue(service.submitAction(viewer, again).recorded)
                 assertEquals(4, dataSource.inventoryQuantity(viewer, "pineapple_like"))
             }
         }
@@ -246,35 +242,6 @@ class SwipeConcurrencyIntegrationTest :
                         noteText = "Hi there",
                     )
                 assertTrue(service.submitAction(viewer, withNote).recorded)
-            }
-        }
-
-        "with no Pineapple Like left, a note inside the cooldown hears about inventory first" {
-            // RT-4 review: the inventory refusal comes before the note cooldown.
-            runBlocking {
-                val service = swipeService()
-                val (viewer, target) = seedPair(0)
-                dataSource.insertSocialSubscription(viewer) // one included Pineapple Like, nothing bought
-                val request =
-                    service
-                        .dealtRequest(viewer, target, SwipeAction.PINEAPPLE_LIKE, UUID.randomUUID())
-                        .copy(noteText = "Hi there")
-                assertTrue(service.submitAction(viewer, request).recorded)
-                val rewound = service.rewind(viewer)
-                assertTrue(rewound.rewound)
-
-                val card = rewound.card!!
-                val again =
-                    SwipeActionRequestDto(
-                        actionId = UUID.randomUUID().toString(),
-                        deckSessionId = rewound.deckSessionId,
-                        cardToken = card.rankToken,
-                        targetUserId = target.toString(),
-                        action = SwipeAction.PINEAPPLE_LIKE,
-                        noteText = "Hi again",
-                    )
-                val refused = assertFailsWith<SwipeException> { service.submitAction(viewer, again) }
-                assertEquals("PINEAPPLE_LIKE_INVENTORY_REQUIRED", refused.code)
             }
         }
 

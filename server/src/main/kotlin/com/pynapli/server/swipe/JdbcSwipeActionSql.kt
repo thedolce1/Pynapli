@@ -395,37 +395,6 @@ private data class RewoundSwipeAction(
     val hadNote: Boolean,
 )
 
-/**
- * RT-4 (R7): whether [actorUserId] rewound a Pineapple Like with a note to [targetUserId] at or after
- * [since]. Retired likes (expired, replaced by a like-back) also carry `rewound_at`, with a
- * `retired_reason` (V146); only the actor's own rewinds count.
- */
-internal fun Connection.rewoundPineappleNoteSince(
-    actorUserId: UUID,
-    targetUserId: UUID,
-    since: Instant,
-): Boolean =
-    prepareStatement(
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM swipe_actions
-            WHERE actor_user_id = ?
-              AND target_user_id = ?
-              AND action = 'pineapple_like'
-              AND note_text IS NOT NULL
-              AND rewound_at IS NOT NULL
-              AND retired_reason IS NULL
-              AND rewound_at >= ?
-        )
-        """.trimIndent(),
-    ).use { statement ->
-        statement.setObject(1, actorUserId)
-        statement.setObject(2, targetUserId)
-        statement.setTimestamp(3, Timestamp.from(since))
-        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
-    }
-
 private fun Connection.createMatchForMutualPositiveSwipe(
     actorUserId: UUID,
     targetUserId: UUID,
