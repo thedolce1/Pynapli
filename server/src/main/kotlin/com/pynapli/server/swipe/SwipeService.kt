@@ -154,7 +154,7 @@ class SwipeService(
      * The cap is checked first, before anything about the target, so at 0 the answer is OUT_OF_LIKES
      * whatever the target did; likeBackTransaction then counts it with the like, under the same lock.
      *
-     * P-3b (PSYNC_SPEC "Liking back a couple"): with `pairSessionId` the call answers a "liked you together"
+     * P-3b (PSYNC_SPEC "Liking back a couple (P-3b)"): with `pairSessionId` the call answers a "liked you together"
      * card as the couple ([pairLikeBack]). Without it, a liker whose live like came from a Psync couple is
      * answered as resolution would answer it: a together-open viewer matches the other partner too (R2,
      * `pairMatch` in the response). An already-matched liker answers with that match, counting and

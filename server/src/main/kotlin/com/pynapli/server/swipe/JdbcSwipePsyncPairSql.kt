@@ -8,7 +8,7 @@ import java.time.Instant
 import java.util.UUID
 
 /*
- * P-3b (PSYNC_SPEC "Liking back a couple"): a Psync couple's shared like on someone is answered as the
+ * P-3b (PSYNC_SPEC "Liking back a couple (P-3b)"): a Psync couple's shared like on someone is answered as the
  * couple. Shared by the pair like-back (the "liked you together" card), and by a Swipe like or an
  * individual like-back that matches one partner (the resolution rule, so timing no longer matters).
  * Every function here runs inside the caller's transaction, under the Swipe pair locks for the viewer
