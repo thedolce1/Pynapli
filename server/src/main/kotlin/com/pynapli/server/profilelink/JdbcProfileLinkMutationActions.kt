@@ -77,6 +77,8 @@ internal class JdbcProfileLinkMutationActions(
                         SET status = 'active',
                             accepted_at = COALESCE(accepted_at, now()),
                             unlinked_at = NULL,
+                            -- RT-3 (C2): a relink reuses the row; the overlap is computed afresh.
+                            device_overlap = false,
                             updated_at = now()
                         WHERE id = ?
                         """.trimIndent(),
@@ -94,6 +96,7 @@ internal class JdbcProfileLinkMutationActions(
                         SET status = 'active',
                             accepted_at = COALESCE(user_profile_links.accepted_at, EXCLUDED.accepted_at),
                             unlinked_at = NULL,
+                            device_overlap = false,
                             updated_at = now()
                         """.trimIndent(),
                     ).use { statement ->
@@ -225,6 +228,32 @@ internal class JdbcProfileLinkMutationActions(
                     }
                 }
         }
+
+    /** RT-3 (C2): flags both directed rows of the pair's active link as activated on a shared device. */
+    suspend fun markDeviceOverlap(
+        userIdA: UUID,
+        userIdB: UUID,
+    ) {
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    UPDATE user_profile_links
+                    SET device_overlap = true,
+                        updated_at = now()
+                    WHERE status = 'active'
+                      AND unlinked_at IS NULL
+                      AND ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?))
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userIdA)
+                    statement.setObject(2, userIdB)
+                    statement.setObject(3, userIdB)
+                    statement.setObject(4, userIdA)
+                    statement.executeUpdate()
+                }
+        }
+    }
 
     private fun Connection.lockPendingInvitationForRecipient(
         recipientUserId: UUID,

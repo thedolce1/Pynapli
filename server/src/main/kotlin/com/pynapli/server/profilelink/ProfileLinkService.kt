@@ -30,6 +30,8 @@ class ProfileLinkService(
     // holds (a partner's subscription was the only thing paying for it) is ended. Readers already
     // ignore it from the moment the link ends (pynapli_travel_held, V166); this ends it for good.
     private val onUnlinked: suspend (Collection<UUID>) -> Unit = {},
+    // RT-3 (C2, C4): risk signals raised after a link activates (device overlap, partner hopping).
+    private val linkRiskSignalPublisher: com.pynapli.server.safety.LinkRiskSignalPublisher? = null,
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -47,8 +49,8 @@ class ProfileLinkService(
         requesterUserId: UUID,
         request: CreateProfileLinkInvitationRequestDto,
     ): ProfileLinksSummaryDto {
-        // Inviting a partner is an outbound social action (TRUST_AND_SAFETY_SPEC);
-        // accepting/declining an inbound invite stays unrestricted.
+        // Inviting a partner is an outbound social action (TRUST_AND_SAFETY_SPEC). RT-3 (R3): accepting is
+        // restricted too (acceptInvitation); declining stays open to everyone.
         if (riskPolicyService?.isSocialActionRestricted(requesterUserId) == true) {
             throw ProfileLinkException("RISK_RESTRICTED")
         }
@@ -84,14 +86,33 @@ class ProfileLinkService(
                 ?.takeUnless { contactBlockVisibility?.isHiddenFrom(viewerUserId, it.requesterUserId) == true }
                 ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
 
-        validatePairCanLink(invitation.requesterUserId, invitation.recipientUserId)
-        validateLinkActivationCooldown(invitation.requesterUserId, invitation.recipientUserId)
+        val inviterUserId = invitation.requesterUserId
+
+        // RT-3: the acceptor's own state first, told plainly (it is about them), so a restricted or
+        // incomplete acceptor can never probe the inviter's state or end the invite.
+        if (riskPolicyService?.isSocialActionRestricted(viewerUserId) == true) {
+            throw ProfileLinkException("RISK_RESTRICTED")
+        }
+        requireOwnLinkReadiness(viewerUserId)
+        validatePairCanLink(inviterUserId, viewerUserId)
+        if (inLinkCooldown(viewerUserId)) throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
+
+        // RT-3 (R3, C1, C4): then the inviter's, re-checked now rather than trusted from invite time. Any
+        // refusal here is one neutral code that names nothing about the inviter (risk tier, photo, gender,
+        // account state, a recent unlink), and the invite is declined, whatever the reason, so the
+        // refusal and what follows it look the same for every cause.
+        if (!inviterCanActivate(inviterUserId)) {
+            repository.declineInvitation(viewerUserId, linkId)
+            throw ProfileLinkException(LINK_ACCEPT_NOT_AVAILABLE)
+        }
 
         when (repository.acceptInvitation(viewerUserId, linkId)) {
             ProfileLinkAcceptOutcome.Accepted -> Unit
             ProfileLinkAcceptOutcome.NotFound -> throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
             ProfileLinkAcceptOutcome.AlreadyLinked -> throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
         }
+        // Signal-only, never undoing the link: a failure here must not fail the accept.
+        runCatching { raiseActivationSignals(inviterUserId, viewerUserId) }
         notificationPublisher?.enqueue(
             NotificationEventDraft(
                 recipientUserId = invitation.requesterUserId,
@@ -147,11 +168,12 @@ class ProfileLinkService(
     ) {
         if (requesterUserId == targetUserId) throw ProfileLinkException("PROFILE_LINK_SELF_FORBIDDEN")
         if (repository.hasActiveLink(requesterUserId)) throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
-        val unlinkCooldownSince = clock.instant().minus(linkActivationCooldown)
-        if (repository.findRecentUnlinkForEitherUser(requesterUserId, requesterUserId, unlinkCooldownSince) != null) {
-            throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
-        }
-        if (!targetAvailableForInvite(requesterUserId, targetUserId, unlinkCooldownSince)) {
+        // RT-3 (C4): the requester's own escalating cooldown (7, 14, then 30 days); the count is never told.
+        if (inLinkCooldown(requesterUserId)) throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
+        // RT-3 (C1): the requester's own photo and gender, told specifically (it is about them). The
+        // target's are checked when they accept, where they are told what to add.
+        requireOwnLinkReadiness(requesterUserId)
+        if (!targetAvailableForInvite(requesterUserId, targetUserId)) {
             throw ProfileLinkException(LINK_INVITE_NOT_AVAILABLE)
         }
         repository.findPendingBetween(requesterUserId, targetUserId)?.let {
@@ -162,7 +184,6 @@ class ProfileLinkService(
     private suspend fun targetAvailableForInvite(
         requesterUserId: UUID,
         targetUserId: UUID,
-        unlinkCooldownSince: java.time.Instant,
     ): Boolean =
         repository.isLinkableUser(targetUserId) &&
             // The target hiding from the requester. Not the other way round on purpose: a hider's own invite
@@ -172,7 +193,7 @@ class ProfileLinkService(
             blockRepository?.isBlockedEitherWay(requesterUserId, targetUserId) != true &&
             unmatchLookup?.isUnmatched(requesterUserId, targetUserId) != true &&
             !repository.hasActiveLink(targetUserId) &&
-            repository.findRecentUnlinkForEitherUser(targetUserId, targetUserId, unlinkCooldownSince) == null &&
+            !inLinkCooldown(targetUserId) &&
             !repository.hasRecentDeclinedInvite(requesterUserId, targetUserId, clock.instant().minus(LINK_DECLINE_COOLDOWN))
 
     private suspend fun validatePairCanLink(
@@ -187,13 +208,64 @@ class ProfileLinkService(
         }
     }
 
-    private suspend fun validateLinkActivationCooldown(
-        userIdA: UUID,
-        userIdB: UUID,
+    /**
+     * RT-3 (C4, partner hopping): [userId] is still cooling down from their latest unlink. Only links that
+     * were actually active count (R4). The wait grows with the unlinks in the last 90 days: the first
+     * [linkActivationCooldown] (7 days), the second 14, the third and later 30, counted from the latest.
+     */
+    private suspend fun inLinkCooldown(userId: UUID): Boolean {
+        val now = clock.instant()
+        val unlinks = repository.recentUnlinkTimes(userId, now.minus(UNLINK_COUNT_WINDOW))
+        val latest = unlinks.maxOrNull() ?: return false
+        val wait =
+            when (unlinks.size) {
+                1 -> linkActivationCooldown
+                2 -> SECOND_UNLINK_COOLDOWN
+                else -> REPEAT_UNLINK_COOLDOWN
+            }
+        return latest.plus(wait).isAfter(now)
+    }
+
+    /**
+     * RT-3 (C1): the caller's own photo and gender, each with its own code and copy. The caller is signed
+     * in, so their account is active; that part of [ProfileLinkReadiness] matters only for the inviter.
+     */
+    private suspend fun requireOwnLinkReadiness(userId: UUID) {
+        val readiness = repository.linkReadiness(userId)
+        if (!readiness.hasApprovedPhoto) throw ProfileLinkException("PROFILE_LINK_PHOTO_REQUIRED")
+        if (!readiness.hasGender) throw ProfileLinkException("PROFILE_LINK_GENDER_REQUIRED")
+    }
+
+    /**
+     * RT-3 (R3, C1, C4): the inviter can still activate a link: not restricted (quarantine / terminate,
+     * the tiers that block inviting), active with an approved photo and a declared gender, and not
+     * cooling down from an unlink.
+     */
+    private suspend fun inviterCanActivate(inviterUserId: UUID): Boolean =
+        riskPolicyService?.isSocialActionRestricted(inviterUserId) != true &&
+            repository.linkReadiness(inviterUserId).ready &&
+            !inLinkCooldown(inviterUserId)
+
+    /**
+     * RT-3 (C2, C4), after the link is active: a shared device is flagged on the link row and raised as
+     * `link_device_overlap` on both accounts (never blocking: couples share phones); three or more
+     * distinct partners in 90 days raise `partner_hopping` for that account.
+     */
+    private suspend fun raiseActivationSignals(
+        inviterUserId: UUID,
+        acceptorUserId: UUID,
     ) {
-        val since = clock.instant().minus(linkActivationCooldown)
-        if (repository.findRecentUnlinkForEitherUser(userIdA, userIdB, since) != null) {
-            throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
+        if (repository.accountsShareDevice(inviterUserId, acceptorUserId)) {
+            repository.markDeviceOverlap(inviterUserId, acceptorUserId)
+            linkRiskSignalPublisher?.recordLinkDeviceOverlap(inviterUserId, acceptorUserId)
+            linkRiskSignalPublisher?.recordLinkDeviceOverlap(acceptorUserId, inviterUserId)
+        }
+        val since = clock.instant().minus(PARTNER_HOPPING_WINDOW)
+        for (userId in listOf(inviterUserId, acceptorUserId)) {
+            val partners = repository.distinctPartnersActivatedSince(userId, since)
+            if (partners >= PARTNER_HOPPING_THRESHOLD) {
+                linkRiskSignalPublisher?.recordPartnerHopping(userId, partners, PARTNER_HOPPING_WINDOW.toDays())
+            }
         }
     }
 
@@ -234,3 +306,15 @@ private val LINK_DECLINE_COOLDOWN: Duration = Duration.ofDays(7)
 
 /** RT-1 (R6): the one refusal of an invite for anything about the target. */
 const val LINK_INVITE_NOT_AVAILABLE = "LINK_INVITE_NOT_AVAILABLE"
+
+/** RT-3 (R3, C1): the one refusal of an accept for anything about the inviter. */
+const val LINK_ACCEPT_NOT_AVAILABLE = "LINK_ACCEPT_NOT_AVAILABLE"
+
+/** RT-3 (C4): unlinks within this window count toward the escalating cooldown. */
+private val UNLINK_COUNT_WINDOW: Duration = Duration.ofDays(90)
+private val SECOND_UNLINK_COOLDOWN: Duration = Duration.ofDays(14)
+private val REPEAT_UNLINK_COOLDOWN: Duration = Duration.ofDays(30)
+
+/** RT-3 (C4): `partner_hopping` at this many distinct partners activated within the window. */
+private const val PARTNER_HOPPING_THRESHOLD = 3
+private val PARTNER_HOPPING_WINDOW: Duration = Duration.ofDays(90)

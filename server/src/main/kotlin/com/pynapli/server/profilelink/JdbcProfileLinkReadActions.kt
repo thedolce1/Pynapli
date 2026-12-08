@@ -2,6 +2,7 @@ package com.pynapli.server.profilelink
 
 import com.pynapli.server.db.withConnection
 import com.pynapli.shared.network.dto.ProfileLinkDirection
+import com.pynapli.shared.profile.ProfileTaxonomies
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
@@ -11,6 +12,23 @@ import javax.sql.DataSource
 internal class JdbcProfileLinkReadActions(
     private val dataSource: DataSource,
 ) {
+    suspend fun recentUnlinkTimes(
+        userId: UUID,
+        since: Instant,
+    ): List<Instant> = recentUnlinkTimesImpl(dataSource, userId, since)
+
+    suspend fun linkReadiness(userId: UUID): ProfileLinkReadiness = linkReadinessImpl(dataSource, userId)
+
+    suspend fun accountsShareDevice(
+        userIdA: UUID,
+        userIdB: UUID,
+    ): Boolean = accountsShareDeviceImpl(dataSource, userIdA, userIdB)
+
+    suspend fun distinctPartnersActivatedSince(
+        userId: UUID,
+        since: Instant,
+    ): Int = distinctPartnersActivatedSinceImpl(dataSource, userId, since)
+
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryRecord =
         dataSource.withConnection { connection ->
             ProfileLinksSummaryRecord(
@@ -169,6 +187,9 @@ internal class JdbcProfileLinkReadActions(
                     FROM user_profile_links
                     WHERE status = 'unlinked'
                       AND unlinked_at IS NOT NULL
+                      -- RT-3 (R4): only a link that was actually active is an unlink. A pending invite
+                      -- that ended (legacy deletion rows) never puts anyone in a cooldown.
+                      AND accepted_at IS NOT NULL
                       AND unlinked_at >= ?
                       AND (
                           user_id IN (?, ?)
@@ -189,6 +210,134 @@ internal class JdbcProfileLinkReadActions(
                 }
         }
 }
+
+/** RT-3 (C1): declared gender keys, generated from the shared taxonomy (SQL literals, no binds). */
+private val LINK_GENDER_KEYS_SQL: String = ProfileTaxonomies.genderKeys.joinToString { "'$it'" }
+
+internal suspend fun recentUnlinkTimesImpl(
+    dataSource: DataSource,
+    userId: UUID,
+    since: Instant,
+): List<Instant> =
+    dataSource.withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT unlinked_at
+                FROM profile_link_unlinks
+                WHERE user_id = ?
+                  AND unlinked_at >= ?
+                ORDER BY unlinked_at DESC
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setTimestamp(2, Timestamp.from(since))
+                statement.executeQuery().use { rs ->
+                    buildList { while (rs.next()) add(rs.getTimestamp(1).toInstant()) }
+                }
+            }
+    }
+
+internal suspend fun linkReadinessImpl(
+    dataSource: DataSource,
+    userId: UUID,
+): ProfileLinkReadiness =
+    dataSource.withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT COALESCE(u.status = 'active' AND u.deleted_at IS NULL, false) AS active,
+                       EXISTS (
+                           SELECT 1
+                           FROM media_albums ma
+                           JOIN media_album_items mai
+                             ON mai.album_id = ma.id
+                            AND mai.removed_at IS NULL
+                           JOIN media_assets m
+                             ON m.id = mai.media_asset_id
+                            AND m.owner_user_id = ma.owner_user_id
+                            AND m.deleted_at IS NULL
+                           WHERE ma.owner_user_id = me.id
+                             AND ma.kind = 'profile'
+                             AND ma.visibility_status = 'visible'
+                             AND ma.deleted_at IS NULL
+                             AND m.media_type = 'image'
+                             AND m.processing_status = 'ready'
+                             AND m.moderation_status = 'approved'
+                             AND m.intended_album_kind = 'profile'
+                       ) AS has_photo,
+                       COALESCE(p.gender IN ($LINK_GENDER_KEYS_SQL), false) AS has_gender
+                FROM (SELECT ?::uuid AS id) me
+                LEFT JOIN users u ON u.id = me.id
+                LEFT JOIN profiles p ON p.user_id = me.id
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    ProfileLinkReadiness(
+                        active = rs.getBoolean("active"),
+                        hasApprovedPhoto = rs.getBoolean("has_photo"),
+                        hasGender = rs.getBoolean("has_gender"),
+                    )
+                }
+            }
+    }
+
+internal suspend fun accountsShareDeviceImpl(
+    dataSource: DataSource,
+    userIdA: UUID,
+    userIdB: UUID,
+): Boolean =
+    dataSource.withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM account_device_links d1
+                    JOIN account_device_links d2 ON d2.device_hash = d1.device_hash
+                    WHERE d1.user_id = ?
+                      AND d2.user_id = ?
+                ) OR EXISTS (
+                    SELECT 1
+                    FROM user_sessions s1
+                    JOIN user_sessions s2 ON s2.device_id = s1.device_id
+                    WHERE s1.user_id = ?
+                      AND s2.user_id = ?
+                      AND s1.device_id IS NOT NULL
+                      AND btrim(s1.device_id) <> ''
+                )
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userIdA)
+                statement.setObject(2, userIdB)
+                statement.setObject(3, userIdA)
+                statement.setObject(4, userIdB)
+                statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+            }
+    }
+
+internal suspend fun distinctPartnersActivatedSinceImpl(
+    dataSource: DataSource,
+    userId: UUID,
+    since: Instant,
+): Int =
+    dataSource.withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT count(DISTINCT linked_user_id)
+                FROM profile_link_history
+                WHERE user_id = ?
+                  AND first_accepted_at >= ?
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setTimestamp(2, Timestamp.from(since))
+                statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+            }
+    }
 
 internal fun Connection.queryProfileLinks(
     viewerUserId: UUID,

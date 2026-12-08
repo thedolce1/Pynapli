@@ -54,6 +54,59 @@ interface ProfileLinkRepository {
     ): Boolean
 
     suspend fun unlinkCurrent(userId: UUID): Boolean
+
+    /**
+     * RT-3 (C4): when [userId]'s links that were actually active ended, at or after [since], newest first
+     * (`profile_link_unlinks`, V169: every unlink, a relink of the same pair included). The default reads
+     * the single latest unlink, so fakes keep a flat first-step cooldown.
+     */
+    suspend fun recentUnlinkTimes(
+        userId: UUID,
+        since: Instant,
+    ): List<Instant> = listOfNotNull(findRecentUnlinkForEitherUser(userId, userId, since)?.unlinkedAt)
+
+    /**
+     * RT-3 (C1 / R3): what activating a link needs from [userId]'s account: active and undeleted, at least
+     * one approved profile photo, a declared gender. Fakes that don't model profiles are always ready.
+     */
+    suspend fun linkReadiness(userId: UUID): ProfileLinkReadiness = ProfileLinkReadiness.READY
+
+    /**
+     * RT-3 (C2): the two accounts share a device: a signup device hash (`account_device_links`) or a
+     * session device id (`user_sessions`), compared in SQL only. False in fakes.
+     */
+    suspend fun accountsShareDevice(
+        userIdA: UUID,
+        userIdB: UUID,
+    ): Boolean = false
+
+    /** RT-3 (C2): stamps `device_overlap` on both directed rows of the pair's active link. */
+    suspend fun markDeviceOverlap(
+        userIdA: UUID,
+        userIdB: UUID,
+    ) = Unit
+
+    /**
+     * RT-3 (C4): how many distinct partners [userId] first activated a link with at or after [since]
+     * (`profile_link_history.first_accepted_at`). Zero in fakes.
+     */
+    suspend fun distinctPartnersActivatedSince(
+        userId: UUID,
+        since: Instant,
+    ): Int = 0
+}
+
+/** RT-3: an account's own fitness to activate a partner link. */
+data class ProfileLinkReadiness(
+    val active: Boolean,
+    val hasApprovedPhoto: Boolean,
+    val hasGender: Boolean,
+) {
+    val ready: Boolean get() = active && hasApprovedPhoto && hasGender
+
+    companion object {
+        val READY = ProfileLinkReadiness(active = true, hasApprovedPhoto = true, hasGender = true)
+    }
 }
 
 data class ProfileLinksSummaryRecord(

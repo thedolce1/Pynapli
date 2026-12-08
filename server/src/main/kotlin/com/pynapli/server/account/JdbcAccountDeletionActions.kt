@@ -421,6 +421,13 @@ internal class JdbcAccountDeletionActions(
             statement.setObject(2, userId)
             statement.executeUpdate()
         }
+        // RT-3 (C4): the unlink log (V169) too. Runs after endActivePartnerLinks, whose unlink the trigger
+        // has just logged, so nothing naming this account is left behind.
+        connection.prepareStatement("DELETE FROM profile_link_unlinks WHERE user_id = ? OR linked_user_id = ?").use { statement ->
+            statement.setObject(1, userId)
+            statement.setObject(2, userId)
+            statement.executeUpdate()
+        }
         // S2-4c: the gender change history (V151) goes with the person too (users is anonymised, not
         // deleted, so the ON DELETE CASCADE alone would never fire).
         connection.prepareStatement("DELETE FROM profile_gender_changes WHERE user_id = ?").use { statement ->
@@ -429,26 +436,50 @@ internal class JdbcAccountDeletionActions(
         }
     }
 
+    /**
+     * Ends the account's active link (both rows `unlinked`) and its pending invites, both directions.
+     * RT-3 (red team R4): a pending invite is `declined`, never `unlinked`, so a throwaway that invites
+     * someone and deletes itself can't put them in a link cooldown (only links that were actually active
+     * count). The deleted account can't invite again, so the decline's 7-day re-invite rule binds no one.
+     */
     private fun endActivePartnerLinks(
         connection: Connection,
         userId: UUID,
     ): Int {
-        connection
-            .prepareStatement(
-                """
-                UPDATE user_profile_links
-                SET status = 'unlinked',
-                    unlinked_at = COALESCE(unlinked_at, now()),
-                    updated_at = now()
-                WHERE (user_id = ? OR linked_user_id = ?)
-                  AND status IN ('pending', 'active')
-                  AND unlinked_at IS NULL
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setObject(1, userId)
-                statement.setObject(2, userId)
-                return statement.executeUpdate()
-            }
+        val declined =
+            connection
+                .prepareStatement(
+                    """
+                    UPDATE user_profile_links
+                    SET status = 'declined',
+                        updated_at = now()
+                    WHERE (user_id = ? OR linked_user_id = ?)
+                      AND status = 'pending'
+                      AND unlinked_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setObject(2, userId)
+                    statement.executeUpdate()
+                }
+        val unlinked =
+            connection
+                .prepareStatement(
+                    """
+                    UPDATE user_profile_links
+                    SET status = 'unlinked',
+                        unlinked_at = COALESCE(unlinked_at, now()),
+                        updated_at = now()
+                    WHERE (user_id = ? OR linked_user_id = ?)
+                      AND status = 'active'
+                      AND unlinked_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setObject(2, userId)
+                    statement.executeUpdate()
+                }
+        return declined + unlinked
     }
 
     private fun softDeleteOwnedMedia(

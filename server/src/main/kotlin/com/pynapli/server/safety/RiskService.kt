@@ -81,6 +81,25 @@ interface DeviceRiskSignalPublisher {
     )
 }
 
+/**
+ * RT-3 (red team C2, C4): partner-link integrity signals. Signal-only, raised after a link activates;
+ * never blocks a link (couples often share a device). Coarse facts only: never a device value.
+ */
+interface LinkRiskSignalPublisher {
+    /** The two accounts shared a device (signup device hash or session device id) when they linked. */
+    suspend fun recordLinkDeviceOverlap(
+        userId: UUID,
+        linkedUserId: UUID,
+    )
+
+    /** The account activated links with [distinctPartners] distinct partners within [windowDays]. */
+    suspend fun recordPartnerHopping(
+        userId: UUID,
+        distinctPartners: Int,
+        windowDays: Long,
+    )
+}
+
 class RiskService(
     private val repository: RiskRepository,
     private val travelEnforcement: TravelRiskEnforcement? = null,
@@ -91,7 +110,42 @@ class RiskService(
     MediaModerationRiskSignalPublisher,
     LocationRiskSignalPublisher,
     VerificationRiskSignalPublisher,
-    DeviceRiskSignalPublisher {
+    DeviceRiskSignalPublisher,
+    LinkRiskSignalPublisher {
+    override suspend fun recordLinkDeviceOverlap(
+        userId: UUID,
+        linkedUserId: UUID,
+    ) {
+        recordEvent(
+            userId = userId,
+            actorUserId = null,
+            source = SOURCE_PARTNER_LINK,
+            reason = REASON_LINK_DEVICE_OVERLAP,
+            delta = LINK_DEVICE_OVERLAP_DELTA,
+            // The pair, for the moderator's link review; never the device value.
+            metadataJson = mapOf("linkedUserId" to linkedUserId.toString()).toJsonObjectString(),
+        )
+    }
+
+    override suspend fun recordPartnerHopping(
+        userId: UUID,
+        distinctPartners: Int,
+        windowDays: Long,
+    ) {
+        recordEvent(
+            userId = userId,
+            actorUserId = null,
+            source = SOURCE_PARTNER_LINK,
+            reason = REASON_PARTNER_HOPPING,
+            delta = PARTNER_HOPPING_DELTA,
+            metadataJson =
+                mapOf(
+                    "distinctPartners" to distinctPartners.toString(),
+                    "windowDays" to windowDays.toString(),
+                ).toJsonObjectString(),
+        )
+    }
+
     override suspend fun recordReportCreated(
         reportId: UUID,
         reporterUserId: UUID,
@@ -290,6 +344,16 @@ class RiskService(
         const val SOURCE_LOCATION = "location"
         const val SOURCE_VERIFICATION = "verification"
         const val SOURCE_DEVICE = "device"
+        const val SOURCE_PARTNER_LINK = "partner_link"
+
+        // RT-3 (C2): couples often share a phone, so this is a small nudge that only compounds with other
+        // signals; on its own it never reaches watch (30), let alone friction (50).
+        const val REASON_LINK_DEVICE_OVERLAP = "partner_link.link_device_overlap"
+        const val LINK_DEVICE_OVERLAP_DELTA = 5
+
+        // RT-3 (C4): three or more distinct partners in 90 days. Stronger, still below watch on its own.
+        const val REASON_PARTNER_HOPPING = "partner_link.partner_hopping"
+        const val PARTNER_HOPPING_DELTA = 15
 
         const val IMPOSSIBLE_TRAVEL_DELTA = 25
         const val REPEATED_TRAVEL_SWITCHING_DELTA = 10

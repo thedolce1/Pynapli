@@ -18,6 +18,17 @@ class JdbcPsyncSessionRepository(
 ) : PsyncSessionRepository {
     override suspend fun findActiveLink(userId: UUID): ActiveLink? = dataSource.findPsyncActiveLink(userId)
 
+    override suspend fun partnerStands(partnerUserId: UUID): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT ${com.pynapli.server.discovery.MemberKindSql.partnerStands("?::uuid")}",
+                ).use { statement ->
+                    statement.setObject(1, partnerUserId)
+                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+                }
+        }
+
     override suspend fun hasNonTerminalSessionForLink(linkId: UUID): Boolean = dataSource.hasNonTerminalPsyncSessionForLink(linkId)
 
     override suspend fun countStartedCoupleSessionsSince(

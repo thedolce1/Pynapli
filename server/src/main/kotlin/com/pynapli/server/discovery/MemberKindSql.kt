@@ -23,22 +23,49 @@ object MemberKindSql {
     }
 
     /**
-     * `EXISTS`: [userId] (an SQL expression) has an active link, in either direction, to an active,
-     * undeleted partner. The member's OWN kind (`couple`): what a viewer is, never what a viewer may
-     * know about someone else (that is [LinkedPartnerFilterSql.visiblePartnerExists]).
+     * `EXISTS`: [userId] (an SQL expression) has an active link, in either direction, to a partner who
+     * STANDS ([partnerStands]). The member's OWN kind (`couple`): what a viewer is, never what a viewer
+     * may know about someone else (that is [LinkedPartnerFilterSql.visiblePartnerExists]).
+     *
+     * RT-3 (red team C1): a hidden, incognito or quarantined partner no longer makes a member a couple,
+     * so a throwaway second account can't carry "couple" through own-kind matching, "Matches you", the
+     * liker side of "Who can like me" or a Psync like. No binds.
      */
     fun hasActivePartner(userId: String): String =
         """
         EXISTS (
             SELECT 1
             FROM user_profile_links mk_l
-            JOIN users mk_lu
-              ON mk_lu.id = CASE WHEN mk_l.user_id = $userId THEN mk_l.linked_user_id ELSE mk_l.user_id END
             WHERE (mk_l.user_id = $userId OR mk_l.linked_user_id = $userId)
               AND mk_l.status = 'active'
               AND mk_l.unlinked_at IS NULL
-              AND mk_lu.status = 'active'
-              AND mk_lu.deleted_at IS NULL
+              AND ${partnerStands("(CASE WHEN mk_l.user_id = $userId THEN mk_l.linked_user_id ELSE mk_l.user_id END)")}
+        )
+        """.trimIndent()
+
+    /**
+     * RT-3 (C1): `EXISTS`: the partner ([partnerUserId], an SQL expression) passes the VIEWER-FREE half of
+     * the partner-mini gate ([CoupleVerifiedFilterSql.partnerShownToViewer]): active, not deleted, profile
+     * visible, not incognito, risk tier not quarantine/terminate. The viewer half (blocks, hides, the
+     * owner's partner_visibility) is about what one viewer may know, so it never decides what a member
+     * IS. A missing profile or settings row counts as the column defaults (visible, not incognito), as
+     * Swipe's own eligibility treats them; a link can't activate without a profile anyway (RT-3 C1, gender
+     * and photo at accept). No binds.
+     */
+    fun partnerStands(partnerUserId: String): String =
+        """
+        EXISTS (
+            SELECT 1
+            FROM users mk_pu
+            LEFT JOIN profiles mk_pp ON mk_pp.user_id = mk_pu.id
+            LEFT JOIN discovery_settings mk_pds ON mk_pds.user_id = mk_pu.id
+            LEFT JOIN account_risk_states mk_prisk ON mk_prisk.user_id = mk_pu.id
+            WHERE mk_pu.id = $partnerUserId
+              AND mk_pu.status = 'active'
+              AND mk_pu.deleted_at IS NULL
+              AND COALESCE(mk_pp.visibility_status, 'visible') = 'visible'
+              AND COALESCE(mk_pds.incognito, false) = false
+              AND COALESCE(mk_prisk.tier, 'clean') NOT IN ('quarantine', 'terminate')
         )
         """.trimIndent()
 

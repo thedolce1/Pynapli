@@ -49,6 +49,10 @@ internal fun profileLinkStatusFor(code: String): HttpStatusCode =
         "PROFILE_LINK_ALREADY_LINKED",
         // RT-1 (R6): every target-dependent invite refusal, one status.
         "LINK_INVITE_NOT_AVAILABLE",
+        // RT-3 (R3, C1): every inviter-dependent accept refusal, one status; the caller's own missing items.
+        "LINK_ACCEPT_NOT_AVAILABLE",
+        "PROFILE_LINK_PHOTO_REQUIRED",
+        "PROFILE_LINK_GENDER_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PROFILE_LINK_INVITE_EXISTS" -> HttpStatusCode.Conflict
         "PROFILE_LINK_COOLDOWN" -> HttpStatusCode.TooManyRequests
