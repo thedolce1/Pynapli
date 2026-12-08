@@ -378,7 +378,7 @@ Proof: `PsyncDeckRulesP4IntegrationTest`, `PsyncStateHolderTest`, `PsyncSessionS
 
 **The recap re-filters on every read, per viewer (L8).** Each partner's list of together matches mirrors that partner's own Matches (`PsyncSessionRepository.recapGoneForViewer` plus the viewer's contact hides): an entry leaves when the target is globally gone (Swipe's eligibility rule, the deck's: banned, suspended, deleted, quarantined, hidden, incognito, off Swipe), or when the VIEWER's own relationship with the target ended (a block either way, a profile hide either way, the viewer's report, an unmatch, or the target hiding from the viewer with "Hide from people you know"). The other partner's blocks, hides, reports and unmatches are never read: if one partner blocks the target, the target leaves that partner's list only, as one partner's block ends only that partner's match. `togetherMatchCount` counts every together row of the session, never the filtered list: it never shrinks, and it can grow after completion when the target likes the couple back (P-3b writes a together row). The other recap counts are frozen.
 
-**A hidden partner is never revealed (L9a).** The owner's `partner_visibility` (with blocks and hides) now holds on every Psync surface, read live, by the deal's strictest rule (shown to BOTH session partners):
+**A hidden partner is never revealed (L9a).** The owner's `partner_visibility` (with blocks, hides and reports by either partner) now holds on every Psync surface, read live, by the deal's strictest rule (shown to BOTH session partners):
 
 - The deck's partner mini and couple badge (`linkedPartnersShownToAll`: still the target's active linked partner, `CoupleVerifiedFilterSql.partnerShownToViewer` for both partners, and hiding from neither). A later `partner_visibility` change, unlink, block or hide takes the mini off both cards at once. The presence watch follows the same rule.
 - The "liked you together" card in Activity (P-3b) folds only while both partners' `partner_visibility` lets the recipient see their partner; otherwise each like shows on its own.
@@ -400,7 +400,6 @@ Deploy: V163 takes ACCESS EXCLUSIVE on `psync_session_participants` and `psync_s
 
 Open (not P-5):
 
-- A partner mini either partner reported stays on both partners' cards (the mini rule, `psyncLinkedPartnersShownToAll`, reads blocks and hides but no reports), and on the other partner's presence watch (the watch drops a mini only the viewer reported). P-7 finding; product call; test disabled in `PsyncCloseOutP7IntegrationTest`.
 - "Bring your partner" in Chat ignores `partner_visibility` on purpose (Chat Rules).
 - The partners' own decisions about a deleted target stay (an anonymised id) until the 90-day purge.
 - A legacy session's equalised dropped count is the larger of the two, so one partner's old deck size can read one or two smaller than it did.

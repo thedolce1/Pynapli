@@ -275,13 +275,9 @@ class PsyncCloseOutP7IntegrationTest :
             }
         }
 
-        // DISABLED (P-7 finding, not fixed: PSYNC_SPEC "Privacy and retention (P-5)" lists reports among the couple's
-        // drop set). A mini the CO-PARTNER reported is still watched by the viewer: PsyncPresenceWatch.kt checks a mini
-        // with psyncInvalidTargets(listOf(viewerUserId), partners) (the viewer only), and psyncLinkedPartnersShownToAll
-        // (CoupleVerifiedFilterSql.partnerShownToViewer) reads no reports. The deck read (PsyncDeckCoordinator
-        // buildDeckResponse) keeps the mini on the card in the same case, so the watch matches the deck; whether either
-        // should drop it is a product call. Enable once decided.
-        "the presence watch drops a mini the co-partner reported".config(enabled = false) {
+        // Guard: JdbcPsyncDeckRulesSql.kt psyncLinkedPartnersShownToAll, the report clause: a report holds for the couple,
+        // so a mini either partner reported is off both partners' cards and out of both watches.
+        "the presence watch drops a mini the co-partner reported" {
             runBlocking {
                 val deck = miniDeck()
                 val lookup = PsyncPresenceWatchLookup(dataSource)
