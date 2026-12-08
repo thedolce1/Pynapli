@@ -450,6 +450,20 @@ Current implementation:
   `premium_inventory`, a source inventory id on `boost_activations`) plus one-time-product void
   handling that removes unspent units and sets a running Boost from them to `canceled` (which stops
   the rank lift and the Viewed Me unlock, both of which skip canceled rows). Not built in G3-B.
+  (RT-2, 2026-12-08: `boost_activations.consumed_inventory_id` (V166) now records the paying row, which
+  the one-time-product void path can use; that path is still not built.)
+- **A refunded subscription takes back what it granted and was not spent (RT-2 M2, 2026-12-08).** On a
+  Play revocation or refund (voided purchase, a revoked verification, `SUBSCRIPTION_STATE_REVOKED`),
+  for the subscriber and every partner the subscription covered: the plan is re-read, the period's
+  unspent included units are forfeited (counted as spent, so they never come back within the period),
+  a running Boost paid from the included allowance is set to `canceled`, and Travel the plan no longer
+  holds is ended. Spent units can't be taken back. Purchased units, and Boosts paid with them, stand.
+  Repeat-safe. App Store server notifications don't exist yet; the same hook applies when they do.
+- **Travel never outlives the plan (RT-2 R2, 2026-12-08).** Every reader of an active Travel row asks
+  whether its owner's current plan (own subscription, grant, or linked partner's subscription) holds
+  Travel (Social or Select; `pynapli_travel_held`, V166), and announced trips need Select
+  (`pynapli_trips_held`), so a lapse, refund or unlink takes the reach away at once. Rows are ended
+  on refund, revocation and unlink and by a 1-minute sweep. Switching Travel off is never paywalled.
 - Grid entry (G3-B, 2026-11-27): a Boost control in the Grid header (GRID_IMPLEMENTATION_SPEC
   "Header, tile and web cache"): use a Boost, get one from the store sheet's Boost row, and a live
   "Boosted · 23:14" countdown while one runs.
