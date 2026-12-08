@@ -236,7 +236,9 @@ class SwipeService(
         policy: com.pynapli.server.subscriptions.EntitlementPolicy?,
         likeCap: SwipeLikeCap?,
     ): SwipeActionResponseDto {
-        if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("INVALID_SWIPE_TARGET")
+        // RT-1 (R9): a block is the same answer as when there is no like to answer, so this endpoint never
+        // tells a block apart from anything else about the target.
+        if (blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) == true) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         // Someone hiding from the viewer: the same answer as when there is no like to answer.
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, targetUserId) == true) throw SwipeException("LIKE_BACK_NOT_AVAILABLE")
         // S2-6a review: only a liker the viewer's Likes You reveals can be liked back from it.
