@@ -47,6 +47,8 @@ internal fun profileLinkStatusFor(code: String): HttpStatusCode =
         "PROFILE_LINK_SELF_FORBIDDEN",
         "PROFILE_LINK_BLOCKED",
         "PROFILE_LINK_ALREADY_LINKED",
+        // RT-1 (R6): every target-dependent invite refusal, one status.
+        "LINK_INVITE_NOT_AVAILABLE",
         -> HttpStatusCode.Forbidden
         "PROFILE_LINK_INVITE_EXISTS" -> HttpStatusCode.Conflict
         "PROFILE_LINK_COOLDOWN" -> HttpStatusCode.TooManyRequests

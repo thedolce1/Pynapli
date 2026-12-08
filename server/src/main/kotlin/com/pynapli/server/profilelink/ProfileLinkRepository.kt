@@ -26,6 +26,16 @@ interface ProfileLinkRepository {
         since: Instant,
     ): ProfileLinkCooldownRecord?
 
+    /**
+     * RT-1 (red team R6): [targetUserId] declined [requesterUserId]'s invite (the requester→target row is
+     * `declined`) at or after [since]. False in fakes that don't track declines.
+     */
+    suspend fun hasRecentDeclinedInvite(
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean = false
+
     suspend fun createInvitation(
         requesterUserId: UUID,
         targetUserId: UUID,

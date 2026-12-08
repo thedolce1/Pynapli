@@ -53,7 +53,75 @@ class ProfileLinkServiceTest {
                     service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
                 }
 
-            assertEquals("PROFILE_LINK_BLOCKED", error.code)
+            assertEquals(LINK_INVITE_NOT_AVAILABLE, error.code)
+        }
+
+    /**
+     * RT-1 (R6): every refusal that depends on the target answers the same code, so an invite never tells
+     * a block, an unmatch, a hidden partner link, a recent breakup or a missing account apart.
+     */
+    @Test
+    fun everyTargetDependentRefusalAnswersTheSameCode() =
+        runBlocking {
+            val requester = uuid(80)
+            val missing = uuid(81)
+            val blocked = uuid(82)
+            val unmatched = uuid(83)
+            val linked = uuid(84)
+            val linkedPartner = uuid(85)
+            val recentlyUnlinked = uuid(86)
+            val exPartner = uuid(87)
+            val repository =
+                InMemoryProfileLinkRepository(
+                    linkableUsers = setOf(requester, blocked, unmatched, linked, linkedPartner, recentlyUnlinked, exPartner),
+                )
+            val now = Instant.parse("2026-04-29T12:00:10Z")
+            val setup = ProfileLinkService(repository = repository, clock = Clock.fixed(now, ZoneOffset.UTC))
+            setup.createInvitation(linked, CreateProfileLinkInvitationRequestDto(targetUserId = linkedPartner.toString()))
+            setup.acceptInvitation(linkedPartner, setup.getSummary(linkedPartner).incomingInvites.single().linkId)
+            setup.createInvitation(recentlyUnlinked, CreateProfileLinkInvitationRequestDto(targetUserId = exPartner.toString()))
+            setup.acceptInvitation(exPartner, setup.getSummary(exPartner).incomingInvites.single().linkId)
+            setup.unlinkCurrent(recentlyUnlinked)
+
+            val service =
+                ProfileLinkService(
+                    repository = repository,
+                    blockRepository = StaticBlockRepository(blockedPairs = setOf(blocked to requester)),
+                    clock = Clock.fixed(now, ZoneOffset.UTC),
+                    unmatchLookup = StaticUnmatchLookup(setOf(requester to unmatched)),
+                )
+            val codes =
+                listOf(missing, blocked, unmatched, linked, recentlyUnlinked).map { target ->
+                    assertFailsWith<ProfileLinkException> {
+                        service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+                    }.code
+                }
+
+            assertEquals(List(5) { LINK_INVITE_NOT_AVAILABLE }, codes)
+        }
+
+    @Test
+    fun aDeclinedRequesterCantInviteTheSamePersonAgainForSevenDays() =
+        runBlocking {
+            val requester = uuid(90)
+            val target = uuid(91)
+            val repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, target))
+            val service =
+                ProfileLinkService(repository = repository, clock = Clock.fixed(Instant.parse("2026-04-29T12:00:10Z"), ZoneOffset.UTC))
+            service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+            service.declineInvitation(target, service.getSummary(target).incomingInvites.single().linkId)
+
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+                }
+            assertEquals(LINK_INVITE_NOT_AVAILABLE, error.code)
+
+            // A week later the invite can be sent again.
+            val later =
+                ProfileLinkService(repository = repository, clock = Clock.fixed(Instant.parse("2026-05-07T12:00:00Z"), ZoneOffset.UTC))
+            val summary = later.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+            assertEquals(target.toString(), summary.outgoingInvites.single().otherUserId)
         }
 
     @Test
@@ -471,8 +539,21 @@ private class InMemoryProfileLinkRepository(
                     it.unlinkedAt == null
             } ?: return false
         row.status = ProfileLinkStatus.DECLINED
+        row.declinedAt = nextInstant()
         return true
     }
+
+    override suspend fun hasRecentDeclinedInvite(
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean =
+        rows.any {
+            it.userId == requesterUserId &&
+                it.linkedUserId == targetUserId &&
+                it.status == ProfileLinkStatus.DECLINED &&
+                it.declinedAt?.isBefore(since) == false
+        }
 
     override suspend fun unlinkCurrent(userId: UUID): Boolean {
         val current =
@@ -538,7 +619,21 @@ private data class LinkRow(
     val createdAt: Instant,
     var acceptedAt: Instant? = null,
     var unlinkedAt: Instant? = null,
+    var declinedAt: Instant? = null,
 )
+
+private class StaticUnmatchLookup(
+    private val pairs: Set<Pair<UUID, UUID>>,
+) : com.pynapli.server.swipe.UnmatchLookup {
+    override suspend fun unmatchedWith(userId: UUID): Set<UUID> =
+        pairs.mapNotNull { (a, b) ->
+            when (userId) {
+                a -> b
+                b -> a
+                else -> null
+            }
+        }.toSet()
+}
 
 private class StaticBlockRepository(
     private val blockedPairs: Set<Pair<UUID, UUID>>,

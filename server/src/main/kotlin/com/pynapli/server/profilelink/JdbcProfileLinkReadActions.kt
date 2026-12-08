@@ -128,6 +128,32 @@ internal class JdbcProfileLinkReadActions(
                 }
         }
 
+    suspend fun hasRecentDeclinedInvite(
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        since: Instant,
+    ): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM user_profile_links
+                        WHERE user_id = ?
+                          AND linked_user_id = ?
+                          AND status = 'declined'
+                          AND updated_at >= ?
+                    )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, requesterUserId)
+                    statement.setObject(2, targetUserId)
+                    statement.setTimestamp(3, Timestamp.from(since))
+                    statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+                }
+        }
+
     suspend fun findRecentUnlinkForEitherUser(
         userIdA: UUID,
         userIdB: UUID,
