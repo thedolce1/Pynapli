@@ -8,6 +8,8 @@ internal class PsyncRecapBuilder(
     private val repository: PsyncSessionRepository,
     // P-5 L8: everyone hiding from one member ("Hide from people you know"); empty when not wired.
     private val hiddenFrom: suspend (UUID) -> Set<UUID> = { emptySet() },
+    // P-8: each listed together match names the couple's group with the target, only to a member of it.
+    private val psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
 ) {
     /**
      * Recap is recap, NOT a score (PSYNC_SPEC): aggregate counts only. soloMatchCount is always
@@ -63,6 +65,7 @@ internal class PsyncRecapBuilder(
                         targetUserId = it.targetUserId.toString(),
                         displayName = it.displayName,
                         kind = it.kind,
+                        conversationId = psyncGroupConversationLookup?.findFor(viewerUserId, it.targetUserId)?.toString(),
                     )
                 },
         )

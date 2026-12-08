@@ -18,6 +18,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -398,61 +399,55 @@ class BringPartnerOfferIntegrationTest {
         }
 
     @Test
-    fun aPsyncTogetherMatchOffersInOneConversationOnly() =
+    fun aPsyncCoupleGroupNeverOffersTheCoupleEachOtherButOffersTheTargetTheirPartner() =
         runBlocking {
             val service = service()
-            // A Psync together match: Alex and Jo each match Sam and get their own conversation with Sam.
-            val alexSam = service.matchConversation(alex, sam)
-            val joSam = service.matchConversation(jo, sam)
-            sql("UPDATE conversations SET created_at = created_at - interval '1 second' WHERE id = '$alexSam'")
+            // P-8: a Psync together match opens ONE group of Alex, Jo and Sam.
+            dataSource.insertMatch(alex, sam)
+            dataSource.insertMatch(jo, sam)
             recordTogetherMatch(initiator = alex, partner = jo, target = sam)
+            val opening = service.openPsyncGroupConversation(alex, sam)
+            val groupId = assertIs<PsyncGroupOpening.Opened>(opening).conversationId.toString()
 
-            // Offers live in the first conversation only, for everyone in it.
-            assertEquals(jo.toString(), service.offers(alex, alexSam)?.bringPartner?.partnerUserId)
-            assertEquals(riley.toString(), service.offers(sam, alexSam)?.bringPartner?.partnerUserId)
-            assertNull(service.offers(jo, joSam))
-            assertNull(service.offers(sam, joSam))
-
-            // Both bring their partner at once; no second group, no duplicate invite.
-            service.inviteLinkedPartnerToConversation(alex, alexSam)
-            service.inviteLinkedPartnerToConversation(sam, alexSam)
-            assertNull(service.offers(jo, joSam))
-            assertNull(service.offers(sam, joSam))
+            // Alex and Jo are both in it already: neither is offered the other.
+            assertNull(service.offers(alex, groupId)?.bringPartner)
+            assertNull(service.offers(jo, groupId)?.bringPartner)
+            // Sam is still offered their own partner (couple + couple through the ordinary invite).
+            assertEquals(riley.toString(), service.offers(sam, groupId)?.bringPartner?.partnerUserId)
+            // Riley is the only partner outside the group, so the only one ever named to the couple.
             assertEquals(
-                2,
+                listOf(sam.toString()),
                 service
-                    .getConversationDetail(sam, alexSam)
-                    .conversation.partnerInvites.size,
+                    .offers(alex, groupId)
+                    ?.participantPartners
+                    .orEmpty()
+                    .map { it.participantUserId },
             )
-            assertTrue(
+
+            service.inviteLinkedPartnerToConversation(sam, groupId)
+            assertEquals(
+                listOf(riley.toString()),
                 service
-                    .getConversationDetail(sam, joSam)
+                    .getConversationDetail(sam, groupId)
                     .conversation.partnerInvites
-                    .isEmpty(),
+                    .map { it.invitedPartnerUserId },
             )
         }
 
     @Test
-    fun thePsyncRuleFollowsTheRecordedMatchNotTheCouplesCurrentLink() =
+    fun preP8PsyncOneToOnesEachOfferAgainNowTheDedupeIsGone() =
         runBlocking {
             val service = service()
+            // A together match from before P-8: Alex and Jo each got their own conversation with Sam.
             val alexSam = service.matchConversation(alex, sam)
             val joSam = service.matchConversation(jo, sam)
             sql("UPDATE conversations SET created_at = created_at - interval '1 second' WHERE id = '$alexSam'")
             recordTogetherMatch(initiator = alex, partner = jo, target = sam)
 
-            // The couple unlink: Sam's view of the second conversation must not change with that.
-            sql("UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE user_id IN ('$alex', '$jo')")
-            assertNull(service.offers(sam, joSam))
-
-            // Alex and Sam unmatch: the first conversation no longer counts, so the second one offers.
-            sql(
-                """
-                DELETE FROM matches
-                WHERE LEAST(user_a, user_b) = LEAST('$alex'::uuid, '$sam'::uuid)
-                  AND GREATEST(user_a, user_b) = GREATEST('$alex'::uuid, '$sam'::uuid)
-                """.trimIndent(),
-            )
+            // P-8 dropped the "second conversation offers nothing" rule: each 1:1 offers like any match.
+            assertEquals(jo.toString(), service.offers(alex, alexSam)?.bringPartner?.partnerUserId)
+            assertEquals(alex.toString(), service.offers(jo, joSam)?.bringPartner?.partnerUserId)
+            assertEquals(riley.toString(), service.offers(sam, alexSam)?.bringPartner?.partnerUserId)
             assertEquals(riley.toString(), service.offers(sam, joSam)?.bringPartner?.partnerUserId)
         }
 

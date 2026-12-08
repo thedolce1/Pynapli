@@ -193,6 +193,15 @@ internal fun PynapliOverlays(
                 psyncProfileOpen = true
                 scope.launch { profileDetailStateHolder.openLinkedPartner(GridLinkedPartnerUi(userId = userId, displayName = displayName)) }
             },
+            onOpenConversationById = { conversationId, displayName ->
+                scope.launch {
+                    conversationStateHolder.openConversationById(
+                        conversationId = conversationId,
+                        viewerUserId = authState.session?.userId,
+                        title = displayName ?: "Conversation",
+                    )
+                }
+            },
             onOpenStore = onPsyncOpenStore,
             onOpenProfileHub = onPsyncOpenProfileHub,
             travelCityName = psyncTravelCityName,

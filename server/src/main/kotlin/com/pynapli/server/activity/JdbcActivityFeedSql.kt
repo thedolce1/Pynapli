@@ -26,7 +26,33 @@ internal object JdbcActivityFeedSql {
                ae.occurred_at,
                (ae.seen_at IS NOT NULL) AS seen,
                ae.metadata->>'matchId' AS match_id,
-               ae.metadata->>'conversationId' AS conversation_id,
+               -- P-8: a match row that is half of a Psync together match names the couple's group with the
+               -- target, only while the recipient is an active member of it and it is alive, so "Message"
+               -- opens the group instead of minting a 1:1 beside it.
+               COALESCE(
+                   ae.metadata->>'conversationId',
+                   CASE WHEN ae.event_type = 'match' THEN (
+                       SELECT pg_act.conversation_id::text
+                       FROM psync_match_conversations pg_act
+                       JOIN conversations c ON c.id = pg_act.conversation_id
+                       JOIN conversation_participants pg_act_me
+                         ON pg_act_me.conversation_id = pg_act.conversation_id
+                        AND pg_act_me.user_id = ae.recipient_user_id
+                        AND pg_act_me.left_at IS NULL
+                        AND pg_act_me.invitation_status = 'active'
+                       WHERE (
+                           (pg_act.target_user_id = ae.recipient_user_id
+                            AND ae.actor_user_id IN (pg_act.partner_low_user_id, pg_act.partner_high_user_id))
+                           OR (pg_act.target_user_id = ae.actor_user_id
+                               AND ae.recipient_user_id IN (pg_act.partner_low_user_id, pg_act.partner_high_user_id))
+                       )
+                         AND ${com.pynapli.server.messaging.PSYNC_GROUP_ALIVE_CLAUSE}
+                       -- Several groups can hold the pair (a partner relinked and matched the target together
+                       -- again): the newest live one the recipient is in, as the lookup resolves it.
+                       ORDER BY pg_act.created_at DESC, pg_act.conversation_id DESC
+                       LIMIT 1
+                   ) END
+               ) AS conversation_id,
                ae.metadata->>'sessionId' AS psync_session_id,
                ae.metadata->>'source' AS source,
                pair_profile.user_id AS pair_user_id,

@@ -417,24 +417,39 @@ private fun rememberUnmatchAction(
             ?.takeIf { it.isNotBlank() }
     when (step) {
         UnmatchStep.Closed -> Unit
+        // P-8: the target of a Psync couple group with both partners in it ends the match with BOTH (the server
+        // decides, ConversationDto.unmatchEndsPsyncMatch). Named copy would name one partner while ending two,
+        // and the combined report would file against a partner the person did not choose, so neither is offered:
+        // reporting one person stays on the message and profile report paths.
         UnmatchStep.Confirm ->
-            PynapliConfirmDialog(
-                title = if (name != null) "Unmatch $name?" else "Unmatch?",
-                body =
-                    "This chat closes for both of you. You won't see each other in Swipe again, and you " +
-                        "can't message, flirt or ask for albums. They won't be notified. If they did something " +
-                        "wrong, choose Unmatch and report.",
-                confirmLabel = "Unmatch",
-                destructive = true,
-                isBusy = state.isUnmatching,
-                onConfirm = {
-                    submitted = true
-                    onUnmatch()
-                },
-                onDismiss = { if (!state.isUnmatching) step = UnmatchStep.Closed },
-                secondaryLabel = "Unmatch and report".takeIf { onUnmatchAndReport != null },
-                onSecondary = onUnmatchAndReport?.let { { step = UnmatchStep.Report } },
-            )
+            if (conversation.unmatchEndsPsyncMatch) {
+                PynapliConfirmDialog(
+                    title = "Unmatch this couple?",
+                    body =
+                        "This ends your match with both of them and closes this chat for everyone. You won't " +
+                            "see them in Swipe again, and you can't message, flirt or ask for albums. They won't " +
+                            "be notified. To report one of them, use Report on their message or profile.",
+                    confirmLabel = "Unmatch",
+                    destructive = true,
+                    isBusy = state.isUnmatching,
+                    onConfirm = {
+                        submitted = true
+                        onUnmatch()
+                    },
+                    onDismiss = { if (!state.isUnmatching) step = UnmatchStep.Closed },
+                )
+            } else {
+                UnmatchNamedConfirmDialog(
+                    name = name,
+                    state = state,
+                    onConfirm = {
+                        submitted = true
+                        onUnmatch()
+                    },
+                    onDismiss = { if (!state.isUnmatching) step = UnmatchStep.Closed },
+                    onReport = onUnmatchAndReport?.let { { step = UnmatchStep.Report } },
+                )
+            }
         UnmatchStep.Report ->
             ReportCategoryDialog(
                 isSubmitting = state.isUnmatching,
@@ -447,6 +462,31 @@ private fun rememberUnmatchAction(
             )
     }
     return { step = UnmatchStep.Confirm }
+}
+
+/** The ordinary Unmatch confirmation, naming the one person it ends the match with, with "Unmatch and report". */
+@Composable
+private fun UnmatchNamedConfirmDialog(
+    name: String?,
+    state: ConversationUiState,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    onReport: (() -> Unit)?,
+) {
+    PynapliConfirmDialog(
+        title = if (name != null) "Unmatch $name?" else "Unmatch?",
+        body =
+            "This chat closes for both of you. You won't see each other in Swipe again, and you " +
+                "can't message, flirt or ask for albums. They won't be notified. If they did something " +
+                "wrong, choose Unmatch and report.",
+        confirmLabel = "Unmatch",
+        destructive = true,
+        isBusy = state.isUnmatching,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        secondaryLabel = "Unmatch and report".takeIf { onReport != null },
+        onSecondary = onReport,
+    )
 }
 
 private enum class UnmatchStep { Closed, Confirm, Report }

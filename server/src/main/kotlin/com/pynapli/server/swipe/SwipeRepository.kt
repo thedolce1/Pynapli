@@ -371,6 +371,19 @@ interface SwipeRepository {
     ): UnmatchOutcome = UnmatchOutcome.NO_MATCH
 
     /**
+     * P-8: Unmatch from a Psync couple group (JdbcSwipeUnmatchSql.unmatchInPsyncGroupTransaction): the target
+     * unmatches both partners atomically, a partner the target only. Null when [conversationId] is not a psync
+     * group the viewer is in with [targetUserId] as their counterpart (the caller then unmatches per pair).
+     * The default (test fakes) knows no psync group.
+     */
+    suspend fun unmatchInPsyncGroup(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        conversationId: UUID,
+        now: Instant,
+    ): UnmatchOutcome? = null
+
+    /**
      * Everyone [userId] unmatched or was unmatched by (S2-1): never dealt to them in Swipe or Psync again.
      * The default (test fakes) knows of no unmatch.
      */

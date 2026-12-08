@@ -74,6 +74,11 @@ internal fun buildSwipeDependencies(
     // stream's rule. Required, never null (S2-7 review): without it Swipe and Psync dots would fall back
     // to the plain Redis answer, showing members the Swipe deck could not show.
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
+    // P-8 (F2): a Psync together match opens the couple's ONE group with the target, on every path that
+    // delivers a MATCH side effect (Swipe, like-back, Psync resolution, the drainer). Null: two 1:1s.
+    psyncGroupConversationOpener: com.pynapli.server.messaging.PsyncGroupConversationOpener? = null,
+    // P-8: the match moment, the Swipe match response and the Psync recap name that group to its members.
+    psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
 ): SwipeDependencies {
     // S2-5: the shared, viewer-free candidate pool. PYNAPLI_SWIPE_POOL_CACHE_TTL_MS (default 15 s, 0 = off)
     // and PYNAPLI_SWIPE_POOL_MAX_ROWS (default 20,000). Redis when present, else per instance.
@@ -119,6 +124,8 @@ internal fun buildSwipeDependencies(
             destinationReachPolicy = destinationReachPolicy,
             matchSideEffectLiveness = matchSideEffectLiveness,
             presenceVisibility = presenceVisibility,
+            psyncGroupConversationOpener = psyncGroupConversationOpener,
+            psyncGroupConversationLookup = psyncGroupConversationLookup,
         )
     val psyncSessionService =
         PsyncSessionService(
@@ -146,6 +153,8 @@ internal fun buildSwipeDependencies(
             presenceVisibility = presenceVisibility,
             // P-4 M2: the couple's reach is solo Swipe's contact reach for the initiator's plan.
             destinationReachPolicy = destinationReachPolicy,
+            psyncGroupConversationOpener = psyncGroupConversationOpener,
+            psyncGroupConversationLookup = psyncGroupConversationLookup,
         )
     return SwipeDependencies(
         swipeService = swipeService,
@@ -168,6 +177,7 @@ internal fun buildSwipeDependencies(
                         .JdbcMatchCelebrationRepository(dataSource),
                 mediaAssetUrlResolver = mediaAssetUrlResolver,
                 contactBlockVisibility = contactBlockVisibility,
+                psyncGroupConversationLookup = psyncGroupConversationLookup,
             ),
         // Delivers match side effects (Activity rows, match conversation, match push) whose request
         // died between its commit and its fast-path delivery. One replica per tick.
@@ -176,7 +186,14 @@ internal fun buildSwipeDependencies(
                 drainer =
                     MatchSideEffectDrainer(
                         dataSource = dataSource,
-                        delivery = MatchSideEffectDelivery(activityService, notificationService, matchConversationOpener, matchSideEffectLiveness),
+                        delivery =
+                            MatchSideEffectDelivery(
+                                activityService,
+                                notificationService,
+                                matchConversationOpener,
+                                matchSideEffectLiveness,
+                                psyncGroupOpener = psyncGroupConversationOpener,
+                            ),
                     ),
                 intervalMillis = 30 * 1000L,
                 jobLock = PostgresJobLock(dataSource),

@@ -54,6 +54,10 @@ class PsyncSessionService(
     // P-4 M2: the couple's reach is solo Swipe's contact reach for the initiator's plan (null: the flat
     // 100 km floor for Free and Social; Select is always the largest step).
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // P-8 (F2): a together match opens the couple's one group with the target instead of two 1:1s, and the
+    // recap names that group for each member of it (null: two 1:1s and no conversation id, as before).
+    psyncGroupConversationOpener: com.pynapli.server.messaging.PsyncGroupConversationOpener? = null,
+    psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
 ) {
     private val events = PsyncSessionEvents(activityService, notificationPublisher, broadcaster, clock)
     private val reach = PsyncReach(subscriptionService, destinationReachPolicy)
@@ -80,7 +84,12 @@ class PsyncSessionService(
         PsyncActiveSessionActions(
             repository = repository,
             deckCoordinator = deckCoordinator,
-            recapBuilder = PsyncRecapBuilder(repository, hiddenFrom = deckCoordinator::hiddenFrom),
+            recapBuilder =
+                PsyncRecapBuilder(
+                    repository,
+                    hiddenFrom = deckCoordinator::hiddenFrom,
+                    psyncGroupConversationLookup = psyncGroupConversationLookup,
+                ),
             events = events,
             pineappleInventory = pineappleInventory,
             pineappleRefunds = pineappleRefunds,
@@ -91,7 +100,13 @@ class PsyncSessionService(
             deckTokenCodec = deckTokenCodec,
             sideEffectDelivery =
                 com.pynapli.server.swipe
-                    .MatchSideEffectDelivery(activityService, notificationPublisher, matchConversationOpener, matchSideEffectLiveness),
+                    .MatchSideEffectDelivery(
+                        activityService,
+                        notificationPublisher,
+                        matchConversationOpener,
+                        matchSideEffectLiveness,
+                        psyncGroupOpener = psyncGroupConversationOpener,
+                    ),
             clock = clock,
         )
     private val lifecycle =

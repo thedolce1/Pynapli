@@ -23,11 +23,16 @@ data class MatchCelebrationUi(
     val pairDisplayName: String? = null,
     val pairPhotoUrl: String? = null,
     val createdAt: String = "",
+    // P-8: a Psync together match's ONE group (the couple and the target), when the viewer is in it.
+    val conversationId: String? = null,
 ) {
     val primaryMatchId: String get() = matchIds.first()
     val isPair: Boolean get() = pairUserId != null
 
-    /** What "Send a message" opens: the conversation with the matched person. */
+    /**
+     * What "Send a message" opens: the conversation with the matched person, or (P-8) the Psync couple group
+     * the server named, opened by id.
+     */
     fun toMatchDto(): MatchDto =
         MatchDto(
             matchId = primaryMatchId,
@@ -35,6 +40,7 @@ data class MatchCelebrationUi(
             matchedDisplayName = matchedDisplayName,
             matchedPhotoUrl = matchedPhotoUrl,
             createdAt = createdAt,
+            conversationId = conversationId,
         )
 }
 
@@ -76,6 +82,7 @@ internal fun MatchCelebrationDto.toUi(): MatchCelebrationUi =
         pairDisplayName = pairDisplayName,
         pairPhotoUrl = pairPhotoUrl,
         createdAt = createdAt,
+        conversationId = conversationId,
     )
 
 /** [current] is the moment on screen; [queued] wait behind it. */
@@ -135,6 +142,7 @@ class MatchCelebrationStateHolder(
                         matchedPhotoUrl = match.matchedPhotoUrl,
                         viewerPhotoUrl = state.viewerPhotoUrl,
                         createdAt = match.createdAt,
+                        conversationId = match.conversationId,
                     ),
                 ).advanced()
         }

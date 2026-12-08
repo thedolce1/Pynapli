@@ -121,6 +121,9 @@ data class PsyncMatchDto(
     val targetUserId: String,
     val displayName: String? = null,
     val kind: String, // 'together' | 'solo'
+    // P-8: the couple's group conversation with this target, when the viewer is a member of it (open it by
+    // id instead of a 1:1). Null for older servers, older together matches, or a viewer who left the group.
+    val conversationId: String? = null,
 )
 
 // PS-4b: realtime session channel + nudge. Convenience deltas only — they tell a partner

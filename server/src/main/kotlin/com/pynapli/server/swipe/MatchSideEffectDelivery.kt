@@ -3,6 +3,8 @@ package com.pynapli.server.swipe
 import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.activity.activityNotificationPayload
 import com.pynapli.server.messaging.MatchConversationOpener
+import com.pynapli.server.messaging.PsyncGroupConversationOpener
+import com.pynapli.server.messaging.PsyncGroupOpening
 import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationPublisher
@@ -23,6 +25,8 @@ class MatchSideEffectDelivery(
     // S2-1: an effect that no longer holds (the pair unmatched, the match row gone) is skipped and
     // counted as delivered, so a delivery racing an unmatch never brings the match back. Null: always live.
     private val liveness: MatchSideEffectLiveness? = null,
+    // P-8: a Psync together match opens one group (couple + target) instead of two 1:1s. Null: always the 1:1.
+    private val psyncGroupOpener: PsyncGroupConversationOpener? = null,
 ) {
     private val logger = LoggerFactory.getLogger(MatchSideEffectDelivery::class.java)
 
@@ -63,13 +67,23 @@ class MatchSideEffectDelivery(
         effect: MatchSideEffect,
         matchId: UUID,
     ) {
+        // The match belongs in both people's Messages (new-matches rail) straight away. P-8 (F2): a match that
+        // is half of a recorded Psync together match opens the couple's ONE group with the target instead of
+        // a 1:1 (keyed on the together row, never on pairSessionId, which ordinary Psync matches carry too);
+        // when the group can't be made, each still-live pair of the trio gets its ordinary 1:1, so a valid
+        // match always reaches Messages. Opened BEFORE the Activity row (P-8): Activity's match row names the
+        // group (ActivityEventDto.conversationId) and can't open it itself, so a match row never exists ahead of
+        // the opener's attempt; a failure here leaves the whole effect (Activity row included) to the retry.
+        profile("swipe.action.matchConversation") {
+            when (val opening = psyncGroupOpener?.openForTogetherMatch(effect.actorUserId, effect.targetUserId)) {
+                is PsyncGroupOpening.Opened -> Unit
+                is PsyncGroupOpening.Refused ->
+                    opening.livePairs.forEach { (a, b) -> matchConversationOpener?.openForMatch(a, b) }
+                PsyncGroupOpening.NotTogether, null -> matchConversationOpener?.openForMatch(effect.actorUserId, effect.targetUserId)
+            }
+        }
         profile("swipe.action.activity") {
             activityService?.recordMatch(effect.actorUserId, effect.targetUserId, matchId)
-        }
-        // The match belongs in the actor's Messages (new-matches rail) straight away. For a Psync
-        // match the actor is the partner who matched, never both partners together (PSYNC_SPEC).
-        profile("swipe.action.matchConversation") {
-            matchConversationOpener?.openForMatch(effect.actorUserId, effect.targetUserId)
         }
         profile("swipe.action.notify") {
             // The strict enqueue: a failed push write throws, so this effect stays in the outbox and

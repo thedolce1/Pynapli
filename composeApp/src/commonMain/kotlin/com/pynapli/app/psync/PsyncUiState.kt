@@ -212,6 +212,8 @@ data class PsyncRecapUi(
 data class PsyncMatchUi(
     val userId: String,
     val displayName: String?,
+    // P-8: the couple's group with this person, when the viewer is in it (server-named; opened by id).
+    val conversationId: String? = null,
 )
 
 fun PsyncSessionDto.toUi(viewerUserId: String?): PsyncSessionUi {
@@ -296,7 +298,7 @@ fun PsyncRecapDto.toUi(): PsyncRecapUi =
         soloMatchCount = soloMatchCount,
         partnerSoloMatchCount = partnerSoloMatchCount,
         filtersSummary = filtersSummary,
-        togetherMatches = togetherMatches.map { PsyncMatchUi(it.targetUserId, it.displayName) },
+        togetherMatches = togetherMatches.map { PsyncMatchUi(it.targetUserId, it.displayName, conversationId = it.conversationId) },
     )
 
 /** P-3: the calm, passing "You both liked" line, by first name only. */

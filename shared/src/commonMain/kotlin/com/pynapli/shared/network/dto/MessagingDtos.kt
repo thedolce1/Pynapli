@@ -87,6 +87,11 @@ data class ConversationDto(
     // is who "Unmatch" ends the match with. Null when there is no match (a Grid-only chat, after an
     // unmatch) and from older servers, where clients offer no Unmatch.
     val matchedUserId: String? = null,
+    // Server-decided (P-8): the viewer is the target of a Psync couple group with both partners still in
+    // it, so "Unmatch" (with this conversation's id) ends the match with BOTH partners and closes the chat
+    // for everyone. Clients then show the couple copy and no combined "Unmatch and report" (reporting one
+    // person stays on the message and profile report paths). False from older servers and everywhere else.
+    val unmatchEndsPsyncMatch: Boolean = false,
 )
 
 /**

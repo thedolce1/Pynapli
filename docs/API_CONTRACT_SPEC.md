@@ -469,11 +469,14 @@ depth".
   "Stale deck sessions").
 - S2-1 review: a swipe on a card that already has a swipe recorded (a second device raced this one) is
   `409 SWIPE_CARD_ALREADY_USED`; clients treat it as already saved and drop their copy quietly.
-- `POST /v1/swipe/unmatch` (S2-1) body `UnmatchRequestDto { targetUserId }` → `UnmatchResponseDto
-  { unmatched: true }`; idempotent (a repeat, or the other side first, is still `true`);
-  `404 MATCH_NOT_FOUND` without a match (or a malformed id); `429 RATE_LIMITED` past 60 an hour. Silent
-  for the other person: pushes still queued between the two are skipped. In a group conversation both
-  are in, one of them leaves it (MESSAGING_SPEC "Unmatch"). Afterwards `POST /v1/activity/flirts` and
+- `POST /v1/swipe/unmatch` (S2-1) body `UnmatchRequestDto { targetUserId, conversationId: String? = null }`
+  → `UnmatchResponseDto { unmatched: true }`; idempotent (a repeat, or the other side first, is still
+  `true`); `404 MATCH_NOT_FOUND` without a match (or a malformed id); `429 RATE_LIMITED` past 60 an hour.
+  Silent for the other person: pushes still queued between the two are skipped. In a group conversation
+  both are in, one of them leaves it (MESSAGING_SPEC "Unmatch"). P-8: `conversationId` is the open
+  conversation; when it is a Psync couple group the caller is in and `targetUserId` is their counterpart
+  there, the target ends both matches at once (the group is gone) and a partner ends only their own. Any
+  other id, a malformed one, or none is the per-pair unmatch. Afterwards `POST /v1/activity/flirts` and
   `POST /v1/activity/album-requests` between the pair answer `FLIRT_NOT_ALLOWED` /
   `ALBUM_REQUEST_NOT_ALLOWED`, as for a block. Rules: SWIPE_IMPLEMENTATION_SPEC "Unmatch".
 - `GET /v1/profiles/{userId}?source=swipe` (S2-1): the open came from Swipe, so no Viewed Me row is
@@ -592,7 +595,18 @@ Fields worth knowing:
 - `PsyncActionResponseDto.recorded = false`: an earlier decision on the card stands; refetch the deck.
 - `PsyncRecapDto`: `profilesReviewed`, `bothLikedCount`, `togetherMatchCount` (never shrinks),
   `togetherMatches[]` (re-filtered per viewer on every read), `soloMatchCount` / `partnerSoloMatchCount`
-  (sessions resolved before P-3 only), `filtersSummary`, `startedAt`, `endedAt`.
+  (sessions resolved before P-3 only), `filtersSummary`, `startedAt`, `endedAt`. P-8:
+  `PsyncMatchDto.conversationId: String? = null` on each together match: the couple's group with that
+  target when the viewer is an active member of it (open by id); null otherwise and from older servers.
+- P-8, Psync couple group (MESSAGING_SPEC "Psync couple group"): a together match opens one conversation
+  `kind = "group"`, `origin = "psync"` (a new origin value, never accepted from a client). It is listed and carries `newMatch` / `matchedUserId` like a matched 1:1 (for the
+  target, `matchedUserId` names one partner still in the group and matched, and `unmatchEndsPsyncMatch`
+  says Unmatch with the group's id ends both). The
+  group id is also on `MatchDto.conversationId` (the `match` and `pairMatch` of `SwipeActionResponseDto`
+  from `POST /v1/swipe/actions` and `POST /v1/swipe/like-back`), `MatchCelebrationDto.conversationId`
+  (`GET /v1/matches/celebrations`) and the Activity match row's `ActivityEventDto.conversationId`, each
+  only for an active member of a live group; all optional, null from older servers, where clients fall
+  back to get-or-create the 1:1.
 - Realtime: `/v1/psync/stream` sends `PsyncRealtimeDeltaDto { sessionId, type, occurredAt }`, types
   `session_updated`, `partner_started`, `session_active`, `partner_finished`, `session_completed`,
   `session_paused`, `session_resumed`, `nudge`, `both_liked` (`PsyncBroadcaster`). No swipe detail; refetch
@@ -672,7 +686,13 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
   [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "New-matches rail".
 - `ConversationDto.matchedUserId` (String, S2-1 2026-12-01): the
   viewer's match counterpart in this direct conversation, the person "Unmatch" ends the match with.
-  Null without a match and from older servers (clients then offer no Unmatch).
+  Null without a match and from older servers (clients then offer no Unmatch). In a Psync couple group
+  (P-8) it names a counterpart who is still an active participant and still matched with the viewer.
+- `ConversationDto.unmatchEndsPsyncMatch` (Boolean, default `false`, P-8): per viewer; true for the
+  target of a Psync couple group while both partners are still in it, where "Unmatch" (sent with this
+  conversation's `conversationId`) ends the match with BOTH partners and closes the group for everyone.
+  Clients then ask "Unmatch this couple?" and offer no combined "Unmatch and report" (reports of one
+  person go through the message / profile report). False everywhere else and from older servers.
 - "Met in person" (added 2026-11-19; routes moved 2026-11-24 so no id is in a path): `POST
   /v1/met-in-person/offers` (`{ threadId }`) returns
   `MetInPersonOffersDto { offers }`, the viewer's own actions, one `MetInPersonOfferDto` per other

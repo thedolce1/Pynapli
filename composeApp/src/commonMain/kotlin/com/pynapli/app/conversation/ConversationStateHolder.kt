@@ -94,6 +94,16 @@ class ConversationStateHolder(
         match: MatchDto,
         viewerUserId: String?,
     ) {
+        // P-8: a Psync together match's ONE group (the couple and the target), named by the server: open it by
+        // id. Get-or-create by user id would mint a 1:1 beside it. Older servers send no id: the 1:1, as before.
+        match.conversationId?.let { conversationId ->
+            openConversationById(
+                conversationId = conversationId,
+                viewerUserId = viewerUserId,
+                title = match.matchedDisplayName ?: "Match",
+            )
+            return
+        }
         stateAccess.set(
             ConversationUiState(
                 titleOverride = match.matchedDisplayName ?: "Match",
@@ -262,7 +272,17 @@ class ConversationStateHolder(
 
     /** The unmatch request itself, with [ConversationUiState.isUnmatching] already set. */
     private suspend fun finishUnmatch(targetUserId: String): Boolean =
-        when (val result = repository.unmatch(targetUserId)) {
+        // P-8: the open conversation goes with it, so in a Psync couple group the target ends both matches.
+        when (
+            val result =
+                repository.unmatch(
+                    targetUserId,
+                    conversationId =
+                        _state.value.detail
+                            ?.conversation
+                            ?.conversationId,
+                )
+        ) {
             is AppResult.Success -> {
                 dismiss()
                 true
@@ -281,7 +301,11 @@ class ConversationStateHolder(
     suspend fun unmatchAndReport(category: String): Boolean {
         val current = _state.value
         if (current.isUnmatching || current.isOpening) return false
-        val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
+        val conversation = current.detail?.conversation ?: return false
+        // P-8: an Unmatch that ends both partners' matches names nobody, so there is no one person to report
+        // here; reporting one of them goes through the message / profile report paths.
+        if (conversation.unmatchEndsPsyncMatch) return false
+        val targetUserId = conversation.matchedUserId ?: return false
         _state.update { it.copy(isUnmatching = true, errorMessage = null) }
         when (val report = repository.reportProfile(targetUserId, category)) {
             is AppResult.Success -> Unit

@@ -109,8 +109,11 @@ class ApiConversationRepository(
 
     override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> = apiClient.leaveConversation(conversationId)
 
-    override suspend fun unmatch(targetUserId: String): AppResult<Unit> =
-        when (val result = apiClient.unmatch(targetUserId)) {
+    override suspend fun unmatch(
+        targetUserId: String,
+        conversationId: String?,
+    ): AppResult<Unit> =
+        when (val result = apiClient.unmatch(targetUserId, conversationId)) {
             is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Failure -> result
         }

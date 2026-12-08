@@ -523,7 +523,7 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "a together match opens each partner's own conversation with the target" {
+        "a together match opens ONE group of the couple and the target, no 1:1s (P-8)" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -566,14 +566,16 @@ class PsyncSessionServiceIntegrationTest :
                                         ),
                             ),
                         matchConversationOpener = messaging.matchConversationOpener,
+                        psyncGroupConversationOpener = messaging.psyncGroupConversationOpener,
                     )
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "like")
                 svc.actOnSingle(sessionId, partner, "like")
 
-                // Each partner sees the match in Messages; the partner is never silently added.
-                assertEquals(1, dataSource.swipeConversationsBetween(initiator, target))
-                assertEquals(1, dataSource.swipeConversationsBetween(partner, target))
+                // P-8 (F2): one group holds the couple and the target; no per-partner 1:1 is minted.
+                assertEquals(1, dataSource.psyncGroupsOf(initiator, partner, target))
+                assertEquals(0, dataSource.swipeConversationsBetween(initiator, target))
+                assertEquals(0, dataSource.swipeConversationsBetween(partner, target))
                 assertEquals(0, dataSource.swipeConversationsBetween(initiator, partner))
             }
         }
@@ -623,6 +625,7 @@ class PsyncSessionServiceIntegrationTest :
                             },
                         activityService = activity,
                         matchConversationOpener = messaging.matchConversationOpener,
+                        psyncGroupConversationOpener = messaging.psyncGroupConversationOpener,
                     )
                 val sessionId = svc.activeSessionOver(initiator, partner, target)
                 svc.actOnSingle(sessionId, initiator, "like")
@@ -630,20 +633,27 @@ class PsyncSessionServiceIntegrationTest :
                 val now = java.time.Instant.now()
                 repository.recordAction(sessionId, partner, target, "like", now)
                 repository.complete(sessionId, partner, now)
-                assertEquals(0, dataSource.swipeConversationsBetween(initiator, target))
+                assertEquals(0, dataSource.psyncGroupsOf(initiator, partner, target))
 
                 val drainer =
                     com.pynapli.server.swipe.MatchSideEffectDrainer(
                         dataSource,
                         com.pynapli.server.swipe
-                            .MatchSideEffectDelivery(activity, null, messaging.matchConversationOpener),
+                            .MatchSideEffectDelivery(
+                                activity,
+                                null,
+                                messaging.matchConversationOpener,
+                                psyncGroupOpener = messaging.psyncGroupConversationOpener,
+                            ),
                         java.time.Clock.offset(java.time.Clock.systemUTC(), java.time.Duration.ofMinutes(5)),
                     )
                 drainer.drainOnce()
                 drainer.drainOnce()
 
-                assertEquals(1, dataSource.swipeConversationsBetween(initiator, target))
-                assertEquals(1, dataSource.swipeConversationsBetween(partner, target))
+                // P-8: the drainer opens the same ONE group, once, however many times it runs.
+                assertEquals(1, dataSource.psyncGroupsOf(initiator, partner, target))
+                assertEquals(0, dataSource.swipeConversationsBetween(initiator, target))
+                assertEquals(0, dataSource.swipeConversationsBetween(partner, target))
                 assertEquals(0, dataSource.swipeConversationsBetween(initiator, partner))
             }
         }
@@ -2295,6 +2305,34 @@ private fun DataSource.deliveredInventoryId(
                 statement.setObject(2, actorUserId)
                 statement.setObject(3, targetUserId)
                 statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
+            }
+    }
+
+/** P-8: Psync couple groups whose three participants are exactly [a], [b] and [c]. */
+private fun DataSource.psyncGroupsOf(
+    a: UUID,
+    b: UUID,
+    c: UUID,
+): Int =
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT COUNT(*) FROM conversations c
+                WHERE c.origin = 'psync' AND c.kind = 'group'
+                  AND (SELECT COUNT(*) FROM conversation_participants p WHERE p.conversation_id = c.id) = 3
+                  AND EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id = ?)
+                  AND EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id = ?)
+                  AND EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id = ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, a)
+                statement.setObject(2, b)
+                statement.setObject(3, c)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
             }
     }
 

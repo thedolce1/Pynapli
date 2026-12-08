@@ -206,6 +206,10 @@ data class MatchDto(
     val matchedDisplayName: String? = null,
     val matchedPhotoUrl: String? = null,
     val createdAt: String,
+    // P-8: the match is half of a Psync together match whose ONE group (the couple and the target) the
+    // viewer is in: open this conversation by id instead of the 1:1. Null for any other match and from
+    // older servers.
+    val conversationId: String? = null,
 )
 
 @Serializable
@@ -244,6 +248,10 @@ data class SwipeRewindResponseDto(
 @Serializable
 data class UnmatchRequestDto(
     val targetUserId: String,
+    // P-8: the open conversation the Unmatch came from. In a Psync couple group the caller is in, the target
+    // unmatches BOTH partners at once (a partner unmatches the target only, as without it). Ignored for any
+    // other conversation. Null from older clients: per pair, as before.
+    val conversationId: String? = null,
 )
 
 @Serializable

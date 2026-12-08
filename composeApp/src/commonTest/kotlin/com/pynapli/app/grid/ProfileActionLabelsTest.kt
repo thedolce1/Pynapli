@@ -37,6 +37,7 @@ class ProfileActionLabelsTest {
     fun onlyNotableConversationOriginsGetAChip() {
         assertEquals("Match", "swipe".originLabel())
         assertEquals("Intro", "intro_note".originLabel())
+        assertEquals("Psync match", "psync".originLabel())
         assertNull("grid".originLabel())
     }
 }
