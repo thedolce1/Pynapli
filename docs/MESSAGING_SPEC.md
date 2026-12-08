@@ -68,18 +68,40 @@ start in a group without an invite.
   pair locks of the trio; idempotent whichever MATCH effect arrives first, or if only one does (a
   like-back or the R2 mirror). Gates, read in that transaction: both matches exist; no block among the
   three; no unmatch between T and either partner; no "Hide from people you know" between T and either
-  partner, either way; all three active, not deleted, visible and outside quarantine/terminate. When a
-  gate fails, each pair whose match still exists gets its ordinary swipe 1:1 instead, so a valid match
-  always reaches Messages. An existing group is reused as it is: someone who left is never brought back
-  (that pair then falls back to its 1:1). An existing 1:1 between a partner and T is left alone.
-- **Alive:** visible and usable only while T and at least one partner are active participants.
-- **Listing and rail:** listed for each of the three while empty, as a matched 1:1 is; ONE rail item per
-  person (T has two matches in it, one item; `psync_group_rail_acknowledgements`, V164), cleared for all
-  three, for good, by the first visible message.
+  partner, either way; the couple still actively linked to each other (`user_profile_links`, by their
+  user ids); all three active, not deleted, visible and outside quarantine/terminate. When a gate fails,
+  each pair whose match still exists gets its ordinary swipe 1:1 instead, so a valid match always reaches
+  Messages (a couple who unlinked before delivery gets two 1:1s). A group made earlier stays after a later
+  unlink: everyone in it already knew the three of them matched. An existing group is reused as it is:
+  someone who left is never brought back (that pair then falls back to its 1:1). An existing 1:1 between a
+  partner and T is left alone. When several together matches name the same pair (a partner relinked with
+  someone else and matched the same target together again), delivery opens the newest one's group.
+- **Alive:** visible and usable only while T and at least one partner are active participants. A member's
+  account hard-deleted later cascades away the `psync_match_conversations` row, so the group is hidden for
+  the other two as well (accepted: deletion is rare and the two can still match or message 1:1).
+- **Listing and rail:** listed for each of the three while empty. The partners are listed through their
+  match with T, an active participant (`PSYNC_GROUP_FOR_VIEWER_CLAUSE`, with the matched 1:1's
+  hidden-from rule); T is listed as the group's creator (`created_by_user_id` is T), as any creator is.
+  For everyone the ordinary "Hide from people you know" group rule still applies on top: a conversation
+  in which every other active participant hides from the viewer is not the viewer's. ONE rail item per
+  person (T has two matches in it, one item; `psync_group_rail_acknowledgements`, V164), cleared by the
+  first message the person can see: a message from someone hiding from the viewer never clears the
+  viewer's item (nor does opening the group when only such messages are in it). The clearing is stored
+  for all three when the sender hides from nobody; while the sender has any active hide rule (tokens are
+  per viewer, so the write can't tell whom), it is stored only for the sender, and the others' items
+  clear on their own read mark or the next message from someone else.
 - **Opening it:** the swipe/like-back response (`MatchDto.conversationId`), the match moment
   (`MatchCelebrationDto.conversationId`), the Psync recap (`PsyncMatchDto.conversationId`) and the
-  Activity match row (`ActivityEventDto.conversationId`) name the group, only to an active member of it;
-  clients open it by id and fall back to the 1:1 when the id is absent (older servers).
+  Activity match row (`ActivityEventDto.conversationId`) name the group, only to an active member of it,
+  and when several groups hold the pair, the newest live one the viewer is in. If the group is still
+  owed (a MATCH effect of the trio not yet delivered: the fast path failed and the drainer hasn't run),
+  the response, moment and recap lookups first run the same idempotent, locked opener (and its gates),
+  so "Send a message" never mints a 1:1 beside a group the drainer makes a moment later; once delivery
+  ran, a lookup never re-decides (it never makes a group beside 1:1s delivery opened). Delivery opens the
+  conversation before it writes the Activity match row, so that row never exists ahead of the group.
+  Clients open by id and fall back to the 1:1 when the id is absent (older servers, or a refused group).
+- **Not counted as chatting:** the Grid "Haven't chatted" filter and the destination-reach tie check read
+  only direct conversations, so messages in a psync group don't count there (accepted residual).
 - **A partner-to-target 1:1 stays possible (deliberate):** the group never stops either partner and the
   target from having their own 1:1 by the ordinary rules (the Grid with the recipient's first-message
   setting, or the swipe-origin match route); it is just never opened automatically for a together match.
@@ -136,9 +158,18 @@ unmatch, and from older servers). `POST /v1/swipe/unmatch` (SWIPE_IMPLEMENTATION
   was invited in) that holds the unmatched pair is hidden from both of them, as with a block; the other
   people in it keep it.
 - Psync couple group (P-8): a together match is two matches in one group. Unmatch from the group sends
-  the group's `conversationId` (`UnmatchRequestDto.conversationId`): T ends BOTH matches atomically
-  (both pair locks, sorted), both partners leave, and the group is gone for all three; a partner ends only
-  their own match with T and leaves, so the other partner and T keep talking. Without the id (older
+  the group's `conversationId` (`UnmatchRequestDto.conversationId`): T ends the matches with every
+  partner still an active participant and still matched (both, normally) atomically (the pair locks,
+  sorted; participation read under them), they leave, and the group is gone for all three; a partner ends
+  only their own match with T and leaves, so the other partner and T keep talking. A partner who already
+  left the group is never named and keeps their match (and any 1:1) with T, even when a stale request
+  names them; someone outside the group passing its id only ends their own pair. The server says per
+  viewer what the menu does: `matchedUserId` names an active matched counterpart, and
+  `ConversationDto.unmatchEndsPsyncMatch` is true for T while both partners are in it. Then the client
+  asks "Unmatch this couple?" (it ends the match with both and closes the chat for everyone, silently)
+  and offers no combined "Unmatch and report", which would report one partner T did not pick; reporting
+  one person stays on the message and profile report paths. With one partner left, T sees the ordinary
+  named copy and report. Without the id (older
   clients) only the named pair's match ends; in a psync group the partner of that pair always leaves,
   whoever unmatched, so T unmatching A leaves B and T talking. Matches made before P-8 keep their two 1:1s,
   and an unmatch there ends only the viewer's own.

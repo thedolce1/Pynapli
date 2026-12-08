@@ -600,7 +600,8 @@ Fields worth knowing:
   target when the viewer is an active member of it (open by id); null otherwise and from older servers.
 - P-8, Psync couple group (MESSAGING_SPEC "Psync couple group"): a together match opens one conversation
   `kind = "group"`, `origin = "psync"` (a new origin value, never accepted from a client). It is listed and carries `newMatch` / `matchedUserId` like a matched 1:1 (for the
-  target, `matchedUserId` names one partner still matched; Unmatch with the group's id ends both). The
+  target, `matchedUserId` names one partner still in the group and matched, and `unmatchEndsPsyncMatch`
+  says Unmatch with the group's id ends both). The
   group id is also on `MatchDto.conversationId` (the `match` and `pairMatch` of `SwipeActionResponseDto`
   from `POST /v1/swipe/actions` and `POST /v1/swipe/like-back`), `MatchCelebrationDto.conversationId`
   (`GET /v1/matches/celebrations`) and the Activity match row's `ActivityEventDto.conversationId`, each
@@ -685,7 +686,13 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
   [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "New-matches rail".
 - `ConversationDto.matchedUserId` (String, S2-1 2026-12-01): the
   viewer's match counterpart in this direct conversation, the person "Unmatch" ends the match with.
-  Null without a match and from older servers (clients then offer no Unmatch).
+  Null without a match and from older servers (clients then offer no Unmatch). In a Psync couple group
+  (P-8) it names a counterpart who is still an active participant and still matched with the viewer.
+- `ConversationDto.unmatchEndsPsyncMatch` (Boolean, default `false`, P-8): per viewer; true for the
+  target of a Psync couple group while both partners are still in it, where "Unmatch" (sent with this
+  conversation's `conversationId`) ends the match with BOTH partners and closes the group for everyone.
+  Clients then ask "Unmatch this couple?" and offer no combined "Unmatch and report" (reports of one
+  person go through the message / profile report). False everywhere else and from older servers.
 - "Met in person" (added 2026-11-19; routes moved 2026-11-24 so no id is in a path): `POST
   /v1/met-in-person/offers` (`{ threadId }`) returns
   `MetInPersonOffersDto { offers }`, the viewer's own actions, one `MetInPersonOfferDto` per other

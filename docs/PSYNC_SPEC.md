@@ -500,14 +500,18 @@ P-8 (founder decision F2): a together match opens ONE group conversation holding
 target (two match rows, one `psync` group, no invites; MESSAGING_SPEC "Psync couple group"). The together
 match is the consent of all three, so this is not a silent add: nobody outside the trio is ever placed in
 it. It keys on the together match as recorded at match time (the `psync_session_matches` together row and
-the session's two partners), never on `pairSessionId`; it ignores whether the couple are still linked and
-does not depend on anyone's partner visibility. Made in match delivery under both pair locks, once per
-trio, whichever path made the match (resolution, P-3b like-back, R2 mirror); when a block, unmatch,
-contact hide or account state rules the group out at that moment, each still-matched pair gets its
-ordinary 1:1 instead. It lives while the target and at least one partner are in it.
+the session's two partners; the newest when several name the pair), never on `pairSessionId`, and does not
+depend on anyone's partner visibility. Made in match delivery under both pair locks, once per trio,
+whichever path made the match (resolution, P-3b like-back, R2 mirror); when a block, unmatch, contact
+hide, account state, or the couple no longer being actively linked to each other (as the R2 mirror
+requires) rules the group out at that moment, each still-matched pair gets its ordinary 1:1 instead. A
+group made earlier stays after a later unlink (everyone in it already knew). It lives while the target
+and at least one partner are in it.
 
-- **Unmatch:** from the group the target ends both matches at once and the group is gone; a partner ends
-  only their own and leaves, so the other partner and the target keep talking.
+- **Unmatch:** from the group the target ends the matches with the partners still in it (both, normally)
+  at once and the group is gone; the app says "Unmatch this couple?" and offers no combined report there
+  (reporting one person stays on the message and profile paths). A partner ends only their own and leaves,
+  so the other partner and the target keep talking; a partner who already left keeps their match.
 - **"Bring your partner":** neither partner is offered the other (both are in); the target is offered
   their own partner, so couple + couple reaches four by the ordinary invite and accepts. Each invitee's
   accept counts only for the group as it was (MESSAGING_SPEC "Several invites at once").
@@ -760,7 +764,7 @@ Avoid:
   - Proof: `PsyncCloseOutP7IntegrationTest`, `PsyncCloseOutP7PrivacyIntegrationTest`, `PsyncScaleP6IntegrationTest`, `DiscoveryRadiusStepsTest`.
 - [x] One group chat per together match (P-8, founder decision F2; see "Chat Rules"). Built 2026-12-07, not yet run through the gates:
   - V164: `psync` conversation origin, `psync_match_conversations` (one group per couple + target), `psync_group_rail_acknowledgements`;
-  - creation in match delivery for resolution, P-3b like-back and the R2 mirror; idempotent in either effect order or with one effect; falls back to 1:1s when a block, unmatch, contact hide or account state rules it out;
+  - creation in match delivery for resolution, P-3b like-back and the R2 mirror; idempotent in either effect order or with one effect; falls back to 1:1s when a block, unmatch, contact hide, account state or an unlinked couple rules it out; a still-owed group is made by the response, moment and recap lookups before they answer;
   - listed empty for all three, one rail item per person; Unmatch with the group's `conversationId` (the target ends both atomically, a partner ends their own and leaves); partner offers without the old dedupe;
   - the group id on the swipe/like-back response, the match moment, the recap and the Activity match row, only to members; clients open by id and fall back to the 1:1;
   - Proof: `PsyncGroupChatP8IntegrationTest`, `BringPartnerOfferIntegrationTest`, `PsyncSessionServiceIntegrationTest`, `ConversationStateHolderTest`.
