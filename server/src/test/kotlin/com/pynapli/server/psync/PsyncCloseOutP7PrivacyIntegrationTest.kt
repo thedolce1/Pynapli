@@ -359,29 +359,39 @@ class PsyncCloseOutP7PrivacyIntegrationTest :
             runBlocking { assertPendingPairNeverFolds(hiderIsInitiator = true) }
         }
 
+        // A together-open target already likes the initiator; [hider] hides their partner before the session.
+        suspend fun assertOrdinaryMatchWhenPairHidden(likedPartnerHides: Boolean) {
+            val graph = ContactBlockTestGraph(dataSource)
+            val (initiator, partner) = linkedCouple()
+            val target = togetherOpenTarget("Tess", likedAlready = initiator)
+            dataSource.p7pSetPartnerVisibility(if (likedPartnerHides) initiator else partner, "hidden")
+            val svc = service(graph, listOf(target))
+            val sessionId = svc.dealt(initiator, partner)
+            svc.actOn(sessionId, initiator, target, "like")
+            svc.actOn(sessionId, partner, target, "like")
+            assertEquals("completed", svc.get(sessionId, initiator).status)
+
+            assertEquals(0, dataSource.p7pCount("SELECT COUNT(*) FROM psync_session_matches WHERE session_id = ?", sessionId), "no together row")
+            assertEquals(1, matchesBetween(initiator, target), "the liked partner's ordinary match")
+            assertEquals(0, matchesBetween(partner, target))
+            val likes = activity().listActivity(target, tabText = "flirts").items
+            assertTrue(likes.any { it.actorUserId == partner.toString() }, "the partner's like is pending in Likes You")
+            assertTrue(likes.all { it.pairUserId == null && it.pairSessionId == null }, "never a couple card")
+            val moments = MatchCelebrationService(JdbcMatchCelebrationRepository(dataSource)).listUncelebrated(target).items
+            // Uncertain fixture assumption: the ordinary match has an uncelebrated moment for the target.
+            assertTrue(moments.isNotEmpty(), "the ordinary match has its moment")
+            assertTrue(moments.all { it.pairUserId == null }, "the match moment never names the pair")
+        }
+
         // Pins resolveMatches' `target in gates.togetherOpen && psyncPairShownTo(...)` with the LIKED partner hiding:
         // the liked partner's ordinary match, no together row, no pair on the pending like or the match moment.
         "L9a: the partner the target already likes hiding their partner: an ordinary match, the other like pending on its own" {
-            runBlocking {
-                val graph = ContactBlockTestGraph(dataSource)
-                val (initiator, partner) = linkedCouple()
-                val target = togetherOpenTarget("Tess", likedAlready = initiator)
-                dataSource.p7pSetPartnerVisibility(initiator, "hidden")
-                val svc = service(graph, listOf(target))
-                val sessionId = svc.dealt(initiator, partner)
-                svc.actOn(sessionId, initiator, target, "like")
-                svc.actOn(sessionId, partner, target, "like")
-                assertEquals("completed", svc.get(sessionId, initiator).status)
+            runBlocking { assertOrdinaryMatchWhenPairHidden(likedPartnerHides = true) }
+        }
 
-                assertEquals(0, dataSource.p7pCount("SELECT COUNT(*) FROM psync_session_matches WHERE session_id = ?", sessionId), "no together row")
-                assertEquals(1, matchesBetween(initiator, target), "the liked partner's ordinary match")
-                assertEquals(0, matchesBetween(partner, target))
-                val likes = activity().listActivity(target, tabText = "flirts").items
-                assertTrue(likes.any { it.actorUserId == partner.toString() }, "the partner's like is pending in Likes You")
-                assertTrue(likes.all { it.pairUserId == null && it.pairSessionId == null }, "never a couple card")
-                val moments = MatchCelebrationService(JdbcMatchCelebrationRepository(dataSource)).listUncelebrated(target).items
-                assertTrue(moments.all { it.pairUserId == null }, "the match moment never names the pair")
-            }
+        // The same guard with the OTHER partner (the one the target has not liked) hiding their partner.
+        "L9a: the partner the target has not liked hiding their partner: an ordinary match, the other like pending on its own" {
+            runBlocking { assertOrdinaryMatchWhenPairHidden(likedPartnerHides = false) }
         }
 
         // ---- L9b: unlinked and linked again before the resolution (characterised) ------------------------

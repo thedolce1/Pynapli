@@ -463,7 +463,10 @@ class PsyncScaleP6IntegrationTest :
                     rewound,
                     initiator,
                 )
-                dataSource.p6Exec("INSERT INTO discovery_settings (user_id, likes_from) VALUES (?, '{}'::text[])", emptyLikesFrom)
+                // insertDiscoverableUser writes a settings row: make one explicitly empty, and remove the other's
+                // (the column defaults then apply; every gate LEFT JOINs or defaults a missing row).
+                dataSource.p6Exec("UPDATE discovery_settings SET likes_from = '{}'::text[] WHERE user_id = ?", emptyLikesFrom)
+                dataSource.p6Exec("DELETE FROM discovery_settings WHERE user_id = ?", noSettings)
                 // A live like on the partner that another couple's session delivered (tagged with that session): live.
                 val (other, _) = linkedCouple()
                 val otherSession = svc.invited(other)

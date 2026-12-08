@@ -557,7 +557,7 @@ depth".
 Rules: [PSYNC_SPEC.md](PSYNC_SPEC.md). Code: `psync/PsyncSessionRoutes.kt`, `psync/PsyncStreamRoutes.kt`,
 DTOs in `shared/network/dto/PsyncDtos.kt`, client `shared/network/PsyncApi.kt`. All routes are bearer-authed.
 A session id that is not a UUID or unknown answers `404 PSYNC_SESSION_NOT_FOUND`. A non-participant gets the
-same 404 on the session read, deck, actions and nudge, and `403 PSYNC_NOT_PARTICIPANT` on the setup and
+same 404 on the session read, deck, actions, recap and nudge, and `403 PSYNC_NOT_PARTICIPANT` on the setup and
 lifecycle steps. A step the session's status does not
 allow answers `409 PSYNC_INVALID_STATE`. Status codes: `psyncStatusFor` (`plugins/StatusPageStatusCodes.kt`);
 any code it does not list answers 400.
