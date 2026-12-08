@@ -242,6 +242,9 @@ data class SwipeRewindResponseDto(
     // decision can't be rewound (already rewound, over 24 hours old, delivered from Psync, matched,
     // reported, unmatched, or the person is no longer available). Null from older servers.
     val code: String? = null,
+    // RT-4 (R7): for a rewound Pineapple Like, whether its unit came back. False when it carried a note
+    // (delivered when recorded, never refunded). Null for any other action and from older servers.
+    val pineappleRefunded: Boolean? = null,
 )
 
 /** Unmatch (S2-1): end the match with [targetUserId]. Silent for the other person; idempotent. */

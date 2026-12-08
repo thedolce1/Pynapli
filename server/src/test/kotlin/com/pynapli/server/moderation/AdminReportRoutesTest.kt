@@ -130,6 +130,7 @@ private class RouteAdminReportRepository(
 ) : AdminReportRepository {
     var lastActorId: String? = null
     var lastReason: String? = null
+    var lastLane: String? = null
     var resolveRemoveMediaCalled: Boolean = false
 
     override suspend fun listReports(
@@ -137,7 +138,9 @@ private class RouteAdminReportRepository(
         limit: Int,
         actorId: String,
         reason: String,
+        lane: String?,
     ): List<AdminReportRecord> {
+        lastLane = lane
         lastActorId = actorId
         lastReason = reason
         return emptyList()

@@ -218,7 +218,11 @@ optionally carries `noteText`:
   delivered the moment it is recorded (the target's deck, Likes You and Activity show it at once), so
   rewinding a Pineapple Like with a note undoes the swipe but never refunds the unit, and for 7 days after
   that rewind the same sender can't attach a note to the same person (`PINEAPPLE_LIKE_NOTE_COOLDOWN`, 409:
-  refuses the note, not the like; nothing spent; the copy never says when notes come back).
+  refuses the note, not the like; nothing spent; the copy never says when notes come back). The
+  cooldown is checked after the inventory refusal, so a sender with no unit hears that first. The
+  rewind response carries `pineappleRefunded` (false for a noted one, true for any other Pineapple Like,
+  null otherwise) and the app shows "Your note was already delivered, so this Pineapple Like stays used."
+  as the deck's inline notice (RT-4 review).
 - It is a positive swipe: matches in both orders, can be liked back from Activity, counts in Psync.
 - The recipient's `Allow notes with Pineapple Likes` toggle off refuses only the note
   (`PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED`, nothing spent). The client reopens the Pineapple Like sheet

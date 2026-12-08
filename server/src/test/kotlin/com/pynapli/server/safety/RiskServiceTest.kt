@@ -86,6 +86,19 @@ class RiskServiceTest {
     }
 
     @Test
+    fun reportScoringPolicyCapsOneReporterAndCountsOneTenureOnlyReporter() {
+        // RT-4 review: one reporter's total stops at their largest single report; tenure-only reporters
+        // count once toward the quarantine minimum.
+        val policy = ReportScoringPolicy()
+        assertEquals(30, policy.reporterCapped(counted = 30, reporterPriorCounted = 0))
+        assertEquals(0, policy.reporterCapped(counted = 25, reporterPriorCounted = 30))
+        assertEquals(20, policy.reporterCapped(counted = 35, reporterPriorCounted = 15))
+        assertEquals(1, policy.quarantineReporterCount(fullReporters = 0, tenureOnlyReporters = 3))
+        assertEquals(2, policy.quarantineReporterCount(fullReporters = 1, tenureOnlyReporters = 3))
+        assertEquals(2, policy.quarantineReporterCount(fullReporters = 2, tenureOnlyReporters = 0))
+    }
+
+    @Test
     fun recordRateLimitHitStoresActionSignal() =
         runBlocking {
             val repository = InMemoryRiskRepository()

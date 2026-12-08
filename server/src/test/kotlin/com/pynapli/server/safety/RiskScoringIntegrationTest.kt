@@ -95,9 +95,10 @@ class RiskScoringIntegrationTest {
 
             // Accumulate report signals from several reporters across the quarantine threshold ->
             // restricted + hidden. (One reporter alone can't: ReportScoringPolicy, AUDIT-15. RT-4: only
-            // qualified reporters add points, so these are 7+ days old and photo-verified.)
+            // qualified reporters add points, and quarantine needs reporters the person was in contact with,
+            // on their own devices, so these matched them and each has a phone.)
             repeat(3) {
-                val another = createUser().also { qualify(it) }
+                val another = createUser().also { withContactAndDevice(it, user) }
                 riskService.recordReportCreated(UUID.randomUUID(), another, user, "profile", "harassment_or_threats")
             }
             assertEquals(true, policy.isSocialActionRestricted(user))
@@ -107,6 +108,26 @@ class RiskScoringIntegrationTest {
             repeat(3) { riskService.recordAgeVerificationPassed(user) }
             assertEquals(false, policy.isSocialActionRestricted(user))
         }
+
+    private fun withContactAndDevice(
+        reporter: UUID,
+        target: UUID,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("INSERT INTO matches (id, user_a, user_b) VALUES (?, ?, ?)").use {
+                val (a, b) = if (reporter.toString() < target.toString()) reporter to target else target to reporter
+                it.setObject(1, UUID.randomUUID())
+                it.setObject(2, a)
+                it.setObject(3, b)
+                it.executeUpdate()
+            }
+            connection.prepareStatement("INSERT INTO account_device_links (device_hash, user_id) VALUES (?, ?)").use {
+                it.setString(1, "device-$reporter")
+                it.setObject(2, reporter)
+                it.executeUpdate()
+            }
+        }
+    }
 
     private fun qualify(userId: UUID) {
         dataSource.connection.use { connection ->

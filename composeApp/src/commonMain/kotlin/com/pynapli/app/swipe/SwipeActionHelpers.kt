@@ -26,6 +26,11 @@ internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"
 internal const val SWIPE_ACTIONS_DROPPED = "SWIPE_ACTIONS_DROPPED"
 internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the past 24 hours can be rewound."
 
+// RT-4 (R7): a rewound Pineapple Like with a note keeps its unit spent (the note was already delivered).
+// Client-side notice code; the copy never says when anything comes back and shows no count.
+internal const val PINEAPPLE_NOTE_NOT_REFUNDED = "PINEAPPLE_NOTE_NOT_REFUNDED"
+internal const val PINEAPPLE_NOTE_NOT_REFUNDED_MESSAGE = "Your note was already delivered, so this Pineapple Like stays used."
+
 // A deck this old is replaced when the app comes back (the server's deck session lasts 30 minutes).
 internal const val DECK_REFRESH_AFTER_MILLIS: Long = 25L * 60L * 1000L
 
@@ -119,7 +124,7 @@ internal fun swipeContactReachNote(
 internal fun SwipeRewindResponseDto.toUi(): SwipeRewindUi? {
     val restoredCard = card ?: return null
     if (!rewound) return null
-    return SwipeRewindUi(deckSessionId = deckSessionId, card = restoredCard)
+    return SwipeRewindUi(deckSessionId = deckSessionId, card = restoredCard, pineappleRefunded = pineappleRefunded)
 }
 
 internal fun List<SwipeCardDto>.withRestoredTopCard(card: SwipeCardDto): List<SwipeCardDto> =

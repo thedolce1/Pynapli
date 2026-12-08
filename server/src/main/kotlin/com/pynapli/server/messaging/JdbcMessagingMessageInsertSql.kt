@@ -53,7 +53,8 @@ internal fun Connection.insertMessage(
 /**
  * Returns the existing message a sender already created in this conversation under
  * [clientIdempotencyKey], if any. Delivery status mirrors the stored moderation status so a replay
- * reflects whether the original was held for review.
+ * reflects whether the original was held for review. The record is marked [MessageRecord.replayed] and
+ * carries the photo's content type and size, as a fresh send does (RT-4 review).
  */
 internal fun Connection.findMessageByIdempotencyKey(
     userId: UUID,
@@ -62,7 +63,8 @@ internal fun Connection.findMessageByIdempotencyKey(
 ): MessageRecord? =
     prepareStatement(
         """
-        SELECT id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
+        SELECT id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id,
+               $MESSAGE_REPLAY_MEDIA_COLUMNS
         FROM messages
         WHERE conversation_id = ?
           AND sender_user_id = ?
@@ -84,10 +86,32 @@ internal fun Connection.findMessageByIdempotencyKey(
                             moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
                             else -> MESSAGE_DELIVERY_SENT
                         },
-                )
+                ).withReplayMedia(rs)
             }
         }
     }
+
+/**
+ * RT-4 review: the media facts a replayed send answers with (no viewer reveal bind: the sender always
+ * sees their own photo). Correlated on `messages.media_asset_id`; the query must name the table `messages`
+ * (no alias).
+ */
+internal const val MESSAGE_REPLAY_MEDIA_COLUMNS =
+    """
+    (SELECT ma.content_type FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_content_type,
+    (SELECT ma.pixel_width FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_width,
+    (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_height
+    """
+
+/** Marks [this] as a replay and fills its media facts from [MESSAGE_REPLAY_MEDIA_COLUMNS]. */
+internal fun MessageRecord.withReplayMedia(rs: java.sql.ResultSet): MessageRecord =
+    copy(
+        replayed = true,
+        mediaContentType = rs.getString("replay_media_content_type"),
+        mediaWidth = rs.getInt("replay_media_width").takeUnless { rs.wasNull() },
+        mediaHeight = rs.getInt("replay_media_height").takeUnless { rs.wasNull() },
+        mediaRevealedByViewer = mediaAssetId != null,
+    )
 
 /** Records a centered system notice (authored by [userId], type='system') describing a change. */
 internal fun Connection.insertSystemMessage(

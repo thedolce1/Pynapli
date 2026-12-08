@@ -57,7 +57,9 @@ internal class MessagingMessageActions(
                 conversationId = conversationId,
                 body = body,
                 moderationStatus = safetyDecision.moderationStatus,
-                bodyFingerprint = safetyDecision.bodyFingerprint,
+                // RT-4 review: only a first message is fingerprinted, so ordinary reuse inside started
+                // chats never feeds the first-message duplicate hold.
+                bodyFingerprint = safetyDecision.bodyFingerprint.takeIf { isFirstMessage },
                 safetyReason = safetyDecision.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
@@ -70,6 +72,8 @@ internal class MessagingMessageActions(
                 readReceiptCache = mutableMapOf(),
             )
 
+        // RT-4 review: a replay answers with the original, which already published whatever it could.
+        if (messageRecord.replayed) return message
         if (message.status == MessageModerationStatus.HELD) {
             recordHeldMessageRiskSignal(userId, message, safetyDecision)
             return message
@@ -136,13 +140,19 @@ internal class MessagingMessageActions(
                 pixelHeight = prepared.pixelHeight,
                 body = caption,
                 moderationStatus = safetyDecision?.moderationStatus ?: MessageModerationStatus.VISIBLE,
-                bodyFingerprint = safetyDecision?.bodyFingerprint,
+                bodyFingerprint = safetyDecision?.bodyFingerprint?.takeIf { isFirstMessage },
                 safetyReason = safetyDecision?.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
         val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
         val message = dtoMapper.toDto(record = messageRecord, viewerUserId = userId, conversation = conversation)
+        // RT-4 review: a replay (a keyed retry, or the sender's own keyless retry of this photo) answers
+        // with the original and publishes nothing: no delta, no push, no act toward the recipient. The
+        // original send already published if it was visible. A replay of a held, moderator-removed or
+        // deleted message is answered with that message as stored (the sender's own; the canonical
+        // refetch shows what is left of it) and is never turned into a fresh notification.
+        if (messageRecord.replayed) return message
         if (message.status == MessageModerationStatus.HELD) {
             // Held like text: no delta, no push; the recipient sees nothing until a moderator releases it.
             safetyDecision?.let { recordHeldMessageRiskSignal(userId, message, it) }

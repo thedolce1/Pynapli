@@ -556,7 +556,12 @@ Shipped 2026-11-17: Intro Notes are no longer a product. A Pineapple Like option
 (`SwipeActionRequestDto.noteText`, trimmed, 1-140 characters, `PineappleLikeNote` in `:shared`).
 
 - One Pineapple Like unit is spent either way, inside the swipe record transaction under the pair
-  lock, and refunded on rewind like any Pineapple Like.
+  lock. Rewinding a Pineapple Like without a note refunds it; **rewinding one with a note never does**
+  (RT-4, red team R7: the note is delivered the moment it is recorded), the rewind response says so
+  (`SwipeRewindResponseDto.pineappleRefunded = false`) and the app shows "Your note was already
+  delivered, so this Pineapple Like stays used." For 7 days after, the sender can't note that person
+  (`PINEAPPLE_LIKE_NOTE_COOLDOWN`, checked after the inventory refusal). SWIPE_IMPLEMENTATION_SPEC
+  "Pineapple Like".
 - A noted Pineapple Like is a positive swipe everywhere (match both orders, like-back from Activity,
   Psync).
 - The recipient's `Allow notes with Pineapple Likes` toggle (`discovery_settings.allow_intro_notes`,

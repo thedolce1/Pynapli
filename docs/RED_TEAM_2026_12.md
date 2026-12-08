@@ -126,4 +126,18 @@ The options as they were put:
    - A reporter's zero-weight report still counts as their one report for that reason in the window, even if they qualify later.
    - A held photo's reviewer sees the caption but not the photo.
    - An asset sent twice before V171 keeps its extra messages.
+
+   Review fixes (2026-12-08, after a four-area adversarial review; no migration, gates not yet run):
+   - A replayed send (an idempotency-key replay of text or a photo, or the sender's own keyless photo retry) publishes nothing: no delta, no push, no act toward the recipient. A retry of a held photo a moderator removed answers with the stored message, never a fresh notification. Replays carry the photo's content type and size.
+   - Only first messages store a body fingerprint, so in-chat reuse no longer feeds the first-message duplicate hold (text and captions).
+   - A noted Pineapple Like's rewind says the unit stayed spent (`SwipeRewindResponseDto.pineappleRefunded`, app notice "Your note was already delivered, so this Pineapple Like stays used."). The note cooldown is checked after the inventory refusal. MONETIZATION_SPEC now matches.
+   - R8 qualification: a message qualifies a reporter only if they could read it as a participant (no pending or declined invitee, nothing before an invited reporter joined or after they left). Linked partners count as one reporter; so do all reporters with no device record. The tenure path needs a reporter outside quarantine and terminate, and at most one tenure-only reporter counts toward quarantine. One reporter's points against one person stop at their largest single report.
+   - Admin reports: severe-first only for `underage_user` or a qualified reporter; `?lane=severe|normal` reaches each lane.
+
+   Residuals after the review:
+   - Two throwaways choosing `underage_user` on two phones (each with a device id) still quarantine anyone (35 + 35). Unchanged on purpose: founder decision pending on the underage carve-out.
+   - Device grouping trusts client-supplied ids: a client that sends a fresh random id per account, or a web incognito window, looks like a new device. Only a client that sends no id at all is grouped. Session device ids also fade when dead sessions are purged.
+   - No selfie dedupe across accounts: one face can verify several aged accounts (each still counts as at most one tenure-only reporter).
+   - Report points alone now reach quarantine only from three distinct groups, or two underage reports.
+   - A noted Pineapple Like rewound by mistake within seconds still costs the unit (the server can't tell whether the note was seen).
 5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint).

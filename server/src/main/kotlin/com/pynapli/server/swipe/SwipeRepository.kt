@@ -606,6 +606,9 @@ data class SwipeRewindCandidateRecord(
      * the rewind must refund this row atomically with the action rollback.
      */
     val consumedInventoryId: UUID? = null,
+    // RT-4 review (R7): a Pineapple Like that carried a note; its rewind refunds nothing, and the
+    // response says so (SwipeRewindResponseDto.pineappleRefunded).
+    val hadNote: Boolean = false,
 )
 
 data class MatchRecord(

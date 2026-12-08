@@ -12,6 +12,7 @@ class JdbcAdminReportRepository(
         limit: Int,
         actorId: String,
         reason: String,
+        lane: String?,
     ): List<AdminReportRecord> =
         dataSource.withConnection { connection ->
             connection.listReportsWithAudit(
@@ -19,6 +20,7 @@ class JdbcAdminReportRepository(
                 limit = limit,
                 actorId = actorId,
                 reason = reason,
+                lane = lane,
             )
         }
 

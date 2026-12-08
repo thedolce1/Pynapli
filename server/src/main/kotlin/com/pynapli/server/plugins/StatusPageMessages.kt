@@ -316,6 +316,7 @@ internal fun userSafeMessage(code: String): String =
         "MESSAGE_REVIEW_NOT_FOUND" -> "Message review item was not found."
         "REPORT_REVIEW_NOT_FOUND" -> "Report review item was not found."
         "INVALID_REPORT_REVIEW_STATUS" -> "Report review status is not valid."
+        "INVALID_REPORT_LANE" -> "Report lane is not valid."
         "APPEAL_REVIEW_NOT_FOUND" -> "Appeal review item was not found."
         "INVALID_APPEAL_REVIEW_STATUS" -> "Appeal review status is not valid."
         "INVALID_APPEAL_OUTCOME" -> "Appeal outcome is not valid."

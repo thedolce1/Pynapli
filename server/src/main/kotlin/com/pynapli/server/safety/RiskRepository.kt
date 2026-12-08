@@ -82,6 +82,11 @@ interface RiskRepository {
  * [alwaysCountedReasons] (an underage report) count from anyone, so nothing that protects minors gets
  * weaker. Reporters count as distinct only on distinct devices. An uncounted report is still stored, in
  * the moderation queue and in the ledger at zero weight.
+ * RT-4 review: the tenure path needs a reporter outside quarantine and terminate, and at most
+ * [maxTenureOnlyReporters] tenure-only reporter counts toward [quarantineMinDistinctReporters], so
+ * quarantine needs a reporter with contact (or an underage report). Linked partners count as one reporter,
+ * and so do all reporters with no device record. One reporter's counted points against one target in the
+ * window stop at their largest single counted report ([reporterCapped]), not the sum across categories.
  * Other risk signals (media scans, rate limits, location, devices) are unaffected.
  */
 data class ReportScoringPolicy(
@@ -91,7 +96,24 @@ data class ReportScoringPolicy(
     val reportCeiling: Int = 89,
     val reporterMinTenure: java.time.Duration = java.time.Duration.ofDays(7),
     val alwaysCountedReasons: Set<String> = setOf("report.underage_user"),
+    val maxTenureOnlyReporters: Int = 1,
 ) {
+    /**
+     * RT-4 review: what this report may add given what the same reporter already added against the same
+     * person in the window ([reporterPriorCounted]): their total stops at their largest single counted
+     * report.
+     */
+    fun reporterCapped(
+        counted: Int,
+        reporterPriorCounted: Int,
+    ): Int = (counted - reporterPriorCounted.coerceAtLeast(0)).coerceAtLeast(0)
+
+    /** RT-4 review: distinct reporters toward the quarantine minimum; tenure-only ones count at most once. */
+    fun quarantineReporterCount(
+        fullReporters: Int,
+        tenureOnlyReporters: Int,
+    ): Int = fullReporters + minOf(tenureOnlyReporters, maxTenureOnlyReporters)
+
     /** RT-4 (R8): whether a report for [reason] from a reporter who is (not) [qualifiedReporter] adds points. */
     fun countsTowardRisk(
         reason: String,

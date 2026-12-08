@@ -307,6 +307,10 @@ data class MessageRecord(
     val mediaHeight: Int? = null,
     // Whether the viewer the record was loaded for has revealed the media (sender counts as revealed).
     val mediaRevealedByViewer: Boolean = false,
+    // RT-4 review: a send answered with an earlier message (an idempotency-key replay, or the sender's own
+    // keyless retry of a chat photo). The original send already published whatever it was allowed to, so
+    // the service publishes nothing for a replay: no delta, no push, no act toward the recipient.
+    val replayed: Boolean = false,
 )
 
 data class PartnerChatInviteRecord(

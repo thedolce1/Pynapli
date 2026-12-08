@@ -150,15 +150,6 @@ internal class SwipeSubmitAction(
         if (noteText != null && !preconditions.targetAcceptsNotes) {
             throw SwipeException("PINEAPPLE_LIKE_NOTE_NOT_ACCEPTED")
         }
-        // RT-4 (R7): after rewinding a Pineapple Like with a note, the same sender can't put a new note
-        // in front of the same person for a while (the rewind already gave nothing back). Refuses the
-        // note, not the like, and reads only the viewer's own history, so it says nothing about the
-        // target. The answer never says when notes come back.
-        if (noteText != null &&
-            repository.hasRewoundPineappleNoteSince(viewerUserId, targetUserId, clock.instant().minus(PINEAPPLE_NOTE_REWIND_COOLDOWN))
-        ) {
-            throw SwipeException(PINEAPPLE_LIKE_NOTE_COOLDOWN)
-        }
         // A Pineapple Like (with or without a note) spends its unit inside the record transaction, so
         // a retry, a second request for the same person, or a failed insert can never cost the user a
         // unit for nothing.
@@ -183,6 +174,17 @@ internal class SwipeSubmitAction(
             !repository.hasPremiumInventory(viewerUserId, spendInventory.inventoryType, includedAllowance, clock.instant())
         ) {
             throw SwipeException("PINEAPPLE_LIKE_INVENTORY_REQUIRED")
+        }
+        // RT-4 (R7): after rewinding a Pineapple Like with a note, the same sender can't put a new note
+        // in front of the same person for a while (the rewind already gave nothing back). Refuses the
+        // note, not the like, and reads only the viewer's own history, so it says nothing about the
+        // target. The answer never says when notes come back. After the inventory refusal (a sender with
+        // no unit hears that first, RT-4 review) and before the reach decision, so it is the same answer
+        // whatever the target did.
+        if (noteText != null &&
+            repository.hasRewoundPineappleNoteSince(viewerUserId, targetUserId, clock.instant().minus(PINEAPPLE_NOTE_REWIND_COOLDOWN))
+        ) {
+            throw SwipeException(PINEAPPLE_LIKE_NOTE_COOLDOWN)
         }
         // G3-C: anyone can pass through a destination deck; a like (any kind) toward someone beyond the
         // viewer's real reach needs Select. The rule reads where both really are, never the token.

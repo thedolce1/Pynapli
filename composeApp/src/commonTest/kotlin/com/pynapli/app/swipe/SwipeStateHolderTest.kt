@@ -426,6 +426,56 @@ class SwipeStateHolderTest {
         }
 
     @Test
+    fun rewindOfANotedPineappleLikeSaysTheUnitStaysUsed() =
+        runTest {
+            // RT-4 (R7): the server keeps a noted Pineapple Like's unit; the deck says so once.
+            val first = swipeCard(userId = "target-1")
+            val restored = swipeCard(userId = "target-2").copy(rankToken = "rank-restored")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(first), deckSessionId = "deck-1"),
+                    rewindResult =
+                        AppResult.Success(
+                            SwipeRewindUi(
+                                deckSessionId = "deck-restored",
+                                card = restored,
+                                pineappleRefunded = false,
+                            ),
+                        ),
+                )
+            val stateHolder = SwipeStateHolder(repository)
+
+            stateHolder.load()
+            stateHolder.rewind()
+
+            val state = stateHolder.state.value
+            assertEquals(restored, state.topCard)
+            assertEquals(PINEAPPLE_NOTE_NOT_REFUNDED, state.errorCode)
+            assertEquals("Your note was already delivered, so this Pineapple Like stays used.", state.errorMessage)
+        }
+
+    @Test
+    fun rewindOfARefundedPineappleLikeShowsNoNotice() =
+        runTest {
+            val first = swipeCard(userId = "target-1")
+            val restored = swipeCard(userId = "target-2").copy(rankToken = "rank-restored")
+            val repository =
+                FakeSwipeRepository(
+                    deck = SwipeDeckUi(cards = listOf(first), deckSessionId = "deck-1"),
+                    rewindResult =
+                        AppResult.Success(
+                            SwipeRewindUi(deckSessionId = "deck-restored", card = restored, pineappleRefunded = true),
+                        ),
+                )
+            val stateHolder = SwipeStateHolder(repository)
+
+            stateHolder.load()
+            stateHolder.rewind()
+
+            assertNull(stateHolder.state.value.errorMessage)
+        }
+
+    @Test
     fun loadStoresNextCursorAndAutoLoadsAdditionalPage() =
         runTest {
             val firstPage = (1..3).map { swipeCard(userId = "p1-$it") }

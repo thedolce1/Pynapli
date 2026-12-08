@@ -227,13 +227,14 @@ private fun Connection.findOwnSentMediaMessage(
 ): MessageRecord? =
     prepareStatement(
         """
-        SELECT m.id, m.conversation_id, m.sender_user_id, m.body, m.created_at, m.moderation_status,
-               m.deleted_at, m.message_type, m.media_asset_id
+        SELECT messages.id, messages.conversation_id, messages.sender_user_id, messages.body, messages.created_at,
+               messages.moderation_status, messages.deleted_at, messages.message_type, messages.media_asset_id,
+               $MESSAGE_REPLAY_MEDIA_COLUMNS
         FROM message_media_sends s
-        JOIN messages m ON m.id = s.message_id
+        JOIN messages ON messages.id = s.message_id
         WHERE s.media_asset_id = ?
-          AND m.sender_user_id = ?
-          AND m.conversation_id = ?
+          AND messages.sender_user_id = ?
+          AND messages.conversation_id = ?
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, mediaAssetId)
@@ -251,7 +252,7 @@ private fun Connection.findOwnSentMediaMessage(
                             moderationStatus == MessageModerationStatus.HELD -> MESSAGE_DELIVERY_HELD_FOR_REVIEW
                             else -> MESSAGE_DELIVERY_SENT
                         },
-                )
+                ).withReplayMedia(rs)
             }
         }
     }

@@ -1103,6 +1103,23 @@ class MessagingRepositoryIntegrationTest {
                     clientIdempotencyKey = "key-1",
                 )!!
             assertEquals(held.messageId, replay.messageId)
+            // RT-4 review: a replay says so (the service publishes nothing for it) and carries the photo's facts.
+            assertEquals(false, held.replayed)
+            assertEquals(true, replay.replayed)
+            assertEquals("image/jpeg", replay.mediaContentType)
+            val keylessRetry =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = firstConversation.conversationId,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "find me on telegram",
+                )!!
+            assertEquals(held.messageId, keylessRetry.messageId)
+            assertEquals(true, keylessRetry.replayed)
+            assertEquals("image/jpeg", keylessRetry.mediaContentType)
 
             // Any other send of the same photo is refused, and nothing is written.
             assertEquals(true, repository.isMediaAssetAlreadySent(sender, secondConversation.conversationId, assetId, null))

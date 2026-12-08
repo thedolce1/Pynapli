@@ -4,11 +4,16 @@ import java.time.Instant
 import java.util.UUID
 
 interface AdminReportRepository {
+    /**
+     * Reports in [status], severe lane first (RT-4). [lane] `severe` or `normal` lists one lane only;
+     * null lists both.
+     */
     suspend fun listReports(
         status: String,
         limit: Int,
         actorId: String,
         reason: String,
+        lane: String? = null,
     ): List<AdminReportRecord>
 
     suspend fun updateReportStatus(

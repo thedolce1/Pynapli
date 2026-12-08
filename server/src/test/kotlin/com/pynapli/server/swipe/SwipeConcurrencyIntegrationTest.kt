@@ -196,6 +196,8 @@ class SwipeConcurrencyIntegrationTest :
                 assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
                 val rewound = service.rewind(viewer)
                 assertTrue(rewound.rewound)
+                // RT-4 review: the response tells the app the unit stayed spent.
+                assertEquals(false, rewound.pineappleRefunded)
                 // Not refunded: still 5 (the included one stays spent).
                 assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
                 assertEquals(0, dataSource.liveActionCount(viewer, target))
@@ -230,6 +232,7 @@ class SwipeConcurrencyIntegrationTest :
                 assertTrue(service.submitAction(viewer, request).recorded)
                 val rewound = service.rewind(viewer)
                 assertTrue(rewound.rewound)
+                assertEquals(true, rewound.pineappleRefunded)
                 assertEquals(6, dataSource.inventoryQuantity(viewer, "pineapple_like"))
 
                 val card = rewound.card!!
@@ -243,6 +246,35 @@ class SwipeConcurrencyIntegrationTest :
                         noteText = "Hi there",
                     )
                 assertTrue(service.submitAction(viewer, withNote).recorded)
+            }
+        }
+
+        "with no Pineapple Like left, a note inside the cooldown hears about inventory first" {
+            // RT-4 review: the inventory refusal comes before the note cooldown.
+            runBlocking {
+                val service = swipeService()
+                val (viewer, target) = seedPair(0)
+                dataSource.insertSocialSubscription(viewer) // one included Pineapple Like, nothing bought
+                val request =
+                    service
+                        .dealtRequest(viewer, target, SwipeAction.PINEAPPLE_LIKE, UUID.randomUUID())
+                        .copy(noteText = "Hi there")
+                assertTrue(service.submitAction(viewer, request).recorded)
+                val rewound = service.rewind(viewer)
+                assertTrue(rewound.rewound)
+
+                val card = rewound.card!!
+                val again =
+                    SwipeActionRequestDto(
+                        actionId = UUID.randomUUID().toString(),
+                        deckSessionId = rewound.deckSessionId,
+                        cardToken = card.rankToken,
+                        targetUserId = target.toString(),
+                        action = SwipeAction.PINEAPPLE_LIKE,
+                        noteText = "Hi again",
+                    )
+                val refused = assertFailsWith<SwipeException> { service.submitAction(viewer, again) }
+                assertEquals("PINEAPPLE_LIKE_INVENTORY_REQUIRED", refused.code)
             }
         }
 

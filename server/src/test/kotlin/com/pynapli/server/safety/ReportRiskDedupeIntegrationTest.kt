@@ -57,6 +57,34 @@ class ReportRiskDedupeIntegrationTest {
         deviceId: String? = null,
     ): UUID = user(email, deviceId).also { qualify(it) }
 
+    /** RT-4 review: the reported person matched the reporter (contact they took part in). */
+    private fun contact(
+        reporter: UUID,
+        target: UUID,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("INSERT INTO matches (id, user_a, user_b) VALUES (?, ?, ?)").use {
+                val (a, b) = if (reporter.toString() < target.toString()) reporter to target else target to reporter
+                it.setObject(1, UUID.randomUUID())
+                it.setObject(2, a)
+                it.setObject(3, b)
+                it.executeUpdate()
+            }
+        }
+    }
+
+    private fun execute(
+        sql: String,
+        vararg args: Any?,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                args.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
     private suspend fun report(
         reporter: UUID,
         target: UUID,
@@ -120,7 +148,8 @@ class ReportRiskDedupeIntegrationTest {
     fun twoDistinctReportersCanQuarantineButReportsAloneNeverTerminate() =
         runBlocking {
             val target = user("reported@example.com")
-            val reporters = (1..5).map { user("r$it@example.com") }
+            // Distinct phones: reporters with no device record at all count as one (RT-4 review).
+            val reporters = (1..5).map { user("r$it@example.com", deviceId = "phone-r$it") }
 
             report(reporters[0], target, ReportCategory.UNDERAGE_USER)
             report(reporters[0], target, ReportCategory.NON_CONSENSUAL_CONTENT)
@@ -188,42 +217,197 @@ class ReportRiskDedupeIntegrationTest {
         }
 
     @Test
-    fun twoQualifiedReportersOnDistinctDevicesCanStillQuarantine() =
+    fun qualifiedReportersOnDistinctDevicesCanStillQuarantine() =
         runBlocking {
             val target = user("rival@example.com")
-            val first = qualifiedUser("q1@example.com", deviceId = "phone-one")
-            val second = qualifiedUser("q2@example.com", deviceId = "phone-two")
+            val reporters = (1..3).map { user("q$it@example.com", deviceId = "phone-q$it").also { r -> contact(r, target) } }
 
             listOf(
                 ReportCategory.NON_CONSENSUAL_CONTENT,
                 ReportCategory.PRIVATE_INFO_DOXXING,
                 ReportCategory.HARASSMENT_OR_THREATS,
-            ).forEach { report(first, target, it) }
-            assertEquals(69, risk.getState(target)!!.score, "one reporter stops short of quarantine")
+            ).forEach { report(reporters[0], target, it) }
+            // RT-4 review: one reporter's points stop at their largest single report, not the sum.
+            assertEquals(30, risk.getState(target)!!.score, "one reporter can't stack categories")
 
-            report(second, target, ReportCategory.IMPERSONATION)
+            report(reporters[1], target, ReportCategory.NON_CONSENSUAL_CONTENT)
+            assertEquals(60, risk.getState(target)!!.score)
+            report(reporters[2], target, ReportCategory.NON_CONSENSUAL_CONTENT)
             assertEquals("quarantine", risk.getState(target)!!.tier)
         }
 
     @Test
-    fun twoQualifiedReportersOnTheSameDeviceCountOnce() =
+    fun qualifiedReportersOnTheSameDeviceCountOnce() =
         runBlocking {
             val target = user("couple@example.com")
-            val first = qualifiedUser("same1@example.com", deviceId = "shared-phone")
-            val second = qualifiedUser("same2@example.com", deviceId = "shared-phone")
+            val reporters = (1..3).map { user("same$it@example.com", deviceId = "shared-phone").also { r -> contact(r, target) } }
 
-            listOf(
-                ReportCategory.NON_CONSENSUAL_CONTENT,
-                ReportCategory.PRIVATE_INFO_DOXXING,
-                ReportCategory.HARASSMENT_OR_THREATS,
-            ).forEach { report(first, target, it) }
-            report(second, target, ReportCategory.IMPERSONATION)
+            reporters.forEach { report(it, target, ReportCategory.NON_CONSENSUAL_CONTENT) }
 
             val state = risk.getState(target)!!
             assertEquals(69, state.score, "one phone is one reporter")
             assertTrue(state.tier !in setOf("quarantine", "terminate"))
         }
 
+    @Test
+    fun reportersWithNoDeviceRecordCountTogether() =
+        runBlocking {
+            // RT-4 review: a client that sends no device id can't make a new reporter per account.
+            val target = user("nodevice@example.com")
+            val first = user("nd1@example.com").also { contact(it, target) }
+            val second = user("nd2@example.com").also { contact(it, target) }
+
+            report(first, target, ReportCategory.UNDERAGE_USER)
+            report(second, target, ReportCategory.UNDERAGE_USER)
+
+            val state = risk.getState(target)!!
+            assertEquals(69, state.score)
+            assertTrue(state.tier !in setOf("quarantine", "terminate"))
+        }
+
+    @Test
+    fun linkedPartnersCountAsOneReporter() =
+        runBlocking {
+            // RT-4 review: a "couple" one person may run is one reporter, even on two phones.
+            val target = user("linked-target@example.com")
+            val first = user("lp1@example.com", deviceId = "phone-lp1").also { contact(it, target) }
+            val second = user("lp2@example.com", deviceId = "phone-lp2").also { contact(it, target) }
+            execute(
+                "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+                UUID.randomUUID(),
+                first,
+                second,
+            )
+
+            report(first, target, ReportCategory.UNDERAGE_USER)
+            report(second, target, ReportCategory.UNDERAGE_USER)
+
+            assertEquals(69, risk.getState(target)!!.score)
+        }
+
+    @Test
+    fun tenureOnlyReportersCountOnceTowardQuarantine() =
+        runBlocking {
+            // RT-4 review: aged, verified accounts with no contact are one reporter at most; quarantine
+            // also needs someone the reported person was in contact with (or an underage report).
+            val target = user("tenure-target@example.com")
+            val aged = (1..3).map { qualifiedUser("aged$it@example.com", deviceId = "phone-aged$it") }
+            aged.forEach { report(it, target, ReportCategory.NON_CONSENSUAL_CONTENT) }
+            assertEquals(69, risk.getState(target)!!.score, "three tenure-only reporters stop short of quarantine")
+            assertEquals(
+                3,
+                count(
+                    "SELECT count(*) FROM account_risk_events WHERE user_id = ? AND metadata ->> 'qualifiedBy' = 'tenure' AND metadata ->> 'tenureOnly' = 'true'",
+                    target,
+                ),
+            )
+
+            val contacted = user("contacted@example.com", deviceId = "phone-contacted").also { contact(it, target) }
+            report(contacted, target, ReportCategory.NON_CONSENSUAL_CONTENT)
+            assertEquals("quarantine", risk.getState(target)!!.tier)
+        }
+
+    @Test
+    fun aQuarantinedAccountDoesNotQualifyThroughTenure() =
+        runBlocking {
+            val target = user("t-of-quarantined@example.com")
+            val reporter = qualifiedUser("quarantined@example.com")
+            execute(
+                "INSERT INTO account_risk_states (user_id, score, tier) VALUES (?, 75, 'quarantine') " +
+                    "ON CONFLICT (user_id) DO UPDATE SET score = 75, tier = 'quarantine'",
+                reporter,
+            )
+
+            report(reporter, target, ReportCategory.SPAM_OR_FAKE_PROFILE)
+
+            val state = risk.getState(target)
+            assertTrue(state == null || state.score == 0, "got ${state?.score}")
+        }
+
+    @Test
+    fun onlyMessagesTheReporterCouldReadQualifyThem() =
+        runBlocking {
+            // RT-4 review: a pending invitee, or a joiner for messages from before they joined, never
+            // qualifies on the reported person's messages.
+            val target = user("w@example.com")
+            val man = user("m@example.com")
+            val invitee = user("invitee@example.com")
+            val conversationId = UUID.randomUUID()
+            execute(
+                "INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'direct', 'grid', ?)",
+                conversationId,
+                man,
+            )
+            execute("INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?)", conversationId, man)
+            execute("INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?)", conversationId, target)
+            execute(
+                "INSERT INTO messages (id, conversation_id, sender_user_id, body, created_at) " +
+                    "VALUES (?, ?, ?, 'hello', now() - interval '1 hour')",
+                UUID.randomUUID(),
+                conversationId,
+                target,
+            )
+            execute(
+                "INSERT INTO conversation_participants (conversation_id, user_id, invitation_status, invited_at, joined_at) " +
+                    "VALUES (?, ?, 'invited', now(), now())",
+                conversationId,
+                invitee,
+            )
+
+            report(invitee, target, ReportCategory.SPAM_OR_FAKE_PROFILE)
+            assertTrue(risk.getState(target).let { it == null || it.score == 0 }, "a pending invitee doesn't qualify")
+
+            // Joined now: the earlier message was never theirs to read.
+            execute(
+                "UPDATE conversation_participants SET invitation_status = 'active', joined_at = now() " +
+                    "WHERE conversation_id = ? AND user_id = ?",
+                conversationId,
+                invitee,
+            )
+            report(invitee, target, ReportCategory.IMPERSONATION)
+            assertTrue(risk.getState(target).let { it == null || it.score == 0 }, "history before joining doesn't qualify")
+
+            // A message from the reported person after they joined does.
+            execute(
+                "INSERT INTO messages (id, conversation_id, sender_user_id, body) VALUES (?, ?, ?, 'hi again')",
+                UUID.randomUUID(),
+                conversationId,
+                target,
+            )
+            report(invitee, target, ReportCategory.HARASSMENT_OR_THREATS)
+            assertEquals(20, risk.getState(target)!!.score)
+        }
+
+    @Test
+    fun adminReportLanesRankOnlyQualifiedSevereReportsFirst() =
+        runBlocking {
+            // RT-4 review: an unqualified "severe" report sorts by age with the rest; each lane is reachable.
+            val target = user("lanes@example.com")
+            val stranger = user("stranger@example.com")
+            val contacted = user("contact-lane@example.com").also { contact(it, target) }
+            val minorReporter = user("minor-lane@example.com")
+            val admin = com.pynapli.server.moderation.JdbcAdminReportRepository(dataSource)
+
+            report(stranger, target, ReportCategory.HARASSMENT_OR_THREATS) // unqualified: normal lane
+            report(contacted, target, ReportCategory.SPAM_OR_FAKE_PROFILE) // normal lane
+            report(contacted, target, ReportCategory.NON_CONSENSUAL_CONTENT) // qualified severe
+            report(minorReporter, target, ReportCategory.UNDERAGE_USER) // underage: severe from anyone
+
+            val all = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review")
+            assertEquals(
+                listOf(
+                    ReportCategory.NON_CONSENSUAL_CONTENT,
+                    ReportCategory.UNDERAGE_USER,
+                    ReportCategory.HARASSMENT_OR_THREATS,
+                    ReportCategory.SPAM_OR_FAKE_PROFILE,
+                ),
+                all.map { it.category },
+            )
+            val severe = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "severe")
+            assertEquals(listOf(ReportCategory.NON_CONSENSUAL_CONTENT, ReportCategory.UNDERAGE_USER), severe.map { it.category })
+            val normal = admin.listReports(status = "open", limit = 10, actorId = "moderator-1", reason = "queue review", lane = "normal")
+            assertEquals(listOf(ReportCategory.HARASSMENT_OR_THREATS, ReportCategory.SPAM_OR_FAKE_PROFILE), normal.map { it.category })
+        }
     @Test
     fun priorContactFromTheReportedPersonQualifiesAFreshReporter() =
         runBlocking {

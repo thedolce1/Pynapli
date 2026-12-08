@@ -391,6 +391,7 @@ internal fun moderationStatusFor(code: String): HttpStatusCode =
         "MODERATION_REASON_TOO_LONG",
         "INVALID_REVIEW_LIMIT",
         "INVALID_REPORT_REVIEW_STATUS",
+        "INVALID_REPORT_LANE",
         "INVALID_APPEAL_REVIEW_STATUS",
         "INVALID_APPEAL_OUTCOME",
         "APPEAL_ADMIN_NOTE_TOO_LONG",
