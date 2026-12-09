@@ -219,6 +219,9 @@ internal fun DataSource.setProfileDiscoveryStyle(
 // visibility_status=visible) + an image media_asset (ready/approved) + a live album item.
 internal fun DataSource.insertApprovedProfilePhoto(userId: UUID) {
     connection.use { connection ->
+        // One transaction, re-pinned before commit (RT-5 D1): a fixture photo stands for one that was
+        // there at approval, so the deferred main-photo recheck keeps a badge set earlier in the test.
+        connection.autoCommit = false
         val albumId = UUID.randomUUID()
         val assetId = UUID.randomUUID()
         connection
@@ -253,6 +256,54 @@ internal fun DataSource.insertApprovedProfilePhoto(userId: UUID) {
                 statement.setObject(2, assetId)
                 statement.setObject(3, userId)
                 statement.executeUpdate()
+            }
+        connection.repinVerification(userId)
+        connection.commit()
+        connection.autoCommit = true
+    }
+}
+
+/** RT-5 D1: pins any verification [userId] holds to their current main photo (inside the caller's transaction). */
+internal fun java.sql.Connection.repinVerification(userId: UUID) {
+    prepareStatement(
+        "UPDATE profiles SET verified_photo_id = pynapli_main_profile_photo(user_id) WHERE user_id = ? AND verified_at IS NOT NULL",
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.executeUpdate()
+    }
+    prepareStatement(
+        "UPDATE user_profile_links SET couple_verified_photo_id = pynapli_main_profile_photo(user_id) " +
+            "WHERE user_id = ? AND couple_verified_at IS NOT NULL",
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.executeUpdate()
+    }
+}
+
+/**
+ * RT-5 D1: the couple badge is the link's joint couple selfie. Marks the active link between [a] and
+ * [b] couple-verified on both directed rows, pinned to each partner's current main photo.
+ */
+internal fun DataSource.markCoupleVerified(
+    a: UUID,
+    b: UUID,
+) {
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                UPDATE user_profile_links
+                SET couple_verified_at = now(),
+                    couple_verified_photo_id = pynapli_main_profile_photo(user_id)
+                WHERE status = 'active'
+                  AND ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?))
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, a)
+                statement.setObject(2, b)
+                statement.setObject(3, b)
+                statement.setObject(4, a)
+                check(statement.executeUpdate() >= 1) { "markCoupleVerified needs an active link" }
             }
     }
 }
@@ -390,7 +441,9 @@ internal fun DataSource.setProfileTimestamp(
         "Refusing to UPDATE arbitrary profile column from a test helper: $column"
     }
     connection.use { connection ->
-        connection.prepareStatement("UPDATE profiles SET $column = now() WHERE user_id = ?").use { statement ->
+        // RT-5 D1: a verification is pinned to the main photo it was approved against.
+        val pin = if (column == "age_verified_at") "" else ", verified_photo_id = pynapli_main_profile_photo(user_id)"
+        connection.prepareStatement("UPDATE profiles SET $column = now()$pin WHERE user_id = ?").use { statement ->
             statement.setObject(1, userId)
             statement.executeUpdate()
         }

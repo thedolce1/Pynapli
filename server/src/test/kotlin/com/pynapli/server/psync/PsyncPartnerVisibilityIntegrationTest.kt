@@ -4,6 +4,7 @@ import com.pynapli.server.contactblocks.ContactBlockTestGraph
 import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertMatch
+import com.pynapli.server.grid.markCoupleVerified
 import com.pynapli.server.grid.markProfileVerified
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.SwipeCardDto
@@ -110,11 +111,13 @@ class PsyncPartnerVisibilityIntegrationTest {
             val (v1, v2) = couple("V")
             dataSource.markProfileVerified(v1)
             dataSource.markProfileVerified(v2)
+            dataSource.markCoupleVerified(v1, v2)
             setPartnerVisibility(v1, "verified_only")
             // W: a verified, public couple.
             val (w1, w2) = couple("W")
             dataSource.markProfileVerified(w1)
             dataSource.markProfileVerified(w2)
+            dataSource.markCoupleVerified(w1, w2)
 
             // A is verified, B is not: V1's partner is shown to neither, in either direction.
             listOf(a to b, b to a).forEach { (initiator, partner) ->
@@ -186,6 +189,7 @@ class PsyncPartnerVisibilityIntegrationTest {
         couple(name).also { (first, second) ->
             dataSource.markProfileVerified(first)
             dataSource.markProfileVerified(second)
+            dataSource.markCoupleVerified(first, second)
         }
 
     private fun setPartnerVisibility(

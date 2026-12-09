@@ -9,6 +9,7 @@ import com.pynapli.server.grid.GridService
 import com.pynapli.server.grid.JdbcGridRepository
 import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertDiscoverableUser
+import com.pynapli.server.grid.markCoupleVerified
 import com.pynapli.server.grid.markProfileVerified
 import com.pynapli.server.safety.JdbcHiddenProfileRepository
 import com.pynapli.server.safety.RateLimitService
@@ -202,6 +203,7 @@ class ContactBlockBindingIntegrationTest :
                 dataSource.insertActiveProfileLink(userId = PARTNER, linkedUserId = BLOCKER)
                 dataSource.markProfileVerified(PARTNER)
                 dataSource.markProfileVerified(BLOCKER)
+                dataSource.markCoupleVerified(PARTNER, BLOCKER)
                 graph.verifyAddress(TARGET, TARGET_ADDRESS)
                 addAndResolve(graph)
 
