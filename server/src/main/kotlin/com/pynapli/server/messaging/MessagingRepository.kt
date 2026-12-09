@@ -75,7 +75,11 @@ interface MessagingRepository {
         messageId: UUID,
     ): MessageRecord?
 
-    /** Creates a media message ([mediaAssetId] attached, [body] optional caption). */
+    /**
+     * Creates a media message ([mediaAssetId] attached, [body] optional caption). A held first message
+     * ([moderationStatus] held, RT-4 R5) is queued for review like held text. Throws MEDIA_ALREADY_SENT
+     * when the asset already went out in another message.
+     */
     suspend fun sendMediaMessage(
         userId: UUID,
         conversationId: UUID,
@@ -84,9 +88,24 @@ interface MessagingRepository {
         pixelWidth: Int?,
         pixelHeight: Int?,
         body: String,
+        moderationStatus: String = MessageModerationStatus.VISIBLE,
+        bodyFingerprint: String? = null,
+        safetyReason: String? = null,
         clientIdempotencyKey: String? = null,
         messageIdFactory: () -> UUID = UUID::randomUUID,
     ): MessageRecord?
+
+    /**
+     * RT-4 (R5): whether [mediaAssetId] already went out in a message, other than [userId]'s own message in
+     * [conversationId] (a retried send, which the send answers with the original whatever its
+     * [clientIdempotencyKey]). False in test fakes by default.
+     */
+    suspend fun isMediaAssetAlreadySent(
+        userId: UUID,
+        conversationId: UUID,
+        mediaAssetId: UUID,
+        clientIdempotencyKey: String?,
+    ): Boolean = false
 
     /**
      * Records [userId]'s reveal of a media message (idempotent) and returns the message loaded for
@@ -288,6 +307,10 @@ data class MessageRecord(
     val mediaHeight: Int? = null,
     // Whether the viewer the record was loaded for has revealed the media (sender counts as revealed).
     val mediaRevealedByViewer: Boolean = false,
+    // RT-4 review: a send answered with an earlier message (an idempotency-key replay, or the sender's own
+    // keyless retry of a chat photo). The original send already published whatever it was allowed to, so
+    // the service publishes nothing for a replay: no delta, no push, no act toward the recipient.
+    val replayed: Boolean = false,
 )
 
 data class PartnerChatInviteRecord(

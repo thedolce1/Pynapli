@@ -986,6 +986,57 @@ class MessagingServiceTest {
         }
 
     @Test
+    fun resendAfterAHeldFirstMessageIsStillAFirstMessage() =
+        runBlocking {
+            // RT-4 review: a held first message does not open the thread, so an identical resend is held again.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000f1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000f2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val notifications = RecordingNotificationPublisher()
+            val service = MessagingService(repository = repository, notificationPublisher = notifications)
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+
+            val first = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+            val resend = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+
+            assertEquals("held", first.status)
+            assertEquals("held", resend.status)
+            assertEquals(emptyList(), notifications.events)
+            assertEquals(emptyList(), service.getConversationDetail(targetId, conversationId).messages)
+        }
+
+    @Test
+    fun settingTheTimerInAnEmptyThreadLeavesTheNextTextAFirstMessage() =
+        runBlocking {
+            // RT-4 review: the timer's system notice is not a conversation opener.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000f3")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000f4")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service =
+                MessagingService(
+                    repository = repository,
+                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SOCIAL)),
+                )
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+            service.setConversationExpiry(viewerId, conversationId, 86_400)
+
+            val message = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
+
+            assertEquals("held", message.status)
+            assertEquals(MessageSafetyReason.LINK_FIRST_MESSAGE, repository.reviewQueue.single().reason)
+        }
+
+    @Test
     fun repeatedFirstMessageCopyIsHeldForReview() =
         runBlocking {
             val senderId = UUID.fromString("00000000-0000-0000-0000-000000000031")
@@ -1022,6 +1073,273 @@ class MessagingServiceTest {
             assertEquals("held", held.status)
             assertEquals(MessageSafetyReason.DUPLICATE_FIRST_MESSAGE, repository.reviewQueue.single().reason)
         }
+
+    @Test
+    fun firstPhotoWithLinkInCaptionIsHeldLikeText() =
+        runBlocking {
+            // RT-4 (R5): the caption of a first-message photo goes through the same link hold as text.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000d1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000d2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val notifications = RecordingNotificationPublisher()
+            val riskSignals = RecordingMessageReviewRiskSignalPublisher()
+            val service =
+                MessagingService(
+                    repository = repository,
+                    notificationPublisher = notifications,
+                    messageReviewRiskSignalPublisher = riskSignals,
+                    messageMediaGateway = FakeMessageMediaGateway(),
+                )
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+
+            val message =
+                service.sendMediaMessage(
+                    viewerId,
+                    detail.conversation.conversationId,
+                    com.pynapli.shared.network.dto.SendMediaMessageRequestDto(
+                        mediaAssetId = UUID.randomUUID().toString(),
+                        body = "add me t.me/someone telegram",
+                    ),
+                )
+
+            assertEquals("held", message.status)
+            assertEquals("held_for_review", message.deliveryStatus)
+            assertEquals(emptyList(), notifications.events)
+            assertEquals(MessageSafetyReason.LINK_FIRST_MESSAGE, repository.reviewQueue.single().reason)
+            assertEquals(MessageSafetyReason.LINK_FIRST_MESSAGE, riskSignals.events.single().reason)
+            assertEquals(emptyList(), service.getConversationDetail(targetId, detail.conversation.conversationId).messages)
+        }
+
+    @Test
+    fun firstPhotoWithoutCaptionIsNotHeld() =
+        runBlocking {
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000d3")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000d4")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service = MessagingService(repository = repository, messageMediaGateway = FakeMessageMediaGateway())
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+
+            val message =
+                service.sendMediaMessage(
+                    viewerId,
+                    detail.conversation.conversationId,
+                    com.pynapli.shared.network.dto
+                        .SendMediaMessageRequestDto(mediaAssetId = UUID.randomUUID().toString()),
+                )
+
+            assertEquals("visible", message.status)
+            assertEquals(emptyList(), repository.reviewQueue)
+        }
+
+    @Test
+    fun firstPhotoCountsTowardTheFirstMessageRateLimit() =
+        runBlocking {
+            // RT-4 (R5): a photo as the first message is a first message.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000d5")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000d6")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service =
+                MessagingService(
+                    repository = repository,
+                    rateLimitService = denyingRateLimitService(),
+                    messageMediaGateway = FakeMessageMediaGateway(),
+                )
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+
+            val error =
+                assertFailsWith<MessagingException> {
+                    service.sendMediaMessage(
+                        viewerId,
+                        detail.conversation.conversationId,
+                        com.pynapli.shared.network.dto
+                            .SendMediaMessageRequestDto(mediaAssetId = UUID.randomUUID().toString()),
+                    )
+                }
+
+            assertEquals("RATE_LIMITED", error.code)
+            assertEquals(emptyList(), repository.messagesSnapshot(detail.conversation.conversationId))
+        }
+
+    @Test
+    fun chatPhotoCanBeSentOnlyOnceButAReplayReturnsTheOriginal() =
+        runBlocking {
+            // RT-4 (R5): one approved chat photo can't be reused across threads; a retried send is fine.
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000d7")
+            val firstTarget = UUID.fromString("00000000-0000-0000-0000-0000000000d8")
+            val secondTarget = UUID.fromString("00000000-0000-0000-0000-0000000000d9")
+            val repository = InMemoryMessagingRepository(setOf(firstTarget, secondTarget))
+            val service = MessagingService(repository = repository, messageMediaGateway = FakeMessageMediaGateway())
+            val first =
+                service.createDirectConversation(
+                    senderId,
+                    CreateDirectConversationRequestDto(targetUserId = firstTarget.toString()),
+                )
+            val second =
+                service.createDirectConversation(
+                    senderId,
+                    CreateDirectConversationRequestDto(targetUserId = secondTarget.toString()),
+                )
+            val assetId = UUID.randomUUID().toString()
+            val key = UUID.randomUUID().toString()
+            val request =
+                com.pynapli.shared.network.dto
+                    .SendMediaMessageRequestDto(mediaAssetId = assetId, clientIdempotencyKey = key)
+
+            val sent = service.sendMediaMessage(senderId, first.conversation.conversationId, request)
+            val replay = service.sendMediaMessage(senderId, first.conversation.conversationId, request)
+            assertEquals(sent.messageId, replay.messageId)
+
+            val error =
+                assertFailsWith<MessagingException> {
+                    service.sendMediaMessage(
+                        senderId,
+                        second.conversation.conversationId,
+                        com.pynapli.shared.network.dto
+                            .SendMediaMessageRequestDto(mediaAssetId = assetId),
+                    )
+                }
+            assertEquals("MEDIA_ALREADY_SENT", error.code)
+            assertEquals(emptyList(), repository.messagesSnapshot(second.conversation.conversationId))
+        }
+
+    @Test
+    fun retryOfARemovedHeldPhotoPublishesNothing() =
+        runBlocking {
+            // RT-4 review: hold, a moderator removes it, the sender retries (keyless and keyed): no push, no delta.
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000e1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000e2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val notifications = RecordingNotificationPublisher()
+            val riskSignals = RecordingMessageReviewRiskSignalPublisher()
+            val broadcaster = MessageBroadcaster()
+            val service =
+                MessagingService(
+                    repository = repository,
+                    notificationPublisher = notifications,
+                    messageReviewRiskSignalPublisher = riskSignals,
+                    messageBroadcaster = broadcaster,
+                    messageMediaGateway = FakeMessageMediaGateway(),
+                )
+            val detail =
+                service.createDirectConversation(
+                    senderId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+            val assetId = UUID.randomUUID().toString()
+            val key = UUID.randomUUID().toString()
+            val held =
+                service.sendMediaMessage(
+                    senderId,
+                    conversationId,
+                    com.pynapli.shared.network.dto.SendMediaMessageRequestDto(
+                        mediaAssetId = assetId,
+                        body = "add me t.me/someone telegram",
+                        clientIdempotencyKey = key,
+                    ),
+                )
+            assertEquals("held", held.status)
+            repository.markRemoved(UUID.fromString(held.messageId))
+
+            val firstDelta = async { withTimeoutOrNull(300) { broadcaster.deltas.first() } }
+            delay(10)
+            val keyless =
+                service.sendMediaMessage(
+                    senderId,
+                    conversationId,
+                    com.pynapli.shared.network.dto.SendMediaMessageRequestDto(
+                        mediaAssetId = assetId,
+                        body = "add me t.me/someone telegram",
+                    ),
+                )
+            val keyed =
+                service.sendMediaMessage(
+                    senderId,
+                    conversationId,
+                    com.pynapli.shared.network.dto.SendMediaMessageRequestDto(
+                        mediaAssetId = assetId,
+                        body = "add me t.me/someone telegram",
+                        clientIdempotencyKey = key,
+                    ),
+                )
+
+            assertEquals(held.messageId, keyless.messageId)
+            assertEquals(held.messageId, keyed.messageId)
+            // A moderator-removed original replays as deleted, so the sender's client drops it.
+            assertEquals("deleted", keyless.deliveryStatus)
+            assertEquals("deleted", keyed.deliveryStatus)
+            assertNull(firstDelta.await())
+            assertEquals(emptyList(), notifications.events)
+            // The hold's risk signal was recorded once, by the original send only.
+            assertEquals(1, riskSignals.events.size)
+            assertEquals(1, repository.messagesSnapshot(conversationId).size)
+        }
+
+    @Test
+    fun keyedReplayOfAVisibleTextMessagePublishesNothingNew() =
+        runBlocking {
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000e3")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000e4")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val notifications = RecordingNotificationPublisher()
+            val service = MessagingService(repository = repository, notificationPublisher = notifications)
+            val detail =
+                service.createDirectConversation(
+                    senderId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val request = SendMessageRequestDto(body = "Hey there", clientIdempotencyKey = UUID.randomUUID().toString())
+
+            val sent = service.sendMessage(senderId, detail.conversation.conversationId, request)
+            val pushesAfterSend = notifications.events.size
+            val replay = service.sendMessage(senderId, detail.conversation.conversationId, request)
+
+            assertEquals(sent.messageId, replay.messageId)
+            assertEquals(pushesAfterSend, notifications.events.size)
+        }
+
+    @Test
+    fun reusedTextInsideStartedChatsDoesNotHoldALaterFirstMessage() =
+        runBlocking {
+            // RT-4 review: only first messages are fingerprinted, so in-chat reuse never feeds the duplicate hold.
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000e5")
+            val targets = (6..9).map { UUID.fromString("00000000-0000-0000-0000-0000000000e$it") }
+            val repository = InMemoryMessagingRepository(targets.toSet())
+            val service = MessagingService(repository, clock = fixedMessageClock())
+            val conversations =
+                targets.map { target ->
+                    service.createDirectConversation(
+                        senderId,
+                        CreateDirectConversationRequestDto(targetUserId = target.toString()),
+                    )
+                }
+            conversations.take(3).forEachIndexed { index, detail ->
+                service.sendMessage(senderId, detail.conversation.conversationId, SendMessageRequestDto(listOf("Hello you", "Lovely photos", "Fancy a drink")[index]))
+                service.sendMessage(senderId, detail.conversation.conversationId, SendMessageRequestDto("me, last night"))
+            }
+
+            val first =
+                service.sendMessage(
+                    senderId,
+                    conversations.last().conversation.conversationId,
+                    SendMessageRequestDto("me, last night"),
+                )
+
+            assertEquals("visible", first.status)
+            assertEquals(emptyList(), repository.reviewQueue)
+        }
 }
 
 private fun restrictedRiskPolicy(tier: String = "quarantine"): RiskPolicyService =
@@ -1050,6 +1368,7 @@ private class InMemoryMessagingRepository(
     private val partnerInvitesByConversation = mutableMapOf<UUID, PartnerChatInviteRecord>()
     private val expiryByParticipant = mutableMapOf<Pair<UUID, UUID>, Int?>()
     private val mediaRevealsByMessage = mutableMapOf<UUID, MutableSet<UUID>>()
+    private val mediaSends = mutableMapOf<UUID, UUID>()
     private var nextConversationIndex = 1
     private var nextMessageIndex = 1
     private var nextInviteIndex = 1
@@ -1273,6 +1592,9 @@ private class InMemoryMessagingRepository(
         pixelWidth: Int?,
         pixelHeight: Int?,
         body: String,
+        moderationStatus: String,
+        bodyFingerprint: String?,
+        safetyReason: String?,
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
     ): MessageRecord? {
@@ -1282,6 +1604,22 @@ private class InMemoryMessagingRepository(
                     it.participants.any { p -> p.userId == userId && p.status == ConversationParticipantStatus.ACTIVE }
             }
         if (!isParticipant) return null
+        if (clientIdempotencyKey != null) {
+            val existing =
+                messagesByConversation[conversationId].orEmpty().firstOrNull {
+                    it.senderUserId == userId && idempotencyKeys[it.messageId] == clientIdempotencyKey
+                }
+            if (existing != null) return existing.asReplay()
+        }
+        // RT-4 (R5): mirrors the V171 ledger, one message per chat photo; the sender's own retry in the
+        // same conversation gets the original.
+        mediaSends[mediaAssetId]?.let { sentId ->
+            val original = messagesByConversation.values.flatten().firstOrNull { it.messageId == sentId }
+            if (original != null && original.senderUserId == userId && original.conversationId == conversationId) {
+                return original.asReplay()
+            }
+            throw MessagingException("MEDIA_ALREADY_SENT")
+        }
         val record =
             MessageRecord(
                 messageId = messageIdFactory(),
@@ -1289,8 +1627,8 @@ private class InMemoryMessagingRepository(
                 senderUserId = userId,
                 body = body,
                 createdAt = Instant.parse("2026-04-24T18:00:08Z"),
-                status = "visible",
-                deliveryStatus = "sent",
+                status = moderationStatus,
+                deliveryStatus = if (moderationStatus == MessageModerationStatus.HELD) "held_for_review" else "sent",
                 mediaAssetId = mediaAssetId,
                 mediaContentType = contentType,
                 mediaWidth = pixelWidth,
@@ -1298,7 +1636,31 @@ private class InMemoryMessagingRepository(
                 mediaRevealedByViewer = true,
             )
         messagesByConversation.getOrPut(conversationId) { mutableListOf() }.add(record)
+        mediaSends[mediaAssetId] = record.messageId
+        messageFingerprints[record.messageId] = bodyFingerprint
+        if (clientIdempotencyKey != null) idempotencyKeys[record.messageId] = clientIdempotencyKey
+        if (moderationStatus == MessageModerationStatus.HELD && safetyReason != null) {
+            reviewQueue +=
+                ReviewQueueItem(
+                    messageId = record.messageId,
+                    senderUserId = userId,
+                    conversationId = conversationId,
+                    reason = safetyReason,
+                )
+        }
         return record
+    }
+
+    override suspend fun isMediaAssetAlreadySent(
+        userId: UUID,
+        conversationId: UUID,
+        mediaAssetId: UUID,
+        clientIdempotencyKey: String?,
+    ): Boolean {
+        val messageId = mediaSends[mediaAssetId] ?: return false
+        val original = messagesByConversation.values.flatten().firstOrNull { it.messageId == messageId } ?: return true
+        val ownRetry = original.senderUserId == userId && original.conversationId == conversationId
+        return !ownRetry
     }
 
     override suspend fun recordMediaReveal(
@@ -1447,7 +1809,7 @@ private class InMemoryMessagingRepository(
                 messagesByConversation[conversationId].orEmpty().firstOrNull {
                     it.senderUserId == userId && idempotencyKeys[it.messageId] == clientIdempotencyKey
                 }
-            if (existing != null) return existing
+            if (existing != null) return existing.asReplay()
         }
 
         val messageIndex = nextMessageIndex++
@@ -1517,7 +1879,12 @@ private class InMemoryMessagingRepository(
     override suspend fun hasSentMessageInConversation(
         userId: UUID,
         conversationId: UUID,
-    ): Boolean = messagesByConversation[conversationId].orEmpty().any { message -> message.senderUserId == userId }
+    ): Boolean =
+        messagesByConversation[conversationId].orEmpty().any { message ->
+            message.senderUserId == userId &&
+                message.messageType == "user" &&
+                message.status == MessageModerationStatus.VISIBLE
+        }
 
     override suspend fun countRecentMessagesByFingerprint(
         userId: UUID,
@@ -1531,6 +1898,26 @@ private class InMemoryMessagingRepository(
                     message.createdAt >= since &&
                     messageFingerprints[message.messageId] == bodyFingerprint
             }
+
+    /** A moderator removing a held message (JdbcMessageModerationRepository sets `removed`). */
+    fun markRemoved(messageId: UUID) {
+        messagesByConversation.replaceAll { _, messages ->
+            messages.map { if (it.messageId == messageId) it.copy(status = "removed") else it }.toMutableList()
+        }
+    }
+
+    /** Mirrors `replayDeliveryStatus`: a moderator-removed original replays as deleted. */
+    private fun MessageRecord.asReplay(): MessageRecord =
+        copy(
+            replayed = true,
+            deliveryStatus =
+                when {
+                    deletedAt != null -> "deleted"
+                    status == MessageModerationStatus.HELD -> "held_for_review"
+                    status == MessageModerationStatus.VISIBLE -> "sent"
+                    else -> "deleted"
+                },
+        )
 
     fun messagesSnapshot(conversationId: String): List<MessageRecord> = messagesByConversation[UUID.fromString(conversationId)].orEmpty().toList()
 

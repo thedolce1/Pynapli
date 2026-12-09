@@ -348,7 +348,9 @@ interface SwipeRepository {
      * Pineapple Like (`consumed_inventory_id IS NOT NULL`) the implementation
      * MUST refund the matching `premium_inventory` row atomically inside the
      * same transaction as the action's rewound_at update — `SwipeService.rewind`
-     * relies on this to keep inventory accounting consistent.
+     * relies on this to keep inventory accounting consistent. RT-4 (R7): except a
+     * Pineapple Like that carried a note, which was delivered when recorded and is
+     * never refunded.
      */
     suspend fun rewindSwipeAction(
         actionId: UUID,
@@ -594,6 +596,9 @@ data class SwipeRewindCandidateRecord(
      * the rewind must refund this row atomically with the action rollback.
      */
     val consumedInventoryId: UUID? = null,
+    // RT-4 review (R7): a Pineapple Like that carried a note; its rewind refunds nothing, and the
+    // response says so (SwipeRewindResponseDto.pineappleRefunded).
+    val hadNote: Boolean = false,
 )
 
 data class MatchRecord(

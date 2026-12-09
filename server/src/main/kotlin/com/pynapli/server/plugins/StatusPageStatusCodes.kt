@@ -234,6 +234,7 @@ internal fun messagingStatusFor(code: String): HttpStatusCode =
         "MEDIA_NOT_AVAILABLE" -> HttpStatusCode.ServiceUnavailable
         "PARTNER_INVITE_ALREADY_SENT",
         "PARTNER_ALREADY_IN_CONVERSATION",
+        "MEDIA_ALREADY_SENT",
         -> HttpStatusCode.Conflict
         "INVALID_MESSAGE_EXPIRY",
         "INVALID_MEDIA",
@@ -389,6 +390,7 @@ internal fun moderationStatusFor(code: String): HttpStatusCode =
         "MODERATION_REASON_TOO_LONG",
         "INVALID_REVIEW_LIMIT",
         "INVALID_REPORT_REVIEW_STATUS",
+        "INVALID_REPORT_LANE",
         "INVALID_APPEAL_REVIEW_STATUS",
         "INVALID_APPEAL_OUTCOME",
         "APPEAL_ADMIN_NOTE_TOO_LONG",

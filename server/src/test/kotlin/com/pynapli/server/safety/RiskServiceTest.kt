@@ -72,6 +72,34 @@ class RiskServiceTest {
     }
 
     @Test
+    fun reportScoringPolicyCountsOnlyQualifiedReportersInEveryCategory() {
+        // RT-4 (R8): an unqualified reporter adds nothing, in every category (age is confirmed at sign-up,
+        // so there is no carve-out: a report counts only when its reporter qualifies).
+        val policy = ReportScoringPolicy()
+        assertEquals(
+            30,
+            policy.countedDelta(currentScore = 0, requestedDelta = 30, duplicate = false, distinctReporters = 2, countsTowardRisk = true),
+        )
+        assertEquals(
+            0,
+            policy.countedDelta(currentScore = 0, requestedDelta = 30, duplicate = false, distinctReporters = 2, countsTowardRisk = false),
+        )
+    }
+
+    @Test
+    fun reportScoringPolicyCapsOneReporterAndCountsOneTenureOnlyReporter() {
+        // RT-4 review: one reporter's total stops at their largest single report; tenure-only reporters
+        // count once toward the quarantine minimum.
+        val policy = ReportScoringPolicy()
+        assertEquals(30, policy.reporterCapped(counted = 30, reporterPriorCounted = 0))
+        assertEquals(0, policy.reporterCapped(counted = 25, reporterPriorCounted = 30))
+        assertEquals(20, policy.reporterCapped(counted = 35, reporterPriorCounted = 15))
+        assertEquals(1, policy.quarantineReporterCount(fullReporters = 0, tenureOnlyReporters = 3))
+        assertEquals(2, policy.quarantineReporterCount(fullReporters = 1, tenureOnlyReporters = 3))
+        assertEquals(2, policy.quarantineReporterCount(fullReporters = 2, tenureOnlyReporters = 0))
+    }
+
+    @Test
     fun recordRateLimitHitStoresActionSignal() =
         runBlocking {
             val repository = InMemoryRiskRepository()

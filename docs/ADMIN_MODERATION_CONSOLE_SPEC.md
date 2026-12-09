@@ -54,7 +54,12 @@ Moderation priority: (1) underage / CSAM / imminent harm, (2) threats, violence,
 ## Rules per area
 
 - **Reports:** protect the reporter's identity from the reported user. Moderators see enough evidence
-  to act, no more.
+  to act, no more. **Lanes (RT-4, 2026-12-08):** within each status the list puts the severe lane first:
+  `underage_user`, `harassment_or_threats` and `non_consensual_content`, only when the
+  reporter qualified for risk points (contact or tenure, TRUST_AND_SAFETY_SPEC; reports from before RT-4
+  count as qualified). An unqualified "severe" report sorts by age with the rest, so a throwaway flood
+  can't jump the queue. `GET /v1/admin/reports?lane=severe|normal` lists one lane only (omitted: both;
+  anything else is `INVALID_REPORT_LANE`, 400), so a flood in one lane never hides the other.
 - **Held messages:** only suspicious or risky messages are held; clean users' normal messages are
   never delayed by the queue.
 - **Risk:** don't expose detection thresholds widely; show tiers rather than exact scores where

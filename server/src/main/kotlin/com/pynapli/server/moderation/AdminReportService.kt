@@ -10,9 +10,13 @@ class AdminReportService(
         limitText: String?,
         actorId: String,
         reason: String,
+        laneText: String? = null,
     ): List<AdminReportRecord> {
         val status = statusText?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "open"
         if (status !in LIST_STATUSES) throw ModerationException("INVALID_REPORT_REVIEW_STATUS")
+        // RT-4 review: `severe` or `normal` lists one lane, so a flood in one never hides the other.
+        val lane = laneText?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (lane != null && lane !in LIST_LANES) throw ModerationException("INVALID_REPORT_LANE")
         val limit =
             limitText
                 ?.takeIf { it.isNotBlank() }
@@ -24,6 +28,7 @@ class AdminReportService(
             limit = limit,
             actorId = actorId.normalizedActorIdOrThrow(),
             reason = reason.normalizedReasonOrThrow(),
+            lane = lane,
         )
     }
 
@@ -88,5 +93,6 @@ class AdminReportService(
         private const val DEFAULT_REPORT_REVIEW_LIMIT = 50
         private const val MAX_REPORT_REVIEW_LIMIT = 100
         private val LIST_STATUSES = setOf("open", "under_review", "resolved", "dismissed", "all")
+        private val LIST_LANES = setOf("severe", "normal")
     }
 }

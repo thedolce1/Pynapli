@@ -3,6 +3,7 @@ package com.pynapli.server.messaging
 import com.pynapli.server.db.inTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.sql.Connection
 import java.sql.SQLException
 import java.util.UUID
 import javax.sql.DataSource
@@ -120,35 +121,171 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
     pixelWidth: Int?,
     pixelHeight: Int?,
     body: String,
+    moderationStatus: String,
+    bodyFingerprint: String?,
+    safetyReason: String?,
     clientIdempotencyKey: String?,
     messageIdFactory: () -> UUID,
 ): MessageRecord? =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             if (!connection.isActiveParticipant(userId, conversationId)) return@withContext null
+            // An idempotent replay returns the original message before the photo's one-send rule is read,
+            // so a retried send of the same photo is never refused as a reuse.
             clientIdempotencyKey?.let { key ->
                 connection.findMessageByIdempotencyKey(userId, conversationId, key)?.let { return@withContext it }
             }
-            connection.inTransaction {
-                val message =
-                    insertMediaMessage(
-                        messageId = messageIdFactory(),
-                        userId = userId,
-                        conversationId = conversationId,
-                        mediaAssetId = mediaAssetId,
-                        contentType = contentType,
-                        pixelWidth = pixelWidth,
-                        pixelHeight = pixelHeight,
-                        body = body,
-                        clientIdempotencyKey = clientIdempotencyKey,
-                    )
-                // Ends a match's new-matches rail item for both people, with the message.
-                consumeMatchInInbox(conversationId, senderUserId = userId)
-                touchConversationAt(conversationId, message.createdAt, causedByUserId = userId)
-                message
+            // The same sender sending the same photo into the same conversation again (a retry that lost its
+            // response, with or without a key) gets the original message back rather than a refusal.
+            connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId)?.let { return@withContext it }
+            try {
+                connection.inTransaction {
+                    val message =
+                        insertMediaMessage(
+                            messageId = messageIdFactory(),
+                            userId = userId,
+                            conversationId = conversationId,
+                            mediaAssetId = mediaAssetId,
+                            contentType = contentType,
+                            pixelWidth = pixelWidth,
+                            pixelHeight = pixelHeight,
+                            body = body,
+                            moderationStatus = moderationStatus,
+                            bodyFingerprint = bodyFingerprint,
+                            safetyReason = safetyReason,
+                            clientIdempotencyKey = clientIdempotencyKey,
+                        )
+                    // RT-4 (R5): a chat photo goes out in exactly one message. The ledger's primary key is
+                    // the authority; a second send of the same asset rolls the whole message back.
+                    if (!bindMediaAssetToMessage(mediaAssetId, message.messageId)) {
+                        throw MessagingException(MEDIA_ALREADY_SENT)
+                    }
+                    if (moderationStatus == MessageModerationStatus.HELD && safetyReason != null) {
+                        insertMessageReviewQueue(
+                            messageId = message.messageId,
+                            senderUserId = userId,
+                            conversationId = conversationId,
+                            reason = safetyReason,
+                        )
+                    }
+                    // A visible message ends a match's new-matches rail item for both people, with the
+                    // message; a held one waits for release, as text does.
+                    if (moderationStatus == MessageModerationStatus.VISIBLE) consumeMatchInInbox(conversationId, senderUserId = userId)
+                    touchConversationAt(conversationId, message.createdAt, causedByUserId = userId)
+                    message
+                }
+            } catch (error: SQLException) {
+                // Two sends racing with the same idempotency key: the loser meets the key's unique index
+                // and returns the winner's message, as the text path does.
+                if (clientIdempotencyKey != null && error.sqlState == JdbcMessagingRepositoryDefaults.UniqueViolationSqlState) {
+                    this@sendMessagingMediaMessage.connection.use { lookup ->
+                        lookup.findMessageByIdempotencyKey(userId, conversationId, clientIdempotencyKey)
+                    } ?: throw error
+                } else {
+                    throw error
+                }
+            } catch (error: MessagingException) {
+                // Two sends of the same photo racing: the loser's own retry gets the winner's message;
+                // anyone else's stays refused.
+                if (error.code == MEDIA_ALREADY_SENT) {
+                    connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId) ?: throw error
+                } else {
+                    throw error
+                }
             }
         }
     }
+
+/**
+ * RT-4 (R5): binds [mediaAssetId] to [messageId] in `message_media_sends` (V171). False when the asset
+ * already went out in another message.
+ */
+private fun Connection.bindMediaAssetToMessage(
+    mediaAssetId: UUID,
+    messageId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        INSERT INTO message_media_sends (media_asset_id, message_id)
+        VALUES (?, ?)
+        ON CONFLICT (media_asset_id) DO NOTHING
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, mediaAssetId)
+        statement.setObject(2, messageId)
+        statement.executeUpdate() > 0
+    }
+
+/**
+ * RT-4 (R5): [userId]'s own message in [conversationId] that sent [mediaAssetId], if the photo went out
+ * there (a retried send is answered with it). Delivery status mirrors the stored moderation status.
+ */
+private fun Connection.findOwnSentMediaMessage(
+    userId: UUID,
+    conversationId: UUID,
+    mediaAssetId: UUID,
+): MessageRecord? =
+    prepareStatement(
+        """
+        SELECT messages.id, messages.conversation_id, messages.sender_user_id, messages.body, messages.created_at,
+               messages.moderation_status, messages.deleted_at, messages.message_type, messages.media_asset_id,
+               $MESSAGE_REPLAY_MEDIA_COLUMNS
+        FROM message_media_sends s
+        JOIN messages ON messages.id = s.message_id
+        WHERE s.media_asset_id = ?
+          AND messages.sender_user_id = ?
+          AND messages.conversation_id = ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, mediaAssetId)
+        statement.setObject(2, userId)
+        statement.setObject(3, conversationId)
+        statement.executeQuery().use { rs ->
+            if (!rs.next()) {
+                null
+            } else {
+                rs.toMessageRecord(deliveryStatus = rs.replayDeliveryStatus()).withReplayMedia(rs)
+            }
+        }
+    }
+
+/**
+ * RT-4 (R5): whether [mediaAssetId] already went out in a message other than [userId]'s own message in
+ * [conversationId] (a retry of that same send, answered with the original by the send itself).
+ */
+internal suspend fun DataSource.isMessagingMediaAssetSpent(
+    userId: UUID,
+    conversationId: UUID,
+    mediaAssetId: UUID,
+): Boolean =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT m.sender_user_id, m.conversation_id
+                    FROM message_media_sends s
+                    LEFT JOIN messages m ON m.id = s.message_id
+                    WHERE s.media_asset_id = ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, mediaAssetId)
+                    statement.executeQuery().use { rs ->
+                        if (!rs.next()) {
+                            false
+                        } else {
+                            val ownRetry =
+                                rs.getObject("sender_user_id", UUID::class.java) == userId &&
+                                    rs.getObject("conversation_id", UUID::class.java) == conversationId
+                            !ownRetry
+                        }
+                    }
+                }
+        }
+    }
+
+/** RT-4 (R5): the chat photo already went out in another message; a chat photo is sent once. */
+internal const val MEDIA_ALREADY_SENT = "MEDIA_ALREADY_SENT"
 
 internal suspend fun DataSource.recordMessagingMediaReveal(
     userId: UUID,

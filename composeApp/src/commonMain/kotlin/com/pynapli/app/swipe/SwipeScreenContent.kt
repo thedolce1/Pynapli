@@ -224,7 +224,7 @@ internal fun SwipeScreenContent(
 
             Spacer(Modifier.height(16.dp))
             if (state.errorMessage != null && state.cards.isNotEmpty()) {
-                SwipeInlineError(message = state.errorMessage)
+                SwipeInlineError(message = state.errorMessage, code = state.errorCode)
                 Spacer(Modifier.height(8.dp))
             }
             if (state.pendingActionCount > 0) {

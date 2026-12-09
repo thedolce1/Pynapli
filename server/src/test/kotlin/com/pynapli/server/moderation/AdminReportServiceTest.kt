@@ -27,6 +27,23 @@ class AdminReportServiceTest {
         }
 
     @Test
+    fun listReportsPassesALaneAndRejectsAnUnknownOne() =
+        runBlocking {
+            // RT-4 review: the normal lane is reachable on its own.
+            val repository = RecordingAdminReportRepository()
+            val service = AdminReportService(repository)
+
+            service.listReports(statusText = "open", limitText = null, actorId = "moderator-1", reason = "queue review", laneText = " Normal ")
+            assertEquals("normal", repository.lastLane)
+
+            val error =
+                assertFailsWith<ModerationException> {
+                    service.listReports(statusText = "open", limitText = null, actorId = "moderator-1", reason = "queue review", laneText = "urgent")
+                }
+            assertEquals("INVALID_REPORT_LANE", error.code)
+        }
+
+    @Test
     fun resolveReportRequiresReason() =
         runBlocking {
             val service = AdminReportService(RecordingAdminReportRepository())
@@ -121,6 +138,7 @@ private class RecordingAdminReportRepository(
 ) : AdminReportRepository {
     var lastActorId: String? = null
     var lastReason: String? = null
+    var lastLane: String? = null
     var resolveRemoveMediaCalled: Boolean = false
 
     override suspend fun listReports(
@@ -128,7 +146,9 @@ private class RecordingAdminReportRepository(
         limit: Int,
         actorId: String,
         reason: String,
+        lane: String?,
     ): List<AdminReportRecord> {
+        lastLane = lane
         lastActorId = actorId
         lastReason = reason
         return emptyList()

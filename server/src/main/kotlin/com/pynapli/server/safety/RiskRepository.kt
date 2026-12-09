@@ -76,6 +76,17 @@ interface RiskRepository {
  * - with fewer than [quarantineMinDistinctReporters] distinct reporters in the window, a report can
  *   lift the score to [singleReporterCeiling] at most (just under quarantine);
  * - with more, to [reportCeiling] at most (just under terminate). Terminate needs a moderator.
+ * RT-4 (red team R8, report brigading): a report adds risk points only from a qualified reporter, one
+ * with prior contact with the reported person (a match, a visible message from them, or a like, Spark or
+ * album request from them) or with [reporterMinTenure] of account age and photo verification. Every
+ * category follows this rule, an underage report included: age is confirmed at sign-up, as on Tinder and
+ * Grindr, and an underage report goes to moderators like any other (founder 2026-12-08). Reporters count as distinct only on distinct devices. An uncounted report is still stored, in
+ * the moderation queue and in the ledger at zero weight.
+ * RT-4 review: the tenure path needs a reporter outside quarantine and terminate, and at most
+ * [maxTenureOnlyReporters] tenure-only reporter counts toward [quarantineMinDistinctReporters], so
+ * quarantine needs a reporter with contact. Linked partners count as one reporter, and so do
+ * reporters that share a device. One reporter's counted points against one target in the
+ * window stop at their largest single counted report ([reporterCapped]), not the sum across categories.
  * Other risk signals (media scans, rate limits, location, devices) are unaffected.
  */
 data class ReportScoringPolicy(
@@ -83,15 +94,34 @@ data class ReportScoringPolicy(
     val quarantineMinDistinctReporters: Int = 2,
     val singleReporterCeiling: Int = 69,
     val reportCeiling: Int = 89,
+    val reporterMinTenure: java.time.Duration = java.time.Duration.ofDays(7),
+    val maxTenureOnlyReporters: Int = 1,
 ) {
+    /**
+     * RT-4 review: what this report may add given what the same reporter already added against the same
+     * person in the window ([reporterPriorCounted]): their total stops at their largest single counted
+     * report.
+     */
+    fun reporterCapped(
+        counted: Int,
+        reporterPriorCounted: Int,
+    ): Int = (counted - reporterPriorCounted.coerceAtLeast(0)).coerceAtLeast(0)
+
+    /** RT-4 review: distinct reporters toward the quarantine minimum; tenure-only ones count at most once. */
+    fun quarantineReporterCount(
+        fullReporters: Int,
+        tenureOnlyReporters: Int,
+    ): Int = fullReporters + minOf(tenureOnlyReporters, maxTenureOnlyReporters)
+
     /** The delta to apply for a report given the current score and what the window already holds. */
     fun countedDelta(
         currentScore: Int,
         requestedDelta: Int,
         duplicate: Boolean,
         distinctReporters: Int,
+        countsTowardRisk: Boolean = true,
     ): Int {
-        if (duplicate || requestedDelta <= 0) return 0
+        if (!countsTowardRisk || duplicate || requestedDelta <= 0) return 0
         val ceiling = if (distinctReporters >= quarantineMinDistinctReporters) reportCeiling else singleReporterCeiling
         return (minOf(currentScore + requestedDelta, ceiling) - currentScore).coerceAtLeast(0)
     }

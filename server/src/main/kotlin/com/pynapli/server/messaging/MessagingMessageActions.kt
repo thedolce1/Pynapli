@@ -57,7 +57,9 @@ internal class MessagingMessageActions(
                 conversationId = conversationId,
                 body = body,
                 moderationStatus = safetyDecision.moderationStatus,
-                bodyFingerprint = safetyDecision.bodyFingerprint,
+                // RT-4 review: only a first message is fingerprinted, so ordinary reuse inside started
+                // chats never feeds the first-message duplicate hold.
+                bodyFingerprint = safetyDecision.bodyFingerprint.takeIf { isFirstMessage },
                 safetyReason = safetyDecision.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
@@ -70,6 +72,8 @@ internal class MessagingMessageActions(
                 readReceiptCache = mutableMapOf(),
             )
 
+        // RT-4 review: a replay answers with the original, which already published whatever it could.
+        if (messageRecord.replayed) return message
         if (message.status == MessageModerationStatus.HELD) {
             recordHeldMessageRiskSignal(userId, message, safetyDecision)
             return message
@@ -106,6 +110,22 @@ internal class MessagingMessageActions(
         conversationGuard.requireMessagingAllowed(detail.conversation, userId)
         requireFirstMessageStillAllowed(userId, conversationId)
 
+        // RT-4 (R5): a photo as the first message passes the same first-message gates as text: the
+        // first-message rate limit here, and the link / duplicate hold on its caption below. All before
+        // the asset is prepared (which marks it ready), so a refused send changes nothing.
+        val isFirstMessage = !repository.hasSentMessageInConversation(userId, conversationId)
+        if (isFirstMessage && rateLimitService?.check(userId, RateLimitedAction.FIRST_MESSAGE)?.allowed == false) {
+            throw MessagingException("RATE_LIMITED")
+        }
+        // RT-4 (R5): a chat photo goes out once. Read here so a reuse is refused before any work; the
+        // send transaction's ledger row (V171) stays the authority for races.
+        if (repository.isMediaAssetAlreadySent(userId, conversationId, mediaAssetId, clientIdempotencyKey)) {
+            throw MessagingException(MEDIA_ALREADY_SENT)
+        }
+        // An empty caption has nothing to hold, and every caption-less photo would share one fingerprint
+        // (the third would be held as a duplicate), so only a caption is judged and fingerprinted.
+        val safetyDecision = if (caption.isEmpty()) null else evaluateMessageSafety(userId, caption, isFirstMessage)
+
         val prepared =
             gateway.prepareOutboundMedia(userId, mediaAssetId)
                 ?: throw MessagingException("INVALID_MEDIA")
@@ -119,11 +139,25 @@ internal class MessagingMessageActions(
                 pixelWidth = prepared.pixelWidth,
                 pixelHeight = prepared.pixelHeight,
                 body = caption,
+                moderationStatus = safetyDecision?.moderationStatus ?: MessageModerationStatus.VISIBLE,
+                bodyFingerprint = safetyDecision?.bodyFingerprint?.takeIf { isFirstMessage },
+                safetyReason = safetyDecision?.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
         val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
         val message = dtoMapper.toDto(record = messageRecord, viewerUserId = userId, conversation = conversation)
+        // RT-4 review: a replay (a keyed retry, or the sender's own keyless retry of this photo) answers
+        // with the original and publishes nothing: no delta, no push, no act toward the recipient. The
+        // original send already published if it was visible. A replay of a held, moderator-removed or
+        // deleted message is answered with that message as stored (the sender's own; the canonical
+        // refetch shows what is left of it) and is never turned into a fresh notification.
+        if (messageRecord.replayed) return message
+        if (message.status == MessageModerationStatus.HELD) {
+            // Held like text: no delta, no push; the recipient sees nothing until a moderator releases it.
+            safetyDecision?.let { recordHeldMessageRiskSignal(userId, message, it) }
+            return message
+        }
         publishCreatedMessage(userId, conversationId, message, conversation?.participants.orEmpty())
         return message
     }

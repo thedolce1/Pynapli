@@ -55,6 +55,7 @@ private fun Connection.findLatestRewindableActionRow(
                sa.target_user_id,
                sa.action,
                sa.consumed_inventory_id,
+               sa.note_text IS NOT NULL AS had_note,
                COALESCE(NULLIF(p.display_name, ''), 'New member') AS display_name,
                p.display_age,
                p.bio,
@@ -264,6 +265,7 @@ private fun Connection.findLatestRewindableActionRow(
                     targetUserId = rs.getObject("target_user_id", UUID::class.java),
                     action = rs.getString("action"),
                     consumedInventoryId = rs.getObject("consumed_inventory_id", UUID::class.java),
+                    hadNote = rs.getBoolean("had_note"),
                     card =
                         SwipeCardRecord(
                             userId = rs.getObject("target_user_id", UUID::class.java),

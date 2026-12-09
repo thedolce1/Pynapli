@@ -10,6 +10,7 @@ import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.EntitlementPolicy
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.SubscriptionTier
+import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.SwipeRewindResponseDto
 import java.time.Clock
 import java.util.UUID
@@ -161,6 +162,9 @@ internal class SwipeRewindAction(
             SwipeRewindResponseDto(
                 rewound = true,
                 deckSessionId = deckSession.deckSessionId,
+                // RT-4 review (R7): a noted Pineapple Like was delivered when recorded, so its unit stays
+                // spent; the app says so once. Null for anything that isn't a Pineapple Like.
+                pineappleRefunded = if (candidate.action == SwipeAction.PINEAPPLE_LIKE) !candidate.hadNote else null,
                 card =
                     dtoMapper.cardToDto(
                         card = card,

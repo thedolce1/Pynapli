@@ -30,6 +30,7 @@ fun Application.configureAdminReportRoutes(
                         limitText = call.request.queryParameters["limit"],
                         actorId = actor.actorId,
                         reason = reason,
+                        laneText = call.request.queryParameters["lane"],
                     )
                 call.respond(AdminReportListDto(items = reports.map { it.toDto() }))
             }

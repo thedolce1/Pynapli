@@ -291,34 +291,41 @@ internal suspend fun accountsShareDeviceImpl(
     dataSource: DataSource,
     userIdA: UUID,
     userIdB: UUID,
+): Boolean = dataSource.withConnection { connection -> connection.accountsShareDevice(userIdA, userIdB) }
+
+/**
+ * Whether the two accounts share a device: a signup device hash or a session device id. Never returns or
+ * logs the device value. On an open connection, so a caller inside a transaction (RT-4 report scoring,
+ * JdbcRiskRepository) reuses it without a second pooled connection.
+ */
+internal fun Connection.accountsShareDevice(
+    userIdA: UUID,
+    userIdB: UUID,
 ): Boolean =
-    dataSource.withConnection { connection ->
-        connection
-            .prepareStatement(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM account_device_links d1
-                    JOIN account_device_links d2 ON d2.device_hash = d1.device_hash
-                    WHERE d1.user_id = ?
-                      AND d2.user_id = ?
-                ) OR EXISTS (
-                    SELECT 1
-                    FROM user_sessions s1
-                    JOIN user_sessions s2 ON s2.device_id = s1.device_id
-                    WHERE s1.user_id = ?
-                      AND s2.user_id = ?
-                      AND s1.device_id IS NOT NULL
-                      AND btrim(s1.device_id) <> ''
-                )
-                """.trimIndent(),
-            ).use { statement ->
-                statement.setObject(1, userIdA)
-                statement.setObject(2, userIdB)
-                statement.setObject(3, userIdA)
-                statement.setObject(4, userIdB)
-                statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
-            }
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM account_device_links d1
+            JOIN account_device_links d2 ON d2.device_hash = d1.device_hash
+            WHERE d1.user_id = ?
+              AND d2.user_id = ?
+        ) OR EXISTS (
+            SELECT 1
+            FROM user_sessions s1
+            JOIN user_sessions s2 ON s2.device_id = s1.device_id
+            WHERE s1.user_id = ?
+              AND s2.user_id = ?
+              AND s1.device_id IS NOT NULL
+              AND btrim(s1.device_id) <> ''
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userIdA)
+        statement.setObject(2, userIdB)
+        statement.setObject(3, userIdA)
+        statement.setObject(4, userIdB)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
 /**

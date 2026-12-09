@@ -1042,6 +1042,120 @@ class MessagingRepositoryIntegrationTest {
             assertEquals(false, senderView.mediaRevealedByViewer)
         }
 
+    @Test
+    fun chatPhotoIsBoundToOneMessageAndHeldCaptionIsQueued() =
+        runBlocking {
+            // RT-4 (R5): V171's ledger binds a chat photo to one message; a held first photo is queued.
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008d1")
+            val first = UUID.fromString("00000000-0000-0000-0000-0000000008d2")
+            val second = UUID.fromString("00000000-0000-0000-0000-0000000008d3")
+            dataSource.insertUserWithProfile(sender, "Sender")
+            dataSource.insertUserWithProfile(first, "First")
+            dataSource.insertUserWithProfile(second, "Second")
+            val repository =
+                JdbcMessagingRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+            val firstConversation = repository.getOrCreateDirectConversation(sender, first, origin = "grid")!!
+            val secondConversation = repository.getOrCreateDirectConversation(sender, second, origin = "grid")!!
+            val assetId = UUID.fromString("00000000-0000-0000-0000-0000000008d9")
+            dataSource.insertMessageMediaAsset(sender, assetId)
+
+            val held =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = firstConversation.conversationId,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "find me on telegram",
+                    moderationStatus = MessageModerationStatus.HELD,
+                    bodyFingerprint = "fp",
+                    safetyReason = MessageSafetyReason.LINK_FIRST_MESSAGE,
+                    clientIdempotencyKey = "key-1",
+                )!!
+            assertEquals(MessageModerationStatus.HELD, held.status)
+            assertEquals(1, dataSource.countReviewQueueRows(held.messageId))
+            // The recipient sees nothing of a held photo.
+            assertEquals(
+                0,
+                repository
+                    .getConversationDetail(first, firstConversation.conversationId, limit = 10)!!
+                    .messages
+                    .size,
+            )
+
+            // A replay of the same send is not a reuse, and returns the original.
+            assertEquals(false, repository.isMediaAssetAlreadySent(sender, firstConversation.conversationId, assetId, "key-1"))
+            val replay =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = firstConversation.conversationId,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "find me on telegram",
+                    clientIdempotencyKey = "key-1",
+                )!!
+            assertEquals(held.messageId, replay.messageId)
+            // RT-4 review: a replay says so (the service publishes nothing for it) and carries the photo's facts.
+            assertEquals(false, held.replayed)
+            assertEquals(true, replay.replayed)
+            assertEquals("image/jpeg", replay.mediaContentType)
+            val keylessRetry =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = firstConversation.conversationId,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "find me on telegram",
+                )!!
+            assertEquals(held.messageId, keylessRetry.messageId)
+            assertEquals(true, keylessRetry.replayed)
+            assertEquals("image/jpeg", keylessRetry.mediaContentType)
+
+            // Any other send of the same photo is refused, and nothing is written.
+            assertEquals(true, repository.isMediaAssetAlreadySent(sender, secondConversation.conversationId, assetId, null))
+            val error =
+                assertFailsWith<MessagingException> {
+                    repository.sendMediaMessage(
+                        userId = sender,
+                        conversationId = secondConversation.conversationId,
+                        mediaAssetId = assetId,
+                        contentType = "image/jpeg",
+                        pixelWidth = 800,
+                        pixelHeight = 600,
+                        body = "",
+                    )
+                }
+            assertEquals("MEDIA_ALREADY_SENT", error.code)
+            assertEquals(
+                0,
+                repository
+                    .getConversationDetail(sender, secondConversation.conversationId, limit = 10)!!
+                    .messages
+                    .size,
+            )
+        }
+
+    private fun DataSource.countReviewQueueRows(messageId: UUID): Int =
+        connection.use { connection ->
+            connection.prepareStatement("SELECT count(*) FROM message_review_queue WHERE message_id = ?").use { statement ->
+                statement.setObject(1, messageId)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
+            }
+        }
+
     private fun DataSource.insertMessageMediaAsset(
         ownerUserId: UUID,
         mediaAssetId: UUID,

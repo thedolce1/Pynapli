@@ -19,10 +19,18 @@ import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 
 @Composable
-internal fun SwipeInlineError(message: String) {
+internal fun SwipeInlineError(
+    message: String,
+    code: String? = null,
+) {
     Text(
         text = message,
-        color = MaterialTheme.colorScheme.error,
+        color =
+            if (isInformationalSwipeNotice(code)) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.error
+            },
         style = MaterialTheme.typography.bodySmall,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),

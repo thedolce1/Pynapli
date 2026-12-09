@@ -270,7 +270,10 @@ internal fun Connection.rewindSwipeActionTransaction(
                     return false
                 }
 
-        refundPremiumInventory(rewoundAction.consumedInventoryId, rewoundAt)
+        // RT-4 (R7): a Pineapple Like that carried a note was delivered the moment it was recorded (the
+        // target's deck, Likes You and Activity show the note at once), so rewinding it undoes the swipe
+        // but never gives the unit back: otherwise one unit could deliver a note again and again.
+        if (!rewoundAction.hadNote) refundPremiumInventory(rewoundAction.consumedInventoryId, rewoundAt)
         insertDeckSession(session)
         insertDeckCards(listOf(card))
         commit()
@@ -348,7 +351,7 @@ private fun Connection.markSwipeActionRewound(
               WHERE sr.reporter_user_id = sa.actor_user_id
                 AND sr.reported_user_id = sa.target_user_id
           )
-        RETURNING sa.consumed_inventory_id
+        RETURNING sa.consumed_inventory_id, sa.note_text IS NOT NULL AS had_note
         """.trimIndent(),
     ).use { statement ->
         statement.setTimestamp(1, Timestamp.from(rewoundAt))
@@ -359,6 +362,7 @@ private fun Connection.markSwipeActionRewound(
             if (rs.next()) {
                 RewoundSwipeAction(
                     consumedInventoryId = rs.getObject("consumed_inventory_id", UUID::class.java),
+                    hadNote = rs.getBoolean("had_note"),
                 )
             } else {
                 null
@@ -387,6 +391,8 @@ private fun Connection.refundPremiumInventory(
 
 private data class RewoundSwipeAction(
     val consumedInventoryId: UUID?,
+    // RT-4 (R7): the rewound action was a Pineapple Like with a note (already delivered: no refund).
+    val hadNote: Boolean,
 )
 
 private fun Connection.createMatchForMutualPositiveSwipe(

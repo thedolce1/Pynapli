@@ -324,6 +324,25 @@ Message media rules:
 - Each participant reveals media independently in multi-person threads.
 - Linked partner does not inherit photo or album access.
 - Photos are not saved to device by default.
+- **A photo as a first message (RT-4, red team R5, 2026-12-08)** passes the same first-message gates as
+  text: the first-message rate limit, and the link / contact-handle / duplicate hold on its caption (a
+  held photo is queued for review and shown to no one but its sender until released, exactly like held
+  text). An empty caption is not judged or fingerprinted, so caption-less photos never trip the
+  duplicate rule. All before the asset is prepared, so a refused send changes nothing.
+- **A chat photo goes out once (RT-4, R5).** An uploaded chat photo is bound to the one message that
+  sent it (V171 `message_media_sends`, primary key on the asset, written in the send transaction); any
+  other send of it is `MEDIA_ALREADY_SENT` (409), while the sender's own retry into the same conversation (any idempotency key)
+  gets the original message back. Rows sent before V171 bind each asset to its earliest message. A purged
+  message leaves its asset spent.
+- **A replay publishes nothing (RT-4 review).** Any send answered with an earlier message (an
+  idempotency-key replay of text or a photo, or the sender's own keyless retry of a photo) returns that
+  message as stored, with the photo's content type and size, and sends no delta, no push and records no
+  act toward the recipient: the original send already published whatever it could. A replay of a held,
+  moderator-removed or deleted message is answered the same way (the sender's own message; the canonical
+  refetch shows what is left of it), never as a fresh notification.
+- **Only first messages are fingerprinted (RT-4 review).** `body_fingerprint` is stored only on a first
+  message (text or caption), so reusing words inside started chats never feeds the 24-hour
+  first-message duplicate hold.
 
 ## Message States
 

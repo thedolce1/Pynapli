@@ -116,6 +116,8 @@ internal fun Connection.hasSentMessageInConversation(
              AND cp.invitation_status = 'active'
             WHERE m.conversation_id = ?
               AND m.sender_user_id = ?
+              AND m.message_type = 'user'
+              AND m.moderation_status = 'visible'
         )
         """.trimIndent(),
     ).use { statement ->

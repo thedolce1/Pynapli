@@ -21,6 +21,8 @@ data class SwipeDeckUi(
 data class SwipeRewindUi(
     val deckSessionId: String,
     val card: SwipeCardDto,
+    // RT-4 (R7): false when the rewound Pineapple Like carried a note, so its unit stayed spent.
+    val pineappleRefunded: Boolean? = null,
 )
 
 @Immutable
