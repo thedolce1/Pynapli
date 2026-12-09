@@ -282,20 +282,21 @@ class CoupleVerificationIntegrationTest {
                 (0 until 24).map { index ->
                     dataSource.insertVerificationUser("M$index").also { member ->
                         repeat(random.nextInt(0, 5)) { photo ->
-                            dataSource.addProfilePhoto(
-                                member,
-                                sortOrder = random.nextInt(0, 3),
-                                moderationStatus = listOf("approved", "approved", "approved", "pending", "held").random(random),
-                                processingStatus = listOf("ready", "ready", "ready", "processing").random(random),
-                                // Ties on sort order and added_at are part of the rule.
-                                addedAt = base.plusSeconds(random.nextLong(0, 3) * 60 + photo % 2),
-                            ).also { asset ->
-                                when (random.nextInt(0, 6)) {
-                                    0 -> dataSource.execute("UPDATE media_album_items SET removed_at = now() WHERE media_asset_id = ?", asset)
-                                    1 -> dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", asset)
-                                    else -> Unit
+                            dataSource
+                                .addProfilePhoto(
+                                    member,
+                                    sortOrder = random.nextInt(0, 3),
+                                    moderationStatus = listOf("approved", "approved", "approved", "pending", "held").random(random),
+                                    processingStatus = listOf("ready", "ready", "ready", "processing").random(random),
+                                    // Ties on sort order and added_at are part of the rule.
+                                    addedAt = base.plusSeconds(random.nextLong(0, 3) * 60 + photo % 2),
+                                ).also { asset ->
+                                    when (random.nextInt(0, 6)) {
+                                        0 -> dataSource.execute("UPDATE media_album_items SET removed_at = now() WHERE media_asset_id = ?", asset)
+                                        1 -> dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", asset)
+                                        else -> Unit
+                                    }
                                 }
-                            }
                         }
                         if (random.nextBoolean()) dataSource.addPrivatePhoto(member)
                     }
@@ -517,8 +518,7 @@ private fun DataSource.linkIsCoupleVerified(
         rows == 2
     }
 
-private fun DataSource.profileVerifiedAt(userId: UUID): Instant? =
-    single("SELECT verified_at FROM profiles WHERE user_id = ?", userId) { rs -> rs.getTimestamp(1)?.toInstant() }
+private fun DataSource.profileVerifiedAt(userId: UUID): Instant? = single("SELECT verified_at FROM profiles WHERE user_id = ?", userId) { rs -> rs.getTimestamp(1)?.toInstant() }
 
 private fun DataSource.latestCoupleAttemptId(userId: UUID): UUID =
     single(
@@ -526,11 +526,8 @@ private fun DataSource.latestCoupleAttemptId(userId: UUID): UUID =
         userId,
     ) { rs -> rs.getObject(1, UUID::class.java) }
 
-private fun DataSource.attemptStatus(attemptId: UUID): String =
-    single("SELECT status FROM photo_verifications WHERE id = ?", attemptId) { rs -> rs.getString(1) }
+private fun DataSource.attemptStatus(attemptId: UUID): String = single("SELECT status FROM photo_verifications WHERE id = ?", attemptId) { rs -> rs.getString(1) }
 
-private fun DataSource.attemptSelfieId(attemptId: UUID): UUID? =
-    single("SELECT media_asset_id FROM photo_verifications WHERE id = ?", attemptId) { rs -> rs.getObject(1, UUID::class.java) }
+private fun DataSource.attemptSelfieId(attemptId: UUID): UUID? = single("SELECT media_asset_id FROM photo_verifications WHERE id = ?", attemptId) { rs -> rs.getObject(1, UUID::class.java) }
 
-private fun DataSource.mainProfilePhoto(userId: UUID): UUID? =
-    single("SELECT pynapli_main_profile_photo(?)", userId) { rs -> rs.getObject(1, UUID::class.java) }
+private fun DataSource.mainProfilePhoto(userId: UUID): UUID? = single("SELECT pynapli_main_profile_photo(?)", userId) { rs -> rs.getObject(1, UUID::class.java) }

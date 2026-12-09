@@ -25,8 +25,7 @@ internal class KtorVerificationApi(
 
     override suspend fun getPhotoVerificationStatus(couple: Boolean): AppResult<PhotoVerificationStatusDto> = support.authGet(photoBase(couple))
 
-    override suspend fun requestPhotoVerificationChallenge(couple: Boolean): AppResult<PhotoVerificationStatusDto> =
-        support.authPost("${photoBase(couple)}/challenge")
+    override suspend fun requestPhotoVerificationChallenge(couple: Boolean): AppResult<PhotoVerificationStatusDto> = support.authPost("${photoBase(couple)}/challenge")
 
     override suspend fun createPhotoVerificationUpload(
         request: CreatePhotoVerificationUploadRequestDto,

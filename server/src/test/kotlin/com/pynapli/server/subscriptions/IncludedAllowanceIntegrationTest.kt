@@ -404,7 +404,9 @@ class IncludedAllowanceIntegrationTest {
             // The accept writes the database's now(), so this test's clock starts at the real time.
             val realClock = SteppingClock(Instant.now())
             val realService = SubscriptionService(repository = repository, clock = realClock, entitlementCacheTtl = Duration.ZERO)
-            val links = com.pynapli.server.profilelink.JdbcProfileLinkRepository(dataSource)
+            val links =
+                com.pynapli.server.profilelink
+                    .JdbcProfileLinkRepository(dataSource)
             val subscriber = user()
             val partner = user()
             subscribe(subscriber, SubscriptionTier.SELECT, startsAt = realClock.instant())
@@ -421,7 +423,14 @@ class IncludedAllowanceIntegrationTest {
                 subscriber,
                 partner,
             )
-            assertEquals(5, realService.getInventory(partner).balances.first { it.inventoryType == PremiumInventoryType.PINEAPPLE_LIKE }.quantity)
+            assertEquals(
+                5,
+                realService
+                    .getInventory(partner)
+                    .balances
+                    .first { it.inventoryType == PremiumInventoryType.PINEAPPLE_LIKE }
+                    .quantity,
+            )
 
             // Unlink, then the subscriber invites: the partner's row is now the reciprocal upsert,
             // which used to keep the old acceptance time.

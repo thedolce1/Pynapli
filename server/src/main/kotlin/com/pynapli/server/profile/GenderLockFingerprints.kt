@@ -462,6 +462,5 @@ internal object DeletionSafetySeal {
 
     private fun keyOf(fingerprint: GenderLockFingerprint): SecretKeySpec = SecretKeySpec(decoder.decode(fingerprint.sealKey), "AES")
 
-    private fun associatedData(fingerprint: GenderLockFingerprint): ByteArray =
-        "deletion-seal:${fingerprint.kind}:${fingerprint.fingerprint}".toByteArray(Charsets.UTF_8)
+    private fun associatedData(fingerprint: GenderLockFingerprint): ByteArray = "deletion-seal:${fingerprint.kind}:${fingerprint.fingerprint}".toByteArray(Charsets.UTF_8)
 }

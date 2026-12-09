@@ -145,8 +145,7 @@ class JdbcSocialIdentityRepository(
 
     override suspend fun emailHasAccount(emailHash: String): Boolean = dataSource.withConnection { connection -> connection.addressHasAccount(emailHash) }
 
-    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean =
-        dataSource.withConnection { connection -> connection.canonicalAddressIsBanned(emailCanonicalHash) }
+    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean = dataSource.withConnection { connection -> connection.canonicalAddressIsBanned(emailCanonicalHash) }
 
     override suspend fun createAccount(
         userId: UUID,
