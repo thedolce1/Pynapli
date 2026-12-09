@@ -103,7 +103,10 @@ final class AppState {
                                    websocketBaseUrl: "wss://api.pynapli.com",
                                    environment: .prod)
         graph = IosPynapliEntry.shared.createGraph(config: config, installId: KeychainInstallId.value())
+        // Before the first startRealtime(): it sets graph.onSilentLocationFixWanted (step 4, LOC-1).
+        locationBridge = LocationBridge(graph: graph)
     }
+    let locationBridge: LocationBridge
 }
 
 struct ComposeRoot: UIViewControllerRepresentable {
@@ -111,7 +114,7 @@ struct ComposeRoot: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         IosPynapliEntry.shared.createViewController(
             graph: state.graph,
-            onUseCurrentLocation: { LocationBridge.shared.requestOneShotFix(state.graph) },
+            onUseCurrentLocation: { state.locationBridge.requestOneShotFix() }, // LOC-1 contract: step 4
             onPickMediaForAlbum: { kind in PhotoPicker.shared.present(for: kind) },
             onPickConversationPhoto: { PhotoPicker.shared.presentForConversation() },
             storePurchasesAvailable: false,
@@ -262,6 +265,83 @@ final class LocationWatch: NSObject, CLLocationManagerDelegate {
 
 Never log the fix. The common `ForegroundLocationFollower` applies eligibility, cell-only sends, the
 changed-cell rule and the 45 s throttle, so none of that belongs in Swift.
+
+**One-shot fix, silent heal and retry (LOC-1, Kotlin side written 2026-12-09, Swift side open).**
+Location is required at sign-up with no skip. Kotlin starts every fix itself (progress on screen, and
+the account guard `LocationStateHolder.beginFix`, so a fix that lands after a sign-out is dropped)
+and then asks Swift for it. The Swift contract:
+
+1. `onUseCurrentLocation` (the member's tap, passed to `createViewController`) may request
+   When-In-Use authorization; it is the only place that asks.
+2. `graph.onSilentLocationFixWanted` (the heal and the retry) **must never call
+   `requestWhenInUseAuthorization()`**. It checks `authorizationStatus` at call time: authorized, it
+   calls `requestLocation()`; otherwise it calls `graph.locationPermissionRefused()`. Kotlin's view of
+   the authorization can be stale (an "Allow Once" grant lapses in the background).
+3. Every call of either ends in exactly one of `graph.locationFixDelivered(...)`,
+   `graph.locationFixUnavailable()` (no fix, `didFailWithError`, services off) or
+   `graph.locationPermissionRefused()` (`.denied` / `.restricted`). A refusal is reported as
+   `markPermissionDenied(permanently = true)`: iOS never prompts twice, so the screens offer
+   "Open Settings".
+4. Push the authorization status with `graph.locationAuthorizationChanged(...)` at launch, from
+   `locationManagerDidChangeAuthorization`, **and each time the app becomes active**. A grant made in
+   Settings may arrive after `didBecomeActive`; Kotlin retries an unanswered ask on the edge to
+   granted, in the sign-up stepper too, and brings "Share my location" back.
+
+Without the hook the heal and the retry are no-ops on iOS (the tap still works). Untested sketch:
+
+```swift
+final class LocationBridge: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let graph: IosAppGraph
+    private var awaitingFix = false
+    init(graph: IosAppGraph) {
+        self.graph = graph
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        graph.onSilentLocationFixWanted = { [weak self] in self?.fixIfAuthorized() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in self?.pushStatus() }
+    }
+    // The tap (onUseCurrentLocation): the only place that may ask.
+    func requestOneShotFix() {
+        switch manager.authorizationStatus {
+        case .notDetermined: awaitingFix = true; manager.requestWhenInUseAuthorization()
+        default: fixIfAuthorized()
+        }
+    }
+    // The heal and the retry: never asks.
+    private func fixIfAuthorized() {
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways: awaitingFix = true; manager.requestLocation()
+        default: graph.locationPermissionRefused()
+        }
+    }
+    private func pushStatus() {
+        let status = manager.authorizationStatus
+        graph.locationAuthorizationChanged(authorizedWhenInUse: status == .authorizedWhenInUse || status == .authorizedAlways)
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        pushStatus()
+        guard awaitingFix, manager.authorizationStatus != .notDetermined else { return }
+        fixIfAuthorized() // answers the tap's prompt: a fix, or the refusal
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard awaitingFix, let fix = locations.last else { return }
+        awaitingFix = false
+        graph.locationFixDelivered(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude,
+                                   horizontalAccuracyMeters: fix.horizontalAccuracy)
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard awaitingFix else { return }
+        awaitingFix = false
+        graph.locationFixUnavailable()
+    }
+}
+```
+
+The watch above and this bridge can share one `CLLocationManager`; keep the watch's fixes going to
+`foregroundLocationFix` and only the one-shot's to `locationFixDelivered`.
 
 ### 5. StoreKit 2 (~2–3 days, can follow first release)
 Implement `StorePurchaseGateway` against StoreKit 2 and verify receipts server-side. The server

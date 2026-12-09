@@ -244,6 +244,8 @@ class PynapliCommonGraph(
                 travelLocationStateHolder.state.value.browse
                     ?.city
             },
+            // LOC-1: a deck refused for lack of a location heals silently, as the Grid's refusal does.
+            onLocationRequired = gridStateHolder::markServerLocationMissing,
         )
 
     val storeStateHolder =
@@ -340,6 +342,11 @@ class PynapliCommonGraph(
                 inSignupStepper = onboardingStateHolder?.state?.map { it.active } ?: flowOf(false),
                 appVisible = gridStateHolder.appVisible,
             )
+        // LOC-1: every fix is tied to the account signed in when it started (LocationStateHolder.beginFix).
+        locationStateHolder.bindAccount {
+            authStateHolder.state.value.session
+                ?.userId
+        }
         return PynapliAppGraph(
             authStateHolder = authStateHolder,
             appSettingsStateHolder = appSettingsStateHolder,

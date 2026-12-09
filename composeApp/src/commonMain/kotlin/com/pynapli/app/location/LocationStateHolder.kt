@@ -68,6 +68,38 @@ class LocationStateHolder(
     private var epoch = 0
 
     /**
+     * The signed-in account's id, or null while signed out. Bound once by the app graph
+     * ([bindAccount]); unbound (tests, a holder used on its own) every fix counts as the same account.
+     */
+    private var accountSource: () -> String? = { UNBOUND_ACCOUNT }
+
+    /** Wires the account check of [beginFix] / [isCurrent] to the session. Called once by the app graph. */
+    fun bindAccount(source: () -> String?) {
+        accountSource = source
+    }
+
+    /**
+     * LOC-1, the one guard every shell's fix goes through (Android, iOS, web, desktop). A fix can take
+     * seconds (two providers at 15 s each on Android, a browser prompt, CoreLocation): starting one
+     * records the signed-in account and this holder's [epoch]. When the answer lands, [submitAndRefresh]
+     * and the `mark*` calls given the ticket drop it if the member signed out (or another account signed
+     * in) meanwhile, so a fix is never sent for the wrong account or while signed out, and a late
+     * failure never writes an error onto the next account's fresh state. Null while signed out: take no
+     * fix. [visible] fixes show progress ([beginUpdate]); the heal and the retry are visible too.
+     */
+    fun beginFix(visible: Boolean = true): LocationFixTicket? {
+        val account = accountSource() ?: return null
+        if (visible) beginUpdate()
+        return LocationFixTicket(epoch = epoch, account = account)
+    }
+
+    /** Same account still signed in, and no sign-out since [ticket] was issued. */
+    fun isCurrent(ticket: LocationFixTicket): Boolean = ticket.epoch == epoch && accountSource() == ticket.account
+
+    /** A null ticket is a caller with no fix of its own to check (the tests, the foreground watch). */
+    private fun stale(ticket: LocationFixTicket?): Boolean = ticket != null && !isCurrent(ticket)
+
+    /**
      * Signed out (or the session died): forget the previous account's location, so the next account
      * on this device gets its own Location step and its first fix is always sent. Without this the
      * movement anchor would drop a fix under 250 m from where the last account stood, and the
@@ -78,32 +110,77 @@ class LocationStateHolder(
         lastSubmittedDeviceLocation = null
         lastSentAtMillis = null
         _checkInHeartbeat.value = false
+        servicesOffNoticeDismissed = false
         _state.value = LocationUiState()
     }
 
+    /** The member closed the services-off banner: it stays away until sign-out. */
+    private var servicesOffNoticeDismissed = false
+
     fun beginUpdate() {
         _state.update { current ->
-            current.copy(isUpdating = true, errorMessage = null, blockedReason = null)
+            current.copy(isUpdating = true, errorMessage = null, blockedReason = null, permissionDenied = false)
         }
+    }
+
+    /**
+     * LOC-1 services-off banner. The shell calls this on each return to the foreground with whether the
+     * banner is wanted ([servicesOffNoticeWanted]); it shows unless the member closed it this session.
+     * Separate from [markServicesOff], which answers a member's own ask (error copy, Open Settings) and
+     * would otherwise leak into the location-required card and the retry on return.
+     */
+    fun setServicesOffNotice(wanted: Boolean) {
+        _state.update { current -> current.copy(servicesOffNotice = wanted && !servicesOffNoticeDismissed) }
+    }
+
+    fun dismissServicesOffNotice() {
+        servicesOffNoticeDismissed = true
+        _state.update { current -> current.copy(servicesOffNotice = false) }
     }
 
     /**
      * The OS (or browser) said no. [permanently] when asking again would not show a prompt (Android
      * "Don't allow" twice or "Don't ask again", a browser that remembers the block): the screen then
-     * offers the way to Settings instead of a button that can no longer ask.
+     * offers the way to Settings instead of a button that can no longer ask. Dropped when [ticket] is
+     * stale ([beginFix]).
      */
-    fun markPermissionDenied(permanently: Boolean = false) {
+    fun markPermissionDenied(
+        permanently: Boolean = false,
+        ticket: LocationFixTicket? = null,
+    ) {
+        if (stale(ticket)) return
         _state.update { current ->
             current.copy(
                 isUpdating = false,
                 errorMessage = "Location permission is required to load nearby profiles.",
                 blockedReason = if (permanently) LocationBlockedReason.PermissionBlocked else null,
+                permissionDenied = true,
             )
         }
     }
 
-    /** Device location services are switched off (no provider at all), so no app can get a fix. */
-    fun markServicesOff() {
+    /**
+     * LOC-1: the permission is granted again (iOS reports it from `locationManagerDidChangeAuthorization`).
+     * A "blocked for good" from an earlier refusal no longer holds, so the screens offer Share again
+     * instead of Settings only. The error stays, so the ask still counts as unanswered and the retry
+     * on return answers it.
+     */
+    fun permissionGrantedAgain() {
+        _state.update { current ->
+            if (current.blockedReason == LocationBlockedReason.PermissionBlocked || current.permissionDenied) {
+                current.copy(
+                    blockedReason = current.blockedReason.takeIf { it != LocationBlockedReason.PermissionBlocked },
+                    permissionDenied = false,
+                )
+            } else {
+                current
+            }
+        }
+    }
+
+    /** Device location services are switched off for the whole device, so no app can get a fix. */
+    fun markServicesOff(ticket: LocationFixTicket? = null) {
+        if (stale(ticket)) return
         _state.update { current ->
             current.copy(
                 isUpdating = false,
@@ -113,11 +190,20 @@ class LocationStateHolder(
         }
     }
 
-    fun markUnavailable() {
+    /**
+     * No fix came back (no provider answered in time, the browser had none). [message] says what to
+     * check; the Location step then offers "Try again" (LOC-1: never a skip). Dropped when [ticket] is
+     * stale ([beginFix]).
+     */
+    fun markUnavailable(
+        ticket: LocationFixTicket? = null,
+        message: String = LOCATION_UNAVAILABLE_MESSAGE,
+    ) {
+        if (stale(ticket)) return
         _state.update { current ->
             current.copy(
                 isUpdating = false,
-                errorMessage = "Current location is not available yet.",
+                errorMessage = message,
                 blockedReason = null,
             )
         }
@@ -134,7 +220,7 @@ class LocationStateHolder(
     ): LocationUpdateResult {
         if (!silent) {
             _state.update { current ->
-                current.copy(isUpdating = true, errorMessage = null, blockedReason = null)
+                current.copy(isUpdating = true, errorMessage = null, blockedReason = null, permissionDenied = false)
             }
         }
 
@@ -175,6 +261,7 @@ class LocationStateHolder(
                         // Location works now (back from Settings, say): drop any stale denial copy.
                         errorMessage = null,
                         blockedReason = null,
+                        permissionDenied = false,
                     )
                 }
                 LocationUpdateResult(submitted = true, gridRefresh = gridRefresh)
@@ -205,6 +292,7 @@ class LocationStateHolder(
     }
 
     companion object {
+        private const val UNBOUND_ACCOUNT = ""
         private const val SMALL_MOVEMENT_THRESHOLD_METERS = 250.0
         private const val LARGE_MOVEMENT_THRESHOLD_METERS = 1_000.0
 
@@ -221,7 +309,11 @@ class LocationStateHolder(
 suspend fun LocationStateHolder.submitAndRefresh(
     location: DeviceLocation,
     grid: GridStateHolder,
+    ticket: LocationFixTicket? = null,
 ): LocationUpdateResult {
+    // LOC-1: the fix was started for an account that is no longer the one signed in (or nobody is):
+    // drop it, sending nothing and writing nothing (sign-out already reset this holder).
+    if (ticket != null && !isCurrent(ticket)) return LocationUpdateResult(submitted = false, gridRefresh = GridLocationRefresh.None)
     val result = submitLocation(location)
     when (result.gridRefresh) {
         GridLocationRefresh.None -> Unit
@@ -246,6 +338,15 @@ suspend fun LocationStateHolder.refreshInBackground(
     if (result.gridRefresh != GridLocationRefresh.None) grid.load(quiet = true)
     return result
 }
+
+/** What [LocationStateHolder.beginFix] hands a shell: the account and session a running fix belongs to. */
+class LocationFixTicket internal constructor(
+    internal val epoch: Int,
+    internal val account: String,
+)
+
+/** No fix came back. The Location step shows it with "Try again". */
+const val LOCATION_UNAVAILABLE_MESSAGE = "We couldn't get your location. Check that location is on, then try again."
 
 data class LocationUpdateResult(
     val submitted: Boolean,

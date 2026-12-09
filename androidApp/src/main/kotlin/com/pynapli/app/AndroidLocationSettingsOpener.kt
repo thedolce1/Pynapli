@@ -9,8 +9,10 @@ import com.pynapli.app.location.LocationSettingsTarget
 
 /**
  * Opens Android's own location screens for a member who blocked location for good or switched
- * location services off. Coming back from them fires `onStart`, whose resume refresh sends a fresh
- * fix when the permission is now granted.
+ * location services off (and for the Grid's services-off banner). Coming back from them fires
+ * `onStart`, which retries the unanswered ask on its own when the permission is now granted (LOC-1:
+ * `locationRetryOnReturnAllowed`): the Location step moves on, the Grid loads. Android has no deep
+ * link to the permission sub-page, so a permanent refusal opens the app's details page.
  */
 class AndroidLocationSettingsOpener(
     private val activity: Activity,

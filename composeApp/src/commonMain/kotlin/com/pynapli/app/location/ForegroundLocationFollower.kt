@@ -21,8 +21,9 @@ import kotlin.time.Duration.Companion.seconds
  * browser's `watchPosition`) hands its fixes to [onFix] and nothing else. The rules live here, once:
  *
  * - Each fix passes [allowed] first ([silentLocationRefreshAllowed]: signed in, no sign-up stepper,
- *   the permission already granted, the server already holding a location for this account). A
- *   member who never shared is never sent on another account's grant.
+ *   the permission already granted, the server already holding a location for this account). An
+ *   account the server holds no location for is healed by one visible fix instead
+ *   ([silentLocationHealAllowed]); the watch starts after the next live Grid answer.
  * - It goes through the silent path ([LocationStateHolder.submitLocation] with `silent = true`), so
  *   only the snapped cell ever leaves the device, and only when the cell changed (and the move
  *   passed the 250 m floor). Nothing is shown, nothing is logged.
@@ -152,7 +153,7 @@ fun PynapliAppGraph.foregroundLocationFollower(
  * Whether a shell should run its foreground watch at all, apart from the OS permission (which each
  * shell checks itself): the account parts of [silentLocationRefreshAllowed], live. A shell starts its
  * watch while this is true and the app is in front with the permission granted, and stops it when
- * any of them flips, so a signed-out app or a member who never shared costs no location work.
+ * any of them flips, so a signed-out app or an account without a server location costs no watch.
  */
 fun PynapliAppGraph.foregroundLocationWatchEligible(): Flow<Boolean> =
     combine(

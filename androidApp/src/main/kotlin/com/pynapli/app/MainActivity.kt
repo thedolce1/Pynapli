@@ -23,17 +23,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.location.LocationManagerCompat
 import com.pynapli.app.location.AndroidDestinationMapRenderer
 import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.DeviceLocation
 import com.pynapli.app.location.ForegroundLocationFollower
+import com.pynapli.app.location.LocationFixTicket
 import com.pynapli.app.location.LocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.location.foregroundLocationFollower
 import com.pynapli.app.location.foregroundLocationWatchEligible
+import com.pynapli.app.location.locationRetryOnReturnAllowed
 import com.pynapli.app.location.refreshInBackground
+import com.pynapli.app.location.servicesOffNoticeWanted
+import com.pynapli.app.location.silentLocationHealAllowed
+import com.pynapli.app.location.silentLocationHealWanted
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.location.submitAndRefresh
 import com.pynapli.app.media.MediaAlbumKindUi
@@ -47,10 +54,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
     // The DI graph (SQLDelight open + 5 Ktor clients + ~25 state holders) is built off the main
@@ -63,6 +75,21 @@ class MainActivity : ComponentActivity() {
     private var isStarted = false
     private var pendingDeepLinkIntent: Intent? = null
     private var pendingLocationSignal: CancellationSignal? = null
+
+    // LOC-1: the running one-shot fix (each enabled provider in turn, bounded); onStop and sign-out
+    // cancel it.
+    private var pendingFixJob: Job? = null
+
+    // The ticket of a fix that answers an ask the member can see (the Location step, the Grid or Swipe
+    // card, a heal or a retry), so a fix cut short by onStop is marked unanswered and asked again on
+    // return. Null for the silent resume fix.
+    private var pendingFixTicket: LocationFixTicket? = null
+
+    // LOC-1: whether Android would have shown a rationale before the permission dialog, and when the
+    // dialog was launched. Only "true before, false after" (the second "Don't allow") or a result that
+    // came back with no dialog shown counts as blocked for good; a dismissed dialog is a plain refusal.
+    private var rationaleBeforeAsk: Boolean? = null
+    private var permissionAskLaunchedAt = 0L
     private var realtimeJobs: List<Job> = emptyList()
 
     // G3-E foreground location watch: built with the graph, running only while started, eligible and
@@ -80,16 +107,24 @@ class MainActivity : ComponentActivity() {
                 submitCurrentLocation()
                 updateLocationWatch()
             } else {
-                // Read after the dialog: no rationale to show for either permission now means Android
-                // will not ask again ("Don't allow" twice, or the dialog was skipped entirely because
-                // it already refused), so the screen offers Settings instead of a dead button. It is
-                // also false before the first ask, which is why it is never read up front.
-                val blockedForGood =
-                    !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
-                        !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+                // Blocked for good only when Android will not show the dialog again: the rationale went
+                // from true before the ask to false after it (the second "Don't allow", or "Don't ask
+                // again"), or the result came back so fast that no dialog was shown at all. A dismissed
+                // dialog (back, a tap outside) leaves the rationale as it was, so it stays a plain
+                // refusal and Share keeps asking. Unknown "before" (the activity was recreated during
+                // the dialog) also counts as plain.
+                val before = rationaleBeforeAsk
+                rationaleBeforeAsk = null
+                val noDialogShown = SystemClock.elapsedRealtime() - permissionAskLaunchedAt < NO_DIALOG_RESULT_MILLIS
+                val blockedForGood = (before == true && !locationRationaleShown()) || (before != null && noDialogShown)
                 appGraph?.pynapliAppGraph?.locationStateHolder?.markPermissionDenied(permanently = blockedForGood)
             }
         }
+
+    private fun locationRationaleShown(): Boolean =
+        shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+
     private val locationSettingsAccess by lazy {
         LocationSettingsAccess(opener = AndroidLocationSettingsOpener(this))
     }
@@ -213,6 +248,24 @@ class MainActivity : ComponentActivity() {
             }
             refreshLocationOnResume()
         }
+        // LOC-1: signing out (or another account signing in) cancels a running fix, so it can never be
+        // sent for the wrong account; the ticket check in submitAndRefresh covers one already landing.
+        activityScope.launch {
+            graph.authStateHolder.state
+                .map { it.session?.userId }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { cancelPendingFix() }
+        }
+        // LOC-1 silent heal: the Grid or Swipe answered LOCATION_REQUIRED (no server location: a first
+        // fix that failed, a sign-up resumed past the Location step) outside the stepper. With the
+        // permission already granted one fix is taken and sent, no dialog (refreshLocationOnResume
+        // checks it, and that no fix is already running).
+        activityScope.launch {
+            graph.pynapliAppGraph.silentLocationHealWanted().collect { wanted ->
+                if (wanted) refreshLocationOnResume()
+            }
+        }
         // Swap the boot splash for the real app last, once the graph's collaborators are wired.
         appGraphState.value = graph
     }
@@ -239,8 +292,9 @@ class MainActivity : ComponentActivity() {
         // The sockets were closed while stopped, so nothing that happened meanwhile arrived:
         // refetch the inbox, open chat, Activity, links, hub and an open Tonight feed.
         activityScope.launch { appGraph?.onAppForegrounded() }
-        // Moved while away? A fresh fix, sent only when its cell changed (also how coming back from
-        // the Settings screen the Location step opened picks up a newly granted permission).
+        // Back from Settings with location now allowed (or turned on)? The unanswered ask is retried on
+        // its own. Otherwise: no server location yet, the silent heal; moved while away, a fresh fix
+        // sent only when its cell changed. See refreshLocationOnResume.
         refreshLocationOnResume()
         // Keep following while in front (G3-E): a member on a streetcar sees the Grid move with them.
         updateLocationWatch()
@@ -263,6 +317,11 @@ class MainActivity : ComponentActivity() {
         appGraph?.appInForeground?.value = false
         pendingLocationSignal?.cancel()
         pendingLocationSignal = null
+        val cutShort = pendingFixTicket?.takeIf { pendingFixJob?.isActive == true }
+        if (cutShort != null) appGraph?.pynapliAppGraph?.locationStateHolder?.markUnavailable(cutShort)
+        pendingFixJob?.cancel()
+        pendingFixJob = null
+        pendingFixTicket = null
         locationWatch?.stop()
         locationFollower?.stop()
         realtimeJobs.forEach { it.cancel() }
@@ -273,6 +332,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         pendingLocationSignal?.cancel()
         pendingLocationSignal = null
+        pendingFixJob?.cancel()
+        pendingFixJob = null
         locationWatch?.stop()
         locationFollower?.stop()
         appGraph?.detachBillingActivity(this)
@@ -377,6 +438,8 @@ class MainActivity : ComponentActivity() {
             submitCurrentLocation()
         } else {
             appGraph?.pynapliAppGraph?.locationStateHolder?.beginUpdate()
+            rationaleBeforeAsk = locationRationaleShown()
+            permissionAskLaunchedAt = SystemClock.elapsedRealtime()
             locationPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -398,50 +461,119 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        locationStateHolder.beginUpdate()
+        // LOC-1: tied to the account signed in now; null (signed out) takes no fix at all.
+        val ticket = locationStateHolder.beginFix() ?: return
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = locationManager.enabledLocationProviders()
 
-        if (providers.isEmpty()) {
-            // Neither network nor GPS is enabled: location services are off for the whole device.
-            locationStateHolder.markServicesOff()
+        if (!LocationManagerCompat.isLocationEnabled(locationManager)) {
+            // The device-wide location switch is off: no app can get a fix.
+            locationStateHolder.markServicesOff(ticket)
             return
         }
 
-        val lastKnownLocation =
-            providers
-                .mapNotNull { provider ->
-                    runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
-                }.newestOrNull()
-
+        val lastKnownLocation = locationManager.newestLastKnownLocation()
         if (lastKnownLocation != null) {
-            submitDeviceLocation(lastKnownLocation)
+            submitDeviceLocation(lastKnownLocation, ticket)
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val signal = CancellationSignal()
-            pendingLocationSignal?.cancel()
-            pendingLocationSignal = signal
-            locationManager.getCurrentLocation(providers.first(), signal, mainExecutor) { currentLocation ->
-                if (pendingLocationSignal == signal) {
-                    pendingLocationSignal = null
-                }
-                if (currentLocation == null) {
-                    locationStateHolder.markUnavailable()
-                } else {
-                    submitDeviceLocation(currentLocation)
-                }
+        val providers = locationManager.fixProviders()
+        if (providers.isEmpty()) {
+            // Location is on but no provider can give a fix (a device with neither network nor GPS):
+            // Settings would show the switch already on, so this is "no fix", with Try again.
+            locationStateHolder.markUnavailable(ticket)
+            return
+        }
+
+        requestFreshFix(locationManager, providers, ticket) { currentLocation ->
+            if (currentLocation == null) {
+                locationStateHolder.markUnavailable(ticket)
+            } else {
+                submitDeviceLocation(currentLocation, ticket)
             }
-            return
         }
-
-        locationStateHolder.markUnavailable()
     }
 
-    private fun submitDeviceLocation(currentLocation: Location) {
+    /**
+     * LOC-1 reliable first fix: one cancellable one-shot request per enabled provider in turn
+     * ([fixProviders]: network, then GPS, then fused), each bounded by
+     * [FRESH_FIX_PROVIDER_TIMEOUT_MILLIS], so a network provider with no answer indoors no longer ends
+     * the ask while another could still give one. `LocationManagerCompat` makes the one-shot work
+     * below API 30 too (it was an instant "not available" there). onStop and sign-out cancel it.
+     * [onResult] gets null when no provider gave a fix in time. [ticket] is the visible ask's (null for
+     * the silent resume fix).
+     */
+    private fun requestFreshFix(
+        locationManager: LocationManager,
+        providers: List<String>,
+        ticket: LocationFixTicket?,
+        onResult: (Location?) -> Unit,
+    ) {
+        pendingFixJob?.cancel()
+        pendingLocationSignal?.cancel()
+        pendingFixTicket = ticket
+        pendingFixJob =
+            activityScope.launch {
+                var fix: Location? = null
+                for (provider in providers) {
+                    fix = withTimeoutOrNull(FRESH_FIX_PROVIDER_TIMEOUT_MILLIS) { currentLocationFrom(locationManager, provider) }
+                    if (fix != null) break
+                }
+                pendingLocationSignal = null
+                pendingFixJob = null
+                pendingFixTicket = null
+                onResult(fix)
+            }
+    }
+
+    /** LOC-1: sign-out (or another account) cancels a running fix; the holder's reset clears its state. */
+    private fun cancelPendingFix() {
+        pendingLocationSignal?.cancel()
+        pendingLocationSignal = null
+        pendingFixJob?.cancel()
+        pendingFixJob = null
+        pendingFixTicket = null
+    }
+
+    /** One provider's one-shot fix, or null; cancelling the caller cancels the OS request. */
+    @SuppressLint("MissingPermission")
+    private suspend fun currentLocationFrom(
+        locationManager: LocationManager,
+        provider: String,
+    ): Location? =
+        suspendCancellableCoroutine { continuation ->
+            val signal = CancellationSignal()
+            pendingLocationSignal = signal
+            continuation.invokeOnCancellation { signal.cancel() }
+            try {
+                LocationManagerCompat.getCurrentLocation(
+                    locationManager,
+                    provider,
+                    signal,
+                    ContextCompat.getMainExecutor(this),
+                ) { location: Location? ->
+                    if (continuation.isActive) continuation.resume(location)
+                }
+            } catch (_: SecurityException) {
+                // Revoked between the check and the call.
+                if (continuation.isActive) continuation.resume(null)
+            } catch (_: IllegalArgumentException) {
+                // The provider went away between the check and the call.
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+
+    private fun isFixPending(): Boolean = pendingFixJob?.isActive == true
+
+    private fun locationServicesOn(): Boolean = LocationManagerCompat.isLocationEnabled(getSystemService(Context.LOCATION_SERVICE) as LocationManager)
+
+    private fun submitDeviceLocation(
+        currentLocation: Location,
+        ticket: LocationFixTicket,
+    ) {
         val graph = appGraph ?: return
         activityScope.launch {
+            // Dropped inside when the account that asked is no longer the one signed in.
             graph.pynapliAppGraph.locationStateHolder.submitAndRefresh(
                 DeviceLocation(
                     latitude = currentLocation.latitude,
@@ -449,54 +581,57 @@ class MainActivity : ComponentActivity() {
                     accuracyMeters = currentLocation.accuracyMetersOrNull(),
                 ),
                 graph.pynapliAppGraph.gridStateHolder,
+                ticket,
             )
         }
     }
 
     /**
-     * Resume refresh (GRID_IMPLEMENTATION_SPEC, Location Strategy). Does nothing unless
-     * [silentLocationRefreshAllowed] holds (signed in, no sign-up stepper on screen, permission already
-     * granted, and the last live Grid answer showed the server already holds this account's location),
-     * location services are on and no fix is pending. Never prompts, never shows progress or errors,
-     * never logs the fix.
+     * What a return to the foreground does with location (GRID_IMPLEMENTATION_SPEC, Location Strategy;
+     * LOC-1). Never prompts: every branch needs the permission already granted.
+     * - The services-off banner is shown or cleared ([servicesOffNoticeWanted]).
+     * - An ask that ended without a location (a refusal, services off, no fix) is asked again, visibly,
+     *   now that the permission is granted ([locationRetryOnReturnAllowed]): coming back from Settings
+     *   on the Location step or the Grid card simply works, and the stale error and blocked reason go.
+     * - The server holds no location for this account ([silentLocationHealAllowed]): one visible fix,
+     *   sent with submitAndRefresh, no dialog.
+     * - Otherwise the silent refresh ([silentLocationRefreshAllowed]): no progress, no errors, sent only
+     *   on a new cell. Fixes are never logged.
      */
     private fun refreshLocationOnResume() {
         val graph = appGraph ?: return
-        if (!isStarted || pendingLocationSignal != null) return
-        if (!graph.pynapliAppGraph.silentLocationRefreshAllowed(hasLocationPermission())) return
-        takeResumeFix()
+        if (!isStarted) return
+        val app = graph.pynapliAppGraph
+        val granted = hasLocationPermission()
+        app.locationStateHolder.setServicesOffNotice(
+            app.servicesOffNoticeWanted(osPermissionGranted = granted, locationServicesOn = locationServicesOn()),
+        )
+        if (isFixPending()) return
+        when {
+            app.locationRetryOnReturnAllowed(granted) -> submitCurrentLocation()
+            app.silentLocationHealAllowed(granted) -> submitCurrentLocation()
+            app.silentLocationRefreshAllowed(granted) -> takeResumeFix()
+        }
     }
 
-    /** A recent last-known fix as is; otherwise one cancellable one-shot request (onStop cancels it). */
+    /** A recent last-known fix as is; otherwise the cancellable one-shot request (onStop cancels it). */
     @SuppressLint("MissingPermission")
     private fun takeResumeFix() {
-        if (!isStarted || pendingLocationSignal != null || !hasLocationPermission()) return
+        if (!isStarted || isFixPending() || !hasLocationPermission()) return
         val locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val providers = locationManager.enabledLocationProviders()
-        if (providers.isEmpty()) return
+        if (!LocationManagerCompat.isLocationEnabled(locationManager)) return
 
-        val lastKnownLocation =
-            providers
-                .mapNotNull { provider ->
-                    runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
-                }.newestOrNull()
+        val lastKnownLocation = locationManager.newestLastKnownLocation()
         val lastKnownAgeNanos = lastKnownLocation?.let { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos }
         if (lastKnownLocation != null && lastKnownAgeNanos != null && lastKnownAgeNanos < RESUME_FIX_MAX_AGE_NANOS) {
             refreshDeviceLocationSilently(lastKnownLocation)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val signal = CancellationSignal()
-            pendingLocationSignal = signal
-            locationManager.getCurrentLocation(providers.first(), signal, mainExecutor) { currentLocation ->
-                if (pendingLocationSignal == signal) {
-                    pendingLocationSignal = null
-                }
-                currentLocation?.let(::refreshDeviceLocationSilently)
-            }
-            return
+        val providers = locationManager.fixProviders()
+        if (providers.isEmpty()) return
+        requestFreshFix(locationManager, providers, ticket = null) { currentLocation ->
+            currentLocation?.let(::refreshDeviceLocationSilently)
         }
-        lastKnownLocation?.let(::refreshDeviceLocationSilently)
     }
 
     private fun refreshDeviceLocationSilently(currentLocation: Location) {
@@ -530,11 +665,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun LocationManager.enabledLocationProviders(): List<String> =
-        listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            .filter { provider ->
-                runCatching { isProviderEnabled(provider) }.getOrDefault(false)
+    /**
+     * The providers a one-shot fix is asked from, in order: network (fast indoors), GPS, then fused
+     * (API 31+, the only one on some devices without Play services). Only those present and enabled.
+     * Whether location is on at all is [LocationManagerCompat.isLocationEnabled], not this list.
+     */
+    private fun LocationManager.fixProviders(): List<String> {
+        val candidates =
+            buildList {
+                add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.GPS_PROVIDER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
             }
+        val present = runCatching { allProviders }.getOrDefault(emptyList())
+        return candidates.filter { provider ->
+            provider in present && runCatching { isProviderEnabled(provider) }.getOrDefault(false)
+        }
+    }
+
+    /**
+     * The newest last-known fix from any enabled provider, passive included (free: it only reads what
+     * another app already asked for). Passive is never asked for a fresh fix: it would just wait.
+     */
+    @SuppressLint("MissingPermission")
+    private fun LocationManager.newestLastKnownLocation(): Location? =
+        (fixProviders() + LocationManager.PASSIVE_PROVIDER)
+            .mapNotNull { provider ->
+                runCatching { getLastKnownLocation(provider) }.getOrNull()
+            }.newestOrNull()
 
     private fun Location.accuracyMetersOrNull(): Int? = if (hasAccuracy()) accuracy.toInt() else null
 
@@ -569,6 +727,14 @@ private const val TAG = "MainActivity"
 
 // A last-known fix younger than this is fresh enough for the resume refresh (no new GPS work).
 private const val RESUME_FIX_MAX_AGE_NANOS = 2L * 60 * 1_000_000_000
+
+// LOC-1: how long each provider gets for a one-shot fix before the next one is tried (network, GPS,
+// fused: three at most).
+private const val FRESH_FIX_PROVIDER_TIMEOUT_MILLIS = 15_000L
+
+// LOC-1: a permission result faster than this came back with no dialog shown (Android had already
+// stopped asking), so the refusal is blocked for good.
+private const val NO_DIALOG_RESULT_MILLIS = 300L
 
 // How long a cold start waits for the first live Grid answer before deciding on the resume refresh.
 private const val COLD_START_GRID_ANSWER_WAIT_MILLIS = 20_000L

@@ -66,15 +66,17 @@ import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Person
-import com.pynapli.app.location.LOCATION_SKIP_COST_COPY
+import com.pynapli.app.location.LocalLocationSettingsAccess
 import com.pynapli.app.location.LocationAccessHelp
 import com.pynapli.app.location.LocationUiState
+import com.pynapli.app.location.locationStepControls
 import com.pynapli.app.media.BEING_REVIEWED_LABEL
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.media.ownPreviewPhotos
 import com.pynapli.app.media.primaryOwnerProfilePhotoUrl
 import com.pynapli.app.profilehub.GENDER_LOCKED_NOTE
 import com.pynapli.shared.core.config.LegalLinks
+import com.pynapli.shared.network.dto.CurrentLocationDto
 import kotlinx.coroutines.delay
 
 /**
@@ -110,7 +112,7 @@ fun OnboardingFlowScreen(
     onUseDifferentEmail: () -> Unit,
     onStartSignupAgain: () -> Unit,
     onShareLocation: () -> Unit,
-    onContinueFromLocation: () -> Unit,
+    onContinueFromLocation: (CurrentLocationDto?) -> Unit,
     onDisplayNameChanged: (String) -> Unit,
     onPickPhoto: () -> Unit,
     onFinishProfile: () -> Unit,
@@ -677,16 +679,19 @@ private fun formatCountdown(seconds: Int): String = "${seconds / 60}:${(seconds 
 private fun LocationStep(
     locationState: LocationUiState,
     onShareLocation: () -> Unit,
-    onContinue: () -> Unit,
+    onContinue: (CurrentLocationDto?) -> Unit,
 ) {
-    // The grid is distance-ordered, so a successful location submit is the natural
-    // "done" signal — advance without an extra tap. Skipping or a denied prompt
-    // leaves the grid in its location-required empty state (spec edge case).
+    // LOC-1: required, with no Skip (Tinder and Grindr). A location that reached the server is the
+    // only way on, without an extra tap; the holder refuses to move on without one. A refusal or
+    // services off shows the reason and the way to Settings, and coming back with location on is
+    // retried by the shell on its own.
     LaunchedEffect(locationState.currentLocation) {
-        if (locationState.currentLocation != null) {
-            onContinue()
-        }
+        onContinue(locationState.currentLocation)
     }
+    // Which controls show (Settings only when blocked for good with an opener; "Try again" after an
+    // ask that ended without a location): locationStepControls, unit-tested.
+    val access = LocalLocationSettingsAccess.current
+    val controls = locationStepControls(locationState, hasOpener = access.opener != null, hasHint = access.blockedHint != null)
     StepTitle(
         title = "See who's nearby",
         subtitle =
@@ -694,26 +699,17 @@ private fun LocationStep(
                 "while you use the app. Your exact position is never shown to others.",
     )
     StepError(locationState.errorMessage)
-    // Blocked for good or services off: the way to Settings (or where the browser keeps it).
-    LocationAccessHelp(locationState)
-    Spacer(modifier = Modifier.height(28.dp))
-    SubmittingButton(
-        text = "Share my location",
-        isSubmitting = locationState.isUpdating,
-        onClick = onShareLocation,
-    )
-    Spacer(modifier = Modifier.height(10.dp))
-    TextButton(onClick = onContinue, enabled = !locationState.isUpdating, modifier = Modifier.handCursor(enabled = !locationState.isUpdating)) {
-        Text("Skip for now")
+    // A refusal (blocked for good or not) or services off: the way to Settings (or where the browser
+    // keeps it).
+    LocationAccessHelp(locationState, includePlainDenial = true)
+    if (controls.showShare) {
+        Spacer(modifier = Modifier.height(28.dp))
+        SubmittingButton(
+            text = controls.shareLabel,
+            isSubmitting = locationState.isUpdating,
+            onClick = onShareLocation,
+        )
     }
-    // What skipping costs, said plainly next to the choice (Section 1, Permissions).
-    Text(
-        text = LOCATION_SKIP_COST_COPY,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }
 
 @Composable

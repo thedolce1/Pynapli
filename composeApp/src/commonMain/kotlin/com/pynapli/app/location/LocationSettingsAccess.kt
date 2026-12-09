@@ -33,8 +33,8 @@ fun interface LocationSettingsOpener {
 
 /**
  * How this platform lets a member undo a blocked location: an [opener] where the OS has a settings
- * screen to open (Android), or a [blockedHint] that explains where the switch is (a browser cannot
- * open its own site settings). Both null: nothing extra is shown (desktop, iOS until it is wired).
+ * screen to open (Android, iOS), or a [blockedHint] that explains where the switch is (a browser cannot
+ * open its own site settings). Both null: nothing extra is shown (the desktop dev shell).
  */
 @Immutable
 data class LocationSettingsAccess(
@@ -54,20 +54,68 @@ fun ProvideLocationSettingsAccess(
     CompositionLocalProvider(LocalLocationSettingsAccess provides access, content = content)
 }
 
-/** Neutral, one line: what not sharing location costs. Shown next to Skip and on the empty Grid. */
-const val LOCATION_SKIP_COST_COPY = "Without your location, you won't appear to anyone nearby."
+/**
+ * What [LocationAccessHelp] points the member to: the blocked reason, or (with [includePlainDenial],
+ * the sign-up Location step) the app's permission page after a plain refusal too. Null: nothing.
+ */
+fun locationSettingsReason(
+    state: LocationUiState,
+    includePlainDenial: Boolean,
+): LocationBlockedReason? =
+    state.blockedReason
+        ?: LocationBlockedReason.PermissionBlocked.takeIf { includePlainDenial && state.permissionDenied }
+
+/** What the sign-up Location step shows (LOC-1); see [locationStepControls]. */
+@Immutable
+data class LocationStepControls(
+    /** The share button. */
+    val showShare: Boolean,
+    val shareLabel: String,
+    /** "Open Settings" (the platform has an opener and something to undo). */
+    val showOpenSettings: Boolean,
+    /** The platform's hint for where the switch is (no opener: a browser). */
+    val showHint: Boolean,
+)
+
+const val SHARE_LOCATION_LABEL = "Share my location"
+const val TRY_AGAIN_LOCATION_LABEL = "Try again"
+
+/**
+ * The sign-up Location step's rules (LOC-1: required, never a skip):
+ * - Blocked for good where the platform can open Settings: Settings is the only way on, the share
+ *   button (which can no longer ask) goes. Without an opener (web, desktop) the button stays, since
+ *   the browser's hint ends with tapping it again.
+ * - A plain refusal or services off: Open Settings (or the hint) and the share button.
+ * - An ask that ended without a location (no fix, a failed send): the reason and "Try again".
+ */
+fun locationStepControls(
+    state: LocationUiState,
+    hasOpener: Boolean,
+    hasHint: Boolean,
+): LocationStepControls {
+    val reason = locationSettingsReason(state, includePlainDenial = true)
+    val settingsOnly = state.blockedReason == LocationBlockedReason.PermissionBlocked && hasOpener
+    return LocationStepControls(
+        showShare = !settingsOnly,
+        shareLabel = if (state.errorMessage != null) TRY_AGAIN_LOCATION_LABEL else SHARE_LOCATION_LABEL,
+        showOpenSettings = reason != null && hasOpener,
+        showHint = reason != null && !hasOpener && hasHint,
+    )
+}
 
 /**
  * The way back when location is blocked: "Open Settings" where the platform can open it, otherwise
- * the platform's hint. Draws nothing when location is not blocked (a plain denial can still be asked
- * again with the screen's own share button). Used by the Location step and the Grid's empty state.
+ * the platform's hint. Draws nothing when location is not blocked, unless [includePlainDenial] (the
+ * sign-up Location step, LOC-1): then a plain refusal, which the share button can still ask again,
+ * also offers the app's permission page. Used by the Location step, the Grid and the Swipe deck.
  */
 @Composable
 fun LocationAccessHelp(
     locationState: LocationUiState,
     modifier: Modifier = Modifier,
+    includePlainDenial: Boolean = false,
 ) {
-    val reason = locationState.blockedReason ?: return
+    val reason = locationSettingsReason(locationState, includePlainDenial) ?: return
     val access = LocalLocationSettingsAccess.current
     val opener = access.opener
     when {

@@ -55,6 +55,11 @@ fun SwipeScreen(
     boostControl: (@Composable () -> Unit)? = null,
     onBrowseGrid: (() -> Unit)? = null,
     onUseBoost: (() -> Unit)? = null,
+    // LOC-1: Swipe's location-required deck reuses the Grid's prompt and share button.
+    locationState: com.pynapli.app.location.LocationUiState =
+        com.pynapli.app.location
+            .LocationUiState(),
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val state by stateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder?.state?.collectAsState()
@@ -87,6 +92,32 @@ fun SwipeScreen(
     LaunchedEffect(stateHolder, viewerUserId) {
         stateHolder.load(ownerUserId = viewerUserId)
     }
+    // LOC-1: a location went to the server (the member's share, a heal, a retry) while the deck was
+    // refused for lack of one, or while a deal was still on the wire (read before the location was
+    // stored, it would come back refused): deal again, once per send, whichever answer came first.
+    // The newer deal supersedes the one in flight (SwipeStateHolder drops the older answer). A send
+    // refreshes only the Grid on its own.
+    // Seeded with the send already made when this screen opened: its own first deal covers that one.
+    var redealtFor by remember { mutableStateOf(locationState.currentLocation?.updatedAt) }
+    LaunchedEffect(locationState.currentLocation?.updatedAt, state.needsLocation) {
+        val sentAt = locationState.currentLocation?.updatedAt
+        if (sentAt != null && sentAt != redealtFor && (state.needsLocation || state.isLoading)) {
+            redealtFor = sentAt
+            // In the screen's scope, not this effect's: the deal flips needsLocation (a key), which
+            // would cancel it mid-request.
+            scope.launch { stateHolder.load() }
+        }
+    }
+    // The prompt's own button must always do something. When this account already sent a location
+    // this session, the refusal on screen is stale: deal again at once as well as sharing. A fix in the
+    // cell already sent changes nothing (no new send to re-deal on); a new cell re-deals again above.
+    val shareFromPrompt: (() -> Unit)? =
+        onUseCurrentLocation?.let { share ->
+            {
+                share()
+                if (locationState.currentLocation != null) scope.launch { stateHolder.load() }
+            }
+        }
 
     // S2-7: the deck's live online dots are watched only while this screen is composed.
     DisposableEffect(stateHolder) {
@@ -180,6 +211,8 @@ fun SwipeScreen(
         boostControl = boostControl,
         onBrowseGrid = onBrowseGrid,
         onUseBoost = onUseBoost,
+        locationState = locationState,
+        onUseCurrentLocation = shareFromPrompt,
         onRetryDeck = { scope.launch { stateHolder.load() } },
         onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },

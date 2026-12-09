@@ -3,6 +3,7 @@ package com.pynapli.app.auth
 import com.pynapli.app.onboarding.OnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.onboarding.OnboardingStep
+import com.pynapli.app.onboarding.SENT_LOCATION
 import com.pynapli.app.profilehub.SignInMethodsStateHolder
 import com.pynapli.shared.auth.AuthRepository
 import com.pynapli.shared.auth.SessionStore
@@ -555,7 +556,7 @@ class SocialSignInTest {
             fixture.enterDob("01", "06", "2000")
             fixture.onboarding.confirmDob()
             fixture.onboarding.acceptPoliciesAndContinue()
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             // S2-4c: the Profile step needs a gender to finish.
             fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()

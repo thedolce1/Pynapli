@@ -45,10 +45,13 @@ class WebLocationAdapter(
 
     fun requestCurrentLocation() {
         if (!geolocationAvailable()) {
-            locationStateHolder.markUnavailable()
+            // LOC-1: no Geolocation API at all; asking again cannot help, so say what can.
+            locationStateHolder.markUnavailable(message = WEB_GEOLOCATION_UNSUPPORTED_MESSAGE)
             return
         }
-        locationStateHolder.beginUpdate()
+        // LOC-1: tied to the account signed in now (the shared guard): a fix that lands after a sign-out
+        // here or in another tab, or for another account, is dropped. Null (signed out): no fix.
+        val ticket = locationStateHolder.beginFix() ?: return
         requestBrowserGeolocation(
             onSuccess = { latitude, longitude, accuracyMeters ->
                 scope.launch {
@@ -59,6 +62,7 @@ class WebLocationAdapter(
                             accuracyMeters = accuracyMeters.toInt(),
                         ),
                         gridStateHolder,
+                        ticket,
                     )
                 }
                 // The member just granted (or re-granted) the permission: follow them from now on.
@@ -66,9 +70,26 @@ class WebLocationAdapter(
             },
             // A browser remembers a refusal for the site and will not prompt again from a click, so
             // the screen explains where its switch is (LocationSettingsAccess.blockedHint).
-            onPermissionDenied = { locationStateHolder.markPermissionDenied(permanently = true) },
-            onUnavailable = { locationStateHolder.markUnavailable() },
+            onPermissionDenied = { locationStateHolder.markPermissionDenied(permanently = true, ticket = ticket) },
+            // Position unavailable or timed out: most often the device's own location setting keeps
+            // the browser out (macOS Location Services, Windows location), so name it.
+            onUnavailable = { locationStateHolder.markUnavailable(ticket, WEB_LOCATION_UNAVAILABLE_MESSAGE) },
         )
+    }
+
+    /**
+     * LOC-1: the silent heal (the Grid answered `LOCATION_REQUIRED` outside the sign-up stepper) and the
+     * retry on return (the last ask ended without a location and the tab is visible again). Runs the
+     * same fix as the Share button, but only once the Permissions API reports `granted` and [allowed]
+     * still holds, so it never prompts. The browser's refusal hint stays for everyone else. The fix
+     * carries the shared account guard ([LocationStateHolder.beginFix]), so one that lands after a
+     * sign-out (here or in another tab) is dropped.
+     */
+    fun askIfAlreadyGranted(allowed: () -> Boolean) {
+        if (!geolocationAvailable()) return
+        whenGeolocationAlreadyGranted {
+            if (allowed()) requestCurrentLocation()
+        }
     }
 
     /**
@@ -147,3 +168,10 @@ class WebLocationAdapter(
         }
     }
 }
+
+/** LOC-1: a browser with no Geolocation API. Required location, so the way on is another browser or the app. */
+internal const val WEB_GEOLOCATION_UNSUPPORTED_MESSAGE = "Your browser can't share your location. Try another browser or the app."
+
+/** LOC-1: the browser could not get a position (unavailable or timed out). */
+internal const val WEB_LOCATION_UNAVAILABLE_MESSAGE =
+    "We couldn't get your location. Check that your device's location setting lets this browser use it, then try again."
