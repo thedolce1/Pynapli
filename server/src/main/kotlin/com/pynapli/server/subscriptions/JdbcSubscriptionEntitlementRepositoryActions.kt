@@ -22,6 +22,29 @@ internal class JdbcSubscriptionEntitlementActions(
             dataSource.connection.use { connection -> connection.loadBestActiveEntitlement(userId, now) }
         }
 
+    suspend fun findActivePartnerLinkActivatedAt(userId: UUID): Instant? =
+        withContext(Dispatchers.IO) {
+            dataSource.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        """
+                        SELECT COALESCE(upl.accepted_at, upl.created_at)
+                        FROM user_profile_links upl
+                        WHERE upl.user_id = ?
+                          AND upl.status = 'active'
+                          AND upl.unlinked_at IS NULL
+                        ORDER BY COALESCE(upl.accepted_at, upl.created_at) DESC
+                        LIMIT 1
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, userId)
+                        statement.executeQuery().use { rs ->
+                            if (rs.next()) rs.getTimestamp(1)?.toInstant() else null
+                        }
+                    }
+            }
+        }
+
     suspend fun findBestActiveOwnSubscription(
         userId: UUID,
         now: Instant,

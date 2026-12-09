@@ -29,13 +29,78 @@ class JdbcPhotoVerificationRepository(
                 }
         }
 
-    override suspend fun latest(userId: UUID): PhotoVerificationRecord? =
+    override suspend fun latest(
+        userId: UUID,
+        kind: String,
+    ): PhotoVerificationRecord? =
         dataSource.withConnection { connection ->
             connection
-                .prepareStatement("SELECT $COLUMNS FROM photo_verifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
-                .use { statement ->
+                .prepareStatement(
+                    "SELECT $COLUMNS FROM photo_verifications WHERE user_id = ? AND kind = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                ).use { statement ->
                     statement.setObject(1, userId)
+                    statement.setString(2, kind)
                     statement.executeQuery().use { rs -> if (rs.next()) rs.toRecord() else null }
+                }
+        }
+
+    override suspend fun latestCouple(
+        userId: UUID,
+        partnerUserId: UUID,
+    ): PhotoVerificationRecord? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT $COLUMNS FROM photo_verifications pv
+                    WHERE pv.kind = 'couple'
+                      AND ((pv.user_id = ? AND pv.partner_user_id = ?) OR (pv.user_id = ? AND pv.partner_user_id = ?))
+                      -- Only attempts of the current link: one from before an unlink and relink never counts.
+                      AND pv.created_at >= (
+                          SELECT COALESCE(upl.accepted_at, upl.created_at)
+                          FROM user_profile_links upl
+                          WHERE upl.user_id = ? AND upl.linked_user_id = ? AND upl.status = 'active' AND upl.unlinked_at IS NULL
+                      )
+                    -- A selfie waiting for review covers the pair, whichever partner holds a later pose.
+                    ORDER BY (status = 'pending') DESC, COALESCE(submitted_at, created_at) DESC, id DESC
+                    LIMIT 1
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.setObject(2, partnerUserId)
+                    statement.setObject(3, partnerUserId)
+                    statement.setObject(4, userId)
+                    statement.setObject(5, userId)
+                    statement.setObject(6, partnerUserId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.toRecord() else null }
+                }
+        }
+
+    override suspend fun activeCoupleLink(userId: UUID): ActiveCoupleLink? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT upl.linked_user_id, upl.couple_verified_at
+                    FROM user_profile_links upl
+                    JOIN users partner ON partner.id = upl.linked_user_id AND partner.deleted_at IS NULL
+                    WHERE upl.user_id = ?
+                      AND upl.status = 'active'
+                      AND upl.unlinked_at IS NULL
+                    LIMIT 1
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.executeQuery().use { rs ->
+                        if (rs.next()) {
+                            ActiveCoupleLink(
+                                partnerUserId = rs.getObject(1, UUID::class.java),
+                                coupleVerifiedAt = rs.getTimestamp(2)?.toInstant(),
+                            )
+                        } else {
+                            null
+                        }
+                    }
                 }
         }
 
@@ -44,25 +109,29 @@ class JdbcPhotoVerificationRepository(
         userId: UUID,
         poseKey: String,
         challengeExpiresAt: Instant,
+        kind: String,
+        partnerUserId: UUID?,
     ): PhotoVerificationRecord =
         dataSource.withConnection { connection ->
             connection.inTransaction {
                 lockForTransaction(LOCK_NAMESPACE, userId.toString())
+                // Only the same kind: a person may hold a single and a couple attempt at once.
                 prepareStatement(
                     """
                     UPDATE photo_verifications
                     SET status = 'expired', updated_at = now()
-                    WHERE user_id = ? AND status = 'challenged'
+                    WHERE user_id = ? AND kind = ? AND status = 'challenged'
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, userId)
+                    statement.setString(2, kind)
                     statement.executeUpdate()
                 }
                 try {
                     prepareStatement(
                         """
-                        INSERT INTO photo_verifications (id, user_id, pose_key, status, challenge_expires_at)
-                        VALUES (?, ?, ?, 'challenged', ?)
+                        INSERT INTO photo_verifications (id, user_id, pose_key, status, challenge_expires_at, kind, partner_user_id)
+                        VALUES (?, ?, ?, 'challenged', ?, ?, ?)
                         RETURNING $COLUMNS
                         """.trimIndent(),
                     ).use { statement ->
@@ -70,6 +139,8 @@ class JdbcPhotoVerificationRepository(
                         statement.setObject(2, userId)
                         statement.setString(3, poseKey)
                         statement.setTimestamp(4, Timestamp.from(challengeExpiresAt))
+                        statement.setString(5, kind)
+                        statement.setObject(6, partnerUserId)
                         statement.executeQuery().use { rs ->
                             rs.next()
                             rs.toRecord()
@@ -209,6 +280,9 @@ class JdbcPhotoVerificationRepository(
                 .prepareStatement(
                     """
                     SELECT pv.id, pv.user_id, pv.pose_key, pv.submitted_at, pv.face_count, pv.media_asset_id,
+                           pv.kind,
+                           pynapli_main_profile_photo(pv.user_id) AS main_photo_id,
+                           pynapli_main_profile_photo(partner.partner_user_id) AS partner_main_photo_id,
                            p.display_name,
                            COALESCE(photos.ids, ARRAY[]::uuid[]) AS profile_photo_ids,
                            p.gender AS declared_gender,
@@ -226,13 +300,19 @@ class JdbcPhotoVerificationRepository(
                     FROM photo_verifications pv
                     LEFT JOIN profiles p ON p.user_id = pv.user_id
                     -- RT-3 (C3): the active linked partner, their latest selfie still held, their photos.
+                    -- RT-5 D1: for a couple attempt, the partner it was taken with.
                     LEFT JOIN LATERAL (
-                        SELECT upl.linked_user_id AS partner_user_id
-                        FROM user_profile_links upl
-                        WHERE upl.user_id = pv.user_id
-                          AND upl.status = 'active'
-                          AND upl.unlinked_at IS NULL
-                        LIMIT 1
+                        SELECT CASE
+                                   WHEN pv.kind = 'couple' THEN pv.partner_user_id
+                                   ELSE (
+                                       SELECT upl.linked_user_id
+                                       FROM user_profile_links upl
+                                       WHERE upl.user_id = pv.user_id
+                                         AND upl.status = 'active'
+                                         AND upl.unlinked_at IS NULL
+                                       LIMIT 1
+                                   )
+                               END AS partner_user_id
                     ) partner ON true
                     LEFT JOIN LATERAL (
                         SELECT ppv.media_asset_id
@@ -240,6 +320,8 @@ class JdbcPhotoVerificationRepository(
                         -- RT-3 review: never a soft-deleted selfie.
                         JOIN media_assets pma ON pma.id = ppv.media_asset_id AND pma.deleted_at IS NULL
                         WHERE ppv.user_id = partner.partner_user_id
+                          -- RT-5 D1: the partner's own selfie, never a couple one.
+                          AND ppv.kind = 'single'
                           AND ppv.media_asset_id IS NOT NULL
                           AND ppv.selfie_purged_at IS NULL
                         ORDER BY ppv.submitted_at DESC NULLS LAST, ppv.id DESC
@@ -311,6 +393,9 @@ class JdbcPhotoVerificationRepository(
                                         partnerProfilePhotoMediaAssetIds =
                                             (rs.getArray("partner_photo_ids").array as Array<*>).map { it as UUID },
                                         sharesDeviceWithOtherAccount = rs.getBoolean("shares_device"),
+                                        kind = rs.getString("kind"),
+                                        mainPhotoMediaAssetId = rs.getObject("main_photo_id", UUID::class.java),
+                                        partnerMainPhotoMediaAssetId = rs.getObject("partner_main_photo_id", UUID::class.java),
                                     ),
                                 )
                             }
@@ -355,10 +440,25 @@ class JdbcPhotoVerificationRepository(
                         retryAvailableAt = null,
                         faceCount = null,
                     ) ?: return@inTransaction null
+                if (record.kind == PhotoVerificationKind.COUPLE) {
+                    val decided = approveCouple(record, decidedAt)
+                    auditDecision("photo_verification.approve", decided, reviewerId, reason)
+                    return@inTransaction decided
+                }
+                // RT-5 D1: the main photo at approval is pinned; a change clears the badge (V173). The
+                // profile is locked first, as V173's recheck locks it, so the pin below reads the main
+                // photo after any racing reorder has committed.
+                prepareStatement("SELECT 1 FROM profiles WHERE user_id = ? FOR UPDATE").use { statement ->
+                    statement.setObject(1, record.userId)
+                    statement.executeQuery().close()
+                }
                 prepareStatement(
                     """
                     UPDATE profiles
-                    SET face_photo_verified_at = ?, verified_at = ?, updated_at = now()
+                    SET face_photo_verified_at = ?,
+                        verified_at = ?,
+                        verified_photo_id = pynapli_main_profile_photo(user_id),
+                        updated_at = now()
                     WHERE user_id = ?
                     """.trimIndent(),
                 ).use { statement ->
@@ -411,7 +511,7 @@ class JdbcPhotoVerificationRepository(
                     prepareStatement(
                         """
                         UPDATE profiles
-                        SET face_photo_verified_at = NULL, verified_at = NULL, updated_at = now()
+                        SET face_photo_verified_at = NULL, verified_at = NULL, verified_photo_id = NULL, updated_at = now()
                         WHERE user_id = ? AND face_photo_verified_at IS NOT NULL
                         """.trimIndent(),
                     ).use { statement ->
@@ -430,7 +530,7 @@ class JdbcPhotoVerificationRepository(
                             updated_at = now()
                         WHERE id = (
                             SELECT id FROM photo_verifications
-                            WHERE user_id = ? AND status = 'approved'
+                            WHERE user_id = ? AND kind = 'single' AND status = 'approved'
                             ORDER BY decided_at DESC NULLS LAST, created_at DESC
                             LIMIT 1
                         )
@@ -472,7 +572,10 @@ class JdbcPhotoVerificationRepository(
                     FROM media_assets m
                     WHERE m.intended_album_kind = 'verification'
                       AND (
-                          EXISTS (
+                          -- RT-5 D1: soft-deleted at an account deletion (the owner's, or a couple
+                          -- selfie's partner's): no appeal is left to keep it for.
+                          m.deleted_at IS NOT NULL
+                          OR EXISTS (
                               SELECT 1 FROM photo_verifications pv
                               WHERE pv.media_asset_id = m.id
                                 AND pv.decided_at IS NOT NULL
@@ -558,6 +661,91 @@ class JdbcPhotoVerificationRepository(
         }
     }
 
+    /**
+     * RT-5 D1: the couple half of [approve], inside its transaction. Writes the couple verification
+     * and each partner's main photo on both directed rows of the pair's still-active link. With no such
+     * link (unlinked, or a partner deleted) the attempt is closed as expired instead.
+     */
+    private fun Connection.approveCouple(
+        record: PhotoVerificationRecord,
+        decidedAt: Instant,
+    ): PhotoVerificationRecord {
+        val partner = record.partnerUserId
+        val written =
+            if (partner == null) {
+                0
+            } else {
+                // Both directed rows locked in id order first, the order V173's recheck locks them.
+                prepareStatement(
+                    """
+                    SELECT 1 FROM user_profile_links
+                    WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)
+                    ORDER BY id
+                    FOR UPDATE
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, record.userId)
+                    statement.setObject(2, partner)
+                    statement.setObject(3, partner)
+                    statement.setObject(4, record.userId)
+                    statement.executeQuery().use { rs -> while (rs.next()) Unit }
+                }
+                prepareStatement(
+                    """
+                    UPDATE user_profile_links upl
+                    SET couple_verified_at = ?,
+                        couple_verified_photo_id = pynapli_main_profile_photo(upl.user_id),
+                        updated_at = now()
+                    WHERE upl.status = 'active'
+                      AND upl.unlinked_at IS NULL
+                      AND ((upl.user_id = ? AND upl.linked_user_id = ?) OR (upl.user_id = ? AND upl.linked_user_id = ?))
+                      -- The selfie was taken during this link, not a previous one of the same pair.
+                      AND COALESCE(upl.accepted_at, upl.created_at) <= (SELECT pv.created_at FROM photo_verifications pv WHERE pv.id = ?)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM users u
+                          WHERE u.id IN (?, ?) AND (u.deleted_at IS NOT NULL OR u.status IN ('suspended', 'banned', 'deleted'))
+                      )
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setTimestamp(1, Timestamp.from(decidedAt))
+                    statement.setObject(2, record.userId)
+                    statement.setObject(3, partner)
+                    statement.setObject(4, partner)
+                    statement.setObject(5, record.userId)
+                    statement.setObject(6, record.verificationId)
+                    statement.setObject(7, record.userId)
+                    statement.setObject(8, partner)
+                    statement.executeUpdate()
+                }
+            }
+        if (written == 2) return record
+        if (written != 0) {
+            // A half-written pair must never stand.
+            prepareStatement(
+                """
+                UPDATE user_profile_links
+                SET couple_verified_at = NULL, couple_verified_photo_id = NULL, updated_at = now()
+                WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, record.userId)
+                statement.setObject(2, partner)
+                statement.setObject(3, partner)
+                statement.setObject(4, record.userId)
+                statement.executeUpdate()
+            }
+        }
+        return prepareStatement(
+            "UPDATE photo_verifications SET status = 'expired', updated_at = now() WHERE id = ? RETURNING $COLUMNS",
+        ).use { statement ->
+            statement.setObject(1, record.verificationId)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.toRecord()
+            }
+        }
+    }
+
     private fun Connection.facePhotoVerifiedAt(userId: UUID): Instant? =
         prepareStatement("SELECT face_photo_verified_at FROM profiles WHERE user_id = ?").use { statement ->
             statement.setObject(1, userId)
@@ -638,6 +826,8 @@ class JdbcPhotoVerificationRepository(
             decisionReason = getString("decision_reason"),
             retryAvailableAt = getTimestamp("retry_available_at")?.toInstant(),
             createdAt = getTimestamp("created_at").toInstant(),
+            kind = getString("kind"),
+            partnerUserId = getObject("partner_user_id", UUID::class.java),
         )
 
     private fun ResultSet.toStoredSelfie(): StoredSelfie =
@@ -656,6 +846,6 @@ class JdbcPhotoVerificationRepository(
         const val DECISION_SOURCE_FACE_CHECK = "face_check"
         const val COLUMNS =
             "id, user_id, pose_key, status, challenge_expires_at, media_asset_id, face_count, submitted_at, " +
-                "decided_at, decision_source, reviewer_id, decision_reason, retry_available_at, created_at"
+                "decided_at, decision_source, reviewer_id, decision_reason, retry_available_at, created_at, kind, partner_user_id"
     }
 }

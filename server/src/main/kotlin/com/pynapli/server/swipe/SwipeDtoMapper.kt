@@ -71,7 +71,8 @@ internal class SwipeDtoMapper(
             online = online,
             shortBio = card.bio.toShortBio(),
             verified = card.verified,
-            coupleVerified = card.verified && card.linkedPartnerUserId != null && card.linkedPartnerVerified,
+            // RT-5 D1: the link's joint couple selfie, with the partner shown.
+            coupleVerified = card.linkedPartnerUserId != null && card.linkedPartnerVerified,
             visiting = card.visiting,
             beyondReach = beyondReach,
             outsideYourFilters = card.outsideYourFilters,

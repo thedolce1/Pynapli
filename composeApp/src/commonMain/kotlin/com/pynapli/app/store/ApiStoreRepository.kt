@@ -24,6 +24,7 @@ class ApiStoreRepository(
                 balances = inventory.balances,
                 entitlement = entitlement,
                 activeBoostEndsAt = inventory.activeBoostEndsAt,
+                includedAllowancePending = inventory.includedAllowancePending,
             ),
         )
     }

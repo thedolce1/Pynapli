@@ -407,6 +407,7 @@ internal fun verificationStatusFor(code: String): HttpStatusCode =
         "PHOTO_VERIFICATION_COOLDOWN" -> HttpStatusCode.TooManyRequests
         "PHOTO_VERIFICATION_ALREADY_VERIFIED" -> HttpStatusCode.Conflict
         "PHOTO_VERIFICATION_PENDING" -> HttpStatusCode.Conflict
+        "COUPLE_VERIFICATION_NOT_LINKED" -> HttpStatusCode.Conflict
         "PHOTO_VERIFICATION_CHALLENGE_EXPIRED" -> HttpStatusCode.Conflict
         "PHOTO_VERIFICATION_NOT_PENDING" -> HttpStatusCode.Conflict
         "PHOTO_VERIFICATION_NOT_VERIFIED" -> HttpStatusCode.Conflict

@@ -44,6 +44,7 @@ data class StorePartnerBenefitCopy(
 internal fun storePartnerBenefitCopy(
     entitlement: SubscriptionEntitlementDto?,
     partnerLink: StorePartnerLink,
+    includedAllowancePending: Boolean = false,
 ): StorePartnerBenefitCopy {
     val linked = partnerLink as? StorePartnerLink.Linked
     val name = linked?.let { partnerCopyName(it.partnerDisplayName) }
@@ -83,7 +84,8 @@ internal fun storePartnerBenefitCopy(
             StorePartnerBenefitCopy(
                 headline = subscriberName?.let { "You're covered by $it's plan" } ?: "You're covered by your partner's plan",
                 supporting = "You get the same plan at no extra cost while you're linked.",
-                secondary = SEPARATE_ACCOUNTS,
+                // D3 (RT-5): the included units start a while after linking. Never a date or a count.
+                secondary = if (includedAllowancePending) partnerAllowancePendingLine(entitlement.tier) else SEPARATE_ACCOUNTS,
             )
         }
 
@@ -134,6 +136,17 @@ internal const val ONE_SUBSCRIPTION_HEADLINE = "One subscription covers you both
 
 /** Paid tier rows: the partner line, listed first. */
 internal const val TIER_PARTNER_LINE = "Covers your linked partner too"
+
+/**
+ * D3 (RT-5): shown while a covered partner's included units haven't started (the server says when).
+ * Founder rule: never a date, a countdown or a count.
+ */
+internal fun partnerAllowancePendingLine(tier: String): String =
+    if (tier == SubscriptionTier.SELECT) {
+        "Your included Pineapple Likes and Boost start soon."
+    } else {
+        "Your included Pineapple Like starts soon."
+    }
 
 private const val SEPARATE_ACCOUNTS = "Your accounts stay separate."
 private const val SOLO_LINE = "Solo? Every plan works just as well for one."

@@ -213,6 +213,18 @@ SET status = 'active',
     accepted_at = COALESCE(user_profile_links.accepted_at, now()),
     unlinked_at = NULL,
     updated_at = now();
+
+-- RT-5 D1: the couple badge is the link's joint couple selfie; seed this QA couple verified, pinned
+-- to each partner's current main photo.
+UPDATE user_profile_links
+SET couple_verified_at = COALESCE(couple_verified_at, now()),
+    couple_verified_photo_id = pynapli_main_profile_photo(user_id),
+    updated_at = now()
+WHERE status = 'active' AND unlinked_at IS NULL
+  AND ((user_id IN (SELECT id FROM users WHERE email_hash = '$viewerHash')
+        AND linked_user_id IN (SELECT id FROM users WHERE email_hash = '$partnerHash'))
+    OR (user_id IN (SELECT id FROM users WHERE email_hash = '$partnerHash')
+        AND linked_user_id IN (SELECT id FROM users WHERE email_hash = '$viewerHash')));
 "@
     Invoke-DevSql $sql | Out-Null
     Write-Host "[ok] Linked the dev viewer to $($script:QaPartnerEmail) for the partner stage"

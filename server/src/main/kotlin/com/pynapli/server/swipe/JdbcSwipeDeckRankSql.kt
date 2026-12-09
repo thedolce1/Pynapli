@@ -151,9 +151,10 @@ $candidateSource
                    target_travel.id IS NOT NULL AS visiting,
                    -- FILTERS_SPEC "Prefer verified": with verifiedPreferred on, +1 when the target is
                    -- photo-verified and +1 more when they are couple-verified for this viewer (S2-3:
-                   -- exactly the couple badge, CoupleVerifiedFilterSql, which implies verified).
+                   -- exactly the couple badge, CoupleVerifiedFilterSql: since RT-5 D1 the joint couple
+                   -- selfie, which no longer implies the individual badge).
                    (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN 1 ELSE 0 END)
-                   + (CASE WHEN ?::boolean AND (TRUE ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}) THEN 1 ELSE 0 END) AS soft_score,
+                   + (CASE WHEN ?::boolean AND (TRUE ${CoupleVerifiedFilterSql.predicate(user = "u", settings = "ds", viewerCount = partnerViewers.size)}) THEN 1 ELSE 0 END) AS soft_score,
                    -- S2-3 tier 2 (GridActivitySql.demoted): dormant 30+ days or no approved public photo.
                    ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted${levels.strictColumnsSql(partnerViewers.size)}
             ${deckCandidateJoinsSql()}
@@ -166,7 +167,7 @@ $candidateSource
               -- "Verified couples only": exactly the couple-verified badge for this viewer. Also runs
               -- on the linked-only forced-id path, which reaches this query with linkedOnly cleared.
               -- Never relaxed.
-              ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = partnerViewers.size)}
+              ${CoupleVerifiedFilterSql.predicate(user = "u", settings = "ds", viewerCount = partnerViewers.size)}
               -- "Linked" (linkedOnly): exactly whether the card shows this viewer a partner mini
               -- (LinkedPartnerFilterSql), the same rule as the Grid's.
               ${LinkedPartnerFilterSql.predicate(user = "u", settings = "ds", viewerCount = partnerViewers.size)}

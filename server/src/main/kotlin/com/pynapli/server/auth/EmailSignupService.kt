@@ -249,7 +249,8 @@ class EmailSignupService(
             if (!withinSendCaps(draft.account, draft.clientIp)) return@runLogged
             // Any account holding the address, whatever it signs in with (a Google/Apple account whose
             // proven address this is included): the same neutral notice, never a code that can't finish.
-            if (repository.addressHasAccount(draft.emailHash)) {
+            // RT-5: an alias (+tag, Gmail dots) of a banned account's address gets the same notice.
+            if (repository.addressHasAccount(draft.emailHash) || repository.canonicalAddressIsBanned(canonicalEmailHash(draft.account))) {
                 mailer.sendAlreadyRegisteredNotice(draft.account)
                 return@runLogged
             }
@@ -416,6 +417,9 @@ interface EmailSignupRepository {
      * account that signs in with Google/Apple. Off the request path only (the sign-up work).
      */
     suspend fun addressHasAccount(emailHash: String): Boolean = findEmailIdentity(emailHash) != null
+
+    /** RT-5: a live banned account's address has this canonical form (an alias of a banned mailbox). */
+    suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean = false
 
     /**
      * Under a per-address lock: deletes a batch of expired sign-ups, then inserts [pending] unless the

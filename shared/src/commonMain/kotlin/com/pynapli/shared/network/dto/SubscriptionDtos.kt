@@ -57,6 +57,9 @@ data class SubscriptionInventoryResponseDto(
     val balances: List<PremiumInventoryBalanceDto> = emptyList(),
     // When a Boost is running, when it ends (ISO-8601). Null when none is active.
     val activeBoostEndsAt: String? = null,
+    // D3 (RT-5): covered by a linked partner's plan, but its included Pineapple Likes and Boost
+    // haven't started yet. A flag only: never a date or a countdown.
+    val includedAllowancePending: Boolean = false,
 )
 
 @Serializable

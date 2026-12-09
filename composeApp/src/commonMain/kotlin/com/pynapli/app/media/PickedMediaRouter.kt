@@ -13,7 +13,10 @@ sealed interface MediaPickTarget {
     /** The open conversation: uploaded and sent as a per-recipient consent-tap media message. */
     data object Conversation : MediaPickTarget
 
-    /** A photo verification selfie: sent as-is (no crop, so the pose stays in frame), never to an album. */
+    /**
+     * A photo verification selfie: sent as-is (no crop, so the pose stays in frame), never to an album.
+     * It goes to the couple flow while its sheet is open (RT-5 D1), otherwise to the single one.
+     */
     data object VerificationSelfie : MediaPickTarget
 }
 
@@ -25,19 +28,22 @@ class PickedMediaRouter(
     private val mediaAlbumsStateHolder: MediaAlbumsStateHolder,
     private val conversationStateHolder: ConversationStateHolder,
     private val photoVerificationStateHolder: PhotoVerificationStateHolder? = null,
+    private val coupleVerificationStateHolder: PhotoVerificationStateHolder? = null,
 ) {
     /** [media] is null when the picked file couldn't be read. */
     suspend fun deliver(
         target: MediaPickTarget,
         media: PickedMediaForUpload?,
     ) {
+        val selfieHolder =
+            coupleVerificationStateHolder?.takeIf { it.state.value.sheetVisible } ?: photoVerificationStateHolder
         when {
             media == null && target is MediaPickTarget.VerificationSelfie ->
-                photoVerificationStateHolder?.showError("Could not read the selected image.")
+                selfieHolder?.showError("Could not read the selected image.")
             media == null -> mediaAlbumsStateHolder.showError("Could not read the selected image.")
             target is MediaPickTarget.Conversation -> conversationStateHolder.sendPhoto(media)
             target is MediaPickTarget.Album -> mediaAlbumsStateHolder.stagePickedMedia(target.kind, media)
-            target is MediaPickTarget.VerificationSelfie -> photoVerificationStateHolder?.submitSelfie(media)
+            target is MediaPickTarget.VerificationSelfie -> selfieHolder?.submitSelfie(media)
         }
     }
 }

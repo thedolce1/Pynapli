@@ -564,6 +564,48 @@ class EmailSignupIntegrationTest {
         }
 
     @Test
+    fun anAliasOfABannedAccountsAddressGetsTheNoticeButAnAliasOfAMembersDoesNot() =
+        runBlocking<Unit> {
+            // RT-5: a ban holds for the +tag and Gmail-dot aliases of the banned mailbox too.
+            val banned = member("alex.smith@gmail.com")
+            execute("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(banned.user.userId))
+            member("sam@example.com")
+            val service = signup()
+
+            service.start("alexsmith+again@gmail.com")
+            nextToken = "token-2"
+            service.start("sam+second@example.com")
+            work.runAll()
+
+            assertEquals(listOf("alexsmith+again@gmail.com"), mailer.notices)
+            assertEquals(listOf("sam+second@example.com" to "123456"), mailer.codes)
+        }
+
+    @Test
+    fun anAliasWhoseAccountIsBannedAfterTheCodeWasSentCannotFinish() =
+        runBlocking<Unit> {
+            // RT-5: the alias gets a code while the original is still a member; the ban lands before verify.
+            val original = member("alex.smith@gmail.com")
+            val service = signup()
+            val started = service.start("alexsmith+alt@gmail.com")
+            work.runAll()
+            assertEquals(listOf("alexsmith+alt@gmail.com" to "123456"), mailer.codes)
+            execute("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(original.user.userId))
+
+            val error = assertFailsWith<AuthException> { service.verifyWith("alexsmith+alt@gmail.com", "123456", started.signupToken) }
+            assertEquals("INVALID_SIGNUP_CODE", error.code, "the same answer as a taken address")
+            assertEquals(1, count("SELECT count(*) FROM users"))
+
+            // The account-creating path the dev route shares refuses it the same way.
+            val devError =
+                assertFailsWith<AuthException> {
+                    service.createVerifiedAccountForLocalDev("a.lexsmith+dev@gmail.com", "another-password-1", "1990-01-01", true, true, true, null, null, null)
+                }
+            assertEquals("EMAIL_ALREADY_EXISTS", devError.code)
+            assertEquals(1, count("SELECT count(*) FROM users"))
+        }
+
+    @Test
     fun onlyAStrictSingleAddressCanStartASignUpAndTheMailerGetsItNormalised() =
         runBlocking<Unit> {
             val service = signup()
@@ -909,6 +951,8 @@ private class CountingSignupRepository(
         calls += "findEmailIdentity"
         return inner.addressHasAccount(emailHash)
     }
+
+    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean = inner.canonicalAddressIsBanned(emailCanonicalHash)
 
     override suspend fun insertPendingSignup(
         pending: NewPendingSignup,

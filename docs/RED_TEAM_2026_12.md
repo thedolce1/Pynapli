@@ -54,10 +54,48 @@ The core problem: **one man with two accounts is a "couple" today.** A link need
 ## Founder decisions
 
 **Decided 2026-12-08, all four as recommended:**
-- **D1:** a joint couple selfie, plus re-verification when either partner's main photo changes.
+- **D1:** a joint couple selfie, plus re-verification when either partner's main photo changes. **Built in RT-5** (V173).
 - **D2:** someone joining a chat sees messages only from when they joined. **Built in RT-1.**
-- **D3:** the partner's included allowance starts after 7 days linked; tier features apply at once.
-- **D4:** a 12-month keyed deletion fingerprint carries the risk tier and the "blocked by" list, with a privacy-policy line.
+- **D3:** the partner's included allowance starts after 7 days linked; tier features apply at once. **Built in RT-5.**
+- **D4:** a 12-month keyed deletion fingerprint carries the risk tier and the "blocked by" list, with a privacy-policy line. **Built in RT-5** (V172).
+
+How RT-5 built them (2026-12-08, gates not yet run):
+
+- **D1.** The couple badge is now the link's own approved joint couple selfie (`user_profile_links.couple_verified_at`,
+  V173), not two individual badges. Either linked partner takes one selfie of both of them doing the pose
+  (Profile Hub > Partner > "Verify as a couple"); face detection wants exactly two faces; a person approves it,
+  only while the pair is still linked, with no risk-score reduction and no individual badge. Unlink and relink
+  clear it. Approval pins each person's main photo (the Grid thumbnail rule, `pynapli_main_profile_photo`), and
+  deferred triggers on photo writes clear, when a person's main photo changes, both their own badge and the
+  couple badge (founder decision (b); this reverses the old "replacing photos keeps verification" default).
+  Deleting either partner closes an open couple attempt and sends its selfie to the next purge.
+- **D3.** A covered partner's included Pineapple Likes and Boost start once the link is 7 days old
+  (`getAllowanceEntitlement`); the tier's features apply at once. Every (re)accept writes a fresh `accepted_at`
+  on both link rows, so a relink restarts the 7 days. The Store says only that the allowance "starts soon".
+- **D4.** The deletion fingerprint (V172) now also carries a sealed safety record (AES-GCM under a key derived
+  from K2 and the identifier, padded to a fixed size): the risk score when 50 or more, and the members who
+  blocked the account. A re-sign-up or a first Google / Apple link with a matching email or identity takes the
+  score back (`GREATEST`, admin floor included, with a ledger row) and the blocks back as `carried` blocks,
+  hidden from the blocker's list. A canonical alias of a banned address gets the same "already registered"
+  answer as the address itself. Privacy-policy line added; `AUTH_PRIVACY_VERSION` unchanged.
+
+RT-5 residuals:
+
+- **D3 with C4 rotation:** a subscription can still feed a new partner every 7 days and each gets the tier's
+  features at once; only the included units wait. Accepted with D3's design.
+- **D3 at deploy:** partners linked less than 7 days before the deploy stop receiving included units until
+  their link turns 7 days old.
+- **D4 recycled addresses:** an address or identity reused by someone new inherits the old account's risk
+  score and blocks for up to 12 months (no message says so).
+- **D4 carried blocks are invisible to the blocker:** they are kept out of the blocker's Blocked list and data
+  export, so the blocker can't undo one (blocking the person again turns it into an ordinary block).
+- **D4 scope:** a brand-new address or identity still starts clean; the alias check runs when a sign-up code is
+  requested, not again when it is completed.
+- **D1 main photo first added after approval:** a verification approved while the person had no main photo
+  is cleared when one appears (the pin is strict).
+- **D1 at deploy:** every existing couple badge goes off at V173 (no couple has a joint selfie yet); individual
+  badges are pinned to today's main photo and survive until it changes. The demo and profile-QA seeds set the
+  link column directly.
 
 The options as they were put:
 
@@ -151,4 +189,4 @@ The options as they were put:
    - A noted Pineapple Like rewound by mistake within seconds still costs the unit (the server can't tell whether the note was seen).
    - One reporter's cap uses raw ledger points, not decayed ones, so a victim's later report against the same person in the same 30 days can add nothing (accepted: one reporter can't quarantine anyone, and the report still reaches moderators).
    - Reporter grouping runs one device query per reporter pair (up to 190 for the 20 reporters compared) under the risk row lock (accepted at this scale; batch it if brigades show up).
-5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint).
+5. **RT-5 After decisions:** D1 (couple verification), D3 (beneficiary rule), D4 (deletion fingerprint). **Built 2026-12-08** (gates not yet run); see "How RT-5 built them" above.

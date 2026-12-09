@@ -521,11 +521,11 @@ Rules:
   "Face photo verified" is the same signal today; "Age verified" is the separate age check.
 - The filter is **individual**: "Verified only" keeps a person who is verified, single or linked, so a
   linked person whose partner is unverified still matches. Couples show a separate **couple verified**
-  badge only when both linked partners are verified and the partner is visible to the viewer
+  badge only when their link holds an approved joint couple selfie (RT-5 D1) and the partner is visible to the viewer
   (coupleVerified on Grid cards, Swipe cards and profile detail).
 - **Verified couples only** (`verifiedCouplesOnly`, Grid and Swipe, and Psync decks through the Swipe
-  sheet) keeps only people whose card shows that couple-verified badge for this viewer: they and their
-  active linked partner are both photo-verified, and the partner is visible to the viewer (active,
+  sheet) keeps only people whose card shows that couple-verified badge for this viewer: their active
+  link holds an approved joint couple selfie (RT-5 D1), and the partner is visible to the viewer (active,
   visible, not incognito, not quarantined or terminated, no block either way, the owner's partner
   visibility allows this viewer, and the viewer has not hidden the partner). One SQL predicate
   (`CoupleVerifiedFilterSql`) serves both rank queries. It implies a linked partner but does not set or

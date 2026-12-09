@@ -35,6 +35,8 @@ class SwipeRewindPartnerVisibilityIntegrationTest {
             dataSource.insertDiscoverableUser(partner, "Partner", 33, -79.382, 43.652)
             dataSource.sql("INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())", UUID.randomUUID(), owner, partner)
             dataSource.sql("UPDATE profiles SET verified_at = now() WHERE user_id IN (?, ?)", owner, partner)
+            // RT-5 D1: the couple badge is the link's joint couple selfie.
+            dataSource.sql("UPDATE user_profile_links SET couple_verified_at = now() WHERE user_id = ?", owner)
             JdbcSwipeRepository(dataSource).recordSwipeAction(UUID.randomUUID(), viewer, owner, SwipeAction.LIKE)
 
             val visible = rewoundCard(viewer)

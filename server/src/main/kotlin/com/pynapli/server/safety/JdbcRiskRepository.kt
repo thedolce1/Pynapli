@@ -871,15 +871,19 @@ class JdbcRiskRepository(
         // window is far past the two-reporter ceiling anyway.
         const val MAX_REPORTERS_COMPARED = 20
     }
-
-    private fun riskTierCase(scoreExpression: String): String =
-        """
-        CASE
-            WHEN $scoreExpression >= 90 THEN 'terminate'
-            WHEN $scoreExpression >= 70 THEN 'quarantine'
-            WHEN $scoreExpression >= 50 THEN 'friction'
-            WHEN $scoreExpression >= 30 THEN 'watch'
-            ELSE 'clean'
-        END
-        """.trimIndent()
 }
+
+/**
+ * The stored risk tier for a score expression (account_risk_states.tier): the one mapping, shared by
+ * risk deltas and the RT-5 D4 deletion safety record (profile/GenderLockFingerprints).
+ */
+internal fun riskTierCase(scoreExpression: String): String =
+    """
+    CASE
+        WHEN $scoreExpression >= 90 THEN 'terminate'
+        WHEN $scoreExpression >= 70 THEN 'quarantine'
+        WHEN $scoreExpression >= 50 THEN 'friction'
+        WHEN $scoreExpression >= 30 THEN 'watch'
+        ELSE 'clean'
+    END
+    """.trimIndent()

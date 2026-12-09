@@ -131,12 +131,41 @@ only" filters mean. Server-owned end to end (erification/PhotoVerificationServi
 - Decisions, reviewer id and timestamps stay in photo_verifications and dmin_audit_log. The selfie
   object and asset row are deleted 7 days after the decision (1 hour if never submitted) by the
   retention worker under JobLock.
-- **Founder decision (defaulted):** replacing all profile photos does **not** remove verification. The
-  spec was silent; an admin revoke is the tool when photos no longer match the person.
-- This is not parity with other apps (2025-2026): Tinder's Face Check is a mandatory liveness video
-  with ongoing matching against new photos, and Bumble added optional government ID verification.
-  Because replacing photos keeps verification here, Pynapli has no equivalent of Tinder's ongoing
-  photo matching.
+- **Founder decision 2026-12-08 (RT-5 D1, reverses the earlier default):** verification is tied to the
+  main photo it was approved against. Approval pins the main photo (`profiles.verified_photo_id`, the
+  Grid thumbnail rule as `pynapli_main_profile_photo`, V173); when the main photo changes (reorder,
+  removal, a new photo reaching the front once moderation approves it), deferred triggers clear the
+  person's badge and any couple badge on their link at commit. The person verifies again (status reads
+  "none"). A change below the main photo clears nothing. A verification approved while the person had
+  no main photo is cleared when one first appears.
+- This is still not parity with Tinder's Face Check (a liveness video with ongoing matching against new
+  photos); Bumble adds optional government ID verification.
+
+### Couple verification (RT-5 D1, 2026-12-08)
+
+- The couple verified badge is the link's own approved **joint couple selfie**, not two individual
+  badges: `user_profile_links.couple_verified_at` on both directed rows (V173). Either linked partner
+  takes one selfie of both of them doing the server pose (`/v1/verification/couple`, the same challenge,
+  upload and submit flow and DTOs as the single selfie, `photo_verifications.kind = 'couple'` with the
+  partner it names). Face detection, when configured, wants exactly two faces.
+- One open attempt per pair: while either partner's couple selfie waits for review the other cannot start
+  one. Both partners' hubs show the same status (none, under review, verified, not accepted).
+- A senior admin approves it in the same queue; the queue item shows the kind and both partners' main
+  photos. Approval writes both link rows and pins each person's main photo
+  (`couple_verified_photo_id`), only while the pair is still actively linked (otherwise the attempt is
+  closed as expired and the approval refused). It writes no individual badge and records no risk
+  reduction.
+- It is cleared when the link leaves `active` (unlink, account deletion), when either partner's main
+  photo changes, and on every relink (`acceptInvitation`), which starts unverified. A link leaving
+  `active` also closes the pair's open couple attempts (decided, so the selfie purges at the next sweep),
+  and approval and status only count attempts taken during the current link. Deleting either
+  partner closes their open couple attempts and soft-deletes those selfies so the next retention sweep
+  deletes them (the selfie shows both faces).
+- Every couple-verified read (Grid, Swipe, Rewind, profile detail, the "Verified couples only" filter, the
+  Swipe pool) reads the link column, still shown only when the partner is visible to the viewer. Psync
+  card snapshots stay as dealt.
+- Not built (by decision): a pair lock, an admin couple-revoke endpoint, a warning in the photo editor,
+  or a separate "re-verify" status.
 
 ## Photo pre-screening
 
@@ -542,6 +571,17 @@ Closing the loopholes (S2-4c review, 2026-12-03, shipped #266):
   Apple link restores only into an account with no gender yet, so a fresh account that links a
   previously deleted subject is not reconciled; and K2 rotation silently invalidates every fingerprint
   (see the K1/K2 note under Contact blocks).
+- **Deletion safety record (RT-5 D4, 2026-12-08, V172).** The same fingerprint row is now also written
+  without a gender when the account had a risk score of 50 or more or live members who blocked it, and
+  carries a sealed safety record (`safety_seal`, AES-256-GCM under HMAC(K2, `deletion-seal:<kind>:<value>`),
+  so only someone holding the identifier can open it; padded to a fixed size; the score is inside the
+  seal). A new account or a first Google / Apple link matching one opens it: the score comes back with
+  `GREATEST` on score and `admin_floor_score` and a `deletion_fingerprint.restored` ledger row, and each
+  still-live blocker gets a `user_blocks` row with `carried = true`. Carried blocks act like blocks
+  everywhere but are left out of the blocker's Blocked list and data export (blocking the person again
+  makes it ordinary). A canonical alias of a banned account's address gets the same "already registered"
+  answer as the address. Residuals: a recycled address inherits the record; a brand-new identifier
+  starts clean.
 - **"No single men" fails closed.** A single with no gender counts as a single man for that filter.
 - **Support audit is atomic.** The `user_gender_set` audit row is written in the change's own
   transaction (from = the row-locked stored value); a same-gender call writes nothing.
@@ -991,8 +1031,8 @@ Implemented (`safety/RiskDecayPolicy.kt`, `JdbcRiskRepository`, migration V109):
   existed, applied the way a live approval applies it (decayable part first, floored at 0, tier
   recomputed; verified accounts with no risk row get a 0/clean row and the ledger row, as live does).
   It skipped any account with an `admin_review.set_*` or `admin_enforcement.*` event, consistent with
-  the admin-floor rule above. Couple verification has no approval path of its own (it is
-  derived from both partners' photo verification) and gets no separate reduction.
+  the admin-floor rule above. Couple verification (RT-5 D1) has its own approval but records no
+  reduction: it verifies the link, not either account.
 
 Support signal:
 

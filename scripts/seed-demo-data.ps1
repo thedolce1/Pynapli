@@ -550,6 +550,14 @@ SET status = EXCLUDED.status,
     accepted_at = COALESCE(user_profile_links.accepted_at, EXCLUDED.accepted_at),
     unlinked_at = NULL,
     updated_at = now();
+-- RT-5 D1: the couple badge is the link's joint couple selfie; demo couples are seeded verified,
+-- pinned to each partner's current main photo (a later main-photo change clears it, as in product).
+UPDATE user_profile_links
+SET couple_verified_at = COALESCE(couple_verified_at, now()),
+    couple_verified_photo_id = pynapli_main_profile_photo(user_id),
+    updated_at = now()
+WHERE status = 'active'
+  AND (user_id, linked_user_id) IN ($(@($values | ForEach-Object { $parts = $_ -split ','; "($($parts[1].Trim()), $($parts[2].Trim()))" }) -join ', '));
 "@
     if (Invoke-DemoSql -Sql $sql -Action "Partner links ($CityCode)") {
         Write-Host "  [ok] 3 linked couples in $CityCode"

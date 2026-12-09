@@ -24,6 +24,25 @@ internal class SubscriptionEntitlementActions(
         return entitlement
     }
 
+    /**
+     * D3 (RT-5): the entitlement that decides the included allowance (Pineapple Likes, Boost). The
+     * same as [getEntitlement], except that a linked-partner benefit only counts once the current link
+     * is [IncludedAllowancePlan.PARTNER_ALLOWANCE_DELAY] old; before that it is the member's own or
+     * stored plan (or Free). Tier features never come from here: [getPolicy] applies them at once.
+     * Uncached: only covered partners pay the extra query.
+     */
+    suspend fun getAllowanceEntitlement(userId: UUID): SubscriptionEntitlementDto {
+        val entitlement = getEntitlement(userId)
+        if (entitlement.source != EntitlementSource.LINKED_PARTNER_BENEFIT) return entitlement
+        val now = clock.instant()
+        val linkedAt = repository.findActivePartnerLinkActivatedAt(userId) ?: return entitlement
+        if (!linkedAt.plus(IncludedAllowancePlan.PARTNER_ALLOWANCE_DELAY).isAfter(now)) return entitlement
+        return repository
+            .findBestOwnOrStoredEntitlement(userId, now)
+            ?.let { SubscriptionEntitlementMapper.activeToDto(it) }
+            ?: SubscriptionEntitlementMapper.free()
+    }
+
     suspend fun listStoredEntitlementsForUser(
         userIdText: String,
         limitText: String?,

@@ -113,7 +113,15 @@ every change must keep.
   `users.email_canonical_hash` (V155, nullable, not unique) is the SHA-256 of the address's canonical
   form (`+tag` removed, Gmail dots removed, googlemail.com = gmail.com), set at account creation with
   `email_hash` and nulled with it at deletion; never returned or logged. Account creation restores a matching unexpired row's gender as a `restored` change;
-  `DataRetentionService` purges expired rows. A gender change retires the member's unanswered likes
+  `DataRetentionService` purges expired rows. RT-5 D4 (V172): `gender` is nullable, and a row is also
+  written for a member with a risk score of 50+ or live blockers, with `safety_seal` (BYTEA, AES-GCM under
+  HMAC(K2, `deletion-seal:<kind>:<value>`), padded): the score (only when 50+) and the blocker ids.
+  Restoring it raises `account_risk_states` and inserts `user_blocks` rows with `carried = true` (V172,
+  default false; hidden from the blocker's list and export; an explicit block sets it false). A later
+  deletion on the same identifier (a shared canonical alias) merges with the row's unexpired seal
+  (higher score, every blocker), never wiping or lowering it. `idx_users_banned_email_canonical` (V172,
+  partial) keeps the sign-up ban-alias check an index lookup. A gender-less row never overrides an
+  older gender. A gender change retires the member's unanswered likes
   with `swipe_actions.retired_reason = 'gender_changed'` (V152).
 - Data export requests are created synchronously and server-side; the archive is built and delivered
   asynchronously.
@@ -144,10 +152,21 @@ every change must keep.
   `idx_media_assets_thumbnail_backfill` and `idx_media_assets_thumbnail_present` stay for pre-V148
   replicas during a deploy (a later migration may drop the backfill one).
 - `profiles.verified_at` / `face_photo_verified_at` are written only by an admin approving a selfie
-  photo verification (`photo_verifications`, V103) and cleared by an admin revoke. Filters, badges and
-  `partner_visibility = 'verified_only'` read them. `age_verified_at` is written by age verification.
+  photo verification (`photo_verifications`, V103) and cleared by an admin revoke, or (RT-5 D1, V173) when
+  the main photo they were approved against (`profiles.verified_photo_id`) is no longer the main photo.
+  Filters, badges and `partner_visibility = 'verified_only'` read them. `age_verified_at` is written by
+  age verification.
+- `pynapli_main_profile_photo(user_id)` (V173) is the Grid thumbnail rule as a function. Deferred
+  constraint triggers on `media_album_items` and `media_assets` (profile kind) re-check the pins at
+  commit and clear what no longer matches.
+- Couple verification (V173): `user_profile_links.couple_verified_at` and `couple_verified_photo_id`
+  (each row pins its own user's main photo), written on both rows by approving a couple selfie, cleared by
+  a status change away from `active` (trigger), by `acceptInvitation`, and by either main photo changing.
+  It is the couple badge's only source. A status change away from `active` also expires the pair's open
+  couple attempts (trigger; `decided_at` set so the selfie purges).
 - `photo_verifications` keeps each attempt (pose, status, decision, reviewer id, reason, timestamps)
-  for audit. The selfie is a `media_assets` row with `intended_album_kind = 'verification'`, never in
+  for audit. V173 adds `kind` (`single` | `couple`) and `partner_user_id` (the partner a couple selfie
+  was taken with); one open attempt per `(user_id, kind)`. The selfie is a `media_assets` row with `intended_album_kind = 'verification'`, never in
   an album and never ready/approved; it is deleted 7 days after the decision (1 hour if never submitted).
 
 ### Location

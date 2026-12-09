@@ -77,6 +77,7 @@ fun main() {
                     graph.pynapliAppGraph.mediaAlbumsStateHolder,
                     graph.pynapliAppGraph.conversationStateHolder,
                     graph.pynapliAppGraph.photoVerificationStateHolder,
+                    graph.pynapliAppGraph.coupleVerificationStateHolder,
                 ),
             scope = appScope,
         )

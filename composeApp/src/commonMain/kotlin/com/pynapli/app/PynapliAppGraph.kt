@@ -68,6 +68,8 @@ class PynapliAppGraph(
     val deepLinkStateHolder: AppDeepLinkStateHolder? = null,
     val onboardingStateHolder: OnboardingStateHolder? = null,
     val photoVerificationStateHolder: PhotoVerificationStateHolder? = null,
+    /** RT-5 D1: the joint couple selfie; same flow as [photoVerificationStateHolder], couple endpoints. */
+    val coupleVerificationStateHolder: PhotoVerificationStateHolder? = null,
     val favoritesStateHolder: com.pynapli.app.grid.FavoritesStateHolder? = null,
     /** The app-wide "It's a match" moment; absent, the Swipe screen shows its own matches. */
     val matchCelebrationStateHolder: MatchCelebrationStateHolder? = null,

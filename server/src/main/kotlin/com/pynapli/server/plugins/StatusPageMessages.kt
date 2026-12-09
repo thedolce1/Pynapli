@@ -72,6 +72,7 @@ internal fun userSafeMessage(code: String): String =
         "PHOTO_VERIFICATION_COOLDOWN" -> "You can try photo verification again a little later."
         "PHOTO_VERIFICATION_ALREADY_VERIFIED" -> "Your profile is already verified."
         "PHOTO_VERIFICATION_PENDING" -> "Your selfie is already being reviewed."
+        "COUPLE_VERIFICATION_NOT_LINKED" -> "Couple verification needs you to be linked with your partner."
         "PHOTO_VERIFICATION_CHALLENGE_EXPIRED" -> "That pose has expired. Start again to get a new one."
         "PHOTO_VERIFICATION_NOT_PENDING" -> "This verification has already been decided."
         "PHOTO_VERIFICATION_NOT_VERIFIED" -> "This profile isn't photo verified."

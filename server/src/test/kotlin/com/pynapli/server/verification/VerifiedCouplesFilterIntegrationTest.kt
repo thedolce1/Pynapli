@@ -7,6 +7,7 @@ import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertBlock
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertHiddenProfile
+import com.pynapli.server.grid.markCoupleVerified
 import com.pynapli.server.grid.markProfileVerified
 import com.pynapli.server.grid.setRiskState
 import com.pynapli.server.safety.JdbcBlockRepository
@@ -31,6 +32,11 @@ import kotlin.test.assertTrue
  * that shows the badge is returned. The predicate is exercised at repository level; the
  * thin-deck tests go through SwipeService / GridService to prove relaxation and widening never
  * drop it (founder rule 2026-11-18).
+ *
+ * RT-5 D1: the badge is the link's approved joint couple selfie (`couple_verified_at`), not two
+ * individual badges. [couple] marks a pair couple-verified when both are individually verified unless
+ * told otherwise, so most pairs read as before; B (one individual badge, no joint selfie) and N (a joint
+ * selfie, no individual badges) test the new definition.
  */
 class VerifiedCouplesFilterIntegrationTest {
     private val dataSource: DataSource = PynapliTestDatabase.dataSource
@@ -95,10 +101,10 @@ class VerifiedCouplesFilterIntegrationTest {
             assertEquals(emptySet(), gridIds(world.viewer, unlinked))
             assertEquals(emptySet(), swipeIds(world, unlinked))
 
-            // Everyone in a verified couple is individually verified, so verifiedOnly changes nothing.
+            // RT-5 D1: a verified couple need not be individually verified (N), so verifiedOnly drops N only.
             val verified = DiscoveryFilters(verifiedOnly = true, verifiedCouplesOnly = true)
-            assertEquals(world.expectedGrid, gridIds(world.viewer, verified))
-            assertEquals(world.expectedSwipe, swipeIds(world, verified))
+            assertEquals(world.expectedGrid - setOf(world.n1, world.n2), gridIds(world.viewer, verified))
+            assertEquals(world.expectedSwipe - setOf(world.n1, world.n2), swipeIds(world, verified))
         }
 
     @Test
@@ -231,14 +237,16 @@ class VerifiedCouplesFilterIntegrationTest {
         val j1: UUID,
         val j2: UUID,
         val m2: UUID,
+        val n1: UUID,
+        val n2: UUID,
         val hiddenByViewer: Set<UUID>,
     ) {
         // Grid's repository does not drop people the viewer hid (GridService does), so G2 is here.
-        val expectedGrid: Set<UUID> get() = setOf(a1, a2, e2, g2, j2, m2)
+        val expectedGrid: Set<UUID> get() = setOf(a1, a2, e2, g2, j2, m2, n1, n2)
 
         // Swipe's repository drops hidden targets itself (G2), and H2 is excluded as GridService /
         // SwipeDeckQueryAction exclude a blocked user.
-        val expectedSwipe: Set<UUID> get() = setOf(a1, a2, e2, j2, m2)
+        val expectedSwipe: Set<UUID> get() = setOf(a1, a2, e2, j2, m2, n1, n2)
     }
 
     /**
@@ -247,10 +255,12 @@ class VerifiedCouplesFilterIntegrationTest {
      */
     private fun seedWorld(): World {
         val viewer = person("Viewer")
-        // A: both verified -> both partners show the badge.
+        // A: a joint couple selfie -> both partners show the badge.
         val (a1, a2) = couple("A", verified1 = true, verified2 = true)
-        // B: one partner verified -> neither does.
+        // B: one partner verified, no joint selfie -> neither does.
         val (b1, b2) = couple("B", verified1 = true, verified2 = false)
+        // N (RT-5 D1): a joint selfie with neither partner individually verified -> both show the badge.
+        val (n1, n2) = couple("N", verified1 = false, verified2 = false, coupleVerified = true)
         // C: a verified single.
         val c = person("C").also { dataSource.markProfileVerified(it) }
         // D: both verified, link still pending.
@@ -281,14 +291,14 @@ class VerifiedCouplesFilterIntegrationTest {
         // M: M1 shows their partner to matches only, and the viewer has no match with M1.
         val (m1, m2) = couple("M", verified1 = true, verified2 = true)
         dataSource.setCouplePartnerVisibility(m1, "matches_only")
-        // U: both verified, linked once and since unlinked -> neither.
+        // U: a verified couple, linked once and since unlinked -> neither (the unlink clears the selfie).
         val (u1, u2) = couple("U", verified1 = true, verified2 = true)
         dataSource.runSql(
             "UPDATE user_profile_links SET status = 'unlinked', unlinked_at = now() WHERE user_id IN (?, ?)",
             u1,
             u2,
         )
-        return World(viewer, a1, a2, b1, b2, c, d1, d2, e1, e2, g1, g2, h2, j1, j2, m2, hiddenByViewer = setOf(g2))
+        return World(viewer, a1, a2, b1, b2, c, d1, d2, e1, e2, g1, g2, h2, j1, j2, m2, n1, n2, hiddenByViewer = setOf(g2))
     }
 
     private var nextOffset = 0
@@ -310,6 +320,7 @@ class VerifiedCouplesFilterIntegrationTest {
         verified1: Boolean,
         verified2: Boolean,
         longitudeShift: Double = 0.0,
+        coupleVerified: Boolean = verified1 && verified2,
     ): Pair<UUID, UUID> {
         val first = person("${name}1", longitudeShift)
         val second = person("${name}2", longitudeShift)
@@ -317,6 +328,7 @@ class VerifiedCouplesFilterIntegrationTest {
         dataSource.insertActiveProfileLink(second, first)
         if (verified1) dataSource.markProfileVerified(first)
         if (verified2) dataSource.markProfileVerified(second)
+        if (coupleVerified) dataSource.markCoupleVerified(first, second)
         return first to second
     }
 
@@ -357,7 +369,7 @@ class VerifiedCouplesFilterIntegrationTest {
         JdbcSwipeRepository(dataSource)
             .queryDeck(world.viewer, RADIUS, 30, DiscoveryFilters(), excludedTargetUserIds = setOf(world.h2))
             .cards
-            .filter { it.verified && it.linkedPartnerUserId != null && it.linkedPartnerVerified }
+            .filter { it.linkedPartnerUserId != null && it.linkedPartnerVerified }
             .map { it.userId }
             .toSet()
 

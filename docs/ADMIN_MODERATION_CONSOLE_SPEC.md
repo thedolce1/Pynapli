@@ -72,7 +72,11 @@ Moderation priority: (1) underage / CSAM / imminent harm, (2) threats, violence,
   queue item also carries the declared gender key, the active linked partner's latest unpurged selfie and
   profile photos (`partnerUserId`, `partnerSelfieUrl`, `partnerProfilePhotoUrls`; one face verifying both
   accounts shows here), and `sharesDeviceWithOtherAccount`, a yes/no from the signup device ledger, never
-  a count. API only: no admin UI exists in the repo.
+  a count. RT-5 D1: each item carries `kind` (`single` | `couple`); a couple selfie (both faces, one pose)
+  names the partner it was taken with as `partnerUserId` and leads with both partners' main photos
+  (`mainPhotoUrl`, `partnerMainPhotoUrl`, the photos the couple badge is pinned to). Approving a couple
+  selfie verifies the link only, and is refused (409 `COUPLE_VERIFICATION_NOT_LINKED`) once the pair has
+  unlinked. API only: no admin UI exists in the repo.
 - **Age verification:** never show raw ID documents, raw biometric media, or provider data beyond
   what is needed.
 - **Billing:** no silent permanent paid entitlements without elevated permission; every billing action

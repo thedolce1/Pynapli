@@ -107,6 +107,51 @@ class SubscriptionRefundClawbackIntegrationTest {
         }
 
     @Test
+    fun aSubscriberRefundedWhileThePartnerWaitsLeavesThePartnerNothingAfterDaySeven() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            // D3 (RT-5): linked 6 days ago, so the partner is still in the 7-day wait for included units.
+            val acceptedAt = clock.instant().minus(Duration.ofDays(6))
+            link(partner, subscriber, acceptedAt)
+            link(subscriber, partner, acceptedAt)
+            val token = playSubscription(subscriber, SubscriptionTier.SELECT)
+            assertEquals(0, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE), "nothing included during the wait")
+
+            refund(token, "refund-during-wait")
+            clock.advance(Duration.ofDays(1).plusMinutes(1))
+
+            assertEquals(0, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE), "nothing comes back after day 7")
+            assertEquals(0, includedLeft(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(0, balance(partner, PremiumInventoryType.BOOST))
+        }
+
+    @Test
+    fun aWaitingPartnersOwnPlanRefundedStillGetsTheFullLinkedAmountOnDaySeven() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            // D3 (RT-5): linked 6 days ago; until day 7 the partner's allowance is their own Social.
+            val acceptedAt = clock.instant().minus(Duration.ofDays(6))
+            link(partner, subscriber, acceptedAt)
+            link(subscriber, partner, acceptedAt)
+            playSubscription(subscriber, SubscriptionTier.SELECT)
+            val partnerToken = playSubscription(partner, SubscriptionTier.SOCIAL)
+            assertEquals(1, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE), "their own Social's unit")
+
+            refund(partnerToken, "refund-partner-own-social")
+            assertEquals(0, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE), "withheld for the rest of the wait")
+
+            // Day 7, still inside the same weekly allowance period: the Select amount in full.
+            clock.advance(Duration.ofDays(1).plusMinutes(1))
+            assertEquals(
+                IncludedAllowancePlan.SELECT_WEEKLY_PINEAPPLE_LIKES,
+                balance(partner, PremiumInventoryType.PINEAPPLE_LIKE),
+                "the withheld Social unit is not counted as spent",
+            )
+        }
+
+    @Test
     fun aBoostBoughtSeparatelyKeepsRunningAfterARefund() =
         runBlocking<Unit> {
             val member = user()
@@ -251,12 +296,15 @@ class SubscriptionRefundClawbackIntegrationTest {
     private fun link(
         userId: UUID,
         linkedUserId: UUID,
+        // D3 (RT-5): by default linked longer than the 7-day wait for the partner's included units.
+        acceptedAt: Instant = clock.instant().minus(Duration.ofDays(8)),
     ) {
         update(
-            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', ?)",
             UUID.randomUUID(),
             userId,
             linkedUserId,
+            Timestamp.from(acceptedAt),
         )
     }
 

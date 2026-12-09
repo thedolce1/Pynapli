@@ -32,6 +32,11 @@ data class AdminPhotoVerificationItemDto(
     val partnerSelfieUrl: String? = null,
     val partnerProfilePhotoUrls: List<String> = emptyList(),
     val sharesDeviceWithOtherAccount: Boolean = false,
+    // RT-5 D1: 'single' or 'couple'. For a couple selfie the partner is the one it was taken with, and
+    // both main photos (the photo each badge is pinned to) are given first, so both faces can be matched.
+    val kind: String = PhotoVerificationKind.SINGLE,
+    val mainPhotoUrl: String? = null,
+    val partnerMainPhotoUrl: String? = null,
 )
 
 @Serializable

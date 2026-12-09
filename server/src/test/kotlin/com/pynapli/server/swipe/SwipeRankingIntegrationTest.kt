@@ -6,6 +6,7 @@ import com.pynapli.server.grid.insertBlock
 import com.pynapli.server.grid.insertBoostActivation
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertSwipeAction
+import com.pynapli.server.grid.markCoupleVerified
 import com.pynapli.server.grid.markProfileVerified
 import com.pynapli.server.grid.setLastActive
 import com.pynapli.server.grid.setUserCreatedDaysAgo
@@ -402,6 +403,7 @@ class SwipeRankingIntegrationTest :
                 listOf(verified, couple, partner).forEach { dataSource.markProfileVerified(it) }
                 dataSource.insertActiveProfileLink(couple, partner)
                 dataSource.insertActiveProfileLink(partner, couple)
+                dataSource.markCoupleVerified(couple, partner)
 
                 val order = service().queryDeck(viewer, request(verifiedPreferred = true)).items.map { UUID.fromString(it.userId) }
                 assertEquals(listOf(couple, verified, plain), order, "prefer verified order")

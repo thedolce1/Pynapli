@@ -4,6 +4,7 @@ import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.shared.network.dto.BoostActivationDto
+import com.pynapli.shared.network.dto.EntitlementSource
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -18,15 +19,18 @@ internal class SubscriptionInventoryActions(
     // The cached entitlement (SubscriptionEntitlementCache, 5 s): decides what the plan includes.
     private val getEntitlement: suspend (UUID) -> SubscriptionEntitlementDto,
     private val riskPolicyService: RiskPolicyService? = null,
+    // D3 (RT-5): the entitlement that decides the included units (a young partner link doesn't count
+    // yet). Defaults to [getEntitlement] for callers that never cover a partner.
+    private val getAllowanceEntitlement: suspend (UUID) -> SubscriptionEntitlementDto = getEntitlement,
 ) {
     /** What [userId]'s current plan includes of [inventoryType] (0 on Free). */
     suspend fun includedAllowance(
         userId: UUID,
         inventoryType: String,
-    ): IncludedAllowance = IncludedAllowancePlan.forEntitlement(getEntitlement(userId), inventoryType)
+    ): IncludedAllowance = IncludedAllowancePlan.forEntitlement(getAllowanceEntitlement(userId), inventoryType)
 
     suspend fun getInventory(userId: UUID): SubscriptionInventoryResponseDto {
-        val entitlement = getEntitlement(userId)
+        val entitlement = getAllowanceEntitlement(userId)
         val now = clock.instant()
         // Balances include the plan's included units: grant this period's (once) before reading.
         repository.reconcileIncludedAllowances(
@@ -40,6 +44,10 @@ internal class SubscriptionInventoryActions(
         return SubscriptionCatalog.inventory().copy(
             balances = repository.listPremiumInventoryBalances(userId, now).map { it.toDto() },
             activeBoostEndsAt = repository.findActiveBoost(userId, now)?.endsAt?.toString(),
+            // Covered by a partner's plan, but the link is too young for its included units yet.
+            includedAllowancePending =
+                entitlement.source != EntitlementSource.LINKED_PARTNER_BENEFIT &&
+                    getEntitlement(userId).source == EntitlementSource.LINKED_PARTNER_BENEFIT,
         )
     }
 

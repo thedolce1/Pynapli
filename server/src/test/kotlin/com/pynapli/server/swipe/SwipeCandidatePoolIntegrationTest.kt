@@ -8,6 +8,7 @@ import com.pynapli.server.grid.insertBoostActivation
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertHiddenProfile
 import com.pynapli.server.grid.insertSwipeAction
+import com.pynapli.server.grid.markCoupleVerified
 import com.pynapli.server.grid.markProfileVerified
 import com.pynapli.server.profiling.RequestProfiler
 import com.pynapli.server.profiling.profilerContextElement
@@ -141,6 +142,7 @@ class SwipeCandidatePoolIntegrationTest :
             listOf(couple, partner).forEach { dataSource.markProfileVerified(it) }
             dataSource.insertActiveProfileLink(couple, partner)
             dataSource.insertActiveProfileLink(partner, couple)
+            dataSource.markCoupleVerified(couple, partner)
             dataSource.poolTestExec("UPDATE discovery_settings SET partner_visibility = 'verified_only' WHERE user_id = ?", couple)
 
             dataSource.insertBlock(viewerA, members[3])
@@ -229,6 +231,7 @@ class SwipeCandidatePoolIntegrationTest :
                 listOf(couple, partner).forEach { dataSource.markProfileVerified(it) }
                 dataSource.insertActiveProfileLink(couple, partner)
                 dataSource.insertActiveProfileLink(partner, couple)
+                dataSource.markCoupleVerified(couple, partner)
                 dataSource.poolTestExec("UPDATE discovery_settings SET partner_visibility = 'verified_only' WHERE user_id = ?", couple)
                 // A deep Pineapple sender (the farthest band, past the window) for A; B blocked someone.
                 val deepSender = id(20_002)
@@ -522,6 +525,7 @@ class SwipeCandidatePoolIntegrationTest :
                         dataSource.markProfileVerified(partner)
                         dataSource.insertActiveProfileLink(target, partner)
                         dataSource.insertActiveProfileLink(partner, target)
+                        if (i % 3 == 0) dataSource.markCoupleVerified(target, partner)
                         // Couples look for anyone (some for single men) and take likes from anyone, so who
                         // counts as a couple decides the women's decks below.
                         setLookingFor(target, if (i % 8 == 5) kinds("single_man") else "")

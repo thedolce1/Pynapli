@@ -57,6 +57,26 @@ class ContactBlockTokens(
         value: String,
     ): String = hmac(targetKeySpec, "gender-lock:$kind:$value")
 
+    /**
+     * RT-5 D4: the AES-256 key that seals a deletion fingerprint's safety record (V172 `safety_seal`):
+     * HMAC-SHA256(K2, "deletion-seal:" + [kind] + ":" + [value]), with the same [value] as
+     * [genderLockFingerprint]. Its own prefix, so it never equals a fingerprint or any other token, and
+     * it is never stored: the seal opens only when the same identifier signs up again.
+     */
+    fun deletionSealKey(
+        kind: String,
+        value: String,
+    ): ByteArray = hmacBytes(targetKeySpec, "deletion-seal:$kind:$value")
+
+    private fun hmacBytes(
+        key: SecretKeySpec,
+        value: String,
+    ): ByteArray {
+        val mac = Mac.getInstance(ALGORITHM)
+        mac.init(key)
+        return mac.doFinal(value.toByteArray(Charsets.UTF_8))
+    }
+
     private fun hmac(
         key: SecretKeySpec,
         value: String,

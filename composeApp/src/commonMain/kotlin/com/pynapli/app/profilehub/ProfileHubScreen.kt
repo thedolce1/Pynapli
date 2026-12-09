@@ -29,6 +29,7 @@ import com.pynapli.app.messages.MessagesUiState
 import com.pynapli.app.profilelink.ProfileLinksUiState
 import com.pynapli.app.verification.PhotoVerificationSheet
 import com.pynapli.app.verification.PhotoVerificationStateHolder
+import com.pynapli.app.verification.coupleHubSummary
 import com.pynapli.app.verification.hubSummary
 import com.pynapli.shared.network.dto.SupportContactDto
 import com.pynapli.shared.profile.ProfileTaxonomies
@@ -60,6 +61,8 @@ fun ProfileHubScreen(
     modifier: Modifier = Modifier,
     onStartPsync: (() -> Unit)? = null,
     photoVerificationStateHolder: PhotoVerificationStateHolder? = null,
+    // RT-5 D1: "Verify as a couple" in the Partner section while linked; null hides it.
+    coupleVerificationStateHolder: PhotoVerificationStateHolder? = null,
     // The platform photo picker for the selfie; null hides the action (not wired on this shell).
     onPickVerificationSelfie: (() -> Unit)? = null,
     // "Hide from people you know" (Privacy); null hides the entry.
@@ -92,6 +95,12 @@ fun ProfileHubScreen(
     }
 
     val photoVerificationState = photoVerificationStateHolder?.state?.collectAsState()?.value
+    val coupleVerificationState = coupleVerificationStateHolder?.state?.collectAsState()?.value
+    val currentLinkId = profileLinksState.current?.linkId
+    // The couple status follows the current link: reload when it changes (relink starts unverified).
+    LaunchedEffect(coupleVerificationStateHolder, currentLinkId) {
+        if (currentLinkId != null) coupleVerificationStateHolder?.load()
+    }
     LaunchedEffect(photoVerificationStateHolder) {
         photoVerificationStateHolder?.load()
     }
@@ -279,6 +288,14 @@ fun ProfileHubScreen(
                         scope.launch { holder.load() }
                     }
                 },
+            coupleVerificationSummary = coupleVerificationState?.coupleHubSummary(),
+            onOpenCoupleVerification =
+                coupleVerificationStateHolder?.takeIf { onPickVerificationSelfie != null }?.let { holder ->
+                    {
+                        holder.open()
+                        scope.launch { holder.load() }
+                    }
+                },
             onOpenAppSettings = {
                 appSettingsStateHolder.editFromCurrent()
                 stateHolder.openAppSettings()
@@ -323,6 +340,17 @@ fun ProfileHubScreen(
             onDismiss = photoVerificationStateHolder::dismiss,
             onRequestChallenge = { scope.launch { photoVerificationStateHolder.requestChallenge() } },
             onPickSelfie = onPickVerificationSelfie,
+        )
+    }
+
+    if (coupleVerificationStateHolder != null && coupleVerificationState != null && coupleVerificationState.sheetVisible) {
+        PhotoVerificationSheet(
+            state = coupleVerificationState,
+            retryLabel = coupleVerificationStateHolder.retryLabel(),
+            onDismiss = coupleVerificationStateHolder::dismiss,
+            onRequestChallenge = { scope.launch { coupleVerificationStateHolder.requestChallenge() } },
+            onPickSelfie = onPickVerificationSelfie,
+            couple = true,
         )
     }
 

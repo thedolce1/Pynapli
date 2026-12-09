@@ -68,6 +68,9 @@ internal fun ProfileHubContent(
     modifier: Modifier = Modifier,
     photoVerificationSummary: String? = null,
     onOpenPhotoVerification: (() -> Unit)? = null,
+    // RT-5 D1: the joint couple selfie, shown while linked; null hides it.
+    coupleVerificationSummary: String? = null,
+    onOpenCoupleVerification: (() -> Unit)? = null,
 ) {
     val hasPartnerSurface =
         profileLinksState.current != null ||
@@ -166,6 +169,14 @@ internal fun ProfileHubContent(
                         value = profileLinksState.current?.displayLabel ?: pendingPartnerStatus(profileLinksState),
                         onClick = onOpenPartner,
                     )
+                    if (profileLinksState.current != null && onOpenCoupleVerification != null) {
+                        ProfileHubRow(
+                            icon = Icons.Filled.Verified,
+                            label = "Verify as a couple",
+                            value = coupleVerificationSummary ?: "One selfie, both of you",
+                            onClick = onOpenCoupleVerification,
+                        )
+                    }
                     if (profileLinksState.current != null || partnerChatInviteCount > 0) {
                         ProfileHubRow(
                             icon = Icons.Filled.ChatBubble,

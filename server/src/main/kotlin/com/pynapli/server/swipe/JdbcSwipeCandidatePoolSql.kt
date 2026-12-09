@@ -70,17 +70,16 @@ ${CoarseLocation.nearbyIdsSql(widestRadius)}
                    ) AS is_boosted,
                    -- "Prefer verified", the viewer-free half: +1 when photo-verified.
                    (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN 1 ELSE 0 END) AS base_score,
-                   -- A viewer-free superset of the couple-verified badge (CoupleVerifiedFilterSql): verified,
-                   -- with an active link to a verified partner. Whether that partner is shown to a given
-                   -- viewer is tested per viewer (selectFromSwipePool).
-                   (CASE WHEN ?::boolean AND p.verified_at IS NOT NULL THEN EXISTS (
+                   -- A viewer-free superset of the couple-verified badge (CoupleVerifiedFilterSql): an
+                   -- active link holding an approved joint couple selfie (RT-5 D1). Whether that partner
+                   -- is shown to a given viewer is tested per viewer (selectFromSwipePool).
+                   (CASE WHEN ?::boolean THEN EXISTS (
                        SELECT 1
                        FROM user_profile_links cc_upl
-                       JOIN profiles cc_partner ON cc_partner.user_id = cc_upl.linked_user_id
                        WHERE cc_upl.user_id = u.id
                          AND cc_upl.status = 'active'
                          AND cc_upl.unlinked_at IS NULL
-                         AND cc_partner.verified_at IS NOT NULL
+                         AND cc_upl.couple_verified_at IS NOT NULL
                    ) ELSE false END) AS couple_candidate${SwipeMutualMatchSql.poolColumnsSql()},
                    ${GridActivitySql.demotedJoined(user = "u", lastActive = "tier_ula", photoOwner = "tier_photo")} AS demoted${levels.strictColumnsSql(1)}
             ${deckCandidateJoinsSql()}
@@ -242,7 +241,7 @@ internal fun Connection.selectFromSwipePool(
                 JOIN discovery_settings ds ON ds.user_id = u.id
                 WHERE e.couple_candidate
                   AND u.id = e.user_id
-                  ${CoupleVerifiedFilterSql.predicate(user = "u", profile = "p", settings = "ds", viewerCount = 1)}
+                  ${CoupleVerifiedFilterSql.predicate(user = "u", settings = "ds", viewerCount = 1)}
             ) cv ON true
         ),
         numbered AS (

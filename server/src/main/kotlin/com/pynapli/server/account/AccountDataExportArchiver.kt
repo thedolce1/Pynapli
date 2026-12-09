@@ -138,7 +138,7 @@ class JdbcAccountDataExportArchiver(
                 "genderChanges" to
                     "SELECT from_gender, to_gender, CASE source WHEN 'onboarding' THEN 'Set when you signed up' WHEN 'gate' THEN 'Set when the app asked you to pick one' WHEN 'editor' THEN 'Changed by you in your profile' WHEN 'support' THEN 'Changed by Pynapli support' WHEN 'restored' THEN 'Set by Pynapli' ELSE source END AS source, created_at FROM profile_gender_changes WHERE user_id = ? ORDER BY created_at, id",
                 "blocks" to
-                    "SELECT blocked_user_id, reason, created_at FROM user_blocks WHERE blocker_user_id = ? ORDER BY created_at",
+                    "SELECT blocked_user_id, reason, created_at FROM user_blocks WHERE blocker_user_id = ? AND NOT carried ORDER BY created_at",
                 // Unmatch (S2-1): the people this person unmatched and when, as for blocks. Unmatches
                 // made by the other person are theirs and are not listed.
                 "unmatchesYouMade" to

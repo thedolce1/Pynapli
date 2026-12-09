@@ -233,6 +233,7 @@ class AndroidAppGraph(
             pynapliAppGraph.mediaAlbumsStateHolder,
             pynapliAppGraph.conversationStateHolder,
             pynapliAppGraph.photoVerificationStateHolder,
+            pynapliAppGraph.coupleVerificationStateHolder,
         )
     }
 

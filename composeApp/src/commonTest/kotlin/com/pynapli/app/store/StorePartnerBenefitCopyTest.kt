@@ -8,6 +8,7 @@ import com.pynapli.shared.network.dto.SubscriptionTier
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StorePartnerBenefitCopyTest {
     private val free =
@@ -118,6 +119,19 @@ class StorePartnerBenefitCopyTest {
         val otherLink = StorePartnerLink.Linked(partnerUserId = "someone-else", partnerDisplayName = "Kim")
         assertEquals("You're covered by your partner's plan", storePartnerBenefitCopy(coveredByPartner, otherLink).headline)
         assertEquals("Covered by your partner's plan", currentPlanCoverageLine(coveredByPartner, StorePartnerLink.Unknown))
+    }
+
+    @Test
+    fun aCoveredPartnerWaitingForTheIncludedUnitsSeesAVagueLine() {
+        val waiting = storePartnerBenefitCopy(coveredByPartner, linkedToSam, includedAllowancePending = true)
+        assertEquals("Your included Pineapple Like starts soon.", waiting.secondary)
+        val select = coveredByPartner.copy(tier = SubscriptionTier.SELECT, displayName = "Pynapli Select")
+        val selectLine = storePartnerBenefitCopy(select, linkedToSam, includedAllowancePending = true).secondary
+        assertEquals("Your included Pineapple Likes and Boost start soon.", selectLine)
+        // Founder rule: never when likes arrive, so no digits at all.
+        listOf(waiting.secondary, selectLine).forEach { line -> assertTrue(line.orEmpty().none { it.isDigit() }) }
+
+        assertEquals("Your accounts stay separate.", storePartnerBenefitCopy(coveredByPartner, linkedToSam).secondary)
     }
 
     @Test

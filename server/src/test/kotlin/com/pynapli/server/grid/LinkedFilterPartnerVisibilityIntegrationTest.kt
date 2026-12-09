@@ -129,6 +129,8 @@ class LinkedFilterPartnerVisibilityIntegrationTest {
             val (q1, q2) = couple("Q")
             val (r1, r2) = couple("R")
             listOf(q1, q2, r1, r2).forEach { dataSource.markProfileVerified(it) }
+            dataSource.markCoupleVerified(q1, q2)
+            dataSource.markCoupleVerified(r1, r2)
             insertContactBlock(blocker = q2, viewer = viewer)
 
             // Services: the filter equals the badge.

@@ -74,8 +74,9 @@ internal object JdbcProfileSql {
                linked_partner.linked_partner_gender,
                p.display_age,
                (p.verified_at IS NOT NULL) AS verified,
-               -- Couple verified: this profile and its visible linked partner are both photo-verified.
-               (p.verified_at IS NOT NULL AND COALESCE(linked_partner.linked_partner_verified, false)) AS couple_verified,
+               -- Couple verified (RT-5 D1): the link holds an approved joint couple selfie, and the
+               -- linked partner is shown to this viewer.
+               COALESCE(linked_partner.linked_partner_verified, false) AS couple_verified,
                -- "Met in person" (TRUST_AND_SAFETY_SPEC): read only from the weekly batch's vouch_badges,
                -- so nothing here changes when a confirmation is given. Shown only with the owner's
                -- opt-in; never while frozen. No placeholders added (bind order unchanged).
@@ -264,7 +265,8 @@ internal object JdbcProfileSql {
             SELECT upl.linked_user_id AS linked_partner_user_id,
                    COALESCE(NULLIF(linked_profile.display_name, ''), 'New member') AS linked_partner_display_name,
                    linked_partner_photo.media_asset_id AS linked_partner_thumbnail_media_asset_id,
-                   (linked_profile.verified_at IS NOT NULL) AS linked_partner_verified,
+                   -- RT-5 D1: the link's joint couple selfie, not the partner's own badge.
+                   (upl.couple_verified_at IS NOT NULL) AS linked_partner_verified,
                    -- Partner preview: the partner's OWN declared orientation and lifestyle (each
                    -- account is one adult). Only swap/room tags; the rest stays on their profile.
                    linked_profile.orientation AS linked_partner_orientation,

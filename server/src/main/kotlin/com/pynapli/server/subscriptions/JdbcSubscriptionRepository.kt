@@ -17,6 +17,8 @@ class JdbcSubscriptionRepository(
         now: Instant,
     ): ActiveEntitlementRecord? = entitlements.findBestActiveEntitlement(userId, now)
 
+    override suspend fun findActivePartnerLinkActivatedAt(userId: UUID): Instant? = entitlements.findActivePartnerLinkActivatedAt(userId)
+
     override suspend fun findBestActiveOwnSubscription(
         userId: UUID,
         now: Instant,
@@ -110,8 +112,9 @@ class JdbcSubscriptionRepository(
     override suspend fun forfeitIncludedAllowances(
         userId: UUID,
         allowances: List<IncludedAllowance>,
+        lostTypes: Set<String>,
         now: Instant,
-    ): Int = inventory.forfeitIncludedAllowances(userId, allowances, now)
+    ): Int = inventory.forfeitIncludedAllowances(userId, allowances, lostTypes, now)
 
     override suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> = inventory.listLinkedPartnerUserIds(subscriberUserId)
 

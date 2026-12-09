@@ -34,7 +34,7 @@ internal object GridFilterSql {
         AND (?::boolean = false OR $profile.face_photo_verified_at IS NOT NULL)
         AND (?::boolean = false OR $profile.age_verified_at IS NOT NULL)
         -- "Verified couples only": exactly the couple-verified badge for this viewer.
-        ${CoupleVerifiedFilterSql.predicate(user = user, profile = profile, settings = settings)}
+        ${CoupleVerifiedFilterSql.predicate(user = user, settings = settings)}
         -- "Linked" (linkedOnly): exactly whether the card shows this viewer a partner mini
         -- (LinkedPartnerFilterSql). Viewer-specific, so it never runs on the shared cached path.
         ${LinkedPartnerFilterSql.predicate(user = user, settings = settings)}
