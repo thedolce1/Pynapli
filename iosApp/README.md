@@ -14,6 +14,26 @@ The Kotlin/Compose framework is produced by `:composeApp`. The native iOS shell 
 
 Product rules belong in `shared` and `server`, not in Swift.
 
+## Location (LOC-1)
+
+Location is required at sign-up, with no skip. Kotlin decides when a fix is taken and starts it
+(progress, and the account guard so a fix that lands after a sign-out is dropped); Swift only talks
+to CoreLocation. The contract, with a reference bridge in `docs/IOS_BRINGUP_PLAN.md` step 4:
+
+- `onUseCurrentLocation` (the member's tap) is the only place that may call
+  `requestWhenInUseAuthorization()`.
+- `graph.onSilentLocationFixWanted` (the silent heal and the retry) takes a fix **only when already
+  authorized** and never requests authorization: Swift checks `authorizationStatus` at call time and
+  otherwise calls `graph.locationPermissionRefused()`.
+- Every call ends in exactly one of `graph.locationFixDelivered(...)`, `graph.locationFixUnavailable()`
+  or `graph.locationPermissionRefused()`. A refusal is reported as
+  `markPermissionDenied(permanently = true)` (iOS never prompts twice), so the screens offer
+  "Open Settings".
+- Push `graph.locationAuthorizationChanged(...)` at launch, from `locationManagerDidChangeAuthorization`
+  and each time the app becomes active, so coming back from Settings retries the ask.
+
+Until the hook is set the heal and the retry do nothing on iOS; the tap still works.
+
 
 ## Destination map (G3-F)
 

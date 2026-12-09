@@ -557,7 +557,16 @@ Location:
   with services off, the reason line plus "Open Settings"; after a refusal for good where the platform
   can open Settings (Android, iOS), Settings only. Web and the desktop dev shell keep the button (a
   page cannot open its site settings; the hint ends with tapping it again). A server-side "skipped"
-  path stays harmless: nothing on the client can reach it now.
+  path stays harmless: nothing on the client can reach it now. The rules are one pure function,
+  `locationStepControls` (`LocationStepControlsTest`).
+- LOC-1 fix round 1: an ask that ended with no fix (no provider answered, the browser had no position)
+  shows why ("We couldn't get your location. Check that location is on, then try again.", on the web
+  naming the device setting that lets the browser use location) and the button reads "Try again". A
+  browser without the Geolocation API says "Your browser can't share your location. Try another
+  browser or the app." Never a skip.
+- Android "blocked for good" (Settings only) needs the rationale to go from true before the ask to
+  false after it (the second "Don't allow"), or a result with no dialog shown (under 300 ms). A
+  dismissed dialog is a plain refusal: Share stays, with Open Settings.
 - If denied, show useful empty state and Settings link. Implemented (2026-11-24, Section 1; LOC-1):
   `LocationUiState.blockedReason` is set when asking again cannot help, `permissionDenied` after any
   refusal, and `LocationAccessHelp` (Location step, Grid and Swipe location-required states) shows the
@@ -576,7 +585,11 @@ Location:
     running, the last ask ended with an error or a blocked reason), with progress shown, which clears
     the stale error and blocked reason. On the Location step a successful send moves on by itself.
     Without the permission nothing happens: no prompt, no new error. Android on `onStart`, iOS on
-    `startRealtime`, web on the tab becoming visible after the Permissions API reports `granted`.
+    the edge to authorized (at `startRealtime` and whenever CoreLocation reports the grant, which can
+    arrive after `didBecomeActive`; a grant also lifts "blocked for good", so Share shows again), web
+    on the tab becoming visible after the Permissions API reports `granted`. Every fix is tied to the
+    account that asked (`LocationStateHolder.beginFix`): signing out cancels or drops it and clears
+    the error, so the next account starts clean and is never asked mid-stepper by a stale retry.
   - A sign-up resumed after the app closed still reopens on Profile (simplest). An account that
     reaches the Grid without a server location is healed there (GRID_IMPLEMENTATION_SPEC, Location
     Strategy, silent heal) or, without the permission, shown the location card.
@@ -659,7 +672,7 @@ Do not:
 - [x] Membership-private, verified email sign-up (see Email Sign-up): same answer and request work for every address, emailed 6-digit code, token-bound verify, equalised failures and resend, silent per-address email caps, fail-closed without a mailer, `users.email_verified_at` for new accounts, resume at the code step, local-only dev shortcuts for seeds/QA. Needs a real email provider before anyone can sign up outside local development (PATH_TO_TESTERS).
 - [x] Age gate before access for email signup: birthday (phone wheel, or typed DD/MM/YYYY) before any account data is collected (calendar-strict validation, underage stop screen), explicit 18+ confirmation, and Terms+Privacy acceptance on the dedicated Policies step required before the session is created.
 - [x] Permission-denied onboarding QA: location step asks after value is explained, with a denial holding the step (LOC-1: no Skip; the script asserts Open Settings and no "Skip for now"); a force-stopped sign-up resumes on Profile and reaches the grid's location-required state; notification permission unchanged (post-signup prompt + denied QA already covered). `scripts/android-onboarding-qa.ps1` covers signup happy path (typed DOB, policies Accept), denied location, force-stop resume, and nudge show/dismiss on the emulator.
-- [x] LOC-1 (2026-12-08, built, gates and emulator QA not yet run): location required at sign-up, no Skip; the step advances only after a send; Open Settings after any refusal (Settings only once blocked for good where it can open); retry on return when the permission is now granted; silent heal of `LOCATION_REQUIRED` on the Grid; iOS Open Settings. Tests: `OnboardingStateHolderTest`, `SilentLocationRefreshRuleTest`, `LocationStateHolderTest`, `SwipeStateHolderTest`.
+- [x] LOC-1 (2026-12-08, built, gates and emulator QA not yet run): location required at sign-up, no Skip; the step advances only after a send; Open Settings after any refusal (Settings only once blocked for good where it can open); retry on return when the permission is now granted; silent heal of `LOCATION_REQUIRED` on the Grid; iOS Open Settings. Tests: `OnboardingStateHolderTest`, `SilentLocationRefreshRuleTest`, `LocationStateHolderTest`, `SwipeStateHolderTest`. Fix round 1 (2026-12-09, built, not compiled or run): one account guard for every fix, Android dismissed-dialog and services checks, "Try again" with a reason, heal from Swipe too, Swipe re-deal per send, iOS retry on the authorization edge and the Swift contract (IOS_BRINGUP_PLAN step 4); `LocationStepControlsTest` and heal-trigger tests added.
 - [x] First grid uses signup data: the location submitted at the Location step feeds the distance-ordered first grid; DOB drives display age.
 - [x] Post-signup nudges are bounded: add-a-photo grid banner, dismissible, capped at 3 impression sessions, skipped in the signup session itself, deep-links to Media Albums. (Tags/complete-profile/partner-link nudges remain future work.)
 
