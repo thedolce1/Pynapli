@@ -671,7 +671,7 @@ class JdbcPhotoVerificationRepository(
                       AND ((upl.user_id = ? AND upl.linked_user_id = ?) OR (upl.user_id = ? AND upl.linked_user_id = ?))
                       AND NOT EXISTS (
                           SELECT 1 FROM users u
-                          WHERE u.id IN (?, ?) AND (u.deleted_at IS NOT NULL OR u.status <> 'active')
+                          WHERE u.id IN (?, ?) AND (u.deleted_at IS NOT NULL OR u.status IN ('suspended', 'banned', 'deleted'))
                       )
                     """.trimIndent(),
                 ).use { statement ->
