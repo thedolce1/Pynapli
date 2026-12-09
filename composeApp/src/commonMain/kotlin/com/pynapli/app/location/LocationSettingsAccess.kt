@@ -33,8 +33,8 @@ fun interface LocationSettingsOpener {
 
 /**
  * How this platform lets a member undo a blocked location: an [opener] where the OS has a settings
- * screen to open (Android), or a [blockedHint] that explains where the switch is (a browser cannot
- * open its own site settings). Both null: nothing extra is shown (desktop, iOS until it is wired).
+ * screen to open (Android, iOS), or a [blockedHint] that explains where the switch is (a browser cannot
+ * open its own site settings). Both null: nothing extra is shown (the desktop dev shell).
  */
 @Immutable
 data class LocationSettingsAccess(
@@ -54,20 +54,22 @@ fun ProvideLocationSettingsAccess(
     CompositionLocalProvider(LocalLocationSettingsAccess provides access, content = content)
 }
 
-/** Neutral, one line: what not sharing location costs. Shown next to Skip and on the empty Grid. */
-const val LOCATION_SKIP_COST_COPY = "Without your location, you won't appear to anyone nearby."
-
 /**
  * The way back when location is blocked: "Open Settings" where the platform can open it, otherwise
- * the platform's hint. Draws nothing when location is not blocked (a plain denial can still be asked
- * again with the screen's own share button). Used by the Location step and the Grid's empty state.
+ * the platform's hint. Draws nothing when location is not blocked, unless [includePlainDenial] (the
+ * sign-up Location step, LOC-1): then a plain refusal, which the share button can still ask again,
+ * also offers the app's permission page. Used by the Location step, the Grid and the Swipe deck.
  */
 @Composable
 fun LocationAccessHelp(
     locationState: LocationUiState,
     modifier: Modifier = Modifier,
+    includePlainDenial: Boolean = false,
 ) {
-    val reason = locationState.blockedReason ?: return
+    val reason =
+        locationState.blockedReason
+            ?: LocationBlockedReason.PermissionBlocked.takeIf { includePlainDenial && locationState.permissionDenied }
+            ?: return
     val access = LocalLocationSettingsAccess.current
     val opener = access.opener
     when {

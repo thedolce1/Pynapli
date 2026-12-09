@@ -72,6 +72,19 @@ class WebLocationAdapter(
     }
 
     /**
+     * LOC-1: the silent heal (the Grid answered `LOCATION_REQUIRED` outside the sign-up stepper) and the
+     * retry on return (the last ask ended without a location and the tab is visible again). Runs the
+     * same fix as the Share button, but only once the Permissions API reports `granted` and [allowed]
+     * still holds, so it never prompts. The browser's refusal hint stays for everyone else.
+     */
+    fun askIfAlreadyGranted(allowed: () -> Boolean) {
+        if (!geolocationAvailable()) return
+        whenGeolocationAlreadyGranted {
+            if (allowed()) requestCurrentLocation()
+        }
+    }
+
+    /**
      * Foreground location watch (G3-E). [wanted] is "the tab is visible and the account is eligible"
      * (signed in, no sign-up stepper, the server already holding this account's location). The watch
      * itself starts only once the Permissions API reports `granted`, so it never prompts; a hidden

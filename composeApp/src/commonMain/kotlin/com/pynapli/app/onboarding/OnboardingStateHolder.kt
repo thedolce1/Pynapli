@@ -9,6 +9,7 @@ import com.pynapli.shared.auth.SocialProvider
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.shared.network.PynapliApiClient
+import com.pynapli.shared.network.dto.CurrentLocationDto
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.UpdateProfileRequestDto
 import com.pynapli.shared.profile.ProfileTaxonomies
@@ -42,8 +43,8 @@ import kotlin.time.ExperimentalTime
  * sign-up without creating anything; VerifyEmail takes the emailed 6-digit code, and only then
  * does the account (and the session) exist ("Membership privacy": the server answers the same
  * whether or not the address already has an account, so the copy here never says which).
- * Everything after VerifyEmail is skippable except the gender on the Profile step — "do it all
- * later" still lands on the grid in seconds.
+ * Location is required (LOC-1): the step moves on only once a location was sent. On the Profile
+ * step only the gender is required — photo and name can wait, and the grid follows in seconds.
  * Sign-in mode bypasses the stepper entirely.
  *
  * Continue with Google / Apple ([continueWithSocial]): a known identity signs straight in. An
@@ -558,7 +559,7 @@ class OnboardingStateHolder(
         return if (left <= 0) 0 else ((left + 999) / 1_000).toInt()
     }
 
-    /** Checks the emailed code; on success the account and session exist and the skippable steps start. */
+    /** Checks the emailed code; on success the account and session exist and the Location and Profile steps start. */
     suspend fun verifySignupCode() {
         val current = _state.value
         if (current.isSubmitting || current.signupAttemptsSpent) return
@@ -682,9 +683,17 @@ class OnboardingStateHolder(
         }
     }
 
-    /** Location step exits the same way whether the OS prompt was accepted or skipped. */
-    fun continueFromLocation() {
-        _state.update { it.copy(step = OnboardingStep.Profile, errorMessage = null) }
+    /**
+     * LOC-1 (founder 2026-12-08): location is required at sign-up, with no Skip, as on Tinder and
+     * Grindr. The Location step moves on only once a location reached the server: [sentLocation] is
+     * the server's answer to that send (`LocationUiState.currentLocation`), and null keeps the member
+     * on the step. Anywhere but the Location step it does nothing.
+     */
+    fun continueFromLocation(sentLocation: CurrentLocationDto?) {
+        if (sentLocation == null) return
+        _state.update { current ->
+            if (current.step != OnboardingStep.Location) current else current.copy(step = OnboardingStep.Profile, errorMessage = null)
+        }
     }
 
     /**

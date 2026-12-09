@@ -41,6 +41,8 @@ import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.automirrored.filled.ArrowForward
 import com.pynapli.app.design.icons.filled.ArrowUpward
+import com.pynapli.app.location.LocationRequiredPrompt
+import com.pynapli.app.location.LocationUiState
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.profile.ProfileTagSet
 
@@ -84,6 +86,9 @@ internal fun SwipeScreenContent(
     // S2-6b: the empty deck's "Browse the Grid" and, while a Boost is ready, "Use a Boost".
     onBrowseGrid: (() -> Unit)? = null,
     onUseBoost: (() -> Unit)? = null,
+    // LOC-1: the server holds no location for the viewer: the Grid's location prompt, same button.
+    locationState: LocationUiState = LocationUiState(),
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     // Desktop stage (WEB_PWA_GAMEPLAN.md W4): wide panes center the deck at a card-
     // comfortable width instead of stretching one hero card across a monitor, and the
@@ -216,6 +221,8 @@ internal fun SwipeScreenContent(
                 viewerTags = viewerTags,
                 onBrowseGrid = onBrowseGrid,
                 onUseBoost = onUseBoost,
+                locationState = locationState,
+                onUseCurrentLocation = onUseCurrentLocation,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -316,6 +323,8 @@ private fun SwipeDeckArea(
     viewerTags: ProfileTagSet? = null,
     onBrowseGrid: (() -> Unit)? = null,
     onUseBoost: (() -> Unit)? = null,
+    locationState: LocationUiState = LocationUiState(),
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     Box(
         modifier = modifier,
@@ -324,6 +333,13 @@ private fun SwipeDeckArea(
         when {
             state.isLoading && state.cards.isEmpty() -> {
                 SwipeDeckLoading()
+            }
+            state.needsLocation && onUseCurrentLocation != null -> {
+                LocationRequiredPrompt(
+                    locationState = locationState,
+                    onUseCurrentLocation = onUseCurrentLocation,
+                    message = "Use current location to see people near you.",
+                )
             }
             state.errorMessage != null && state.cards.isEmpty() && state.nextCursor == null -> {
                 SwipeError(

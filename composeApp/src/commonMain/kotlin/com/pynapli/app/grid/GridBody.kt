@@ -1,28 +1,18 @@
 package com.pynapli.app.grid
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliEmptyState
 import com.pynapli.app.design.PynapliErrorState
 import com.pynapli.app.design.PynapliMotion
-import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.SearchOff
-import com.pynapli.app.location.LOCATION_SKIP_COST_COPY
-import com.pynapli.app.location.LocationAccessHelp
+import com.pynapli.app.location.LOCATION_REQUIRED_CODE
+import com.pynapli.app.location.LocationRequiredPrompt
 import com.pynapli.app.location.LocationUiState
 import com.pynapli.app.perf.PynapliPerfMarks
 
@@ -42,7 +32,7 @@ internal fun gridPhase(state: GridUiState): GridPhase =
         // phase so the crossfade never runs skeleton-to-skeleton.
         !state.cacheChecked && state.cards.isEmpty() -> GridPhase.Loading
         state.isRefreshing && state.cards.isEmpty() -> GridPhase.Loading
-        state.errorCode == "LOCATION_REQUIRED" && state.cards.isEmpty() -> GridPhase.LocationRequired
+        state.errorCode == LOCATION_REQUIRED_CODE && state.cards.isEmpty() -> GridPhase.LocationRequired
         state.errorMessage != null && state.cards.isEmpty() -> GridPhase.Error
         state.cards.isEmpty() && state.filters.isAnyActive -> GridPhase.EmptyFiltered
         // Nobody at all, even after the server widened to the maximum radius: say so, never a blank grid.
@@ -85,46 +75,9 @@ internal fun GridBody(
             }
 
             GridPhase.LocationRequired -> {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 28.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "Use current location to load nearby profiles.",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                    )
-                    Button(
-                        onClick = onUseCurrentLocation,
-                        enabled = !locationState.isUpdating,
-                        modifier = Modifier.padding(top = 14.dp).handCursor(enabled = !locationState.isUpdating),
-                    ) {
-                        Text(text = if (locationState.isUpdating) "Updating..." else "Use current location")
-                    }
-                    locationState.errorMessage?.let { message ->
-                        Text(
-                            text = message,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                    }
-                    // Blocked for good or services off: the way to Settings (or the browser's switch).
-                    LocationAccessHelp(locationState, modifier = Modifier.padding(top = 4.dp))
-                    Text(
-                        text = LOCATION_SKIP_COST_COPY,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                }
+                // LOC-1: the fallback only. With the permission granted the shell heals this silently
+                // (silentLocationHealAllowed), so the card is for a refusal or a fix that failed.
+                LocationRequiredPrompt(locationState = locationState, onUseCurrentLocation = onUseCurrentLocation)
             }
 
             GridPhase.Error -> {

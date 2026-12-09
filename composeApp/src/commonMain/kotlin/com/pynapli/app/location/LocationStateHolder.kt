@@ -78,13 +78,32 @@ class LocationStateHolder(
         lastSubmittedDeviceLocation = null
         lastSentAtMillis = null
         _checkInHeartbeat.value = false
+        servicesOffNoticeDismissed = false
         _state.value = LocationUiState()
     }
 
+    /** The member closed the services-off banner: it stays away until sign-out. */
+    private var servicesOffNoticeDismissed = false
+
     fun beginUpdate() {
         _state.update { current ->
-            current.copy(isUpdating = true, errorMessage = null, blockedReason = null)
+            current.copy(isUpdating = true, errorMessage = null, blockedReason = null, permissionDenied = false)
         }
+    }
+
+    /**
+     * LOC-1 services-off banner. The shell calls this on each return to the foreground with whether the
+     * banner is wanted ([servicesOffNoticeWanted]); it shows unless the member closed it this session.
+     * Separate from [markServicesOff], which answers a member's own ask (error copy, Open Settings) and
+     * would otherwise leak into the location-required card and the retry on return.
+     */
+    fun setServicesOffNotice(wanted: Boolean) {
+        _state.update { current -> current.copy(servicesOffNotice = wanted && !servicesOffNoticeDismissed) }
+    }
+
+    fun dismissServicesOffNotice() {
+        servicesOffNoticeDismissed = true
+        _state.update { current -> current.copy(servicesOffNotice = false) }
     }
 
     /**
@@ -98,6 +117,7 @@ class LocationStateHolder(
                 isUpdating = false,
                 errorMessage = "Location permission is required to load nearby profiles.",
                 blockedReason = if (permanently) LocationBlockedReason.PermissionBlocked else null,
+                permissionDenied = true,
             )
         }
     }
@@ -134,7 +154,7 @@ class LocationStateHolder(
     ): LocationUpdateResult {
         if (!silent) {
             _state.update { current ->
-                current.copy(isUpdating = true, errorMessage = null, blockedReason = null)
+                current.copy(isUpdating = true, errorMessage = null, blockedReason = null, permissionDenied = false)
             }
         }
 
@@ -175,6 +195,7 @@ class LocationStateHolder(
                         // Location works now (back from Settings, say): drop any stale denial copy.
                         errorMessage = null,
                         blockedReason = null,
+                        permissionDenied = false,
                     )
                 }
                 LocationUpdateResult(submitted = true, gridRefresh = gridRefresh)

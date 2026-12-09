@@ -35,6 +35,8 @@ import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.grid.GridScreen
 import com.pynapli.app.grid.GridStateHolder
 import com.pynapli.app.grid.SavedGridFilterStateHolder
+import com.pynapli.app.location.LocalLocationSettingsAccess
+import com.pynapli.app.location.LocationServicesOffBanner
 import com.pynapli.app.location.LocationStateHolder
 import com.pynapli.app.location.TravelLocationStateHolder
 import com.pynapli.app.media.MediaAlbumKindUi
@@ -250,6 +252,8 @@ internal fun ColumnScope.PynapliMainContent(
                         boostStateHolder = boostStateHolder,
                         onOpenLikesYou = onOpenLikesYou,
                         onOpenGrid = onOpenGrid,
+                        locationStateHolder = locationStateHolder,
+                        onUseCurrentLocation = onUseCurrentLocation,
                     )
             }
     }
@@ -453,11 +457,20 @@ private fun ColumnScope.GridTabContent(
             onboardingStateHolder.recordPhotoNudgeShown()
         }
     }
+    // LOC-1: location services off for a member the server already locates. One top banner at a
+    // time: the photo nudge, when it shows, keeps the slot. Only where the platform can open the switch.
+    val showServicesOff =
+        !showPhotoNudge &&
+            locationState.servicesOffNotice &&
+            LocalLocationSettingsAccess.current.opener != null
+    if (showServicesOff) {
+        LocationServicesOffBanner(onDismiss = locationStateHolder::dismissServicesOffNotice)
+    }
     GridScreen(
         // The banner already consumed the status-bar inset when shown;
         // without this the grid header would double-pad below it.
         modifier =
-            if (showPhotoNudge) {
+            if (showPhotoNudge || showServicesOff) {
                 Modifier
                     .weight(1f)
                     .consumeWindowInsets(WindowInsets.statusBars)
@@ -692,10 +705,14 @@ private fun ColumnScope.SwipeTabContent(
     boostStateHolder: com.pynapli.app.boost.BoostStateHolder? = null,
     onOpenLikesYou: () -> Unit = {},
     onOpenGrid: () -> Unit = {},
+    locationStateHolder: LocationStateHolder? = null,
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val profileHubState by profileHubStateHolder.state.collectAsState()
+    val locationState =
+        locationStateHolder?.state?.collectAsState()?.value ?: com.pynapli.app.location.LocationUiState()
     val distanceUnit = appSettingsState.settings.distanceUnit
     // S2-6b: the heart's count is the unseen swipe likes, Pineapple Likes and intro notes (the
     // summary's likeCount), not the Activity tab badge, which also counts album requests and invites.
@@ -756,5 +773,7 @@ private fun ColumnScope.SwipeTabContent(
         boostControl = boostControl,
         onBrowseGrid = onOpenGrid,
         onUseBoost = onUseBoost,
+        locationState = locationState,
+        onUseCurrentLocation = onUseCurrentLocation,
     )
 }

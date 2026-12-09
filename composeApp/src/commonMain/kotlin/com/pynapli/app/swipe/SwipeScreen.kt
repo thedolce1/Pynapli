@@ -55,6 +55,9 @@ fun SwipeScreen(
     boostControl: (@Composable () -> Unit)? = null,
     onBrowseGrid: (() -> Unit)? = null,
     onUseBoost: (() -> Unit)? = null,
+    // LOC-1: Swipe's location-required deck reuses the Grid's prompt and share button.
+    locationState: com.pynapli.app.location.LocationUiState = com.pynapli.app.location.LocationUiState(),
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val state by stateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder?.state?.collectAsState()
@@ -86,6 +89,11 @@ fun SwipeScreen(
 
     LaunchedEffect(stateHolder, viewerUserId) {
         stateHolder.load(ownerUserId = viewerUserId)
+    }
+    // LOC-1: a location went to the server (the member's share, or a heal from the Grid) while the deck
+    // was refused for lack of one: deal it again. A send refreshes only the Grid on its own.
+    LaunchedEffect(locationState.currentLocation) {
+        if (locationState.currentLocation != null && state.needsLocation) stateHolder.load()
     }
 
     // S2-7: the deck's live online dots are watched only while this screen is composed.
@@ -180,6 +188,8 @@ fun SwipeScreen(
         boostControl = boostControl,
         onBrowseGrid = onBrowseGrid,
         onUseBoost = onUseBoost,
+        locationState = locationState,
+        onUseCurrentLocation = onUseCurrentLocation,
         onRetryDeck = { scope.launch { stateHolder.load() } },
         onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },
