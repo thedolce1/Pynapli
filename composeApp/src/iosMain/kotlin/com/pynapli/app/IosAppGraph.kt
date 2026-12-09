@@ -9,10 +9,13 @@ import com.pynapli.app.auth.UnavailableSocialSignInProvider
 import com.pynapli.app.grid.SqlDelightGridSnapshotStore
 import com.pynapli.app.grid.sqlDelightGridFilterStore
 import com.pynapli.app.location.DeviceLocation
+import com.pynapli.app.location.LocationFixTicket
 import com.pynapli.app.location.foregroundLocationFollower
 import com.pynapli.app.location.foregroundLocationWatchEligible
 import com.pynapli.app.location.locationRetryOnReturnAllowed
+import com.pynapli.app.location.silentLocationHealAllowed
 import com.pynapli.app.location.silentLocationHealWanted
+import com.pynapli.app.location.submitAndRefresh
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
@@ -276,13 +279,82 @@ class IosAppGraph(
     private var locationHealJob: Job? = null
 
     /**
-     * LOC-1: Swift sets this to the same one-shot fix as `onUseCurrentLocation`. Kotlin calls it only
-     * while When-In-Use is already granted ([locationAuthorizationChanged]), so it never prompts:
-     * - the silent heal: the Grid answered `LOCATION_REQUIRED` outside the sign-up stepper;
-     * - the retry on return: the last ask ended without a location and the app is active again.
-     * The fix goes through `locationStateHolder` exactly as a tapped Share does.
+     * LOC-1: Swift sets this to a one-shot fix that **never requests authorization**. Kotlin calls it
+     * only while [locationAuthorizationChanged] last said When-In-Use is granted, but that can be stale
+     * (an "Allow Once" grant lapses in the background), so Swift checks `authorizationStatus` at call
+     * time: authorized, it calls `requestLocation()`; otherwise it calls [locationPermissionRefused] and
+     * never `requestWhenInUseAuthorization()`. Called for:
+     * - the silent heal: the Grid or Swipe answered `LOCATION_REQUIRED` outside the sign-up stepper;
+     * - the retry: the last ask ended without a location and the permission is (again) granted, at
+     *   [startRealtime] or the moment the authorization turns granted (back from Settings).
+     * Kotlin has already started the fix (progress on screen, the account guard) before calling it, so
+     * every call must end in exactly one of [locationFixDelivered], [locationFixUnavailable] or
+     * [locationPermissionRefused].
      */
     var onSilentLocationFixWanted: (() -> Unit)? = null
+
+    // LOC-1: the running fix's ticket (the account guard, LocationStateHolder.beginFix). One at a time.
+    private var locationFixTicket: LocationFixTicket? = null
+
+    /**
+     * Starts a fix in Kotlin (progress on screen, tied to the signed-in account). False while signed
+     * out: take no fix. [IosPynapliEntry] calls it before Swift's `onUseCurrentLocation`.
+     */
+    internal fun beginLocationFix(): Boolean {
+        val ticket = pynapliAppGraph.locationStateHolder.beginFix() ?: return false
+        locationFixTicket = ticket
+        return true
+    }
+
+    /**
+     * Swift reports the fix that answers `onUseCurrentLocation` or [onSilentLocationFixWanted]
+     * (`didUpdateLocations`' last element), on the main thread. Sent only for the account that asked;
+     * a fix that lands after a sign-out is dropped. Only the cell leaves the device.
+     */
+    fun locationFixDelivered(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracyMeters: Double,
+    ) {
+        val ticket = locationFixTicket ?: return
+        locationFixTicket = null
+        if (horizontalAccuracyMeters < 0) {
+            pynapliAppGraph.locationStateHolder.markUnavailable(ticket)
+            return
+        }
+        realtimeScope.launch {
+            pynapliAppGraph.locationStateHolder.submitAndRefresh(
+                DeviceLocation(latitude = latitude, longitude = longitude, accuracyMeters = horizontalAccuracyMeters.toInt()),
+                pynapliAppGraph.gridStateHolder,
+                ticket,
+            )
+        }
+    }
+
+    /** Swift: `didFailWithError` (no fix), or location services are off. */
+    fun locationFixUnavailable() {
+        val ticket = locationFixTicket ?: return
+        locationFixTicket = null
+        pynapliAppGraph.locationStateHolder.markUnavailable(ticket)
+    }
+
+    /**
+     * Swift: the status is `.denied` or `.restricted` (after the prompt, or found at call time). iOS
+     * never prompts twice, so this is `markPermissionDenied(permanently = true)`: the screens offer
+     * "Open Settings".
+     */
+    fun locationPermissionRefused() {
+        val ticket = locationFixTicket
+        locationFixTicket = null
+        pynapliAppGraph.locationStateHolder.markPermissionDenied(permanently = true, ticket = ticket)
+    }
+
+    /** Starts a fix and asks Swift for it, never prompting; nothing without the hook or signed out. */
+    private fun requestSilentFix() {
+        val hook = onSilentLocationFixWanted ?: return
+        if (!beginLocationFix()) return
+        hook()
+    }
 
     /**
      * Swift sets this before the first [startRealtime]: called with true when CLLocationManager
@@ -293,11 +365,16 @@ class IosAppGraph(
     var onLocationWatchWanted: ((Boolean) -> Unit)? = null
 
     /**
-     * Swift calls this from `locationManagerDidChangeAuthorization` (and once at launch) with whether
-     * the status is `authorizedWhenInUse` or `authorizedAlways`. It never requests authorization
-     * itself: the Location step's "Share my location" (onUseCurrentLocation) is the only place that asks.
+     * Swift calls this from `locationManagerDidChangeAuthorization`, once at launch, and each time the
+     * app becomes active (a grant made in Settings may be reported after `didBecomeActive`), with
+     * whether the status is `authorizedWhenInUse` or `authorizedAlways`. It never requests
+     * authorization itself: the Location step's "Share my location" (onUseCurrentLocation) is the only
+     * place that asks. Granted: an earlier "blocked for good" is lifted, so Share shows again
+     * ([com.pynapli.app.location.LocationStateHolder.permissionGrantedAgain]), and the heal collector
+     * retries an unanswered ask.
      */
     fun locationAuthorizationChanged(authorizedWhenInUse: Boolean) {
+        if (authorizedWhenInUse) pynapliAppGraph.locationStateHolder.permissionGrantedAgain()
         locationAuthorized.value = authorizedWhenInUse
     }
 
@@ -335,20 +412,30 @@ class IosAppGraph(
             }
     }
 
+    /**
+     * LOC-1, one decision point for the retry and the heal, so one change never asks Swift twice:
+     * - the retry: the authorization turns granted (its first value at [startRealtime] counts, so a
+     *   return to the app is one too, and so does a grant CoreLocation reports after
+     *   `didBecomeActive`) while an ask is unanswered. Only on that edge, so a failing fix is not
+     *   retried in a loop; it works in the sign-up stepper too;
+     * - the heal: the Grid or Swipe answered `LOCATION_REQUIRED` outside the stepper while authorized.
+     * Both go through the graph rules, which refuse while a fix is running ([LocationUiState.isUpdating],
+     * set synchronously by [beginLocationFix]), so the member's own tapped fix is never doubled.
+     */
     private fun startLocationHealFollowing() {
         if (locationHealJob != null) return
-        // Back in front with the permission now granted: retry an ask that ended without a location.
-        // That one fix also answers a heal wanted right now, so the collector's first answer is skipped.
-        var askedAtStart = pynapliAppGraph.locationRetryOnReturnAllowed(locationAuthorized.value)
-        if (askedAtStart) onSilentLocationFixWanted?.invoke()
         locationHealJob =
             realtimeScope.launch {
-                combine(pynapliAppGraph.silentLocationHealWanted(), locationAuthorized) { wanted, authorized ->
-                    wanted && authorized
-                }.distinctUntilChanged()
-                    .collect { heal ->
-                        if (heal && !askedAtStart) onSilentLocationFixWanted?.invoke()
-                        askedAtStart = false
+                var wasAuthorized = false
+                combine(pynapliAppGraph.silentLocationHealWanted(), locationAuthorized) { heal, authorized -> heal to authorized }
+                    .collect { (heal, authorized) ->
+                        val becameAuthorized = authorized && !wasAuthorized
+                        wasAuthorized = authorized
+                        when {
+                            !authorized -> Unit
+                            becameAuthorized && pynapliAppGraph.locationRetryOnReturnAllowed(true) -> requestSilentFix()
+                            heal && pynapliAppGraph.silentLocationHealAllowed(true) -> requestSilentFix()
+                        }
                     }
             }
     }

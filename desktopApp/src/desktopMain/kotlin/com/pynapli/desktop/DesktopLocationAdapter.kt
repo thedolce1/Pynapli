@@ -27,7 +27,8 @@ class DesktopLocationAdapter(
     private val scope: CoroutineScope,
 ) {
     fun requestCurrentLocation() {
-        locationStateHolder.beginUpdate()
+        // LOC-1: the same account guard as every shell (signed out: no fix).
+        val ticket = locationStateHolder.beginFix() ?: return
         scope.launch {
             locationStateHolder.submitAndRefresh(
                 DeviceLocation(
@@ -36,6 +37,7 @@ class DesktopLocationAdapter(
                     accuracyMeters = FIXED_ACCURACY_METERS,
                 ),
                 gridStateHolder,
+                ticket,
             )
         }
     }

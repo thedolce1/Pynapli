@@ -47,10 +47,12 @@ object IosPynapliEntry {
      * The root view controller.
      *
      * @param onUseCurrentLocation Swift asks CoreLocation for a one-shot fix (requesting When-In-Use
-     *   authorization if needed) and feeds it back through `graph.pynapliAppGraph.locationStateHolder`.
-     *   This is the only place that asks. A refusal is reported with
-     *   `markPermissionDenied(permanently = true)`: iOS never prompts twice, so the screens then offer
-     *   "Open Settings" ([IosLocationSettingsAccess], LOC-1). Keeping the Grid current while the app is open is the
+     *   authorization if needed: this is the only place that asks). Kotlin has already started the fix
+     *   (progress, the account guard) before calling it, so it must end in exactly one of
+     *   `graph.locationFixDelivered`, `graph.locationFixUnavailable` or `graph.locationPermissionRefused`.
+     *   A refusal is `locationPermissionRefused`, which is `markPermissionDenied(permanently = true)`:
+     *   iOS never prompts twice, so the screens then offer "Open Settings" ([IosLocationSettingsAccess],
+     *   LOC-1). Keeping the Grid current while the app is open is the
      *   separate foreground watch (`IosAppGraph.onLocationWatchWanted` / `foregroundLocationFix`,
      *   G3-E), which never asks and stops with `stopRealtime`; no background location, matching
      *   `scripts/android-location-policy-check.ps1` on Android.
@@ -96,7 +98,8 @@ object IosPynapliEntry {
             graph = graph.pynapliAppGraph,
             platform =
                 PynapliPlatform(
-                    onUseCurrentLocation = onUseCurrentLocation,
+                    // LOC-1: Kotlin starts the fix (progress, the account guard) before Swift takes it.
+                    onUseCurrentLocation = { if (graph.beginLocationFix()) onUseCurrentLocation() },
                     onPickMediaForAlbum = onPickMediaForAlbum,
                     onPickConversationPhoto = onPickConversationPhoto,
                     // No launcher-icon disguise on iOS: alternate app icons exist but are a

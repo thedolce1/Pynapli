@@ -399,7 +399,7 @@ function Wait-ForSeededGrid {
     $failureTexts = @(
         "Use current location",
         "Location permission is required",
-        "Current location is not available yet."
+        "We couldn't get your location. Check that location is on, then try again."
     )
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $xml = $null
@@ -449,7 +449,7 @@ function Invoke-AllowedLocationPath {
     # --- Location step: permission is already granted, so no OS prompt; the shared fix advances
     # --- the stepper on its own.
     Tap-ExactText "Share my location"
-    $afterShare = Wait-ForAnyText @("Your profile", "Location permission is required", "Current location is not available yet.") 30
+    $afterShare = Wait-ForAnyText @("Your profile", "Location permission is required", "We couldn't get your location. Check that location is on, then try again.") 30
     if ($afterShare.Text -ne "Your profile") {
         $shots.locationFailed = Save-Screen "a05_location_failed"
         throw "Sharing a granted location did not reach the Profile step: '$($afterShare.Text)'."
