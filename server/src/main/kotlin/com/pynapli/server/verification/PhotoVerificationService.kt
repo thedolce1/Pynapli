@@ -197,7 +197,8 @@ class PhotoVerificationService(
             if (record.status != PhotoVerificationRowStatus.APPROVED) throw VerificationException("COUPLE_VERIFICATION_NOT_LINKED")
             // No risk signal and no profile badge: a couple selfie verifies the link only.
             notifyDecision(record.userId, record.verificationId, "approved")
-            record.partnerUserId?.let { notifyDecision(it, record.verificationId, "approved") }
+            // The outbox key is global, so the partner's push carries its own key.
+            record.partnerUserId?.let { notifyDecision(it, record.verificationId, "approved", keySuffix = ":partner") }
             return record.toDecisionDto()
         }
         publishVerifiedRiskSignal(record.userId)
@@ -369,6 +370,7 @@ class PhotoVerificationService(
         userId: UUID,
         subjectId: UUID,
         outcome: String,
+        keySuffix: String = "",
     ) {
         val publisher = notificationPublisher ?: return
         try {
@@ -378,7 +380,7 @@ class PhotoVerificationService(
                     actorUserId = null,
                     kind = NotificationKind.SYSTEM_SAFETY,
                     subjectId = subjectId,
-                    idempotencyKey = "photo_verification:$subjectId:$outcome",
+                    idempotencyKey = "photo_verification:$subjectId:$outcome$keySuffix",
                     payload = mapOf("event" to "photo_verification_$outcome"),
                 ),
             )
