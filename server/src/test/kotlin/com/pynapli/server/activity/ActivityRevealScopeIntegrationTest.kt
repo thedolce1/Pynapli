@@ -4,16 +4,19 @@ import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.shared.network.dto.ActivityFeedResponseDto
 import kotlinx.coroutines.runBlocking
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.Base64
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -110,6 +113,48 @@ class ActivityRevealScopeIntegrationTest {
     }
 
     @Test
+    fun allPagesPastGatedRowsWithoutAnchoringOnOne() {
+        runBlocking {
+            // AC-2 review (findings 3, 9): Free, one revealed like, then gated likes and a view between it and
+            // the requests and match. One row per page so every cursor is visible.
+            val member = person("member")
+            val revealed = person("liker-new")
+            event(member, revealed, "swipe_like", minutesAgo = 1)
+            val gated =
+                listOf(
+                    event(member, person("liker-1"), "swipe_like", minutesAgo = 2),
+                    event(member, person("liker-2"), "flirt", minutesAgo = 3),
+                    event(member, person("liker-3"), "pineapple_like", minutesAgo = 4),
+                    event(member, person("viewer"), "profile_view", minutesAgo = 5),
+                )
+            event(member, person("requester-a"), "album_request", minutesAgo = 10)
+            event(member, person("requester-b"), "partner_chat_invite", minutesAgo = 11)
+            event(member, person("match"), "match", minutesAgo = 12)
+
+            val pages = mutableListOf<ActivityFeedResponseDto>()
+            var cursor: String? = null
+            do {
+                val page = activity.listActivity(member, limit = 1, tabText = "all", cursorText = cursor)
+                pages += page
+                cursor = page.nextCursor
+            } while (cursor != null && pages.size < 10)
+
+            assertEquals(
+                listOf("swipe_like", "album_request", "partner_chat_invite", "match"),
+                pages.flatMap { page -> page.items.map { it.type } },
+                "every request and the match are reached; no gated row is listed",
+            )
+            assertEquals(revealed.toString(), pages.first().items.single().actorUserId)
+            assertEquals(listOf(1, 0, 0, 0), pages.map { it.gatedCount }, "more waiting, said once, on the first page")
+            val cursorPayloads = pages.mapNotNull { it.nextCursor }.map { token -> String(Base64.getUrlDecoder().decode(token.split('.')[1])) }
+            assertEquals(3, cursorPayloads.size)
+            for (payload in cursorPayloads) {
+                gated.forEach { id -> assertFalse(id.toString() in payload, "a cursor never anchors on or carries a gated event: $payload") }
+            }
+        }
+    }
+
+    @Test
     fun dismissingTheRevealedLikeRevealsNobodyElse() {
         runBlocking {
             val member = person("member")
@@ -197,7 +242,8 @@ class ActivityRevealScopeIntegrationTest {
         actor: UUID,
         type: String,
         minutesAgo: Long,
-    ) {
+    ): UUID {
+        val id = UUID.randomUUID()
         val at = Timestamp.from(now.minus(Duration.ofMinutes(minutesAgo)))
         exec(
             """
@@ -207,7 +253,7 @@ class ActivityRevealScopeIntegrationTest {
             )
             VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
             """.trimIndent(),
-            UUID.randomUUID(),
+            id,
             recipient,
             actor,
             type,
@@ -217,6 +263,7 @@ class ActivityRevealScopeIntegrationTest {
             at,
             at,
         )
+        return id
     }
 
     private fun exec(

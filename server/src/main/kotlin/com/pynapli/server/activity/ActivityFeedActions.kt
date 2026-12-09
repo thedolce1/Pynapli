@@ -57,18 +57,19 @@ internal class ActivityFeedActions(
             }
         val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(recipientUserId).orEmpty()
         val hiddenFromRecipient = contactBlockVisibility?.hiddenFrom(recipientUserId).orEmpty()
-        // AC-2 (A2): on a capped plan the revealed rows are the newest N interest rows of the tab COUNTING the
-        // ones the recipient dismissed, so dismissing a revealed row never reveals the next liker or viewer.
-        // Recomputed on every page (it never depends on the cursor); null when nothing is capped.
+        // AC-2 (A2): on a capped plan the revealed rows are the newest N interest rows of the tab COUNTING every
+        // row the recipient themself removed (dismissed, unmatched, an actor they blocked or hid), so no action of
+        // theirs ever reveals the next liker or viewer. Recomputed on every page (it never depends on the
+        // cursor); null when nothing is capped. Like back reads this same feed, so it follows the same window.
         val revealWindow =
             if (policy.fullActivityReveal) {
                 null
             } else {
-                revealWindowEventIds(recipientUserId, tab, policy.activityRevealLimit, blockedRelatedIds + hiddenFromRecipient)
+                readRevealWindow(recipientUserId, tab, policy.activityRevealLimit)
             }
 
-        // A capped Flirts or Views page never shows more than the window, so it reads no more than that
-        // (2N+1 events still reach the first gated row). All mixes in rows that always show.
+        // A capped Flirts or Views page never shows more than the window, so it reads no more than that.
+        // All mixes in rows that always show.
         val pageLimit =
             if (revealWindow != null && tab != ActivityFeedTab.ALL) {
                 normalizedLimit.coerceAtMost(policy.activityRevealLimit.coerceAtLeast(1))
@@ -88,6 +89,10 @@ internal class ActivityFeedActions(
                     eventTypes = tab.eventTypes,
                     limit = fetchLimit,
                     cursor = cursor,
+                    // A gated interest row is never read, so a page never anchors on one, never counts one and
+                    // never stops at one (All pages on through its requests and matches).
+                    gatedEventTypes = if (revealWindow == null) emptySet() else tab.interestEventTypes,
+                    revealedEventIds = revealWindow?.eventIds.orEmpty(),
                 ),
             )
         // A couple card's folded partner already shown on an earlier page never comes back as its own row.
@@ -116,18 +121,18 @@ internal class ActivityFeedActions(
         val folded = visible.foldPairLikeRows(blockedRelatedIds + hiddenFromRecipient)
         // AC-2: an interest row (like, flirt, view) is shown only inside the reveal window, every event it
         // stands for included (a couple card never names a partner past the window). Other rows always show.
+        // The read already holds only window rows; this is the backstop.
         val shown =
             if (revealWindow == null) {
                 folded
             } else {
                 folded.filter { row ->
                     row.record.type !in tab.interestEventTypes ||
-                        (visible[row.firstIndex].eventId in revealWindow && visible[row.lastIndex].eventId in revealWindow)
+                        (visible[row.firstIndex].eventId in revealWindow.eventIds && visible[row.lastIndex].eventId in revealWindow.eventIds)
                 }
             }
-        val gatedInRead = shown.size < folded.size
         // A page is never more than pageLimit rows. Rows are taken in order, so every event before the first
-        // row left out is consumed (a taken row's own event, a taken couple card's folded partner, or a gated row).
+        // row left out is consumed (a taken row's own event or a taken couple card's folded partner).
         val revealedRows = shown.take(pageLimit)
         val firstLeftOut = shown.getOrNull(revealedRows.size)
         val anchorIndex =
@@ -139,13 +144,8 @@ internal class ActivityFeedActions(
         val seenCount = (cursor?.seenCount ?: 0) + revealedRows.size
         // More rows past the ones taken: in this read, or possibly beyond it when it was full.
         val hasMoreVisibleInFetchedPage = firstLeftOut != null || events.size >= fetchLimit
-        // On Flirts or Views every row is an interest row and the window is the newest rows, so once a gated
-        // row was read and nothing shown is left over, nothing further down can be revealed. All mixes in
-        // rows that always show, so it keeps paging.
-        val canPageWithinReveal =
-            revealWindow == null || tab == ActivityFeedTab.ALL || !gatedInRead || firstLeftOut != null
         val nextCursor =
-            if (hasMoreVisibleInFetchedPage && canPageWithinReveal && anchorIndex >= 0) {
+            if (hasMoreVisibleInFetchedPage && anchorIndex >= 0) {
                 // Anchored at the last event of the consumed prefix, so a row between a couple card and its
                 // folded partner is served next, and the folded partners past the anchor travel with the
                 // cursor so they never come back as rows of their own.
@@ -162,9 +162,11 @@ internal class ActivityFeedActions(
             } else {
                 null
             }
-        // "More waiting" (at most one), never how many: a gated interest row was read. Flirts and Views say it
-        // on their last page; All says it on the page that read it.
-        val gatedCount = if (gatedInRead && (nextCursor == null || tab == ActivityFeedTab.ALL)) 1 else 0
+        // "More waiting" (at most one), never how many or where: the window read found interest rows past the
+        // window. Decided once from the window, never from a page. Flirts and Views say it on their last page;
+        // All, which pages on through other rows, on its first page only.
+        val gatedPage = if (tab == ActivityFeedTab.ALL) cursor == null else nextCursor == null
+        val gatedCount = if (revealWindow?.hasMore == true && gatedPage) 1 else 0
         val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
         return ActivityFeedResponseDto(
@@ -178,33 +180,50 @@ internal class ActivityFeedActions(
 
     /**
      * AC-2 (A2): the events a capped plan reveals on [tab]: the newest [revealLimit] rows of its interest types
-     * (ActivityFeedTab.interestEventTypes) with the feed's own filters and couple fold, dismissed rows
-     * included. A dismissed row keeps its slot, so dismissing never pulls the next person into view.
+     * (ActivityFeedTab.interestEventTypes), read by JdbcActivityFeedSql.REVEAL_WINDOW_QUERY, so a row the
+     * recipient themself removed (dismissed, unmatched, an actor they blocked or hid) keeps its slot and is
+     * simply never shown. Only what the recipient doesn't control leaves the window: an actor who blocked them
+     * or hides from them, risk suppression (checked here as on the feed), a deleted actor, retention. Folded
+     * as a couple card with no block set, so the recipient's own blocks never change it. [RevealWindow.hasMore]:
+     * interest rows past the window exist (the gate).
      */
-    private suspend fun revealWindowEventIds(
+    private suspend fun readRevealWindow(
         recipientUserId: UUID,
         tab: ActivityFeedTab,
         revealLimit: Int,
-        blockedOrHidden: Set<UUID>,
-    ): Set<UUID> {
-        if (revealLimit <= 0) return emptySet()
+    ): RevealWindow {
+        val limit = revealLimit.coerceAtLeast(0)
+        val read =
+            repository.listActivity(
+                ActivityFeedQuery(
+                    recipientUserId = recipientUserId,
+                    eventTypes = tab.interestEventTypes,
+                    limit = limit * 2 + 1,
+                    cursor = null,
+                    revealWindow = true,
+                ),
+            )
         val events =
-            repository
-                .listActivity(
-                    ActivityFeedQuery(
-                        recipientUserId = recipientUserId,
-                        eventTypes = tab.interestEventTypes,
-                        limit = revealLimit * 2 + 1,
-                        cursor = null,
-                        includeDismissed = true,
-                    ),
-                ).filterNot { it.actorUserId in blockedOrHidden }
-        return events
-            .foldPairLikeRows(blockedOrHidden)
-            .take(revealLimit)
-            .flatMapTo(HashSet()) { row -> listOf(events[row.firstIndex].eventId, events[row.lastIndex].eventId) }
+            if (riskPolicyService == null) {
+                read
+            } else {
+                buildList {
+                    for (event in read) {
+                        if (!riskPolicyService.shouldSuppressPassiveActivity(event.actorUserId)) add(event)
+                    }
+                }
+            }
+        val rows = events.foldPairLikeRows(emptySet())
+        val eventIds = rows.take(limit).flatMapTo(HashSet()) { row -> listOf(events[row.firstIndex].eventId, events[row.lastIndex].eventId) }
+        return RevealWindow(eventIds = eventIds, hasMore = rows.size > limit)
     }
 }
+
+/** AC-2: a capped plan's reveal window: the events it reveals, and whether interest rows past it exist. */
+private data class RevealWindow(
+    val eventIds: Set<UUID>,
+    val hasMore: Boolean,
+)
 
 /**
  * A Psync couple who both liked the recipient produce two like events (each is a real like the

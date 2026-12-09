@@ -5,8 +5,58 @@ import com.pynapli.server.discovery.CoupleVerifiedFilterSql
 import com.pynapli.server.swipe.SwipeAnswerableLikeSql
 
 internal object JdbcActivityFeedSql {
-    val ACTIVITY_FEED_QUERY =
-        """
+    /** The Activity feed: what the recipient is shown. */
+    val ACTIVITY_FEED_QUERY = feedQuery(revealWindow = false)
+
+    /**
+     * AC-2 (A2): a capped plan's reveal window, the newest interest rows of a tab. It reads the feed's rows
+     * plus every row the recipient themself removed: dismissed (deleted_at), hidden by an unmatch
+     * (visibility_status), an actor they blocked or hid. So no action of the recipient's ever frees a slot;
+     * those rows keep it and are simply never shown. It leaves out only what the recipient doesn't control:
+     * an actor who blocked them or hides from them, an actor's risk suppression, a deleted or inactive actor,
+     * and rows past retention (by age, since a purged row looks like an unmatched one). The same binds as the
+     * feed; ActivityFeedActions reads it with no cursor and no gate.
+     */
+    val REVEAL_WINDOW_QUERY = feedQuery(revealWindow = true)
+
+    // Interest rows (Likes You, Flirts, Viewed Me, legacy Intro Notes): what a hide removes from the feed.
+    private const val INTEREST_TYPES_SQL = "('flirt', 'swipe_like', 'pineapple_like', 'intro_note', 'profile_view')"
+
+    private fun feedQuery(revealWindow: Boolean): String {
+        val removedByRecipient =
+            if (revealWindow) {
+                // Retention (JdbcActivityRetentionRepository) by age: flirts 30 days, likes 90 (views: 7, below).
+                """
+                  AND (ae.event_type <> 'flirt' OR ae.occurred_at >= now() - interval '30 days')
+                  AND (ae.event_type NOT IN ('swipe_like', 'pineapple_like', 'intro_note') OR ae.occurred_at >= now() - interval '90 days')
+                """
+            } else {
+                """
+                  AND ae.visibility_status = 'visible'
+                  AND ae.deleted_at IS NULL
+                  -- A profile the recipient hid (Safety "Hide") is out of their Likes You and Viewed Me too.
+                  AND (
+                      ae.event_type NOT IN $INTEREST_TYPES_SQL
+                      OR NOT EXISTS (
+                          SELECT 1 FROM user_hidden_profiles hidden
+                          WHERE hidden.hider_user_id = ae.recipient_user_id
+                            AND hidden.hidden_user_id = ae.actor_user_id
+                      )
+                  )
+                """
+            }
+        val recipientBlockedActor =
+            if (revealWindow) {
+                ""
+            } else {
+                """
+                  OR (
+                      block.blocker_user_id = ae.recipient_user_id
+                      AND block.blocked_user_id = ae.actor_user_id
+                  )
+                """
+            }
+        return """
         WITH recipient_location AS (
             -- The recipient's effective location (travel point when travelling, else home).
             SELECT COALESCE(tl.own_geom, tl.geom, ul.own_geom) AS geom
@@ -181,10 +231,10 @@ internal object JdbcActivityFeedSql {
             LIMIT 1
         ) like_note ON true
         WHERE ae.recipient_user_id = ?
-          AND ae.visibility_status = 'visible'
-          -- AC-2: a dismissed row is soft-deleted and still 'visible'; the reveal window reads it too.
-          AND (ae.deleted_at IS NULL OR ? = true)
+          ${removedByRecipient.trim()}
           AND (? = true OR ae.event_type = ANY (?::text[]))
+          -- AC-2: on a capped plan an interest row is read only inside the reveal window (empty arrays: no gate).
+          AND (ae.event_type <> ALL (?::text[]) OR ae.id = ANY (?::uuid[]))
           AND (
               ? = false
               OR ae.occurred_at < ?
@@ -197,13 +247,10 @@ internal object JdbcActivityFeedSql {
               SELECT 1
               FROM user_blocks block
               WHERE (
-                  block.blocker_user_id = ae.recipient_user_id
-                  AND block.blocked_user_id = ae.actor_user_id
-              )
-              OR (
                   block.blocker_user_id = ae.actor_user_id
                   AND block.blocked_user_id = ae.recipient_user_id
               )
+              ${recipientBlockedActor.trim()}
           )
           AND (
               ae.event_type <> 'profile_view'
@@ -220,4 +267,5 @@ internal object JdbcActivityFeedSql {
         ORDER BY ae.occurred_at DESC, ae.id DESC
         LIMIT ?
         """.trimIndent()
+    }
 }

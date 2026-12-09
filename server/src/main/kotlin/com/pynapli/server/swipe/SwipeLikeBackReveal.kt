@@ -13,9 +13,9 @@ import java.util.UUID
  * Social 10) only the newest visible rows of a tab are revealed, after the feed's block, contact-block
  * and risk filters. The liker is revealed when their like (or the "liked you together" row naming them
  * as the partner) is among the revealed rows of the Flirts tab. The feed is read, not re-derived, so the two
- * can never disagree. AC-2: that includes the dismiss rule: a dismissed like keeps its reveal slot and is not
- * listed, so dismissing never makes the next liker answerable. (All's like rows are a subset of Flirts' reveal,
- * so All is not read.)
+ * can never disagree. AC-2: that includes the window rule: a like the viewer themself removed (dismissed,
+ * unmatched, a liker they blocked or hid) keeps its reveal slot and is not listed, so no action of theirs ever
+ * makes the next liker answerable. (All's like rows are a subset of Flirts' reveal, so All is not read.)
  *
  * A plan with the full reveal (Select) reveals every liker. Fails closed: without an Activity feed to
  * read on a capped plan nobody is revealed.

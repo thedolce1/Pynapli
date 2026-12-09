@@ -429,15 +429,18 @@ paywall and nothing else. The server applies it in `ActivityFeedActions`:
 - **Flirts and Views** are capped. **All** caps only its like, flirt and view rows.
 - **Requests and Matches are never gated**, on any plan: every album request, partner chat, Psync
   and Tonight invite and match is listed, with `gatedCount` 0 and `revealLimit` null.
-- **Dismiss keeps the slot.** The revealed rows are the newest N interest rows of the tab, counting
-  ones the member dismissed. Dismissed rows are only left out of what is shown. So dismissing the
-  revealed liker or viewer and refreshing reveals nobody new: Free shows no row and the gate. Like back
-  reads the same Flirts feed, so it follows the same rule.
-- Rows hidden for any other reason (unmatch, retention, gender change) hold no slot, and neither do
-  blocked, hidden or risk-suppressed actors (the feed's filters apply to the window as well).
+- **One window rule.** The revealed rows are the newest N interest rows of the tab (Views: last 7 days),
+  counting every row the member removed themself: dismissed, hidden by an unmatch, an actor they blocked or
+  hid. Those rows keep their slot and are never shown, so no member action reveals the next liker or viewer.
+  Only what the member doesn't control frees a slot: the actor blocked them or hides from them, the actor's
+  risk suppression, a deleted actor, retention. Like back reads the same Flirts feed, so it follows the same
+  window. A hide (Safety "Hide") now also removes that person from Likes You, Flirts and Viewed Me.
+- **All** reads only the window's interest rows plus its other rows, so a page never anchors on, counts or
+  stops at a gated row; "more waiting" comes from the window and is said on the first page only.
 
-Proof: `ActivityRevealScopeIntegrationTest`, plus the PsyncLikeBackIntegrationTest case "after a Free
-member dismisses the revealed like, the next liker is neither offered nor answerable".
+Proof: `ActivityRevealScopeIntegrationTest`, `ActivityRevealWindowIntegrationTest` (block then unblock,
+hide, like back then unmatch, a risk-suppressed liker), plus the PsyncLikeBackIntegrationTest case "after a
+Free member dismisses the revealed like, the next liker is neither offered nor answerable".
 
 ## Privacy Controls
 
