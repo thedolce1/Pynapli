@@ -117,8 +117,11 @@ every change must keep.
   written for a member with a risk score of 50+ or live blockers, with `safety_seal` (BYTEA, AES-GCM under
   HMAC(K2, `deletion-seal:<kind>:<value>`), padded): the score (only when 50+) and the blocker ids.
   Restoring it raises `account_risk_states` and inserts `user_blocks` rows with `carried = true` (V172,
-  default false; hidden from the blocker's list and export; an explicit block sets it false). A
-  gender-less row never overrides an older gender. A gender change retires the member's unanswered likes
+  default false; hidden from the blocker's list and export; an explicit block sets it false). A later
+  deletion on the same identifier (a shared canonical alias) merges with the row's unexpired seal
+  (higher score, every blocker), never wiping or lowering it. `idx_users_banned_email_canonical` (V172,
+  partial) keeps the sign-up ban-alias check an index lookup. A gender-less row never overrides an
+  older gender. A gender change retires the member's unanswered likes
   with `swipe_actions.retired_reason = 'gender_changed'` (V152).
 - Data export requests are created synchronously and server-side; the archive is built and delivered
   asynchronously.
@@ -159,7 +162,8 @@ every change must keep.
 - Couple verification (V173): `user_profile_links.couple_verified_at` and `couple_verified_photo_id`
   (each row pins its own user's main photo), written on both rows by approving a couple selfie, cleared by
   a status change away from `active` (trigger), by `acceptInvitation`, and by either main photo changing.
-  It is the couple badge's only source.
+  It is the couple badge's only source. A status change away from `active` also expires the pair's open
+  couple attempts (trigger; `decided_at` set so the selfie purges).
 - `photo_verifications` keeps each attempt (pose, status, decision, reviewer id, reason, timestamps)
   for audit. V173 adds `kind` (`single` | `couple`) and `partner_user_id` (the partner a couple selfie
   was taken with); one open attempt per `(user_id, kind)`. The selfie is a `media_assets` row with `intended_album_kind = 'verification'`, never in

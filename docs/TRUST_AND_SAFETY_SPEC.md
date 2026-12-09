@@ -156,7 +156,9 @@ only" filters mean. Server-owned end to end (erification/PhotoVerificationServi
   closed as expired and the approval refused). It writes no individual badge and records no risk
   reduction.
 - It is cleared when the link leaves `active` (unlink, account deletion), when either partner's main
-  photo changes, and on every relink (`acceptInvitation`), which starts unverified. Deleting either
+  photo changes, and on every relink (`acceptInvitation`), which starts unverified. A link leaving
+  `active` also closes the pair's open couple attempts (decided, so the selfie purges at the next sweep),
+  and approval and status only count attempts taken during the current link. Deleting either
   partner closes their open couple attempts and soft-deletes those selfies so the next retention sweep
   deletes them (the selfie shows both faces).
 - Every couple-verified read (Grid, Swipe, Rewind, profile detail, the "Verified couples only" filter, the
