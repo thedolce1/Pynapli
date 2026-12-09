@@ -36,7 +36,10 @@ class JdbcUnmatchLookup(
  * Viewed Me from Swipe (founder decision 2026-12-01): a profile opened from Swipe is not a visit. The
  * client says where the open came from, and the server believes "from Swipe" only for someone actually
  * dealt to the viewer in the last 24 hours (or the linked partner whose mini was on that card as dealt),
- * so the claim can't be used to browse anyone else without leaving a view.
+ * so the claim can't be used to browse anyone else without leaving a view. AC-3: a Psync deck is a swipe
+ * deck too, so a card of a Psync session the viewer takes part in (or its partner mini) counts as dealt
+ * for [wasRecentlyDealt] only; [recentlyDealtAmong] stays the solo Swipe watch scope (Psync presence has its
+ * own, stricter lookup, PsyncPresenceWatchLookup).
  */
 fun interface RecentlyDealtLookup {
     suspend fun wasRecentlyDealt(
@@ -85,12 +88,26 @@ class JdbcRecentlyDealtLookup(
                           AND c.shown_partner_user_id = ?
                           AND c.dealt_at > now() - INTERVAL '24 hours'
                     )
+                    OR EXISTS (
+                        -- AC-3: a card (or the partner mini on it) of a Psync session the viewer takes part in,
+                        -- dealt in the last 24 hours: Psync is a swipe deck, so its opens are not visits either
+                        -- (V163 indexes both the target and the partner mini).
+                        SELECT 1
+                        FROM psync_session_participants me
+                        JOIN psync_session_cards c ON c.session_id = me.session_id
+                        WHERE me.user_id = ?
+                          AND (c.target_user_id = ? OR c.card_snapshot -> 'linkedPartner' ->> 'userId' = ?)
+                          AND c.dealt_at > now() - INTERVAL '24 hours'
+                    )
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, viewerUserId)
                     statement.setObject(2, targetUserId)
                     statement.setObject(3, viewerUserId)
                     statement.setObject(4, targetUserId)
+                    statement.setObject(5, viewerUserId)
+                    statement.setObject(6, targetUserId)
+                    statement.setString(7, targetUserId.toString())
                     statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
                 }
         }
