@@ -29,6 +29,11 @@ import kotlin.random.asKotlinRandom
  * challenge, one private selfie through the media upload path, an optional face-count check, and a
  * human decision. Approval is the only thing that writes `profiles.face_photo_verified_at` /
  * `verified_at`; no automatic path ever approves.
+ *
+ * RT-5 D1 (TRUST_AND_SAFETY_SPEC "Couple verification"): the same flow with [PhotoVerificationKind.COUPLE]
+ * is the joint couple selfie: either linked partner takes one selfie of both of them doing the pose
+ * (exactly two faces), and approval verifies the link (`user_profile_links.couple_verified_at`), not
+ * either profile, with no risk signal.
  */
 class PhotoVerificationService(
     private val repository: PhotoVerificationRepository,
@@ -41,15 +46,23 @@ class PhotoVerificationService(
     // Approval lowers account risk once (TRUST_AND_SAFETY_SPEC "Photo verification reduces score").
     private val verificationRiskSignals: VerificationRiskSignalPublisher? = null,
 ) {
-    suspend fun status(userId: UUID): PhotoVerificationStatusDto {
+    suspend fun status(
+        userId: UUID,
+        kind: String = PhotoVerificationKind.SINGLE,
+    ): PhotoVerificationStatusDto {
+        if (kind == PhotoVerificationKind.COUPLE) return coupleStatus(userId)
         repository.facePhotoVerifiedAt(userId)?.let { verifiedAt ->
             return PhotoVerificationStatusDto(status = PhotoVerificationStatus.VERIFIED, verifiedAt = verifiedAt.toString())
         }
         return repository.latest(userId)?.toStatusDto(clock.instant()) ?: PhotoVerificationStatusDto(status = PhotoVerificationStatus.NONE)
     }
 
-    suspend fun requestChallenge(userId: UUID): PhotoVerificationStatusDto {
+    suspend fun requestChallenge(
+        userId: UUID,
+        kind: String = PhotoVerificationKind.SINGLE,
+    ): PhotoVerificationStatusDto {
         enforceRateLimit(userId, RateLimitedAction.PHOTO_VERIFICATION_CHALLENGE)
+        if (kind == PhotoVerificationKind.COUPLE) return requestCoupleChallenge(userId)
         val now = clock.instant()
         if (repository.facePhotoVerifiedAt(userId) != null) throw VerificationException("PHOTO_VERIFICATION_ALREADY_VERIFIED")
         val latest = repository.latest(userId)
@@ -70,9 +83,10 @@ class PhotoVerificationService(
     suspend fun createSelfieUpload(
         userId: UUID,
         request: CreatePhotoVerificationUploadRequestDto,
+        kind: String = PhotoVerificationKind.SINGLE,
     ): PhotoVerificationUploadSlotDto {
         enforceRateLimit(userId, RateLimitedAction.MEDIA_UPLOAD)
-        openChallenge(userId, request.challengeId)
+        openChallenge(userId, request.challengeId, kind)
         val contentType = request.contentType.trim().lowercase()
         if (contentType !in SELFIE_CONTENT_TYPES) throw VerificationException("INVALID_PHOTO_VERIFICATION_SELFIE")
         if (request.byteSize <= 0 || request.byteSize > MEDIA_IMAGE_MAX_BYTES) throw VerificationException("INVALID_PHOTO_VERIFICATION_SELFIE")
@@ -89,8 +103,10 @@ class PhotoVerificationService(
     suspend fun submit(
         userId: UUID,
         request: SubmitPhotoVerificationRequestDto,
+        kind: String = PhotoVerificationKind.SINGLE,
     ): PhotoVerificationStatusDto {
-        val challenge = openChallenge(userId, request.challengeId)
+        val challenge = openChallenge(userId, request.challengeId, kind)
+        if (kind == PhotoVerificationKind.COUPLE) refuseWhenCoupleCannotSubmit(userId, challenge)
         val mediaAssetId = request.mediaAssetId.toUuidOrNull() ?: throw VerificationException("PHOTO_VERIFICATION_SELFIE_NOT_FOUND")
         val selfie = repository.findUnusedSelfie(userId, mediaAssetId) ?: throw VerificationException("PHOTO_VERIFICATION_SELFIE_NOT_FOUND")
         // Counted only once the attempt is real, so a stale challenge doesn't spend the daily budget.
@@ -101,15 +117,24 @@ class PhotoVerificationService(
                 ?: throw VerificationException("PHOTO_VERIFICATION_CHALLENGE_NOT_FOUND")
 
         val faceCount = faceDetector?.countFaces(selfie) ?: return submitted.toStatusDto(now)
-        if (faceCount == 1) {
+        // RT-5 D1: a couple selfie needs exactly both faces; a single one exactly one.
+        val expectedFaces = if (kind == PhotoVerificationKind.COUPLE) COUPLE_FACES else SINGLE_FACES
+        if (faceCount == expectedFaces) {
             repository.recordFaceCount(submitted.verificationId, faceCount)
             return submitted.copy(faceCount = faceCount).toStatusDto(now)
         }
+        val reason =
+            when {
+                kind == PhotoVerificationKind.COUPLE && faceCount < COUPLE_FACES -> COUPLE_TOO_FEW_FACES_REASON
+                kind == PhotoVerificationKind.COUPLE -> COUPLE_TOO_MANY_FACES_REASON
+                faceCount == 0 -> NO_FACE_REASON
+                else -> SEVERAL_FACES_REASON
+            }
         val rejected =
             repository.rejectAutomatically(
                 verificationId = submitted.verificationId,
                 faceCount = faceCount,
-                reason = if (faceCount == 0) NO_FACE_REASON else SEVERAL_FACES_REASON,
+                reason = reason,
                 decidedAt = now,
                 retryAvailableAt = now.plus(FACE_CHECK_RETRY_COOLDOWN),
             ) ?: return submitted.toStatusDto(now)
@@ -148,6 +173,9 @@ class PhotoVerificationService(
                         partnerSelfieUrl = row.partnerSelfieMediaAssetId?.let(selfieMedia::reviewUrl),
                         partnerProfilePhotoUrls = row.partnerProfilePhotoMediaAssetIds.mapNotNull(selfieMedia::profilePhotoUrl),
                         sharesDeviceWithOtherAccount = row.sharesDeviceWithOtherAccount,
+                        kind = row.kind,
+                        mainPhotoUrl = row.mainPhotoMediaAssetId?.let(selfieMedia::profilePhotoUrl),
+                        partnerMainPhotoUrl = row.partnerMainPhotoMediaAssetId?.let(selfieMedia::profilePhotoUrl),
                     )
                 },
             nextCursor = if (rows.size > limit) page.last().let { encodeCursor(it.submittedAt, it.verificationId) } else null,
@@ -164,6 +192,14 @@ class PhotoVerificationService(
         val record =
             repository.approve(verificationId, actorId, note, clock.instant())
                 ?: throw notPendingOrMissing(verificationId)
+        if (record.kind == PhotoVerificationKind.COUPLE) {
+            // RT-5 D1: approved only while the pair is still linked; otherwise the attempt was closed.
+            if (record.status != PhotoVerificationRowStatus.APPROVED) throw VerificationException("COUPLE_VERIFICATION_NOT_LINKED")
+            // No risk signal and no profile badge: a couple selfie verifies the link only.
+            notifyDecision(record.userId, record.verificationId, "approved")
+            record.partnerUserId?.let { notifyDecision(it, record.verificationId, "approved") }
+            return record.toDecisionDto()
+        }
         publishVerifiedRiskSignal(record.userId)
         notifyDecision(record.userId, record.verificationId, "approved")
         return record.toDecisionDto()
@@ -236,13 +272,66 @@ class PhotoVerificationService(
         return purged
     }
 
+    /**
+     * RT-5 D1: the couple status, the same on both partners' hubs: VERIFIED while the current link holds
+     * the joint selfie, otherwise the latest couple attempt of this pair (whoever took it). A challenge
+     * shows only to the partner who holds it.
+     */
+    private suspend fun coupleStatus(userId: UUID): PhotoVerificationStatusDto {
+        val link = repository.activeCoupleLink(userId) ?: return PhotoVerificationStatusDto(status = PhotoVerificationStatus.NONE)
+        link.coupleVerifiedAt?.let { verifiedAt ->
+            return PhotoVerificationStatusDto(status = PhotoVerificationStatus.VERIFIED, verifiedAt = verifiedAt.toString())
+        }
+        val latest = repository.latestCouple(userId, link.partnerUserId) ?: return PhotoVerificationStatusDto(status = PhotoVerificationStatus.NONE)
+        if (latest.status == PhotoVerificationRowStatus.CHALLENGED && latest.userId != userId) {
+            return PhotoVerificationStatusDto(status = PhotoVerificationStatus.NONE)
+        }
+        return latest.toStatusDto(clock.instant())
+    }
+
+    private suspend fun requestCoupleChallenge(userId: UUID): PhotoVerificationStatusDto {
+        val now = clock.instant()
+        val link = repository.activeCoupleLink(userId) ?: throw VerificationException("COUPLE_VERIFICATION_NOT_LINKED")
+        if (link.coupleVerifiedAt != null) throw VerificationException("PHOTO_VERIFICATION_ALREADY_VERIFIED")
+        val latest = repository.latestCouple(userId, link.partnerUserId)
+        // Either partner's selfie waiting for review covers the pair. Two open challenges at once are
+        // harmless: the second submit is refused while the first waits, and approval is idempotent.
+        if (latest?.status == PhotoVerificationRowStatus.PENDING) throw VerificationException("PHOTO_VERIFICATION_PENDING")
+        if (latest != null && latest.status in RETRYABLE_STATUSES && latest.retryAvailableAt?.isAfter(now) == true) {
+            throw VerificationException("PHOTO_VERIFICATION_COOLDOWN")
+        }
+        val pose = PhotoVerificationPoses.all.random(poseRandom)
+        return repository
+            .issueChallenge(
+                verificationId = UUID.randomUUID(),
+                userId = userId,
+                poseKey = pose.key,
+                challengeExpiresAt = now.plus(CHALLENGE_TTL),
+                kind = PhotoVerificationKind.COUPLE,
+                partnerUserId = link.partnerUserId,
+            ).toStatusDto(now)
+    }
+
+    // RT-5 D1: still linked to the partner the challenge named, and nothing of the pair waits for review.
+    private suspend fun refuseWhenCoupleCannotSubmit(
+        userId: UUID,
+        challenge: PhotoVerificationRecord,
+    ) {
+        val link = repository.activeCoupleLink(userId)
+        if (link == null || link.partnerUserId != challenge.partnerUserId) throw VerificationException("COUPLE_VERIFICATION_NOT_LINKED")
+        if (link.coupleVerifiedAt != null) throw VerificationException("PHOTO_VERIFICATION_ALREADY_VERIFIED")
+        val latest = repository.latestCouple(userId, link.partnerUserId)
+        if (latest?.status == PhotoVerificationRowStatus.PENDING) throw VerificationException("PHOTO_VERIFICATION_PENDING")
+    }
+
     private suspend fun openChallenge(
         userId: UUID,
         challengeIdText: String,
+        kind: String,
     ): PhotoVerificationRecord {
         val challengeId = challengeIdText.toUuidOrNull() ?: throw VerificationException("PHOTO_VERIFICATION_CHALLENGE_NOT_FOUND")
         val challenge =
-            repository.findOpenChallenge(userId, challengeId)
+            repository.findOpenChallenge(userId, challengeId)?.takeIf { it.kind == kind }
                 ?: throw VerificationException("PHOTO_VERIFICATION_CHALLENGE_NOT_FOUND")
         if (!challenge.challengeExpiresAt.isAfter(clock.instant())) throw VerificationException("PHOTO_VERIFICATION_CHALLENGE_EXPIRED")
         return challenge
@@ -387,6 +476,12 @@ class PhotoVerificationService(
         private const val PURGE_BATCH_SIZE = 200
         private val RETRYABLE_STATUSES = setOf(PhotoVerificationRowStatus.REJECTED, PhotoVerificationRowStatus.REVOKED)
         private val SELFIE_CONTENT_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+        private const val SINGLE_FACES = 1
+        private const val COUPLE_FACES = 2
+        private const val COUPLE_TOO_FEW_FACES_REASON =
+            "We need both of your faces in one selfie. Take it together, both doing the pose, and try again."
+        private const val COUPLE_TOO_MANY_FACES_REASON =
+            "We found more than two faces in your selfie. Take it with just the two of you and try again."
         private const val NO_FACE_REASON =
             "We couldn't find a face in your selfie. Try again in good light with your whole face in view."
         private const val SEVERAL_FACES_REASON =

@@ -45,5 +45,30 @@ fun Application.configurePhotoVerificationRoutes(
                 call.respond(photoVerificationService.submit(user.id, request))
             }
         }
+
+        // RT-5 D1: the joint couple selfie, for either linked partner. Same DTOs as the single flow.
+        route("/v1/verification/couple") {
+            get {
+                val user = call.authenticatedUser(authService)
+                call.respond(photoVerificationService.status(user.id, PhotoVerificationKind.COUPLE))
+            }
+
+            post("/challenge") {
+                val user = call.authenticatedUser(authService)
+                call.respond(photoVerificationService.requestChallenge(user.id, PhotoVerificationKind.COUPLE))
+            }
+
+            post("/uploads") {
+                val user = call.authenticatedUser(authService)
+                val request = call.receive<CreatePhotoVerificationUploadRequestDto>()
+                call.respond(photoVerificationService.createSelfieUpload(user.id, request, PhotoVerificationKind.COUPLE))
+            }
+
+            post("/submit") {
+                val user = call.authenticatedUser(authService)
+                val request = call.receive<SubmitPhotoVerificationRequestDto>()
+                call.respond(photoVerificationService.submit(user.id, request, PhotoVerificationKind.COUPLE))
+            }
+        }
     }
 }

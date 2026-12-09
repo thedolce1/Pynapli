@@ -77,6 +77,8 @@ internal class JdbcAccountDeletionActions(
                 // After the links end: ending them fires the history trigger, which would record again.
                 purgeLinkHistory(connection, userId)
                 val softDeletedMediaCount = softDeleteOwnedMedia(connection, userId)
+                // RT-5 D1: a couple selfie holds the partner's face too, whoever took it.
+                closeCoupleVerificationsOf(connection, userId)
                 val revokedSessionCount = revokeSessions(connection, userId)
                 disablePushDevices(connection, userId)
                 // Nothing they started keeps running for other people: live Tonight sessions end
@@ -503,6 +505,55 @@ internal class JdbcAccountDeletionActions(
             ).use { statement ->
                 statement.setObject(1, userId)
                 return statement.executeUpdate()
+            }
+    }
+
+    /**
+     * RT-5 D1: closes the open couple verification attempts [userId] took or appears in (as the
+     * partner), and soft-deletes the selfie of every couple attempt they appear in, so the next
+     * PhotoVerificationRetentionWorker sweep deletes it (the selfie belongs to whoever took it, so
+     * [softDeleteOwnedMedia] alone would keep the partner's face until the usual retention).
+     */
+    private fun closeCoupleVerificationsOf(
+        connection: Connection,
+        userId: UUID,
+    ) {
+        connection
+            .prepareStatement(
+                """
+                UPDATE photo_verifications
+                SET status = 'expired',
+                    decided_at = COALESCE(decided_at, now()),
+                    updated_at = now()
+                WHERE kind = 'couple'
+                  AND (user_id = ? OR partner_user_id = ?)
+                  AND status IN ('challenged', 'pending')
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setObject(2, userId)
+                statement.executeUpdate()
+            }
+        connection
+            .prepareStatement(
+                """
+                UPDATE media_assets
+                SET deleted_at = COALESCE(deleted_at, now()),
+                    updated_at = now()
+                WHERE intended_album_kind = 'verification'
+                  AND deleted_at IS NULL
+                  AND id IN (
+                      SELECT media_asset_id
+                      FROM photo_verifications
+                      WHERE kind = 'couple'
+                        AND (user_id = ? OR partner_user_id = ?)
+                        AND media_asset_id IS NOT NULL
+                  )
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.setObject(2, userId)
+                statement.executeUpdate()
             }
     }
 

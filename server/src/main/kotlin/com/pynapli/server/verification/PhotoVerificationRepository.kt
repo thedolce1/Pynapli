@@ -9,8 +9,23 @@ interface PhotoVerificationRepository {
 
     suspend fun find(verificationId: UUID): PhotoVerificationRecord?
 
-    /** The user's most recent attempt (any status), or null. */
-    suspend fun latest(userId: UUID): PhotoVerificationRecord?
+    /** The user's most recent attempt of [kind] (any status), or null. */
+    suspend fun latest(
+        userId: UUID,
+        kind: String = PhotoVerificationKind.SINGLE,
+    ): PhotoVerificationRecord?
+
+    /**
+     * RT-5 D1: the most recent couple attempt of the pair [userId] and [partnerUserId], whichever of the
+     * two took it, or null. An attempt with an earlier partner never counts.
+     */
+    suspend fun latestCouple(
+        userId: UUID,
+        partnerUserId: UUID,
+    ): PhotoVerificationRecord?
+
+    /** RT-5 D1: [userId]'s active partner link and its couple verification time, or null when unlinked. */
+    suspend fun activeCoupleLink(userId: UUID): ActiveCoupleLink?
 
     /**
      * Closes any open challenge and records a new one. Throws `PHOTO_VERIFICATION_PENDING` when a
@@ -21,6 +36,8 @@ interface PhotoVerificationRepository {
         userId: UUID,
         poseKey: String,
         challengeExpiresAt: Instant,
+        kind: String = PhotoVerificationKind.SINGLE,
+        partnerUserId: UUID? = null,
     ): PhotoVerificationRecord
 
     /** The user's attempt [verificationId] while it is still an open (not yet submitted) challenge. */
@@ -70,8 +87,11 @@ interface PhotoVerificationRepository {
     )
 
     /**
-     * Approves a pending attempt and marks the profile photo-verified (face_photo_verified_at and
-     * verified_at), with an audit row, in one transaction. Null when it is not pending.
+     * Approves a pending attempt, with an audit row, in one transaction. Null when it is not pending.
+     * A single attempt marks the profile photo-verified (face_photo_verified_at and verified_at) and
+     * pins its main photo (verified_photo_id). RT-5 D1: a couple attempt writes couple_verified_at and
+     * each partner's main photo on both directed rows of the pair's link, and never touches profiles;
+     * when that link is no longer active it is closed as `expired` instead (returned with that status).
      */
     suspend fun approve(
         verificationId: UUID,
@@ -90,8 +110,8 @@ interface PhotoVerificationRepository {
     ): PhotoVerificationRecord?
 
     /**
-     * Removes a user's photo verification (clears both profile timestamps), marks the approving attempt
-     * revoked with a user-visible reason, and audits it. Null when the user is not photo-verified.
+     * Removes a user's photo verification (clears both profile timestamps and the pin), marks the
+     * approving single attempt revoked with a user-visible reason, and audits it. Null when the user is not photo-verified.
      */
     suspend fun revoke(
         userId: UUID,
@@ -144,6 +164,15 @@ data class PhotoVerificationRecord(
     val decisionReason: String?,
     val retryAvailableAt: Instant?,
     val createdAt: Instant,
+    // RT-5 D1: 'single' or 'couple'; a couple attempt names the partner it was taken with.
+    val kind: String = PhotoVerificationKind.SINGLE,
+    val partnerUserId: UUID? = null,
+)
+
+/** RT-5 D1: a member's active partner link, as couple verification needs it. */
+data class ActiveCoupleLink(
+    val partnerUserId: UUID,
+    val coupleVerifiedAt: Instant?,
 )
 
 /** A removed verification; [verificationId] is the attempt that had approved it, when one exists. */
@@ -169,12 +198,23 @@ data class PendingPhotoVerification(
     val partnerSelfieMediaAssetId: UUID? = null,
     val partnerProfilePhotoMediaAssetIds: List<UUID> = emptyList(),
     val sharesDeviceWithOtherAccount: Boolean = false,
+    // RT-5 D1: the attempt's kind. For a couple attempt the partner is the one it was taken with, and
+    // both main photos lead, so the reviewer matches both faces.
+    val kind: String = PhotoVerificationKind.SINGLE,
+    val mainPhotoMediaAssetId: UUID? = null,
+    val partnerMainPhotoMediaAssetId: UUID? = null,
 )
 
 data class PhotoVerificationQueueCursor(
     val submittedAt: Instant,
     val verificationId: UUID,
 )
+
+/** RT-5 D1: `photo_verifications.kind` (V173). */
+object PhotoVerificationKind {
+    const val SINGLE = "single"
+    const val COUPLE = "couple"
+}
 
 internal object PhotoVerificationRowStatus {
     const val CHALLENGED = "challenged"
