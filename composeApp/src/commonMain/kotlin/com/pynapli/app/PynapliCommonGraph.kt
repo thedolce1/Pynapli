@@ -343,7 +343,10 @@ class PynapliCommonGraph(
                 appVisible = gridStateHolder.appVisible,
             )
         // LOC-1: every fix is tied to the account signed in when it started (LocationStateHolder.beginFix).
-        locationStateHolder.bindAccount { authStateHolder.state.value.session?.userId }
+        locationStateHolder.bindAccount {
+            authStateHolder.state.value.session
+                ?.userId
+        }
         return PynapliAppGraph(
             authStateHolder = authStateHolder,
             appSettingsStateHolder = appSettingsStateHolder,

@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
     private fun locationRationaleShown(): Boolean =
         shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) ||
             shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+
     private val locationSettingsAccess by lazy {
         LocationSettingsAccess(opener = AndroidLocationSettingsOpener(this))
     }
