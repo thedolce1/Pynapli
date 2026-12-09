@@ -21,6 +21,47 @@ import kotlin.test.assertTrue
 
 class LocationStateHolderTest {
     @Test
+    fun aRefusalIsRememberedUntilTheNextAskAndASentLocationClearsIt() =
+        runTest {
+            val stateHolder = LocationStateHolder(FakeLocationUpdateRepository())
+
+            stateHolder.markPermissionDenied()
+            assertTrue(stateHolder.state.value.permissionDenied)
+            assertTrue(stateHolder.state.value.askUnanswered, "the shell retries it on return")
+
+            stateHolder.beginUpdate()
+            assertFalse(stateHolder.state.value.permissionDenied)
+            stateHolder.markPermissionDenied(permanently = true)
+            assertEquals(LocationBlockedReason.PermissionBlocked, stateHolder.state.value.blockedReason)
+
+            stateHolder.submitLocation(DeviceLocation(latitude = 45.5017, longitude = -73.5673, accuracyMeters = 20))
+            val after = stateHolder.state.value
+            assertFalse(after.permissionDenied)
+            assertNull(after.blockedReason)
+            assertFalse(after.askUnanswered)
+        }
+
+    @Test
+    fun theServicesOffBannerStaysClosedOnceDismissedUntilSignOut() {
+        val stateHolder = LocationStateHolder(FakeLocationUpdateRepository())
+
+        stateHolder.setServicesOffNotice(true)
+        assertTrue(stateHolder.state.value.servicesOffNotice)
+        // Separate from a member's own ask: no error copy, nothing for the retry on return.
+        assertFalse(stateHolder.state.value.askUnanswered)
+
+        stateHolder.dismissServicesOffNotice()
+        stateHolder.setServicesOffNotice(true)
+        assertFalse(stateHolder.state.value.servicesOffNotice)
+
+        stateHolder.reset()
+        stateHolder.setServicesOffNotice(true)
+        assertTrue(stateHolder.state.value.servicesOffNotice)
+        stateHolder.setServicesOffNotice(false)
+        assertFalse(stateHolder.state.value.servicesOffNotice)
+    }
+
+    @Test
     fun firstLocationSubmitsAndRefreshesGrid() =
         runTest {
             val repository = FakeLocationUpdateRepository()

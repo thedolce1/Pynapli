@@ -1,6 +1,7 @@
 package com.pynapli.app.swipe
 
 import androidx.compose.runtime.Immutable
+import com.pynapli.app.location.LOCATION_REQUIRED_CODE
 import com.pynapli.shared.network.dto.MatchDto
 import com.pynapli.shared.network.dto.SwipeCardDto
 
@@ -56,4 +57,8 @@ data class SwipeUiState(
 
     // S2-2: the deck holds people the viewer needs Select to like (the server marked them).
     val hasBeyondReachCards: Boolean get() = cards.any { it.beyondReach }
+
+    // LOC-1: the server holds no location for the viewer, so the deck shows the Grid's location prompt
+    // (one button, the way to Settings), never a generic "Couldn't load your deck".
+    val needsLocation: Boolean get() = errorCode == LOCATION_REQUIRED_CODE && cards.isEmpty()
 }

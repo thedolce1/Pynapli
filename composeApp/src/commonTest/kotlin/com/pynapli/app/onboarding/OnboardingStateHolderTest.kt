@@ -12,6 +12,7 @@ import com.pynapli.shared.network.AuthApi
 import com.pynapli.shared.network.ProfileApi
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.AuthUserDto
+import com.pynapli.shared.network.dto.CurrentLocationDto
 import com.pynapli.shared.network.dto.DiscoverySettingsDto
 import com.pynapli.shared.network.dto.EmailLoginRequestDto
 import com.pynapli.shared.network.dto.EmailSignupCodeResentDto
@@ -44,7 +45,39 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** The server's answer to a location send on the Location step (LOC-1: the only way on). */
+internal val SENT_LOCATION = CurrentLocationDto(updatedAt = "2026-12-08T00:00:00Z", source = "gps")
+
 class OnboardingStateHolderTest {
+    @Test
+    fun theLocationStepHasNoSkipAndMovesOnOnlyOnceALocationWasSent() =
+        runTest {
+            val fixture = Fixture()
+            fixture.startSignup()
+            fixture.onboarding.updateSignupCode("123456")
+            fixture.onboarding.verifySignupCode()
+            assertEquals(OnboardingStep.Location, fixture.onboarding.state.value.step)
+
+            // A refusal, services off or a failed send: nothing reached the server, so the step holds.
+            fixture.onboarding.continueFromLocation(null)
+            assertEquals(OnboardingStep.Location, fixture.onboarding.state.value.step)
+
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
+            assertEquals(OnboardingStep.Profile, fixture.onboarding.state.value.step)
+        }
+
+    @Test
+    fun aSentLocationMovesNothingOutsideTheLocationStep() =
+        runTest {
+            val fixture = Fixture()
+            fixture.startSignup()
+            val before = fixture.onboarding.state.value.step
+            assertTrue(before != OnboardingStep.Location)
+
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
+            assertEquals(before, fixture.onboarding.state.value.step)
+        }
+
     private val today = LocalDate(2026, 6, 10)
 
     @Test
@@ -307,7 +340,7 @@ class OnboardingStateHolderTest {
             fixture.onboarding.selectGender("woman")
             assertEquals("man", fixture.onboarding.state.value.gender, "a locked gender ignores taps")
 
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             fixture.onboarding.finishProfile()
             assertEquals("man", profiles.lastGender)
             assertEquals(1, profiles.saveCalls)
@@ -343,7 +376,7 @@ class OnboardingStateHolderTest {
             fixture.onboarding.verifySignupCode()
             assertFalse(fixture.onboarding.state.value.genderLocked)
 
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
 
@@ -904,7 +937,7 @@ class OnboardingStateHolderTest {
             fixture.startSignup()
             fixture.onboarding.updateSignupCode("123456")
             fixture.onboarding.verifySignupCode()
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             fixture.onboarding.updateDisplayName("Alex")
             fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
@@ -1003,7 +1036,7 @@ class OnboardingStateHolderTest {
 
             saveGate.complete(Unit)
             verifying.join()
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             fixture.onboarding.selectGender("woman")
             fixture.onboarding.finishProfile()
 
@@ -1209,7 +1242,7 @@ class OnboardingStateHolderTest {
             assertFalse(fixture.onboarding.stepBack())
             assertEquals(OnboardingStep.Location, fixture.onboarding.state.value.step)
 
-            fixture.onboarding.continueFromLocation()
+            fixture.onboarding.continueFromLocation(SENT_LOCATION)
             assertFalse(fixture.onboarding.stepBack())
             assertEquals(OnboardingStep.Profile, fixture.onboarding.state.value.step)
             assertTrue(fixture.onboarding.state.value.active)
@@ -1433,7 +1466,7 @@ class OnboardingStateHolderTest {
             startSignup()
             onboarding.updateSignupCode("123456")
             onboarding.verifySignupCode()
-            onboarding.continueFromLocation()
+            onboarding.continueFromLocation(SENT_LOCATION)
             onboarding.selectGender("woman")
             onboarding.finishProfile()
             assertNotNull(auth.state.value.session)

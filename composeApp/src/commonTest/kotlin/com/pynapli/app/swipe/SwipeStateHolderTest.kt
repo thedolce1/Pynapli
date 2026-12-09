@@ -660,6 +660,32 @@ class SwipeStateHolderTest {
         }
 
     @Test
+    fun aDeckRefusedForLackOfALocationAsksForItLikeTheGridAndDealsOnceSent() =
+        runTest {
+            // LOC-1: LOCATION_REQUIRED is the Grid's location prompt on Swipe too, never "Couldn't load your deck".
+            val card = swipeCard(userId = "target-1")
+            val repository = FakeSwipeRepository(deck = SwipeDeckUi(cards = listOf(card), deckSessionId = "deck-1"))
+            repository.firstPageFailure = AppError("LOCATION_REQUIRED", "Location is required before loading the deck.")
+            val stateHolder = SwipeStateHolder(repository)
+
+            stateHolder.load()
+            assertTrue(stateHolder.state.value.needsLocation)
+
+            repository.firstPageFailure = null
+            stateHolder.load()
+            assertFalse(stateHolder.state.value.needsLocation)
+            assertEquals(card, stateHolder.state.value.topCard)
+        }
+
+    @Test
+    fun onlyAnEmptyDeckRefusedForLocationNeedsALocation() {
+        val card = swipeCard(userId = "target-1")
+        assertTrue(SwipeUiState(errorCode = "LOCATION_REQUIRED", errorMessage = "Share your location.").needsLocation)
+        assertFalse(SwipeUiState(errorCode = "NETWORK_ERROR", errorMessage = "Offline").needsLocation)
+        assertFalse(SwipeUiState(cards = listOf(card), errorCode = "LOCATION_REQUIRED", errorMessage = "Share your location.").needsLocation)
+    }
+
+    @Test
     fun rewindEntitlementFailureShowsPaywallMessage() =
         runTest {
             val card = swipeCard(userId = "target-1")
@@ -948,6 +974,9 @@ private class FakeSwipeRepository(
     // S2-1: a cursor page refused with this code (e.g. the deck session ended under it).
     private val cursorFailureCode: String? = null,
 ) : SwipeRepository {
+    // LOC-1: a first-page refusal (e.g. LOCATION_REQUIRED when the server holds no location).
+    var firstPageFailure: AppError? = null
+
     // S2-1: per-target answers, checked before [actionResult].
     val actionResultsByTarget = mutableMapOf<String, AppResult<MatchDto?>>()
 
@@ -965,6 +994,7 @@ private class FakeSwipeRepository(
         deckLoadCount += 1
         deckCursors += request.cursor
         deckRequests += request
+        firstPageFailure?.takeIf { request.cursor == null }?.let { return AppResult.Failure(it) }
         if (refuseLifestyle && request.lifestyleTags.isNotEmpty()) {
             return AppResult.Failure(AppError("AGE_VERIFICATION_REQUIRED", "Age verification is required for this feature."))
         }
