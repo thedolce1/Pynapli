@@ -149,6 +149,63 @@ class DeletionSafetyRecordIntegrationTest {
         }
 
     @Test
+    fun aRecordComesBackThroughACanonicalAliasOfTheDeletedAddress() =
+        runBlocking<Unit> {
+            val blocker = dataSource.insertVerificationUser("Blocker")
+            val first = signUp("alex@gmail.com")
+            setRisk(first, score = 75, tier = "quarantine")
+            block(blocker, first)
+            requireNotNull(lifecycle().deleteAccount(first))
+
+            // A Gmail-dot and +tag alias of the same mailbox: only the email_canonical row matches.
+            val again = signUp("a.lex+1@gmail.com")
+            assertEquals("quarantine", riskTier(again))
+            assertTrue(blocks.isBlockedEitherWay(blocker, again))
+        }
+
+    @Test
+    fun aLaterDeletionOnASharedAliasNeverWipesTheEarlierRecord() =
+        runBlocking<Unit> {
+            val blocker = dataSource.insertVerificationUser("Blocker")
+            // While still clean, he also makes an alias account and gives it a gender.
+            val first = signUp("sam@gmail.com")
+            val alias = signUp("sam+2@gmail.com")
+            execute("UPDATE profiles SET gender = 'man' WHERE user_id = ?", alias)
+            setRisk(first, score = 75, tier = "quarantine")
+            block(blocker, first)
+            requireNotNull(lifecycle().deleteAccount(first))
+            // The alias has a gender but no record of its own: its row on the shared canonical
+            // fingerprint must keep the first account's seal.
+            requireNotNull(lifecycle().deleteAccount(alias))
+
+            val again = signUp("sam+3@gmail.com")
+            assertEquals("quarantine", riskTier(again))
+            assertEquals(75, intQuery("SELECT admin_floor_score FROM account_risk_states WHERE user_id = ?", again))
+            assertTrue(blocks.isBlockedEitherWay(blocker, again))
+        }
+
+    @Test
+    fun aSacrificialAliasWithALowerScoreNeverLowersTheRecord() =
+        runBlocking<Unit> {
+            val firstBlocker = dataSource.insertVerificationUser("First blocker")
+            val aliasBlocker = dataSource.insertVerificationUser("Alias blocker")
+            val first = signUp("kim@gmail.com")
+            val alias = signUp("k.im+2@gmail.com")
+            setRisk(first, score = 80, tier = "quarantine")
+            block(firstBlocker, first)
+            requireNotNull(lifecycle().deleteAccount(first))
+            setRisk(alias, score = 55, tier = "friction")
+            block(aliasBlocker, alias)
+            requireNotNull(lifecycle().deleteAccount(alias))
+
+            // The higher score and every blocker of both deletions.
+            val again = signUp("kim+3@gmail.com")
+            assertEquals(80, intQuery("SELECT admin_floor_score FROM account_risk_states WHERE user_id = ?", again))
+            assertTrue(blocks.isBlockedEitherWay(firstBlocker, again))
+            assertTrue(blocks.isBlockedEitherWay(aliasBlocker, again))
+        }
+
+    @Test
     fun belowFiftyOnlyTheBlocksCarry() =
         runBlocking<Unit> {
             val blocker = dataSource.insertVerificationUser("Blocker")

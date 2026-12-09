@@ -192,6 +192,9 @@ class JdbcEmailSignupRepository(
         dataSource.withConnection { connection ->
             createUnlessTaken {
                 connection.inTransaction {
+                    // RT-5: the account was banned after the code was sent; an alias of it (+tag, Gmail
+                    // dots) is refused here too, like a taken address (nothing changes).
+                    if (this.canonicalAddressIsBanned(emailCanonicalHash)) return@inTransaction null
                     // Taking the row first, under its code and its attempt budget, gives concurrent
                     // verifies exactly one winner: the loser's DELETE finds nothing once the winner commits.
                     val pending = takePending(pendingId, expectedCodeHash, maxAttempts) ?: return@inTransaction null
@@ -254,6 +257,8 @@ class JdbcEmailSignupRepository(
         dataSource.withConnection { connection ->
             createUnlessTaken {
                 connection.inTransaction {
+                    // RT-5: an alias of a banned account's address is refused like a taken address.
+                    if (this.canonicalAddressIsBanned(emailCanonicalHash)) return@inTransaction null
                     insertEmailAccount(
                         userId = userId,
                         identityId = identityId,

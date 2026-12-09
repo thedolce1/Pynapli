@@ -157,13 +157,15 @@ interface SubscriptionRepository {
 
     /**
      * M2 (RT-2): after a store refund or revocation, reconciles [userId]'s included units to the plan
-     * they hold now ([allowances]) and forfeits what that withheld this period; ends a running Boost
-     * paid from the included allowance when the plan no longer includes Boosts. Purchased units stand.
-     * Returns how many Boosts were ended. Default: nothing (test stubs without a database).
+     * they hold now ([allowances]) and forfeits this period's withheld units of [lostTypes] (types the
+     * plan they still hold no longer includes at all); ends a running Boost paid from the included
+     * allowance when Boosts are lost. Purchased units stand. Returns how many Boosts were ended.
+     * Default: nothing (test stubs without a database).
      */
     suspend fun forfeitIncludedAllowances(
         userId: UUID,
         allowances: List<IncludedAllowance>,
+        lostTypes: Set<String>,
         now: Instant,
     ): Int = 0
 

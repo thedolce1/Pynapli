@@ -1,6 +1,7 @@
 package com.pynapli.server.profile
 
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.safety.riskTierCase
 import com.pynapli.shared.profile.ProfileTaxonomies
 import java.security.GeneralSecurityException
@@ -134,7 +135,8 @@ class GenderLockFingerprints(
                 INSERT INTO gender_lock_fingerprints (id, fingerprint, kind, gender, safety_seal, created_at, expires_at)
                 VALUES (?, ?, ?, ?, ?, $DELETION_MONTH_SQL, $DELETION_MONTH_SQL + make_interval(months => ?))
                 ON CONFLICT (kind, fingerprint)
-                -- The latest deletion wins, except that a genderless one never erases a locked gender.
+                -- The latest deletion wins, except that a genderless one never erases a locked gender, and
+                -- the seal is the merge of the row's unexpired seal and this deletion's record (below).
                 DO UPDATE SET gender = COALESCE(EXCLUDED.gender, gender_lock_fingerprints.gender),
                               safety_seal = EXCLUDED.safety_seal,
                               created_at = EXCLUDED.created_at,
@@ -142,13 +144,17 @@ class GenderLockFingerprints(
                 """.trimIndent(),
             ).use { statement ->
                 for (fingerprint in fingerprints) {
+                    // RT-5 D4: an upsert never loses or shrinks a seal. Two accounts can share an
+                    // identifier (a canonical-address alias), so a later deletion (a clean alias, or one
+                    // with a lower score) merges with the earlier record: the higher score, every blocker.
+                    val merged = DeletionSafetyRecord.merge(connection.openStoredSeal(fingerprint), record)
                     // Random, so the id says nothing about when or in what order rows were written.
                     statement.setObject(1, UUID.randomUUID())
                     statement.setString(2, fingerprint.fingerprint)
                     statement.setString(3, fingerprint.kind)
                     statement.setString(4, gender)
                     // Sealed per identifier: each row opens only with its own identifier.
-                    statement.setBytes(5, record?.let { DeletionSafetySeal.seal(fingerprint, it) })
+                    statement.setBytes(5, merged?.let { DeletionSafetySeal.seal(fingerprint, it) })
                     statement.setInt(6, GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS)
                     statement.addBatch()
                 }
@@ -244,7 +250,42 @@ private class LockedProfileGender(
 internal data class DeletionSafetyRecord(
     val riskScore: Int,
     val blockedBy: Set<UUID>,
-)
+) {
+    companion object {
+        /** The higher score and every blocker of [a] and [b]; null when both are. */
+        fun merge(
+            a: DeletionSafetyRecord?,
+            b: DeletionSafetyRecord?,
+        ): DeletionSafetyRecord? {
+            if (a == null) return b
+            if (b == null) return a
+            return DeletionSafetyRecord(riskScore = maxOf(a.riskScore, b.riskScore), blockedBy = a.blockedBy + b.blockedBy)
+        }
+    }
+}
+
+/**
+ * RT-5 D4: the unexpired safety record already sealed on [fingerprint]'s row, opened with the same
+ * identifier's key (the deleting account holds the identifier, so it derives the same key), or null.
+ * Under a transaction lock on the identifier (the row may not exist yet), so a concurrent deletion on
+ * the same identifier waits for this merge to commit and then merges with it.
+ */
+private fun Connection.openStoredSeal(fingerprint: GenderLockFingerprint): DeletionSafetyRecord? {
+    lockForTransaction(DELETION_SEAL_LOCK_NAMESPACE, "${fingerprint.kind}:${fingerprint.fingerprint}")
+    return prepareStatement(
+        """
+        SELECT safety_seal
+        FROM gender_lock_fingerprints
+        WHERE kind = ? AND fingerprint = ? AND expires_at > now() AND safety_seal IS NOT NULL
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setString(1, fingerprint.kind)
+        statement.setString(2, fingerprint.fingerprint)
+        statement.executeQuery().use { rs -> if (rs.next()) DeletionSafetySeal.open(fingerprint, rs.getBytes(1)) else null }
+    }
+}
+
+private const val DELETION_SEAL_LOCK_NAMESPACE = "deletion-seal"
 
 /** Friction or worse (safety riskTierCase): a lower score is not carried. */
 internal const val CARRIED_RISK_SCORE_MIN = 50

@@ -163,6 +163,11 @@ class JdbcSocialIdentityRepository(
             try {
                 val user =
                     connection.inTransaction {
+                        // RT-5: an alias (+tag, Gmail dots) of an account banned since the start check is
+                        // refused here too, with the taken-address answer.
+                        if (emailHash != null && emailCanonicalHash != null && this.canonicalAddressIsBanned(emailCanonicalHash)) {
+                            return@inTransaction null
+                        }
                         insertSocialAccount(
                             userId = userId,
                             identity = identity,
@@ -183,7 +188,7 @@ class JdbcSocialIdentityRepository(
                                 ),
                         )
                     }
-                SocialAccountCreation.Created(user)
+                if (user == null) SocialAccountCreation.EmailTaken else SocialAccountCreation.Created(user)
             } catch (error: SQLException) {
                 when (error.uniqueConstraint()) {
                     null -> throw error

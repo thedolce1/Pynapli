@@ -112,8 +112,9 @@ class JdbcSubscriptionRepository(
     override suspend fun forfeitIncludedAllowances(
         userId: UUID,
         allowances: List<IncludedAllowance>,
+        lostTypes: Set<String>,
         now: Instant,
-    ): Int = inventory.forfeitIncludedAllowances(userId, allowances, now)
+    ): Int = inventory.forfeitIncludedAllowances(userId, allowances, lostTypes, now)
 
     override suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> = inventory.listLinkedPartnerUserIds(subscriberUserId)
 

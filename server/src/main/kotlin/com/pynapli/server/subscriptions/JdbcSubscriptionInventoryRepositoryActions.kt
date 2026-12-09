@@ -178,18 +178,21 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
      * type the member still holds in part (a refunded Select partner of someone with their own Social)
      * keeps what the remaining plan gives: forfeiting it would take units that plan still pays for.
      * Purchased units and Boosts paid with them are never touched (no `allowance_period_start`).
+     * D3 (RT-5): [lostTypes] comes from the plan the member still holds, the linked benefit included,
+     * not from [allowances]: a partner still in the 7-day wait keeps the withheld units of a type the
+     * pending linked plan includes, so they come back on day 7.
      * Idempotent. Returns how many Boosts were ended.
      */
     suspend fun forfeitIncludedAllowances(
         userId: UUID,
         allowances: List<IncludedAllowance>,
+        lostTypes: Set<String>,
         now: Instant,
     ): Int =
         dataSource.withConnection { connection ->
             connection.inTransaction {
                 lockForTransaction(BOOST_ACTIVATION_LOCK_NAMESPACE, userId.toString())
                 connection.reconcileIncludedAllowances(userId, allowances, now)
-                val lostTypes = allowances.filter { it.quantity <= 0 }.map { it.inventoryType }
                 lostTypes.forEach { type -> connection.forfeitWithheldIncludedAllowances(userId, type, now) }
                 if (com.pynapli.shared.network.dto.PremiumInventoryType.BOOST in lostTypes) {
                     connection.endIncludedAllowanceBoosts(userId, now)

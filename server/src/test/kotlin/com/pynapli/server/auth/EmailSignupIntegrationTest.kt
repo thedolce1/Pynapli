@@ -582,6 +582,30 @@ class EmailSignupIntegrationTest {
         }
 
     @Test
+    fun anAliasWhoseAccountIsBannedAfterTheCodeWasSentCannotFinish() =
+        runBlocking<Unit> {
+            // RT-5: the alias gets a code while the original is still a member; the ban lands before verify.
+            val original = member("alex.smith@gmail.com")
+            val service = signup()
+            val started = service.start("alexsmith+alt@gmail.com")
+            work.runAll()
+            assertEquals(listOf("alexsmith+alt@gmail.com" to "123456"), mailer.codes)
+            execute("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(original.user.userId))
+
+            val error = assertFailsWith<AuthException> { service.verifyWith("alexsmith+alt@gmail.com", "123456", started.signupToken) }
+            assertEquals("INVALID_SIGNUP_CODE", error.code, "the same answer as a taken address")
+            assertEquals(1, count("SELECT count(*) FROM users"))
+
+            // The account-creating path the dev route shares refuses it the same way.
+            val devError =
+                assertFailsWith<AuthException> {
+                    service.createVerifiedAccountForLocalDev("a.lexsmith+dev@gmail.com", "another-password-1", "1990-01-01", true, true, true, null, null, null)
+                }
+            assertEquals("EMAIL_ALREADY_EXISTS", devError.code)
+            assertEquals(1, count("SELECT count(*) FROM users"))
+        }
+
+    @Test
     fun onlyAStrictSingleAddressCanStartASignUpAndTheMailerGetsItNormalised() =
         runBlocking<Unit> {
             val service = signup()
