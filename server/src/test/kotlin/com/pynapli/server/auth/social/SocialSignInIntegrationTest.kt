@@ -3,10 +3,13 @@ package com.pynapli.server.auth.social
 import com.pynapli.server.account.AccountLifecycleService
 import com.pynapli.server.account.JdbcAccountDataExportArchiver
 import com.pynapli.server.account.JdbcAccountLifecycleRepository
+import com.pynapli.server.auth.AUTH_PRIVACY_VERSION
+import com.pynapli.server.auth.AUTH_TERMS_VERSION
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.EmailSignupService
 import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.JdbcEmailSignupRepository
+import com.pynapli.server.auth.NewSocialIdentity
 import com.pynapli.server.auth.security.PasswordHasher
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.canonicalEmailHash
@@ -54,6 +57,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.time.Instant
 import java.time.LocalDate
 import java.util.Base64
 import java.util.UUID
@@ -294,6 +298,43 @@ class SocialSignInIntegrationTest {
             assertTrue(JdbcEmailSignupRepository(dataSource, testGenderLockFingerprints()).addressHasAccount(emailHash), "the same predicate on both sides")
             assertEquals("SOCIAL_EMAIL_HAS_ACCOUNT", client.attempt(SocialProvider.GOOGLE, "g-legacy", email = "legacy@gmail.com", birthdate = ADULT).errorCode())
             assertFalse(JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).emailHasAccount(Sha256.hash("nobody@gmail.com")))
+        }
+
+    @Test
+    fun anAliasOfABannedAccountsAddressIsRefusedForGoogleAndApple() =
+        testApplication {
+            serve()
+            // RT-5: a ban holds for the +tag and Gmail-dot aliases of the banned mailbox.
+            val banned = authService.signUpVerified("alex.smith@gmail.com", PASSWORD, passwordHasher = hasher)
+            exec("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(banned.user.userId))
+
+            assertEquals("SOCIAL_EMAIL_HAS_ACCOUNT", client.attempt(SocialProvider.GOOGLE, "g-alias", email = "alexsmith+x@gmail.com", birthdate = ADULT).errorCode())
+            assertEquals("SOCIAL_EMAIL_HAS_ACCOUNT", client.attempt(SocialProvider.APPLE, "a-alias", email = "a.lexsmith+y@gmail.com", birthdate = ADULT).errorCode())
+            assertEquals(1, count("SELECT count(*) FROM users"))
+        }
+
+    @Test
+    fun anAliasBannedAfterTheStartCheckIsRefusedWhenTheAccountIsCreated() =
+        runBlocking<Unit> {
+            val banned = authService.signUpVerified("alex.smith@gmail.com", PASSWORD, passwordHasher = hasher)
+            exec("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(banned.user.userId))
+            // The account-creating transaction checks again (the ban can land after the service's check).
+            val alias = "alexsmith+late@gmail.com"
+            val created =
+                JdbcSocialIdentityRepository(dataSource, testGenderLockFingerprints()).createAccount(
+                    userId = UUID.randomUUID(),
+                    identity = NewSocialIdentity(UUID.randomUUID(), "google", "g-late", emailVerified = true, emailHint = null),
+                    emailHash = Sha256.hash(alias),
+                    emailCanonicalHash = canonicalEmailHash(alias),
+                    birthdate = LocalDate.of(1990, 1, 1),
+                    displayAge = 36,
+                    acceptedAt = Instant.now(),
+                    termsVersion = AUTH_TERMS_VERSION,
+                    privacyVersion = AUTH_PRIVACY_VERSION,
+                    emailVerifiedAt = Instant.now(),
+                )
+            assertEquals(SocialAccountCreation.EmailTaken, created)
+            assertEquals(1, count("SELECT count(*) FROM users"))
         }
 
     @Test
