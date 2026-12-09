@@ -55,7 +55,8 @@ class JdbcPhotoVerificationRepository(
                     SELECT $COLUMNS FROM photo_verifications
                     WHERE kind = 'couple'
                       AND ((user_id = ? AND partner_user_id = ?) OR (user_id = ? AND partner_user_id = ?))
-                    ORDER BY created_at DESC, id DESC
+                    -- A selfie waiting for review covers the pair, whichever partner holds a later pose.
+                    ORDER BY (status = 'pending') DESC, COALESCE(submitted_at, created_at) DESC, id DESC
                     LIMIT 1
                     """.trimIndent(),
                 ).use { statement ->

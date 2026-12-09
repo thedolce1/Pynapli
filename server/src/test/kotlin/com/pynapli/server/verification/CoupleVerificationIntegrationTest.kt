@@ -115,6 +115,39 @@ class CoupleVerificationIntegrationTest {
         }
 
     @Test
+    fun aSubmittedSelfieCoversThePairEvenWhenThePartnerHoldsALaterPose() =
+        runBlocking {
+            val (_, owner, partner) = linkedCouple()
+            val service = service()
+            val ownerChallenge = assertNotNull(service.requestChallenge(owner, PhotoVerificationKind.COUPLE).challenge).challengeId
+            clock.advance(java.time.Duration.ofSeconds(5))
+            val partnerChallenge = assertNotNull(service.requestChallenge(partner, PhotoVerificationKind.COUPLE).challenge).challengeId
+            clock.advance(java.time.Duration.ofSeconds(5))
+            val slot =
+                service.createSelfieUpload(
+                    owner,
+                    CreatePhotoVerificationUploadRequestDto(challengeId = ownerChallenge, contentType = "image/jpeg", byteSize = 40_000),
+                    PhotoVerificationKind.COUPLE,
+                )
+            service.submit(owner, SubmitPhotoVerificationRequestDto(ownerChallenge, slot.mediaAssetId), PhotoVerificationKind.COUPLE)
+
+            assertEquals(PhotoVerificationStatus.PENDING, service.status(owner, PhotoVerificationKind.COUPLE).status)
+            assertEquals(PhotoVerificationStatus.PENDING, service.status(partner, PhotoVerificationKind.COUPLE).status)
+            // The partner's own pose can no longer be used: one selfie per pair waits for review.
+            val partnerSlot =
+                service.createSelfieUpload(
+                    partner,
+                    CreatePhotoVerificationUploadRequestDto(challengeId = partnerChallenge, contentType = "image/jpeg", byteSize = 40_000),
+                    PhotoVerificationKind.COUPLE,
+                )
+            val refused =
+                assertFailsWith<VerificationException> {
+                    service.submit(partner, SubmitPhotoVerificationRequestDto(partnerChallenge, partnerSlot.mediaAssetId), PhotoVerificationKind.COUPLE)
+                }
+            assertEquals("PHOTO_VERIFICATION_PENDING", refused.code)
+        }
+
+    @Test
     fun approvalAfterTheCoupleUnlinkedIsRefused() =
         runBlocking {
             val (_, owner, partner) = linkedCouple()
@@ -252,7 +285,7 @@ class CoupleVerificationIntegrationTest {
                             dataSource.addProfilePhoto(
                                 member,
                                 sortOrder = random.nextInt(0, 3),
-                                moderationStatus = listOf("approved", "approved", "approved", "pending", "rejected").random(random),
+                                moderationStatus = listOf("approved", "approved", "approved", "pending", "held").random(random),
                                 processingStatus = listOf("ready", "ready", "ready", "processing").random(random),
                                 // Ties on sort order and added_at are part of the rule.
                                 addedAt = base.plusSeconds(random.nextLong(0, 3) * 60 + photo % 2),
