@@ -189,6 +189,7 @@ Retention should be defined by category:
   - The session itself, who took part in it, its summary counts and its record of which matches it made are kept, also after an unmatch or an account deletion.
   - When you delete your account, your name, photos and bio are removed from Psync session cards and your own Psync decisions are deleted. An internal id may remain in session records: as a participant, in other members' session cards and decisions until those are deleted, and in a session's match record, which is kept.
 - Gender lock record after deletion: when you delete your account, we keep for up to 12 months a one-way coded form of your email address, of a canonical form of that address (so variants of the same mailbox, such as a "+" tag or, for Gmail, added dots, count as the same address), and of your sign-in account, together with the gender on your profile, only to stop the gender lock being reset by re-registering; it cannot be turned back into your email. The record is dated only to the month, not the day or moment you deleted, and is not stored alongside the rest of your deleted account.
+- Safety record after deletion: for the same up to 12 months, the same one-way coded identifiers are also kept with your account's safety standing (its risk level) and the list of members who had blocked you, sealed so it can only be opened if you sign up again with the same email address or Google / Apple account, which then restores that standing and those blocks.
 
 ## Account Deletion
 

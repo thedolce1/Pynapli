@@ -31,6 +31,11 @@ class JdbcEmailSignupRepository(
             connection.addressHasAccount(emailHash)
         }
 
+    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean =
+        dataSource.withConnection { connection ->
+            connection.canonicalAddressIsBanned(emailCanonicalHash)
+        }
+
     override suspend fun insertPendingSignup(
         pending: NewPendingSignup,
         now: Instant,

@@ -88,6 +88,11 @@ class SocialAuthService(
         val emailHash = identity.authoritativeEmail?.let(Sha256::hash)
         // Before the age gate, so nobody types a birthday only to be told they already have an account.
         if (emailHash != null && repository.emailHasAccount(emailHash)) throw AuthException("SOCIAL_EMAIL_HAS_ACCOUNT")
+        // RT-5: an alias of a banned account's address gets the answer the banned address gets.
+        val authoritativeEmail = identity.authoritativeEmail
+        if (authoritativeEmail != null && repository.canonicalAddressIsBanned(canonicalEmailHash(authoritativeEmail))) {
+            throw AuthException("SOCIAL_EMAIL_HAS_ACCOUNT")
+        }
         if (request.birthdate.isNullOrBlank()) throw AuthException("SOCIAL_SIGNUP_NEEDS_AGE_GATE")
         val ageGate =
             validator.validateSignupAgeGate(

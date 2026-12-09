@@ -4,6 +4,7 @@ import com.pynapli.server.auth.security.PasswordHash
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.profile.GenderLockFingerprint
+import com.pynapli.server.profile.restoreDeletionSafetyRecord
 import com.pynapli.server.profile.restoreLockedGender
 import java.sql.Connection
 import java.sql.Date
@@ -103,6 +104,21 @@ internal fun Connection.addressHasAccount(emailHash: String): Boolean =
     ).use { statement ->
         statement.setString(1, emailHash)
         statement.setString(2, emailHash)
+        statement.executeQuery().use { rs -> rs.next() }
+    }
+
+/**
+ * RT-5: whether a live BANNED account's address has the same canonical form ([emailCanonicalHash],
+ * auth.security.canonicalEmailHash: `+tag` and Gmail-dot aliases of one mailbox). A ban already holds
+ * for the exact address (the banned row keeps it); this closes its aliases. Sign-up treats it exactly
+ * as an address that has an account. Only banned accounts: an alias of an ordinary member's address is
+ * a different person's to use.
+ */
+internal fun Connection.canonicalAddressIsBanned(emailCanonicalHash: String): Boolean =
+    prepareStatement(
+        "SELECT 1 FROM users WHERE email_canonical_hash = ? AND status = 'banned' AND deleted_at IS NULL LIMIT 1",
+    ).use { statement ->
+        statement.setString(1, emailCanonicalHash)
         statement.executeQuery().use { rs -> rs.next() }
     }
 
@@ -226,6 +242,8 @@ internal fun Connection.insertAccount(
     insertProfile(userId, birthdate, displayAge)
     insertDiscoverySettings(userId)
     restoreLockedGender(userId, genderLockFingerprints)
+    // RT-5 D4: a returning identifier brings back its quarantine and the blocks against it.
+    restoreDeletionSafetyRecord(userId, genderLockFingerprints)
     return UserRecord(id = userId, status = "active")
 }
 

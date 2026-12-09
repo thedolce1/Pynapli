@@ -1,9 +1,17 @@
 package com.pynapli.server.profile
 
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.safety.riskTierCase
 import com.pynapli.shared.profile.ProfileTaxonomies
+import java.security.GeneralSecurityException
+import java.security.ProviderException
+import java.security.SecureRandom
 import java.sql.Connection
+import java.util.Base64
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * S2-4c deletion fingerprint (founder decision 2026-12-03; PROFILE_SETTINGS_SPEC "Gender change lock").
@@ -24,10 +32,23 @@ import java.util.UUID
  * month and its `expires_at` that plus [GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS] months (never the
  * instant, which would equal `users.deleted_at`), it is written in its own transaction (no shared
  * xmin), and its id is a random UUID.
+ *
+ * RT-5 D4 (founder decision 2026-12-08): the same row also carries a sealed safety record
+ * (V172 `safety_seal`): the account's risk score when it is 50 or more (friction or worse) and the ids
+ * of live members who had blocked it. A row is written when the account has a gender OR such a
+ * record. The seal is AES-256-GCM under a key derived from the identifier ([DeletionSafetySeal]), so
+ * nothing readable links the row to the deleted account; a new account (or a Google / Apple identity
+ * linked to a live one) with that identifier opens it, inherits the score as a floor, and the blocks
+ * come back, hidden from the blockers' lists ([restoreDeletionSafetyRecord]).
  */
 data class GenderLockFingerprint(
     val kind: String,
     val fingerprint: String,
+    /**
+     * RT-5 D4: the identifier's seal key ([ContactBlockTokens.deletionSealKey], base64url), which opens
+     * the row's sealed safety record. Computed from the identifier, never stored.
+     */
+    val sealKey: String = "",
 )
 
 class GenderLockFingerprints(
@@ -44,21 +65,30 @@ class GenderLockFingerprints(
         emailCanonicalHash: String? = null,
     ): List<GenderLockFingerprint> =
         buildList {
-            emailHash?.takeIf { it.isNotBlank() }?.let { add(GenderLockFingerprint(KIND_EMAIL, tokens.genderLockFingerprint(KIND_EMAIL, it))) }
-            emailCanonicalHash?.takeIf { it.isNotBlank() }?.let {
-                add(GenderLockFingerprint(KIND_EMAIL_CANONICAL, tokens.genderLockFingerprint(KIND_EMAIL_CANONICAL, it)))
-            }
+            emailHash?.takeIf { it.isNotBlank() }?.let { add(fingerprint(KIND_EMAIL, it)) }
+            emailCanonicalHash?.takeIf { it.isNotBlank() }?.let { add(fingerprint(KIND_EMAIL_CANONICAL, it)) }
             val kind = socialProvider?.trim()?.lowercase()?.takeIf { it in SOCIAL_KINDS }
             if (kind != null && !socialSubject.isNullOrBlank()) {
-                add(GenderLockFingerprint(kind, tokens.genderLockFingerprint(kind, socialSubject)))
+                add(fingerprint(kind, socialSubject))
             }
         }
+
+    private fun fingerprint(
+        kind: String,
+        value: String,
+    ): GenderLockFingerprint =
+        GenderLockFingerprint(
+            kind = kind,
+            fingerprint = tokens.genderLockFingerprint(kind, value),
+            sealKey = DeletionSafetySeal.encodeKey(tokens.deletionSealKey(kind, value)),
+        )
 
     /**
      * Account deletion, in its OWN transaction committed just BEFORE the deletion transaction (so the
      * rows share no transaction id with the deleted account's rows): the fingerprints of every identifier of [userId] (its address and the address's canonical form, live
      * Google / Apple identities, and an email identity's address hash), each with the account's gender.
-     * Nothing when the account has no valid stored gender. Returns how many rows were written.
+     * RT-5 D4: each row also carries the account's sealed safety record. Nothing when the account has
+     * no valid stored gender and no safety record to carry. Returns how many rows were written.
      */
     internal fun storeForDeletedAccount(
         connection: Connection,
@@ -70,7 +100,9 @@ class GenderLockFingerprints(
                 .use { statement ->
                     statement.setObject(1, userId)
                     statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
-                }?.takeIf { it in ProfileTaxonomies.genderKeys } ?: return 0
+                }?.takeIf { it in ProfileTaxonomies.genderKeys }
+        val record = connection.deletionSafetyRecordOf(userId)
+        if (gender == null && record == null) return 0
         val fingerprints = linkedSetOf<GenderLockFingerprint>()
         connection
             .prepareStatement("SELECT email_hash, email_canonical_hash FROM users WHERE id = ?")
@@ -99,10 +131,14 @@ class GenderLockFingerprints(
         connection
             .prepareStatement(
                 """
-                INSERT INTO gender_lock_fingerprints (id, fingerprint, kind, gender, created_at, expires_at)
-                VALUES (?, ?, ?, ?, $DELETION_MONTH_SQL, $DELETION_MONTH_SQL + make_interval(months => ?))
+                INSERT INTO gender_lock_fingerprints (id, fingerprint, kind, gender, safety_seal, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, $DELETION_MONTH_SQL, $DELETION_MONTH_SQL + make_interval(months => ?))
                 ON CONFLICT (kind, fingerprint)
-                DO UPDATE SET gender = EXCLUDED.gender, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at
+                -- The latest deletion wins, except that a genderless one never erases a locked gender.
+                DO UPDATE SET gender = COALESCE(EXCLUDED.gender, gender_lock_fingerprints.gender),
+                              safety_seal = EXCLUDED.safety_seal,
+                              created_at = EXCLUDED.created_at,
+                              expires_at = EXCLUDED.expires_at
                 """.trimIndent(),
             ).use { statement ->
                 for (fingerprint in fingerprints) {
@@ -111,7 +147,9 @@ class GenderLockFingerprints(
                     statement.setString(2, fingerprint.fingerprint)
                     statement.setString(3, fingerprint.kind)
                     statement.setString(4, gender)
-                    statement.setInt(5, GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS)
+                    // Sealed per identifier: each row opens only with its own identifier.
+                    statement.setBytes(5, record?.let { DeletionSafetySeal.seal(fingerprint, it) })
+                    statement.setInt(6, GENDER_LOCK_FINGERPRINT_RETENTION_MONTHS)
                     statement.addBatch()
                 }
                 statement.executeBatch()
@@ -158,6 +196,9 @@ internal fun Connection.restoreLockedGender(
             JOIN unnest(?::text[], ?::text[]) AS f(kind, fingerprint)
               ON f.kind = glf.kind AND f.fingerprint = glf.fingerprint
             WHERE glf.expires_at > now()
+              -- RT-5 D4: a row may carry only a safety record; a newer genderless row must never
+              -- hide an older gendered one.
+              AND glf.gender IS NOT NULL
             -- The newest deletion's month first; in the same month an exact identifier beats an alias
             -- (email_canonical), then a fixed order, so the answer never depends on the plan.
             ORDER BY glf.created_at DESC, (glf.kind = 'email_canonical') ASC, glf.kind ASC, glf.gender ASC
@@ -194,3 +235,226 @@ internal fun Connection.restoreLockedGender(
 private class LockedProfileGender(
     val gender: String?,
 )
+
+/**
+ * RT-5 D4: what a deleted account carries into a returning one. [riskScore] is the account's
+ * non-decaying risk score, kept only when it is at least [CARRIED_RISK_SCORE_MIN] (friction or worse;
+ * below that only the blocks carry), else 0. [blockedBy] are the live members who had blocked it.
+ */
+internal data class DeletionSafetyRecord(
+    val riskScore: Int,
+    val blockedBy: Set<UUID>,
+)
+
+/** Friction or worse (safety riskTierCase): a lower score is not carried. */
+internal const val CARRIED_RISK_SCORE_MIN = 50
+
+/** The risk event a carried score writes. No fingerprint and no dead id in it. */
+internal const val DELETION_SAFETY_RISK_SOURCE = "deletion_fingerprint"
+internal const val DELETION_SAFETY_RISK_REASON = "deletion_fingerprint.restored"
+
+/** [userId]'s safety record at deletion, or null when there is nothing to carry. */
+private fun Connection.deletionSafetyRecordOf(userId: UUID): DeletionSafetyRecord? {
+    // Only the part of the score that never decays: rate-limit points don't follow anyone.
+    val score =
+        prepareStatement(
+            "SELECT GREATEST(0, score - LEAST(decayable_points, score)) FROM account_risk_states WHERE user_id = ?",
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
+        }
+    val blockedBy =
+        prepareStatement(
+            """
+            SELECT DISTINCT b.blocker_user_id
+            FROM user_blocks b
+            JOIN users u ON u.id = b.blocker_user_id
+            WHERE b.blocked_user_id = ?
+              AND b.blocker_user_id <> ?
+              AND u.deleted_at IS NULL
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setObject(2, userId)
+            statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+        }
+    val carriedScore = if (score >= CARRIED_RISK_SCORE_MIN) score.coerceAtMost(100) else 0
+    if (carriedScore == 0 && blockedBy.isEmpty()) return null
+    return DeletionSafetyRecord(riskScore = carriedScore, blockedBy = blockedBy)
+}
+
+/**
+ * RT-5 D4. Sign-up (inside the account-creating transaction), and the link of a Google / Apple
+ * identity to a live account (an evasion path, so it applies there too): opens every unexpired sealed
+ * record one of [fingerprints] matches. The highest carried score becomes the account's score and its
+ * admin floor, so photo or age verification can't launder it (GREATEST: never lowers a live account),
+ * with one `account_risk_events` row. Each still-live blocker blocks the account again
+ * (`carried = true`, hidden from the blocker's list); blockers deleted since are ignored. Silent, like
+ * the gender restore. Returns what was applied, or null.
+ */
+internal fun Connection.restoreDeletionSafetyRecord(
+    userId: UUID,
+    fingerprints: List<GenderLockFingerprint>,
+): DeletionSafetyRecord? {
+    if (fingerprints.isEmpty()) return null
+    val byKey = fingerprints.associateBy { it.kind to it.fingerprint }
+    val opened =
+        prepareStatement(
+            """
+            SELECT glf.kind, glf.fingerprint, glf.safety_seal
+            FROM gender_lock_fingerprints glf
+            JOIN unnest(?::text[], ?::text[]) AS f(kind, fingerprint)
+              ON f.kind = glf.kind AND f.fingerprint = glf.fingerprint
+            WHERE glf.expires_at > now()
+              AND glf.safety_seal IS NOT NULL
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setArray(1, createArrayOf("text", fingerprints.map { it.kind }.toTypedArray()))
+            statement.setArray(2, createArrayOf("text", fingerprints.map { it.fingerprint }.toTypedArray()))
+            statement.executeQuery().use { rs ->
+                val records = mutableListOf<DeletionSafetyRecord>()
+                while (rs.next()) {
+                    val fingerprint = byKey[rs.getString(1) to rs.getString(2)] ?: continue
+                    DeletionSafetySeal.open(fingerprint, rs.getBytes(3))?.let(records::add)
+                }
+                records
+            }
+        }
+    if (opened.isEmpty()) return null
+    val record =
+        DeletionSafetyRecord(
+            riskScore = opened.maxOf { it.riskScore },
+            blockedBy = opened.flatMapTo(linkedSetOf()) { it.blockedBy },
+        )
+    if (record.riskScore >= CARRIED_RISK_SCORE_MIN) applyCarriedRiskScore(userId, record.riskScore)
+    if (record.blockedBy.isNotEmpty()) {
+        prepareStatement(
+            """
+            INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason, carried)
+            SELECT gen_random_uuid(), u.id, ?, NULL, true
+            FROM users u
+            WHERE u.id = ANY (?::uuid[])
+              AND u.id <> ?
+              AND u.deleted_at IS NULL
+            ON CONFLICT (blocker_user_id, blocked_user_id) DO NOTHING
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setArray(2, createArrayOf("uuid", record.blockedBy.toTypedArray()))
+            statement.setObject(3, userId)
+            statement.executeUpdate()
+        }
+    }
+    return record
+}
+
+private fun Connection.applyCarriedRiskScore(
+    userId: UUID,
+    carriedScore: Int,
+) {
+    val merged = "GREATEST(account_risk_states.score, EXCLUDED.score)"
+    val (scoreAfter, tierAfter) =
+        prepareStatement(
+            """
+            WITH payload AS (SELECT ?::uuid AS user_id, ?::integer AS score)
+            INSERT INTO account_risk_states (user_id, score, tier, admin_floor_score, decayable_points, last_event_at, updated_at)
+            SELECT payload.user_id, payload.score, ${riskTierCase("payload.score")}, payload.score, 0, now(), now()
+            FROM payload
+            ON CONFLICT (user_id) DO UPDATE
+            SET score = $merged,
+                tier = ${riskTierCase(merged)},
+                admin_floor_score = GREATEST(COALESCE(account_risk_states.admin_floor_score, 0), EXCLUDED.admin_floor_score),
+                last_event_at = now(),
+                updated_at = now()
+            RETURNING score, tier
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setInt(2, carriedScore)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getInt(1) to rs.getString(2)
+            }
+        }
+    prepareStatement(
+        """
+        INSERT INTO account_risk_events (id, user_id, actor_user_id, source, reason, delta, score_after, tier_after, metadata)
+        VALUES (?, ?, NULL, ?, ?, ?, ?, ?, '{}'::jsonb)
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, UUID.randomUUID())
+        statement.setObject(2, userId)
+        statement.setString(3, DELETION_SAFETY_RISK_SOURCE)
+        statement.setString(4, DELETION_SAFETY_RISK_REASON)
+        statement.setInt(5, carriedScore)
+        statement.setInt(6, scoreAfter)
+        statement.setString(7, tierAfter)
+        statement.executeUpdate()
+    }
+}
+
+/**
+ * RT-5 D4: the seal of a deletion fingerprint's safety record, in the pattern of
+ * auth/social/SocialTokenSeal: AES-256-GCM, a fresh 96-bit nonce per seal, output nonce || ciphertext+tag.
+ * The key is the identifier's [GenderLockFingerprint.sealKey] (HMAC(K2, "deletion-seal:kind:value")),
+ * and the associated data binds the blob to its kind and fingerprint, so a seal opens only on its own
+ * row and only with its own identifier. Payload: "v1|score|uuid,uuid,...". Nothing here logs.
+ */
+internal object DeletionSafetySeal {
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val NONCE_BYTES = 12
+    private const val TAG_BITS = 128
+    private const val VERSION = "v1"
+    private val random = SecureRandom()
+    private val encoder = Base64.getUrlEncoder().withoutPadding()
+    private val decoder = Base64.getUrlDecoder()
+
+    fun encodeKey(key: ByteArray): String = encoder.encodeToString(key)
+
+    fun seal(
+        fingerprint: GenderLockFingerprint,
+        record: DeletionSafetyRecord,
+    ): ByteArray {
+        val payload = "$VERSION|${record.riskScore}|${record.blockedBy.joinToString(",")}"
+        val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, keyOf(fingerprint), GCMParameterSpec(TAG_BITS, nonce))
+        cipher.updateAAD(associatedData(fingerprint))
+        return nonce + cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+    }
+
+    /** The record, or null when [sealed] was not sealed for this identifier (or is malformed). */
+    fun open(
+        fingerprint: GenderLockFingerprint,
+        sealed: ByteArray?,
+    ): DeletionSafetyRecord? {
+        if (sealed == null || sealed.size <= NONCE_BYTES + TAG_BITS / 8 || fingerprint.sealKey.isEmpty()) return null
+        val payload =
+            try {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, keyOf(fingerprint), GCMParameterSpec(TAG_BITS, sealed.copyOfRange(0, NONCE_BYTES)))
+                cipher.updateAAD(associatedData(fingerprint))
+                cipher.doFinal(sealed.copyOfRange(NONCE_BYTES, sealed.size)).toString(Charsets.UTF_8)
+            } catch (_: GeneralSecurityException) {
+                return null
+            } catch (_: IllegalArgumentException) {
+                return null
+            } catch (_: ProviderException) {
+                return null
+            }
+        val parts = payload.split("|")
+        if (parts.size != 3 || parts[0] != VERSION) return null
+        val score = parts[1].toIntOrNull()?.coerceIn(0, 100) ?: return null
+        val blockedBy =
+            parts[2]
+                .split(",")
+                .filter { it.isNotBlank() }
+                .mapNotNullTo(linkedSetOf()) { runCatching { UUID.fromString(it) }.getOrNull() }
+        return DeletionSafetyRecord(riskScore = score, blockedBy = blockedBy)
+    }
+
+    private fun keyOf(fingerprint: GenderLockFingerprint): SecretKeySpec = SecretKeySpec(decoder.decode(fingerprint.sealKey), "AES")
+
+    private fun associatedData(fingerprint: GenderLockFingerprint): ByteArray =
+        "deletion-seal:${fingerprint.kind}:${fingerprint.fingerprint}".toByteArray(Charsets.UTF_8)
+}

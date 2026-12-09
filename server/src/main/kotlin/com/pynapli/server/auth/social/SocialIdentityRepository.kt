@@ -3,11 +3,13 @@ package com.pynapli.server.auth.social
 import com.pynapli.server.auth.NewSocialIdentity
 import com.pynapli.server.auth.UserRecord
 import com.pynapli.server.auth.addressHasAccount
+import com.pynapli.server.auth.canonicalAddressIsBanned
 import com.pynapli.server.auth.insertSocialAccount
 import com.pynapli.server.auth.insertSocialIdentity
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.profile.GenderLockFingerprints
+import com.pynapli.server.profile.restoreDeletionSafetyRecord
 import com.pynapli.server.profile.restoreLockedGender
 import org.postgresql.util.PSQLException
 import java.sql.Connection
@@ -81,6 +83,9 @@ interface SocialIdentityRepository {
      */
     suspend fun emailHasAccount(emailHash: String): Boolean
 
+    /** RT-5: a live banned account's address has this canonical form. Default: no (test stubs). */
+    suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean = false
+
     suspend fun createAccount(
         userId: UUID,
         identity: NewSocialIdentity,
@@ -139,6 +144,9 @@ class JdbcSocialIdentityRepository(
         }
 
     override suspend fun emailHasAccount(emailHash: String): Boolean = dataSource.withConnection { connection -> connection.addressHasAccount(emailHash) }
+
+    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean =
+        dataSource.withConnection { connection -> connection.canonicalAddressIsBanned(emailCanonicalHash) }
 
     override suspend fun createAccount(
         userId: UUID,
@@ -272,10 +280,12 @@ class JdbcSocialIdentityRepository(
                         else -> {
                             insertSocialIdentity(userId, identity)
                             // S2-4c: only fills a gender the account does not have yet; never changes one.
-                            restoreLockedGender(
-                                userId,
-                                genderLockFingerprints.of(emailHash = null, socialProvider = identity.provider, socialSubject = identity.subject),
-                            )
+                            val fingerprints =
+                                genderLockFingerprints.of(emailHash = null, socialProvider = identity.provider, socialSubject = identity.subject)
+                            restoreLockedGender(userId, fingerprints)
+                            // RT-5 D4: linking a deleted account's Google / Apple identity to a live
+                            // account brings its safety record along (an evasion path otherwise).
+                            restoreDeletionSafetyRecord(userId, fingerprints)
                             SocialLinkOutcome.Linked
                         }
                     }

@@ -564,6 +564,24 @@ class EmailSignupIntegrationTest {
         }
 
     @Test
+    fun anAliasOfABannedAccountsAddressGetsTheNoticeButAnAliasOfAMembersDoesNot() =
+        runBlocking<Unit> {
+            // RT-5: a ban holds for the +tag and Gmail-dot aliases of the banned mailbox too.
+            val banned = member("alex.smith@gmail.com")
+            execute("UPDATE users SET status = 'banned' WHERE id = ?", UUID.fromString(banned.user.userId))
+            member("sam@example.com")
+            val service = signup()
+
+            service.start("alexsmith+again@gmail.com")
+            nextToken = "token-2"
+            service.start("sam+second@example.com")
+            work.runAll()
+
+            assertEquals(listOf("alexsmith+again@gmail.com"), mailer.notices)
+            assertEquals(listOf("sam+second@example.com" to "123456"), mailer.codes)
+        }
+
+    @Test
     fun onlyAStrictSingleAddressCanStartASignUpAndTheMailerGetsItNormalised() =
         runBlocking<Unit> {
             val service = signup()
@@ -909,6 +927,8 @@ private class CountingSignupRepository(
         calls += "findEmailIdentity"
         return inner.addressHasAccount(emailHash)
     }
+
+    override suspend fun canonicalAddressIsBanned(emailCanonicalHash: String): Boolean = inner.canonicalAddressIsBanned(emailCanonicalHash)
 
     override suspend fun insertPendingSignup(
         pending: NewPendingSignup,

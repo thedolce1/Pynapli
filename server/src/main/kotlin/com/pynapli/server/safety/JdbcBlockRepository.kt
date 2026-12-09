@@ -23,7 +23,10 @@ class JdbcBlockRepository(
                     INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason)
                     VALUES (?, ?, ?, ?)
                     ON CONFLICT (blocker_user_id, blocked_user_id) DO UPDATE
-                    SET reason = COALESCE(EXCLUDED.reason, user_blocks.reason)
+                    SET reason = COALESCE(EXCLUDED.reason, user_blocks.reason),
+                        -- RT-5 D4: an explicit block of a returning account makes a carried block an
+                        -- ordinary one, visible in the Blocked list and undoable.
+                        carried = false
                     RETURNING id, blocker_user_id, blocked_user_id, reason, created_at
                     """.trimIndent(),
                 ).use { statement ->
@@ -69,6 +72,8 @@ class JdbcBlockRepository(
                     FROM user_blocks b
                     LEFT JOIN profiles p ON p.user_id = b.blocked_user_id
                     WHERE b.blocker_user_id = ?
+                      -- RT-5 D4: a block carried onto a returning account would reveal the new account.
+                      AND NOT b.carried
                     ORDER BY b.created_at DESC, b.blocked_user_id ASC
                     """.trimIndent(),
                 ).use { statement ->
