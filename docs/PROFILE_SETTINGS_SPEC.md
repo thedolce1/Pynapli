@@ -237,6 +237,14 @@ Partner management includes:
 revoking a viewer's verification closes it again. The couple verified badge follows the same
 visibility: a hidden partner is never revealed through it.
 
+**Verify as a couple (RT-5 D1, 2026-12-08).** While linked, the Profile Hub "Partner" section shows a
+"Verify as a couple" row on both partners' hubs. It opens the photo verification sheet in couple mode:
+"Take one selfie together, both faces in the pose." Either partner can do it; the row shows the shared
+status (one selfie, both of you / under review / verified couple / not accepted). The couple badge comes
+only from this joint selfie (TRUST_AND_SAFETY_SPEC "Couple verification"); it is cleared on unlink and
+relink, and when either partner's main photo changes. The row is hidden where the shell has no selfie
+picker.
+
 ### Partner Chat Invite Settings
 
 - Allow partner invites from my chats
@@ -713,6 +721,8 @@ Client-local:
 - [x] Gender change lock (S2-4c, 2026-12-03; V151 `profile_gender_changes`): first set free, one editor change with a confirm, then `GENDER_CHANGE_LOCKED` and read-only with a support link; support can change it (`POST /v1/admin/users/{userId}/gender`, audited in the change's transaction; the same gender writes nothing). `GenderLockIntegrationTest`, `ProfileServiceTest`, `AdminUserLookupServiceTest`, `ProfileHubStateHolderTest`. Written, not yet built or run.
 - [x] Gender change consequences (S2-4c review, 2026-12-03; V152): a real change retires unanswered likes / Pineapple Likes (`retired_reason = 'gender_changed'`, out of Likes You, no refund) and ends live Tonight sessions; matches untouched; first set retires nothing. `GenderChangeConsequencesIntegrationTest`. Written, not yet built or run.
 - [x] Deletion fingerprint (S2-4c review, founder decision 2026-12-03; V153 `restored`, V154 `gender_lock_fingerprints`, 12 months, purged by `DataRetentionService`): re-registering with the same address or Google / Apple sign-in restores the gender, already locked; the sign-up Profile step shows it read-only. `GenderLockFingerprintIntegrationTest`, `OnboardingStateHolderTest`. The data export lists the gender history (`genderChanges`). Written, not yet built or run.
+- [x] Deletion safety record (RT-5 D4, 2026-12-08, V172; gates not yet run): the fingerprint also carries a sealed risk score (50+) and live blockers, restored at re-sign-up or first Google / Apple link; carried blocks are hidden from the blocker.
+- [x] Verify as a couple (RT-5 D1, 2026-12-08, V173; gates not yet run): Profile Hub > Partner row on both hubs while linked, couple-mode verification sheet, shared status; the couple badge is the joint selfie only.
 - [x] Fingerprint review fixes (S2-4c, 2026-12-03; V155): month-truncated UTC timestamps, random ids and their own transaction (not joinable to the deleted account); a canonical-address fingerprint kind (`email_canonical`, `+tag` / Gmail-dot aliases; `CanonicalEmailTest`); a silent restore (standard locked copy, export "Set by Pynapli"); a change also cancels live Psync and deletes only the check-ins of the Tonight sessions it ends (`GenderChangeConsequencesIntegrationTest`). Written, not yet built or run.
 - [x] Profile editor Lifestyle section is swinger-first and optional: one Experience level, Swap, Room, other terms (age-gated), plus a Boundaries section (ask first / not for me per curated item, not age-gated). Profile detail shows a grouped Lifestyle block; the partner preview shows the linked partner's own orientation, experience and swap/room (profile detail only, never Grid cards or the Tonight feed).
 - [x] Partner management exists.

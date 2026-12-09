@@ -794,6 +794,10 @@ only (nothing is sent outside the app):
   bytes there, then `POST /v1/verification/photo/submit` with `challengeId` + `mediaAssetId` (5/day).
   A failed submit is not retried blindly: refetch the status (a lost response leaves it pending).
 - The selfie URL is never returned to the client after upload; only admin reviewers get a signed URL.
+- RT-5 D1: `/v1/verification/couple` (`GET`, `POST /challenge`, `POST /uploads`, `POST /submit`) is the
+  joint couple selfie, with the same DTOs and limits, for either partner of an active link. The status is
+  the pair's (the same on both accounts). `COUPLE_VERIFICATION_NOT_LINKED` (409) without an active link,
+  or when the link ended before approval.
 
 ### Realtime
 

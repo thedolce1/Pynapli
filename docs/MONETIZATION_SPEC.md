@@ -340,6 +340,12 @@ Behavior:
 
 Anti-abuse:
 
+- **Included allowance after 7 days linked (RT-5 D3, founder 2026-12-08):** a covered partner gets the
+  tier's features at once, but its included Pineapple Likes and Boost start only once the link is 7 days
+  old (`PARTNER_ALLOWANCE_DELAY`, read from the link's `accepted_at`). Until then the allowance follows the
+  partner's own plan, if any. On day 7 the full period amount is granted once. Every (re)accept writes a
+  fresh `accepted_at` on both link rows, so a relink restarts the wait. The Store shows a vague
+  "starts soon" line (no dates, counts or refill times). The subscriber is unaffected.
 - One active beneficiary at a time.
 - Cooldown after changing linked beneficiary.
 - Verification requirement for benefit sharing, if abuse appears.
@@ -755,6 +761,7 @@ Do not experiment with:
 - [x] Launch pricing is set at $4.99 and $9.99 monthly.
 - [x] Entitlements are server-authoritative.
 - [x] Linked partner benefit is implemented server-side.
+- [x] A covered partner's included allowance starts after 7 days linked; tier features apply at once; a relink restarts it (RT-5 D3, 2026-12-08; gates not yet run).
 - [x] One active linked partner beneficiary rule exists.
 - [x] Subscription cooldown/abuse detection exists.
 - [ ] StoreKit validation exists.
