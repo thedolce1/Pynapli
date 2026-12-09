@@ -398,13 +398,17 @@ private fun Connection.applyCarriedRiskScore(
  * auth/social/SocialTokenSeal: AES-256-GCM, a fresh 96-bit nonce per seal, output nonce || ciphertext+tag.
  * The key is the identifier's [GenderLockFingerprint.sealKey] (HMAC(K2, "deletion-seal:kind:value")),
  * and the associated data binds the blob to its kind and fingerprint, so a seal opens only on its own
- * row and only with its own identifier. Payload: "v1|score|uuid,uuid,...". Nothing here logs.
+ * row and only with its own identifier. Payload: "v1|score|uuid,uuid,...|" padded with spaces to a
+ * whole [PAD_BUCKET]. Nothing here logs.
  */
 internal object DeletionSafetySeal {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val NONCE_BYTES = 12
     private const val TAG_BITS = 128
     private const val VERSION = "v1"
+
+    // About 25 blockers per bucket (a UUID and its comma are 37 characters).
+    private const val PAD_BUCKET = 1024
     private val random = SecureRandom()
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private val decoder = Base64.getUrlDecoder()
@@ -415,7 +419,10 @@ internal object DeletionSafetySeal {
         fingerprint: GenderLockFingerprint,
         record: DeletionSafetyRecord,
     ): ByteArray {
-        val payload = "$VERSION|${record.riskScore}|${record.blockedBy.joinToString(",")}"
+        val content = "$VERSION|${record.riskScore}|${record.blockedBy.joinToString(",")}|"
+        // Padded to a whole bucket, so the blob's length doesn't tell how many members had blocked.
+        val padded = (content.length + PAD_BUCKET - 1) / PAD_BUCKET * PAD_BUCKET
+        val payload = content.padEnd(padded, ' ')
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, keyOf(fingerprint), GCMParameterSpec(TAG_BITS, nonce))
@@ -443,7 +450,7 @@ internal object DeletionSafetySeal {
                 return null
             }
         val parts = payload.split("|")
-        if (parts.size != 3 || parts[0] != VERSION) return null
+        if (parts.size != 4 || parts[0] != VERSION) return null
         val score = parts[1].toIntOrNull()?.coerceIn(0, 100) ?: return null
         val blockedBy =
             parts[2]

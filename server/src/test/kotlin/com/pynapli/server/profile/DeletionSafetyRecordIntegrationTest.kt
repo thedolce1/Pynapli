@@ -1,12 +1,15 @@
 package com.pynapli.server.profile
 
 import com.pynapli.server.account.JdbcAccountLifecycleRepository
+import com.pynapli.server.auth.AUTH_PRIVACY_VERSION
+import com.pynapli.server.auth.AUTH_TERMS_VERSION
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.NewSocialIdentity
 import com.pynapli.server.auth.security.PasswordHasher
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.social.JdbcSocialIdentityRepository
+import com.pynapli.server.auth.social.SocialAccountCreation
 import com.pynapli.server.auth.social.SocialLinkOutcome
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
@@ -16,6 +19,8 @@ import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.signUpVerified
 import com.pynapli.server.verification.insertVerificationUser
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import javax.sql.DataSource
 import kotlin.test.BeforeTest
@@ -110,6 +115,40 @@ class DeletionSafetyRecordIntegrationTest {
         }
 
     @Test
+    fun signingUpWithTheDeletedAccountsGoogleIdentityRestoresTheRecord() =
+        runBlocking<Unit> {
+            val blocker = dataSource.insertVerificationUser("Blocker")
+            val first = signUp("google-signup@example.com")
+            execute(
+                "INSERT INTO auth_identities (id, user_id, provider, provider_subject) VALUES (?, ?, 'google', 'google-subject-signup')",
+                UUID.randomUUID(),
+                first,
+            )
+            setRisk(first, score = 90, tier = "terminate")
+            block(blocker, first)
+            requireNotNull(lifecycle().deleteAccount(first))
+
+            // A new account made with Continue with Google, no address shared by the provider.
+            val newUserId = UUID.randomUUID()
+            val created =
+                JdbcSocialIdentityRepository(dataSource, fingerprints).createAccount(
+                    userId = newUserId,
+                    identity = NewSocialIdentity(UUID.randomUUID(), "google", "google-subject-signup", emailVerified = false, emailHint = null),
+                    emailHash = null,
+                    emailCanonicalHash = null,
+                    birthdate = LocalDate.of(1990, 1, 1),
+                    displayAge = 36,
+                    acceptedAt = Instant.now(),
+                    termsVersion = AUTH_TERMS_VERSION,
+                    privacyVersion = AUTH_PRIVACY_VERSION,
+                    emailVerifiedAt = null,
+                )
+            assertTrue(created is SocialAccountCreation.Created)
+            assertEquals("terminate", riskTier(newUserId))
+            assertTrue(blocks.isBlockedEitherWay(blocker, newUserId))
+        }
+
+    @Test
     fun belowFiftyOnlyTheBlocksCarry() =
         runBlocking<Unit> {
             val blocker = dataSource.insertVerificationUser("Blocker")
@@ -119,8 +158,7 @@ class DeletionSafetyRecordIntegrationTest {
             requireNotNull(lifecycle().deleteAccount(first))
 
             val again = signUp("watch@example.com")
-            assertNull(riskTier(again), "no risk row: the score was not carried")
-            assertEquals(0, intQuery("SELECT count(*)::integer FROM account_risk_events WHERE user_id = ?", again))
+            assertNotCarried(again)
             assertTrue(blocks.isBlockedEitherWay(blocker, again))
         }
 
@@ -152,7 +190,7 @@ class DeletionSafetyRecordIntegrationTest {
             execute("UPDATE gender_lock_fingerprints SET expires_at = now() - interval '1 day'")
 
             val again = signUp("expired@example.com")
-            assertNull(riskTier(again))
+            assertNotCarried(again)
             assertFalse(blocks.isBlockedEitherWay(blocker, again))
         }
 
@@ -186,7 +224,7 @@ class DeletionSafetyRecordIntegrationTest {
 
             // And another address restores nothing.
             val stranger = signUp("someone-else@example.com")
-            assertNull(riskTier(stranger))
+            assertNotCarried(stranger)
             assertFalse(blocks.isBlockedEitherWay(blocker, stranger))
         }
 
@@ -212,6 +250,12 @@ class DeletionSafetyRecordIntegrationTest {
                 }
             }
         }
+
+    // Sign-up itself may write a clean risk row; what matters is that nothing was carried.
+    private fun assertNotCarried(userId: UUID) {
+        assertTrue(riskTier(userId) in setOf(null, "clean"))
+        assertEquals(0, intQuery("SELECT count(*)::integer FROM account_risk_events WHERE user_id = ? AND source = 'deletion_fingerprint'", userId))
+    }
 
     private fun setRisk(
         userId: UUID,
