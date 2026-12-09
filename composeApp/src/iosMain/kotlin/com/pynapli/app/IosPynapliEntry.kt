@@ -4,7 +4,9 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.IosDestinationMapFactory
 import com.pynapli.app.location.IosDestinationMapRenderer
+import com.pynapli.app.location.IosLocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
+import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.media.MediaAlbumKindUi
 import com.pynapli.shared.core.config.PynapliConfig
 import platform.UIKit.UIViewController
@@ -46,7 +48,9 @@ object IosPynapliEntry {
      *
      * @param onUseCurrentLocation Swift asks CoreLocation for a one-shot fix (requesting When-In-Use
      *   authorization if needed) and feeds it back through `graph.pynapliAppGraph.locationStateHolder`.
-     *   This is the only place that asks. Keeping the Grid current while the app is open is the
+     *   This is the only place that asks. A refusal is reported with
+     *   `markPermissionDenied(permanently = true)`: iOS never prompts twice, so the screens then offer
+     *   "Open Settings" ([IosLocationSettingsAccess], LOC-1). Keeping the Grid current while the app is open is the
      *   separate foreground watch (`IosAppGraph.onLocationWatchWanted` / `foregroundLocationFix`,
      *   G3-E), which never asks and stops with `stopRealtime`; no background location, matching
      *   `scripts/android-location-policy-check.ps1` on Android.
@@ -70,8 +74,11 @@ object IosPynapliEntry {
     ): UIViewController {
         val mapAccess = DestinationMapAccess.fromTilesUrl(destinationMap?.let { IosDestinationMapRenderer(it) }, mapTilesUrl)
         return ComposeUIViewController {
-            ProvideDestinationMapAccess(mapAccess) {
-                IosPynapliApp(graph, onUseCurrentLocation, onPickMediaForAlbum, onPickConversationPhoto, storePurchasesAvailable, testerDiagnosticLabel)
+            // LOC-1: a refused member gets "Open Settings" (this app's page in Settings).
+            ProvideLocationSettingsAccess(IosLocationSettingsAccess) {
+                ProvideDestinationMapAccess(mapAccess) {
+                    IosPynapliApp(graph, onUseCurrentLocation, onPickMediaForAlbum, onPickConversationPhoto, storePurchasesAvailable, testerDiagnosticLabel)
+                }
             }
         }
     }

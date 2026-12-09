@@ -11,6 +11,8 @@ import com.pynapli.app.grid.sqlDelightGridFilterStore
 import com.pynapli.app.location.DeviceLocation
 import com.pynapli.app.location.foregroundLocationFollower
 import com.pynapli.app.location.foregroundLocationWatchEligible
+import com.pynapli.app.location.locationRetryOnReturnAllowed
+import com.pynapli.app.location.silentLocationHealWanted
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.OnboardingStateHolder
 import com.pynapli.app.store.UnavailableStorePurchaseGateway
@@ -238,6 +240,7 @@ class IosAppGraph(
         // Coming back from the background: the sockets were down, so refetch what they missed.
         realtimeScope.launch { common.onAppForegrounded(signedIn = authStateHolder.state.value.authenticated) }
         startLocationWatchFollowing()
+        startLocationHealFollowing()
     }
 
     /**
@@ -270,6 +273,16 @@ class IosAppGraph(
         pynapliAppGraph.foregroundLocationFollower(realtimeScope) { locationAuthorized.value }
     }
     private var locationWatchJob: Job? = null
+    private var locationHealJob: Job? = null
+
+    /**
+     * LOC-1: Swift sets this to the same one-shot fix as `onUseCurrentLocation`. Kotlin calls it only
+     * while When-In-Use is already granted ([locationAuthorizationChanged]), so it never prompts:
+     * - the silent heal: the Grid answered `LOCATION_REQUIRED` outside the sign-up stepper;
+     * - the retry on return: the last ask ended without a location and the app is active again.
+     * The fix goes through `locationStateHolder` exactly as a tapped Share does.
+     */
+    var onSilentLocationFixWanted: (() -> Unit)? = null
 
     /**
      * Swift sets this before the first [startRealtime]: called with true when CLLocationManager
@@ -322,7 +335,22 @@ class IosAppGraph(
             }
     }
 
+    private fun startLocationHealFollowing() {
+        if (locationHealJob != null) return
+        // Back in front with the permission now granted: retry an ask that ended without a location.
+        if (pynapliAppGraph.locationRetryOnReturnAllowed(locationAuthorized.value)) onSilentLocationFixWanted?.invoke()
+        locationHealJob =
+            realtimeScope.launch {
+                combine(pynapliAppGraph.silentLocationHealWanted(), locationAuthorized) { wanted, authorized ->
+                    wanted && authorized
+                }.distinctUntilChanged()
+                    .collect { heal -> if (heal) onSilentLocationFixWanted?.invoke() }
+            }
+    }
+
     private fun stopLocationWatchFollowing() {
+        locationHealJob?.cancel()
+        locationHealJob = null
         locationWatchJob?.cancel()
         locationWatchJob = null
         locationFollower.stop()

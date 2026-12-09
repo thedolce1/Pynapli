@@ -24,6 +24,9 @@ import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.location.foregroundLocationFollower
 import com.pynapli.app.location.foregroundLocationWatchEligible
+import com.pynapli.app.location.locationRetryOnReturnAllowed
+import com.pynapli.app.location.silentLocationHealAllowed
+import com.pynapli.app.location.silentLocationHealWanted
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.media.PickedMediaRouter
 import com.pynapli.shared.core.result.runCatchingCancellable
@@ -107,6 +110,15 @@ fun main() {
             .distinctUntilChanged()
             .collect { wanted -> locationAdapter.setWatchWanted(wanted) }
     }
+    // LOC-1 silent heal: LOCATION_REQUIRED outside the stepper with the site already allowed: one fix,
+    // no prompt (the adapter checks the Permissions API first).
+    appScope.launch {
+        combine(graph.pynapliAppGraph.silentLocationHealWanted(), tabVisible) { wanted, visible -> wanted && visible }
+            .distinctUntilChanged()
+            .collect { heal ->
+                if (heal) locationAdapter.askIfAlreadyGranted { graph.pynapliAppGraph.silentLocationHealAllowed(true) }
+            }
+    }
 
     // Another tab signing out (or in as someone else) ends this tab's session, never hands it over.
     graph.followSessionChangesFromOtherTabs(appScope)
@@ -116,8 +128,15 @@ fun main() {
     // their own backoff).
     onDocumentVisible {
         appScope.launch { graph.onAppForegrounded() }
-        // Moved while the tab was hidden? Silent, granted-only, sent only on a new cell.
-        if (graph.authStateHolder.state.value.authenticated) locationAdapter.refreshIfAlreadyGranted()
+        // LOC-1: back from the site settings with location now allowed? The unanswered ask is retried.
+        // Otherwise, moved while the tab was hidden? Silent, granted-only, sent only on a new cell.
+        if (graph.authStateHolder.state.value.authenticated) {
+            if (graph.pynapliAppGraph.locationStateHolder.state.value.askUnanswered) {
+                locationAdapter.askIfAlreadyGranted { graph.pynapliAppGraph.locationRetryOnReturnAllowed(true) }
+            } else {
+                locationAdapter.refreshIfAlreadyGranted()
+            }
+        }
     }
     // A page load signed in counts as a return too (the same silent, granted-only refresh).
     appScope.launch {
