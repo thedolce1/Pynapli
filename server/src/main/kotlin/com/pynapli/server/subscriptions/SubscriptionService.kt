@@ -178,10 +178,14 @@ class SubscriptionService(
             val now = clock.instant()
             for (userId in affected) {
                 runCatching {
-                    val entitlement = entitlementActions.getAllowanceEntitlement(userId)
+                    // D3 (RT-5): what is lost is decided by the plan the member still holds (a pending
+                    // linked benefit included); the reconcile amounts by the allowance entitlement.
+                    val held = entitlementActions.getEntitlement(userId)
+                    val allowanceEntitlement = entitlementActions.getAllowanceEntitlement(userId)
                     repository.forfeitIncludedAllowances(
                         userId = userId,
-                        allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(entitlement, type) },
+                        allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(allowanceEntitlement, type) },
+                        lostTypes = IncludedAllowancePlan.INCLUDED_TYPES.filter { type -> IncludedAllowancePlan.quantityFor(held.tier, type) <= 0 }.toSet(),
                         now = now,
                     )
                 }.onFailure { error -> logger.error("Refund clawback of included units failed; needs manual reconcile", error) }
