@@ -344,7 +344,7 @@ class IosAppGraph(
      * "Open Settings".
      */
     fun locationPermissionRefused() {
-        val ticket = locationFixTicket
+        val ticket = locationFixTicket ?: return
         locationFixTicket = null
         pynapliAppGraph.locationStateHolder.markPermissionDenied(permanently = true, ticket = ticket)
     }

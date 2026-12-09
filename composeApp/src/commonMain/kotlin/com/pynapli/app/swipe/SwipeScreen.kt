@@ -97,12 +97,15 @@ fun SwipeScreen(
     // stored, it would come back refused): deal again, once per send, whichever answer came first.
     // The newer deal supersedes the one in flight (SwipeStateHolder drops the older answer). A send
     // refreshes only the Grid on its own.
-    var redealtFor by remember { mutableStateOf<String?>(null) }
+    // Seeded with the send already made when this screen opened: its own first deal covers that one.
+    var redealtFor by remember { mutableStateOf(locationState.currentLocation?.updatedAt) }
     LaunchedEffect(locationState.currentLocation?.updatedAt, state.needsLocation) {
         val sentAt = locationState.currentLocation?.updatedAt
         if (sentAt != null && sentAt != redealtFor && (state.needsLocation || state.isLoading)) {
             redealtFor = sentAt
-            stateHolder.load()
+            // In the screen's scope, not this effect's: the deal flips needsLocation (a key), which
+            // would cancel it mid-request.
+            scope.launch { stateHolder.load() }
         }
     }
     // The prompt's own button must always do something. When this account already sent a location
