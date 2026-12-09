@@ -105,6 +105,11 @@ Rules:
 
 - Grid card impressions should not count as profile views.
 - Swipe card appearances should not count as profile views.
+- A profile opened from Swipe or from the Psync deck (a card or its partner mini) is not a view
+  either. The client sends `source=swipe`, and the server believes it only for someone dealt to the
+  viewer in the last 24 hours, solo or on a Psync session they take part in (`RecentlyDealtLookup`,
+  AC-3). Otherwise, when both partners open the same Psync card, the target would learn that the
+  couple is weighing them.
 - Profile view should require intentional profile opening or equivalent full-screen view.
 - Repeat views should be aggregated.
 - Blocked users must be removed or hidden.
@@ -416,6 +421,24 @@ Bad gating:
 - Blocking safety actions.
 - Making Activity unusable.
 
+### What the reveal cap applies to (AC-2, 2026-12-09)
+
+The plan's reveal (`activityRevealLimit`: Free 1, Social 10, Select all) is the Likes You / Viewed Me
+paywall and nothing else. The server applies it in `ActivityFeedActions`:
+
+- **Flirts and Views** are capped. **All** caps only its like, flirt and view rows.
+- **Requests and Matches are never gated**, on any plan: every album request, partner chat, Psync
+  and Tonight invite and match is listed, with `gatedCount` 0 and `revealLimit` null.
+- **Dismiss keeps the slot.** The revealed rows are the newest N interest rows of the tab, counting
+  ones the member dismissed. Dismissed rows are only left out of what is shown. So dismissing the
+  revealed liker or viewer and refreshing reveals nobody new: Free shows no row and the gate. Like back
+  reads the same Flirts feed, so it follows the same rule.
+- Rows hidden for any other reason (unmatch, retention, gender change) hold no slot, and neither do
+  blocked, hidden or risk-suppressed actors (the feed's filters apply to the window as well).
+
+Proof: `ActivityRevealScopeIntegrationTest`, plus the PsyncLikeBackIntegrationTest case "after a Free
+member dismisses the revealed like, the next liker is neither offered nor answerable".
+
 ## Privacy Controls
 
 Activity must have strong privacy controls.
@@ -682,6 +705,12 @@ Avoid:
 - [x] A granted album request reaches the requester. (`album_granted` Activity item (V83) under Requests, one live card per owner and requester that re-surfaces on a re-grant, plus an `album_granted` push under the album-request notification setting, at most one per day per pair. A denial stays silent on purpose.)
 - [x] Album request rows use Review before grant/deny actions.
 - [x] Free/Social/Select gating is implemented.
+- [x] The reveal cap gates only Likes You and Viewed Me. Requests and Matches are never gated, and
+  dismissing a revealed row never reveals the next person (AC-2, "What the reveal cap applies to").
+- [x] Profiles opened from the Psync deck are not views (AC-3). Proof: SwipeCorrectnessSafetyIntegrationTest
+  "a profile opened from the Psync deck records no Viewed Me row".
+- [x] Flirt, profile-view and album-request pushes carry no actor id (AC-1). The actor stays on the
+  server's notification row only, as for likes. See API_CONTRACT_SPEC "Push payloads".
 - [x] Viewed opt-out suppresses outgoing view events and disables the user's own Viewed feed/counts.
 - [x] Incognito suppresses view events.
 - [x] Blocks remove Activity visibility.
