@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -308,6 +309,92 @@ class LocationStateHolderTest {
             // ... nor become B's movement anchor: B's own fix from the same spot is still sent.
             assertTrue(stateHolder.submitLocation(here).submitted)
         }
+
+    // LOC-1: the one account guard every shell's fix goes through (beginFix / the ticket).
+
+    @Test
+    fun aFixThatLandsAfterSignOutIsDroppedAndWritesNothing() =
+        runTest {
+            var account: String? = "account-a"
+            val repository = FakeLocationUpdateRepository()
+            val stateHolder = LocationStateHolder(repository)
+            stateHolder.bindAccount { account }
+            val grid = CountingGrid()
+            val here = DeviceLocation(latitude = 45.5017, longitude = -73.5673, accuracyMeters = 20)
+
+            val ticket = assertNotNull(stateHolder.beginFix())
+            assertTrue(stateHolder.state.value.isUpdating)
+            // Signed out while the fix was being taken.
+            account = null
+            stateHolder.reset()
+
+            assertFalse(stateHolder.submitAndRefresh(here, grid.holder, ticket).submitted)
+            stateHolder.markUnavailable(ticket)
+            stateHolder.markPermissionDenied(permanently = true, ticket = ticket)
+            stateHolder.markServicesOff(ticket)
+            assertTrue(repository.locations.isEmpty(), "nothing is sent while signed out")
+            assertEquals(0, grid.loads)
+            val fresh = stateHolder.state.value
+            assertFalse(fresh.askUnanswered, "a late failure never arms the retry for the next account")
+            assertFalse(fresh.isUpdating)
+            assertNull(fresh.errorMessage)
+        }
+
+    @Test
+    fun aFixStartedForOneAccountIsNeverSentForAnother() =
+        runTest {
+            var account: String? = "account-a"
+            val repository = FakeLocationUpdateRepository()
+            val stateHolder = LocationStateHolder(repository)
+            stateHolder.bindAccount { account }
+            val here = DeviceLocation(latitude = 45.5017, longitude = -73.5673, accuracyMeters = 20)
+
+            val forA = assertNotNull(stateHolder.beginFix())
+            account = "account-b"
+
+            assertFalse(stateHolder.isCurrent(forA))
+            assertFalse(stateHolder.submitAndRefresh(here, CountingGrid().holder, forA).submitted)
+            assertTrue(repository.locations.isEmpty())
+
+            // B's own fix is sent.
+            val forB = assertNotNull(stateHolder.beginFix())
+            assertTrue(stateHolder.submitAndRefresh(here, CountingGrid().holder, forB).submitted)
+            assertEquals(1, repository.locations.size)
+        }
+
+    @Test
+    fun signedOutNoFixStarts() {
+        val stateHolder = LocationStateHolder(FakeLocationUpdateRepository())
+        stateHolder.bindAccount { null }
+
+        assertNull(stateHolder.beginFix())
+        assertFalse(stateHolder.state.value.isUpdating, "no progress for a fix that never starts")
+    }
+
+    @Test
+    fun aGrantReportedAgainLiftsBlockedForGoodButKeepsTheAskUnanswered() {
+        val stateHolder = LocationStateHolder(FakeLocationUpdateRepository())
+        stateHolder.markPermissionDenied(permanently = true)
+
+        stateHolder.permissionGrantedAgain()
+
+        val state = stateHolder.state.value
+        assertNull(state.blockedReason, "Share shows again instead of Settings only")
+        assertFalse(state.permissionDenied)
+        assertTrue(state.askUnanswered, "the retry still answers it")
+    }
+
+    @Test
+    fun noFixSaysWhyAndKeepsTheAskOpen() {
+        val stateHolder = LocationStateHolder(FakeLocationUpdateRepository())
+        stateHolder.beginUpdate()
+
+        stateHolder.markUnavailable()
+
+        assertEquals(LOCATION_UNAVAILABLE_MESSAGE, stateHolder.state.value.errorMessage)
+        assertNull(stateHolder.state.value.blockedReason)
+        assertTrue(stateHolder.state.value.askUnanswered)
+    }
 }
 
 /** A real GridStateHolder over a repository that only counts first-page loads. */

@@ -50,7 +50,12 @@ fun silentLocationHealAllowed(
     onboardingActive: Boolean,
     osPermissionGranted: Boolean,
     serverHasLocation: Boolean?,
-): Boolean = signedIn && !onboardingActive && osPermissionGranted && serverHasLocation == false
+    /**
+     * A fix is already running ([LocationUiState.isUpdating]): the member's own tap, the retry, or a
+     * heal from another trigger on the same answer. The heal then waits for it, so one answer sends once.
+     */
+    fixRunning: Boolean = false,
+): Boolean = !fixRunning && signedIn && !onboardingActive && osPermissionGranted && serverHasLocation == false
 
 /**
  * LOC-1 retry on return: the member's last ask ended without a location ([LocationUiState.askUnanswered]:
@@ -103,32 +108,45 @@ fun PynapliAppGraph.silentLocationRefreshAllowed(osPermissionGranted: Boolean): 
  * (a cold start and the heal collector) send once.
  */
 fun PynapliAppGraph.silentLocationHealAllowed(osPermissionGranted: Boolean): Boolean =
-    !locationStateHolder.state.value.isUpdating &&
-        silentLocationHealAllowed(
-            signedIn = signedIn,
-            onboardingActive = onboardingActive,
-            osPermissionGranted = osPermissionGranted,
-            serverHasLocation = gridStateHolder.serverHasLocation.value,
-        )
+    silentLocationHealAllowed(
+        signedIn = signedIn,
+        onboardingActive = onboardingActive,
+        osPermissionGranted = osPermissionGranted,
+        serverHasLocation = gridStateHolder.serverHasLocation.value,
+        fixRunning = locationStateHolder.state.value.isUpdating,
+    )
 
 /**
  * The account half of [silentLocationHealAllowed], live: true while signed in, out of the stepper and
- * the last live Grid answer was `LOCATION_REQUIRED`. A shell collects it so a heal runs the moment that
- * answer arrives (or the stepper ends), not only on the next resume; it checks the OS permission
- * itself. Distinct, so a heal that failed is not retried in a loop: the next try is the retry on
- * return ([locationRetryOnReturnAllowed]) or the member's own tap.
+ * the last live Grid or Swipe answer was `LOCATION_REQUIRED`. A shell collects it so a heal runs the
+ * moment that answer arrives (or the stepper ends), not only on the next resume; it checks the OS
+ * permission itself, and the fix-running guard through the graph's [silentLocationHealAllowed].
  */
 fun PynapliAppGraph.silentLocationHealWanted(): Flow<Boolean> =
-    combine(
-        authStateHolder.state.map { it.authenticated },
-        onboardingStateHolder?.state?.map { it.active } ?: flowOf(false),
-        gridStateHolder.serverHasLocation,
-    ) { signedIn, onboardingActive, serverHasLocation ->
+    silentLocationHealWanted(
+        signedIn = authStateHolder.state.map { it.authenticated },
+        onboardingActive = onboardingStateHolder?.state?.map { it.active } ?: flowOf(false),
+        serverHasLocation = gridStateHolder.serverHasLocation,
+    )
+
+/**
+ * [PynapliAppGraph.silentLocationHealWanted] over plain flows (so it is testable without a graph).
+ * Distinct, so a heal that failed is not retried in a loop: a second `LOCATION_REQUIRED` answer
+ * (a pull-to-refresh, the Swipe deck) changes nothing, and the next try is the retry on return
+ * ([locationRetryOnReturnAllowed]) or the member's own tap. Sign-out (null) ends it; the next account
+ * heals only after its own live answer.
+ */
+fun silentLocationHealWanted(
+    signedIn: Flow<Boolean>,
+    onboardingActive: Flow<Boolean>,
+    serverHasLocation: Flow<Boolean?>,
+): Flow<Boolean> =
+    combine(signedIn, onboardingActive, serverHasLocation) { isSignedIn, inStepper, holdsLocation ->
         silentLocationHealAllowed(
-            signedIn = signedIn,
-            onboardingActive = onboardingActive,
+            signedIn = isSignedIn,
+            onboardingActive = inStepper,
             osPermissionGranted = true,
-            serverHasLocation = serverHasLocation,
+            serverHasLocation = holdsLocation,
         )
     }.distinctUntilChanged()
 

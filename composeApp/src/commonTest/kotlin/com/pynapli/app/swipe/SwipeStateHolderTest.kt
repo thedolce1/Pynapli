@@ -678,6 +678,23 @@ class SwipeStateHolderTest {
         }
 
     @Test
+    fun aDeckRefusedForLackOfALocationFeedsTheSilentHeal() =
+        runTest {
+            // LOC-1: the heal runs from Swipe as from the Grid (GridStateHolder.markServerLocationMissing).
+            val repository = FakeSwipeRepository(deck = SwipeDeckUi(cards = listOf(swipeCard(userId = "target-1")), deckSessionId = "deck-1"))
+            repository.firstPageFailure = AppError("LOCATION_REQUIRED", "Location is required before loading the deck.")
+            var missing = 0
+            val stateHolder = SwipeStateHolder(repository, onLocationRequired = { missing += 1 })
+
+            stateHolder.load()
+            assertEquals(1, missing)
+
+            repository.firstPageFailure = AppError("NETWORK_ERROR", "Offline")
+            stateHolder.load()
+            assertEquals(1, missing, "only LOCATION_REQUIRED says the server holds no location")
+        }
+
+    @Test
     fun onlyAnEmptyDeckRefusedForLocationNeedsALocation() {
         val card = swipeCard(userId = "target-1")
         assertTrue(SwipeUiState(errorCode = "LOCATION_REQUIRED", errorMessage = "Share your location.").needsLocation)

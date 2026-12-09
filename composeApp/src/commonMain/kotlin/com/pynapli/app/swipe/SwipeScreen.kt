@@ -92,11 +92,29 @@ fun SwipeScreen(
     LaunchedEffect(stateHolder, viewerUserId) {
         stateHolder.load(ownerUserId = viewerUserId)
     }
-    // LOC-1: a location went to the server (the member's share, or a heal from the Grid) while the deck
-    // was refused for lack of one: deal it again. A send refreshes only the Grid on its own.
-    LaunchedEffect(locationState.currentLocation) {
-        if (locationState.currentLocation != null && state.needsLocation) stateHolder.load()
+    // LOC-1: a location went to the server (the member's share, a heal, a retry) while the deck was
+    // refused for lack of one, or while a deal was still on the wire (read before the location was
+    // stored, it would come back refused): deal again, once per send, whichever answer came first.
+    // The newer deal supersedes the one in flight (SwipeStateHolder drops the older answer). A send
+    // refreshes only the Grid on its own.
+    var redealtFor by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(locationState.currentLocation?.updatedAt, state.needsLocation) {
+        val sentAt = locationState.currentLocation?.updatedAt
+        if (sentAt != null && sentAt != redealtFor && (state.needsLocation || state.isLoading)) {
+            redealtFor = sentAt
+            stateHolder.load()
+        }
     }
+    // The prompt's own button must always do something. When this account already sent a location
+    // this session, the refusal on screen is stale: deal again at once as well as sharing. A fix in the
+    // cell already sent changes nothing (no new send to re-deal on); a new cell re-deals again above.
+    val shareFromPrompt: (() -> Unit)? =
+        onUseCurrentLocation?.let { share ->
+            {
+                share()
+                if (locationState.currentLocation != null) scope.launch { stateHolder.load() }
+            }
+        }
 
     // S2-7: the deck's live online dots are watched only while this screen is composed.
     DisposableEffect(stateHolder) {
@@ -191,7 +209,7 @@ fun SwipeScreen(
         onBrowseGrid = onBrowseGrid,
         onUseBoost = onUseBoost,
         locationState = locationState,
-        onUseCurrentLocation = onUseCurrentLocation,
+        onUseCurrentLocation = shareFromPrompt,
         onRetryDeck = { scope.launch { stateHolder.load() } },
         onShowEveryone = { scope.launch { stateHolder.setShowEveryone(true) } },
         onActionConsumed = { requestedAction = null },

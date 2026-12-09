@@ -1,5 +1,6 @@
 package com.pynapli.app.swipe
 
+import com.pynapli.app.location.LOCATION_REQUIRED_CODE
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.shared.network.dto.MatchDto
@@ -37,7 +38,14 @@ class SwipeStateHolder(
     private val nowMillis: () -> Long = ::swipeNowMillis,
     // S2-6b: the solo deck's filters across cold starts, bound to the signed-in account.
     private val filterStore: SwipeFilterStore = NoOpSwipeFilterStore,
+    // LOC-1: the deck answered LOCATION_REQUIRED (the server holds no location for this account), so
+    // the silent heal runs from Swipe as it does from the Grid (GridStateHolder.markServerLocationMissing).
+    private val onLocationRequired: () -> Unit = {},
 ) {
+    // Bumped by every deal and by sign-out: an answer to an older one is dropped, so a refusal from
+    // before a location landed (or from the previous account) never overwrites the newer deck.
+    private var loadGeneration = 0
+
     private val _state = MutableStateFlow(SwipeUiState())
     val state: StateFlow<SwipeUiState> = _state.asStateFlow()
     private val pendingActions = mutableListOf<QueuedSwipeAction>()
@@ -103,7 +111,10 @@ class SwipeStateHolder(
             )
         }
         val token = browseToken()
+        val generation = ++loadGeneration
         val deckResult = repository.loadDeck(swipeFilters.toSwipeDeckRequest().copy(browseToken = token))
+        // Superseded (a newer deal, a sign-out) while on the wire: the newer one answers.
+        if (generation != loadGeneration) return
         when (val result = deckResult) {
             is AppResult.Success -> {
                 deckDealtAtMillis = nowMillis()
@@ -141,6 +152,7 @@ class SwipeStateHolder(
                 // Every filter is free (founder decision 2, 2026-11-26). The one filter gate left is
                 // age verification for lifestyle tags: take out only those and ask again, once (the
                 // re-ask carries none, so it cannot be refused for them).
+                if (result.error.code == LOCATION_REQUIRED_CODE) onLocationRequired()
                 val ageGated = result.error.code == AGE_VERIFICATION_REQUIRED && swipeFilters.lifestyleTags.isNotEmpty()
                 _state.update {
                     it.copy(
@@ -350,6 +362,8 @@ class SwipeStateHolder(
      */
     suspend fun clearFiltersForSignOut() {
         filterAccountEpoch += 1
+        // A deal still on the wire belongs to the account that signed out.
+        loadGeneration += 1
         filtersRestored = false
         persistedFilters = null
         _state.update { it.copy(swipeFilters = SwipeFilters.defaults, everyoneWouldShowMore = false) }

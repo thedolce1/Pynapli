@@ -68,8 +68,8 @@ import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Person
 import com.pynapli.app.location.LocalLocationSettingsAccess
 import com.pynapli.app.location.LocationAccessHelp
-import com.pynapli.app.location.LocationBlockedReason
 import com.pynapli.app.location.LocationUiState
+import com.pynapli.app.location.locationStepControls
 import com.pynapli.app.media.BEING_REVIEWED_LABEL
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.media.ownPreviewPhotos
@@ -688,12 +688,10 @@ private fun LocationStep(
     LaunchedEffect(locationState.currentLocation) {
         onContinue(locationState.currentLocation)
     }
-    // Blocked for good where the platform can open Settings: the share button can no longer ask, so
-    // Settings is the only way on. Without an opener (web, desktop) the button stays, since the
-    // browser's hint ends with tapping it again.
-    val settingsOnly =
-        locationState.blockedReason == LocationBlockedReason.PermissionBlocked &&
-            LocalLocationSettingsAccess.current.opener != null
+    // Which controls show (Settings only when blocked for good with an opener; "Try again" after an
+    // ask that ended without a location): locationStepControls, unit-tested.
+    val access = LocalLocationSettingsAccess.current
+    val controls = locationStepControls(locationState, hasOpener = access.opener != null, hasHint = access.blockedHint != null)
     StepTitle(
         title = "See who's nearby",
         subtitle =
@@ -704,10 +702,10 @@ private fun LocationStep(
     // A refusal (blocked for good or not) or services off: the way to Settings (or where the browser
     // keeps it).
     LocationAccessHelp(locationState, includePlainDenial = true)
-    if (!settingsOnly) {
+    if (controls.showShare) {
         Spacer(modifier = Modifier.height(28.dp))
         SubmittingButton(
-            text = "Share my location",
+            text = controls.shareLabel,
             isSubmitting = locationState.isUpdating,
             onClick = onShareLocation,
         )

@@ -821,6 +821,15 @@ class GridStateHolder(
      */
     val serverHasLocation: StateFlow<Boolean?> = _serverHasLocation.asStateFlow()
 
+    /**
+     * LOC-1: the Swipe deck answered `LOCATION_REQUIRED` for this account, which says the same as the
+     * Grid's: the server holds no location. Feeds the silent heal from Swipe too. The Swipe holder drops
+     * an answer from before a sign-out, so this is never the previous account's.
+     */
+    fun markServerLocationMissing() {
+        _serverHasLocation.value = false
+    }
+
     private val _onScreen = MutableStateFlow(false)
 
     /** True while the Grid screen is composed (its tab is showing); feeds the notification ask timing. */

@@ -1,6 +1,13 @@
 package com.pynapli.app.location
 
+import com.pynapli.shared.core.result.AppResult
+import com.pynapli.shared.network.dto.CurrentLocationDto
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -73,6 +80,77 @@ class SilentLocationRefreshRuleTest {
     fun noHealWhenTheServerAlreadyHoldsALocation() {
         assertFalse(heal(serverHasLocation = true))
     }
+
+    @Test
+    fun noHealWhileAFixIsAlreadyRunningSoOneAnswerSendsOnce() {
+        // The graph feeds LocationUiState.isUpdating in: a tapped fix, the retry, or the other trigger.
+        val holder =
+            LocationStateHolder(
+                object : LocationUpdateRepository {
+                    override suspend fun updateCurrentLocation(location: DeviceLocation): AppResult<CurrentLocationDto> = error("not sent here")
+                },
+            )
+
+        fun healNow() =
+            silentLocationHealAllowed(
+                signedIn = true,
+                onboardingActive = false,
+                osPermissionGranted = true,
+                serverHasLocation = false,
+                fixRunning = holder.state.value.isUpdating,
+            )
+
+        assertTrue(healNow())
+        holder.beginUpdate()
+        assertFalse(healNow(), "a fix is running")
+        holder.markUnavailable()
+        assertTrue(healNow(), "allowed again once it ended")
+    }
+
+    @Test
+    fun theLiveHealFiresOncePerAnswerAndNeverForTheNextAccountUntilItsOwnAnswer() =
+        runTest {
+            val signedIn = MutableStateFlow(true)
+            val onboardingActive = MutableStateFlow(false)
+            val serverHasLocation = MutableStateFlow<Boolean?>(null)
+            val emitted = mutableListOf<Boolean>()
+            backgroundScope.launch {
+                silentLocationHealWanted(signedIn, onboardingActive, serverHasLocation).collect { emitted += it }
+            }
+            runCurrent()
+
+            serverHasLocation.value = false // LOCATION_REQUIRED: heal
+            runCurrent()
+            serverHasLocation.value = false // re-answered (a pull-to-refresh, Swipe): no second heal
+            runCurrent()
+            signedIn.value = false // sign-out ...
+            serverHasLocation.value = null // ... resets the answer
+            runCurrent()
+            signedIn.value = true // the next account: nothing until its own live answer
+            runCurrent()
+            serverHasLocation.value = false
+            runCurrent()
+
+            assertEquals(listOf(false, true, false, true), emitted)
+        }
+
+    @Test
+    fun theLiveHealIsOffWhileSignedOutOrInTheStepper() =
+        runTest {
+            val signedIn = MutableStateFlow(false)
+            val onboardingActive = MutableStateFlow(false)
+            val serverHasLocation = MutableStateFlow<Boolean?>(false)
+            val emitted = mutableListOf<Boolean>()
+            backgroundScope.launch {
+                silentLocationHealWanted(signedIn, onboardingActive, serverHasLocation).collect { emitted += it }
+            }
+            runCurrent()
+            onboardingActive.value = true
+            signedIn.value = true
+            runCurrent()
+
+            assertEquals(listOf(false), emitted)
+        }
 
     // LOC-1 retry on return: an unanswered ask is asked again once the permission is granted.
 
