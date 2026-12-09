@@ -162,7 +162,22 @@ enum class ActivityFeedTab(
     ),
     ;
 
+    /**
+     * AC-2 (A1): the event types of this tab a capped plan's reveal limit applies to (Likes You and Viewed Me).
+     * Empty for Requests and Matches, which are never gated; All gates only its like, flirt and view rows.
+     */
+    val interestEventTypes: Set<String>
+        get() =
+            when (this) {
+                FLIRTS, VIEWS -> eventTypes
+                ALL -> FLIRTS.eventTypes + VIEWS.eventTypes + LEGACY_INTRO_NOTE
+                MATCHES, REQUESTS -> emptySet()
+            }
+
     companion object {
+        // Pre-V92 Intro Notes (a like with a note) only list under All; gated there like a like.
+        private const val LEGACY_INTRO_NOTE = "intro_note"
+
         fun from(value: String?): ActivityFeedTab {
             val normalized = value?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: ALL.value
             return entries.firstOrNull { it.value == normalized } ?: throw ActivityException("INVALID_ACTIVITY_TAB")

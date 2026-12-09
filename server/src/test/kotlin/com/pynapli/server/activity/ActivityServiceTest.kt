@@ -977,7 +977,7 @@ private class InMemoryActivityRepository(
                 cursor == null ||
                     it.occurredAt < cursor.occurredAt ||
                     (it.occurredAt == cursor.occurredAt && it.eventId < cursor.eventId)
-            }.filterNot { it.eventId in dismissedEventIds }
+            }.filterNot { !query.includeDismissed && it.eventId in dismissedEventIds }
             .take(query.limit)
             .toList()
     }

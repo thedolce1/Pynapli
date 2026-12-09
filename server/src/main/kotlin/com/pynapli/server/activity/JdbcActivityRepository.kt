@@ -264,14 +264,15 @@ class JdbcActivityRepository(
                 val eventTypeArray = connection.createArrayOf("text", query.eventTypes.toTypedArray())
                 statement.setObject(1, query.recipientUserId)
                 statement.setObject(2, query.recipientUserId)
-                statement.setBoolean(3, query.eventTypes.isEmpty())
-                statement.setArray(4, eventTypeArray)
-                statement.setBoolean(5, query.cursor != null)
-                statement.setTimestamp(6, query.cursor?.occurredAt?.let { Timestamp.from(it) })
+                statement.setBoolean(3, query.includeDismissed)
+                statement.setBoolean(4, query.eventTypes.isEmpty())
+                statement.setArray(5, eventTypeArray)
+                statement.setBoolean(6, query.cursor != null)
                 statement.setTimestamp(7, query.cursor?.occurredAt?.let { Timestamp.from(it) })
-                statement.setObject(8, query.cursor?.eventId)
-                statement.setString(9, connection.viewerTokenIfTargeted(contactBlockTokens, query.recipientUserId)) // hidden-from rule
-                statement.setInt(10, query.limit)
+                statement.setTimestamp(8, query.cursor?.occurredAt?.let { Timestamp.from(it) })
+                statement.setObject(9, query.cursor?.eventId)
+                statement.setString(10, connection.viewerTokenIfTargeted(contactBlockTokens, query.recipientUserId)) // hidden-from rule
+                statement.setInt(11, query.limit)
                 statement.executeQuery().use { rs ->
                     buildList {
                         while (rs.next()) {

@@ -182,7 +182,8 @@ internal object JdbcActivityFeedSql {
         ) like_note ON true
         WHERE ae.recipient_user_id = ?
           AND ae.visibility_status = 'visible'
-          AND ae.deleted_at IS NULL
+          -- AC-2: a dismissed row is soft-deleted and still 'visible'; the reveal window reads it too.
+          AND (ae.deleted_at IS NULL OR ? = true)
           AND (? = true OR ae.event_type = ANY (?::text[]))
           AND (
               ? = false

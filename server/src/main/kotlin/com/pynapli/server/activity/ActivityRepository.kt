@@ -91,6 +91,9 @@ data class ActivityFeedQuery(
     val eventTypes: Set<String>,
     val limit: Int,
     val cursor: ActivityCursorAnchor?,
+    // AC-2 (A2): also read rows the recipient dismissed (soft-deleted, still `visible`), so a capped plan's
+    // reveal window counts them. Only the reveal window sets it; rows hidden for any other reason never return.
+    val includeDismissed: Boolean = false,
 )
 
 data class ActivityCursorAnchor(
