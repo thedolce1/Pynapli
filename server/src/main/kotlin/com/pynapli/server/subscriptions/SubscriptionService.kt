@@ -64,6 +64,7 @@ class SubscriptionService(
             rateLimitService = rateLimitService,
             getEntitlement = entitlementActions::getEntitlement,
             riskPolicyService = riskPolicyService,
+            getAllowanceEntitlement = entitlementActions::getAllowanceEntitlement,
         )
     private val devStorePurchaseActions =
         SubscriptionDevStorePurchaseActions(
@@ -177,7 +178,7 @@ class SubscriptionService(
             val now = clock.instant()
             for (userId in affected) {
                 runCatching {
-                    val entitlement = entitlementActions.getEntitlement(userId)
+                    val entitlement = entitlementActions.getAllowanceEntitlement(userId)
                     repository.forfeitIncludedAllowances(
                         userId = userId,
                         allowances = IncludedAllowancePlan.INCLUDED_TYPES.map { type -> IncludedAllowancePlan.forEntitlement(entitlement, type) },

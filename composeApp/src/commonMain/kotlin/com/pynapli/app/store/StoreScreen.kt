@@ -164,7 +164,7 @@ private fun StoreScreenContent(
                     // The linked-partner benefit leads the plans (the Plans paywall focus lands here):
                     // one subscription covers both partners, worded for this viewer's link state.
                     item(key = "linked-partner-benefit") {
-                        StoreLinkedPartnerBenefitRow(copy = storePartnerBenefitCopy(state.entitlement, partnerLink))
+                        StoreLinkedPartnerBenefitRow(copy = storePartnerBenefitCopy(state.entitlement, partnerLink, state.includedAllowancePending))
                     }
 
                     item(key = "tiers-title") {

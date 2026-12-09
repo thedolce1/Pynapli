@@ -77,7 +77,10 @@ internal class JdbcProfileLinkMutationActions(
                         """
                         UPDATE user_profile_links
                         SET status = 'active',
-                            accepted_at = COALESCE(accepted_at, now()),
+                            -- D3 (RT-5): every (re)accept is a fresh activation; the partner's
+                            -- included allowance waits 7 days from it. The first acceptance stays
+                            -- in profile_link_history (V124).
+                            accepted_at = now(),
                             unlinked_at = NULL,
                             -- RT-3 (C2): a relink reuses the row; the overlap is computed afresh.
                             device_overlap = false,
@@ -96,7 +99,7 @@ internal class JdbcProfileLinkMutationActions(
                         VALUES (?, ?, ?, 'active', now(), NULL)
                         ON CONFLICT (user_id, linked_user_id) DO UPDATE
                         SET status = 'active',
-                            accepted_at = COALESCE(user_profile_links.accepted_at, EXCLUDED.accepted_at),
+                            accepted_at = EXCLUDED.accepted_at,
                             unlinked_at = NULL,
                             device_overlap = false,
                             updated_at = now()

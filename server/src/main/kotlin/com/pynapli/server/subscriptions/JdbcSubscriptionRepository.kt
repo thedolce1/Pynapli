@@ -17,6 +17,8 @@ class JdbcSubscriptionRepository(
         now: Instant,
     ): ActiveEntitlementRecord? = entitlements.findBestActiveEntitlement(userId, now)
 
+    override suspend fun findActivePartnerLinkActivatedAt(userId: UUID): Instant? = entitlements.findActivePartnerLinkActivatedAt(userId)
+
     override suspend fun findBestActiveOwnSubscription(
         userId: UUID,
         now: Instant,

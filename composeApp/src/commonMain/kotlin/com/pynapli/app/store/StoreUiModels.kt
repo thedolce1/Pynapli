@@ -24,6 +24,8 @@ data class StoreUiState(
     val isActivatingBoost: Boolean = false,
     // Play's localized subscription prices by store product id (falls back to the USD catalog price).
     val localizedPrices: Map<String, String> = emptyMap(),
+    // D3 (RT-5): covered by a partner's plan whose included units haven't started yet (server flag).
+    val includedAllowancePending: Boolean = false,
 ) {
     val currentTier: String get() = entitlement?.tier ?: SubscriptionTier.FREE
 
@@ -43,6 +45,7 @@ data class StoreUi(
     val balances: List<PremiumInventoryBalanceDto>,
     val entitlement: SubscriptionEntitlementDto,
     val activeBoostEndsAt: String? = null,
+    val includedAllowancePending: Boolean = false,
 )
 
 internal fun String.sortOrder(): Int =

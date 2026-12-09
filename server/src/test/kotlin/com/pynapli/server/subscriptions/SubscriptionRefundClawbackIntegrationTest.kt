@@ -252,11 +252,13 @@ class SubscriptionRefundClawbackIntegrationTest {
         userId: UUID,
         linkedUserId: UUID,
     ) {
+        // D3 (RT-5): linked longer than the 7-day wait for the partner's included units (test clock).
         update(
-            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', ?)",
             UUID.randomUUID(),
             userId,
             linkedUserId,
+            Timestamp.from(clock.instant().minus(Duration.ofDays(8))),
         )
     }
 

@@ -36,6 +36,13 @@ internal object IncludedAllowancePlan {
     // calendar month by more than a day.
     val MONTH: Duration = Duration.ofDays(30)
 
+    /**
+     * D3 (RT-5): a partner covered by the linked-partner benefit gets the plan's tier features at
+     * once, but its included units (Pineapple Likes, Boost) only once the current link is this old.
+     * Until then the allowance falls back to the partner's own plan (or Free, which withholds).
+     */
+    val PARTNER_ALLOWANCE_DELAY: Duration = Duration.ofDays(7)
+
     const val SOCIAL_WEEKLY_PINEAPPLE_LIKES = 1
     const val SELECT_WEEKLY_PINEAPPLE_LIKES = 5
     const val SELECT_MONTHLY_BOOSTS = 1

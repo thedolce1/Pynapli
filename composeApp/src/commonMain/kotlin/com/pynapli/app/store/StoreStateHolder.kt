@@ -27,6 +27,7 @@ class StoreStateHolder(
                         balances = result.value.balances,
                         entitlement = result.value.entitlement,
                         activeBoostEndsAt = result.value.activeBoostEndsAt,
+                        includedAllowancePending = result.value.includedAllowancePending,
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -58,6 +59,7 @@ class StoreStateHolder(
                         balances = result.value.balances,
                         entitlement = result.value.entitlement,
                         activeBoostEndsAt = result.value.activeBoostEndsAt,
+                        includedAllowancePending = result.value.includedAllowancePending,
                         purchaseMessage = "Your purchase is active.",
                     )
                 }

@@ -331,6 +331,120 @@ class IncludedAllowanceIntegrationTest {
             assertEquals(5, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
         }
 
+    // ---- D3 (RT-5): the partner's included units start after 7 days linked -----------------------
+
+    @Test
+    fun aPartnerLinkedUnderSevenDaysHasTheTierButNoIncludedUnitsYet() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            subscribe(subscriber, SubscriptionTier.SELECT)
+            link(beneficiary = partner, subscriber = subscriber, acceptedAt = clock.instant())
+            clock.advance(Duration.ofDays(6))
+
+            // Tier features apply at once.
+            assertEquals(SubscriptionTier.SELECT, service.getPolicy(partner).tier)
+            // The included units don't.
+            val inventory = service.getInventory(partner)
+            assertTrue(inventory.includedAllowancePending)
+            assertEquals(0, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(0, balance(partner, PremiumInventoryType.BOOST))
+            assertNull(service.consumePineappleLikeInventoryReturningId(partner))
+            assertEquals(0, service.includedAllowance(partner, PremiumInventoryType.PINEAPPLE_LIKE).quantity)
+            assertEquals("BOOST_INVENTORY_REQUIRED", assertFailsWith<SubscriptionException> { service.activateBoost(partner) }.code)
+
+            // The subscriber is unaffected.
+            assertEquals(5, balance(subscriber, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(1, balance(subscriber, PremiumInventoryType.BOOST))
+            assertFalse(service.getInventory(subscriber).includedAllowancePending)
+        }
+
+    @Test
+    fun onDaySevenThePartnerGetsTheFullPeriodAmountOnce() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            subscribe(subscriber, SubscriptionTier.SELECT)
+            link(beneficiary = partner, subscriber = subscriber, acceptedAt = clock.instant())
+            buy(partner, PremiumInventoryType.PINEAPPLE_LIKE, 2)
+
+            // Purchased units are spendable during the wait.
+            assertEquals(2, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertNotNull(service.consumePineappleLikeInventoryReturningId(partner))
+            clock.advance(Duration.ofDays(7).minusMinutes(1))
+            assertEquals(1, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+
+            clock.advance(Duration.ofMinutes(1))
+            assertFalse(service.getInventory(partner).includedAllowancePending)
+            assertEquals(6, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(6, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE), "a second read grants nothing more")
+            assertEquals(1, balance(partner, PremiumInventoryType.BOOST))
+            assertEquals(1, includedRowCount(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            repeat(6) { assertNotNull(service.consumePineappleLikeInventoryReturningId(partner)) }
+            assertNull(service.consumePineappleLikeInventoryReturningId(partner))
+        }
+
+    @Test
+    fun aPartnersOwnPlanStillCountsDuringTheWait() =
+        runBlocking<Unit> {
+            val subscriber = user()
+            val partner = user()
+            subscribe(subscriber, SubscriptionTier.SELECT)
+            subscribe(partner, SubscriptionTier.SOCIAL)
+            link(beneficiary = partner, subscriber = subscriber, acceptedAt = clock.instant())
+
+            assertEquals(SubscriptionTier.SELECT, service.getPolicy(partner).tier)
+            assertEquals(1, balance(partner, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(0, balance(partner, PremiumInventoryType.BOOST))
+        }
+
+    @Test
+    fun aRelinkRestartsTheSevenDaysWhicheverPartnerInvites() =
+        runBlocking<Unit> {
+            // The accept writes the database's now(), so this test's clock starts at the real time.
+            val realClock = SteppingClock(Instant.now())
+            val realService = SubscriptionService(repository = repository, clock = realClock, entitlementCacheTtl = Duration.ZERO)
+            val links = com.pynapli.server.profilelink.JdbcProfileLinkRepository(dataSource)
+            val subscriber = user()
+            val partner = user()
+            subscribe(subscriber, SubscriptionTier.SELECT, startsAt = realClock.instant())
+
+            // First link: the partner invites, so the subscriber's row is the reciprocal one.
+            val first = links.createInvitation(partner, subscriber) { UUID.randomUUID() }
+            links.acceptInvitation(subscriber, first.linkId) { UUID.randomUUID() }
+            assertTrue(realService.getInventory(partner).includedAllowancePending)
+            // Pretend the link is 8 days old: the units arrive.
+            update(
+                "UPDATE user_profile_links SET accepted_at = accepted_at - interval '8 days' WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)",
+                partner,
+                subscriber,
+                subscriber,
+                partner,
+            )
+            assertEquals(5, realService.getInventory(partner).balances.first { it.inventoryType == PremiumInventoryType.PINEAPPLE_LIKE }.quantity)
+
+            // Unlink, then the subscriber invites: the partner's row is now the reciprocal upsert,
+            // which used to keep the old acceptance time.
+            assertTrue(links.unlinkCurrent(partner))
+            val second = links.createInvitation(subscriber, partner) { UUID.randomUUID() }
+            links.acceptInvitation(partner, second.linkId) { UUID.randomUUID() }
+
+            val inventory = realService.getInventory(partner)
+            assertTrue(inventory.includedAllowancePending)
+            assertEquals(0, inventory.balances.firstOrNull { it.inventoryType == PremiumInventoryType.PINEAPPLE_LIKE }?.quantity ?: 0)
+            assertEquals(
+                0,
+                intQuery(
+                    "SELECT COUNT(*)::integer FROM user_profile_links WHERE ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)) AND accepted_at < now() - interval '1 day'",
+                    partner,
+                    subscriber,
+                    subscriber,
+                    partner,
+                ),
+                "both directed rows carry the new activation time",
+            )
+        }
+
     // ---- Exactly once under concurrency ---------------------------------------------------------
 
     @Test
@@ -512,15 +626,19 @@ class IncludedAllowanceIntegrationTest {
         update("UPDATE subscriptions SET status = 'expired', updated_at = now() WHERE id = ?", subscriptionId)
     }
 
+    // D3 (RT-5): the partner's included units wait 7 days from the link's activation, so by default the
+    // link is given an activation older than that (on the test clock, not the database's).
     private fun link(
         beneficiary: UUID,
         subscriber: UUID,
+        acceptedAt: Instant = clock.instant().minus(Duration.ofDays(8)),
     ) {
         update(
-            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+            "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', ?)",
             UUID.randomUUID(),
             beneficiary,
             subscriber,
+            Timestamp.from(acceptedAt),
         )
     }
 

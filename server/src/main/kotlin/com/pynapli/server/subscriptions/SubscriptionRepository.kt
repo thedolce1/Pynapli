@@ -16,6 +16,27 @@ interface SubscriptionRepository {
             findBestActiveLinkedPartnerSubscription(userId, now)?.toActiveEntitlementRecord(),
         ).maxWithOrNull(activeEntitlementComparator())
 
+    /**
+     * D3 (RT-5): the best entitlement from [userId]'s own subscription or a stored (admin/promo) grant,
+     * leaving out the linked-partner benefit. The included allowance falls back to this while the
+     * partner link is younger than [IncludedAllowancePlan.PARTNER_ALLOWANCE_DELAY].
+     */
+    suspend fun findBestOwnOrStoredEntitlement(
+        userId: UUID,
+        now: Instant,
+    ): ActiveEntitlementRecord? =
+        listOfNotNull(
+            findBestActiveOwnSubscription(userId, now)?.toActiveEntitlementRecord(),
+            findBestActiveStoredEntitlement(userId, now)?.toActiveEntitlementRecord(),
+        ).maxWithOrNull(activeEntitlementComparator())
+
+    /**
+     * D3 (RT-5): when [userId]'s active partner link last activated (`COALESCE(accepted_at, created_at)`
+     * of their own directed row; every accept rewrites `accepted_at`). Null without an active link.
+     * Default: null (test stubs without a database), which never delays anything.
+     */
+    suspend fun findActivePartnerLinkActivatedAt(userId: UUID): Instant? = null
+
     suspend fun findBestActiveOwnSubscription(
         userId: UUID,
         now: Instant,
