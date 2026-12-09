@@ -19,3 +19,9 @@ ALTER TABLE gender_lock_fingerprints ADD COLUMN IF NOT EXISTS safety_seal BYTEA;
 -- export, which would otherwise reveal the new account; enforced like any block, either way. An
 -- explicit block of the same account turns it into an ordinary one (carried = false).
 ALTER TABLE user_blocks ADD COLUMN IF NOT EXISTS carried BOOLEAN NOT NULL DEFAULT false;
+
+-- The ban-alias check (JdbcAuthUserActions canonicalAddressIsBanned) runs on every unauthenticated
+-- email and social sign-up: a tiny partial index keeps it an index lookup, never a scan of users.
+CREATE INDEX IF NOT EXISTS idx_users_banned_email_canonical
+    ON users (email_canonical_hash)
+    WHERE status = 'banned' AND deleted_at IS NULL AND email_canonical_hash IS NOT NULL;
