@@ -100,7 +100,9 @@ class V128MigrationIntegrationTest {
         val sql =
             requireNotNull(javaClass.classLoader.getResource("db/migration/V128__media_asset_one_album.sql")) { "V128 not on the classpath" }
                 .readText()
-        execute(sql)
+        // V173's deferred verification triggers would otherwise queue events that block V128's CREATE INDEX in the
+        // same transaction. The real migration ran before those triggers existed.
+        execute("SET CONSTRAINTS ALL IMMEDIATE;\n$sql")
     }
 
     private fun album(
