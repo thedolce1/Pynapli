@@ -67,7 +67,14 @@ internal class ActivityFeedActions(
                 revealWindowEventIds(recipientUserId, tab, policy.activityRevealLimit, blockedRelatedIds + hiddenFromRecipient)
             }
 
-        val pageLimit = normalizedLimit
+        // A capped Flirts or Views page never shows more than the window, so it reads no more than that
+        // (2N+1 events still reach the first gated row). All mixes in rows that always show.
+        val pageLimit =
+            if (revealWindow != null && tab != ActivityFeedTab.ALL) {
+                normalizedLimit.coerceAtMost(policy.activityRevealLimit.coerceAtLeast(1))
+            } else {
+                normalizedLimit
+            }
         // P-3b R3: a couple's "liked you together" card is ONE row (two like events), for the page and for
         // the capped reveal alike, so enough events are read for pageLimit rows of two, plus one. Folded partners
         // carried from an earlier page are read again and dropped, so the read grows by their count: otherwise a
