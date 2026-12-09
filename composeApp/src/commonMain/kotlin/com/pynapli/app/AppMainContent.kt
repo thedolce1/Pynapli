@@ -712,7 +712,8 @@ private fun ColumnScope.SwipeTabContent(
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val profileHubState by profileHubStateHolder.state.collectAsState()
     val locationState =
-        locationStateHolder?.state?.collectAsState()?.value ?: com.pynapli.app.location.LocationUiState()
+        locationStateHolder?.state?.collectAsState()?.value ?: com.pynapli.app.location
+            .LocationUiState()
     val distanceUnit = appSettingsState.settings.distanceUnit
     // S2-6b: the heart's count is the unseen swipe likes, Pineapple Likes and intro notes (the
     // summary's likeCount), not the Activity tab badge, which also counts album requests and invites.

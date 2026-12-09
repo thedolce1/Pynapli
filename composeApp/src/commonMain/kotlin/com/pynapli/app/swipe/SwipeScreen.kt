@@ -56,7 +56,9 @@ fun SwipeScreen(
     onBrowseGrid: (() -> Unit)? = null,
     onUseBoost: (() -> Unit)? = null,
     // LOC-1: Swipe's location-required deck reuses the Grid's prompt and share button.
-    locationState: com.pynapli.app.location.LocationUiState = com.pynapli.app.location.LocationUiState(),
+    locationState: com.pynapli.app.location.LocationUiState =
+        com.pynapli.app.location
+            .LocationUiState(),
     onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val state by stateHolder.state.collectAsState()
