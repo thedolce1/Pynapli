@@ -80,6 +80,17 @@ BEGIN
     IF p_user_id IS NULL THEN
         RETURN;
     END IF;
+    -- Lock first, the rows an approval writes: the profile, and both directed rows of the active link
+    -- (in id order, the order approveCouple locks them, so two rechecks or a recheck and an approval
+    -- never deadlock). A concurrent approval is then committed before the guard reads, and under READ
+    -- COMMITTED the statements below see its pin, so a reorder racing an approval still clears it.
+    PERFORM 1 FROM profiles WHERE user_id = p_user_id FOR UPDATE;
+    PERFORM 1
+    FROM user_profile_links
+    WHERE (user_id = p_user_id OR linked_user_id = p_user_id)
+      AND status = 'active'
+    ORDER BY id
+    FOR UPDATE;
     IF NOT EXISTS (SELECT 1 FROM profiles WHERE user_id = p_user_id AND verified_at IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM user_profile_links WHERE user_id = p_user_id AND couple_verified_at IS NOT NULL) THEN
         RETURN;
@@ -165,3 +176,28 @@ CREATE TRIGGER trg_user_profile_links_clear_couple_verification
     BEFORE UPDATE OF status ON user_profile_links
     FOR EACH ROW
     EXECUTE FUNCTION pynapli_clear_couple_verification_on_status();
+
+-- 7. A link that leaves 'active' also ends the pair's open couple attempts (challenged or waiting for
+--    review), so a stale attempt never blocks the next partner's challenge and a relinked pair is never
+--    verified from a selfie taken during the previous link. decided_at is set, so the selfie goes at the
+--    next retention sweep. (Approval and the status read also ignore attempts older than the link.)
+CREATE OR REPLACE FUNCTION pynapli_expire_couple_attempts_on_unlink() RETURNS trigger AS $$
+BEGIN
+    UPDATE photo_verifications
+    SET status = 'expired',
+        decided_at = COALESCE(decided_at, now()),
+        updated_at = now()
+    WHERE kind = 'couple'
+      AND status IN ('challenged', 'pending')
+      AND ((user_id = NEW.user_id AND partner_user_id = NEW.linked_user_id)
+        OR (user_id = NEW.linked_user_id AND partner_user_id = NEW.user_id));
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_user_profile_links_expire_couple_attempts ON user_profile_links;
+CREATE TRIGGER trg_user_profile_links_expire_couple_attempts
+    AFTER UPDATE OF status ON user_profile_links
+    FOR EACH ROW
+    WHEN (OLD.status = 'active' AND NEW.status IS DISTINCT FROM 'active')
+    EXECUTE FUNCTION pynapli_expire_couple_attempts_on_unlink();

@@ -155,11 +155,62 @@ class CoupleVerificationIntegrationTest {
             service.submitCouple(owner)
             val attemptId = dataSource.latestCoupleAttemptId(owner)
             assertTrue(JdbcProfileLinkRepository(dataSource).unlinkCurrent(partner))
+            // The unlink itself closes the pair's open attempt (V173 trigger), so it leaves the queue.
+            assertEquals("expired", dataSource.attemptStatus(attemptId))
 
             val refused = assertFailsWith<VerificationException> { service.approve(attemptId.toString(), "senior-1", null) }
-            assertEquals("COUPLE_VERIFICATION_NOT_LINKED", refused.code)
+            assertEquals("PHOTO_VERIFICATION_NOT_PENDING", refused.code)
             assertFalse(dataSource.linkIsCoupleVerified(owner, partner))
             assertEquals("expired", dataSource.attemptStatus(attemptId))
+        }
+
+    @Test
+    fun aPendingSelfieDoesNotSurviveAnUnlinkAndRelink() =
+        runBlocking {
+            val (viewer, owner, partner) = linkedCouple()
+            val service = service()
+            assertEquals(PhotoVerificationStatus.PENDING, service.submitCouple(owner))
+            val attemptId = dataSource.latestCoupleAttemptId(owner)
+            val selfieId = assertNotNull(dataSource.attemptSelfieId(attemptId))
+
+            val links = JdbcProfileLinkRepository(dataSource)
+            assertTrue(links.unlinkCurrent(owner))
+            val invite = links.createInvitation(partner, owner) { UUID.randomUUID() }
+            links.acceptInvitation(owner, invite.linkId) { UUID.randomUUID() }
+
+            // A selfie from the previous link is nothing to the new one, on either hub.
+            assertEquals(PhotoVerificationStatus.NONE, service.status(owner, PhotoVerificationKind.COUPLE).status)
+            assertEquals(PhotoVerificationStatus.NONE, service.status(partner, PhotoVerificationKind.COUPLE).status)
+            val refused = assertFailsWith<VerificationException> { service.approve(attemptId.toString(), "senior-1", null) }
+            assertEquals("PHOTO_VERIFICATION_NOT_PENDING", refused.code)
+            assertFalse(dataSource.linkIsCoupleVerified(owner, partner))
+            assertFalse(gridCoupleVerified(viewer, owner))
+            // Closed with a decision time, so the retention sweep removes the selfie.
+            val due =
+                JdbcPhotoVerificationRepository(dataSource)
+                    .selfiesDueForPurge(decidedBefore = Instant.now().plusSeconds(60), abandonedBefore = Instant.now().minusSeconds(3_600), limit = 50)
+            assertTrue(due.any { it.mediaAssetId == selfieId })
+        }
+
+    @Test
+    fun aPendingSelfieWithAnEarlierPartnerNeverBlocksTheNextChallenge() =
+        runBlocking {
+            val (_, owner, partner) = linkedCouple()
+            val service = service()
+            assertEquals(PhotoVerificationStatus.PENDING, service.submitCouple(owner))
+
+            val links = JdbcProfileLinkRepository(dataSource)
+            assertTrue(links.unlinkCurrent(partner))
+            val next = dataSource.insertVerificationUser("Next")
+            dataSource.addProfilePhoto(next, sortOrder = 0)
+            val invite = links.createInvitation(owner, next) { UUID.randomUUID() }
+            links.acceptInvitation(next, invite.linkId) { UUID.randomUUID() }
+
+            assertEquals(PhotoVerificationStatus.NONE, service.status(owner, PhotoVerificationKind.COUPLE).status)
+            assertEquals(
+                PhotoVerificationStatus.CHALLENGE,
+                service.requestChallenge(owner, PhotoVerificationKind.COUPLE).status,
+            )
         }
 
     @Test

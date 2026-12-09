@@ -52,9 +52,15 @@ class JdbcPhotoVerificationRepository(
             connection
                 .prepareStatement(
                     """
-                    SELECT $COLUMNS FROM photo_verifications
-                    WHERE kind = 'couple'
-                      AND ((user_id = ? AND partner_user_id = ?) OR (user_id = ? AND partner_user_id = ?))
+                    SELECT $COLUMNS FROM photo_verifications pv
+                    WHERE pv.kind = 'couple'
+                      AND ((pv.user_id = ? AND pv.partner_user_id = ?) OR (pv.user_id = ? AND pv.partner_user_id = ?))
+                      -- Only attempts of the current link: one from before an unlink and relink never counts.
+                      AND pv.created_at >= (
+                          SELECT COALESCE(upl.accepted_at, upl.created_at)
+                          FROM user_profile_links upl
+                          WHERE upl.user_id = ? AND upl.linked_user_id = ? AND upl.status = 'active' AND upl.unlinked_at IS NULL
+                      )
                     -- A selfie waiting for review covers the pair, whichever partner holds a later pose.
                     ORDER BY (status = 'pending') DESC, COALESCE(submitted_at, created_at) DESC, id DESC
                     LIMIT 1
@@ -64,6 +70,8 @@ class JdbcPhotoVerificationRepository(
                     statement.setObject(2, partnerUserId)
                     statement.setObject(3, partnerUserId)
                     statement.setObject(4, userId)
+                    statement.setObject(5, userId)
+                    statement.setObject(6, partnerUserId)
                     statement.executeQuery().use { rs -> if (rs.next()) rs.toRecord() else null }
                 }
         }
@@ -661,6 +669,21 @@ class JdbcPhotoVerificationRepository(
             if (partner == null) {
                 0
             } else {
+                // Both directed rows locked in id order first, the order V173's recheck locks them.
+                prepareStatement(
+                    """
+                    SELECT 1 FROM user_profile_links
+                    WHERE (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)
+                    ORDER BY id
+                    FOR UPDATE
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, record.userId)
+                    statement.setObject(2, partner)
+                    statement.setObject(3, partner)
+                    statement.setObject(4, record.userId)
+                    statement.executeQuery().use { rs -> while (rs.next()) Unit }
+                }
                 prepareStatement(
                     """
                     UPDATE user_profile_links upl
@@ -670,6 +693,8 @@ class JdbcPhotoVerificationRepository(
                     WHERE upl.status = 'active'
                       AND upl.unlinked_at IS NULL
                       AND ((upl.user_id = ? AND upl.linked_user_id = ?) OR (upl.user_id = ? AND upl.linked_user_id = ?))
+                      -- The selfie was taken during this link, not a previous one of the same pair.
+                      AND COALESCE(upl.accepted_at, upl.created_at) <= (SELECT pv.created_at FROM photo_verifications pv WHERE pv.id = ?)
                       AND NOT EXISTS (
                           SELECT 1 FROM users u
                           WHERE u.id IN (?, ?) AND (u.deleted_at IS NOT NULL OR u.status IN ('suspended', 'banned', 'deleted'))
@@ -681,8 +706,9 @@ class JdbcPhotoVerificationRepository(
                     statement.setObject(3, partner)
                     statement.setObject(4, partner)
                     statement.setObject(5, record.userId)
-                    statement.setObject(6, record.userId)
-                    statement.setObject(7, partner)
+                    statement.setObject(6, record.verificationId)
+                    statement.setObject(7, record.userId)
+                    statement.setObject(8, partner)
                     statement.executeUpdate()
                 }
             }
