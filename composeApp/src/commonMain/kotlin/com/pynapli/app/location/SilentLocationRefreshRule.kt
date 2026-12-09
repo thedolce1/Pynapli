@@ -97,14 +97,19 @@ fun PynapliAppGraph.silentLocationRefreshAllowed(osPermissionGranted: Boolean): 
         serverHasLocation = gridStateHolder.serverHasLocation.value,
     )
 
-/** [silentLocationHealAllowed] fed from this graph; the shell supplies only the OS permission. */
+/**
+ * [silentLocationHealAllowed] fed from this graph; the shell supplies only the OS permission. Not while
+ * a fix is already running ([LocationUiState.isUpdating]), so two triggers on the same Grid answer
+ * (a cold start and the heal collector) send once.
+ */
 fun PynapliAppGraph.silentLocationHealAllowed(osPermissionGranted: Boolean): Boolean =
-    silentLocationHealAllowed(
-        signedIn = signedIn,
-        onboardingActive = onboardingActive,
-        osPermissionGranted = osPermissionGranted,
-        serverHasLocation = gridStateHolder.serverHasLocation.value,
-    )
+    !locationStateHolder.state.value.isUpdating &&
+        silentLocationHealAllowed(
+            signedIn = signedIn,
+            onboardingActive = onboardingActive,
+            osPermissionGranted = osPermissionGranted,
+            serverHasLocation = gridStateHolder.serverHasLocation.value,
+        )
 
 /**
  * The account half of [silentLocationHealAllowed], live: true while signed in, out of the stepper and

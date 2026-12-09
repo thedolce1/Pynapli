@@ -338,13 +338,18 @@ class IosAppGraph(
     private fun startLocationHealFollowing() {
         if (locationHealJob != null) return
         // Back in front with the permission now granted: retry an ask that ended without a location.
-        if (pynapliAppGraph.locationRetryOnReturnAllowed(locationAuthorized.value)) onSilentLocationFixWanted?.invoke()
+        // That one fix also answers a heal wanted right now, so the collector's first answer is skipped.
+        var askedAtStart = pynapliAppGraph.locationRetryOnReturnAllowed(locationAuthorized.value)
+        if (askedAtStart) onSilentLocationFixWanted?.invoke()
         locationHealJob =
             realtimeScope.launch {
                 combine(pynapliAppGraph.silentLocationHealWanted(), locationAuthorized) { wanted, authorized ->
                     wanted && authorized
                 }.distinctUntilChanged()
-                    .collect { heal -> if (heal) onSilentLocationFixWanted?.invoke() }
+                    .collect { heal ->
+                        if (heal && !askedAtStart) onSilentLocationFixWanted?.invoke()
+                        askedAtStart = false
+                    }
             }
     }
 

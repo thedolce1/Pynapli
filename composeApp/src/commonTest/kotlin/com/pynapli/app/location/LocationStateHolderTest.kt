@@ -196,7 +196,7 @@ class LocationStateHolderTest {
             // place. App.kt's sign-out effect resets this holder.
             stateHolder.reset()
 
-            // B's Location step auto-continues on a non-null currentLocation, so B skips it ...
+            // B's Location step moves on with a non-null currentLocation, so B would pass it unsent ...
             assertNull(stateHolder.state.value.currentLocation, "account A's location must not carry over to account B")
             // ... and if B does share, the <250 m rule drops it, so B's location never reaches the
             // server and B's grid stays on "Use current location".

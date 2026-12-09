@@ -38,11 +38,11 @@ import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.icons.Icons
-import com.pynapli.app.location.LocationRequiredPrompt
-import com.pynapli.app.location.LocationUiState
 import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.automirrored.filled.ArrowForward
 import com.pynapli.app.design.icons.filled.ArrowUpward
+import com.pynapli.app.location.LocationRequiredPrompt
+import com.pynapli.app.location.LocationUiState
 import com.pynapli.shared.network.dto.SwipeCardDto
 import com.pynapli.shared.profile.ProfileTagSet
 
