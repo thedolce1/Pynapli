@@ -43,6 +43,7 @@ class ActivityServiceTest {
             assertEquals(NotificationKind.PROFILE_VIEW, notifications.events.single().kind)
             assertEquals(targetUserId, notifications.events.single().recipientUserId)
             assertEquals(viewerUserId, notifications.events.single().actorUserId)
+            assertPushNamesNoActor(notifications.events.single(), viewerUserId)
         }
 
     @Test
@@ -113,6 +114,7 @@ class ActivityServiceTest {
             assertEquals(listOf(senderUserId to targetUserId), repository.flirts)
             assertEquals(NotificationKind.FLIRT, notifications.events.single().kind)
             assertEquals(targetUserId, notifications.events.single().recipientUserId)
+            assertPushNamesNoActor(notifications.events.single(), senderUserId)
         }
 
     @Test
@@ -270,6 +272,7 @@ class ActivityServiceTest {
             assertEquals(listOf(requesterUserId to targetUserId), repository.albumRequests)
             assertEquals(NotificationKind.ALBUM_REQUEST, notifications.events.single().kind)
             assertEquals(targetUserId, notifications.events.single().recipientUserId)
+            assertPushNamesNoActor(notifications.events.single(), requesterUserId)
         }
 
     @Test
@@ -793,6 +796,19 @@ class ActivityServiceTest {
 
             assertEquals("INVALID_ACTIVITY_EVENT", error.code)
         }
+}
+
+/**
+ * AC-1: a flirt, view or album-request push keeps its actor on the server row only. The kind is anonymous
+ * (FirebasePushDataPayloadTest covers the FCM map), there is no subject, and no payload value names the actor.
+ */
+private fun assertPushNamesNoActor(
+    draft: NotificationEventDraft,
+    actorUserId: UUID,
+) {
+    assertTrue(draft.kind in NotificationKind.ANONYMOUS_ACTOR_KINDS, draft.kind)
+    assertEquals(null, draft.subjectId, draft.kind)
+    assertTrue(draft.payload.values.none { it.contains(actorUserId.toString()) }, "${draft.kind}: the actor's id is nowhere in the payload")
 }
 
 private fun sampleEvent(

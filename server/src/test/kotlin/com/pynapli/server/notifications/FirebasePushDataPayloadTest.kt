@@ -44,6 +44,20 @@ class FirebasePushDataPayloadTest {
     }
 
     @Test
+    fun flirtViewAndAlbumRequestPushesCarryNoActorOrSubject() {
+        // AC-1: who flirted or viewed is a paid reveal, and an album request sits beside them. A row queued
+        // with a subject (before the drafts stopped setting one) still sends neither id.
+        for (kind in listOf(NotificationKind.FLIRT, NotificationKind.PROFILE_VIEW, NotificationKind.ALBUM_REQUEST)) {
+            val data = record(kind, subjectId = liker, payloadJson = """{"target":"activity","activityEventType":"$kind"}""").toDataPayload(target)
+
+            assertFalse("actorUserId" in data, kind)
+            assertFalse("subjectId" in data, kind)
+            assertFalse(data.values.any { it.contains(liker.toString()) }, "$kind: the actor's id is nowhere in the push")
+            assertEquals(setOf("notificationId", "recipientUserId", "kind", "platform", "createdAt", "payload"), data.keys, kind)
+        }
+    }
+
+    @Test
     fun otherKindsStillCarryTheirActor() {
         val data = record(NotificationKind.MATCH, subjectId = UUID.randomUUID()).toDataPayload(target)
 

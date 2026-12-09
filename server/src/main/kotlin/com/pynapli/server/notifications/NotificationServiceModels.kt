@@ -51,10 +51,11 @@ object NotificationKind {
     const val SAFETY_PARTNER_OK = "safety_partner_ok"
 
     /**
-     * Kinds whose actor is used server-side only (gates, throttles) and never sent to the device: who
-     * liked the recipient is a paid Likes You reveal, so the push must not carry it.
+     * Kinds whose actor is used server-side only (gates, throttles, the notification row) and never sent
+     * to the device: who liked, flirted with or viewed the recipient is a paid Likes You / Viewed Me
+     * reveal, and an album request sits beside them (AC-1), so the push carries no actor and no subject.
      */
-    val ANONYMOUS_ACTOR_KINDS: Set<String> = setOf(LIKE, PINEAPPLE_LIKE)
+    val ANONYMOUS_ACTOR_KINDS: Set<String> = setOf(LIKE, PINEAPPLE_LIKE, FLIRT, PROFILE_VIEW, ALBUM_REQUEST)
 
     /** Safety check-in pushes: never held or dropped by quiet hours (like [SYSTEM_SAFETY]). */
     val SAFETY_CHECK_IN_KINDS: Set<String> =

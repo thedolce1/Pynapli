@@ -85,18 +85,16 @@ internal class ActivitySignalActions(
         if (rateLimitService?.check(viewerUserId, RateLimitedAction.PROFILE_VIEW)?.allowed == false) return
         if (!repository.recordProfileView(viewerUserId, targetUserId)) return
         publishDelta(recipientUserId = targetUserId, actorUserId = viewerUserId, eventType = "profile_view")
+        // AC-1: who viewed is a paid Viewed Me reveal, so the push carries no viewer (ANONYMOUS_ACTOR_KINDS);
+        // the actor stays on the server's notification row only (throttle, contact hide).
         notificationPublisher?.enqueue(
             NotificationEventDraft(
                 recipientUserId = targetUserId,
                 actorUserId = viewerUserId,
                 kind = NotificationKind.PROFILE_VIEW,
-                subjectId = targetUserId,
+                subjectId = null,
                 idempotencyKey = "profile_view:$targetUserId:$viewerUserId",
-                payload =
-                    activityNotificationPayload(
-                        eventType = "profile_view",
-                        extra = mapOf("viewerUserId" to viewerUserId.toString()),
-                    ),
+                payload = activityNotificationPayload(eventType = "profile_view"),
             ),
         )
     }
@@ -130,18 +128,15 @@ internal class ActivitySignalActions(
         }
         contactBlockVisibility?.noteActToward(senderUserId, targetUserId)
         publishDelta(recipientUserId = targetUserId, actorUserId = senderUserId, eventType = "flirt")
+        // AC-1: who flirted is a paid Flirts reveal, so the push carries no sender (ANONYMOUS_ACTOR_KINDS).
         notificationPublisher?.enqueue(
             NotificationEventDraft(
                 recipientUserId = targetUserId,
                 actorUserId = senderUserId,
                 kind = NotificationKind.FLIRT,
-                subjectId = senderUserId,
+                subjectId = null,
                 idempotencyKey = "flirt:$senderUserId:$targetUserId",
-                payload =
-                    activityNotificationPayload(
-                        eventType = "flirt",
-                        extra = mapOf("actorUserId" to senderUserId.toString()),
-                    ),
+                payload = activityNotificationPayload(eventType = "flirt"),
             ),
         )
         return SendFlirtResponseDto(sent = true)
@@ -182,18 +177,15 @@ internal class ActivitySignalActions(
         if (!mediaRequested) throw ActivityException("ALBUM_REQUEST_NOT_ALLOWED")
         contactBlockVisibility?.noteActToward(requesterUserId, targetUserId)
         publishDelta(recipientUserId = targetUserId, actorUserId = requesterUserId, eventType = "album_request")
+        // AC-1: the requester is shown in Requests, never on the push (ANONYMOUS_ACTOR_KINDS).
         notificationPublisher?.enqueue(
             NotificationEventDraft(
                 recipientUserId = targetUserId,
                 actorUserId = requesterUserId,
                 kind = NotificationKind.ALBUM_REQUEST,
-                subjectId = requesterUserId,
+                subjectId = null,
                 idempotencyKey = "album_request:$requesterUserId:$targetUserId",
-                payload =
-                    activityNotificationPayload(
-                        eventType = "album_request",
-                        extra = mapOf("requesterUserId" to requesterUserId.toString()),
-                    ),
+                payload = activityNotificationPayload(eventType = "album_request"),
             ),
         )
         return RequestAlbumAccessResponseDto(requested = true)

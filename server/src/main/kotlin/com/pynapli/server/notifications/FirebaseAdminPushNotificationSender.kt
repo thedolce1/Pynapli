@@ -205,18 +205,20 @@ internal fun androidConfigFor(kind: String): AndroidConfig {
 }
 
 /**
- * The FCM data map for a push. S2-6a: a like's sender is a paid Likes You reveal, so for
- * [NotificationKind.ANONYMOUS_ACTOR_KINDS] it never rides on the push (no `actorUserId`); a like push also
- * has no subject. Internal for tests (FirebasePushDataPayloadTest).
+ * The FCM data map for a push. S2-6a / AC-1: a like's, flirt's or view's sender is a paid reveal, so for
+ * [NotificationKind.ANONYMOUS_ACTOR_KINDS] it never rides on the push: no `actorUserId` and no `subjectId`
+ * (dropped here as well, so a row queued before the drafts stopped setting a subject can't carry the
+ * actor). Internal for tests (FirebasePushDataPayloadTest).
  */
 internal fun NotificationDeliveryRecord.toDataPayload(target: PushDeliveryTarget): Map<String, String> =
     buildMap {
+        val anonymous = kind in NotificationKind.ANONYMOUS_ACTOR_KINDS
         put("notificationId", notificationId.toString())
         put("recipientUserId", recipientUserId.toString())
         put("kind", kind)
         put("platform", target.platform)
         put("createdAt", createdAt.toString())
-        subjectId?.let { put("subjectId", it.toString()) }
-        actorUserId?.takeIf { kind !in NotificationKind.ANONYMOUS_ACTOR_KINDS }?.let { put("actorUserId", it.toString()) }
+        subjectId?.takeUnless { anonymous }?.let { put("subjectId", it.toString()) }
+        actorUserId?.takeUnless { anonymous }?.let { put("actorUserId", it.toString()) }
         put("payload", payloadJson)
     }
