@@ -84,6 +84,9 @@ internal class JdbcProfileLinkMutationActions(
                             unlinked_at = NULL,
                             -- RT-3 (C2): a relink reuses the row; the overlap is computed afresh.
                             device_overlap = false,
+                            -- RT-5 D1: a relink starts without couple verification (a new joint selfie).
+                            couple_verified_at = NULL,
+                            couple_verified_photo_id = NULL,
                             updated_at = now()
                         WHERE id = ?
                         """.trimIndent(),
@@ -102,6 +105,8 @@ internal class JdbcProfileLinkMutationActions(
                             accepted_at = EXCLUDED.accepted_at,
                             unlinked_at = NULL,
                             device_overlap = false,
+                            couple_verified_at = NULL,
+                            couple_verified_photo_id = NULL,
                             updated_at = now()
                         """.trimIndent(),
                     ).use { statement ->

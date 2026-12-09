@@ -57,8 +57,8 @@ data class DiscoveryFilters(
     // targets in the deck ranking. Grid ignores it.
     val verifiedPreferred: Boolean = false,
     // "Verified couples only": the candidate passes only when the couple-verified badge would show
-    // for this viewer (CoupleVerifiedFilterSql: both linked partners photo-verified and the partner
-    // visible to the viewer). Implies "linked" without changing linkedOnly. Viewer-specific, so it
+    // for this viewer (CoupleVerifiedFilterSql: the active link holds an approved joint couple selfie,
+    // RT-5 D1, and the partner is visible to the viewer). Implies "linked" without changing linkedOnly. Viewer-specific, so it
     // keeps the request off the shared rank cache. Free, like verifiedOnly.
     val verifiedCouplesOnly: Boolean = false,
     // Partner filters (FILTERS_SPEC "Partner", plan G2-3): tested against the candidate's visibly

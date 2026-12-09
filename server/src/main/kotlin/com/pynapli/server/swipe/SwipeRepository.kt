@@ -490,7 +490,7 @@ data class SwipeCardRecord(
     val bio: String? = null,
     val thumbnailMediaAssetIds: List<UUID> = emptyList(),
     val verified: Boolean = false,
-    /** The visible linked partner is photo-verified; with [verified] it makes the couple badge. */
+    /** RT-5 D1: the link to the visible partner holds a joint couple selfie: the couple badge. */
     val linkedPartnerVerified: Boolean = false,
     /**
      * The visible linked partner's own declared age and gender key, for the partner mini's marks (as on

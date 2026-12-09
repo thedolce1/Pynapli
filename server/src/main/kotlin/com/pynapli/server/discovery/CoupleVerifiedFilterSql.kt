@@ -9,25 +9,26 @@ import java.util.UUID
  * exactly what the couple-verified badge means for this viewer, so a card that passes always shows
  * the badge and a card that shows the badge always passes:
  *
- *  - the candidate is photo-verified (`profiles.verified_at`);
- *  - they have an active partner link, and that partner is the one the card's partner mini would show
+ *  - RT-5 D1: they have an active partner link that holds an approved joint couple selfie
+ *    (`user_profile_links.couple_verified_at`, cleared on unlink, relink or either main photo change);
+ *  - that partner is the one the card's partner mini would show
  *    this viewer: the hydration LATERAL in JdbcGridHydrationSql / JdbcSwipeDeckHydrationSql (active,
  *    not deleted, visible, not incognito, not quarantined/terminated, no block either way with the
  *    viewer, and the owner's partner_visibility lets this viewer see them), and not someone the
- *    viewer hid (GridService / JdbcSwipeDeckQueryActions strip a hidden partner from the card);
- *  - that partner is photo-verified too.
+ *    viewer hid (GridService / JdbcSwipeDeckQueryActions strip a hidden partner from the card).
+ *
+ * Individual photo verification plays no part: a couple is verified by the selfie they took together.
  *
  * A user has at most one active link (V16/V17 unique indexes), so EXISTS here and the badge's
  * `LIMIT 1` LATERAL pick the same partner. The predicate is viewer-specific, so a filter carrying it
  * is never served from the shared rank cache (`isGridRankCacheEligible` / `isRankCacheEligible`).
  *
- * [user], [profile] and [settings] are the candidate's `users`, `profiles` and `discovery_settings`
- * aliases in the calling query. Leads with `?::boolean = false` so the default path costs nothing.
+ * [user] and [settings] are the candidate's `users` and `discovery_settings` aliases in the calling
+ * query. Leads with `?::boolean = false` so the default path costs nothing.
  */
 object CoupleVerifiedFilterSql {
     fun predicate(
         user: String,
-        profile: String,
         settings: String,
         // A Psync deck has two viewers (LinkedPartnerFilterSql): the partner must be shown to each.
         viewerCount: Int = 1,
@@ -47,8 +48,7 @@ object CoupleVerifiedFilterSql {
             AND (
                 ?::boolean = false
                 OR (
-                    $profile.verified_at IS NOT NULL
-                    AND EXISTS (
+                    EXISTS (
                         SELECT 1
                         FROM user_profile_links cv_upl
                         JOIN users cv_user ON cv_user.id = cv_upl.linked_user_id
@@ -58,7 +58,7 @@ object CoupleVerifiedFilterSql {
                         WHERE cv_upl.user_id = $user.id
                           AND cv_upl.status = 'active'
                           AND cv_upl.unlinked_at IS NULL
-                          AND cv_profile.verified_at IS NOT NULL
+                          AND cv_upl.couple_verified_at IS NOT NULL
                           -- Contact blocks: a partner hiding from a viewer is never shown to them, so
                           -- never earns the badge (union of both partners' sets on a Psync deck).
                           AND cv_user.id <> ALL(?::uuid[])

@@ -47,7 +47,7 @@ internal data class DeckHydration(
     val linkedPartnerUserId: UUID?,
     val linkedPartnerDisplayName: String?,
     val linkedPartnerThumbnailMediaAssetId: UUID?,
-    /** The visible linked partner is photo-verified (false without a visible partner). */
+    /** RT-5 D1: the link to the visible partner holds a joint couple selfie (false without a visible partner). */
     val linkedPartnerVerified: Boolean = false,
     /** The visible linked partner's own declared age and gender key (null without a visible partner). */
     val linkedPartnerAge: Int? = null,

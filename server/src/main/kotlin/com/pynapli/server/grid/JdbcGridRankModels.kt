@@ -36,7 +36,7 @@ internal data class GridHydration(
     val tonightActive: Boolean = false,
     // The card owner is photo-verified (profiles.verified_at).
     val verified: Boolean = false,
-    // The linked partner shown in the mini is photo-verified too.
+    // RT-5 D1: the link to the partner shown in the mini holds an approved joint couple selfie.
     val linkedPartnerVerified: Boolean = false,
     // Plan G4 Fresh rule (GridActivitySql.fresh): drives the card's "New" marker.
     val fresh: Boolean = false,
@@ -45,8 +45,8 @@ internal data class GridHydration(
     val lastActiveAt: Instant? = null,
     val activityHidden: Boolean = false,
 ) {
-    /** Couple verified: both linked partners verified, and the partner is visible to this viewer. */
-    val coupleVerified: Boolean get() = verified && linkedPartnerUserId != null && linkedPartnerVerified
+    /** Couple verified (RT-5 D1): a joint couple selfie on the link, and the partner is visible to this viewer. */
+    val coupleVerified: Boolean get() = linkedPartnerUserId != null && linkedPartnerVerified
 }
 
 /**
