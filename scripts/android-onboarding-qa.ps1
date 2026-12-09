@@ -2,7 +2,7 @@
 # flow). Proves the happy path end-to-end on a real emulator: Create account -> typed DD/MM/YYYY
 # birthday -> policies step (single Accept) -> email+password -> emailed 6-digit code (read from the
 # local-only dev code lookup, as a developer would read .pynapli-local-mail) -> denied location permission
-# (useful error + skip) -> mid-signup force-stop resume at the consolidated Profile step ->
+# (useful error + Open Settings, no Skip: LOC-1) -> mid-signup force-stop resume at the consolidated Profile step ->
 # display name (photo skipped) -> first grid with no error text -> next-session bounded photo
 # nudge that dismisses. Mirrors scripts/android-notification-permission-qa.ps1.
 #
@@ -316,7 +316,10 @@ function Invoke-DeniedLocationPath {
     $shots.locationPrompt = Save-Screen "05_location_prompt"
     $deniedButton = Tap-FirstAvailableText @("Don", "Deny")
     Wait-ForAnyText @("Location permission is required") 20 | Out-Null
-    Dump-Ui "06_location_denied" -Keep | Out-Null
+    $deniedXml = Dump-Ui "06_location_denied" -Keep
+    # LOC-1: location is required, so the step offers the way to Settings and never a Skip.
+    Assert-TextAbsent $deniedXml "Skip for now" "Location step (denied)"
+    if ($null -eq (Find-NodeByText $deniedXml "Open Settings")) { throw "Location step (denied): no Open Settings after the refusal." }
     $shots.locationDenied = Save-Screen "06_location_denied"
 
     # --- Mid-signup resume: force-stop mid-stepper; relaunch must re-enter at the
