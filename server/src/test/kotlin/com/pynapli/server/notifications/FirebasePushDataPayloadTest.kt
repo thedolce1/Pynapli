@@ -5,6 +5,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** S2-6a review: what a push carries to the device. A like push never says who liked. */
@@ -55,6 +56,34 @@ class FirebasePushDataPayloadTest {
             assertFalse(data.values.any { it.contains(liker.toString()) }, "$kind: the actor's id is nowhere in the push")
             assertEquals(setOf("notificationId", "recipientUserId", "kind", "platform", "createdAt", "payload"), data.keys, kind)
         }
+    }
+
+    @Test
+    fun aPushQueuedBeforeAc1DropsTheActorFromItsStoredPayload() {
+        // AC-1 review: rows enqueued before the drafts changed stored the actor in payload_json
+        // (`actorUserId` on a flirt, `viewerUserId` on a view, `requesterUserId` on an album request).
+        val legacy =
+            mapOf(
+                NotificationKind.FLIRT to "actorUserId",
+                NotificationKind.PROFILE_VIEW to "viewerUserId",
+                NotificationKind.ALBUM_REQUEST to "requesterUserId",
+            )
+        for ((kind, key) in legacy) {
+            val stored = """{"$key":"$liker","target":"activity","activityTab":"views","activityEventType":"$kind","kind":"$kind"}"""
+            val data = record(kind, payloadJson = stored).toDataPayload(target)
+
+            assertFalse(data.values.any { it.contains(liker.toString()) }, "$kind: the stored $key never reaches the device")
+            val payload = assertNotNull(data["payload"])
+            assertFalse(key in payload, kind)
+            assertTrue("\"activityEventType\":\"$kind\"" in payload, "$kind: routing keys stay")
+        }
+    }
+
+    @Test
+    fun anAnonymousPushWithAnUnreadablePayloadSendsAnEmptyOne() {
+        val data = record(NotificationKind.PROFILE_VIEW, payloadJson = "not json $liker").toDataPayload(target)
+
+        assertEquals("{}", data["payload"])
     }
 
     @Test

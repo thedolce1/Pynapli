@@ -13,6 +13,9 @@ import com.google.firebase.messaging.Notification
 import com.pynapli.server.config.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
@@ -208,7 +211,9 @@ internal fun androidConfigFor(kind: String): AndroidConfig {
  * The FCM data map for a push. S2-6a / AC-1: a like's, flirt's or view's sender is a paid reveal, so for
  * [NotificationKind.ANONYMOUS_ACTOR_KINDS] it never rides on the push: no `actorUserId` and no `subjectId`
  * (dropped here as well, so a row queued before the drafts stopped setting a subject can't carry the
- * actor). Internal for tests (FirebasePushDataPayloadTest).
+ * actor). Its `payload` is rebuilt from [ANONYMOUS_PAYLOAD_KEYS] alone, so a row queued before AC-1 with
+ * `actorUserId`, `viewerUserId` or `requesterUserId` in its stored JSON sends none of them. Internal for
+ * tests (FirebasePushDataPayloadTest).
  */
 internal fun NotificationDeliveryRecord.toDataPayload(target: PushDeliveryTarget): Map<String, String> =
     buildMap {
@@ -220,5 +225,14 @@ internal fun NotificationDeliveryRecord.toDataPayload(target: PushDeliveryTarget
         put("createdAt", createdAt.toString())
         subjectId?.takeUnless { anonymous }?.let { put("subjectId", it.toString()) }
         actorUserId?.takeUnless { anonymous }?.let { put("actorUserId", it.toString()) }
-        put("payload", payloadJson)
+        put("payload", if (anonymous) anonymousPayload(payloadJson) else payloadJson)
     }
+
+/** The only payload keys an anonymous-actor push sends (AC-1): routing, never who. */
+private val ANONYMOUS_PAYLOAD_KEYS = setOf("kind", "detailLevel", "target", "activityTab", "activityEventType")
+
+/** [payloadJson] cut down to [ANONYMOUS_PAYLOAD_KEYS]; JSON that doesn't parse as an object sends `{}` (fails closed). */
+private fun anonymousPayload(payloadJson: String): String {
+    val stored = runCatching { Json.parseToJsonElement(payloadJson).jsonObject }.getOrNull() ?: return "{}"
+    return JsonObject(stored.filterKeys { it in ANONYMOUS_PAYLOAD_KEYS }).toString()
+}
