@@ -191,7 +191,7 @@ class DeletionSafetyRecordIntegrationTest {
             val aliasBlocker = dataSource.insertVerificationUser("Alias blocker")
             val first = signUp("kim@gmail.com")
             val alias = signUp("k.im+2@gmail.com")
-            setRisk(first, score = 95, tier = "terminate")
+            setRisk(first, score = 80, tier = "quarantine")
             block(firstBlocker, first)
             requireNotNull(lifecycle().deleteAccount(first))
             setRisk(alias, score = 55, tier = "friction")
@@ -200,7 +200,7 @@ class DeletionSafetyRecordIntegrationTest {
 
             // The higher score and every blocker of both deletions.
             val again = signUp("kim+3@gmail.com")
-            assertEquals(95, intQuery("SELECT admin_floor_score FROM account_risk_states WHERE user_id = ?", again))
+            assertEquals(80, intQuery("SELECT admin_floor_score FROM account_risk_states WHERE user_id = ?", again))
             assertTrue(blocks.isBlockedEitherWay(firstBlocker, again))
             assertTrue(blocks.isBlockedEitherWay(aliasBlocker, again))
         }

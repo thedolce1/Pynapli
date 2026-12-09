@@ -1,6 +1,7 @@
 package com.pynapli.server.profile
 
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.safety.riskTierCase
 import com.pynapli.shared.profile.ProfileTaxonomies
 import java.security.GeneralSecurityException
@@ -266,21 +267,25 @@ internal data class DeletionSafetyRecord(
 /**
  * RT-5 D4: the unexpired safety record already sealed on [fingerprint]'s row, opened with the same
  * identifier's key (the deleting account holds the identifier, so it derives the same key), or null.
- * Row-locked, so a concurrent deletion on the same identifier waits for this merge.
+ * Under a transaction lock on the identifier (the row may not exist yet), so a concurrent deletion on
+ * the same identifier waits for this merge to commit and then merges with it.
  */
-private fun Connection.openStoredSeal(fingerprint: GenderLockFingerprint): DeletionSafetyRecord? =
-    prepareStatement(
+private fun Connection.openStoredSeal(fingerprint: GenderLockFingerprint): DeletionSafetyRecord? {
+    lockForTransaction(DELETION_SEAL_LOCK_NAMESPACE, "${fingerprint.kind}:${fingerprint.fingerprint}")
+    return prepareStatement(
         """
         SELECT safety_seal
         FROM gender_lock_fingerprints
         WHERE kind = ? AND fingerprint = ? AND expires_at > now() AND safety_seal IS NOT NULL
-        FOR UPDATE
         """.trimIndent(),
     ).use { statement ->
         statement.setString(1, fingerprint.kind)
         statement.setString(2, fingerprint.fingerprint)
         statement.executeQuery().use { rs -> if (rs.next()) DeletionSafetySeal.open(fingerprint, rs.getBytes(1)) else null }
     }
+}
+
+private const val DELETION_SEAL_LOCK_NAMESPACE = "deletion-seal"
 
 /** Friction or worse (safety riskTierCase): a lower score is not carried. */
 internal const val CARRIED_RISK_SCORE_MIN = 50

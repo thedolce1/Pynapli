@@ -445,7 +445,13 @@ class JdbcPhotoVerificationRepository(
                     auditDecision("photo_verification.approve", decided, reviewerId, reason)
                     return@inTransaction decided
                 }
-                // RT-5 D1: the main photo at approval is pinned; a change clears the badge (V173).
+                // RT-5 D1: the main photo at approval is pinned; a change clears the badge (V173). The
+                // profile is locked first, as V173's recheck locks it, so the pin below reads the main
+                // photo after any racing reorder has committed.
+                prepareStatement("SELECT 1 FROM profiles WHERE user_id = ? FOR UPDATE").use { statement ->
+                    statement.setObject(1, record.userId)
+                    statement.executeQuery().close()
+                }
                 prepareStatement(
                     """
                     UPDATE profiles

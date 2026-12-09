@@ -165,7 +165,7 @@ class JdbcSocialIdentityRepository(
                     connection.inTransaction {
                         // RT-5: an alias (+tag, Gmail dots) of an account banned since the start check is
                         // refused here too, with the taken-address answer.
-                        if (emailHash != null && emailCanonicalHash != null && canonicalAddressIsBanned(emailCanonicalHash)) {
+                        if (emailHash != null && emailCanonicalHash != null && this.canonicalAddressIsBanned(emailCanonicalHash)) {
                             return@inTransaction null
                         }
                         insertSocialAccount(
