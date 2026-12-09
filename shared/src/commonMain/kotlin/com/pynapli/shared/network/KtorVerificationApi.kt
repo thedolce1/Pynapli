@@ -23,15 +23,21 @@ internal class KtorVerificationApi(
         request: StartAgeVerificationRequestDto,
     ): AppResult<AgeVerificationStatusDto> = support.authSend(HttpMethod.Post, "/v1/verification/start", request)
 
-    override suspend fun getPhotoVerificationStatus(): AppResult<PhotoVerificationStatusDto> = support.authGet("/v1/verification/photo")
+    override suspend fun getPhotoVerificationStatus(couple: Boolean): AppResult<PhotoVerificationStatusDto> = support.authGet(photoBase(couple))
 
-    override suspend fun requestPhotoVerificationChallenge(): AppResult<PhotoVerificationStatusDto> = support.authPost("/v1/verification/photo/challenge")
+    override suspend fun requestPhotoVerificationChallenge(couple: Boolean): AppResult<PhotoVerificationStatusDto> =
+        support.authPost("${photoBase(couple)}/challenge")
 
     override suspend fun createPhotoVerificationUpload(
         request: CreatePhotoVerificationUploadRequestDto,
-    ): AppResult<PhotoVerificationUploadSlotDto> = support.authSend(HttpMethod.Post, "/v1/verification/photo/uploads", request)
+        couple: Boolean,
+    ): AppResult<PhotoVerificationUploadSlotDto> = support.authSend(HttpMethod.Post, "${photoBase(couple)}/uploads", request)
 
     override suspend fun submitPhotoVerification(
         request: SubmitPhotoVerificationRequestDto,
-    ): AppResult<PhotoVerificationStatusDto> = support.authSend(HttpMethod.Post, "/v1/verification/photo/submit", request)
+        couple: Boolean,
+    ): AppResult<PhotoVerificationStatusDto> = support.authSend(HttpMethod.Post, "${photoBase(couple)}/submit", request)
+
+    // RT-5 D1: the joint couple selfie shares the flow and DTOs, under its own path.
+    private fun photoBase(couple: Boolean): String = if (couple) "/v1/verification/couple" else "/v1/verification/photo"
 }

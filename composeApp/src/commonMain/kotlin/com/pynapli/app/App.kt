@@ -150,6 +150,7 @@ fun PynapliApp(
                 storePaywallFocus = null
                 // Signed out: never show this account's verification state to the next one.
                 graph.photoVerificationStateHolder?.reset()
+                graph.coupleVerificationStateHolder?.reset()
                 // Nor its linked sign-in methods.
                 graph.signInMethodsStateHolder?.reset()
             },
@@ -419,6 +420,7 @@ fun PynapliApp(
                 playingTonightStateHolder = graph.playingTonightStateHolder,
                 onboardingStateHolder = graph.onboardingStateHolder,
                 photoVerificationStateHolder = graph.photoVerificationStateHolder,
+                coupleVerificationStateHolder = graph.coupleVerificationStateHolder,
                 contactBlocksStateHolder = graph.contactBlocksStateHolder,
                 signInMethodsStateHolder = graph.signInMethodsStateHolder,
                 favoritesStateHolder = graph.favoritesStateHolder,

@@ -8,7 +8,10 @@ import com.pynapli.shared.network.dto.CreatePhotoVerificationUploadRequestDto
 import com.pynapli.shared.network.dto.PhotoVerificationStatusDto
 import com.pynapli.shared.network.dto.SubmitPhotoVerificationRequestDto
 
-/** Selfie photo verification, server-owned end to end (TRUST_AND_SAFETY_SPEC "Photo Verification"). */
+/**
+ * Selfie photo verification, server-owned end to end (TRUST_AND_SAFETY_SPEC "Photo Verification").
+ * An [ApiPhotoVerificationRepository] built with `couple = true` is the joint couple selfie instead (RT-5 D1).
+ */
 interface PhotoVerificationRepository {
     suspend fun loadStatus(): AppResult<PhotoVerificationStatusDto>
 
@@ -24,10 +27,11 @@ interface PhotoVerificationRepository {
 class ApiPhotoVerificationRepository(
     private val apiClient: PynapliApiClient,
     private val mediaByteUploader: MediaByteUploader,
+    private val couple: Boolean = false,
 ) : PhotoVerificationRepository {
-    override suspend fun loadStatus(): AppResult<PhotoVerificationStatusDto> = apiClient.getPhotoVerificationStatus()
+    override suspend fun loadStatus(): AppResult<PhotoVerificationStatusDto> = apiClient.getPhotoVerificationStatus(couple)
 
-    override suspend fun requestChallenge(): AppResult<PhotoVerificationStatusDto> = apiClient.requestPhotoVerificationChallenge()
+    override suspend fun requestChallenge(): AppResult<PhotoVerificationStatusDto> = apiClient.requestPhotoVerificationChallenge(couple)
 
     override suspend fun submitSelfie(
         challengeId: String,
@@ -44,6 +48,7 @@ class ApiPhotoVerificationRepository(
                             pixelWidth = media.pixelWidth,
                             pixelHeight = media.pixelHeight,
                         ),
+                        couple,
                     )
             ) {
                 is AppResult.Success -> result.value
@@ -55,6 +60,7 @@ class ApiPhotoVerificationRepository(
         }
         return apiClient.submitPhotoVerification(
             SubmitPhotoVerificationRequestDto(challengeId = challengeId, mediaAssetId = slot.mediaAssetId),
+            couple,
         )
     }
 }

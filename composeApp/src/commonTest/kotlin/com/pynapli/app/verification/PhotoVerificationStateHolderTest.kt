@@ -169,6 +169,16 @@ class PhotoVerificationStateHolderTest {
             pixelHeight = 1,
             bytes = byteArrayOf(1, 2, 3),
         )
+
+    // RT-5 D1: the couple row reads the same flow, with its own words.
+    @Test
+    fun theCoupleRowNamesEachStatus() {
+        fun summary(status: String) = PhotoVerificationUiState(status = status).coupleHubSummary()
+        assertEquals("One selfie, both of you", summary(PhotoVerificationStatus.NONE))
+        assertEquals("Under review", summary(PhotoVerificationStatus.PENDING))
+        assertEquals("Verified couple", summary(PhotoVerificationStatus.VERIFIED))
+        assertEquals("Not accepted, try again", summary(PhotoVerificationStatus.REJECTED))
+    }
 }
 
 private class FakePhotoVerificationRepository(

@@ -223,6 +223,10 @@ class PynapliCommonGraph(
     val photoVerificationStateHolder =
         PhotoVerificationStateHolder(ApiPhotoVerificationRepository(apiClient, KtorMediaByteUploader()))
 
+    // RT-5 D1: the joint couple selfie (Profile Hub > Partner > "Verify as a couple").
+    val coupleVerificationStateHolder =
+        PhotoVerificationStateHolder(ApiPhotoVerificationRepository(apiClient, KtorMediaByteUploader(), couple = true))
+
     val profileLinksStateHolder = ProfileLinksStateHolder(ApiProfileLinksRepository(apiClient))
 
     /** The app-wide "It's a match" moment, for both people in a match. */
@@ -359,6 +363,7 @@ class PynapliCommonGraph(
             deepLinkStateHolder = deepLinkStateHolder,
             onboardingStateHolder = onboardingStateHolder,
             photoVerificationStateHolder = photoVerificationStateHolder,
+            coupleVerificationStateHolder = coupleVerificationStateHolder,
             favoritesStateHolder = favoritesStateHolder,
             matchCelebrationStateHolder = matchCelebrationStateHolder,
             contactBlocksStateHolder = contactBlocksStateHolder,

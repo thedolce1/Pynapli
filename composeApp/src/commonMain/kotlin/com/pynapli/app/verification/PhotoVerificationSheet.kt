@@ -23,7 +23,8 @@ import com.pynapli.shared.network.dto.PhotoVerificationStatus
 
 /**
  * "Get verified": the server's pose, then one selfie doing it. [onPickSelfie] is the platform photo
- * picker; null where the shell has none wired (the selfie action is then hidden, not dead).
+ * picker; null where the shell has none wired (the selfie action is then hidden, not dead). With
+ * [couple] (RT-5 D1) it is "Verify as a couple": one selfie of both partners doing the pose.
  */
 @Composable
 internal fun PhotoVerificationSheet(
@@ -32,7 +33,9 @@ internal fun PhotoVerificationSheet(
     onDismiss: () -> Unit,
     onRequestChallenge: () -> Unit,
     onPickSelfie: (() -> Unit)?,
+    couple: Boolean = false,
 ) {
+    val copy = if (couple) PhotoVerificationCopy.Couple else PhotoVerificationCopy.Single
     PynapliBottomSheet(onDismiss = onDismiss) {
         PynapliSheetColumn {
             Row(
@@ -40,12 +43,10 @@ internal fun PhotoVerificationSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 VerifiedBadge(size = 20.dp)
-                PynapliSheetTitle("Photo verification")
+                PynapliSheetTitle(copy.title)
             }
             Text(
-                text =
-                    "Take a selfie doing the pose we show you. A reviewer compares it with your profile photos. " +
-                        "The selfie is never shown on your profile and is deleted after the review.",
+                text = copy.intro,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -55,7 +56,7 @@ internal fun PhotoVerificationSheet(
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
 
                 state.status == PhotoVerificationStatus.VERIFIED ->
-                    StatusLine("You're verified. Your profile shows the verified badge.")
+                    StatusLine(copy.verified)
 
                 state.status == PhotoVerificationStatus.PENDING ->
                     StatusLine("Your selfie is being reviewed. We'll let you know when it's done.")
@@ -74,7 +75,7 @@ internal fun PhotoVerificationSheet(
                         modifier = Modifier.testTag(PhotoVerificationTags.POSE),
                     )
                     Text(
-                        text = "Face the camera in good light, on your own. Take it within 10 minutes.",
+                        text = copy.poseHint,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -127,6 +128,30 @@ internal fun PhotoVerificationSheet(
     }
 }
 
+private enum class PhotoVerificationCopy(
+    val title: String,
+    val intro: String,
+    val verified: String,
+    val poseHint: String,
+) {
+    Single(
+        title = "Photo verification",
+        intro =
+            "Take a selfie doing the pose we show you. A reviewer compares it with your profile photos. " +
+                "The selfie is never shown on your profile and is deleted after the review.",
+        verified = "You're verified. Your profile shows the verified badge.",
+        poseHint = "Face the camera in good light, on your own. Take it within 10 minutes.",
+    ),
+    Couple(
+        title = "Verify as a couple",
+        intro =
+            "Take one selfie together, both faces in the pose. A reviewer compares it with both of your " +
+                "profile photos. The selfie is never shown on your profiles and is deleted after the review.",
+        verified = "You're verified as a couple. Both of your profiles show the couple badge.",
+        poseHint = "Face the camera together in good light, just the two of you. Take it within 10 minutes.",
+    ),
+}
+
 @Composable
 private fun StatusLine(text: String) {
     Text(
@@ -148,4 +173,14 @@ internal fun PhotoVerificationUiState.hubSummary(): String =
         PhotoVerificationStatus.CHALLENGE -> "Take your selfie"
         PhotoVerificationStatus.REJECTED -> "Not accepted, try again"
         else -> "Get verified"
+    }
+
+/** RT-5 D1: Profile Hub "Verify as a couple" row value; the same on both partners' hubs. */
+internal fun PhotoVerificationUiState.coupleHubSummary(): String =
+    when (status) {
+        PhotoVerificationStatus.VERIFIED -> "Verified couple"
+        PhotoVerificationStatus.PENDING -> "Under review"
+        PhotoVerificationStatus.CHALLENGE -> "Take your selfie together"
+        PhotoVerificationStatus.REJECTED -> "Not accepted, try again"
+        else -> "One selfie, both of you"
     }
