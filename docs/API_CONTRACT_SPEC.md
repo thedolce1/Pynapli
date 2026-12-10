@@ -56,6 +56,27 @@ user-safe; `details` never exposes policy thresholds, risk scores or internals. 
 - Clients keep the stored session on a transient refresh failure (network, 5xx) and retry with the
   token they hold; they clear it only on `INVALID_REFRESH_TOKEN`, `ACCOUNT_NOT_ACTIVE` or a 401 that
   the refresh path has already judged terminal.
+- Reuse detection (SEC-1): a refresh token that a rotation consumed, presented again after its grace
+  (or two or more rotations later), answers `INVALID_REFRESH_TOKEN` **and revokes that session**: both
+  holders are signed out and must sign in again. Inside the grace nothing is revoked. An unknown token
+  revokes nothing.
+
+### Step-up re-auth (SEC-1)
+
+`POST /v1/auth/identities/{provider}` (`LinkSocialIdentityRequestDto.reauth`), `POST
+/v1/account/data-export` (optional body `DataExportRequestDto {reauth}`) and `POST /v1/account/delete`
+(`DeleteAccountRequestDto.reauth`) need more than a session. `reauth` is `ReauthCredentialsDto {email,
+password}`; both DTOs redact it in `toString`. The field is optional, so older bodies still decode.
+
+- Account with a password: no `reauth` is **`403 REAUTH_REQUIRED`**; an address that isn't this
+  account's or a wrong password is **`403 REAUTH_FAILED`** (one answer for both). Checks are budgeted
+  `AUTH_REAUTH` 10/h per account (`429 RATE_LIMITED`).
+- Account without a password (Google / Apple only): `reauth` is ignored; the session must have been
+  signed in within 10 minutes, else **`403 RECENT_SIGN_IN_REQUIRED`** (sign out and in again). A
+  refresh keeps the original sign-in time.
+- 403, never 401, so clients don't refresh and replay. The link step-up runs before the provider token
+  and nonce are used, so a retry after `REAUTH_REQUIRED` can resend them. After a link that a password
+  confirmed, the confirmed address gets a "new sign-in method" email (best effort, off the request).
 
 ### Email sign-up (`POST /v1/auth/email/signup`, `/verify`, `/resend`)
 
@@ -317,6 +338,9 @@ Shipped #266. Rules: PROFILE_SETTINGS_SPEC (gender, change lock).
   `409 GENDER_CHANGE_LOCKED` ("Your gender can't be changed again in the app. Contact support to
   change it.") and nothing in the request is written. The same gender is not a change. Concurrent
   writes are serialised on the profile row, so only one can use the change.
+- Birthdate lock (SEC-1, same row lock): a first birthdate and the stored one re-sent are free. After
+  age verification any other birthdate is `409 BIRTHDATE_LOCKED`; before it, one change per 30 days,
+  else `409 BIRTHDATE_CHANGE_COOLDOWN`. Nothing in a refused request is written.
 - A real change (editor here, or support below; never a first set) also, in the same transaction:
   retires the member's unanswered outgoing likes and Pineapple Likes (no match and no live like back:
   `swipe_actions.retired_reason = 'gender_changed'`, V152; no Pineapple refund), so they leave the
