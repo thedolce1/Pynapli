@@ -216,7 +216,7 @@ private fun ActivityScreenContent(
                             ) { index, item ->
                                 ActivityRow(
                                     item = item,
-                                    pendingAction = state.pendingAlbumActionEventId == item.eventId,
+                                    pendingAction = item.eventId in state.pendingAlbumActionEventIds,
                                     distanceUnit = distanceUnit,
                                     onAlbumRequestDecision = onAlbumRequestDecision,
                                     onOpenMatch = onOpenMatch,

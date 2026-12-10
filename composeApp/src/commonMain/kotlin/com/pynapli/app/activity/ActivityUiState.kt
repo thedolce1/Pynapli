@@ -19,7 +19,8 @@ data class ActivityUiState(
     // AC-7 (A12): more Likes You / Viewed Me people wait behind the plan's reveal. A flag, never how many: the
     // wall is always the same fixed set of locked tiles.
     val hasGated: Boolean = false,
-    val pendingAlbumActionEventId: String? = null,
+    // A14: album requests whose Deny/Grant is in flight (event ids), one entry per row.
+    val pendingAlbumActionEventIds: Set<String> = emptySet(),
     // AC-7 (A20): the row just removed from Activity and still undoable (its server call waits out the window).
     val undoableRemoval: ActivityEventDto? = null,
     // The tab that removal came from: the Undo bar shows only there (on another tab the removal stays pending).

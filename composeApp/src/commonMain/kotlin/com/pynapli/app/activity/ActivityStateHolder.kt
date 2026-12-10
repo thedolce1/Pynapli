@@ -432,52 +432,72 @@ class ActivityStateHolder(
         }
     }
 
+    /**
+     * A14 inline Deny/Grant. Each row's decision is tracked on its own ([ActivityUiState.pendingAlbumActionEventIds]),
+     * claimed synchronously before the network call: a second tap on the same row (Grant then Deny within one frame,
+     * or after another row's answer lands) is dropped, and answering one row never re-enables another's buttons.
+     */
     suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
     ) {
+        var claimed = false
         _state.update { current ->
-            current.copy(
-                pendingAlbumActionEventId = eventId,
-                actionFeedback = null,
-                errorMessage = null,
-            )
+            claimed = eventId !in current.pendingAlbumActionEventIds
+            if (!claimed) {
+                current
+            } else {
+                current.copy(
+                    pendingAlbumActionEventIds = current.pendingAlbumActionEventIds + eventId,
+                    actionFeedback = null,
+                    errorMessage = null,
+                )
+            }
         }
+        if (!claimed) return
 
         val epoch = sessionEpoch
-        val result = repository.respondToAlbumRequest(eventId, approve)
-        if (epoch != sessionEpoch) return
-        when (result) {
-            is AppResult.Success -> {
-                _state.update { current ->
-                    current.copy(
-                        items =
-                            current.items.map { item ->
-                                if (item.eventId == eventId) {
-                                    item.copy(albumRequestStatus = result.value.status)
+        try {
+            val result = repository.respondToAlbumRequest(eventId, approve)
+            if (epoch != sessionEpoch) return
+            when (result) {
+                is AppResult.Success -> {
+                    _state.update { current ->
+                        current.copy(
+                            items =
+                                current.items.map { item ->
+                                    if (item.eventId == eventId) {
+                                        item.copy(albumRequestStatus = result.value.status)
+                                    } else {
+                                        item
+                                    }
+                                },
+                            pendingAlbumActionEventIds = current.pendingAlbumActionEventIds - eventId,
+                            actionFeedback =
+                                if (result.value.status == "approved") {
+                                    "Album access granted"
                                 } else {
-                                    item
-                                }
-                            },
-                        pendingAlbumActionEventId = null,
-                        actionFeedback =
-                            if (result.value.status == "approved") {
-                                "Album access granted"
-                            } else {
-                                "Album request denied"
-                            },
-                    )
+                                    "Album request denied"
+                                },
+                        )
+                    }
+                    refreshSummary(surfaceErrors = false, announce = false)
                 }
-                refreshSummary(surfaceErrors = false, announce = false)
-            }
 
-            is AppResult.Failure -> {
-                _state.update { current ->
-                    current.copy(
-                        pendingAlbumActionEventId = null,
-                        errorMessage = result.error.message,
-                    )
+                is AppResult.Failure -> {
+                    _state.update { current ->
+                        current.copy(
+                            pendingAlbumActionEventIds = current.pendingAlbumActionEventIds - eventId,
+                            errorMessage = result.error.message,
+                        )
+                    }
                 }
+            }
+        } finally {
+            // Cancelled mid-call (the member left the tab): release the row, or its buttons would stay disabled for
+            // good. After a sign-out (a new epoch) the state is already fresh; leave it alone.
+            if (epoch == sessionEpoch) {
+                _state.update { it.copy(pendingAlbumActionEventIds = it.pendingAlbumActionEventIds - eventId) }
             }
         }
     }

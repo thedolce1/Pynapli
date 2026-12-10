@@ -956,6 +956,71 @@ class ActivityStateHolderTest {
             gate.complete(Unit)
             open.join()
         }
+
+    @Test
+    fun aSecondTapOnARowWhoseAnswerIsInFlightSendsNothing() =
+        runTest {
+            // AC-8 review: Grant then Deny on the same row before the first answer lands is one decision, not two.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            val gate = CompletableDeferred<Unit>()
+            repository.respondGates["album-a"] = gate
+
+            val grant = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            stateHolder.respondToAlbumRequest("album-a", approve = false)
+            gate.complete(Unit)
+            grant.join()
+
+            assertEquals(listOf("album-a" to true), repository.respondCalls)
+            assertEquals("Album access granted", stateHolder.state.value.actionFeedback)
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+        }
+
+    @Test
+    fun answeringOneRowNeverReEnablesAnotherRowStillInFlight() =
+        runTest {
+            // AC-8 review: rows A and B in flight together; A's answer landing leaves B disabled until B's lands.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            val gateA = CompletableDeferred<Unit>()
+            val gateB = CompletableDeferred<Unit>()
+            repository.respondGates["album-a"] = gateA
+            repository.respondGates["album-b"] = gateB
+
+            val a = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            val b = launch { stateHolder.respondToAlbumRequest("album-b", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a", "album-b"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            gateA.complete(Unit)
+            a.join()
+            assertEquals(setOf("album-b"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            gateB.complete(Unit)
+            b.join()
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+            assertEquals(listOf("album-a" to true, "album-b" to true), repository.respondCalls)
+        }
+
+    @Test
+    fun aDecisionCancelledMidCallReleasesItsRow() =
+        runTest {
+            // The member leaves the tab mid-request (the screen's scope is cancelled): the row's buttons come back.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            repository.respondGates["album-a"] = CompletableDeferred()
+
+            val grant = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            grant.cancel()
+            grant.join()
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+        }
 }
 
 private class FakeActivityFeedRepository(
@@ -1058,16 +1123,24 @@ private class FakeActivityFeedRepository(
         )
     }
 
+    val respondCalls = mutableListOf<Pair<String, Boolean>>()
+
+    // Per event id: when set, that decision waits for it (still in flight).
+    val respondGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     override suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
-    ): AppResult<RespondAlbumAccessResponseDto> =
-        AppResult.Success(
+    ): AppResult<RespondAlbumAccessResponseDto> {
+        respondCalls += eventId to approve
+        respondGates[eventId]?.await()
+        return AppResult.Success(
             RespondAlbumAccessResponseDto(
                 eventId = eventId,
                 status = if (approve) "approved" else "denied",
             ),
         )
+    }
 }
 
 private data class ActivityLoadCall(
