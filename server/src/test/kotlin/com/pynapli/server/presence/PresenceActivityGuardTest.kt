@@ -53,7 +53,7 @@ class PresenceActivityGuardTest {
             assertTrue("authenticateWithoutActivity(" in block(auth, marker), marker)
         }
         val account = source("account/AccountLifecycleRoutes.kt")
-        listOf("get(\"/v1/account/data-export\")", "post(\"/v1/account/data-export\")").forEach { marker ->
+        listOf("get(\"/v1/account/data-export\")", "post(\"/v1/account/data-export\")", "post(\"/v1/account/data-export/link\")").forEach { marker ->
             assertTrue("authenticatedUserWithoutActivity(" in block(account, marker), marker)
         }
     }
