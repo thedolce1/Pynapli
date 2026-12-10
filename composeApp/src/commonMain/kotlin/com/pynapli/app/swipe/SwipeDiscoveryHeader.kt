@@ -167,7 +167,12 @@ internal fun SwipeLikesYouButton(
     if (count > 0) {
         BadgedBox(
             badge = {
-                Badge { if (!dotOnly) Text(text = if (count > 9) "9+" else count.toString()) }
+                // Material3 draws the small dot only when the badge has no content.
+                if (dotOnly) {
+                    Badge()
+                } else {
+                    Badge { Text(text = if (count > 9) "9+" else count.toString()) }
+                }
             },
         ) {
             PynapliHeaderActionButton(

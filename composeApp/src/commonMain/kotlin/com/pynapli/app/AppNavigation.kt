@@ -159,14 +159,18 @@ private fun PynapliTabIconWithBadge(
         }
         BadgedBox(
             badge = {
-                Badge(
-                    modifier =
-                        Modifier.graphicsLayer {
-                            scaleX = badgePop.value
-                            scaleY = badgePop.value
-                        },
-                ) {
-                    if (!dotOnly) Text(text = badgeCount.toBadgeText())
+                val popModifier =
+                    Modifier.graphicsLayer {
+                        scaleX = badgePop.value
+                        scaleY = badgePop.value
+                    }
+                // Material3 draws the small dot only when the badge has no content.
+                if (dotOnly) {
+                    Badge(modifier = popModifier)
+                } else {
+                    Badge(modifier = popModifier) {
+                        Text(text = badgeCount.toBadgeText())
+                    }
                 }
             },
         ) {

@@ -166,6 +166,8 @@ private val MASKED_KEYS =
         "occurredAt",
         "generatedAt",
         "latestBadgeOccurredAt",
+        // AC-2 badges: the Activity feed's tab watermark is the server clock at the read.
+        "seenThrough",
         "lastActive",
         "deckSessionId",
         "rankToken",
