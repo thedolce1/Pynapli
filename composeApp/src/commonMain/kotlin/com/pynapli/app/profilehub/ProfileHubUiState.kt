@@ -143,6 +143,23 @@ data class ReauthPrompt(
     // The typed DELETE, kept so the retry sends the same confirmation.
     val deleteConfirmation: String? = null,
     val errorMessage: String? = null,
+    // SEC-1 review: RECENT_SIGN_IN_REQUIRED. The account has no password to type, so the sheet explains
+    // that a fresh sign-in is needed and offers "Sign in again" (sign out, back to sign-in) instead of a
+    // form. Nothing is retried from it, and a deletion is never replayed after it.
+    val freshSignInRequired: Boolean = false,
 )
 
-enum class ReauthAction { DataExport, DeleteAccount }
+enum class ReauthAction { DataExport, DataExportDownload, DeleteAccount }
+
+/** What the screen does after "Confirm it's you" went through. */
+sealed interface ReauthOutcome {
+    data object None : ReauthOutcome
+
+    /** The account is deleted: sign out. */
+    data object Deleted : ReauthOutcome
+
+    /** The ready export's link: open it (never stored in state). */
+    data class OpenLink(
+        val url: String,
+    ) : ReauthOutcome
+}

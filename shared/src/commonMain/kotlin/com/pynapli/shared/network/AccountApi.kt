@@ -21,5 +21,12 @@ interface AccountApi {
      */
     suspend fun requestDataExport(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
 
+    /**
+     * SEC-1 review: the ready export with its `downloadUrl`, behind the same step-up as
+     * [requestDataExport] (the status read never carries the link). `EXPORT_NOT_FOUND` (404) when no
+     * export is ready any more.
+     */
+    suspend fun requestDataExportLink(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
+
     suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto>
 }

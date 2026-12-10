@@ -304,7 +304,7 @@ fun ProfileHubScreen(
             onOpenAlbums = onOpenAlbums,
             onOpenPartner = stateHolder::openPartner,
             onOpenStore = onOpenStore,
-            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let(uriHandler::openUri) } },
+            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let { url -> runCatching { uriHandler.openUri(url) } } } },
             onSignedInDevicesClick = {
                 stateHolder.clearMessage()
                 showSignedInDevices = true
@@ -440,14 +440,29 @@ fun ProfileHubScreen(
     state.reauthPrompt?.let { prompt ->
         val deleting = prompt.action == ReauthAction.DeleteAccount
         ConfirmItsYouSheet(
-            actionLabel = if (deleting) "Delete account" else "Request export",
+            actionLabel =
+                when (prompt.action) {
+                    ReauthAction.DeleteAccount -> "Delete account"
+                    ReauthAction.DataExport -> "Request export"
+                    ReauthAction.DataExportDownload -> "Download export"
+                },
             isSubmitting = if (deleting) state.isDeletingAccount else state.isDataExportMutating,
             errorMessage = prompt.errorMessage,
+            freshSignInRequired = prompt.freshSignInRequired,
             onDismiss = stateHolder::dismissReauth,
             onConfirm = { email, password ->
                 scope.launch {
-                    if (stateHolder.confirmReauth(email, password)) onLogout()
+                    when (val outcome = stateHolder.confirmReauth(email, password)) {
+                        ReauthOutcome.Deleted -> onLogout()
+                        is ReauthOutcome.OpenLink -> runCatching { uriHandler.openUri(outcome.url) }
+                        ReauthOutcome.None -> Unit
+                    }
                 }
+            },
+            // SEC-1 review: signs out and returns to sign-in. Never retries the export or the deletion.
+            onSignInAgain = {
+                stateHolder.dismissReauth()
+                onLogout()
             },
         )
     }

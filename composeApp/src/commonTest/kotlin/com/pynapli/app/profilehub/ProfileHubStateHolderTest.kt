@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -452,15 +453,50 @@ class ProfileHubStateHolderTest {
         }
 
     @Test
-    fun tappingAReadyExportReturnsItsDownloadLinkWithoutANewRequest() =
+    fun tappingAReadyExportFetchesItsLinkWithoutANewRequest() =
         runTest {
-            val ready = testDataExport().copy(status = "ready", downloadUrl = "https://storage.example/export?sig=1")
-            val repository = FakeProfileHubRepository(latestDataExportResult = AppResult.Success(ready))
+            // SEC-1 review: the status read carries no link; the tap asks the stepped-up link call for it.
+            val ready = testDataExport().copy(status = "ready")
+            val repository =
+                FakeProfileHubRepository(
+                    latestDataExportResult = AppResult.Success(ready),
+                    dataExportLinkResult = AppResult.Success(ready.copy(downloadUrl = "https://storage.example/export?sig=1")),
+                )
             val stateHolder = ProfileHubStateHolder(repository)
             stateHolder.load()
 
             assertEquals("https://storage.example/export?sig=1", stateHolder.onDataExportTapped())
             assertEquals(0, repository.requestDataExportCalls)
+            assertEquals(1, repository.dataExportLinkCalls)
+            assertNull(
+                stateHolder.state.value.latestDataExport
+                    ?.downloadUrl,
+                "the link is opened, never kept in state",
+            )
+        }
+
+    @Test
+    fun downloadingAReadyExportRunsConfirmItsYouThenOpensTheLink() =
+        runTest {
+            val ready = testDataExport().copy(status = "ready")
+            val repository =
+                FakeProfileHubRepository(
+                    latestDataExportResult = AppResult.Success(ready),
+                    dataExportLinkResult = AppResult.Success(ready.copy(downloadUrl = "https://storage.example/export?sig=2")),
+                    stepUpPassword = "right-password",
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+
+            assertNull(stateHolder.onDataExportTapped())
+            assertEquals(ReauthPrompt(ReauthAction.DataExportDownload), stateHolder.state.value.reauthPrompt)
+
+            assertEquals(
+                ReauthOutcome.OpenLink("https://storage.example/export?sig=2"),
+                stateHolder.confirmReauth("me@example.com", "right-password"),
+            )
+            assertNull(stateHolder.state.value.reauthPrompt)
+            assertEquals(0, repository.requestDataExportCalls, "downloading never queues a new export")
         }
 
     @Test
@@ -546,14 +582,14 @@ class ProfileHubStateHolderTest {
             assertEquals(ReauthPrompt(ReauthAction.DataExport), stateHolder.state.value.reauthPrompt)
             assertNull(stateHolder.state.value.errorMessage, "the sheet explains it, not a banner")
 
-            assertFalse(stateHolder.confirmReauth("me@example.com", "wrong-password"))
+            assertEquals(ReauthOutcome.None, stateHolder.confirmReauth("me@example.com", "wrong-password"))
             assertEquals(
                 "That email and password don't match this account.",
                 stateHolder.state.value.reauthPrompt
                     ?.errorMessage,
             )
 
-            assertFalse(stateHolder.confirmReauth(" me@example.com ", "right-password"))
+            assertEquals(ReauthOutcome.None, stateHolder.confirmReauth(" me@example.com ", "right-password"))
             assertNull(stateHolder.state.value.reauthPrompt)
             assertEquals(
                 "requested",
@@ -576,28 +612,65 @@ class ProfileHubStateHolderTest {
             assertFalse(stateHolder.deleteAccount("DELETE"))
             assertEquals(ReauthPrompt(ReauthAction.DeleteAccount, deleteConfirmation = "DELETE"), stateHolder.state.value.reauthPrompt)
 
-            assertTrue(stateHolder.confirmReauth("me@example.com", "right-password"))
+            assertEquals(ReauthOutcome.Deleted, stateHolder.confirmReauth("me@example.com", "right-password"))
             assertEquals("DELETE", repository.lastDeleteAccountRequest?.confirmation)
             assertNull(stateHolder.state.value.reauthPrompt)
         }
 
     @Test
-    fun aStaleSessionWithoutAPasswordIsAPlainErrorAndDismissForgetsThePrompt() =
+    fun dismissingConfirmItsYouForgetsWhatWaited() =
+        runTest {
+            val stepUp = ProfileHubStateHolder(FakeProfileHubRepository(stepUpPassword = "right-password"))
+            stepUp.requestDataExport()
+            stepUp.dismissReauth()
+            assertNull(stepUp.state.value.reauthPrompt)
+            assertEquals(ReauthOutcome.None, stepUp.confirmReauth("me@example.com", "right-password"), "nothing waits once dismissed")
+        }
+
+    // SEC-1 review (finding 7): an account without a password whose sign-in is too old.
+
+    @Test
+    fun aStaleSocialOnlyDeletionAsksToSignInAgainAndNeverDeletes() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    deleteAccountResult = AppResult.Failure(AppError("RECENT_SIGN_IN_REQUIRED", "For your security, sign out and sign in again, then try this within 10 minutes.")),
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+
+            // The delete dialog hands over to the sheet (the screen closes the dialog on a prompt), which
+            // explains the fresh sign-in instead of the button silently doing nothing.
+            assertFalse(stateHolder.deleteAccount("DELETE"))
+            val prompt = assertNotNull(stateHolder.state.value.reauthPrompt)
+            assertTrue(prompt.freshSignInRequired)
+            assertEquals(ReauthAction.DeleteAccount, prompt.action)
+            assertNull(prompt.deleteConfirmation, "the typed DELETE is not kept for any retry")
+            assertNull(stateHolder.state.value.errorMessage)
+            assertEquals(1, repository.deleteAccountCalls)
+
+            // Nothing on that sheet can delete: there is no form to confirm, and "Sign in again" only
+            // dismisses it before the screen signs out.
+            assertEquals(ReauthOutcome.None, stateHolder.confirmReauth("me@example.com", "anything"))
+            stateHolder.dismissReauth()
+            assertNull(stateHolder.state.value.reauthPrompt)
+            assertEquals(1, repository.deleteAccountCalls, "no further delete call, ever")
+        }
+
+    @Test
+    fun aStaleSocialOnlyExportAsksToSignInAgainToo() =
         runTest {
             val repository =
                 FakeProfileHubRepository(
                     requestDataExportResult = AppResult.Failure(AppError("RECENT_SIGN_IN_REQUIRED", "For your security, sign out and sign in again, then try this within 10 minutes.")),
                 )
             val stateHolder = ProfileHubStateHolder(repository)
-            stateHolder.requestDataExport()
-            assertNull(stateHolder.state.value.reauthPrompt)
-            assertEquals("For your security, sign out and sign in again, then try this within 10 minutes.", stateHolder.state.value.errorMessage)
 
-            val stepUp = ProfileHubStateHolder(FakeProfileHubRepository(stepUpPassword = "right-password"))
-            stepUp.requestDataExport()
-            stepUp.dismissReauth()
-            assertNull(stepUp.state.value.reauthPrompt)
-            assertFalse(stepUp.confirmReauth("me@example.com", "right-password"), "nothing waits once dismissed")
+            stateHolder.requestDataExport()
+
+            assertEquals(ReauthPrompt(ReauthAction.DataExport, freshSignInRequired = true), stateHolder.state.value.reauthPrompt)
+            assertNull(stateHolder.state.value.errorMessage)
+            assertEquals(ReauthOutcome.None, stateHolder.confirmReauth("me@example.com", "anything"))
+            assertEquals(1, repository.requestDataExportCalls)
         }
 
     // S2-4c gender lock: available (note + confirm), confirm, locked.
@@ -768,6 +841,7 @@ private class FakeProfileHubRepository(
     // SEC-1: when set, export and delete answer like the server for a password account: REAUTH_REQUIRED
     // without credentials, REAUTH_FAILED unless they match, else the configured result.
     private val stepUpPassword: String? = null,
+    private val dataExportLinkResult: AppResult<AccountDataExportDto> = AppResult.Failure(AppError("EXPORT_NOT_FOUND", "Not found.")),
 ) : ProfileHubRepository {
     val sentReauth = mutableListOf<ReauthCredentialsDto?>()
     val updateRequests = mutableListOf<UpdateProfileRequestDto>()
@@ -850,7 +924,20 @@ private class FakeProfileHubRepository(
         return stepUpRefusal(reauth) ?: requestDataExportResult
     }
 
+    var dataExportLinkCalls = 0
+        private set
+
+    override suspend fun requestDataExportLink(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> {
+        dataExportLinkCalls += 1
+        sentReauth += reauth
+        return stepUpRefusal(reauth) ?: dataExportLinkResult
+    }
+
+    var deleteAccountCalls = 0
+        private set
+
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> {
+        deleteAccountCalls += 1
         lastDeleteAccountRequest = request
         sentReauth += request.reauth
         return stepUpRefusal(request.reauth) ?: deleteAccountResult

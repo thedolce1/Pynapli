@@ -33,7 +33,9 @@ internal fun SignInMethodsSheet(
     onConfirmReauth: (provider: SocialProvider, email: String, password: String) -> Unit,
     onDismissReauth: () -> Unit,
 ) {
-    PynapliBottomSheet(onDismiss = onDismiss) {
+    // Screen-protected for its whole life (SEC-1 review): the inline "Confirm it's you" password form
+    // shows inside this sheet, and the flag has to be set before the sheet's window exists.
+    PynapliBottomSheet(onDismiss = onDismiss, secure = true) {
         val reauthFor = state.reauthFor
         if (reauthFor != null) {
             // SEC-1: a password account confirms it's them before the provider sheet opens.

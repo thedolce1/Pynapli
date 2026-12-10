@@ -57,6 +57,9 @@ interface ProfileHubRepository {
     /** [reauth]: the SEC-1 step-up credentials, sent after the server answered `REAUTH_REQUIRED`. */
     suspend fun requestDataExport(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
 
+    /** SEC-1 review: the ready export's download link, behind the same step-up as [requestDataExport]. */
+    suspend fun requestDataExportLink(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
+
     suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto>
 
     suspend fun changePassword(request: PasswordChangeDto): AppResult<PasswordChangedDto> = AppResult.Failure(AppError(code = "NOT_SUPPORTED", message = "Not available."))

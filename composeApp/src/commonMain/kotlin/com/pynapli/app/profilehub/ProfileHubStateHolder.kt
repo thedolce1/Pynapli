@@ -128,16 +128,19 @@ class ProfileHubStateHolder(
 
     suspend fun requestDataExport() = account.requestDataExport()
 
-    /** Returns a download link for the screen to open, or null after refreshing/requesting. */
+    /**
+     * Returns a download link for the screen to open, or null after refreshing/requesting (or when the
+     * link needs "Confirm it's you" first, SEC-1 review).
+     */
     suspend fun onDataExportTapped(): String? = account.onDataExportTapped()
 
     suspend fun deleteAccount(confirmation: String): Boolean = account.deleteAccount(confirmation)
 
-    /** SEC-1 "Confirm it's you": retries the export or deletion; true when the account was deleted. */
+    /** SEC-1 "Confirm it's you": retries the export, the download or the deletion. */
     suspend fun confirmReauth(
         email: String,
         password: String,
-    ): Boolean = account.confirmReauth(email, password)
+    ): ReauthOutcome = account.confirmReauth(email, password)
 
     fun dismissReauth() = account.dismissReauth()
 

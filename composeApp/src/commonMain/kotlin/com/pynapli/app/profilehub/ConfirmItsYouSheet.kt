@@ -28,8 +28,13 @@ import com.pynapli.app.design.PynapliSheetTitle
 import com.pynapli.app.design.handCursor
 
 /**
- * SEC-1 step-up for Data export and Delete account: the server wants the account's email and
- * password before it acts on a session alone. Nothing typed here is kept after the sheet closes.
+ * SEC-1 step-up for Data export (requesting and downloading) and Delete account: the server wants the
+ * account's email and password before it acts on a session alone. Nothing typed here is kept after the
+ * sheet closes. Screen-protected (FLAG_SECURE on Android) while shown.
+ *
+ * [freshSignInRequired] (SEC-1 review): the account has no password and its sign-in is too old
+ * (RECENT_SIGN_IN_REQUIRED). There is nothing to type, so the sheet says so and offers "Sign in again"
+ * ([onSignInAgain]: sign out, back to sign-in), which never retries the action.
  */
 @Composable
 internal fun ConfirmItsYouSheet(
@@ -38,6 +43,8 @@ internal fun ConfirmItsYouSheet(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onConfirm: (email: String, password: String) -> Unit,
+    freshSignInRequired: Boolean = false,
+    onSignInAgain: () -> Unit = {},
 ) {
     PynapliBottomSheet(
         onDismiss = { if (!isSubmitting) onDismiss() },
@@ -45,14 +52,50 @@ internal fun ConfirmItsYouSheet(
         secure = true,
     ) {
         PynapliSheetColumn {
-            PynapliSheetTitle("Confirm it's you")
-            ConfirmItsYouForm(
-                actionLabel = actionLabel,
-                isSubmitting = isSubmitting,
-                errorMessage = errorMessage,
-                onCancel = onDismiss,
-                onConfirm = onConfirm,
-            )
+            PynapliSheetTitle(if (freshSignInRequired) "Sign in again to continue" else "Confirm it's you")
+            if (freshSignInRequired) {
+                SignInAgainPrompt(onCancel = onDismiss, onSignInAgain = onSignInAgain)
+            } else {
+                ConfirmItsYouForm(
+                    actionLabel = actionLabel,
+                    isSubmitting = isSubmitting,
+                    errorMessage = errorMessage,
+                    onCancel = onDismiss,
+                    onConfirm = onConfirm,
+                )
+            }
+        }
+    }
+}
+
+/** RECENT_SIGN_IN_REQUIRED: explains the fresh sign-in and offers it. */
+@Composable
+private fun SignInAgainPrompt(
+    onCancel: () -> Unit,
+    onSignInAgain: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text =
+                "For your security, this needs a recent sign-in. Sign in again with Google or Apple, " +
+                    "then come back here within 10 minutes to try again.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("sign-in-again-message"),
+        )
+        PynapliSheetActionRow {
+            TextButton(onClick = onCancel, modifier = Modifier.handCursor()) {
+                Text("Cancel")
+            }
+            Button(
+                onClick = onSignInAgain,
+                modifier =
+                    Modifier
+                        .testTag("sign-in-again")
+                        .handCursor(),
+            ) {
+                Text("Sign in again")
+            }
         }
     }
 }

@@ -58,6 +58,8 @@ class ApiProfileHubRepository(
 
     override suspend fun requestDataExport(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = apiClient.requestDataExport(reauth)
 
+    override suspend fun requestDataExportLink(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = apiClient.requestDataExportLink(reauth)
+
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> = apiClient.deleteAccount(request)
 
     override suspend fun changePassword(request: PasswordChangeDto): AppResult<PasswordChangedDto> = apiClient.changePassword(request)
