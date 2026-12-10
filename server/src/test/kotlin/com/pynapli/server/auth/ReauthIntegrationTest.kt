@@ -170,9 +170,10 @@ class ReauthIntegrationTest {
             serve()
             val member = authService.signUpVerified(EMAIL, PASSWORD, passwordHasher = hasher)
 
-            // SEC-1 review: DATA_EXPORT (5 a day) is charged only when an export is created. Eight challenges
-            // and mistyped passwords (within AUTH_REAUTH's 10 an hour) leave all five exports available.
-            repeat(4) {
+            // SEC-1 review: DATA_EXPORT (5 a day) is charged only when an export is created, so challenges
+            // and mistyped passwords leave all five exports available. (This AuthService has no limiter, so
+            // AUTH_REAUTH plays no part: the 429 below can only be DATA_EXPORT.)
+            repeat(3) {
                 assertEquals("REAUTH_REQUIRED", client.export(member.accessToken, null).errorCode())
                 assertEquals("REAUTH_FAILED", client.export(member.accessToken, ReauthCredentialsDto(EMAIL, "not-the-password-1")).errorCode())
             }

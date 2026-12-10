@@ -79,9 +79,9 @@ Known residuals:
   without it cost the owner nothing. Issuance is capped per address (`AUTH_PASSWORD_RESET_ISSUE_HOURLY`
   10/h, `AUTH_PASSWORD_RESET_ISSUE_DAILY` 30/day), silently.
 - Accepted residual (founder decision, review round): an attacker spread over many networks can use up
-  an address's issuance caps, which delays the owner's reset by up to an hour at a time (a day at
-  most) but can never take the account over: each emailed code still needs its own handle and is
-  limited to 5 attempts at an 8-digit code. Support can help a member who is kept out.
+  an address's issuance caps (10 an hour, 30 a day), which delays the owner's reset for as long as
+  the attack is sustained but can never take the account over: each emailed code still needs its own
+  handle and is limited to 5 attempts at an 8-digit code.
 
 ## Signup Flow
 
