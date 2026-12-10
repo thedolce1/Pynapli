@@ -332,6 +332,9 @@ class ServerDependencies(
                     unmatchLookup =
                         com.pynapli.server.swipe
                             .JdbcUnmatchLookup(database.dataSource),
+                    // AC-8 (A21): online dots on Activity go through the Grid's presence gate.
+                    presenceService = core.presenceService,
+                    presenceVisibility = core.presenceVisibility,
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {

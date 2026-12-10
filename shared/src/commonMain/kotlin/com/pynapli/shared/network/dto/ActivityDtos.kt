@@ -31,6 +31,13 @@ data class ActivitySummaryDto(
     // every gated row together adds at most 1), and clients show a dot, never a number, on the Activity badge and
     // the Likes You heart.
     val countsCapped: Boolean = false,
+    // AC-8 (A15): the Requests badge types that had no count of their own (badgeCount always included them): open Psync
+    // invites and album grants. Never gated, so plain counts; clients draw the Requests pill's dot from them.
+    val psyncInviteCount: Int = 0,
+    val albumGrantedCount: Int = 0,
+    // AC-8 (A15): the Activity tab ("flirts" or "requests") holding the newest unseen badge row, the one latestBadgeOccurredAt
+    // dates; null when nothing is unseen. A tab name, never a count. Activity opens there when entered with no deep link.
+    val latestBadgeTab: String? = null,
 )
 
 /**
@@ -133,4 +140,7 @@ data class ActivityEventDto(
     val likeBackAvailable: Boolean? = null,
     // P-3b (likes only): the like is already answered by a match (every person on the row is matched).
     val matched: Boolean = false,
+    // AC-8 (A21): the actor is online now, through the Grid's presence gate (Grid-visible, not incognito, not hidden
+    // while travelling, not quarantined; blocked and hiding actors never reach the feed). Never a time or a place.
+    val actorOnline: Boolean = false,
 )

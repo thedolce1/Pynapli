@@ -38,6 +38,10 @@ class ActivityService(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
     // Unmatch (S2-1): an unmatched pair can't flirt or request albums; late side effects stay out.
     unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
+    // AC-8 (A21): the actor's online dot, through the Grid's presence gate (core.presenceVisibility). Without both,
+    // nobody shows online.
+    presenceService: com.pynapli.server.presence.PresenceService? = null,
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val seenBroadcaster: ActivityBroadcaster? = activityBroadcaster
 
@@ -64,6 +68,8 @@ class ActivityService(
             cursorCodec = cursorCodec,
             contactBlockVisibility = contactBlockVisibility,
             mediaImages = mediaImages,
+            presenceService = presenceService,
+            presenceVisibility = presenceVisibility,
         )
     private val managementActions =
         ActivityManagementActions(

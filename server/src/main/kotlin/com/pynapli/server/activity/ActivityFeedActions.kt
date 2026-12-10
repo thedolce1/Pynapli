@@ -2,11 +2,14 @@ package com.pynapli.server.activity
 
 import com.pynapli.server.media.MediaAssetUrlResolver
 import com.pynapli.server.media.forAssetsOrOriginals
+import com.pynapli.server.presence.PresenceService
+import com.pynapli.server.presence.PresenceVisibility
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.EntitlementPolicy
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.ActivityFeedResponseDto
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 internal class ActivityFeedActions(
@@ -18,6 +21,9 @@ internal class ActivityFeedActions(
     private val cursorCodec: ActivityCursorCodec,
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     private val mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
+    // AC-8 (A21): the online dot on rows and tiles, through the Grid's presence gate. Both or nobody shows online.
+    private val presenceService: PresenceService? = null,
+    private val presenceVisibility: PresenceVisibility? = null,
 ) {
     suspend fun listActivity(
         recipientUserId: UUID,
@@ -173,8 +179,10 @@ internal class ActivityFeedActions(
         val hasGated = revealWindow?.hasMore == true && gatedPage
         val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
+        // A21: only for the rows served, which are already past blocks, "hide from people you know", risk and the reveal.
+        val onlineActorIds = onlineActorIdsFor(rows.map { it.actorUserId })
         return ActivityFeedResponseDto(
-            items = rows.map { it.toDto(mediaAssetUrlResolver, images) },
+            items = rows.map { it.toDto(mediaAssetUrlResolver, images).copy(actorOnline = it.actorUserId in onlineActorIds) },
             nextCursor = nextCursor,
             entitlementTier = policy.tier,
             revealLimit = if (policy.fullActivityReveal) null else policy.activityRevealLimit,
@@ -185,6 +193,27 @@ internal class ActivityFeedActions(
             // gated rows included, so opening Flirts on a capped plan clears the badge.
             seenThrough = seenThrough?.toString(),
         )
+    }
+
+    /**
+     * AC-8 (A21): which of [actorIds] show online: online in Redis now AND past the Grid's presence gate
+     * ([PresenceVisibility] for the Grid: active, profile visible, Grid-visible, not incognito, not hidden while
+     * travelling, not quarantined), so Activity never shows a dot the Grid would hide (as onlineSwipeUserIdsFor does for
+     * Swipe). Fails closed: no presence service or gate, or any error, shows nobody online.
+     */
+    private suspend fun onlineActorIdsFor(actorIds: Collection<UUID>): Set<UUID> {
+        val service = presenceService ?: return emptySet()
+        val gate = presenceVisibility ?: return emptySet()
+        val distinct = actorIds.distinct()
+        if (distinct.isEmpty()) return emptySet()
+        return try {
+            val online = service.onlineUserIds(distinct)
+            if (online.isEmpty()) emptySet() else online intersect gate.broadcastableAmong(online)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
     }
 
     /**

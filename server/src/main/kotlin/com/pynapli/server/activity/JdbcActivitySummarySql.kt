@@ -30,6 +30,13 @@ internal object JdbcActivitySummarySql {
 
     private val badgeTypes: String = sqlList(ActivityBadgeRules.BADGE_EVENT_TYPES)
 
+    /**
+     * AC-8 (A15): the badge types each client tab clears, for the newest unseen row per tab (latest_badge_tab): Flirts
+     * holds the flirt and like columns, Requests the rest. Views never badge.
+     */
+    val FLIRTS_BADGE_TYPES: Set<String> = BADGE_COUNT_COLUMNS.getValue("flirt_count") + BADGE_COUNT_COLUMNS.getValue("like_count")
+    val REQUESTS_BADGE_TYPES: Set<String> = ActivityBadgeRules.BADGE_EVENT_TYPES - FLIRTS_BADGE_TYPES
+
     private val revealedCountColumns: String =
         listOf("flirt_count", "like_count").joinToString(",\n") { column ->
             val types = BADGE_COUNT_COLUMNS.getValue(column)
@@ -128,7 +135,10 @@ internal object JdbcActivitySummarySql {
         -- the window's event ids; empty when nothing is capped). The rest of each count is gated and reaches the
         -- member as at most one (ActivityManagementActions).
         $revealedCountColumns,
-        MAX(occurred_at) FILTER (WHERE event_type IN ($badgeTypes) AND $BADGE_ROW) AS latest_badge_occurred_at
+        MAX(occurred_at) FILTER (WHERE event_type IN ($badgeTypes) AND $BADGE_ROW) AS latest_badge_occurred_at,
+        -- AC-8 (A15): the newest unseen badge row per client tab; only which tab is newer leaves the server.
+        MAX(occurred_at) FILTER (WHERE event_type IN (${sqlList(FLIRTS_BADGE_TYPES)}) AND $BADGE_ROW) AS latest_flirts_badge_at,
+        MAX(occurred_at) FILTER (WHERE event_type IN (${sqlList(REQUESTS_BADGE_TYPES)}) AND $BADGE_ROW) AS latest_requests_badge_at
         FROM visible_events
         """.trimIndent()
 }

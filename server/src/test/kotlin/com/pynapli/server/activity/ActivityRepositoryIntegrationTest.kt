@@ -331,6 +331,11 @@ class ActivityRepositoryIntegrationTest {
             // flirt + 2 likes + pending album request + partner invite; the visible match is not in it.
             assertEquals(5, summary.badgeCount)
             assertEquals(Instant.parse("2026-05-18T14:06:00Z"), summary.latestBadgeOccurredAt)
+            // AC-8 (A15): the newest unseen badge row per tab, the blocked actor's later flirt and the approved request
+            // left out; the partner invite (Requests) is the newest.
+            assertEquals(Instant.parse("2026-05-18T14:03:00Z"), summary.latestFlirtsBadgeAt)
+            assertEquals(Instant.parse("2026-05-18T14:06:00Z"), summary.latestRequestsBadgeAt)
+            assertEquals("requests", summary.latestBadgeTab)
         }
 
     @Test

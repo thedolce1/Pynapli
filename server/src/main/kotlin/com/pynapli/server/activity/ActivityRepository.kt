@@ -202,7 +202,25 @@ data class ActivitySummaryRecord(
     // AC-2 badges (capped counts): the unseen flirts and likes inside the reveal window the summary was asked about.
     val revealedFlirtCount: Int = 0,
     val revealedLikeCount: Int = 0,
+    // AC-8 (A15): the newest unseen badge row on the Flirts and on the Requests tab (server-internal: the summary says
+    // only which tab is newer, ActivitySummaryDto.latestBadgeTab).
+    val latestFlirtsBadgeAt: Instant? = null,
+    val latestRequestsBadgeAt: Instant? = null,
 ) {
+    /** AC-8 (A15): the client tab holding the newest unseen badge row ("flirts" on a tie), or null when nothing is unseen. */
+    val latestBadgeTab: String?
+        get() {
+            val flirts = latestFlirtsBadgeAt
+            val requests = latestRequestsBadgeAt
+            return when {
+                flirts == null && requests == null -> null
+                requests == null -> ActivityFeedTab.FLIRTS.value
+                flirts == null -> ActivityFeedTab.REQUESTS.value
+                flirts >= requests -> ActivityFeedTab.FLIRTS.value
+                else -> ActivityFeedTab.REQUESTS.value
+            }
+        }
+
     // Matches are not in the badge: Activity has no Matches tab (they live in the Messages
     // new-matches rail), so no client loads a match row to mark it seen and it would never clear.
     // One term per JdbcActivitySummarySql.BADGE_COUNT_COLUMNS entry.
