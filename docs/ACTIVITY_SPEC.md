@@ -748,8 +748,13 @@ Avoid:
   Activity" is in the More menu of the profile sheet opened from an Activity row or tile (and a Requests
   row keeps its X). The row leaves at once and "Removed from Activity · Undo" shows for 5 s. The server has
   no undismiss, so the dismiss is sent only after the window; a refresh in the window never brings the row
-  back, a second removal sends the first at once, a failed dismiss puts the row back, and sign-out sends
-  nothing. A dismissed row keeps its reveal slot (AC-2), so the delay reveals nobody. Proof:
+  back (nor does one read just before the dismiss landed: dismissed ids stay filtered until sign-out), a second
+  removal sends the first at once, a dismiss that finds the row already gone (another device, a block, a
+  deletion) counts as done, any other failed dismiss puts the row back, and sign-out sends nothing. The Undo bar
+  overlays the bottom of the content like a snackbar (no reflow; the lists keep room below their last row while
+  it shows), is a polite live region, and shows only on the tab the removal came from (on another tab the
+  removal stays pending and still commits when the window ends). The six locked wall tiles are hidden from
+  screen readers; the labelled unlock banner is the one target. A dismissed row keeps its reveal slot (AC-2), so the delay reveals nobody. Proof:
   `ActivityStateHolderTest`, `ActivityRemoveUndoInteractionTest`.
 - [x] Views require full profile opening.
 - [x] Grid impressions do not count as views.

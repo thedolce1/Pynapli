@@ -1,7 +1,10 @@
 package com.pynapli.app.activity
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
@@ -15,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliContentWidth
@@ -131,97 +135,106 @@ private fun ActivityScreenContent(
             message = state.actionFeedback ?: state.errorMessage?.takeIf { state.items.isNotEmpty() || showsGatedWall },
             isError = state.actionFeedback == null && state.errorMessage != null,
         )
-        state.undoableRemoval?.let {
-            ActivityUndoBar(onUndo = onUndoRemoval)
-        }
-
-        when {
-            state.isLoading && state.items.isEmpty() && !showsGatedWall -> {
-                // Match the loading shape to the selected tab: FOMO tabs render the Grid's 3-up
-                // cards, the Requests tab renders a list, so the skeleton dissolves into the content.
-                if (state.selectedTab.isFomoGridTab()) {
-                    PynapliGridSkeleton(
-                        columns = 3,
-                        rows = 4,
-                        modifier = Modifier.fillMaxSize(),
-                        tileAspectRatio = 1f,
-                        tileShape = PynapliShape.SmallShape,
-                        gap = 4.dp,
-                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
-                    )
-                } else {
-                    PynapliListSkeleton(modifier = Modifier.fillMaxSize())
-                }
-            }
-
-            state.errorMessage != null && state.items.isEmpty() && !showsGatedWall -> {
-                PynapliErrorState(
-                    title = "Couldn't load activity",
-                    message = state.errorMessage,
-                    onRetry = onRefresh,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            state.items.isEmpty() && !showsGatedWall ->
-                EmptyActivityState(
-                    label = state.selectedTab.emptyLabel(),
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-            state.selectedTab.isFomoGridTab() -> {
-                ActivityFomoGrid(
-                    items = state.items,
-                    hasGated = state.hasGated,
-                    upsellCopy = state.upsellCopy,
-                    nextCursor = state.nextCursor,
-                    isLoadingMore = state.isLoadingMore,
-                    distanceUnit = distanceUnit,
-                    onTileClick = onOpenProfile,
-                    onOpenStore = onOpenStore,
-                    onLoadMore = onLoadMore,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            else -> {
-                // Requests: never gated (AC-2 A1), so no wall here.
-                var revealed by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { revealed = true }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(
-                        items = state.items,
-                        key = { _, item -> item.eventId },
-                    ) { index, item ->
-                        ActivityRow(
-                            item = item,
-                            pendingAction = state.pendingAlbumActionEventId == item.eventId,
-                            albumReviewExpanded = expandedAlbumReviewEventId == item.eventId,
-                            distanceUnit = distanceUnit,
-                            onReviewAlbumRequest = onReviewAlbumRequest,
-                            onAlbumRequestDecision = onAlbumRequestDecision,
-                            onOpenMatch = onOpenMatch,
-                            onOpenPartnerChatInvite = onOpenPartnerChatInvite,
-                            onOpenPsync = onOpenPsync,
-                            onLikeBack = onLikeBack,
-                            likedBackEventIds = likedBackEventIds,
-                            onRemoveEvent = onRemoveEvent,
-                            onOpenProfile = onOpenProfile,
-                            modifier = Modifier.pynapliEntrance(visible = revealed, index = index),
+        // AC-7 (A20): the Undo bar overlays the content like a snackbar, so the grid or list never shifts under a
+        // reaching thumb; while it shows, the lists reserve room below their last row so it never hides one.
+        val contentBottomInset = if (state.showsUndoBar) ActivityUndoBarReservedHeight else 0.dp
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                state.isLoading && state.items.isEmpty() && !showsGatedWall -> {
+                    // Match the loading shape to the selected tab: FOMO tabs render the Grid's 3-up
+                    // cards, the Requests tab renders a list, so the skeleton dissolves into the content.
+                    if (state.selectedTab.isFomoGridTab()) {
+                        PynapliGridSkeleton(
+                            columns = 3,
+                            rows = 4,
+                            modifier = Modifier.fillMaxSize(),
+                            tileAspectRatio = 1f,
+                            tileShape = PynapliShape.SmallShape,
+                            gap = 4.dp,
+                            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    } else {
+                        PynapliListSkeleton(modifier = Modifier.fillMaxSize())
                     }
-                    if (state.nextCursor != null) {
-                        item(key = "activity-load-more") {
-                            ActivityLoadMoreRow(
-                                loading = state.isLoadingMore,
-                                onLoadMore = onLoadMore,
+                }
+
+                state.errorMessage != null && state.items.isEmpty() && !showsGatedWall -> {
+                    PynapliErrorState(
+                        title = "Couldn't load activity",
+                        message = state.errorMessage,
+                        onRetry = onRefresh,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                state.items.isEmpty() && !showsGatedWall ->
+                    EmptyActivityState(
+                        label = state.selectedTab.emptyLabel(),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                state.selectedTab.isFomoGridTab() -> {
+                    ActivityFomoGrid(
+                        items = state.items,
+                        hasGated = state.hasGated,
+                        upsellCopy = state.upsellCopy,
+                        nextCursor = state.nextCursor,
+                        isLoadingMore = state.isLoadingMore,
+                        distanceUnit = distanceUnit,
+                        onTileClick = onOpenProfile,
+                        onOpenStore = onOpenStore,
+                        onLoadMore = onLoadMore,
+                        bottomInset = contentBottomInset,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                else -> {
+                    // Requests: never gated (AC-2 A1), so no wall here.
+                    var revealed by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { revealed = true }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = contentBottomInset),
+                    ) {
+                        itemsIndexed(
+                            items = state.items,
+                            key = { _, item -> item.eventId },
+                        ) { index, item ->
+                            ActivityRow(
+                                item = item,
+                                pendingAction = state.pendingAlbumActionEventId == item.eventId,
+                                albumReviewExpanded = expandedAlbumReviewEventId == item.eventId,
+                                distanceUnit = distanceUnit,
+                                onReviewAlbumRequest = onReviewAlbumRequest,
+                                onAlbumRequestDecision = onAlbumRequestDecision,
+                                onOpenMatch = onOpenMatch,
+                                onOpenPartnerChatInvite = onOpenPartnerChatInvite,
+                                onOpenPsync = onOpenPsync,
+                                onLikeBack = onLikeBack,
+                                likedBackEventIds = likedBackEventIds,
+                                onRemoveEvent = onRemoveEvent,
+                                onOpenProfile = onOpenProfile,
+                                modifier = Modifier.pynapliEntrance(visible = revealed, index = index),
                             )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                        }
+                        if (state.nextCursor != null) {
+                            item(key = "activity-load-more") {
+                                ActivityLoadMoreRow(
+                                    loading = state.isLoadingMore,
+                                    onLoadMore = onLoadMore,
+                                )
+                            }
                         }
                     }
                 }
+            }
+            if (state.showsUndoBar) {
+                ActivityUndoBar(
+                    onUndo = onUndoRemoval,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                )
             }
         }
     }

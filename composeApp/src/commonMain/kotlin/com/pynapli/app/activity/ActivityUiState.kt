@@ -22,9 +22,15 @@ data class ActivityUiState(
     val pendingAlbumActionEventId: String? = null,
     // AC-7 (A20): the row just removed from Activity and still undoable (its server call waits out the window).
     val undoableRemoval: ActivityEventDto? = null,
+    // The tab that removal came from: the Undo bar shows only there (on another tab the removal stays pending).
+    val undoableRemovalTab: ActivityTabUi? = null,
     val actionFeedback: String? = null,
     val errorMessage: String? = null,
 ) {
+    /** AC-7 (A20): the Undo bar is up: a removal is still undoable and the member is on the tab it came from. */
+    val showsUndoBar: Boolean
+        get() = undoableRemoval != null && undoableRemovalTab == selectedTab
+
     /** AC-7 (A19): the gated wall's tier-aware upsell copy for the selected tab. */
     val upsellCopy: ActivityUpsellCopy
         get() = activityUpsellCopy(selectedTab, entitlementTier)

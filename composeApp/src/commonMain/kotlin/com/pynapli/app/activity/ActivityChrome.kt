@@ -20,6 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,21 +58,29 @@ internal fun ActivityInlineMessage(
 
 internal const val ACTIVITY_UNDO_BAR_TAG = "activity-undo-bar"
 
+/** AC-7 (A20): the room the lists keep below their last row while the overlaid Undo bar shows. */
+internal val ActivityUndoBarReservedHeight = 72.dp
+
 /**
  * AC-7 (A20): "Removed from Activity · Undo" while the removal can still be undone (the holder's window). The app
- * has no snackbar host, so it sits in Activity's own message slot under the tabs.
+ * has no snackbar host, so Activity overlays it at the bottom of its content like one (it never reflows the list).
  */
 @Composable
-internal fun ActivityUndoBar(onUndo: () -> Unit) {
+internal fun ActivityUndoBar(
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
                 .clip(PynapliShape.CardShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f), PynapliShape.CardShape)
                 .padding(start = 14.dp, end = 4.dp)
+                // Announced when it appears (TalkBack, VoiceOver), so the short Undo window is reachable without sight.
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(ACTIVITY_UNDO_BAR_TAG),
         verticalAlignment = Alignment.CenterVertically,
     ) {

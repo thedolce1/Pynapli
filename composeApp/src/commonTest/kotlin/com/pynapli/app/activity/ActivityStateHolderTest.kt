@@ -748,6 +748,99 @@ class ActivityStateHolderTest {
         }
 
     @Test
+    fun aDismissThatFindsTheRowAlreadyGoneCountsAsDone() =
+        runTest {
+            // Dismissed on another device, the actor blocked or deleted, moderation: the server has no such row.
+            for (code in listOf("ACTIVITY_EVENT_NOT_FOUND", "HTTP_404")) {
+                val kept = activityEvent(eventId = "event-1")
+                val removed = activityEvent(eventId = "event-2")
+                val repository =
+                    FakeActivityFeedRepository(
+                        result = AppResult.Success(ActivityFeedUi(items = listOf(kept, removed))),
+                    )
+                repository.dismissResult = AppResult.Failure(AppError(code = code, message = "Activity item was not found."))
+                val stateHolder = ActivityStateHolder(repository)
+                stateHolder.load()
+                val summariesBefore = repository.summaryCalls
+
+                launch { stateHolder.removeFromActivity("event-2") }
+                testScheduler.advanceUntilIdle()
+
+                assertEquals(listOf("event-2"), repository.dismissCalls, code)
+                assertEquals(listOf(kept), stateHolder.state.value.items, "$code: the row stays gone")
+                assertNull(stateHolder.state.value.errorMessage, "$code: no error")
+                assertTrue(repository.summaryCalls > summariesBefore, "$code: the summary is refetched")
+            }
+        }
+
+    @Test
+    fun aCommittedRemovalStaysOutOfAStaleRefreshOrPage() =
+        runTest {
+            // A refresh or page read just before the dismiss landed still serves the row.
+            val kept = activityEvent(eventId = "event-1")
+            val removed = activityEvent(eventId = "event-2")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(kept, removed), nextCursor = "page-2")),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("event-2"), repository.dismissCalls)
+
+            stateHolder.load()
+            assertEquals(listOf(kept), stateHolder.state.value.items, "a stale refresh never brings it back")
+            stateHolder.loadMore()
+            assertEquals(listOf(kept), stateHolder.state.value.items, "nor does a stale page")
+            stateHolder.refreshSilently()
+            assertEquals(listOf(kept), stateHolder.state.value.items)
+
+            // Sign-out ends the session's filter.
+            stateHolder.reset()
+            stateHolder.load()
+            assertEquals(listOf(kept, removed), stateHolder.state.value.items)
+        }
+
+    @Test
+    fun theUndoBarShowsOnlyOnTheRemovalsTabAndTheRemovalStillCommits() =
+        runTest {
+            val kept = activityEvent(eventId = "event-1")
+            val removed = activityEvent(eventId = "event-2")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(kept, removed))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.runCurrent()
+            assertEquals(ActivityTabUi.Flirts, stateHolder.state.value.undoableRemovalTab)
+            assertTrue(stateHolder.state.value.showsUndoBar)
+
+            // On another tab the removal stays pending, without the bar (Undo there would restore out of sight).
+            stateHolder.selectTab(ActivityTabUi.Views)
+            assertFalse(stateHolder.state.value.showsUndoBar)
+            assertEquals(removed, stateHolder.state.value.undoableRemoval)
+            assertEquals(emptyList(), repository.dismissCalls)
+
+            // Back on its tab within the window, the bar is back.
+            stateHolder.selectTab(ActivityTabUi.Flirts)
+            assertTrue(stateHolder.state.value.showsUndoBar)
+            assertEquals(listOf(kept), stateHolder.state.value.items)
+
+            stateHolder.selectTab(ActivityTabUi.Views)
+            testScheduler.advanceTimeBy(ActivityStateHolder.REMOVE_UNDO_WINDOW + 1.seconds)
+            testScheduler.runCurrent()
+            assertEquals(listOf("event-2"), repository.dismissCalls, "the window ending commits it")
+            assertNull(stateHolder.state.value.undoableRemoval)
+            assertNull(stateHolder.state.value.undoableRemovalTab)
+            assertFalse(stateHolder.state.value.showsUndoBar)
+        }
+
+    @Test
     fun signingOutDuringTheWindowSendsNothingForTheOldSession() =
         runTest {
             val removed = activityEvent(eventId = "event-1")

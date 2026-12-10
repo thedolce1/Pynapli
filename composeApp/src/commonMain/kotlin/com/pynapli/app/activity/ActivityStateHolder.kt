@@ -1,6 +1,7 @@
 package com.pynapli.app.activity
 
 import com.pynapli.shared.activity.ActivityBadgeRules
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ActivityDeltaDto
 import com.pynapli.shared.network.dto.ActivityEventDto
@@ -42,7 +43,10 @@ import kotlin.time.TimeSource
  *
  * AC-7 (A20): "Remove from Activity" hides the row at once and offers Undo for [undoWindow]. The server has no
  * undismiss, so the dismiss call waits out the window (a dismissed row keeps its reveal slot, AC-2 A2, so the
- * delay reveals nobody); a refresh meanwhile never brings the row back.
+ * delay reveals nobody); a refresh meanwhile never brings the row back, nor does one that read the feed just
+ * before the dismiss landed (committed ids stay filtered for the session). A dismiss that finds the row already
+ * gone (dismissed on another device, the actor blocked or deleted) counts as done. The Undo bar shows only on the
+ * tab the removal came from; on another tab the removal stays pending and still commits when the window ends.
  */
 class ActivityStateHolder(
     private val repository: ActivityFeedRepository,
@@ -83,6 +87,10 @@ class ActivityStateHolder(
     // every refresh, page and cached tab until it has).
     private var pendingRemoval: PendingRemoval? = null
     private val removingEventIds = mutableSetOf<String>()
+
+    // AC-7 (A20): rows whose dismiss landed this session. A refresh or page read just before the dismiss committed
+    // can still serve them, so they stay filtered until sign-out (a dismissed row never comes back on the server).
+    private val dismissedEventIds = mutableSetOf<String>()
     private var removalToken = 0L
 
     /** The member opened Activity (or asked for a refresh): load the selected tab and mark it seen. */
@@ -160,6 +168,7 @@ class ActivityStateHolder(
         badgeBaselined = false
         pendingRemoval = null
         removingEventIds.clear()
+        dismissedEventIds.clear()
         _state.value = ActivityUiState()
     }
 
@@ -461,6 +470,7 @@ class ActivityStateHolder(
             existing.copy(
                 items = existing.items.filterNot { it.eventId == eventId },
                 undoableRemoval = item,
+                undoableRemovalTab = removal.tab,
                 actionFeedback = null,
                 errorMessage = null,
             )
@@ -472,7 +482,7 @@ class ActivityStateHolder(
             if (pendingRemoval?.token == removal.token) {
                 pendingRemoval = null
                 _state.update { existing ->
-                    if (existing.undoableRemoval?.eventId == eventId) existing.copy(undoableRemoval = null) else existing
+                    if (existing.undoableRemoval?.eventId == eventId) existing.withoutUndo() else existing
                 }
                 withContext(NonCancellable) { commitRemoval(removal) }
             }
@@ -485,7 +495,7 @@ class ActivityStateHolder(
         pendingRemoval = null
         removingEventIds -= removal.item.eventId
         restoreRemoved(removal)
-        _state.update { it.copy(undoableRemoval = null) }
+        _state.update { it.withoutUndo() }
     }
 
     private suspend fun commitRemoval(removal: PendingRemoval) {
@@ -493,12 +503,15 @@ class ActivityStateHolder(
         val result = repository.dismissActivityEvent(removal.item.eventId)
         if (removal.epoch != sessionEpoch) return
         removingEventIds -= removal.item.eventId
-        when (result) {
-            is AppResult.Success -> refreshSummary(surfaceErrors = false, announce = false)
-            is AppResult.Failure -> {
-                restoreRemoved(removal)
-                _state.update { it.copy(errorMessage = result.error.message) }
-            }
+        // Already gone on the server (dismissed on another device, the actor blocked or deleted, moderation): the
+        // member's intent holds, so it counts as done; only a transport or server failure puts the row back.
+        val dismissed = result is AppResult.Success || (result is AppResult.Failure && result.error.isNotFound())
+        if (dismissed) {
+            dismissedEventIds += removal.item.eventId
+            refreshSummary(surfaceErrors = false, announce = false)
+        } else if (result is AppResult.Failure) {
+            restoreRemoved(removal)
+            _state.update { it.copy(errorMessage = result.error.message) }
         }
     }
 
@@ -521,7 +534,12 @@ class ActivityStateHolder(
         }
     }
 
-    private fun List<ActivityEventDto>.withoutRemoving(): List<ActivityEventDto> = if (removingEventIds.isEmpty()) this else filterNot { it.eventId in removingEventIds }
+    private fun List<ActivityEventDto>.withoutRemoving(): List<ActivityEventDto> =
+        if (removingEventIds.isEmpty() && dismissedEventIds.isEmpty()) {
+            this
+        } else {
+            filterNot { it.eventId in removingEventIds || it.eventId in dismissedEventIds }
+        }
 
     private suspend fun markTabSeen(
         tab: ActivityTabUi,
@@ -619,6 +637,14 @@ private class PendingRemoval(
     val token: Long,
     val epoch: Int,
 )
+
+private fun ActivityUiState.withoutUndo(): ActivityUiState = copy(undoableRemoval = null, undoableRemovalTab = null)
+
+/** AC-7 (A20): the dismiss found no such row: it is already gone on the server. */
+private fun AppError.isNotFound(): Boolean = code == ACTIVITY_EVENT_NOT_FOUND_CODE || code == HTTP_NOT_FOUND_CODE
+
+private const val ACTIVITY_EVENT_NOT_FOUND_CODE = "ACTIVITY_EVENT_NOT_FOUND"
+private const val HTTP_NOT_FOUND_CODE = "HTTP_404"
 
 private fun List<ActivityEventDto>.inserting(
     index: Int,

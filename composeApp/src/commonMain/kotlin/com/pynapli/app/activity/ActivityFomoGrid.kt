@@ -29,9 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPlaceholderGradients
@@ -79,6 +81,8 @@ internal fun ActivityFomoGrid(
     onTileClick: (ActivityEventDto) -> Unit,
     onOpenStore: () -> Unit,
     onLoadMore: () -> Unit,
+    // AC-7 (A20): extra room below the last row while the overlaid Undo bar shows.
+    bottomInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     // Same column rule as the discovery grid (3-up on phone-width panes, adaptive at the Grid's
@@ -93,7 +97,7 @@ internal fun ActivityFomoGrid(
         LazyVerticalGrid(
             columns = columns,
             modifier = Modifier.fillMaxSize().testTag(ActivityFomoTags.GRID),
-            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp + bottomInset),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -206,9 +210,12 @@ private fun ActivityLockedTile(onClick: () -> Unit) {
                 .clip(PynapliShape.SmallShape)
                 .background(PynapliPlaceholderGradients.neutralTile)
                 .border(1.dp, PynapliColors.BorderSoft, PynapliShape.SmallShape)
+                .testTag(ActivityFomoTags.LOCKED_TILE)
+                // Hidden from screen readers: the labelled unlock banner above is the one way to the plans, and
+                // six unnamed buttons would read as a count. The tag stays (before the clear) for tests.
+                .clearAndSetSemantics {}
                 .handCursor()
-                .clickable(onClick = onClick)
-                .testTag(ActivityFomoTags.LOCKED_TILE),
+                .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
