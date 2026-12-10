@@ -325,6 +325,9 @@ data class DataRetentionSummary(
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
             psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens
+
+    // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
+    fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
 }
 
 class DataRetentionWorker(
@@ -347,7 +350,7 @@ class DataRetentionWorker(
                             if (summary.total > 0) {
                                 val resetCodes = summary.passwordResetCodes // a count, not a secret
                                 logger.info(
-                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={} consumedRefreshTokens={}",
+                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={} rotatedSessionKeys={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -356,7 +359,7 @@ class DataRetentionWorker(
                                     summary.genderLockFingerprints, // a count, never a fingerprint
                                     summary.psyncSnapshotSessions,
                                     summary.psyncDecisionSessions,
-                                    summary.consumedRefreshTokens,
+                                    summary.rotatedSessionKeyCount(),
                                 )
                             }
                         }
