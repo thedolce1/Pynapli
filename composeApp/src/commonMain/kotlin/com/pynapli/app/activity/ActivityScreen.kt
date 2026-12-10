@@ -33,6 +33,7 @@ import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.pynapliEntrance
 import com.pynapli.app.grid.GridPullToRefresh
+import com.pynapli.app.time.rememberNowMillis
 import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.settings.AppSettings
 import kotlinx.coroutines.launch
@@ -56,6 +57,8 @@ fun ActivityScreen(
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
+    // A13: one clock for every row and tile's "how long ago", ticking each minute only while Activity is in front.
+    val nowMillis = rememberNowMillis(active = appVisible)
 
     // Activity in front of a visible app: no banner, and what arrives is marked seen. Opening it (or coming back to
     // it) loads the tab and marks it seen, which clears its part of the badge.
@@ -92,6 +95,7 @@ fun ActivityScreen(
         onPullRefresh = { scope.launch { stateHolder.pullToRefresh() } },
         onOpenStore = onOpenStore,
         distanceUnit = distanceUnit,
+        nowMillis = nowMillis,
         modifier = modifier,
     )
 }
@@ -114,6 +118,7 @@ private fun ActivityScreenContent(
     onPullRefresh: () -> Unit,
     onOpenStore: () -> Unit,
     distanceUnit: String,
+    nowMillis: Long,
     modifier: Modifier = Modifier,
 ) {
     // AC-7 (A12): a gated Likes You / Viewed Me tab always shows its wall, even with no revealed row (a Free member
@@ -194,6 +199,7 @@ private fun ActivityScreenContent(
                             nextCursor = state.nextCursor,
                             isLoadingMore = state.isLoadingMore,
                             distanceUnit = distanceUnit,
+                            nowMillis = nowMillis,
                             onTileClick = onOpenProfile,
                             onOpenStore = onOpenStore,
                             onLoadMore = onLoadMore,
@@ -226,6 +232,7 @@ private fun ActivityScreenContent(
                                     likedBackEventIds = likedBackEventIds,
                                     onRemoveEvent = onRemoveEvent,
                                     onOpenProfile = onOpenProfile,
+                                    nowMillis = nowMillis,
                                     modifier = Modifier.pynapliEntrance(visible = revealed, index = index),
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))

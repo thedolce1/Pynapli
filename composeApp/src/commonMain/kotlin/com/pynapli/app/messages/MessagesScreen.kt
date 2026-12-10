@@ -35,6 +35,8 @@ import com.pynapli.app.design.PynapliScreenHeader
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Refresh
 import com.pynapli.app.design.pynapliEntrance
+import com.pynapli.app.time.currentTimeMillis
+import com.pynapli.app.time.rememberNowMillis
 import com.pynapli.shared.network.dto.ConversationDto
 import kotlinx.coroutines.launch
 
@@ -46,9 +48,13 @@ fun MessagesScreen(
     profileImageUrl: String? = null,
     modifier: Modifier = Modifier,
     stateHolder: MessagesStateHolder,
+    // The app is visible: the rows' "how long ago" clock ticks only then.
+    appVisible: Boolean = true,
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
+    // A13: one clock for every row's "how long ago", moving on each minute while the inbox is open.
+    val nowMillis = rememberNowMillis(active = appVisible)
 
     LaunchedEffect(stateHolder) {
         stateHolder.load()
@@ -68,6 +74,7 @@ fun MessagesScreen(
         onDeclinePartnerInvite = { conversationId ->
             scope.launch { stateHolder.declinePartnerInvite(conversationId, viewerUserId) }
         },
+        nowMillis = nowMillis,
         modifier = modifier,
     )
 }
@@ -84,6 +91,7 @@ private fun MessagesScreenContent(
     onDeclinePartnerInvite: (String) -> Unit,
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
+    nowMillis: Long = currentTimeMillis(),
 ) {
     Column(
         modifier =
@@ -165,6 +173,7 @@ private fun MessagesScreenContent(
                                 onClick = { onThreadSelected(conversation) },
                                 onAcceptPartnerInvite = { onAcceptPartnerInvite(conversation.conversationId) },
                                 onDeclinePartnerInvite = { onDeclinePartnerInvite(conversation.conversationId) },
+                                nowMillis = nowMillis,
                                 modifier = Modifier.pynapliEntrance(visible = revealed, index = index),
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))

@@ -2,8 +2,10 @@ package com.pynapli.app.activity
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
@@ -11,7 +13,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,6 +31,7 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -342,9 +344,9 @@ class ActivityScreenInteractionTest {
             onNodeWithText("Requests").performClick()
             waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 3 }
 
-            onNodeWithTag(ActivityRowTags.row("album-1")).performTouchInput { click(percentOffset(0.1f, 0.2f)) }
-            onNodeWithTag(ActivityRowTags.row("invite-1")).performTouchInput { click(percentOffset(0.1f, 0.2f)) }
-            onNodeWithTag(ActivityRowTags.row("psync-1")).performTouchInput { click(percentOffset(0.1f, 0.2f)) }
+            onNodeWithTag(ActivityRowTags.openProfile("album-1")).performClick()
+            onNodeWithTag(ActivityRowTags.openProfile("invite-1")).performClick()
+            onNodeWithTag(ActivityRowTags.openProfile("psync-1")).performClick()
             assertEquals(listOf("album-1", "invite-1", "psync-1"), opened)
 
             // The row's own buttons take their own taps: Deny answers the request and opens no profile.
@@ -475,27 +477,41 @@ class ActivityScreenInteractionTest {
     @Test
     fun aProfileTheServerWontShowReadsAsAnErrorAndCanStillBeRemoved() =
         runComposeUiTest {
-            // AC-8 (A14): a row opens the profile only through the server's gated fetch; a refusal (blocked, hidden,
-            // gone) shows the server's message in the sheet, and the row can still be removed from Activity.
-            var removed = 0
-            val card =
-                com.pynapli.app.grid.GridProfileCardUi(
-                    id = "user-1",
-                    displayName = "Sam",
-                    thumbnailUrl = null,
-                    online = false,
-                    distanceLabel = null,
+            // AC-8 (A14): tapping a Requests row opens the profile only through the server's gated fetch
+            // (openFromActivity, the path every shell uses). A refusal (blocked, hidden, gone) shows the server's message
+            // in the sheet, and the row can still be removed from Activity.
+            val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album))),
                 )
+            val stateHolder = ActivityStateHolder(repository)
+            val refusedLoads = mutableListOf<String>()
+            val profiles =
+                com.pynapli.app.profile.ProfileDetailStateHolder(
+                    object : com.pynapli.app.profile.PublicProfileRepository by com.pynapli.app.profile.SamplePublicProfileRepository() {
+                        override suspend fun loadProfile(userId: String): AppResult<com.pynapli.shared.network.dto.PublicProfileDto> {
+                            refusedLoads += userId
+                            return AppResult.Failure(
+                                com.pynapli.shared.core.result
+                                    .AppError(code = "PROFILE_NOT_FOUND", message = "This profile isn't available."),
+                            )
+                        }
+                    },
+                )
+            val removed = mutableListOf<String>()
+
             setContent {
+                val scope = rememberCoroutineScope()
+                val profileState by profiles.state.collectAsState()
                 PynapliTheme(themeMode = "dark") {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(
+                            stateHolder = stateHolder,
+                            onOpenProfile = { event -> scope.launch { profiles.openFromActivity(event) } },
+                        )
                         com.pynapli.app.profile.ProfileDetailSheet(
-                            state =
-                                com.pynapli.app.profile.ProfileDetailUiState(
-                                    selectedCard = card,
-                                    errorMessage = "This profile isn't available.",
-                                    removableActivityEventId = "album-1",
-                                ),
+                            state = profileState,
                             onDismiss = {},
                             onMessage = {},
                             onSpark = {},
@@ -504,16 +520,69 @@ class ActivityScreenInteractionTest {
                             onHide = {},
                             onBlock = {},
                             onReport = { _, _ -> },
-                            onRemoveFromActivity = { removed += 1 },
+                            onRemoveFromActivity =
+                                profileState.removableActivityEventId?.let { eventId ->
+                                    { removed += eventId }
+                                },
                         )
                     }
                 }
             }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
 
+            onNodeWithTag(ActivityRowTags.openProfile("album-1")).performClick()
+            waitUntil(timeoutMillis = 5_000) { profiles.state.value.errorMessage != null }
+
+            assertEquals(listOf("album-1-actor"), refusedLoads)
+            assertEquals("album-1", profiles.state.value.removableActivityEventId)
             onNodeWithText("This profile isn't available.").assertExists()
             onNodeWithContentDescription("More options").performClick()
             onNodeWithText(REMOVE_FROM_ACTIVITY_LABEL).performClick()
-            assertEquals(1, removed)
+            assertEquals(listOf("album-1"), removed)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aTapOnADisabledRowButtonNeverOpensTheProfile() =
+        runComposeUiTest {
+            // AC-8 review: while a Deny/Grant is in flight both buttons read "..." and are disabled; tapping one does
+            // nothing (it used to fall through to the row and open the requester's profile over the list).
+            val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album))),
+                )
+            val gate = CompletableDeferred<Unit>()
+            repository.respondGate = gate
+            val stateHolder = ActivityStateHolder(repository)
+            val opened = mutableListOf<String>()
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder, onOpenProfile = { opened += it.eventId })
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
+
+            onNodeWithText("Grant").performClick()
+            waitUntil(timeoutMillis = 5_000) { "album-1" in stateHolder.state.value.pendingAlbumActionEventIds }
+            onAllNodesWithText("...").assertCountEquals(2)
+
+            onAllNodesWithText("...")[0].performClick()
+            onAllNodesWithText("...")[1].performClick()
+            waitForIdle()
+            assertEquals(emptyList(), opened)
+            assertEquals(listOf("album-1" to true), repository.respondCalls)
+
+            gate.complete(Unit)
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.pendingAlbumActionEventIds.isEmpty() }
+            assertEquals(emptyList(), opened)
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -842,11 +911,15 @@ private class StaticActivityScreenRepository(
         return AppResult.Success(DismissActivityEventResponseDto(eventId = eventId, dismissed = true))
     }
 
+    // When set, a decision waits for it (still in flight).
+    var respondGate: CompletableDeferred<Unit>? = null
+
     override suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
     ): AppResult<RespondAlbumAccessResponseDto> {
         respondCalls += eventId to approve
+        respondGate?.await()
         return AppResult.Success(
             RespondAlbumAccessResponseDto(
                 eventId = eventId,

@@ -29,6 +29,7 @@ import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Close
+import com.pynapli.app.time.currentTimeMillis
 import com.pynapli.app.time.relativeTimeLabel
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.ActivityEventDto
@@ -44,7 +45,13 @@ internal const val OPEN_PROFILE_LABEL = "Open profile"
 
 internal object ActivityRowTags {
     fun row(eventId: String): String = "activity-row-$eventId"
+
+    /** The row's tap target (avatar + text), which opens the profile; the row's buttons sit outside it. */
+    fun openProfile(eventId: String): String = "activity-row-open-$eventId"
 }
+
+/** The gap between a row's avatar and its text; the row's buttons are inset by the avatar plus this. */
+private val ACTIVITY_ROW_AVATAR_GAP = 12.dp
 
 /** The note a Pineapple Like carried, shown on its row/tile. */
 internal const val ACTIVITY_LIKE_NOTE_TEST_TAG = "activity-like-note"
@@ -63,6 +70,8 @@ internal fun ActivityRow(
     // AC-7 (A20): removes the row with an Undo (ActivityStateHolder.removeFromActivity).
     onRemoveEvent: (String) -> Unit,
     onOpenProfile: (ActivityEventDto) -> Unit = {},
+    // The screen's ticking clock (rememberNowMillis), so "now" / "4m" move on while the list stays open.
+    nowMillis: Long = currentTimeMillis(),
     modifier: Modifier = Modifier,
 ) {
     val distanceLabel =
@@ -73,9 +82,10 @@ internal fun ActivityRow(
         )
     val isNew = item.isUnreadBadgeActivity()
 
-    // A14: tapping the row (avatar, name, what they did) opens their profile, as on Grindr. The clickable reads the
-    // row as one item; Deny/Grant, invite and X stay their own buttons and take their own taps. The profile fetch is
-    // the server's call: one it won't show reads as an error in the sheet.
+    // A14: tapping the row (avatar, name, what they did) opens their profile, as on Grindr. Only the avatar and the
+    // text lines are the tap target (read as one item): Deny/Grant, the invite and like-back buttons and X sit outside
+    // it, so a tap on one of them while it is disabled ("...", "Matched") does nothing rather than open the profile.
+    // The profile fetch is the server's call: one it won't show reads as an error in the sheet.
     Row(
         modifier =
             modifier
@@ -86,89 +96,103 @@ internal fun ActivityRow(
                     } else {
                         Color.Transparent
                     },
-                ).handCursor()
-                .clickable(onClickLabel = OPEN_PROFILE_LABEL) { onOpenProfile(item) }
-                .testTag(ActivityRowTags.row(item.eventId))
+                ).testTag(ActivityRowTags.row(item.eventId))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ActivityAvatar(photoUrl = item.actorPhotoUrl, photoCacheKey = item.actorPhotoCacheKey)
         Column(modifier = Modifier.weight(1f)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .handCursor()
+                        .clickable(onClickLabel = OPEN_PROFILE_LABEL) { onOpenProfile(item) }
+                        .testTag(ActivityRowTags.openProfile(item.eventId)),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(ACTIVITY_ROW_AVATAR_GAP),
             ) {
-                Text(
-                    text = item.displayNames(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isNew) {
-                    ActivityNewPill()
+                ActivityAvatar(photoUrl = item.actorPhotoUrl, photoCacheKey = item.actorPhotoCacheKey)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = item.displayNames(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isNew) {
+                            ActivityNewPill()
+                        }
+                        Text(
+                            text = relativeTimeLabel(item.occurredAt, nowMillis),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = item.activityText(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        distanceLabel?.let { distance ->
+                            Text(
+                                text = distance,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    item.noteText?.let { note ->
+                        Text(
+                            text = "\u201C$note\u201D",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp).testTag(ACTIVITY_LIKE_NOTE_TEST_TAG),
+                        )
+                    }
+                    if (item.source == PLAYING_TONIGHT_SOURCE) {
+                        ViaPlayingTonightChip()
+                    }
                 }
-                Text(
-                    text = relativeTimeLabel(item.occurredAt),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
+            }
+            // The row's buttons, lined up under the text as before (the avatar's width plus the gap in).
+            Column(modifier = Modifier.padding(start = ACTIVITY_AVATAR_SIZE + ACTIVITY_ROW_AVATAR_GAP)) {
+                AlbumRequestActions(
+                    item = item,
+                    pendingAction = pendingAction,
+                    onAlbumRequestDecision = onAlbumRequestDecision,
+                )
+                ActivityPrimaryAction(
+                    item = item,
+                    onOpenMatch = onOpenMatch,
+                    onOpenPartnerChatInvite = onOpenPartnerChatInvite,
+                    onOpenPsync = onOpenPsync,
+                    onLikeBack = onLikeBack,
+                    likedBackEventIds = likedBackEventIds,
+                    onOpenProfile = onOpenProfile,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = item.activityText(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                distanceLabel?.let { distance ->
-                    Text(
-                        text = distance,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                    )
-                }
-            }
-            item.noteText?.let { note ->
-                Text(
-                    text = "\u201C$note\u201D",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontStyle = FontStyle.Italic,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp).testTag(ACTIVITY_LIKE_NOTE_TEST_TAG),
-                )
-            }
-            if (item.source == PLAYING_TONIGHT_SOURCE) {
-                ViaPlayingTonightChip()
-            }
-            AlbumRequestActions(
-                item = item,
-                pendingAction = pendingAction,
-                onAlbumRequestDecision = onAlbumRequestDecision,
-            )
-            ActivityPrimaryAction(
-                item = item,
-                onOpenMatch = onOpenMatch,
-                onOpenPartnerChatInvite = onOpenPartnerChatInvite,
-                onOpenPsync = onOpenPsync,
-                onLikeBack = onLikeBack,
-                likedBackEventIds = likedBackEventIds,
-                onOpenProfile = onOpenProfile,
-            )
         }
         IconButton(
             onClick = { onRemoveEvent(item.eventId) },

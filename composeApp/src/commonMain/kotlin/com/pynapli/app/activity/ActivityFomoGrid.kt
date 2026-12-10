@@ -78,6 +78,8 @@ internal fun ActivityFomoGrid(
     nextCursor: String?,
     isLoadingMore: Boolean,
     distanceUnit: String,
+    // A13: the screen's ticking clock (rememberNowMillis) for each tile's "how long ago".
+    nowMillis: Long,
     onTileClick: (ActivityEventDto) -> Unit,
     onOpenStore: () -> Unit,
     onLoadMore: () -> Unit,
@@ -109,6 +111,7 @@ internal fun ActivityFomoGrid(
                 ActivityFomoTile(
                     item = item,
                     distanceUnit = distanceUnit,
+                    nowMillis = nowMillis,
                     onTileClick = { onTileClick(item) },
                 )
             }
@@ -147,6 +150,7 @@ private fun LazyGridScope.fullSpanItem(
 private fun ActivityFomoTile(
     item: ActivityEventDto,
     distanceUnit: String,
+    nowMillis: Long,
     onTileClick: () -> Unit,
 ) {
     val card = remember(item) { item.toActivityProfileCardUi() }
@@ -169,7 +173,7 @@ private fun ActivityFomoTile(
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             // A21: what they did and how long ago ("viewed you · 2h"), as Grindr's Viewed Me. The time never ellipsizes.
-            val caption = item.tileCaption()
+            val caption = item.tileCaption(nowMillis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = caption.what,

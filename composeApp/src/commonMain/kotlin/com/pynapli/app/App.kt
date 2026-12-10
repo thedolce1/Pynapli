@@ -19,8 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.pynapli.app.activity.ActivityTabUi
-import com.pynapli.app.activity.likeBackEventIdOrNull
-import com.pynapli.app.activity.toActivityProfileCardUi
+import com.pynapli.app.activity.openFromActivity
 import com.pynapli.app.auth.AuthScreen
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.design.PynapliWindowSizeClass
@@ -165,11 +164,7 @@ fun PynapliApp(
             onOpenStore = { openStore(StorePaywallFocus.Plans) },
             onOpenActivityProfile = { event ->
                 scope.launch {
-                    graph.profileDetailStateHolder.open(
-                        event.toActivityProfileCardUi(),
-                        likeBackEventId = event.likeBackEventIdOrNull(),
-                        removableActivityEventId = event.eventId,
-                    )
+                    graph.profileDetailStateHolder.openFromActivity(event)
                 }
             },
         )

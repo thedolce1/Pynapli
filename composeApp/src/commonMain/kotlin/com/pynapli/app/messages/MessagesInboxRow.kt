@@ -44,6 +44,7 @@ import com.pynapli.app.design.icons.filled.ChatBubble
 import com.pynapli.app.design.icons.filled.Check
 import com.pynapli.app.design.icons.filled.Close
 import com.pynapli.app.design.icons.filled.Person
+import com.pynapli.app.time.currentTimeMillis
 import com.pynapli.app.time.relativeTimeLabel
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
@@ -56,6 +57,8 @@ internal fun ConversationRow(
     onAcceptPartnerInvite: () -> Unit,
     onDeclinePartnerInvite: () -> Unit,
     onClick: () -> Unit,
+    // A13: the screen's ticking clock (rememberNowMillis), so "now" / "4m" move on while the inbox stays open.
+    nowMillis: Long = currentTimeMillis(),
     modifier: Modifier = Modifier,
 ) {
     val title = conversation.titleFor(viewerUserId)
@@ -113,7 +116,7 @@ internal fun ConversationRow(
                     UnreadBadge(count = conversation.unreadCount)
                 }
                 Text(
-                    text = relativeTimeLabel(conversation.updatedAt),
+                    text = relativeTimeLabel(conversation.updatedAt, nowMillis),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,

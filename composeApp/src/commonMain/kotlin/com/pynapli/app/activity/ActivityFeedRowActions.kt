@@ -209,6 +209,9 @@ internal fun ActivityPrimaryAction(
     }
 }
 
+/** An Activity row's avatar; the row's buttons are inset by it so they line up under the text. */
+internal val ACTIVITY_AVATAR_SIZE = 52.dp
+
 @Composable
 internal fun ActivityAvatar(
     photoUrl: String?,
@@ -218,7 +221,7 @@ internal fun ActivityAvatar(
     Box(
         modifier =
             Modifier
-                .size(52.dp)
+                .size(ACTIVITY_AVATAR_SIZE)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
