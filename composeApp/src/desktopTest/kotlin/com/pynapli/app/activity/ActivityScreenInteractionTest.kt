@@ -177,7 +177,10 @@ class ActivityScreenInteractionTest {
 
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
             onNodeWithText("Load more").performClick()
-            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.any { it.eventId == "flirt-2" } }
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.items
+                    .any { it.eventId == "flirt-2" }
+            }
 
             // A new like arrives: page 1 now starts with it (and a fresh cursor of its own).
             repository.responses[ActivityRequest(ActivityTabUi.Flirts, null)] =
@@ -193,7 +196,11 @@ class ActivityScreenInteractionTest {
             waitForIdle()
 
             // A9: both loaded pages stay, the new row on top; the tail keeps the cursor it was loaded with.
-            assertEquals(listOf("flirt-new", "flirt-1", "flirt-2"), stateHolder.state.value.items.map { it.eventId })
+            assertEquals(
+                listOf("flirt-new", "flirt-1", "flirt-2"),
+                stateHolder.state.value.items
+                    .map { it.eventId },
+            )
             assertEquals("flirts-page-3", stateHolder.state.value.nextCursor)
             onNodeWithText("Kai").assertExists()
             onNodeWithText("Sam").assertExists()

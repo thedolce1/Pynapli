@@ -306,4 +306,5 @@ internal suspend fun runActivitySummaryFallbackPoll(
         activityStateHolder.refreshSummarySilently()
     }
 }
+
 private const val IN_APP_NOTIFICATION_DURATION_MS = 4_000L

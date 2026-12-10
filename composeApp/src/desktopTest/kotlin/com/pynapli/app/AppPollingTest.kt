@@ -92,8 +92,7 @@ private class CountingSummaryRepository : ActivityFeedRepository {
         through: String,
     ): AppResult<MarkActivitySeenResponseDto> = AppResult.Success(MarkActivitySeenResponseDto(markedCount = 0))
 
-    override suspend fun dismissActivityEvent(eventId: String): AppResult<DismissActivityEventResponseDto> =
-        AppResult.Success(DismissActivityEventResponseDto(eventId = eventId, dismissed = true))
+    override suspend fun dismissActivityEvent(eventId: String): AppResult<DismissActivityEventResponseDto> = AppResult.Success(DismissActivityEventResponseDto(eventId = eventId, dismissed = true))
 
     override suspend fun likeBack(userId: String): AppResult<SwipeActionResponseDto> = AppResult.Success(SwipeActionResponseDto(recorded = true))
 

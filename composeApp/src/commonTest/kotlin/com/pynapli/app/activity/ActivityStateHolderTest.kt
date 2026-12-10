@@ -1,13 +1,13 @@
 package com.pynapli.app.activity
 
+import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
+import com.pynapli.shared.network.dto.ActivityDeltaDto
 import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
-import com.pynapli.shared.activity.ActivityBadgeRules
-import com.pynapli.shared.network.dto.ActivityDeltaDto
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -595,5 +595,4 @@ private fun activityEvent(
         occurredAt = occurredAt,
     )
 
-private fun summaryAt(latestBadgeOccurredAt: String?): ActivitySummaryUi =
-    ActivitySummaryUi.Empty.copy(badgeCount = if (latestBadgeOccurredAt == null) 0 else 1, latestBadgeOccurredAt = latestBadgeOccurredAt)
+private fun summaryAt(latestBadgeOccurredAt: String?): ActivitySummaryUi = ActivitySummaryUi.Empty.copy(badgeCount = if (latestBadgeOccurredAt == null) 0 else 1, latestBadgeOccurredAt = latestBadgeOccurredAt)
