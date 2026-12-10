@@ -334,9 +334,9 @@ class JdbcActivityRepository(
         recipientUserId: UUID,
         eventTypes: Set<String>,
         through: java.time.Instant,
-    ) {
-        if (eventTypes.isEmpty()) return
-        dataSource.withConnection { connection ->
+    ): Int {
+        if (eventTypes.isEmpty()) return 0
+        return dataSource.withConnection { connection ->
             connection.prepareStatement(JdbcActivitySql.MARK_ACTIVITY_TAB_SEEN_QUERY).use { statement ->
                 statement.setObject(1, recipientUserId)
                 statement.setArray(2, connection.createArrayOf("text", eventTypes.toTypedArray()))

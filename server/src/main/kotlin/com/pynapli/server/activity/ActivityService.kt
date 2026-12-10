@@ -202,24 +202,32 @@ class ActivityService(
             .markActivityEventsSeen(
                 recipientUserId = recipientUserId,
                 eventIdTexts = eventIdTexts,
-            ).also { if (eventIdTexts.isNotEmpty()) publishSeen(recipientUserId) }
+            ).also { response -> if (response.markedCount > 0) publishSeen(recipientUserId) }
 
-    /** AC-2 badges (A5): POST /v1/activity/seen {tab, through}, the tab watermark (ActivityManagementActions). */
+    /**
+     * AC-2 badges (A5): POST /v1/activity/seen {tab, through}, the tab watermark (ActivityManagementActions). The
+     * response never counts (markedCount = 0: a count would tell a capped member how many gated rows it cleared); the
+     * internal count only decides whether the member's other devices hear a "seen" delta.
+     */
     suspend fun markActivityTabSeen(
         recipientUserId: UUID,
         tabText: String,
         throughText: String?,
-    ): MarkActivitySeenResponseDto =
-        managementActions
-            .markActivityTabSeen(
+    ): MarkActivitySeenResponseDto {
+        val marked =
+            managementActions.markActivityTabSeen(
                 recipientUserId = recipientUserId,
                 tabText = tabText,
                 throughText = throughText,
-            ).also { publishSeen(recipientUserId) }
+            )
+        if (marked > 0) publishSeen(recipientUserId)
+        return MarkActivitySeenResponseDto(markedCount = 0)
+    }
 
     /**
      * AC-2 badges: the member's badge changed on one device (seen, dismiss, album answer), so their other devices'
      * Activity sockets get a content-free "seen" delta (no ids, no counts) and refetch the summary. Never a banner.
+     * Seen and dismiss publish only when a row actually changed, so a no-op open stays silent.
      */
     private suspend fun publishSeen(recipientUserId: UUID) {
         seenBroadcaster.publishActivityDelta(recipientUserId, ActivityBadgeRules.SEEN_DELTA_TYPE)

@@ -26,8 +26,10 @@ import kotlin.time.TimeSource
  *    and the server marks every row of the tab up to it seen, gated rows included. While Activity is on screen a
  *    silent refresh marks it too when new rows arrived or the summary's newest badge time rose (A11).
  *  - Each tab keeps its last page set (A23): switching back shows it at once and refreshes behind it.
- *  - A refresh is canonical (A9): it replaces the list with a fresh fetch as deep as the rows loaded (at least a
- *    page, at most [MAX_REFRESH_DEPTH]), so a delta with page 2 loaded keeps its depth with no stale tail or gap.
+ *  - A refresh is canonical (A9): it replaces the list and its cursor, so there is never a stale tail or gap. An
+ *    explicit open or reload ([load]) refetches as deep as the rows loaded (at least a page, at most
+ *    [MAX_REFRESH_DEPTH]) so the member keeps their place; a realtime delta, reconnect, resume or tab switch refetches
+ *    page 1 only (cheap), and the member scrolls on from its cursor.
  *  - The in-app banner ([banners]) fires only when the summary's newest badge time rises past the highest seen
  *    this session, from a realtime delta, a reconnect or the socket-down poll; never on the first summary after
  *    sign-in or cold start, on a tab switch, a loadMore, a resume (or a reconnect racing one), and never while
@@ -71,7 +73,7 @@ class ActivityStateHolder(
 
     /** The member opened Activity (or asked for a refresh): load the selected tab and mark it seen. */
     suspend fun load() {
-        refresh(showLoading = true, surfaceErrors = true, markSeen = true)
+        refresh(showLoading = true, surfaceErrors = true, markSeen = true, deep = true)
     }
 
     /** A background refetch (resume): marks seen only while Activity is in front and new rows arrived (A11). */
@@ -155,6 +157,9 @@ class ActivityStateHolder(
         bannerType: String?,
         reconnect: Boolean,
     ) {
+        // The outcome was accepted under this session; a sign-out during the summary below must not mark the next
+        // member's tab with the old member's watermark.
+        val epoch = sessionEpoch
         val rose =
             refreshSummary(
                 surfaceErrors = false,
@@ -163,7 +168,7 @@ class ActivityStateHolder(
                 bannerCandidates = outcome?.page?.items.orEmpty(),
                 quietAfterResume = reconnect,
             )
-        if (outcome == null) return
+        if (outcome == null || epoch != sessionEpoch) return
         val through = outcome.page.seenThrough ?: return
         if (screenVisible && outcome.tab == _state.value.selectedTab && (outcome.newRows.isNotEmpty() || rose)) {
             markTabSeen(outcome.tab, through)
@@ -207,14 +212,17 @@ class ActivityStateHolder(
     }
 
     /**
-     * Refetches the selected tab and replaces its list (A9: a refresh is canonical), as deep as the rows loaded so
-     * the member keeps their place. [markSeen]: opening the tab marks it seen (A5). Returns what was served and which
-     * rows are new to the list; null when the result was dropped (a newer refresh, a tab switch, sign-out) or failed.
+     * Refetches the selected tab and replaces its list and cursor (A9: a refresh is canonical). [deep]: an explicit
+     * open or reload refetches as deep as the rows loaded (capped at [MAX_REFRESH_DEPTH]) so the member keeps their
+     * place; otherwise (delta, reconnect, resume, tab switch) page 1 only. [markSeen]: opening the tab marks it seen
+     * (A5). Returns what was served and which rows are new to the list; null when the result was dropped (a newer
+     * refresh, a tab switch, sign-out) or failed.
      */
     private suspend fun refresh(
         showLoading: Boolean,
         surfaceErrors: Boolean,
         markSeen: Boolean,
+        deep: Boolean = false,
     ): RefreshOutcome? {
         val generation = ++refreshGeneration
         if (showLoading) {
@@ -228,8 +236,12 @@ class ActivityStateHolder(
         }
         val selectedTab = _state.value.selectedTab
         val depth =
-            _state.value.items.size
-                .coerceIn(ActivityFeedUi.DEFAULT_PAGE_SIZE, MAX_REFRESH_DEPTH)
+            if (deep) {
+                _state.value.items.size
+                    .coerceIn(ActivityFeedUi.DEFAULT_PAGE_SIZE, MAX_REFRESH_DEPTH)
+            } else {
+                ActivityFeedUi.DEFAULT_PAGE_SIZE
+            }
 
         when (val result = repository.loadActivity(tab = selectedTab, limit = depth)) {
             is AppResult.Success -> {

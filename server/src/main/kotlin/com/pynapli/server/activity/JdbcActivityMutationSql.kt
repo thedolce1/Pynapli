@@ -55,9 +55,11 @@ internal object JdbcActivityMutationSql {
 
     /**
      * AC-2 badges (A5): the feed's seenThrough, the database clock (rows are stamped with the same now()), read before
-     * the page. Never a stored row's time: that would time gated, blocked and hidden actors.
+     * the page, less a 2-second grace: a row's occurred_at is its transaction's START time, so an insert that began
+     * before the read but committed after it (not on the page) still lands after the watermark and stays unseen; the
+     * next open or silent refresh marks it. Never a stored row's time: that would time gated, blocked and hidden actors.
      */
-    const val DATABASE_NOW_QUERY = "SELECT now() AS now"
+    const val DATABASE_NOW_QUERY = "SELECT now() - interval '2 seconds' AS now"
 
     // Params: event id, recipient. The lead row and, for a couple card, its folded partner (A7).
     val DISMISS_ACTIVITY_EVENT_QUERY =

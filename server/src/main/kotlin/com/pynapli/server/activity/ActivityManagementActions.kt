@@ -106,14 +106,15 @@ internal class ActivityManagementActions(
     /**
      * AC-2 badges (A5): the tab watermark. Marks every row of [tabText]'s seen types (ActivityFeedTab.seenEventTypes)
      * up to [throughText] (the feed's seenThrough, clamped to now in SQL) seen, gated rows included, so opening
-     * a tab always clears its part of the badge on a capped plan. Returns no ids and no count: a count would tell
-     * a capped plan how many gated people there are.
+     * a tab always clears its part of the badge on a capped plan. The count it returns stays on the server (it only
+     * gates the "seen" delta): the response carries no ids and no count, which would tell a capped plan how many
+     * gated people there are.
      */
     suspend fun markActivityTabSeen(
         recipientUserId: UUID,
         tabText: String,
         throughText: String?,
-    ): MarkActivitySeenResponseDto {
+    ): Int {
         val tab = ActivityFeedTab.from(tabText)
         val through =
             throughText
@@ -121,8 +122,8 @@ internal class ActivityManagementActions(
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { value -> runCatching { Instant.parse(value) }.getOrElse { throw ActivityException("INVALID_ACTIVITY_SEEN_THROUGH") } }
                 ?: throw ActivityException("INVALID_ACTIVITY_SEEN_THROUGH")
-        repository.markActivityTabSeen(recipientUserId, tab.seenEventTypes, through)
-        return MarkActivitySeenResponseDto(markedCount = 0)
+        // The rows marked, server-internal only: ActivityService always answers markedCount = 0.
+        return repository.markActivityTabSeen(recipientUserId, tab.seenEventTypes, through)
     }
 
     suspend fun markActivityEventsSeen(

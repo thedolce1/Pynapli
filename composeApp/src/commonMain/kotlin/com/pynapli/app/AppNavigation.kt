@@ -112,6 +112,7 @@ internal fun PynapliNavigationRail(
                             tab = tab,
                             isSelected = isSelected,
                             badgeCount = tab.badgeCount(unreadMessages, activityBadgeCount),
+                            dotOnly = tab == PynapliTab.Activity && activityBadgeDot,
                         )
                     },
                     label = { Text(text = tab.label) },

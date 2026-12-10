@@ -335,9 +335,9 @@ class ActivityStateHolderTest {
         }
 
     @Test
-    fun aRefreshRefetchesAsDeepAsTheRowsLoadedAndReplacesTheList() =
+    fun aReloadRefetchesAsDeepAsTheRowsLoadedAndADeltaRefetchesPageOne() =
         runTest {
-            // A9: a refresh is canonical. 35 rows loaded over two pages: the refresh asks for 35, and what it
+            // A9: a refresh is canonical. 35 rows loaded over two pages: an explicit reload asks for 35, and what it
             // serves replaces the list, so a row gone on the server (blocked, dismissed elsewhere) leaves too.
             val page1 = (1..30).map { activityEvent(eventId = "like-$it", type = "swipe_like") }
             val page2 = (31..35).map { activityEvent(eventId = "like-$it", type = "swipe_like") }
@@ -358,17 +358,30 @@ class ActivityStateHolderTest {
             // like-20 was blocked meanwhile; the server answers 35 rows with a cursor past them.
             val fresh = listOf(newLike) + (page1 + page2).filterNot { it.eventId == "like-20" }
             repository.result = AppResult.Success(ActivityFeedUi(items = fresh, nextCursor = "page-after-35"))
-            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+            stateHolder.load()
 
             assertEquals(35, repository.loadCalls.last().limit)
             assertNull(repository.loadCalls.last().cursor)
             assertEquals(fresh, stateHolder.state.value.items)
             assertEquals("page-after-35", stateHolder.state.value.nextCursor)
 
-            // A short list still asks for a full page.
+            // A realtime delta refetches page 1 only; it replaces the list and resets the cursor (still canonical).
+            val newerLike = activityEvent(eventId = "like-newer", type = "swipe_like", occurredAt = "2026-05-01T19:00:00Z")
+            val freshPage1 = (listOf(newerLike) + fresh).take(ActivityFeedUi.DEFAULT_PAGE_SIZE)
+            repository.result = AppResult.Success(ActivityFeedUi(items = freshPage1, nextCursor = "page-2-again"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T19:00:00Z"))
+
+            assertEquals(ActivityFeedUi.DEFAULT_PAGE_SIZE, repository.loadCalls.last().limit)
+            assertNull(repository.loadCalls.last().cursor)
+            assertEquals(freshPage1, stateHolder.state.value.items)
+            assertEquals("page-2-again", stateHolder.state.value.nextCursor)
+
+            // A resume refetch is page 1 too, and a short list on reload still asks for a full page.
+            stateHolder.refreshSilently()
+            assertEquals(ActivityFeedUi.DEFAULT_PAGE_SIZE, repository.loadCalls.last().limit)
             repository.result = AppResult.Success(ActivityFeedUi(items = listOf(newLike)))
-            stateHolder.refreshSilently()
-            stateHolder.refreshSilently()
+            stateHolder.load()
+            stateHolder.load()
             assertEquals(ActivityFeedUi.DEFAULT_PAGE_SIZE, repository.loadCalls.last().limit)
         }
 
@@ -578,6 +591,34 @@ class ActivityStateHolderTest {
             repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
             stateHolder.refreshSummarySilently()
             assertEquals(emptyList(), banners)
+        }
+
+    @Test
+    fun aSignOutDuringADeltasSummaryNeverMarksTheNextMembersTab() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z")))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.setScreenVisible(true)
+            stateHolder.load()
+            val seenBefore = repository.markSeenCalls.size
+
+            // A's delta brings a new row with A's watermark; the summary after it is still in flight at sign-out.
+            val newLike = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(newLike), seenThrough = "2026-05-01T18:00:01Z"))
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+            val inFlight =
+                launch {
+                    stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+                }
+            testScheduler.runCurrent()
+
+            stateHolder.reset()
+            stateHolder.setScreenVisible(true)
+            gate.complete(Unit)
+            inFlight.join()
+
+            assertEquals(seenBefore, repository.markSeenCalls.size, "A's watermark never marks B's tab")
         }
 
     @Test

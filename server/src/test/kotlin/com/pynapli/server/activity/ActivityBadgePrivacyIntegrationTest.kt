@@ -67,9 +67,11 @@ class ActivityBadgePrivacyIntegrationTest {
                 assertServerClock(member, tab, rowTimes)
             }
 
-            // They act again: the watermark is still just the clock, never their time.
-            rowTimes += eventNow(member, blocked, "swipe_like")
-            rowTimes += eventNow(member, hiding, "profile_view")
+            // They act again: the watermark is still just the clock, never their time. A second like from the same
+            // person is a no-op (idx_activity_swipe_interest_unique), so the blocked one flirts; the hiding one views
+            // again, which re-stamps their view row as the real profile-view upsert does.
+            rowTimes += eventNow(member, blocked, "flirt")
+            rowTimes += viewAgain(member, hiding)
             rowTimes += eventNow(member, person("another-gated-viewer"), "profile_view")
             for (tab in listOf("flirts", "views")) {
                 assertServerClock(member, tab, rowTimes)
@@ -92,6 +94,23 @@ class ActivityBadgePrivacyIntegrationTest {
             val summary = activity.getActivitySummary(member)
             assertEquals(1, summary.likeCount)
             assertNotNull(summary.latestBadgeOccurredAt)
+        }
+    }
+
+    @Test
+    fun aRowStampedJustBeforeTheReadButCommittedAfterItStaysUnseen() {
+        runBlocking {
+            val member = person("member")
+            val shown = event(member, person("liker"), "swipe_like", minutesAgo = 5)
+            val through = assertNotNull(activity.listActivity(member, tabText = "flirts").seenThrough)
+            // A like whose transaction began a second before the page was read (occurred_at = its start time) but
+            // committed after it: the page never showed it, so the 2-second grace keeps it unseen.
+            val inFlight = event(member, person("in-flight-liker"), "swipe_like", minutesAgo = 0, secondsAgo = 1)
+
+            activity.markActivityTabSeen(member, "flirts", through)
+
+            assertTrue(isSeen(shown.id))
+            assertFalse(isSeen(inFlight.id), "an in-flight row is left for the next open or silent refresh")
         }
     }
 
@@ -144,11 +163,16 @@ class ActivityBadgePrivacyIntegrationTest {
         tab: String,
         rowTimes: Set<Instant>,
     ) {
-        val before = databaseNow()
+        // seenThrough is the database clock minus the in-flight grace (2 seconds, JdbcActivityMutationSql.DATABASE_NOW_QUERY).
+        val before = databaseNow().minus(SEEN_THROUGH_GRACE)
         val through = Instant.parse(assertNotNull(activity.listActivity(member, tabText = tab).seenThrough, "$tab carries a watermark"))
-        val after = databaseNow()
-        assertTrue(through >= before && through <= after, "$tab: $through is the clock between $before and $after")
+        val after = databaseNow().minus(SEEN_THROUGH_GRACE)
+        assertTrue(through >= before && through <= after, "$tab: $through is the clock less 2s, between $before and $after")
         assertFalse(through in rowTimes, "$tab: never a stored row's time")
+    }
+
+    private companion object {
+        val SEEN_THROUGH_GRACE: Duration = Duration.ofSeconds(2)
     }
 
     private data class Seeded(
@@ -181,9 +205,10 @@ class ActivityBadgePrivacyIntegrationTest {
         actor: UUID,
         type: String,
         minutesAgo: Long,
+        secondsAgo: Long = 0,
     ): Seeded {
         val id = UUID.randomUUID()
-        val at = databaseNow().minus(Duration.ofMinutes(minutesAgo))
+        val at = databaseNow().minus(Duration.ofMinutes(minutesAgo)).minusSeconds(secondsAgo)
         val stamp = Timestamp.from(at)
         exec(
             """
@@ -227,6 +252,34 @@ class ActivityBadgePrivacyIntegrationTest {
             type,
             recipient,
         )
+        return Seeded(id, timestamp("SELECT occurred_at FROM activity_events WHERE id = ?", id))
+    }
+
+    /** A repeat view re-stamps the existing (unique) profile_view row with the database clock, as the upsert does. */
+    private fun viewAgain(
+        recipient: UUID,
+        actor: UUID,
+    ): Seeded {
+        val id =
+            dataSource.connection.use { connection ->
+                connection
+                    .prepareStatement(
+                        """
+                        UPDATE activity_events
+                        SET occurred_at = now(), last_counted_at = now(), updated_at = now(), seen_at = NULL,
+                            aggregate_count = aggregate_count + 1
+                        WHERE recipient_user_id = ? AND actor_user_id = ? AND event_type = 'profile_view' AND deleted_at IS NULL
+                        RETURNING id
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setObject(1, recipient)
+                        statement.setObject(2, actor)
+                        statement.executeQuery().use { rs ->
+                            assertTrue(rs.next(), "the earlier view row exists")
+                            rs.getObject(1, UUID::class.java)
+                        }
+                    }
+            }
         return Seeded(id, timestamp("SELECT occurred_at FROM activity_events WHERE id = ?", id))
     }
 

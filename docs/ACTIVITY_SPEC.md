@@ -613,7 +613,10 @@ reconnect.
   risk-suppressed actor. Opening a tab sends it back: `POST /v1/activity/seen {tab, through}`. The
   server marks every row of the tab's seen types up to `through` (clamped to now) seen, gated rows
   included, and returns no ids and no count (`markedCount` 0), so a capped plan never learns how many
-  gated people it cleared. A row stamped after the read has a later time and stays unseen. Flirts also
+  gated people it cleared. A row stamped after the read has a later time and stays unseen. `seenThrough`
+  is the clock less 2 seconds, because a row is stamped with its transaction's start: a like that began
+  before the read but committed after it (so was not on the page) stays unseen until the next open or
+  silent refresh marks it. Flirts also
   clears pre-V92 Intro Notes (they badge as likes but list under All). The `{eventIds}` form stays for
   older clients. Proof: `ActivityBadgePrivacyIntegrationTest`.
 - **Capped counts.** On a plan that caps Likes You / Viewed Me (`fullActivityReveal` false), the summary
@@ -623,8 +626,9 @@ reconnect.
   plus 1. The summary says `countsCapped: true`, and clients then draw the Activity nav badge and the
   Likes You heart as a dot, never a number. Pre-V92 Intro Notes sit outside the Flirts window, so they
   count as gated. Proof: `ActivityBadgePrivacyIntegrationTest` (1 revealed + 7 gated likes read 2).
-- **Other devices.** After a tab or id seen, a dismiss or an album answer, the server sends the member's
-  own Activity sockets a content-free delta (`type: "seen"`, tab `all`, no ids, no counts). Clients
+- **Other devices.** After a tab or id seen that marked at least one row, a dismiss or an album answer,
+  the server sends the member's own Activity sockets a content-free delta (`type: "seen"`, tab `all`, no
+  ids, no counts); a seen that changed nothing publishes nothing. Clients
   refetch only the summary; it never banners, never refetches a feed and never marks seen.
 - **Couple cards.** A "liked you together" card carries its lead event's id. Seen and dismiss on that
   id also reach the folded partner event (same recipient, actor = the lead's pair user, same
@@ -638,9 +642,11 @@ reconnect.
   conversation or a match moment all count as covering it (`activitySurfaceCovered`); closing one
   reloads the tab and marks it seen. A refresh with Activity not in front marks nothing. loadMore marks
   nothing (page 1's watermark already covers older rows).
-- **Refresh is canonical.** A refresh replaces the list with a fresh fetch as deep as the rows loaded
-  (at least a page of 30, at most 100), so a delta with page 2 loaded keeps its depth, with no stale
-  tail (a blocked actor, a row dismissed on another device, an old "New" pill) and no gap. A capped
+- **Refresh is canonical.** A refresh replaces the list and its cursor, so there is no stale tail (a
+  blocked actor, a row dismissed on another device, an old "New" pill) and no gap. An explicit open,
+  pull or reload refetches as deep as the rows loaded (at least a page of 30, at most 100) so the member
+  keeps their place; a realtime delta, reconnect, resume or tab switch refetches page 1 only and the
+  member scrolls on from its cursor. A capped
   plan's page is capped by the server, so reveals never accumulate. A loadMore that raced a refresh is
   dropped. Each tab keeps its last page set, so switching back shows it at once and refreshes behind it
   (no skeleton).
