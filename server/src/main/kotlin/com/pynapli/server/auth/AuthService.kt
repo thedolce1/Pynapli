@@ -21,7 +21,7 @@ import java.util.UUID
 class AuthService(
     private val repository: AuthRepository,
     private val passwordHasher: PasswordHasher = PasswordHasher(),
-    clock: Clock = Clock.systemUTC(),
+    private val clock: Clock = Clock.systemUTC(),
     accessSessionCacheTtl: Duration = Duration.ofSeconds(5),
     accessSessionCacheMaxSize: Int = 20_000,
     rateLimitService: RateLimitService? = null,
@@ -48,6 +48,8 @@ class AuthService(
             repository = repository,
             clock = clock,
             cache = AuthAccessSessionCache(accessSessionCacheTtl, accessSessionCacheMaxSize),
+            // SEC-1 reuse detection revoked a session: every replica drops it and open sockets re-check.
+            onSessionRevokedForReuse = { userId -> invalidateCachedSessionsForUser(userId) },
         )
 
     // Accounts whose sessions were just revoked (here or on another replica): open realtime sockets

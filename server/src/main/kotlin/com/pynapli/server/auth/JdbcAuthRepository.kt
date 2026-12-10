@@ -10,6 +10,7 @@ class JdbcAuthRepository(
     dataSource: DataSource,
 ) : AuthRepository {
     private val users = JdbcAuthUserActions(dataSource)
+    private val passwords = JdbcPasswordRecoveryRepository(dataSource)
     private val sessions = JdbcAuthSessionActions(dataSource)
 
     override suspend fun createEmailUser(
@@ -96,4 +97,10 @@ class JdbcAuthRepository(
     override suspend fun findRefreshReplay(previousRefreshTokenHash: String): RefreshReplayRecord? = sessions.findRefreshReplay(previousRefreshTokenHash)
 
     override suspend fun revokeSession(sessionId: UUID): Boolean = sessions.revokeSession(sessionId)
+
+    override suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? = sessions.findConsumedRefreshToken(tokenHash)
+
+    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? = sessions.findSessionSignedInAt(accessTokenHash)
+
+    override suspend fun findPasswordHash(userId: UUID): PasswordHash? = passwords.findPasswordHash(userId)
 }

@@ -1,6 +1,7 @@
 package com.pynapli.server.testsupport
 
 import com.pynapli.server.auth.AuthRepository
+import com.pynapli.server.auth.ConsumedRefreshTokenRecord
 import com.pynapli.server.auth.EmailIdentityRecord
 import com.pynapli.server.auth.RefreshReplayRecord
 import com.pynapli.server.auth.SessionRecord
@@ -66,4 +67,12 @@ internal class SingleSessionAuthRepository(
     override suspend fun findRefreshReplay(previousRefreshTokenHash: String): RefreshReplayRecord? = null
 
     override suspend fun revokeSession(sessionId: UUID): Boolean = false
+
+    override suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? = null
+
+    // The one session counts as freshly signed in, on an account without a password (route tests
+    // aren't about the SEC-1 step-up; ReauthIntegrationTest is).
+    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? = if (accessTokenHash == session.accessTokenHash) Instant.now() else null
+
+    override suspend fun findPasswordHash(userId: UUID): PasswordHash? = null
 }

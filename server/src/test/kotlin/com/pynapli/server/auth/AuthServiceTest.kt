@@ -536,6 +536,15 @@ private class InMemoryAuthRepository : AuthRepository {
         return true
     }
 
+    // Reuse detection and the step-up are covered against Postgres (RefreshRotationIntegrationTest,
+    // ReauthIntegrationTest); this fake keeps no consumed-token history.
+    override suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? = null
+
+    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? =
+        sessions.values.firstOrNull { it.accessTokenHash == accessTokenHash && it.revokedAt == null }?.let { Instant.now() }
+
+    override suspend fun findPasswordHash(userId: UUID): PasswordHash? = identitiesByEmailHash.values.firstOrNull { it.userId == userId }?.passwordHash
+
     private class InMemoryReplay(
         val previousRefreshTokenHash: String,
         val nonce: ByteArray,
