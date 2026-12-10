@@ -623,6 +623,8 @@ class ActivityServiceTest {
             assertEquals(listOf(firstActor.toString()), response.items.map { it.actorUserId })
             assertEquals(1, response.revealLimit)
             assertEquals(1, response.gatedCount)
+            // AC-7 (A12): the flag clients read; gatedCount stays 0/1 for older clients.
+            assertEquals(true, response.hasGated)
             assertEquals(SubscriptionTier.FREE, response.entitlementTier)
         }
 
@@ -650,6 +652,7 @@ class ActivityServiceTest {
             assertEquals(listOf(firstActor.toString(), secondActor.toString()), response.items.map { it.actorUserId })
             assertEquals(null, response.revealLimit)
             assertEquals(0, response.gatedCount)
+            assertEquals(false, response.hasGated)
             assertEquals(SubscriptionTier.SELECT, response.entitlementTier)
         }
 

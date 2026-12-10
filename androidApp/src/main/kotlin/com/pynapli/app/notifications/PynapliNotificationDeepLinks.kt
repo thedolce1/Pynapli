@@ -10,7 +10,6 @@ import com.pynapli.app.activity.ActivityTabUi
 object PynapliNotificationDeepLinks {
     const val EXTRA_TARGET = "pynapli.deep_link.target"
     const val EXTRA_ACTIVITY_TAB = "pynapli.deep_link.activity_tab"
-    const val EXTRA_ACTIVITY_EVENT_ID = "pynapli.deep_link.activity_event_id"
     const val EXTRA_CONVERSATION_ID = "pynapli.deep_link.conversation_id"
     const val EXTRA_OPEN_ACTOR_PROFILE = "pynapli.deep_link.open_actor_profile"
     const val EXTRA_NOTIFICATION_ID = "pynapli.deep_link.notification_id"
@@ -69,7 +68,6 @@ object PynapliNotificationDeepLinks {
             return PushDeepLink(
                 target = target,
                 activityTab = intent.getStringExtra(EXTRA_ACTIVITY_TAB),
-                activityEventId = intent.getStringExtra(EXTRA_ACTIVITY_EVENT_ID),
                 conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID),
                 openActorUserId = intent.getStringExtra(EXTRA_OPEN_ACTOR_PROFILE),
             )
@@ -115,7 +113,6 @@ object PynapliNotificationDeepLinks {
     private fun Intent.putDeepLink(link: PushDeepLink) {
         putExtra(EXTRA_TARGET, link.target)
         link.activityTab?.let { putExtra(EXTRA_ACTIVITY_TAB, it) }
-        link.activityEventId?.let { putExtra(EXTRA_ACTIVITY_EVENT_ID, it) }
         link.conversationId?.let { putExtra(EXTRA_CONVERSATION_ID, it) }
         link.openActorUserId?.let { putExtra(EXTRA_OPEN_ACTOR_PROFILE, it) }
     }

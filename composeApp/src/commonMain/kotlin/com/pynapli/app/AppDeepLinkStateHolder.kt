@@ -10,7 +10,6 @@ data class AppDeepLinkCommand(
     val commandId: Long,
     val target: String,
     val activityTab: ActivityTabUi? = null,
-    val activityEventId: String? = null,
     val conversationId: String? = null,
     // Open the focused event's person straight away (e.g. "X shared their private album": the
     // push should land on the album, not on a list with one more tap to go).
@@ -24,7 +23,6 @@ class AppDeepLinkStateHolder {
 
     fun openActivity(
         tab: ActivityTabUi? = null,
-        eventId: String? = null,
         openActorUserId: String? = null,
     ) {
         _state.value =
@@ -32,7 +30,6 @@ class AppDeepLinkStateHolder {
                 commandId = ++nextCommandId,
                 target = TARGET_ACTIVITY,
                 activityTab = tab,
-                activityEventId = eventId,
                 openActorUserId = openActorUserId,
             )
     }

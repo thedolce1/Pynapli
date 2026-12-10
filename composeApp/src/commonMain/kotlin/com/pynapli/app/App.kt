@@ -168,6 +168,7 @@ fun PynapliApp(
                     graph.profileDetailStateHolder.open(
                         event.toActivityProfileCardUi(),
                         likeBackEventId = event.likeBackEventIdOrNull(),
+                        removableActivityEventId = event.eventId,
                     )
                 }
             },

@@ -23,7 +23,8 @@ class ApiActivityFeedRepository(
                 nextCursor = value.nextCursor,
                 entitlementTier = value.entitlementTier,
                 revealLimit = value.revealLimit,
-                gatedCount = value.gatedCount,
+                // AC-7 (A12): an older server sends only gatedCount (0 or 1), the same flag.
+                hasGated = value.hasGated || value.gatedCount > 0,
                 seenThrough = value.seenThrough,
             )
         }
@@ -32,10 +33,8 @@ class ApiActivityFeedRepository(
         apiClient.getActivitySummary().map { value ->
             ActivitySummaryUi(
                 badgeCount = value.badgeCount,
-                profileViewCount = value.profileViewCount,
                 flirtCount = value.flirtCount,
                 likeCount = value.likeCount,
-                matchCount = value.matchCount,
                 albumRequestCount = value.albumRequestCount,
                 partnerInviteCount = value.partnerInviteCount,
                 latestBadgeOccurredAt = value.latestBadgeOccurredAt,

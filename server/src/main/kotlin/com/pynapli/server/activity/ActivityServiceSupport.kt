@@ -23,6 +23,10 @@ internal suspend fun ActivityBroadcaster?.publishActivityDelta(
     )
 }
 
+/**
+ * The push data for an Activity event: it opens the right tab (as on Tinder and Grindr) and carries no event id.
+ * AC-7 (A25) pruned the never-fed row-focus path (activityEventId / focusEvent) on every client.
+ */
 internal fun activityNotificationPayload(
     eventType: String,
     extra: Map<String, String> = emptyMap(),

@@ -8,6 +8,9 @@ data class ActivityFeedResponseDto(
     val nextCursor: String? = null,
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
+    // AC-7 (A12): more Likes You / Viewed Me rows are waiting behind the plan's reveal. A flag, never how many.
+    val hasGated: Boolean = false,
+    // Older clients read this instead: always 0 or 1 (the same flag), never a count. Kept for wire compatibility.
     val gatedCount: Int = 0,
     // AC-2 badges (A5): first page only. The server's clock, read before this page was read (never a row's time);
     // the client echoes it back as MarkActivitySeenRequestDto.through when the member opens the tab.

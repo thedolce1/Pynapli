@@ -4,6 +4,8 @@ import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ActivityDeltaDto
 import com.pynapli.shared.network.dto.ActivityEventDto
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
@@ -36,10 +39,15 @@ import kotlin.time.TimeSource
  *    Activity is in front (A6). It names someone only when the served row is exactly that newest badge time.
  *  - A "seen" delta (the member's other device marked seen or dismissed) refetches only the summary.
  *  - [reset] (sign-out) drops every result still in flight from the old session.
+ *
+ * AC-7 (A20): "Remove from Activity" hides the row at once and offers Undo for [undoWindow]. The server has no
+ * undismiss, so the dismiss call waits out the window (a dismissed row keeps its reveal slot, AC-2 A2, so the
+ * delay reveals nobody); a refresh meanwhile never brings the row back.
  */
 class ActivityStateHolder(
     private val repository: ActivityFeedRepository,
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    private val undoWindow: Duration = REMOVE_UNDO_WINDOW,
 ) {
     private val _state = MutableStateFlow(ActivityUiState(isLoading = true))
     val state: StateFlow<ActivityUiState> = _state.asStateFlow()
@@ -70,6 +78,12 @@ class ActivityStateHolder(
     // A6: the newest badge time seen this session, and whether the first summary (the baseline) has arrived.
     private var badgeHighWater: Instant? = null
     private var badgeBaselined = false
+
+    // AC-7 (A20): the removal still undoable, and every removed row whose dismiss hasn't landed yet (kept out of
+    // every refresh, page and cached tab until it has).
+    private var pendingRemoval: PendingRemoval? = null
+    private val removingEventIds = mutableSetOf<String>()
+    private var removalToken = 0L
 
     /** The member opened Activity (or asked for a refresh): load the selected tab and mark it seen. */
     suspend fun load() {
@@ -144,6 +158,8 @@ class ActivityStateHolder(
         resumedAt = null
         badgeHighWater = null
         badgeBaselined = false
+        pendingRemoval = null
+        removingEventIds.clear()
         _state.value = ActivityUiState()
     }
 
@@ -192,23 +208,18 @@ class ActivityStateHolder(
             _state.update { existing ->
                 existing.copy(
                     selectedTab = tab,
-                    items = cached?.items.orEmpty(),
+                    items = cached?.items.orEmpty().withoutRemoving(),
                     nextCursor = cached?.nextCursor,
                     entitlementTier = cached?.entitlementTier ?: existing.entitlementTier,
                     revealLimit = cached?.revealLimit,
-                    gatedCount = cached?.gatedCount ?: 0,
+                    hasGated = cached?.hasGated ?: false,
                     isLoadingMore = false,
-                    focusedEventId = null,
                     actionFeedback = null,
                     errorMessage = null,
                 )
             }
         }
         refresh(showLoading = _state.value.items.isEmpty(), surfaceErrors = true, markSeen = true)
-    }
-
-    fun focusEvent(eventId: String?) {
-        _state.update { current -> current.copy(focusedEventId = eventId) }
     }
 
     /**
@@ -253,13 +264,14 @@ class ActivityStateHolder(
                     } else {
                         accepted = true
                         val knownIds = current.items.mapTo(HashSet()) { it.eventId }
-                        newRows = result.value.items.filterNot { it.eventId in knownIds }
+                        val served = result.value.items.withoutRemoving()
+                        newRows = served.filterNot { it.eventId in knownIds }
                         current.copy(
-                            items = result.value.items,
+                            items = served,
                             nextCursor = result.value.nextCursor,
                             entitlementTier = result.value.entitlementTier,
                             revealLimit = result.value.revealLimit,
-                            gatedCount = result.value.gatedCount,
+                            hasGated = result.value.hasGated,
                             isLoading = false,
                             isLoadingMore = false,
                             errorMessage = null,
@@ -319,13 +331,13 @@ class ActivityStateHolder(
                         // member scrolls again.
                         if (generation != refreshGeneration) return@update existing.copy(isLoadingMore = false)
                         val existingIds = existing.items.mapTo(mutableSetOf()) { it.eventId }
-                        val appended = result.value.items.filterNot { it.eventId in existingIds }
+                        val appended = result.value.items.withoutRemoving().filterNot { it.eventId in existingIds }
                         existing.copy(
                             items = existing.items + appended,
                             nextCursor = result.value.nextCursor,
                             entitlementTier = result.value.entitlementTier,
                             revealLimit = result.value.revealLimit,
-                            gatedCount = result.value.gatedCount,
+                            hasGated = result.value.hasGated,
                             isLoadingMore = false,
                             errorMessage = null,
                         )
@@ -427,40 +439,87 @@ class ActivityStateHolder(
         }
     }
 
-    suspend fun dismissActivityEvent(eventId: String) {
-        _state.update { current ->
-            current.copy(
-                pendingDismissEventId = eventId,
+    /**
+     * AC-7 (A20): "Remove from Activity" (the profile sheet opened from a row or tile, or a Requests row's X). The
+     * row leaves the list at once and [ActivityUiState.undoableRemoval] offers Undo; the dismiss goes to the
+     * server only once [undoWindow] has passed without one. A second removal commits the first straight away.
+     * Cancelled early (the caller's scope went away), it still commits, unless the member signed out.
+     */
+    suspend fun removeFromActivity(eventId: String) {
+        val current = _state.value
+        val index = current.items.indexOfFirst { it.eventId == eventId }
+        if (index < 0 || eventId in removingEventIds) return
+        val item = current.items[index]
+        val removal = PendingRemoval(item = item, tab = current.selectedTab, index = index, token = ++removalToken, epoch = sessionEpoch)
+        val previous = pendingRemoval
+        pendingRemoval = removal
+        removingEventIds += eventId
+        _state.update { existing ->
+            existing.copy(
+                items = existing.items.filterNot { it.eventId == eventId },
+                undoableRemoval = item,
                 actionFeedback = null,
                 errorMessage = null,
             )
         }
-
-        val epoch = sessionEpoch
-        val result = repository.dismissActivityEvent(eventId)
-        if (epoch != sessionEpoch) return
-        when (result) {
-            is AppResult.Success -> {
-                _state.update { current ->
-                    current.copy(
-                        items = current.items.filterNot { it.eventId == result.value.eventId },
-                        pendingDismissEventId = null,
-                        actionFeedback = "Activity dismissed",
-                    )
+        if (previous != null) withContext(NonCancellable) { commitRemoval(previous) }
+        try {
+            delay(undoWindow)
+        } finally {
+            if (pendingRemoval?.token == removal.token) {
+                pendingRemoval = null
+                _state.update { existing ->
+                    if (existing.undoableRemoval?.eventId == eventId) existing.copy(undoableRemoval = null) else existing
                 }
-                refreshSummary(surfaceErrors = false, announce = false)
-            }
-
-            is AppResult.Failure -> {
-                _state.update { current ->
-                    current.copy(
-                        pendingDismissEventId = null,
-                        errorMessage = result.error.message,
-                    )
-                }
+                withContext(NonCancellable) { commitRemoval(removal) }
             }
         }
     }
+
+    /** AC-7 (A20): Undo puts the row back where it was; nothing was sent to the server. */
+    fun undoRemoval() {
+        val removal = pendingRemoval ?: return
+        pendingRemoval = null
+        removingEventIds -= removal.item.eventId
+        restoreRemoved(removal)
+        _state.update { it.copy(undoableRemoval = null) }
+    }
+
+    private suspend fun commitRemoval(removal: PendingRemoval) {
+        if (removal.epoch != sessionEpoch) return
+        val result = repository.dismissActivityEvent(removal.item.eventId)
+        if (removal.epoch != sessionEpoch) return
+        removingEventIds -= removal.item.eventId
+        when (result) {
+            is AppResult.Success -> refreshSummary(surfaceErrors = false, announce = false)
+            is AppResult.Failure -> {
+                restoreRemoved(removal)
+                _state.update { it.copy(errorMessage = result.error.message) }
+            }
+        }
+    }
+
+    private fun restoreRemoved(removal: PendingRemoval) {
+        val eventId = removal.item.eventId
+        if (_state.value.selectedTab != removal.tab) {
+            tabCache[removal.tab]?.let { page ->
+                if (page.items.none { it.eventId == eventId }) {
+                    tabCache[removal.tab] = page.copy(items = page.items.inserting(removal.index, removal.item))
+                }
+            }
+            return
+        }
+        _state.update { current ->
+            if (current.selectedTab != removal.tab || current.items.any { it.eventId == eventId }) {
+                current
+            } else {
+                current.copy(items = current.items.inserting(removal.index, removal.item))
+            }
+        }
+    }
+
+    private fun List<ActivityEventDto>.withoutRemoving(): List<ActivityEventDto> =
+        if (removingEventIds.isEmpty()) this else filterNot { it.eventId in removingEventIds }
 
     private suspend fun markTabSeen(
         tab: ActivityTabUi,
@@ -544,8 +603,25 @@ class ActivityStateHolder(
 
         /** A6: how long after a resume a reconnect summary stays quiet (web: the wake and the reconnect race). */
         val RESUME_QUIET_WINDOW: Duration = 30.seconds
+
+        /** AC-7 (A20): how long "Remove from Activity" can be undone before the dismiss is sent. */
+        val REMOVE_UNDO_WINDOW: Duration = 5.seconds
     }
 }
+
+/** AC-7 (A20): a removal still undoable: the row, the tab and place it came from, and the session it belongs to. */
+private class PendingRemoval(
+    val item: ActivityEventDto,
+    val tab: ActivityTabUi,
+    val index: Int,
+    val token: Long,
+    val epoch: Int,
+)
+
+private fun List<ActivityEventDto>.inserting(
+    index: Int,
+    item: ActivityEventDto,
+): List<ActivityEventDto> = toMutableList().apply { add(index.coerceIn(0, size), item) }
 
 /** A6: a new badge-worthy event to announce. [item] names the actor when the served row is that newest badge time. */
 data class ActivityBannerSignal(
@@ -559,7 +635,7 @@ internal data class ActivityTabPage(
     val nextCursor: String?,
     val entitlementTier: String?,
     val revealLimit: Int?,
-    val gatedCount: Int,
+    val hasGated: Boolean,
 )
 
 private fun ActivityUiState.toTabPage(): ActivityTabPage =
@@ -568,7 +644,7 @@ private fun ActivityUiState.toTabPage(): ActivityTabPage =
         nextCursor = nextCursor,
         entitlementTier = entitlementTier,
         revealLimit = revealLimit,
-        gatedCount = gatedCount,
+        hasGated = hasGated,
     )
 
 /** A refresh that landed: its tab, the page served, and the rows new to the list. */

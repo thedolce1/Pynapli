@@ -630,9 +630,14 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
 - Cursors are signed and viewer/tab-scoped. The reveal (Free 1, Social 10, Select all) is worked out on
   every page from the tab's newest rows, so it stays the same across pages (AC-2).
 - The reveal applies to `flirts` and `views`, and to the like, flirt and view rows of `all`. `requests`
-  and `matches` are never gated on any plan: `gatedCount` 0 and `revealLimit` null. A dismissed row keeps
+  and `matches` are never gated on any plan: `hasGated` false and `revealLimit` null. A dismissed row keeps
   its place in the reveal, so dismissing never reveals the next person (ACTIVITY_SPEC "What the reveal
   cap applies to").
+- `hasGated` (AC-7): more Likes You / Viewed Me rows wait behind the reveal. A flag, never a count; set on
+  the tab's last page (`all`: its first). `gatedCount` stays on the wire for installed clients and is
+  always the same flag as 0 or 1; current clients read `hasGated || gatedCount > 0`.
+- Push data for Activity opens a tab (`target`, `activityTab`, `activityEventType`) and carries no event id;
+  clients have no row focus (AC-7, A25).
 - The summary applies the same visibility/block/risk filters as the feed. `badgeCount` counts the
   unseen rows of one list, `ActivityBadgeRules.BADGE_EVENT_TYPES` in `:shared`: flirts, likes
   (`swipe_like`, `pineapple_like`, `intro_note`), pending album requests, partner chat invites, open

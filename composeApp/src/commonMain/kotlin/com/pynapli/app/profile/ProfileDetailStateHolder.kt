@@ -37,6 +37,8 @@ class ProfileDetailStateHolder(
         flirtSource: String? = null,
         isOwnProfile: Boolean = false,
         likeBackEventId: String? = null,
+        // AC-7 (A20): opened from an Activity row or tile; the sheet offers "Remove from Activity" for it.
+        removableActivityEventId: String? = null,
         // Own preview only (openOwnPreview): the owner's photos incl. ones being reviewed.
         ownPreviewPhotos: List<OwnPreviewPhoto> = emptyList(),
         // False for an open from Swipe: it leaves no Viewed Me row (S2-1). Grid, Activity and chat
@@ -57,6 +59,7 @@ class ProfileDetailStateHolder(
                 flirtSource = flirtSource,
                 isOwnProfile = isOwnProfile,
                 likeBackEventId = likeBackEventId,
+                removableActivityEventId = removableActivityEventId,
                 ownPreviewPhotos = if (isOwnProfile) ownPreviewPhotos else emptyList(),
                 // Previewing yourself, everything would be "in common".
                 viewerTags = if (isOwnProfile) null else viewerTags(),

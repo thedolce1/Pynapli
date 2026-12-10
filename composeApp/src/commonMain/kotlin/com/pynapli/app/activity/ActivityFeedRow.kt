@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,16 +35,17 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 internal const val PLAYING_TONIGHT_SOURCE = "playing_tonight"
 internal const val VIA_PLAYING_TONIGHT_TEST_TAG = "activity-via-playing-tonight"
 
+/** AC-7 (A20): the one name for removing a row, on the Requests X and in the profile sheet's menu. */
+const val REMOVE_FROM_ACTIVITY_LABEL = "Remove from Activity"
+
 /** The note a Pineapple Like carried, shown on its row/tile. */
 internal const val ACTIVITY_LIKE_NOTE_TEST_TAG = "activity-like-note"
 
 @Composable
 internal fun ActivityRow(
     item: ActivityEventDto,
-    focused: Boolean,
     pendingAction: Boolean,
     albumReviewExpanded: Boolean,
-    pendingDismiss: Boolean,
     distanceUnit: String,
     onReviewAlbumRequest: (String) -> Unit,
     onAlbumRequestDecision: (String, Boolean) -> Unit,
@@ -54,7 +54,8 @@ internal fun ActivityRow(
     onOpenPsync: (String) -> Unit,
     onLikeBack: (ActivityEventDto) -> Unit,
     likedBackEventIds: Set<String>,
-    onDismissEvent: (String) -> Unit,
+    // AC-7 (A20): removes the row with an Undo (ActivityStateHolder.removeFromActivity).
+    onRemoveEvent: (String) -> Unit,
     onOpenProfile: (ActivityEventDto) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -71,9 +72,7 @@ internal fun ActivityRow(
             modifier
                 .fillMaxWidth()
                 .background(
-                    if (focused) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else if (isNew) {
+                    if (isNew) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
                     } else {
                         Color.Transparent
@@ -165,30 +164,21 @@ internal fun ActivityRow(
             )
         }
         IconButton(
-            onClick = { onDismissEvent(item.eventId) },
-            enabled = !pendingDismiss,
+            onClick = { onRemoveEvent(item.eventId) },
             modifier =
                 Modifier
                     // Compact 36dp visual, >=48dp touch target.
                     .minimumInteractiveComponentSize()
                     .size(36.dp)
                     .clip(CircleShape)
-                    .handCursor(enabled = !pendingDismiss),
+                    .handCursor(),
         ) {
-            if (pendingDismiss) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Dismiss activity",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = REMOVE_FROM_ACTIVITY_LABEL,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

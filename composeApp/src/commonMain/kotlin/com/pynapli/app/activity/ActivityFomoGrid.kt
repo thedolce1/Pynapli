@@ -18,16 +18,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +38,7 @@ import com.pynapli.app.design.PynapliPlaceholderGradients
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
-import com.pynapli.app.design.icons.filled.Close
 import com.pynapli.app.design.icons.filled.Lock
-import com.pynapli.app.design.pynapliIconButtonSize
 import com.pynapli.app.grid.GridProfileTile
 import com.pynapli.app.grid.GridWidePaneMinWidth
 import com.pynapli.app.grid.gridWideTileMinSize
@@ -57,43 +50,37 @@ internal object ActivityFomoTags {
     fun tile(eventId: String): String = "activity-fomo-tile-$eventId"
 
     const val LOCKED_TILE = "activity-fomo-locked-tile"
+
+    const val UNLOCK_BANNER = "activity-fomo-unlock-banner"
 }
 
-// A handful of frosted placeholder tiles is enough to read as "lots more waiting" without
-// pretending we have the exact hidden faces (the server only returns a gated count, not the
-// gated actors). Capped so the grid stays a teaser, not an endless wall of locks.
-private const val MAX_LOCKED_TILES = 6
+/**
+ * AC-7 (A12): the gated wall is always this many locked tiles. The server says only that more people wait (a flag,
+ * never how many), so the wall is a constant: it reads as "lots more" without being an oracle for the real number.
+ */
+internal const val GATED_WALL_TILES = 6
 
 /**
  * Views and Flirts (Likes You) render as a Grid of the Grid's own cards (founder direction,
  * 2026-06-07; Grid card since round 5): mirroring the Grid makes the revealed set feel larger and,
- * for gated tiers, the frosted locked tiles create FOMO toward Select. Gating is the server's
- * Activity reveal rule, unchanged. Requests (action rows) keeps the list.
+ * on a capped plan with more people waiting, a fixed wall of locked tiles under one count-free upsell
+ * (AC-7) creates FOMO toward the plan that shows them. Gating is the server's Activity reveal rule,
+ * unchanged. Requests (action rows) keeps the list. A tile has no dismiss control (AC-7 A20): removal is
+ * "Remove from Activity" in the profile it opens.
  */
 @Composable
 internal fun ActivityFomoGrid(
     items: List<ActivityEventDto>,
-    gatedCount: Int,
+    hasGated: Boolean,
+    upsellCopy: ActivityUpsellCopy,
     nextCursor: String?,
     isLoadingMore: Boolean,
-    focusedEventId: String?,
-    pendingDismissEventId: String?,
     distanceUnit: String,
     onTileClick: (ActivityEventDto) -> Unit,
-    onDismissEvent: (String) -> Unit,
     onOpenStore: () -> Unit,
     onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gridState = rememberLazyGridState()
-    val lockedTiles = gatedCount.coerceAtMost(MAX_LOCKED_TILES)
-
-    LaunchedEffect(focusedEventId, items) {
-        val eventId = focusedEventId ?: return@LaunchedEffect
-        val index = items.indexOfFirst { it.eventId == eventId }
-        if (index >= 0) gridState.animateScrollToItem(index)
-    }
-
     // Same column rule as the discovery grid (3-up on phone-width panes, adaptive at the Grid's
     // tile size on wider ones), so Likes You and Views read as a Grid of people.
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -104,7 +91,6 @@ internal fun ActivityFomoGrid(
                 GridCells.Adaptive(minSize = gridWideTileMinSize(LocalDensity.current.fontScale))
             }
         LazyVerticalGrid(
-            state = gridState,
             columns = columns,
             modifier = Modifier.fillMaxSize().testTag(ActivityFomoTags.GRID),
             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
@@ -118,19 +104,17 @@ internal fun ActivityFomoGrid(
                 val item = items[index]
                 ActivityFomoTile(
                     item = item,
-                    focused = focusedEventId == item.eventId,
-                    pendingDismiss = pendingDismissEventId == item.eventId,
                     distanceUnit = distanceUnit,
                     onTileClick = { onTileClick(item) },
-                    onDismiss = { onDismissEvent(item.eventId) },
                 )
             }
-            items(count = lockedTiles) {
-                ActivityLockedTile(onClick = onOpenStore)
-            }
-            if (gatedCount > 0) {
+            if (hasGated) {
+                // The upsell sits above the wall so it is on screen as soon as the wall is.
                 fullSpanItem(key = "fomo-unlock") {
-                    ActivityUnlockBanner(gatedCount = gatedCount, onOpenStore = onOpenStore)
+                    ActivityUnlockBanner(copy = upsellCopy, onOpenStore = onOpenStore)
+                }
+                items(count = GATED_WALL_TILES, key = { index -> "fomo-locked-$index" }) {
+                    ActivityLockedTile(onClick = onOpenStore)
                 }
             }
             if (nextCursor != null) {
@@ -142,7 +126,7 @@ internal fun ActivityFomoGrid(
     }
 }
 
-private fun androidx.compose.foundation.lazy.grid.LazyGridScope.fullSpanItem(
+private fun LazyGridScope.fullSpanItem(
     key: String,
     content: @Composable () -> Unit,
 ) {
@@ -153,16 +137,13 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.fullSpanItem(
  * The Grid's own card (photo, name, online dot, distance; GRID_IMPLEMENTATION_SPEC "Grid Card
  * Design") so Likes You reads as a Grid of people, with the Activity context (what they did, a
  * Pineapple Like note, "via Playing Tonight") as a caption under the photo rather than on it. The
- * NEW pill and dismiss button sit on corners the Grid card leaves free for Activity actors.
+ * NEW pill sits on a corner the Grid card leaves free for Activity actors.
  */
 @Composable
 private fun ActivityFomoTile(
     item: ActivityEventDto,
-    focused: Boolean,
-    pendingDismiss: Boolean,
     distanceUnit: String,
     onTileClick: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val card = remember(item) { item.toActivityProfileCardUi() }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -171,22 +152,13 @@ private fun ActivityFomoTile(
                 card = card,
                 distanceUnit = distanceUnit,
                 onClick = onTileClick,
-                modifier =
-                    Modifier
-                        .then(
-                            if (focused) Modifier.border(2.dp, PynapliColors.Accent, PynapliShape.SmallShape) else Modifier,
-                        ).testTag(ActivityFomoTags.tile(item.eventId)),
+                modifier = Modifier.testTag(ActivityFomoTags.tile(item.eventId)),
             )
             if (item.isUnreadBadgeActivity()) {
                 Box(modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) {
                     ActivityNewPill()
                 }
             }
-            ActivityTileDismiss(
-                pendingDismiss = pendingDismiss,
-                onDismiss = onDismiss,
-                modifier = Modifier.align(Alignment.TopEnd).padding(2.dp),
-            )
         }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -201,7 +173,7 @@ private fun ActivityFomoTile(
             )
             item.noteText?.let { note ->
                 Text(
-                    text = "\u201C$note\u201D",
+                    text = "“$note”",
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelSmall,
                     fontStyle = FontStyle.Italic,
@@ -220,41 +192,6 @@ private fun ActivityFomoTile(
                     modifier = Modifier.testTag(VIA_PLAYING_TONIGHT_TEST_TAG),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ActivityTileDismiss(
-    pendingDismiss: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier =
-            modifier
-                // Compact 28dp visual on phones (40dp on tablets and computers), >=48dp touch target.
-                .minimumInteractiveComponentSize()
-                .size(pynapliIconButtonSize(28.dp))
-                .clip(CircleShape)
-                .background(PynapliColors.OverlayScrim)
-                .handCursor(enabled = !pendingDismiss)
-                .clickable(enabled = !pendingDismiss, onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (pendingDismiss) {
-            CircularProgressIndicator(
-                color = PynapliColors.OnPhotoPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(14.dp),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "Dismiss activity",
-                tint = PynapliColors.OnPhotoPrimary,
-                modifier = Modifier.size(15.dp),
-            )
         }
     }
 }
@@ -292,21 +229,23 @@ private fun ActivityLockedTile(onClick: () -> Unit) {
     }
 }
 
+/** AC-7 (A12, A19): one tap target, tier-aware copy, no number. */
 @Composable
 private fun ActivityUnlockBanner(
-    gatedCount: Int,
+    copy: ActivityUpsellCopy,
     onOpenStore: () -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp)
+                .padding(top = 6.dp, bottom = 2.dp)
                 .clip(PynapliShape.CardShape)
                 .background(PynapliColors.Accent.copy(alpha = 0.12f))
                 .border(1.dp, PynapliColors.Accent.copy(alpha = 0.40f), PynapliShape.CardShape)
                 .handCursor()
                 .clickable(onClick = onOpenStore)
+                .testTag(ActivityFomoTags.UNLOCK_BANNER)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -317,13 +256,22 @@ private fun ActivityUnlockBanner(
             tint = PynapliColors.Accent,
             modifier = Modifier.size(18.dp),
         )
-        Text(
-            text = "$gatedCount more waiting — see them all with Select",
-            color = PynapliColors.TextPrimary,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = copy.title,
+                color = PynapliColors.TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = copy.subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

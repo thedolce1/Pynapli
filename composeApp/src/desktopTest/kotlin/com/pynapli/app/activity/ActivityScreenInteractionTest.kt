@@ -2,11 +2,19 @@ package com.pynapli.app.activity
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,11 +33,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.time.Duration.Companion.minutes
 
 class ActivityScreenInteractionTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun flirtsGridLoadMoreDismissAndTabSwitch() =
+    fun flirtsGridLoadMoreAndTabSwitch() =
         runComposeUiTest {
             val repository =
                 StaticActivityScreenRepository(
@@ -67,14 +77,9 @@ class ActivityScreenInteractionTest {
                         .any { it.eventId == "flirt-2" }
             }
             onNodeWithText("Sam").assertExists()
-
-            onAllNodesWithContentDescription("Dismiss activity")[0].performClick()
-            waitUntil(timeoutMillis = 5_000) { repository.dismissCalls == listOf("flirt-1") }
-            waitUntil(timeoutMillis = 5_000) {
-                stateHolder.state.value.items
-                    .none { it.eventId == "flirt-1" }
-            }
-            onNodeWithText("Alex").assertDoesNotExist()
+            // AC-7 (A20): a tile carries no dismiss control (removal lives in the profile sheet).
+            onAllNodesWithContentDescription(REMOVE_FROM_ACTIVITY_LABEL).assertCountEquals(0)
+            onAllNodesWithContentDescription("Dismiss activity").assertCountEquals(0)
 
             onNodeWithText("Views").performClick()
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Views, null)) }
@@ -302,7 +307,7 @@ class ActivityScreenInteractionTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun flirtsGridShowsLockedTilesAndUnlockBanner() =
+    fun aGatedFreeFlirtsTabShowsAFixedWallWithCountFreeCopy() =
         runComposeUiTest {
             var openedStore = false
             val repository =
@@ -314,7 +319,7 @@ class ActivityScreenInteractionTest {
                                     items = listOf(activityEvent("flirt-new", "flirt", "Alex", seen = false)),
                                     entitlementTier = "free",
                                     revealLimit = 1,
-                                    gatedCount = 4,
+                                    hasGated = true,
                                 ),
                         ),
                 )
@@ -332,9 +337,15 @@ class ActivityScreenInteractionTest {
             }
 
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
-            // Unseen real tile shows a New pill; gatedCount = 4 frosted locked tiles drive FOMO.
+            // AC-7 (A12): the unseen real tile shows a New pill; the gate is a flag, so the wall is always 6 tiles.
             onNodeWithText("New").assertExists()
-            onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE).assertCountEquals(4)
+            onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE).assertCountEquals(GATED_WALL_TILES)
+            assertEquals(6, GATED_WALL_TILES)
+            // A19: Free hears Social or Select; no number anywhere in the upsell.
+            onNodeWithText("See who liked you").assertExists()
+            onNodeWithText("With Social or Select").assertExists()
+            assertNoDigits(onNodeWithTag(ActivityFomoTags.UNLOCK_BANNER).fetchSemanticsNode())
+            onAllNodesWithText("more waiting", substring = true).assertCountEquals(0)
 
             // Tapping a locked teaser tile routes to the Store (the upgrade path).
             onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE)[0].performClick()
@@ -389,7 +400,8 @@ class ActivityScreenInteractionTest {
                             ActivityRequest(ActivityTabUi.Views, null) to
                                 ActivityFeedUi(
                                     items = listOf(activityEvent("view-1", "profile_view", "Maya")),
-                                    gatedCount = 4,
+                                    entitlementTier = "social",
+                                    hasGated = true,
                                 ),
                         ),
                 )
@@ -413,12 +425,143 @@ class ActivityScreenInteractionTest {
 
             onNodeWithTag(ActivityFomoTags.GRID).assertExists()
             onNodeWithText("Maya").assertExists()
-            // gatedCount = 4 frosted teaser tiles
-            onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE).assertCountEquals(4)
+            // AC-7: the same fixed wall; Social hears Select.
+            onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE).assertCountEquals(GATED_WALL_TILES)
+            onNodeWithText("More people viewed you").assertExists()
+            onNodeWithText("See everyone with Select").assertExists()
+            assertNoDigits(onNodeWithTag(ActivityFomoTags.UNLOCK_BANNER).fetchSemanticsNode())
 
             onNodeWithTag(ActivityFomoTags.tile("view-1")).performClick()
             waitUntil(timeoutMillis = 5_000) { openedProfiles == listOf("view-1-actor") }
         }
+}
+
+class ActivityRemoveUndoInteractionTest {
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aGatedTabWithNoRevealedRowStillShowsTheWall() =
+        runComposeUiTest {
+            // AC-7 (A12): a Free member who removed their one revealed tile still has people waiting.
+            val repository =
+                StaticActivityScreenRepository(
+                    responses =
+                        mutableMapOf(
+                            ActivityRequest(ActivityTabUi.Flirts, null) to
+                                ActivityFeedUi(items = emptyList(), entitlementTier = "free", revealLimit = 1, hasGated = true),
+                        ),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder)
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            waitForIdle()
+            onNodeWithText("No flirts yet.").assertDoesNotExist()
+            onAllNodesWithTag(ActivityFomoTags.LOCKED_TILE).assertCountEquals(GATED_WALL_TILES)
+            onNodeWithText("See who liked you").assertExists()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun removeThenUndoRestoresTheTileAndSendsNothing() =
+        runComposeUiTest {
+            val repository =
+                StaticActivityScreenRepository(
+                    responses =
+                        mutableMapOf(
+                            ActivityRequest(ActivityTabUi.Flirts, null) to
+                                ActivityFeedUi(items = listOf(activityEvent("flirt-1", "flirt", "Alex"), activityEvent("flirt-2", "flirt", "Sam"))),
+                        ),
+                )
+            // A window no test frame can run out, so only Undo ends it here (commonTest covers the commit after it).
+            val stateHolder = ActivityStateHolder(repository, undoWindow = 10.minutes)
+            val removal = CoroutineScope(Dispatchers.Default)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder)
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Alex").assertExists()
+
+            // What the profile sheet's "Remove from Activity" calls (the shell launches it on the app's scope).
+            removal.launch { stateHolder.removeFromActivity("flirt-1") }
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.undoableRemoval != null }
+            waitForIdle()
+            onNodeWithText("Alex").assertDoesNotExist()
+            onNodeWithTag(ACTIVITY_UNDO_BAR_TAG).assertExists()
+            onNodeWithText("Removed from Activity").assertExists()
+
+            onNodeWithText("Undo").performClick()
+            waitForIdle()
+
+            onNodeWithText("Alex").assertExists()
+            onNodeWithTag(ACTIVITY_UNDO_BAR_TAG).assertDoesNotExist()
+            assertEquals(listOf("flirt-1", "flirt-2"), stateHolder.state.value.items.map { it.eventId })
+            assertEquals(emptyList(), repository.dismissCalls)
+            removal.cancel()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theProfileSheetOffersRemoveFromActivityOnlyWhenOpenedFromActivity() =
+        runComposeUiTest {
+            var removed = 0
+            var offerRemove by mutableStateOf(true)
+            val card =
+                com.pynapli.app.grid.GridProfileCardUi(
+                    id = "user-1",
+                    displayName = "Alex",
+                    thumbnailUrl = null,
+                    online = false,
+                    distanceLabel = null,
+                )
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        com.pynapli.app.profile.ProfileDetailSheet(
+                            state = com.pynapli.app.profile.ProfileDetailUiState(selectedCard = card),
+                            onDismiss = {},
+                            onMessage = {},
+                            onSpark = {},
+                            onRequestAlbum = {},
+                            onViewPrivateAlbum = {},
+                            onHide = {},
+                            onBlock = {},
+                            onReport = { _, _ -> },
+                            onRemoveFromActivity = if (offerRemove) ({ removed += 1 }) else null,
+                        )
+                    }
+                }
+            }
+
+            onNodeWithContentDescription("More options").performClick()
+            onNodeWithText(REMOVE_FROM_ACTIVITY_LABEL).performClick()
+            assertEquals(1, removed)
+
+            offerRemove = false
+            waitForIdle()
+            onNodeWithContentDescription("More options").performClick()
+            onNodeWithText("Hide").assertExists()
+            onNodeWithText(REMOVE_FROM_ACTIVITY_LABEL).assertDoesNotExist()
+        }
+}
+
+private fun assertNoDigits(node: SemanticsNode) {
+    // The banner is one clickable, so its merged node carries every line of its copy.
+    val text = node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text }
+    assertFalse(text.any { it.isDigit() }, "the upsell names no number: $text")
+    assertFalse(text.isBlank(), "the upsell has copy")
 }
 
 private class StaticActivityScreenRepository(

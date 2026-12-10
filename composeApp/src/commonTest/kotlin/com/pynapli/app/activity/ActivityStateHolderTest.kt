@@ -8,6 +8,7 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import com.pynapli.shared.network.dto.SubscriptionTier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -134,7 +135,7 @@ class ActivityStateHolderTest {
                                 nextCursor = "cursor-2",
                                 entitlementTier = "free",
                                 revealLimit = 1,
-                                gatedCount = 4,
+                                hasGated = true,
                             ),
                         ),
                 )
@@ -147,7 +148,7 @@ class ActivityStateHolderTest {
             assertEquals("cursor-2", state.nextCursor)
             assertEquals("free", state.entitlementTier)
             assertEquals(1, state.revealLimit)
-            assertEquals(4, state.gatedCount)
+            assertEquals(true, state.hasGated)
         }
 
     @Test
@@ -160,10 +161,8 @@ class ActivityStateHolderTest {
                         AppResult.Success(
                             ActivitySummaryUi(
                                 badgeCount = 5,
-                                profileViewCount = 12,
                                 flirtCount = 1,
                                 likeCount = 2,
-                                matchCount = 1,
                                 albumRequestCount = 1,
                                 partnerInviteCount = 0,
                                 latestBadgeOccurredAt = "2026-05-19T12:30:00Z",
@@ -177,7 +176,6 @@ class ActivityStateHolderTest {
             val state = stateHolder.state.value
             assertEquals(1, repository.summaryCalls)
             assertEquals(5, state.activityBadgeCount)
-            assertEquals(12, state.summary.profileViewCount)
             assertEquals("2026-05-19T12:30:00Z", state.summary.latestBadgeOccurredAt)
         }
 
@@ -193,10 +191,8 @@ class ActivityStateHolderTest {
                         AppResult.Success(
                             ActivitySummaryUi(
                                 badgeCount = 0,
-                                profileViewCount = 0,
                                 flirtCount = 0,
                                 likeCount = 0,
-                                matchCount = 0,
                                 albumRequestCount = 0,
                                 partnerInviteCount = 0,
                                 latestBadgeOccurredAt = null,
@@ -239,10 +235,8 @@ class ActivityStateHolderTest {
                         AppResult.Success(
                             ActivitySummaryUi(
                                 badgeCount = 3,
-                                profileViewCount = 4,
                                 flirtCount = 1,
                                 likeCount = 1,
-                                matchCount = 1,
                                 albumRequestCount = 0,
                                 partnerInviteCount = 0,
                                 latestBadgeOccurredAt = null,
@@ -270,10 +264,8 @@ class ActivityStateHolderTest {
                         AppResult.Success(
                             ActivitySummaryUi(
                                 badgeCount = 4,
-                                profileViewCount = 1,
                                 flirtCount = 1,
                                 likeCount = 1,
-                                matchCount = 1,
                                 albumRequestCount = 1,
                                 partnerInviteCount = 0,
                                 latestBadgeOccurredAt = null,
@@ -657,24 +649,136 @@ class ActivityStateHolderTest {
     }
 
     @Test
-    fun dismissActivityEventRemovesItemFromFeed() =
+    fun removeFromActivityHidesTheRowAndDismissesOnlyAfterTheUndoWindow() =
         runTest {
             val kept = activityEvent(eventId = "event-1")
-            val dismissed = activityEvent(eventId = "event-2")
+            val removed = activityEvent(eventId = "event-2")
             val repository =
                 FakeActivityFeedRepository(
-                    result = AppResult.Success(ActivityFeedUi(items = listOf(kept, dismissed))),
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(kept, removed))),
                 )
             val stateHolder = ActivityStateHolder(repository)
-
             stateHolder.load()
-            stateHolder.dismissActivityEvent("event-2")
+
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.runCurrent()
+
+            // AC-7 (A20): gone at once, undoable, and nothing sent yet (the server has no undismiss).
+            assertEquals(listOf(kept), stateHolder.state.value.items)
+            assertEquals(removed, stateHolder.state.value.undoableRemoval)
+            assertEquals(emptyList(), repository.dismissCalls)
+
+            // A refresh inside the window never brings it back.
+            stateHolder.load()
+            assertEquals(listOf(kept), stateHolder.state.value.items)
+
+            testScheduler.advanceTimeBy(ActivityStateHolder.REMOVE_UNDO_WINDOW + 1.seconds)
+            testScheduler.runCurrent()
+            assertEquals(listOf("event-2"), repository.dismissCalls)
+            assertNull(stateHolder.state.value.undoableRemoval)
+        }
+
+    @Test
+    fun undoPutsTheRowBackWhereItWasAndSendsNothing() =
+        runTest {
+            val first = activityEvent(eventId = "event-1")
+            val second = activityEvent(eventId = "event-2")
+            val third = activityEvent(eventId = "event-3")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(first, second, third))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.runCurrent()
+            stateHolder.undoRemoval()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(listOf(first, second, third), stateHolder.state.value.items)
+            assertNull(stateHolder.state.value.undoableRemoval)
+            assertEquals(emptyList(), repository.dismissCalls, "an undone removal never reaches the server")
+        }
+
+    @Test
+    fun aSecondRemovalCommitsTheFirstAtOnce() =
+        runTest {
+            val first = activityEvent(eventId = "event-1")
+            val second = activityEvent(eventId = "event-2")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(first, second))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-1") }
+            testScheduler.runCurrent()
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("event-1"), repository.dismissCalls)
+            assertEquals(second, stateHolder.state.value.undoableRemoval)
+            stateHolder.undoRemoval()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(second), stateHolder.state.value.items, "Undo restores only the latest removal")
+            assertEquals(listOf("event-1"), repository.dismissCalls)
+        }
+
+    @Test
+    fun aFailedDismissPutsTheRowBackAndSaysSo() =
+        runTest {
+            val kept = activityEvent(eventId = "event-1")
+            val removed = activityEvent(eventId = "event-2")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(kept, removed))),
+                )
+            repository.dismissResult = AppResult.Failure(AppError(code = "network_error", message = "Offline"))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-2") }
+            testScheduler.advanceUntilIdle()
 
             assertEquals(listOf("event-2"), repository.dismissCalls)
-            assertEquals(listOf(kept), stateHolder.state.value.items)
-            assertEquals("Activity dismissed", stateHolder.state.value.actionFeedback)
-            assertNull(stateHolder.state.value.pendingDismissEventId)
+            assertEquals(listOf(kept, removed), stateHolder.state.value.items)
+            assertEquals("Offline", stateHolder.state.value.errorMessage)
         }
+
+    @Test
+    fun signingOutDuringTheWindowSendsNothingForTheOldSession() =
+        runTest {
+            val removed = activityEvent(eventId = "event-1")
+            val repository = FakeActivityFeedRepository(result = AppResult.Success(ActivityFeedUi(items = listOf(removed))))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+
+            launch { stateHolder.removeFromActivity("event-1") }
+            testScheduler.runCurrent()
+            stateHolder.reset()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptyList(), repository.dismissCalls)
+        }
+
+    @Test
+    fun upsellCopyIsTierAwareAndNeverANumber() {
+        // AC-7 (A19): Free (or an unknown plan) hears Social or Select; Social hears Select.
+        assertEquals(ActivityUpsellCopy("See who liked you", "With Social or Select"), activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.FREE))
+        assertEquals(ActivityUpsellCopy("See who viewed you", "With Social or Select"), activityUpsellCopy(ActivityTabUi.Views, SubscriptionTier.FREE))
+        assertEquals(activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.FREE), activityUpsellCopy(ActivityTabUi.Flirts, null))
+        assertEquals(ActivityUpsellCopy("More people liked you", "See everyone with Select"), activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.SOCIAL))
+        assertEquals(ActivityUpsellCopy("More people viewed you", "See everyone with Select"), activityUpsellCopy(ActivityTabUi.Views, SubscriptionTier.SOCIAL))
+        for (tier in listOf(null, SubscriptionTier.FREE, SubscriptionTier.SOCIAL, SubscriptionTier.SELECT)) {
+            for (tab in ActivityTabUi.entries) {
+                val copy = activityUpsellCopy(tab, tier)
+                assertFalse((copy.title + copy.subtitle).any { it.isDigit() }, "no count in $copy")
+            }
+        }
+        assertEquals("See who liked you", ActivityUiState(entitlementTier = SubscriptionTier.FREE).upsellCopy.title)
+    }
 }
 
 private class FakeActivityFeedRepository(
@@ -765,9 +869,11 @@ private class FakeActivityFeedRepository(
         return markSeenResult
     }
 
+    var dismissResult: AppResult<DismissActivityEventResponseDto>? = null
+
     override suspend fun dismissActivityEvent(eventId: String): AppResult<DismissActivityEventResponseDto> {
         dismissCalls += eventId
-        return AppResult.Success(
+        return dismissResult ?: AppResult.Success(
             DismissActivityEventResponseDto(
                 eventId = eventId,
                 dismissed = true,

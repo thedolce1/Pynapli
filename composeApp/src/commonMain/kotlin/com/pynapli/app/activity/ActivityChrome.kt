@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -21,11 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliEmptyState
 import com.pynapli.app.design.PynapliHeaderActionButton
 import com.pynapli.app.design.PynapliLayout
@@ -34,55 +31,8 @@ import com.pynapli.app.design.PynapliScreenHeader
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
-import com.pynapli.app.design.icons.filled.Lock
 import com.pynapli.app.design.icons.filled.Notifications
 import com.pynapli.app.design.icons.filled.Refresh
-
-@Composable
-internal fun ActivityGateRow(
-    gatedCount: Int,
-    onOpenStore: () -> Unit,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(PynapliShape.CardShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f))
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f), PynapliShape.CardShape)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Lock,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "$gatedCount more waiting",
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Select unlocks the full Activity feed.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        TextButton(onClick = onOpenStore, modifier = Modifier.handCursor()) {
-            Text(text = "Select", maxLines = 1)
-        }
-    }
-}
 
 @Composable
 internal fun ActivityInlineMessage(
@@ -101,6 +51,40 @@ internal fun ActivityInlineMessage(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
     )
+}
+
+internal const val ACTIVITY_UNDO_BAR_TAG = "activity-undo-bar"
+
+/**
+ * AC-7 (A20): "Removed from Activity · Undo" while the removal can still be undone (the holder's window). The app
+ * has no snackbar host, so it sits in Activity's own message slot under the tabs.
+ */
+@Composable
+internal fun ActivityUndoBar(onUndo: () -> Unit) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(PynapliShape.CardShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f), PynapliShape.CardShape)
+                .padding(start = 14.dp, end = 4.dp)
+                .testTag(ACTIVITY_UNDO_BAR_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Removed from Activity",
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onUndo, modifier = Modifier.handCursor()) {
+            Text(text = "Undo", fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
 }
 
 @Composable
@@ -122,40 +106,6 @@ internal fun ActivityTabRow(
                 )
             }
         }
-    }
-}
-
-/**
- * Count context strip under the Activity tabs (handoff `Other.jsx` GridSectionHeader): a bold total
- * for the selected tab + the tab label, reinforcing the FOMO model (e.g. "9 VIEWS" with most gated).
- * Restrained meta styled to match the Grid's `GridContextStrip` for cross-surface cohesion.
- */
-@Composable
-internal fun ActivityContextStrip(
-    label: String,
-    count: Int,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = count.toString(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = label.uppercase(),
-            color = PynapliColors.TextTertiary,
-            style = MaterialTheme.typography.labelSmall,
-            letterSpacing = 0.4.sp,
-        )
     }
 }
 
