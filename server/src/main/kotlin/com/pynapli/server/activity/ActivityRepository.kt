@@ -103,12 +103,12 @@ interface ActivityRepository {
     ): Int = 0
 
     /**
-     * AC-2 badges (A5): the feed's seenThrough, the database clock less a 2-second in-flight grace, read once before
-     * the page's list read. Rows are stamped with the same clock (their transaction's start), so a row arriving or
-     * committing after the read has a later time and stays unseen. Never derived from stored rows: a row-derived value
+     * AC-2 badges (A5): the feed's seenThrough, the database clock, read once before
+     * the page's list read. Rows are stamped with the same clock (their transaction's start), so a row arriving
+     * after the read has a later time and stays unseen. Never derived from stored rows: a row-derived value
      * would time gated, blocked or hidden actors' activity.
      */
-    suspend fun databaseNow(): Instant = Instant.now().minusSeconds(2)
+    suspend fun databaseNow(): Instant = Instant.now()
 
     suspend fun dismissActivityEvent(
         recipientUserId: UUID,

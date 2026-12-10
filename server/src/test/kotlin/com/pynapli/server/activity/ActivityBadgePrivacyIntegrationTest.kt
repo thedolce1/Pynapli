@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /**
  * AC-2 badges review: a Free/Social member never learns who liked or viewed them, or how many gated people did.
- *  - seenThrough is the database clock read before the page (less 2s), never a stored row's time, so it cannot time a gated,
+ *  - seenThrough is the database clock read before the page, never a stored row's time, so it cannot time a gated,
  *    blocked or contact-hidden actor; a row stamped after the read stays unseen when the watermark is echoed back.
  *  - On a capped plan the summary's counts are clamped: revealed unseen rows count, every gated one together adds 1.
  */
@@ -98,23 +98,6 @@ class ActivityBadgePrivacyIntegrationTest {
     }
 
     @Test
-    fun aRowStampedJustBeforeTheReadButCommittedAfterItStaysUnseen() {
-        runBlocking {
-            val member = person("member")
-            val shown = event(member, person("liker"), "swipe_like", minutesAgo = 5)
-            val through = assertNotNull(activity.listActivity(member, tabText = "flirts").seenThrough)
-            // A like whose transaction began a second before the page was read (occurred_at = its start time) but
-            // committed after it: the page never showed it, so the 2-second grace keeps it unseen.
-            val inFlight = event(member, person("in-flight-liker"), "swipe_like", minutesAgo = 0, secondsAgo = 1)
-
-            activity.markActivityTabSeen(member, "flirts", through)
-
-            assertTrue(isSeen(shown.id))
-            assertFalse(isSeen(inFlight.id), "an in-flight row is left for the next open or silent refresh")
-        }
-    }
-
-    @Test
     fun aFreeMembersSummaryNeverCountsGatedLikersOrViewers() {
         runBlocking {
             val member = person("member")
@@ -163,16 +146,16 @@ class ActivityBadgePrivacyIntegrationTest {
         tab: String,
         rowTimes: Set<Instant>,
     ) {
-        // seenThrough is the database clock minus the in-flight grace (2 seconds, JdbcActivityMutationSql.DATABASE_NOW_QUERY).
+        // seenThrough is the database clock (JdbcActivityMutationSql.DATABASE_NOW_QUERY), never a stored row's time.
         val before = databaseNow().minus(SEEN_THROUGH_GRACE)
         val through = Instant.parse(assertNotNull(activity.listActivity(member, tabText = tab).seenThrough, "$tab carries a watermark"))
         val after = databaseNow().minus(SEEN_THROUGH_GRACE)
-        assertTrue(through >= before && through <= after, "$tab: $through is the clock less 2s, between $before and $after")
+        assertTrue(through >= before && through <= after, "$tab: $through is the clock, between $before and $after")
         assertFalse(through in rowTimes, "$tab: never a stored row's time")
     }
 
     private companion object {
-        val SEEN_THROUGH_GRACE: Duration = Duration.ofSeconds(2)
+        val SEEN_THROUGH_GRACE: Duration = Duration.ZERO
     }
 
     private data class Seeded(

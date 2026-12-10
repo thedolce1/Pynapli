@@ -613,10 +613,9 @@ reconnect.
   risk-suppressed actor. Opening a tab sends it back: `POST /v1/activity/seen {tab, through}`. The
   server marks every row of the tab's seen types up to `through` (clamped to now) seen, gated rows
   included, and returns no ids and no count (`markedCount` 0), so a capped plan never learns how many
-  gated people it cleared. A row stamped after the read has a later time and stays unseen. `seenThrough`
-  is the clock less 2 seconds, because a row is stamped with its transaction's start: a like that began
-  before the read but committed after it (so was not on the page) stays unseen until a later watermark
-  covers it (the next open or tab switch, or a silent refresh that brings a new row). Flirts also
+  gated people it cleared. A row stamped after the read has a later time and stays unseen. Accepted residual: a like whose transaction began before the read
+  but committed after it is marked seen without being shown as new (it still lists). A grace would leave a
+  row badged while the member is looking, which is worse. Flirts also
   clears pre-V92 Intro Notes (they badge as likes but list under All). The `{eventIds}` form stays for
   older clients. Proof: `ActivityBadgePrivacyIntegrationTest`.
 - **Capped counts.** On a plan that caps Likes You / Viewed Me (`fullActivityReveal` false), the summary

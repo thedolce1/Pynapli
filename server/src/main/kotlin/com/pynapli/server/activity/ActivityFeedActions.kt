@@ -39,10 +39,9 @@ internal class ActivityFeedActions(
                         throw ActivityException("INVALID_ACTIVITY_CURSOR")
                     }
                 }
-        // AC-2 badges (A5): the tab watermark is the database clock less 2 seconds, read once before any row is read,
+        // AC-2 badges (A5): the tab watermark is the database clock, read once before any row is read,
         // never a stored row's time (that would time gated, blocked and hidden actors). A row not on this page arrived
-        // after it, or was still in flight (stamped with its transaction's start, committed after the read), so it has
-        // a later time and stays unseen when the member echoes it back; the next open marks it. First page only.
+        // after it, so it has a later time and stays unseen when the member echoes it back; the next open marks it. First page only.
         val seenThrough = if (cursor == null) repository.databaseNow() else null
         val planPolicy = subscriptionService?.getPolicy(recipientUserId) ?: EntitlementPolicy.unrestricted()
         // Founder decision 2026-11-27: a Boost reveals the booster's whole Viewed Me (the Views tab)
