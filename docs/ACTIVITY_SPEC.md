@@ -626,6 +626,10 @@ reconnect.
   plus 1. The summary says `countsCapped: true`, and clients then draw the Activity nav badge and the
   Likes You heart as a dot, never a number. Pre-V92 Intro Notes sit outside the Flirts window, so they
   count as gated. Proof: `ActivityBadgePrivacyIntegrationTest` (1 revealed + 7 gated likes read 2).
+  Accepted residual (AC-5 review, founder 2026-12-10): `latestBadgeOccurredAt` and `latestBadgeTab` are computed
+  over gated flirts and likes too, so on a capped plan they move when a new gated like arrives; the anonymous
+  "Someone liked you" push already tells the member when each gated like lands, as Tinder's does (accepted in
+  AC-2), so the summary is left unchanged.
 - **Other devices.** After a tab or id seen that marked at least one row, a dismiss or an album answer,
   the server sends the member's own Activity sockets a content-free delta (`type: "seen"`, tab `all`, no
   ids, no counts); a seen that changed nothing publishes nothing. Clients
@@ -798,16 +802,29 @@ Avoid:
 - [x] Album request rows answer with Deny/Grant inline (AC-8, A14; replaces the old Review step). Proof:
   `ActivityScreenInteractionTest.requestsTabCtasOpenInviteAndAlbumActions`.
 - [x] Every Activity row with an actor opens their profile on tap (AC-8, A14): album requests, invites, Psync
-  rows, as on Grindr. The row's own buttons (Deny/Grant, Open invite, the X) take their own taps. The sheet
-  opens with the same removable-event context as a tile (Remove from Activity, AC-7). The profile fetch is
-  the server's gated read; a refusal shows its message in the sheet, which can still remove the row. Proof:
+  rows, as on Grindr. Only the avatar and the text are the tap target: the row's own buttons (Deny/Grant,
+  Open invite, Like back, the X) sit outside it, so a tap on one that is disabled ("...", "Matched") does
+  nothing. The sheet opens with the same removable-event context as a tile (Remove from Activity, AC-7), through
+  one path for every shell (`openFromActivity`). The profile fetch is the server's gated read; a refusal shows
+  its message in the sheet, which can still remove the row. The sheet's online dot goes through the same Grid
+  presence gate as the row's (`ProfileService` with `core.presenceVisibility`, failing closed), so a member
+  hidden while travelling never shows online there. Proof:
   `ActivityScreenInteractionTest.tappingARequestsRowOpensTheActorsProfileButItsButtonsDoNot`,
-  `aProfileTheServerWontShowReadsAsAnErrorAndCanStillBeRemoved`; QA `android-activity-qa.ps1` taps the
-  album row.
+  `aTapOnADisabledRowButtonNeverOpensTheProfile`, `aProfileTheServerWontShowReadsAsAnErrorAndCanStillBeRemoved`
+  (a Requests row tap through a refused fetch to the sheet's error and Remove),
+  `LastActiveIntegrationTest.aMemberHiddenWhileTravellingReadsOfflineOnTheirProfile`,
+  `ProfileServiceTest.getPublicProfileShowsOfflineWhenThePresenceGateRefusesOrIsMissing`; QA
+  `android-activity-qa.ps1` taps the album row.
+- [x] Each album request's Deny/Grant is in flight on its own (AC-5 review): the row's id is claimed before the
+  call, a second tap on it sends nothing, and one row's answer never re-enables another row still in flight.
+  Proof: `ActivityStateHolderTest.aSecondTapOnARowWhoseAnswerIsInFlightSendsNothing`,
+  `answeringOneRowNeverReEnablesAnotherRowStillInFlight`, `aDecisionCancelledMidCallReleasesItsRow`.
 - [x] Rows and tiles say how long ago on the viewer's own clock (AC-8, A13, A21): "now", "4m", "2h",
   "Yesterday", a weekday, then a date ("Dec 3"), never a UTC clock time. One shared formatter
   (`relativeTimeLabel`, `composeApp/.../time`) serves Activity and the Messages inbox, which had the same UTC
-  "HH:mm". Tiles caption "viewed you · 2h", as Grindr's Viewed Me. Proof: `RelativeTimeLabelTest`,
+  "HH:mm". Tiles caption "viewed you · 2h", as Grindr's Viewed Me. The labels move on while the screen stays
+  open: Activity and the inbox each read one clock (`rememberNowMillis`) that ticks every minute while the app
+  and screen are in front, and reads the time again on return. Proof: `RelativeTimeLabelTest`,
   `ActivityRowPolishTest`, `ActivityScreenInteractionTest.aRowSaysHowLongAgoInsteadOfAClockTime`.
 - [x] Likes You and Viewed Me tiles show the online dot (AC-8, A21): `ActivityEventDto.actorOnline`, set by the
   server only for the rows served (already past blocks, "hide from people you know", risk and the reveal),
