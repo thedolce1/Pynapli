@@ -19,8 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.pynapli.app.activity.ActivityTabUi
-import com.pynapli.app.activity.likeBackEventIdOrNull
-import com.pynapli.app.activity.toActivityProfileCardUi
+import com.pynapli.app.activity.openFromActivity
 import com.pynapli.app.auth.AuthScreen
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.design.PynapliWindowSizeClass
@@ -165,11 +164,7 @@ fun PynapliApp(
             onOpenStore = { openStore(StorePaywallFocus.Plans) },
             onOpenActivityProfile = { event ->
                 scope.launch {
-                    graph.profileDetailStateHolder.open(
-                        event.toActivityProfileCardUi(),
-                        likeBackEventId = event.likeBackEventIdOrNull(),
-                        removableActivityEventId = event.eventId,
-                    )
+                    graph.profileDetailStateHolder.openFromActivity(event)
                 }
             },
         )
@@ -400,6 +395,15 @@ fun PynapliApp(
             profileSurface = ProfileSurface.None
             selectedTab = tab
         }
+
+        // A15: tapping into Activity from the nav opens it on the tab with the newest unseen item. Only here: a push,
+        // banner or Likes You entry names its own tab, and re-tapping Activity while on it keeps the tab.
+        val onBottomNavSelected: (PynapliTab) -> Unit = { tab ->
+            if (tab == PynapliTab.Activity && selectedTab != PynapliTab.Activity) {
+                graph.activityStateHolder.preselectTabOnOpen()
+            }
+            onNavTabSelected(tab)
+        }
         val matchCelebrationShowing =
             graph.matchCelebrationStateHolder
                 ?.state
@@ -497,7 +501,7 @@ fun PynapliApp(
                         selectedTab = selectedTab,
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
-                        onTabSelected = onNavTabSelected,
+                        onTabSelected = onBottomNavSelected,
                         activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                 }
@@ -507,7 +511,7 @@ fun PynapliApp(
                         selectedTab = selectedTab,
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
-                        onTabSelected = onNavTabSelected,
+                        onTabSelected = onBottomNavSelected,
                         activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                     Column(

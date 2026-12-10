@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -99,10 +101,16 @@ internal fun ActivityUndoBar(
     }
 }
 
+internal object ActivityTabTags {
+    fun dot(tab: ActivityTabUi): String = "activity-tab-dot-${tab.apiValue}"
+}
+
+/** A15: [dots] are the pills with something unseen (ActivityUiState.tabDots): a plain dot, never a number. */
 @Composable
 internal fun ActivityTabRow(
     selectedTab: ActivityTabUi,
     onTabSelected: (ActivityTabUi) -> Unit,
+    dots: Set<ActivityTabUi> = emptySet(),
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -115,6 +123,20 @@ internal fun ActivityTabRow(
                     text = tab.label,
                     selected = tab == selectedTab,
                     onClick = { onTabSelected(tab) },
+                    trailing =
+                        if (tab in dots) {
+                            {
+                                // Material3 draws its small dot when the badge has no content (as the nav badge).
+                                Badge(
+                                    modifier =
+                                        Modifier
+                                            .testTag(ActivityTabTags.dot(tab))
+                                            .semantics { contentDescription = "new" },
+                                )
+                            }
+                        } else {
+                            null
+                        },
                 )
             }
         }

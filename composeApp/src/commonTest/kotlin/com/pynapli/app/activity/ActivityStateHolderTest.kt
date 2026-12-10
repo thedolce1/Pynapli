@@ -872,6 +872,155 @@ class ActivityStateHolderTest {
         }
         assertEquals("See who liked you", ActivityUiState(entitlementTier = SubscriptionTier.FREE).upsellCopy.title)
     }
+
+    @Test
+    fun enteringActivityFromTheNavOpensTheTabWithTheNewestUnseenItemAndMarksOnlyThatTab() =
+        runTest {
+            // AC-8 (A15): the only unseen item is an album request; the member left Activity on Flirts.
+            val requestsUnread =
+                ActivitySummaryUi.Empty.copy(
+                    badgeCount = 1,
+                    albumRequestCount = 1,
+                    latestBadgeOccurredAt = "2026-05-01T17:30:00Z",
+                    latestBadgeTab = ActivityTabUi.Requests,
+                )
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = emptyList(), seenThrough = "2026-05-01T17:31:00Z")),
+                    summaryResult = AppResult.Success(requestsUnread),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.refreshSummarySilently(announce = false)
+            assertEquals(ActivityTabUi.Flirts, stateHolder.state.value.selectedTab)
+            assertEquals(setOf(ActivityTabUi.Requests), stateHolder.state.value.tabDots)
+
+            stateHolder.preselectTabOnOpen()
+
+            // No fetch yet (the screen's open load fetches), so no tab is marked before it is shown.
+            assertEquals(ActivityTabUi.Requests, stateHolder.state.value.selectedTab)
+            assertEquals(emptyList<ActivityLoadCall>(), repository.loadCalls)
+            stateHolder.load()
+            assertEquals(listOf(ActivityTabUi.Requests), repository.loadCalls.map { it.tab })
+            assertEquals(listOf(ActivityTabUi.Requests to "2026-05-01T17:31:00Z"), repository.markSeenCalls)
+        }
+
+    @Test
+    fun enteringActivityWithNothingUnseenKeepsTheTabTheMemberLeft() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(ActivitySummaryUi.Empty))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.selectTab(ActivityTabUi.Views)
+
+            stateHolder.preselectTabOnOpen()
+
+            assertEquals(ActivityTabUi.Views, stateHolder.state.value.selectedTab)
+        }
+
+    @Test
+    fun pullToRefreshIsAnExplicitDeepReloadThatMarksTheTabSeen() =
+        runTest {
+            // AC-8 (A22): 40 rows loaded (two pages); a pull refetches as deep as that, then marks the tab seen.
+            val forty = (1..40).map { activityEvent(eventId = "event-$it", type = "flirt") }
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = forty, seenThrough = "2026-05-01T17:31:00Z")),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+            repository.loadCalls.clear()
+            repository.markSeenCalls.clear()
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+
+            val pull = launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.pullToRefresh() }
+
+            assertTrue(stateHolder.state.value.isPullRefreshing, "the pull indicator spins while the reload runs")
+            gate.complete(Unit)
+            pull.join()
+            assertFalse(stateHolder.state.value.isPullRefreshing)
+            assertEquals(listOf(ActivityLoadCall(tab = ActivityTabUi.Flirts, cursor = null, limit = 40)), repository.loadCalls)
+            assertEquals(listOf(ActivityTabUi.Flirts to "2026-05-01T17:31:00Z"), repository.markSeenCalls)
+        }
+
+    @Test
+    fun anOrdinaryOpenNeverSpinsThePullIndicator() =
+        runTest {
+            val repository = FakeActivityFeedRepository()
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+            val stateHolder = ActivityStateHolder(repository)
+
+            val open = launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.load() }
+
+            assertFalse(stateHolder.state.value.isPullRefreshing)
+            gate.complete(Unit)
+            open.join()
+        }
+
+    @Test
+    fun aSecondTapOnARowWhoseAnswerIsInFlightSendsNothing() =
+        runTest {
+            // AC-8 review: Grant then Deny on the same row before the first answer lands is one decision, not two.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            val gate = CompletableDeferred<Unit>()
+            repository.respondGates["album-a"] = gate
+
+            val grant = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            stateHolder.respondToAlbumRequest("album-a", approve = false)
+            gate.complete(Unit)
+            grant.join()
+
+            assertEquals(listOf("album-a" to true), repository.respondCalls)
+            assertEquals("Album access granted", stateHolder.state.value.actionFeedback)
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+        }
+
+    @Test
+    fun answeringOneRowNeverReEnablesAnotherRowStillInFlight() =
+        runTest {
+            // AC-8 review: rows A and B in flight together; A's answer landing leaves B disabled until B's lands.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            val gateA = CompletableDeferred<Unit>()
+            val gateB = CompletableDeferred<Unit>()
+            repository.respondGates["album-a"] = gateA
+            repository.respondGates["album-b"] = gateB
+
+            val a = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            val b = launch { stateHolder.respondToAlbumRequest("album-b", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a", "album-b"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            gateA.complete(Unit)
+            a.join()
+            assertEquals(setOf("album-b"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            gateB.complete(Unit)
+            b.join()
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+            assertEquals(listOf("album-a" to true, "album-b" to true), repository.respondCalls)
+        }
+
+    @Test
+    fun aDecisionCancelledMidCallReleasesItsRow() =
+        runTest {
+            // The member leaves the tab mid-request (the screen's scope is cancelled): the row's buttons come back.
+            val repository = FakeActivityFeedRepository()
+            val stateHolder = ActivityStateHolder(repository)
+            repository.respondGates["album-a"] = CompletableDeferred()
+
+            val grant = launch { stateHolder.respondToAlbumRequest("album-a", approve = true) }
+            testScheduler.runCurrent()
+            assertEquals(setOf("album-a"), stateHolder.state.value.pendingAlbumActionEventIds)
+
+            grant.cancel()
+            grant.join()
+            assertEquals(emptySet<String>(), stateHolder.state.value.pendingAlbumActionEventIds)
+        }
 }
 
 private class FakeActivityFeedRepository(
@@ -974,16 +1123,24 @@ private class FakeActivityFeedRepository(
         )
     }
 
+    val respondCalls = mutableListOf<Pair<String, Boolean>>()
+
+    // Per event id: when set, that decision waits for it (still in flight).
+    val respondGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     override suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
-    ): AppResult<RespondAlbumAccessResponseDto> =
-        AppResult.Success(
+    ): AppResult<RespondAlbumAccessResponseDto> {
+        respondCalls += eventId to approve
+        respondGates[eventId]?.await()
+        return AppResult.Success(
             RespondAlbumAccessResponseDto(
                 eventId = eventId,
                 status = if (approve) "approved" else "denied",
             ),
         )
+    }
 }
 
 private data class ActivityLoadCall(

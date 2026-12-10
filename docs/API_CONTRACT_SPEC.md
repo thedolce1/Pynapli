@@ -651,6 +651,17 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
   `profileViewCount` is at most the reveal limit plus 1. Clients show the Activity badge and the Likes
   You heart as a dot, never a number, when `countsCapped`. Uncapped plans get exact counts and
   `countsCapped: false`.
+- Requests pill and opening tab (AC-8, A15, 2026-12-10; additive, defaults for older servers):
+  `psyncInviteCount` (open Psync invites) and `albumGrantedCount` (unseen album grants), the two badge types
+  that had no field (Requests is never gated, so plain counts); `latestBadgeTab: String?`, `"flirts"` or
+  `"requests"`, the client tab holding the newest unseen badge row (`"flirts"` on a tie, null when nothing is
+  unseen). A tab name, never a time or a count. Clients draw a dot (never a number) on the Flirts pill from
+  `flirtCount + likeCount`, on Requests from the four Requests counts, never on Views, and open Activity from
+  the nav on `latestBadgeTab`.
+- `ActivityEventDto.actorOnline: Boolean = false` (AC-8, A21): the actor is online now through the Grid's
+  presence gate (online in Redis and Grid-visible, not incognito, not hidden while travelling, not
+  quarantined). Set only on the rows a page serves, which are already past blocks, "hide from people you
+  know", risk and the reveal; fails closed (false) on any presence error. Never a time or a place.
 - `GET /v1/activity` first page (no cursor) carries `seenThrough`: the server's database clock, read
   before the page is read (never a stored row's time, so it says nothing about who acted; later pages
   send null). A row stamped after it stays unseen when it is echoed back.

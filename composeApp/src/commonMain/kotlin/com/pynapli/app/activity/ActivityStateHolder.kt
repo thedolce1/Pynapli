@@ -212,23 +212,54 @@ class ActivityStateHolder(
         if (current.selectedTab == tab) {
             if (!force && current.items.isNotEmpty()) return
         } else {
-            tabCache[current.selectedTab] = current.toTabPage()
-            val cached = tabCache[tab]
-            _state.update { existing ->
-                existing.copy(
-                    selectedTab = tab,
-                    items = cached?.items.orEmpty().withoutRemoving(),
-                    nextCursor = cached?.nextCursor,
-                    entitlementTier = cached?.entitlementTier ?: existing.entitlementTier,
-                    revealLimit = cached?.revealLimit,
-                    hasGated = cached?.hasGated ?: false,
-                    isLoadingMore = false,
-                    actionFeedback = null,
-                    errorMessage = null,
-                )
-            }
+            swapToTab(tab)
         }
         refresh(showLoading = _state.value.items.isEmpty(), surfaceErrors = true, markSeen = true)
+    }
+
+    /**
+     * A15: the member tapped into Activity from the nav (never a push, banner or Likes You deep link, which name their
+     * own tab): switch to the tab holding the newest unseen item ([initialActivityTab], from the last summary) without
+     * fetching. The screen's open [load] then fetches that tab and marks it seen, so the wrong tab is never marked.
+     */
+    fun preselectTabOnOpen() {
+        val current = _state.value
+        val tab = initialActivityTab(current.summary, current.selectedTab)
+        if (tab != current.selectedTab) swapToTab(tab)
+    }
+
+    /**
+     * A22: the member pulled to refresh. An explicit reload, the same as [load] (the deep refetch, then mark the tab
+     * seen, AC-2); only the pull indicator is its own.
+     */
+    suspend fun pullToRefresh() {
+        val epoch = sessionEpoch
+        _state.update { it.copy(isPullRefreshing = true) }
+        try {
+            load()
+        } finally {
+            if (epoch == sessionEpoch) _state.update { it.copy(isPullRefreshing = false) }
+        }
+    }
+
+    /** A23: shows [tab]'s cached page set at once (empty when never loaded), keeping the tab left behind. */
+    private fun swapToTab(tab: ActivityTabUi) {
+        val current = _state.value
+        tabCache[current.selectedTab] = current.toTabPage()
+        val cached = tabCache[tab]
+        _state.update { existing ->
+            existing.copy(
+                selectedTab = tab,
+                items = cached?.items.orEmpty().withoutRemoving(),
+                nextCursor = cached?.nextCursor,
+                entitlementTier = cached?.entitlementTier ?: existing.entitlementTier,
+                revealLimit = cached?.revealLimit,
+                hasGated = cached?.hasGated ?: false,
+                isLoadingMore = false,
+                actionFeedback = null,
+                errorMessage = null,
+            )
+        }
     }
 
     /**
@@ -401,52 +432,72 @@ class ActivityStateHolder(
         }
     }
 
+    /**
+     * A14 inline Deny/Grant. Each row's decision is tracked on its own ([ActivityUiState.pendingAlbumActionEventIds]),
+     * claimed synchronously before the network call: a second tap on the same row (Grant then Deny within one frame,
+     * or after another row's answer lands) is dropped, and answering one row never re-enables another's buttons.
+     */
     suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
     ) {
+        var claimed = false
         _state.update { current ->
-            current.copy(
-                pendingAlbumActionEventId = eventId,
-                actionFeedback = null,
-                errorMessage = null,
-            )
+            claimed = eventId !in current.pendingAlbumActionEventIds
+            if (!claimed) {
+                current
+            } else {
+                current.copy(
+                    pendingAlbumActionEventIds = current.pendingAlbumActionEventIds + eventId,
+                    actionFeedback = null,
+                    errorMessage = null,
+                )
+            }
         }
+        if (!claimed) return
 
         val epoch = sessionEpoch
-        val result = repository.respondToAlbumRequest(eventId, approve)
-        if (epoch != sessionEpoch) return
-        when (result) {
-            is AppResult.Success -> {
-                _state.update { current ->
-                    current.copy(
-                        items =
-                            current.items.map { item ->
-                                if (item.eventId == eventId) {
-                                    item.copy(albumRequestStatus = result.value.status)
+        try {
+            val result = repository.respondToAlbumRequest(eventId, approve)
+            if (epoch != sessionEpoch) return
+            when (result) {
+                is AppResult.Success -> {
+                    _state.update { current ->
+                        current.copy(
+                            items =
+                                current.items.map { item ->
+                                    if (item.eventId == eventId) {
+                                        item.copy(albumRequestStatus = result.value.status)
+                                    } else {
+                                        item
+                                    }
+                                },
+                            pendingAlbumActionEventIds = current.pendingAlbumActionEventIds - eventId,
+                            actionFeedback =
+                                if (result.value.status == "approved") {
+                                    "Album access granted"
                                 } else {
-                                    item
-                                }
-                            },
-                        pendingAlbumActionEventId = null,
-                        actionFeedback =
-                            if (result.value.status == "approved") {
-                                "Album access granted"
-                            } else {
-                                "Album request denied"
-                            },
-                    )
+                                    "Album request denied"
+                                },
+                        )
+                    }
+                    refreshSummary(surfaceErrors = false, announce = false)
                 }
-                refreshSummary(surfaceErrors = false, announce = false)
-            }
 
-            is AppResult.Failure -> {
-                _state.update { current ->
-                    current.copy(
-                        pendingAlbumActionEventId = null,
-                        errorMessage = result.error.message,
-                    )
+                is AppResult.Failure -> {
+                    _state.update { current ->
+                        current.copy(
+                            pendingAlbumActionEventIds = current.pendingAlbumActionEventIds - eventId,
+                            errorMessage = result.error.message,
+                        )
+                    }
                 }
+            }
+        } finally {
+            // Cancelled mid-call (the member left the tab): release the row, or its buttons would stay disabled for
+            // good. After a sign-out (a new epoch) the state is already fresh; leave it alone.
+            if (epoch == sessionEpoch) {
+                _state.update { it.copy(pendingAlbumActionEventIds = it.pendingAlbumActionEventIds - eventId) }
             }
         }
     }

@@ -54,6 +54,9 @@ class ProfileService(
     // P-3b R6: "Like back" on the profile when the viewer's Likes You reveals a live like from this person
     // (null: never offered).
     private val likeBackOffer: com.pynapli.server.swipe.LikeBackOfferLookup? = null,
+    // AC-8 review: the profile's online dot goes through the Grid's presence gate (core.presenceVisibility), as
+    // Activity rows (ActivityFeedActions.onlineActorIdsFor) and Swipe cards do. Null: nobody shows online.
+    private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     private val profileViewRecorder =
         ProfileViewActivityRecorder(
@@ -170,12 +173,21 @@ class ProfileService(
         return LastActiveBucket.bucketFor(online = online, sinceLastActive = since)?.key
     }
 
-    // Fail-safe presence lookup, mirroring GridService.onlineUserIdsFor: any presence/Redis
-    // error degrades to "offline" rather than failing the profile fetch.
-    private suspend fun isOnline(targetUserId: UUID): Boolean =
-        runCatching {
-            presenceService?.onlineUserIds(listOf(targetUserId))?.contains(targetUserId)
-        }.getOrNull() ?: false
+    // Fail-safe presence lookup: online in Redis now AND past the Grid's presence gate (active, profile visible,
+    // Grid-visible, not incognito, not hidden while travelling, not quarantined), so the sheet never shows a dot the
+    // Grid or an Activity row would hide. Fails closed: no presence service or gate, or any presence/Redis/database
+    // error, reads "offline" rather than failing the profile fetch.
+    private suspend fun isOnline(targetUserId: UUID): Boolean {
+        val service = presenceService ?: return false
+        val gate = presenceVisibility ?: return false
+        return try {
+            targetUserId in service.onlineUserIds(listOf(targetUserId)) && gate.broadcastable(targetUserId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     suspend fun updateProfile(
         userId: UUID,

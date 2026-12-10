@@ -15,6 +15,7 @@ import com.pynapli.server.presence.PresenceState
 import com.pynapli.server.presence.PresenceSurface
 import com.pynapli.server.presence.PresenceSurfaceEligibility
 import com.pynapli.server.presence.PresenceTransition
+import com.pynapli.server.presence.PresenceVisibility
 import com.pynapli.server.safety.AccountRiskStateRecord
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.testsupport.denyingRateLimitService
@@ -346,11 +347,40 @@ class ProfileServiceTest {
                     repository = InMemoryProfileRepository(userId),
                     clock = clock,
                     presenceService = PresenceService(StaticPresenceRepository(setOf(userId))),
+                    presenceVisibility = PresenceVisibility { true },
                 )
 
             val profile = service.getPublicProfile(UUID.randomUUID(), userId)
 
             assertEquals(true, profile.online)
+        }
+
+    @Test
+    fun getPublicProfileShowsOfflineWhenThePresenceGateRefusesOrIsMissing() =
+        runBlocking {
+            // AC-8 review: online in Redis is not enough; the Grid's presence gate must also admit them. No gate fails closed.
+            val userId = UUID.randomUUID()
+            val presence = PresenceService(StaticPresenceRepository(setOf(userId)))
+            val gated =
+                ProfileService(
+                    repository = InMemoryProfileRepository(userId),
+                    clock = clock,
+                    presenceService = presence,
+                    presenceVisibility = PresenceVisibility { false },
+                )
+            assertEquals(false, gated.getPublicProfile(UUID.randomUUID(), userId).online)
+
+            val noGate = ProfileService(repository = InMemoryProfileRepository(userId), clock = clock, presenceService = presence)
+            assertEquals(false, noGate.getPublicProfile(UUID.randomUUID(), userId).online)
+
+            val failingGate =
+                ProfileService(
+                    repository = InMemoryProfileRepository(userId),
+                    clock = clock,
+                    presenceService = presence,
+                    presenceVisibility = PresenceVisibility { error("gate down") },
+                )
+            assertEquals(false, failingGate.getPublicProfile(UUID.randomUUID(), userId).online)
         }
 
     @Test

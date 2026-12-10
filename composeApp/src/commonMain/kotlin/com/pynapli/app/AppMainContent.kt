@@ -19,8 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.activity.ActivityScreen
 import com.pynapli.app.activity.ActivityStateHolder
-import com.pynapli.app.activity.likeBackEventIdOrNull
-import com.pynapli.app.activity.toActivityProfileCardUi
+import com.pynapli.app.activity.openFromActivity
 import com.pynapli.app.appsettings.AppSettingsStateHolder
 import com.pynapli.app.auth.AuthStateHolder
 import com.pynapli.app.conversation.ConversationScreen
@@ -221,6 +220,7 @@ internal fun ColumnScope.PynapliMainContent(
                         scope = scope,
                         onProfileSurface = onProfileSurface,
                         onPickConversationPhoto = onPickConversationPhoto,
+                        appVisible = gridStateHolder.appVisible,
                     )
                 PynapliTab.Activity ->
                     ActivityTabContent(
@@ -519,9 +519,11 @@ private fun ColumnScope.MessagesTabContent(
     scope: CoroutineScope,
     onProfileSurface: (ProfileSurface) -> Unit,
     onPickConversationPhoto: () -> Unit,
+    appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val conversationState by conversationStateHolder.state.collectAsState()
+    val appIsVisible by appVisible.collectAsState()
     val mediaAlbumsState by mediaAlbumsStateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder.state.collectAsState()
     val profileImageUrl = mediaAlbumsState.primaryOwnerProfilePhotoUrl()
@@ -532,6 +534,7 @@ private fun ColumnScope.MessagesTabContent(
             stateHolder = messagesStateHolder,
             viewerUserId = authState.session?.userId,
             profileImageUrl = profileImageUrl,
+            appVisible = appIsVisible,
             onProfileIconClick = { onProfileSurface(ProfileSurface.Hub) },
             onThreadSelected = { conversation ->
                 messagesStateHolder.markConversationReadLocal(conversation.conversationId)
@@ -684,11 +687,7 @@ private fun ColumnScope.ActivityTabContent(
         },
         onOpenProfile = { event ->
             scope.launch {
-                profileDetailStateHolder.open(
-                    event.toActivityProfileCardUi(),
-                    likeBackEventId = event.likeBackEventIdOrNull(),
-                    removableActivityEventId = event.eventId,
-                )
+                profileDetailStateHolder.openFromActivity(event)
             }
         },
         // AC-7 (A20): the app's scope, so the delayed dismiss outlives a tab switch.

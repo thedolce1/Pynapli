@@ -43,5 +43,7 @@ internal object JdbcActivityRowMappers {
             revealedFlirtCount = rs.getInt("revealed_flirt_count"),
             revealedLikeCount = rs.getInt("revealed_like_count"),
             latestBadgeOccurredAt = rs.getTimestamp("latest_badge_occurred_at")?.toInstant(),
+            latestFlirtsBadgeAt = rs.getTimestamp("latest_flirts_badge_at")?.toInstant(),
+            latestRequestsBadgeAt = rs.getTimestamp("latest_requests_badge_at")?.toInstant(),
         )
 }

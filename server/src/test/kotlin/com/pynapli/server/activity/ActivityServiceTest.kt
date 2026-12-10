@@ -811,6 +811,135 @@ class ActivityServiceTest {
         }
 
     @Test
+    fun getActivitySummaryNamesTheTabOfTheNewestUnseenRowAndTheRequestsCounts() =
+        runBlocking {
+            suspend fun summaryFor(record: ActivitySummaryRecord) = ActivityService(InMemoryActivityRepository(summaryRecord = record)).getActivitySummary(UUID.randomUUID())
+
+            val base =
+                ActivitySummaryRecord(
+                    profileViewCount = 0,
+                    flirtCount = 1,
+                    likeCount = 0,
+                    albumRequestCount = 0,
+                    partnerInviteCount = 0,
+                    latestBadgeOccurredAt = Instant.parse("2026-05-19T12:30:00Z"),
+                    psyncInviteCount = 1,
+                    albumGrantedCount = 2,
+                    latestFlirtsBadgeAt = Instant.parse("2026-05-19T12:00:00Z"),
+                    latestRequestsBadgeAt = Instant.parse("2026-05-19T12:30:00Z"),
+                )
+
+            val requestsNewer = summaryFor(base)
+            assertEquals("requests", requestsNewer.latestBadgeTab)
+            assertEquals(1, requestsNewer.psyncInviteCount)
+            assertEquals(2, requestsNewer.albumGrantedCount)
+            assertEquals("flirts", summaryFor(base.copy(latestFlirtsBadgeAt = Instant.parse("2026-05-19T12:45:00Z"))).latestBadgeTab)
+            assertEquals("flirts", summaryFor(base.copy(latestRequestsBadgeAt = null)).latestBadgeTab)
+            assertEquals(null, summaryFor(base.copy(latestFlirtsBadgeAt = null, latestRequestsBadgeAt = null)).latestBadgeTab)
+        }
+
+    @Test
+    fun listActivityShowsAnActorOnlineOnlyThroughTheGridPresenceGate() =
+        runBlocking {
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000951")
+            val onlineVisible = UUID.fromString("00000000-0000-0000-0000-000000000952")
+            // Online in Redis but the Grid would not show them (incognito, Grid-hidden, hidden while travelling).
+            val onlineHidden = UUID.fromString("00000000-0000-0000-0000-000000000953")
+            val offline = UUID.fromString("00000000-0000-0000-0000-000000000954")
+            val gateAsked = mutableListOf<Set<UUID>>()
+            val service =
+                ActivityService(
+                    repository =
+                        InMemoryActivityRepository(
+                            seededEvents =
+                                listOf(
+                                    sampleEvent(onlineVisible, "flirt", "Maya"),
+                                    sampleEvent(onlineHidden, "flirt", "Alex"),
+                                    sampleEvent(offline, "flirt", "Noa"),
+                                ),
+                        ),
+                    presenceService =
+                        com.pynapli.server.presence
+                            .PresenceService(StaticPresenceRepository(online = setOf(onlineVisible, onlineHidden))),
+                    presenceVisibility =
+                        object : com.pynapli.server.presence.PresenceVisibility {
+                            override suspend fun broadcastable(userId: UUID): Boolean = userId == onlineVisible
+
+                            override suspend fun broadcastableAmong(userIds: Collection<UUID>): Set<UUID> {
+                                gateAsked += userIds.toSet()
+                                return userIds.filterTo(mutableSetOf()) { it == onlineVisible }
+                            }
+                        },
+                )
+
+            val online = service.listActivity(viewer).items.associate { it.actorUserId to it.actorOnline }
+
+            assertEquals(mapOf(onlineVisible.toString() to true, onlineHidden.toString() to false, offline.toString() to false), online)
+            // The gate is asked only about who is online, never about the offline actor.
+            assertEquals(listOf(setOf(onlineVisible, onlineHidden)), gateAsked)
+        }
+
+    @Test
+    fun listActivityShowsNobodyOnlineWithoutTheGateOrWhenPresenceFails() =
+        runBlocking {
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000961")
+            val actor = UUID.fromString("00000000-0000-0000-0000-000000000962")
+            val repository = InMemoryActivityRepository(seededEvents = listOf(sampleEvent(actor, "flirt", "Maya")))
+            val openGate =
+                com.pynapli.server.presence
+                    .PresenceVisibility { true }
+
+            val noGate =
+                ActivityService(
+                    repository = repository,
+                    presenceService =
+                        com.pynapli.server.presence
+                            .PresenceService(StaticPresenceRepository(online = setOf(actor))),
+                )
+            val failing =
+                ActivityService(
+                    repository = repository,
+                    presenceService =
+                        com.pynapli.server.presence
+                            .PresenceService(StaticPresenceRepository(online = setOf(actor), failing = true)),
+                    presenceVisibility = openGate,
+                )
+            val gated =
+                ActivityService(
+                    repository = repository,
+                    presenceService =
+                        com.pynapli.server.presence
+                            .PresenceService(StaticPresenceRepository(online = setOf(actor))),
+                    presenceVisibility = openGate,
+                )
+
+            assertEquals(
+                false,
+                noGate
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
+            assertEquals(
+                false,
+                failing
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
+            assertEquals(
+                true,
+                gated
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
+        }
+
+    @Test
     fun markActivityEventsSeenMarksOnlyRequestedOwnedEvents() =
         runBlocking {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000941")
@@ -861,6 +990,21 @@ private fun assertPushNamesNoActor(
     assertTrue(draft.kind in NotificationKind.ANONYMOUS_ACTOR_KINDS, draft.kind)
     assertEquals(null, draft.subjectId, draft.kind)
     assertTrue(draft.payload.values.none { it.contains(actorUserId.toString()) }, "${draft.kind}: the actor's id is nowhere in the payload")
+}
+
+/** AC-8 (A21): Redis presence for the Activity online dot: [online] are online; [failing] throws on every read. */
+private class StaticPresenceRepository(
+    private val online: Set<UUID>,
+    private val failing: Boolean = false,
+) : com.pynapli.server.presence.PresenceRepository {
+    override suspend fun heartbeat(userId: UUID): com.pynapli.server.presence.PresenceState =
+        com.pynapli.server.presence
+            .PresenceState(online = true, expiresInSeconds = 900)
+
+    override suspend fun onlineUserIds(userIds: Collection<UUID>): Set<UUID> {
+        if (failing) error("redis down")
+        return userIds.filterTo(mutableSetOf()) { it in online }
+    }
 }
 
 private fun sampleEvent(

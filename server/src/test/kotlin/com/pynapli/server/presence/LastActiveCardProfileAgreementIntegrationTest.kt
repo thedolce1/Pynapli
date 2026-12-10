@@ -74,6 +74,7 @@ class LastActiveCardProfileAgreementIntegrationTest {
                     repository = JdbcProfileRepository(dataSource),
                     clock = clock,
                     presenceService = presence,
+                    presenceVisibility = JdbcPresenceVisibility(dataSource),
                     lastActiveRepository = JdbcLastActiveRepository(dataSource),
                 )
 

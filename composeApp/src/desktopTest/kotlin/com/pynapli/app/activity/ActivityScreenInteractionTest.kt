@@ -2,8 +2,10 @@ package com.pynapli.app.activity
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
@@ -18,6 +20,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
@@ -27,6 +31,7 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -299,11 +304,289 @@ class ActivityScreenInteractionTest {
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Requests, null)) }
 
             onNodeWithText("Open invite").performClick()
-            onNodeWithText("Review").performClick()
+            // AC-8 (A14): Deny and Grant sit on the row; there is no "Review" step any more.
+            onNodeWithText("Review").assertDoesNotExist()
+            onNodeWithText("Deny").assertExists()
             onNodeWithText("Grant").performClick()
 
             waitUntil(timeoutMillis = 5_000) { repository.respondCalls == listOf("album-1" to true) }
             assertEquals(listOf("conversation-1"), openedInvites)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun tappingARequestsRowOpensTheActorsProfileButItsButtonsDoNot() =
+        runComposeUiTest {
+            // AC-8 (A14): an album request, a partner invite and a Psync invite all open the actor's profile.
+            val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
+            val invite = activityEvent(eventId = "invite-1", type = "partner_chat_invite", displayName = "Noa", conversationId = "conversation-1")
+            val psync = activityEvent(eventId = "psync-1", type = "psync_invite", displayName = "Rae")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album, invite, psync))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            val opened = mutableListOf<String>()
+            val openedInvites = mutableListOf<String>()
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(
+                            stateHolder = stateHolder,
+                            onOpenProfile = { opened += it.eventId },
+                            onOpenPartnerChatInvite = { openedInvites += it },
+                        )
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 3 }
+
+            onNodeWithTag(ActivityRowTags.openProfile("album-1")).performClick()
+            onNodeWithTag(ActivityRowTags.openProfile("invite-1")).performClick()
+            onNodeWithTag(ActivityRowTags.openProfile("psync-1")).performClick()
+            assertEquals(listOf("album-1", "invite-1", "psync-1"), opened)
+
+            // The row's own buttons take their own taps: Deny answers the request and opens no profile.
+            onNodeWithText("Deny").performClick()
+            onNodeWithText("Open invite").performClick()
+            waitUntil(timeoutMillis = 5_000) { repository.respondCalls == listOf("album-1" to false) }
+            assertEquals(listOf("album-1", "invite-1", "psync-1"), opened)
+            assertEquals(listOf("conversation-1"), openedInvites)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aRowSaysHowLongAgoInsteadOfAClockTime() =
+        runComposeUiTest {
+            // AC-8 (A13): a request from a week ago read "09:15" (UTC, no date).
+            val weekOld = "2026-05-12T09:15:00Z"
+            val repository =
+                StaticActivityScreenRepository(
+                    responses =
+                        mutableMapOf(
+                            ActivityRequest(ActivityTabUi.Requests, null) to
+                                ActivityFeedUi(
+                                    items =
+                                        listOf(
+                                            activityEvent(
+                                                eventId = "album-1",
+                                                type = "album_request",
+                                                displayName = "Sam",
+                                                albumRequestStatus = "pending",
+                                                occurredAt = weekOld,
+                                            ),
+                                        ),
+                                ),
+                        ),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder)
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.items
+                    .isNotEmpty()
+            }
+
+            onNodeWithText("09:15").assertDoesNotExist()
+            onNodeWithText(
+                com.pynapli.app.time
+                    .relativeTimeLabel(weekOld),
+            ).assertExists()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun pillsCarryAnUnreadDotFromTheSummaryAndNeverANumber() =
+        runComposeUiTest {
+            // AC-8 (A15): a pending album request lights the Requests pill; Views never gets a dot.
+            val repository = StaticActivityScreenRepository(responses = mutableMapOf())
+            repository.summary = { ActivitySummaryUi.Empty.copy(badgeCount = 1, albumRequestCount = 1, latestBadgeTab = ActivityTabUi.Requests) }
+            val stateHolder = ActivityStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder)
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.summaryCalls > 0 && stateHolder.state.value.summary.albumRequestCount == 1 }
+
+            onNodeWithTag(ActivityTabTags.dot(ActivityTabUi.Requests), useUnmergedTree = true).assertExists()
+            onNodeWithTag(ActivityTabTags.dot(ActivityTabUi.Views), useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithTag(ActivityTabTags.dot(ActivityTabUi.Flirts), useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("1").assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun pullingDownReloadsTheTabAndMarksItSeen() =
+        runComposeUiTest {
+            // AC-8 (A22): the shared Grid pull-to-refresh; a pull is an explicit reload (deep refetch + mark seen).
+            val repository =
+                StaticActivityScreenRepository(
+                    responses =
+                        mutableMapOf(
+                            ActivityRequest(ActivityTabUi.Requests, null) to
+                                ActivityFeedUi(
+                                    items = listOf(activityEvent(eventId = "invite-1", type = "partner_chat_invite", displayName = "Noa")),
+                                    seenThrough = "2026-05-19T17:31:00Z",
+                                ),
+                        ),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder)
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.items
+                    .isNotEmpty() && !stateHolder.state.value.isLoading
+            }
+            val loadsBefore = repository.loadCalls.count { it == ActivityRequest(ActivityTabUi.Requests, null) }
+            val seenBefore = repository.markSeenCalls.size
+
+            onNodeWithTag(com.pynapli.app.grid.GridTestTags.PULL_TO_REFRESH).performTouchInput { swipeDown() }
+
+            waitUntil(timeoutMillis = 5_000) {
+                repository.loadCalls.count { it == ActivityRequest(ActivityTabUi.Requests, null) } > loadsBefore &&
+                    repository.markSeenCalls.size > seenBefore &&
+                    !stateHolder.state.value.isPullRefreshing
+            }
+            assertEquals(ActivityTabUi.Requests to "2026-05-19T17:31:00Z", repository.markSeenCalls.last())
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aProfileTheServerWontShowReadsAsAnErrorAndCanStillBeRemoved() =
+        runComposeUiTest {
+            // AC-8 (A14): tapping a Requests row opens the profile only through the server's gated fetch
+            // (openFromActivity, the path every shell uses). A refusal (blocked, hidden, gone) shows the server's message
+            // in the sheet, and the row can still be removed from Activity.
+            val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            val refusedLoads = mutableListOf<String>()
+            val profiles =
+                com.pynapli.app.profile.ProfileDetailStateHolder(
+                    object : com.pynapli.app.profile.PublicProfileRepository by com.pynapli.app.profile
+                        .SamplePublicProfileRepository() {
+                        override suspend fun loadProfile(userId: String): AppResult<com.pynapli.shared.network.dto.PublicProfileDto> {
+                            refusedLoads += userId
+                            return AppResult.Failure(
+                                com.pynapli.shared.core.result
+                                    .AppError(code = "PROFILE_NOT_FOUND", message = "This profile isn't available."),
+                            )
+                        }
+                    },
+                )
+            val removed = mutableListOf<String>()
+
+            setContent {
+                val scope = rememberCoroutineScope()
+                val profileState by profiles.state.collectAsState()
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(
+                            stateHolder = stateHolder,
+                            onOpenProfile = { event -> scope.launch { profiles.openFromActivity(event) } },
+                        )
+                        com.pynapli.app.profile.ProfileDetailSheet(
+                            state = profileState,
+                            onDismiss = {},
+                            onMessage = {},
+                            onSpark = {},
+                            onRequestAlbum = {},
+                            onViewPrivateAlbum = {},
+                            onHide = {},
+                            onBlock = {},
+                            onReport = { _, _ -> },
+                            onRemoveFromActivity =
+                                profileState.removableActivityEventId?.let { eventId ->
+                                    { removed += eventId }
+                                },
+                        )
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
+
+            onNodeWithTag(ActivityRowTags.openProfile("album-1")).performClick()
+            waitUntil(timeoutMillis = 5_000) { profiles.state.value.errorMessage != null }
+
+            assertEquals(listOf("album-1-actor"), refusedLoads)
+            assertEquals("album-1", profiles.state.value.removableActivityEventId)
+            onNodeWithText("This profile isn't available.").assertExists()
+            onNodeWithContentDescription("More options").performClick()
+            onNodeWithText(REMOVE_FROM_ACTIVITY_LABEL).performClick()
+            assertEquals(listOf("album-1"), removed)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aTapOnADisabledRowButtonNeverOpensTheProfile() =
+        runComposeUiTest {
+            // AC-8 review: while a Deny/Grant is in flight both buttons read "..." and are disabled; tapping one does
+            // nothing (it used to fall through to the row and open the requester's profile over the list).
+            val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album))),
+                )
+            val gate = CompletableDeferred<Unit>()
+            repository.respondGate = gate
+            val stateHolder = ActivityStateHolder(repository)
+            val opened = mutableListOf<String>()
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(stateHolder = stateHolder, onOpenProfile = { opened += it.eventId })
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
+
+            onNodeWithText("Grant").performClick()
+            waitUntil(timeoutMillis = 5_000) { "album-1" in stateHolder.state.value.pendingAlbumActionEventIds }
+            onAllNodesWithText("...").assertCountEquals(2)
+
+            onAllNodesWithText("...")[0].performClick()
+            onAllNodesWithText("...")[1].performClick()
+            waitForIdle()
+            assertEquals(emptyList(), opened)
+            assertEquals(listOf("album-1" to true), repository.respondCalls)
+
+            gate.complete(Unit)
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.pendingAlbumActionEventIds
+                    .isEmpty()
+            }
+            assertEquals(emptyList(), opened)
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -632,11 +915,15 @@ private class StaticActivityScreenRepository(
         return AppResult.Success(DismissActivityEventResponseDto(eventId = eventId, dismissed = true))
     }
 
+    // When set, a decision waits for it (still in flight).
+    var respondGate: CompletableDeferred<Unit>? = null
+
     override suspend fun respondToAlbumRequest(
         eventId: String,
         approve: Boolean,
     ): AppResult<RespondAlbumAccessResponseDto> {
         respondCalls += eventId to approve
+        respondGate?.await()
         return AppResult.Success(
             RespondAlbumAccessResponseDto(
                 eventId = eventId,

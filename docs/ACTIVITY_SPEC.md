@@ -220,7 +220,8 @@ Rules:
 
 - Appears in Albums/All.
 - Recipient can Grant, Deny, or Ignore.
-- Activity row first shows `Review`, then reveals Grant/Deny so accidental album decisions are less likely.
+- The Activity row shows Deny and Grant inline (AC-8, A14: the two-step `Review` expansion is gone, KISS). Tapping
+  the row's avatar or name opens the requester's profile first, so the owner can see who is asking.
 - Album requests should be rate-limited.
 - Users can restrict album requests:
   - Everyone
@@ -625,6 +626,10 @@ reconnect.
   plus 1. The summary says `countsCapped: true`, and clients then draw the Activity nav badge and the
   Likes You heart as a dot, never a number. Pre-V92 Intro Notes sit outside the Flirts window, so they
   count as gated. Proof: `ActivityBadgePrivacyIntegrationTest` (1 revealed + 7 gated likes read 2).
+  Accepted residual (AC-5 review, founder 2026-12-10): `latestBadgeOccurredAt` and `latestBadgeTab` are computed
+  over gated flirts and likes too, so on a capped plan they move when a new gated like arrives; the anonymous
+  "Someone liked you" push already tells the member when each gated like lands, as Tinder's does (accepted in
+  AC-2), so the summary is left unchanged.
 - **Other devices.** After a tab or id seen that marked at least one row, a dismiss or an album answer,
   the server sends the member's own Activity sockets a content-free delta (`type: "seen"`, tab `all`, no
   ids, no counts); a seen that changed nothing publishes nothing. Clients
@@ -794,7 +799,56 @@ Avoid:
 - [x] A like can be answered from Activity. (`swipe_like` / `pineapple_like` items offer Like back, `POST /v1/swipe/like-back`: same rules as a Swipe like (blocks, risk, rate limit, 24h travel like tail), replaces an earlier pass, and makes the match with its activity, push and Messages conversation. Without it a received like, including one delivered from Psync, only became a match if that person came up in the viewer's Swipe deck.)
 - [x] Album requests can be granted/denied/ignored.
 - [x] A granted album request reaches the requester. (`album_granted` Activity item (V83) under Requests, one live card per owner and requester that re-surfaces on a re-grant, plus an `album_granted` push under the album-request notification setting, at most one per day per pair. A denial stays silent on purpose.)
-- [x] Album request rows use Review before grant/deny actions.
+- [x] Album request rows answer with Deny/Grant inline (AC-8, A14; replaces the old Review step). Proof:
+  `ActivityScreenInteractionTest.requestsTabCtasOpenInviteAndAlbumActions`.
+- [x] Every Activity row with an actor opens their profile on tap (AC-8, A14): album requests, invites, Psync
+  rows, as on Grindr. Only the avatar and the text are the tap target: the row's own buttons (Deny/Grant,
+  Open invite, Like back, the X) sit outside it, so a tap on one that is disabled ("...", "Matched") does
+  nothing. The sheet opens with the same removable-event context as a tile (Remove from Activity, AC-7), through
+  one path for every shell (`openFromActivity`). The profile fetch is the server's gated read; a refusal shows
+  its message in the sheet, which can still remove the row. The sheet's online dot goes through the same Grid
+  presence gate as the row's (`ProfileService` with `core.presenceVisibility`, failing closed), so a member
+  hidden while travelling never shows online there. Proof:
+  `ActivityScreenInteractionTest.tappingARequestsRowOpensTheActorsProfileButItsButtonsDoNot`,
+  `aTapOnADisabledRowButtonNeverOpensTheProfile`, `aProfileTheServerWontShowReadsAsAnErrorAndCanStillBeRemoved`
+  (a Requests row tap through a refused fetch to the sheet's error and Remove),
+  `LastActiveIntegrationTest.aMemberHiddenWhileTravellingReadsOfflineOnTheirProfile`,
+  `ProfileServiceTest.getPublicProfileShowsOfflineWhenThePresenceGateRefusesOrIsMissing`; QA
+  `android-activity-qa.ps1` taps the album row.
+- [x] Each album request's Deny/Grant is in flight on its own (AC-5 review): the row's id is claimed before the
+  call, a second tap on it sends nothing, and one row's answer never re-enables another row still in flight.
+  Proof: `ActivityStateHolderTest.aSecondTapOnARowWhoseAnswerIsInFlightSendsNothing`,
+  `answeringOneRowNeverReEnablesAnotherRowStillInFlight`, `aDecisionCancelledMidCallReleasesItsRow`.
+- [x] Rows and tiles say how long ago on the viewer's own clock (AC-8, A13, A21): "now", "4m", "2h",
+  "Yesterday", a weekday, then a date ("Dec 3"), never a UTC clock time. One shared formatter
+  (`relativeTimeLabel`, `composeApp/.../time`) serves Activity and the Messages inbox, which had the same UTC
+  "HH:mm". Tiles caption "viewed you · 2h", as Grindr's Viewed Me. The labels move on while the screen stays
+  open: Activity and the inbox each read one clock (`rememberNowMillis`) that ticks every minute while the app
+  and screen are in front, and reads the time again on return. Proof: `RelativeTimeLabelTest`,
+  `ActivityRowPolishTest`, `ActivityScreenInteractionTest.aRowSaysHowLongAgoInsteadOfAClockTime`.
+- [x] Likes You and Viewed Me tiles show the online dot (AC-8, A21): `ActivityEventDto.actorOnline`, set by the
+  server only for the rows served (already past blocks, "hide from people you know", risk and the reveal),
+  online in Redis now AND past the Grid's presence gate (`PresenceVisibility` for the Grid: Grid-visible, not
+  incognito, not hidden while travelling, not quarantined). Fails closed: no gate or a presence error shows
+  nobody online. Never a time or a place. Proof: `ActivityServiceTest`
+  (`listActivityShowsAnActorOnlineOnlyThroughTheGridPresenceGate`, `...WithoutTheGateOrWhenPresenceFails`),
+  `ActivityRowPolishTest`.
+- [x] Unread dots on the tab pills (AC-8, A15): a plain dot, never a number, from the summary and the AC-2 badge
+  rules. Flirts when unseen flirts or likes wait (a capped plan's gated ones count as one, so still just a dot),
+  Requests when album requests, partner invites, open Psync invites or album grants wait. Views never: Viewed Me
+  is listed, never badged. The tab on screen shows no dot. The summary adds `psyncInviteCount`,
+  `albumGrantedCount` and `latestBadgeTab`. Proof: `ActivityRowPolishTest`,
+  `ActivityScreenInteractionTest.pillsCarryAnUnreadDotFromTheSummaryAndNeverANumber`.
+- [x] Entered from the nav with no deep link, Activity opens on the tab with the newest unseen item (AC-8,
+  A15): the server's `latestBadgeTab`, else (an older server) the only tab with something unseen, else Flirts;
+  nothing unseen keeps the tab the member left. Chosen before the open load, so only the tab shown is marked
+  seen. A push, banner or Likes You entry names its own tab. Pure function `initialActivityTab`. Proof:
+  `ActivityRowPolishTest`, `ActivityStateHolderTest.enteringActivityFromTheNav...`,
+  `ActivityRepositoryIntegrationTest.getActivitySummaryCountsMeaningfulBadgeEventsAndFiltersNoise`.
+- [x] Pull to refresh on every tab (AC-8, A22), the Grid's shared `GridPullToRefresh`. A pull is an explicit
+  reload: the deep refetch, then mark the tab seen (AC-2). Only a pull spins its indicator. The header icon
+  stays for web and desktop. Proof: `ActivityStateHolderTest.pullToRefreshIsAnExplicitDeepReloadThatMarksTheTabSeen`,
+  `ActivityScreenInteractionTest.pullingDownReloadsTheTabAndMarksItSeen`.
 - [x] Free/Social/Select gating is implemented.
 - [x] The gated wall has no number (AC-7, A12). The server sends `hasGated`, a flag (older clients still
   read `gatedCount`, always 0 or 1). A gated Flirts or Views tab shows one upsell banner above a fixed wall

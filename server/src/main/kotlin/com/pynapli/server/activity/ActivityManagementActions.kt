@@ -89,9 +89,13 @@ internal class ActivityManagementActions(
             matchCount = 0,
             albumRequestCount = summary.albumRequestCount,
             partnerInviteCount = summary.partnerInviteCount,
-            // badgeCount also counts open Psync invites and album grants (ActivityBadgeRules); no field of their own.
             latestBadgeOccurredAt = summary.latestBadgeOccurredAt?.toString(),
             countsCapped = cap != null,
+            // AC-8 (A15): never gated (Requests), so plain counts; the Requests pill's dot reads them.
+            psyncInviteCount = summary.psyncInviteCount,
+            albumGrantedCount = summary.albumGrantedCount,
+            // A tab name, never a count: which pill Activity opens on.
+            latestBadgeTab = summary.latestBadgeTab,
         )
     }
 

@@ -78,6 +78,8 @@ internal fun ActivityFomoGrid(
     nextCursor: String?,
     isLoadingMore: Boolean,
     distanceUnit: String,
+    // A13: the screen's ticking clock (rememberNowMillis) for each tile's "how long ago".
+    nowMillis: Long,
     onTileClick: (ActivityEventDto) -> Unit,
     onOpenStore: () -> Unit,
     onLoadMore: () -> Unit,
@@ -109,6 +111,7 @@ internal fun ActivityFomoGrid(
                 ActivityFomoTile(
                     item = item,
                     distanceUnit = distanceUnit,
+                    nowMillis = nowMillis,
                     onTileClick = { onTileClick(item) },
                 )
             }
@@ -147,6 +150,7 @@ private fun LazyGridScope.fullSpanItem(
 private fun ActivityFomoTile(
     item: ActivityEventDto,
     distanceUnit: String,
+    nowMillis: Long,
     onTileClick: () -> Unit,
 ) {
     val card = remember(item) { item.toActivityProfileCardUi() }
@@ -168,13 +172,27 @@ private fun ActivityFomoTile(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Text(
-                text = if (item.pairDisplayName != null) "${item.displayNames()} ${item.activityText()}" else item.activityText(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // A21: what they did and how long ago ("viewed you · 2h"), as Grindr's Viewed Me. The time never ellipsizes.
+            val caption = item.tileCaption(nowMillis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = caption.what,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (caption.ago.isNotEmpty()) {
+                    Text(
+                        text = " · ${caption.ago}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             item.noteText?.let { note ->
                 Text(
                     text = "“$note”",

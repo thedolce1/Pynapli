@@ -48,35 +48,17 @@ internal fun ActivityNewPill() {
     )
 }
 
+/** A14: a pending album request is answered right on its row: Deny or Grant, no "Review" step first. */
 @Composable
 internal fun AlbumRequestActions(
     item: ActivityEventDto,
     pendingAction: Boolean,
-    expanded: Boolean,
-    onReviewAlbumRequest: (String) -> Unit,
     onAlbumRequestDecision: (String, Boolean) -> Unit,
 ) {
     if (item.type != "album_request") return
 
     when (item.albumRequestStatus) {
         "pending" -> {
-            if (!expanded) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onReviewAlbumRequest(item.eventId) },
-                        enabled = !pendingAction,
-                        modifier = Modifier.handCursor(enabled = !pendingAction),
-                    ) {
-                        Text(text = "Review", maxLines = 1)
-                    }
-                }
-                return
-            }
             Row(
                 modifier =
                     Modifier
@@ -227,6 +209,9 @@ internal fun ActivityPrimaryAction(
     }
 }
 
+/** An Activity row's avatar; the row's buttons are inset by it so they line up under the text. */
+internal val ACTIVITY_AVATAR_SIZE = 52.dp
+
 @Composable
 internal fun ActivityAvatar(
     photoUrl: String?,
@@ -236,7 +221,7 @@ internal fun ActivityAvatar(
     Box(
         modifier =
             Modifier
-                .size(52.dp)
+                .size(ACTIVITY_AVATAR_SIZE)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
