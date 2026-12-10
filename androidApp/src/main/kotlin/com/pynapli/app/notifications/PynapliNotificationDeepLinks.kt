@@ -18,12 +18,14 @@ object PynapliNotificationDeepLinks {
     /** Tag the member's own check-in reminders (the "I'm OK" kinds) are posted under, so they can be cleared. */
     const val SAFETY_SELF_TAG = "pynapli.safety_self"
 
-    /** The tap Intent for a push's data map; the mapping itself is [PushNotificationRules.deepLinkFor]. */
+    /**
+     * The tap Intent for a push's data map; the mapping itself is [PushNotificationRules.deepLinkFor]. It
+     * addresses MainActivity directly (never a launcher alias): see [deepLinkForLaunch].
+     */
     fun intentForNotification(
         context: Context,
         data: Map<String, String>,
     ): Intent =
-        // Addresses MainActivity directly (never a launcher alias): see [deepLinkForLaunch].
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putDeepLink(PushNotificationRules.deepLinkFor(data))
@@ -32,13 +34,13 @@ object PynapliNotificationDeepLinks {
     /**
      * The "I'm OK" action on the member's own check-in reminder: opens the app on the safety sheet and
      * checks in. Only these two kinds carry it (a partner's notification is about someone else).
-     * [notificationId] is the reminder's own id, cleared once the check-in succeeds.
+     * [notificationId] is the reminder's own id, cleared once the check-in succeeds. It addresses
+     * MainActivity directly (never a launcher alias): see [deepLinkForLaunch].
      */
     fun imOkIntent(
         context: Context,
         notificationId: Int,
     ): Intent =
-        // Addresses MainActivity directly (never a launcher alias): see [deepLinkForLaunch].
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_TARGET, AppDeepLinkStateHolder.TARGET_SAFETY_OK)

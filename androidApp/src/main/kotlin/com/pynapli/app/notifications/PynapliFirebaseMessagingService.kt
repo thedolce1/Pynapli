@@ -104,9 +104,9 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
     /**
      * The discreet launcher alias's label ("Calculator") when the member has switched to it, else null.
      * Read from PackageManager, the alias switch's own source of truth (MainActivity.applyLauncherIcon),
-     * so it holds in a cold process woken only for this push.
+     * so it holds in a cold process woken only for this push. DEPRECATION: getActivityInfo(ComponentName, Int)
+     * is deprecated on API 33 for the flags overload, which minSdk 23 lacks.
      */
-    // getActivityInfo(ComponentName, Int) is deprecated on API 33 for the flags overload, which minSdk 23 lacks.
     @Suppress("DEPRECATION")
     private fun discreetAliasLabel(): String? {
         val alias = ComponentName(this, "$packageName.DiscreetLauncherAlias")

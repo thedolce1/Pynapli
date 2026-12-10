@@ -228,7 +228,8 @@ class MainActivity : ComponentActivity() {
         // A successful check-in (the "I'm OK" action or in-app) makes the member's own due/overdue
         // reminders stale; an action tap never auto-cancels, so clear them here.
         activityScope.launch {
-            graph.pynapliAppGraph.playingTonightStateHolder?.safetyCheckIn?.checkedIn?.collect {
+            val safetyCheckIn = graph.pynapliAppGraph.playingTonightStateHolder?.safetyCheckIn ?: return@launch
+            safetyCheckIn.checkedIn.collect {
                 PynapliNotificationDeepLinks.cancelOwnCheckInReminders(applicationContext, safetyOkNotificationId)
                 safetyOkNotificationId = null
             }
