@@ -46,13 +46,21 @@ class PasswordRecoveryService(
     private val validator = AuthRequestValidator(clock)
     private val rateLimitGuard = AuthRateLimitGuard(rateLimitService)
 
+    /**
+     * SEC-1 budgets: hard ones per normalised address + client network (IPv6 /64), so a stranger can't
+     * use up the owner's; a short-window one per address across every network, so a distributed
+     * attacker gets a bounded number of codes. All are keyed on the typed address, never on whether it
+     * is a member, so they answer identically for anyone.
+     */
     suspend fun requestReset(
         email: String,
         deviceId: String?,
+        clientIp: String? = null,
     ) {
         if (!mailer.isConfigured) throw AuthException("PASSWORD_RESET_UNAVAILABLE")
-        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET, email, deviceId)
         val normalized = normalizeEmail(email)
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET, AuthRateLimitGuard.addressAndNetwork(normalized, clientIp), deviceId)
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET_ACCOUNT, normalized)
         if (!normalized.contains("@")) throw AuthException("INVALID_EMAIL")
 
         val typedAddress = email.trim()
@@ -90,34 +98,36 @@ class PasswordRecoveryService(
         email: String,
         code: String,
         newPassword: String,
+        clientIp: String? = null,
     ) {
-        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY, email)
+        val normalized = normalizeEmail(email)
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY, AuthRateLimitGuard.addressAndNetwork(normalized, clientIp))
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY_ACCOUNT, normalized)
         validator.validateNewPassword(email, newPassword)
         val identity =
             repository
-                .findEmailIdentity(Sha256.hash(normalizeEmail(email)))
+                .findEmailIdentity(Sha256.hash(normalized))
                 ?.takeIf { it.userStatus == "active" }
-        // No account, no live code and a wrong code all do the same reads and the same
-        // failed-attempt write (against an id that matches no row when there is no live code), so
-        // someone who just requested a reset for an address can't tell from a wrong code whether
-        // the address is a member.
+        // SEC-1: the attempt is spent first, atomically, and only then compared, so N parallel
+        // guesses get N distinct attempt numbers and only the first MAX_FAILED_ATTEMPTS are compared
+        // at all (the same shape as the sign-up code). No account, no live code and a wrong code all
+        // run the same two statements (the spend matches no row when there is no live code), so a
+        // wrong code says nothing about whether the address is a member.
         val accountId = identity?.userId ?: UUID.randomUUID()
         val live =
             repository
-                .findLiveResetCode(accountId, clock.instant())
-                ?.takeIf { identity != null && it.failedAttempts < MAX_FAILED_ATTEMPTS }
+                .spendResetAttempt(accountId, clock.instant())
+                ?.takeIf { identity != null && it.attempts <= MAX_FAILED_ATTEMPTS }
         val presented = codeHash(accountId, code.trim()).toByteArray()
         val matches = live != null && MessageDigest.isEqual(live.codeHash.toByteArray(), presented)
-        if (identity == null || live == null || !matches) {
-            repository.recordFailedAttempt(live?.id ?: UUID.randomUUID())
-            throw AuthException("INVALID_RESET_CODE")
-        }
+        if (identity == null || live == null || !matches) throw AuthException("INVALID_RESET_CODE")
 
         val applied =
             repository.completeReset(
                 codeId = live.id,
                 userId = identity.userId,
                 passwordHash = passwordHasher.hash(newPassword),
+                maxAttempts = MAX_FAILED_ATTEMPTS,
             )
         if (!applied) throw AuthException("INVALID_RESET_CODE")
         onSessionsRevoked(identity.userId)
@@ -170,18 +180,25 @@ interface PasswordRecoveryRepository {
         expiresAt: Instant,
     )
 
-    suspend fun findLiveResetCode(
+    /**
+     * One statement: adds one attempt to [userId]'s newest live code and returns it as it is after the
+     * increment, or null when there is no live code (nothing is written then). Concurrent calls each
+     * get their own attempt number.
+     */
+    suspend fun spendResetAttempt(
         userId: UUID,
         now: Instant,
     ): ResetCodeRecord?
 
-    suspend fun recordFailedAttempt(codeId: UUID)
-
-    /** Sets the password, consumes the code and revokes every session, in one transaction. */
+    /**
+     * Sets the password, consumes the code and revokes every session, in one transaction; only while
+     * the code is unconsumed, unexpired and has spent at most [maxAttempts]. False when it no longer is.
+     */
     suspend fun completeReset(
         codeId: UUID,
         userId: UUID,
         passwordHash: com.pynapli.server.auth.security.PasswordHash,
+        maxAttempts: Int,
     ): Boolean
 
     /** Sets the password and revokes every session except the one making the change. */
@@ -192,10 +209,11 @@ interface PasswordRecoveryRepository {
     )
 }
 
+/** A live code right after [PasswordRecoveryRepository.spendResetAttempt]: [attempts] includes this one. */
 data class ResetCodeRecord(
     val id: UUID,
     val codeHash: String,
-    val failedAttempts: Int,
+    val attempts: Int,
 )
 
 /** Delivers the reset code. Production needs an email provider (founder setup). */

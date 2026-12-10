@@ -665,6 +665,26 @@ class AuthLoginRateLimitTest {
         }
 
     @Test
+    fun rotatingAddressesInsideOneIpv6Slash64IsStillOneAddress() =
+        runBlocking {
+            signup()
+            // SEC-1: a fresh source address per guess inside one /64 doesn't buy fresh budgets.
+            repeat(10) { index ->
+                assertEquals("INVALID_CREDENTIALS", assertFailsWith<AuthException> { login("wrong password guess", "2001:db8:77:1:$index::1") }.code)
+            }
+            assertEquals("RATE_LIMITED", assertFailsWith<AuthException> { login(PASSWORD, "2001:db8:77:1:abcd::9") }.code)
+            // Another /64 (a different client) is unaffected.
+            assertEquals(false, login(PASSWORD, "2001:db8:77:2::1").accessToken.isEmpty())
+        }
+
+    @Test
+    fun theSharedAddressAndNetworkKeyBucketsIpv6ToItsSlash64() {
+        assertEquals("a@x.com|2001:db8:1:2::/64", AuthRateLimitGuard.addressAndNetwork("a@x.com", "2001:db8:1:2:3:4:5:6"))
+        assertEquals("a@x.com|203.0.113.9", AuthRateLimitGuard.addressAndNetwork("a@x.com", " 203.0.113.9 "))
+        assertEquals("a@x.com|unknown-address", AuthRateLimitGuard.addressAndNetwork("a@x.com", null))
+    }
+
+    @Test
     fun successfulSignInsNeverSpendTheFailureBudget() =
         runBlocking {
             signup()

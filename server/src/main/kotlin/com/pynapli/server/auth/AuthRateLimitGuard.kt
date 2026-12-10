@@ -4,6 +4,7 @@ import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.normalizeEmail
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
+import com.pynapli.server.safety.rateLimitNetwork
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
 
@@ -77,9 +78,19 @@ internal class AuthRateLimitGuard(
     private fun loginFailureSubject(
         account: String,
         clientIp: String?,
-    ): String = "$account|${clientIp?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown-address"}"
+    ): String = addressAndNetwork(account, clientIp)
 
     companion object {
+        /**
+         * "[account]|client network": the per-address-and-client key every auth budget uses. The network
+         * is [rateLimitNetwork] (IPv6 per /64, IPv4 per address), so rotating through one /64 doesn't
+         * hand out fresh budgets (SEC-1).
+         */
+        fun addressAndNetwork(
+            account: String,
+            clientIp: String?,
+        ): String = "$account|${clientIp?.trim()?.takeIf { it.isNotEmpty() }?.let(::rateLimitNetwork) ?: "unknown-address"}"
+
         const val LOGIN_SLOWDOWN_MILLIS = 3_000L
         private const val ACCOUNT_HASH_PREFIX = 12
         private val logger = LoggerFactory.getLogger(AuthRateLimitGuard::class.java)

@@ -17,6 +17,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
 import java.time.Instant
@@ -26,6 +29,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -257,7 +262,7 @@ class PasswordRecoveryIntegrationTest {
             signUp(email = "nocode@example.com")
             requestReset("reset@example.com")
             val repository = RecordingRecoveryRepository(JdbcPasswordRecoveryRepository(dataSource))
-            val expected = listOf("findEmailIdentity", "findLiveResetCode", "recordFailedAttempt")
+            val expected = listOf("findEmailIdentity", "spendResetAttempt")
 
             for (email in listOf("reset@example.com", "nobody@example.com", "nocode@example.com")) {
                 repository.calls.clear()
@@ -268,6 +273,113 @@ class PasswordRecoveryIntegrationTest {
             // The member's real code still works after one wrong try.
             recovery().resetPassword("reset@example.com", "123456", NEW_PASSWORD)
             signIn(NEW_PASSWORD)
+        }
+
+    @Test
+    fun parallelGuessesGetDistinctAttemptNumbersSoTheCapHolds() =
+        runBlocking<Unit> {
+            val session = signUp()
+            requestReset("reset@example.com")
+            val repository = JdbcPasswordRecoveryRepository(dataSource)
+            val userId = UUID.fromString(session.user.userId)
+
+            // SEC-1: every spend is one statement, so 40 concurrent checks get 40 different numbers and
+            // only the first MAX_FAILED_ATTEMPTS of them are ever compared.
+            val attempts =
+                (1..PARALLEL_GUESSES)
+                    .map { async(Dispatchers.IO) { repository.spendResetAttempt(userId, Instant.now())?.attempts } }
+                    .awaitAll()
+            assertEquals((1..PARALLEL_GUESSES).toList(), attempts.map { assertNotNull(it) }.sorted())
+        }
+
+    @Test
+    fun parallelWrongGuessesThroughTheServiceBurnTheCodeForGood() =
+        runBlocking<Unit> {
+            signUp()
+            requestReset("reset@example.com")
+
+            (1..PARALLEL_GUESSES)
+                .map { index ->
+                    async(Dispatchers.IO) {
+                        runCatching { recovery().resetPassword("reset@example.com", index.toString().padStart(6, '9'), NEW_PASSWORD) }
+                    }
+                }.awaitAll()
+                .forEach { assertTrue(it.isFailure) }
+
+            // The burst spent far more than the cap: the right code no longer works.
+            val error = assertFailsWith<AuthException> { recovery().resetPassword("reset@example.com", "123456", NEW_PASSWORD) }
+            assertEquals("INVALID_RESET_CODE", error.code)
+            signIn(OLD_PASSWORD)
+        }
+
+    @Test
+    fun aCheckThatRacedPastTheCapCannotCompleteTheReset() =
+        runBlocking<Unit> {
+            val session = signUp()
+            requestReset("reset@example.com")
+            val repository = JdbcPasswordRecoveryRepository(dataSource)
+            val userId = UUID.fromString(session.user.userId)
+            val live = assertNotNull(repository.spendResetAttempt(userId, Instant.now()))
+            repeat(PasswordRecoveryService.MAX_FAILED_ATTEMPTS) { repository.spendResetAttempt(userId, Instant.now()) }
+
+            assertFalse(repository.completeReset(live.id, userId, hasher.hash(NEW_PASSWORD), PasswordRecoveryService.MAX_FAILED_ATTEMPTS))
+            signIn(OLD_PASSWORD)
+        }
+
+    @Test
+    fun caseVariantsOfAnAddressShareOneBudget() =
+        runBlocking<Unit> {
+            signUp()
+            val limits = RateLimitService(CountingRateLimitRepository())
+            val variants = listOf("reset@example.com", "Reset@Example.com", " RESET@example.com ", "reSet@EXAMPLE.com")
+
+            repeat(RESET_REQUESTS_PER_HOUR) { recovery(rateLimitService = limits).requestReset(variants[it % variants.size], null, clientIp = "203.0.113.5") }
+            val error =
+                assertFailsWith<AuthException> {
+                    recovery(rateLimitService = limits).requestReset("RESET@EXAMPLE.COM", null, clientIp = "203.0.113.5")
+                }
+            assertEquals("RATE_LIMITED", error.code)
+        }
+
+    @Test
+    fun aStrangerFillingTheirOwnBudgetDoesNotLockTheOwnerOutOfRecovery() =
+        runBlocking<Unit> {
+            signUp()
+            val limits = RateLimitService(CountingRateLimitRepository())
+            val attacker = "2001:db8:aaaa:1::1"
+
+            repeat(RESET_REQUESTS_PER_HOUR) { recovery(rateLimitService = limits).requestReset("reset@example.com", null, clientIp = attacker) }
+            assertFailsWith<AuthException> { recovery(rateLimitService = limits).requestReset("reset@example.com", null, clientIp = attacker) }
+            // Another address in the same /64 is the same network, not a fresh budget.
+            assertFailsWith<AuthException> {
+                recovery(rateLimitService = limits).requestReset("reset@example.com", null, clientIp = "2001:db8:aaaa:1:ffff::9")
+            }
+
+            // The owner, on their own network, still gets a code.
+            recovery(rateLimitService = limits).requestReset("reset@example.com", null, clientIp = "198.51.100.20")
+            runResetWork()
+            assertEquals("123456", mailer.sent.last().second)
+        }
+
+    @Test
+    fun guessesFromManyNetworksStopAtTheShortPerAddressCeiling() =
+        runBlocking<Unit> {
+            signUp()
+            requestReset("reset@example.com")
+            val limits = RateLimitService(CountingRateLimitRepository())
+
+            repeat(VERIFY_PER_ADDRESS_WINDOW) { index ->
+                val error =
+                    assertFailsWith<AuthException> {
+                        recovery(rateLimitService = limits).resetPassword("reset@example.com", "000000", NEW_PASSWORD, clientIp = "192.0.2.$index")
+                    }
+                assertEquals("INVALID_RESET_CODE", error.code)
+            }
+            val limited =
+                assertFailsWith<AuthException> {
+                    recovery(rateLimitService = limits).resetPassword("reset@example.com", "000000", NEW_PASSWORD, clientIp = "192.0.2.250")
+                }
+            assertEquals("RATE_LIMITED", limited.code)
         }
 
     @Test
@@ -349,26 +461,22 @@ class PasswordRecoveryIntegrationTest {
             delegate.replaceResetCode(codeId, userId, codeHash, expiresAt)
         }
 
-        override suspend fun findLiveResetCode(
+        override suspend fun spendResetAttempt(
             userId: UUID,
             now: Instant,
         ): ResetCodeRecord? {
-            calls += "findLiveResetCode"
-            return delegate.findLiveResetCode(userId, now)
-        }
-
-        override suspend fun recordFailedAttempt(codeId: UUID) {
-            calls += "recordFailedAttempt"
-            delegate.recordFailedAttempt(codeId)
+            calls += "spendResetAttempt"
+            return delegate.spendResetAttempt(userId, now)
         }
 
         override suspend fun completeReset(
             codeId: UUID,
             userId: UUID,
             passwordHash: PasswordHash,
+            maxAttempts: Int,
         ): Boolean {
             calls += "completeReset"
-            return delegate.completeReset(codeId, userId, passwordHash)
+            return delegate.completeReset(codeId, userId, passwordHash, maxAttempts)
         }
 
         override suspend fun changePassword(
@@ -387,5 +495,9 @@ class PasswordRecoveryIntegrationTest {
 
         // RateLimitService's AUTH_PASSWORD_RESET budget.
         const val RESET_REQUESTS_PER_HOUR = 5
+
+        // RateLimitService's AUTH_PASSWORD_RESET_VERIFY_ACCOUNT budget (per address, every network).
+        const val VERIFY_PER_ADDRESS_WINDOW = 20
+        const val PARALLEL_GUESSES = 40
     }
 }
