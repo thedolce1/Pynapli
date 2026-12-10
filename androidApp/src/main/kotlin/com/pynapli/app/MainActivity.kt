@@ -46,6 +46,7 @@ import com.pynapli.app.location.submitAndRefresh
 import com.pynapli.app.media.MediaAlbumKindUi
 import com.pynapli.app.media.MediaPickTarget
 import com.pynapli.app.media.PickedMediaForUpload
+import com.pynapli.app.notifications.AppForegroundSignal
 import com.pynapli.app.notifications.PynapliNotificationDeepLinks
 import com.pynapli.app.security.ProvideScreenSecurity
 import com.pynapli.shared.core.result.runCatchingCancellable
@@ -284,6 +285,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isStarted = true
+        AppForegroundSignal.inForeground = true
         appGraph?.appInForeground?.value = true
         appGraph?.setAppVisible(true)
         appGraph?.let { startRealtimeStreams(it) }
@@ -315,6 +317,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         isStarted = false
+        AppForegroundSignal.inForeground = false
         appGraph?.appInForeground?.value = false
         // AC-2 badges (A10): the in-app polls stop too, so a backgrounded member never looks Online through them.
         appGraph?.setAppVisible(false)
@@ -360,6 +363,9 @@ class MainActivity : ComponentActivity() {
         graph: AndroidAppGraph,
     ) {
         if (intent == null) return
+        // AC-6 (A4): a tap on a notification the system drew (an older server's notification block) brings
+        // only the raw FCM data; map its kind and payload to the deep-link extras first.
+        PynapliNotificationDeepLinks.adoptRawPushExtras(intent)
         when (PynapliNotificationDeepLinks.targetFromIntent(intent)) {
             AppDeepLinkStateHolder.TARGET_ACTIVITY -> {
                 graph.deepLinkStateHolder.openActivity(

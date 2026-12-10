@@ -175,7 +175,28 @@ Local development uses `PYNAPLI_NOTIFICATION_PUSH_PROVIDER=local`, which exercis
 
 The Firebase sender uses privacy-safe title/body plus a data payload containing IDs and routing metadata only. Message bodies, private media URLs, exact location, and explicit lifestyle language stay out of push payloads. The default notification detail level is discreet copy.
 
+### Android data-only delivery (AC-6, 2026-12-10; built, gates and device QA not yet run)
+
+- **No `notification` block (A4).** With one, the FCM SDK draws the push itself whenever the app isn't in front, and `onMessageReceived` never runs. The tap then had no deep-link target, the push skipped the channel, and the shade showed the launcher icon even under the discreet alias. Android messages are now data-only with `title`/`body` data keys and `android.priority = high` for every kind (Firebase: a high-priority message may wake a dozing device; normal can wait out Doze). iOS carries the copy in the APNs alert. Shape: API_CONTRACT_SPEC "Push message shape per platform"; tests: `FcmMessageBuilderTest`.
+- **One drawer.** `PynapliFirebaseMessagingService` draws every Android push in the foreground, background or killed state. It sets the `pynapli_social` channel, the copy (data keys, then a legacy notification block, then per-kind fallback copy that never names the app) and the deep-link Intent, and adds the "I'm OK" action on the member's own check-in reminders, which a killed app now gets too.
+- **Discreet launcher alias.** When `DiscreetLauncherAlias` is enabled (read from PackageManager, so it holds in a cold process), the small icon is the calculator glyph (`ic_notification_discreet`) and the title is the alias label ("Calculator"). The body is "New update", except safety kinds, which keep their neutral copy. **Known limit (founder call):** Android draws the app name in the shade header from the application label ("Pynapli"). An app can't change it per notification; `android.substName` needs a privileged permission. The only full fix is a neutral application label for everyone.
+- **Foreground (A24).** While MainActivity is started, kinds with an in-app banner are not drawn: message, match, like, pineapple_like, flirt, profile_view, album_request, album_granted, partner_chat_invite and psync_invite. Kinds with no banner still post: safety, system_safety, Tonight, Psync session, partner links and unknown kinds (`PushNotificationRules`, `PushNotificationRulesTest`). Firebase may demote an app instance whose high-priority messages repeatedly show nothing, judged over 7 days. Foreground skips are a small share, but watch delivery latency once FCM is live.
+- **Fallback deep link.** A notification the system still draws from an older server's message launches with the raw FCM data as extras. `MainActivity` maps a non-blank `kind`/`payload` through the same rules, so it still lands on the right tab. A plain launcher start is untouched. The manifest sets `default_notification_icon` (the bell) and `default_notification_channel_id` (`pynapli_social`, created in `PynapliApplication`) for such pushes.
+
+#### Android push QA
+
+`scripts/android-activity-qa.ps1` replays the fallback tap without FCM: `am start` with only `--es kind album_request` must open Activity > Requests. The data-only path needs a build with the founder's `google-services.json`, the server on `PYNAPLI_NOTIFICATION_PUSH_PROVIDER=firebase` and a registered device. Run it by hand:
+
+1. **Backgrounded:** press Home, then trigger a flirt to the device's member from a second account. Expect a notification with the bell icon, the `pynapli_social` channel (long-press, then Settings) and the server's copy. Tapping it opens Activity > Flirts.
+2. **Killed:** swipe the app away (not Force stop, which blocks FCM by design), then trigger a message. Expect the notification to arrive promptly. Tapping it opens Messages on that conversation.
+3. **Discreet alias:** switch on Discreet app icon, background the app and trigger a like. Expect the calculator small icon, the title "Calculator" and the body "New update". The header still reads "Pynapli" (known limit above).
+4. **Foreground:** with the app open on the Grid, trigger a flirt. Expect the in-app banner and no tray entry. Then trigger a safety check-in reminder (short timer) and expect a tray entry with "I'm OK".
+5. **Killed + safety:** with the app swiped away, let a check-in come due. Expect the "I'm OK" action on the notification.
+6. **iOS (needs a Mac):** each kind shows the APNs alert title/body, and anonymous kinds carry no actor. Not yet run.
+
 ## Android Channels
+
+Built: one channel, `pynapli_social` ("Activity and messages", default importance), created at app start and before each push is drawn. The split below is still only a recommendation. AC-6 added no channel.
 
 Recommended channels:
 
@@ -246,6 +267,7 @@ Server-side notification limits:
 - [x] Stale processing notification rows are recovered.
 - [x] In-app Activity notification banners route to the relevant Activity tab.
 - [x] OS notification deep links open the relevant Activity tab/row fallback path.
+- [ ] Android pushes are data-only and drawn by the app in every app state, with the discreet alias icon and title, no OS notification on top of the in-app banner, and a raw-extras deep-link fallback (AC-6; built 2026-12-10, gates, FCM device QA and iOS Mac QA not yet run).
 - [x] Every notification kind can be stored. (V84 brings the `notification_outbox` kind check in line with `NOTIFICATION_KINDS`; it had drifted since V24, so for any user with a registered device the Playing Tonight, Psync and album-grant pushes violated it and failed the request that sent them. `NotificationOutboxKindsIntegrationTest` inserts one row per kind against the real schema so the two can't drift again, and an outbox write failure is now logged and dropped rather than failing the action that triggered it.)
 
 ## Do Not Implement

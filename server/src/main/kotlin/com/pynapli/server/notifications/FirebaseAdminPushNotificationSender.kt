@@ -6,10 +6,10 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.AndroidConfig
 import com.google.firebase.messaging.ApnsConfig
 import com.google.firebase.messaging.Aps
+import com.google.firebase.messaging.ApsAlert
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingException
 import com.google.firebase.messaging.Message
-import com.google.firebase.messaging.Notification
 import com.pynapli.server.config.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,20 +31,7 @@ class FirebaseAdminPushNotificationSender private constructor(
         notification: NotificationDeliveryRecord,
     ): PushSendResult =
         withContext(Dispatchers.IO) {
-            val message =
-                Message
-                    .builder()
-                    .setToken(target.deviceToken)
-                    .setNotification(
-                        Notification
-                            .builder()
-                            .setTitle(notification.title)
-                            .setBody(notification.body)
-                            .build(),
-                    ).putAllData(notification.toDataPayload(target))
-                    .setAndroidConfig(androidConfigFor(notification.kind))
-                    .setApnsConfig(apnsConfigFor(notification.kind))
-                    .build()
+            val message = fcmMessageFor(target, notification)
 
             runCatching {
                 FirebaseMessaging.getInstance(firebaseApp).send(message)
@@ -177,13 +164,19 @@ internal data class PushDeliveryConfig(
  * APNs delivery config for an FCM message. FCM is the APNs transport, so iOS rendering (sound, badge,
  * lock-screen behaviour, notification-service-extension support) is controlled here rather than in
  * Swift. `mutable-content=1` lets a future iOS notification-service extension localise/redact the
- * payload; the data payload travels in the FCM message alongside `aps`.
+ * payload; the data payload travels in the FCM message alongside `aps`. AC-6 (A4): the message has no
+ * top-level `notification` block any more, so the title and body travel only in `aps.alert` here.
  */
-internal fun apnsConfigFor(kind: String): ApnsConfig {
+internal fun apnsConfigFor(
+    kind: String,
+    title: String,
+    body: String,
+): ApnsConfig {
     val delivery = PushDeliveryConfig.forKind(kind)
     val aps =
         Aps
             .builder()
+            .setAlert(ApsAlert.builder().setTitle(title).setBody(body).build())
             .setSound("default")
             .setMutableContent(true)
             .setCategory(kind)
@@ -197,15 +190,54 @@ internal fun apnsConfigFor(kind: String): ApnsConfig {
         .build()
 }
 
-/** Android delivery config: HIGH priority for high-urgency kinds (heads-up), NORMAL otherwise. */
+/**
+ * Android delivery config. AC-6 (A4): Android pushes are data-only, so every kind is sent HIGH. A
+ * NORMAL data message can wait out Doze; HIGH lets FCM wake the device and run
+ * PynapliFirebaseMessagingService promptly when the app is backgrounded or killed. How loud the
+ * notification is stays a client decision (channel importance), so [PushDeliveryConfig.highUrgency]
+ * now drives APNs only. No `data` here: `android.data` replaces the top-level data rather than merging
+ * with it (FCM v1), which would drop `kind` and `payload`.
+ */
 internal fun androidConfigFor(kind: String): AndroidConfig {
     val delivery = PushDeliveryConfig.forKind(kind)
     return AndroidConfig
         .builder()
-        .setPriority(if (delivery.highUrgency) AndroidConfig.Priority.HIGH else AndroidConfig.Priority.NORMAL)
+        .setPriority(AndroidConfig.Priority.HIGH)
         .setCollapseKey(delivery.collapseKey)
         .build()
 }
+
+/**
+ * The FCM message for one device. AC-6 (A4): no top-level `notification` block on any platform. With
+ * one, the FCM SDK draws an Android push itself whenever the app isn't in front, so onMessageReceived
+ * never runs: no deep-link target, no channel, and the real app icon and name even under the discreet
+ * launcher alias. Android gets a data-only message carrying the copy as `title`/`body` data keys, and
+ * the service draws it; iOS gets the copy in the APNs alert. Internal for tests (FcmMessageBuilderTest).
+ */
+internal fun fcmMessageFor(
+    target: PushDeliveryTarget,
+    notification: NotificationDeliveryRecord,
+): Message =
+    Message
+        .builder()
+        .setToken(target.deviceToken)
+        .putAllData(notification.toPlatformDataPayload(target))
+        .setAndroidConfig(androidConfigFor(notification.kind))
+        .setApnsConfig(apnsConfigFor(notification.kind, notification.title, notification.body))
+        .build()
+
+/**
+ * [toDataPayload] plus, for an Android device, the copy the service draws (`title`, `body`). iOS shows
+ * the APNs alert, so its data map stays routing-only. The copy is the privacy-safe text the outbox row
+ * already holds (detail level and the anonymous-kind wording are applied when the row is written).
+ */
+internal fun NotificationDeliveryRecord.toPlatformDataPayload(target: PushDeliveryTarget): Map<String, String> {
+    val routing = toDataPayload(target)
+    if (target.platform != ANDROID_PUSH_PLATFORM) return routing
+    return routing + mapOf("title" to title, "body" to body)
+}
+
+private const val ANDROID_PUSH_PLATFORM = "android"
 
 /**
  * The FCM data map for a push. S2-6a / AC-1: a like's, flirt's or view's sender is a paid reveal, so for

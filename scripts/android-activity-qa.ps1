@@ -495,6 +495,21 @@ try {
     Set-DevViewerSelectActive $true
 }
 
+# AC-6 (A4) push deep-link fallback. A notification the system drew (an older server's notification block)
+# launches the app with only the raw FCM data as extras: `kind` and `payload`, no pynapli.deep_link.target.
+# This replays that tap without FCM (no google-services.json needed): from the Grid, a launch carrying
+# kind=album_request must land on Activity > Requests (its texts never appear on the Grid, unlike names).
+# The data-only onMessageReceived path needs real FCM; its manual recipe is in docs/NOTIFICATIONS_SPEC.md
+# ("Android push QA").
+Write-Host "[step] Push fallback: raw FCM extras deep link to Activity > Requests"
+Tap-BottomNavText "Grid"
+Wait-ForAnyText @("Grid Load", "Dense", "Filters") 30 | Out-Null
+Invoke-Adb @("shell", "am", "start", "-n", "$PackageName/$LaunchActivity", "--es", "kind", "album_request") | Out-Null
+$pushXml = Wait-ForAnyText @("Review", "Open invite") 20
+Assert-NoAppErrorText $pushXml "Push fallback deep link"
+$script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
+Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"
+
 Write-Summary @{
     passed = $true
     baseUrl = $BaseUrl

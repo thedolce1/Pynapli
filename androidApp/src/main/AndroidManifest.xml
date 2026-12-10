@@ -77,6 +77,21 @@
             </intent-filter>
         </activity-alias>
 
+        <!--
+            AC-6 (A4): the server sends Android pushes data-only, so PynapliFirebaseMessagingService draws
+            them all (channel, icon, discreet alias, deep link). These defaults are the backstop for a
+            push the FCM SDK still draws itself (an older server's notification block, a console test):
+            the neutral bell, not the launcher icon, in the app's own channel (created in
+            PynapliApplication). The app label in the shade header is the application label and cannot
+            follow the discreet alias.
+        -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="pynapli_social" />
+
         <service
             android:name=".notifications.PynapliFirebaseMessagingService"
             android:exported="false">
