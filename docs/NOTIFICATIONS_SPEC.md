@@ -243,7 +243,7 @@ MVP implementation:
 - Partner chat invites use the conversation partner-invite accept/decline Ktor endpoints.
 - The bell composes pending action state from source-of-truth APIs; Activity remains the social-history feed.
 - In-app Activity banners route to the matching Activity tab when tapped.
-- OS push notifications carry safe app deep-link payloads. Message notifications open Messages/conversation context, and Activity notifications open the relevant Activity tab with row focus when an `activityEventId` is supplied.
+- OS push notifications carry safe app deep-link payloads. Message notifications open Messages/conversation context, and Activity notifications open the relevant Activity tab (no event id and no row focus; pruned in AC-7, A25).
 
 ## Rate Limits
 

@@ -128,7 +128,7 @@ private fun ActivityScreenContent(
             onTabSelected = onTabSelected,
         )
         ActivityInlineMessage(
-            message = state.actionFeedback ?: state.errorMessage?.takeIf { state.items.isNotEmpty() },
+            message = state.actionFeedback ?: state.errorMessage?.takeIf { state.items.isNotEmpty() || showsGatedWall },
             isError = state.actionFeedback == null && state.errorMessage != null,
         )
         state.undoableRemoval?.let {

@@ -113,8 +113,8 @@ internal fun activityUpsellCopy(
     val views = tab == ActivityTabUi.Views
     return if (tier == SubscriptionTier.SOCIAL) {
         ActivityUpsellCopy(
-            title = if (views) "More people viewed you" else "More people liked you",
-            subtitle = "See everyone with Select",
+            title = "See everyone with Select",
+            subtitle = if (views) "More people viewed you" else "More people liked you",
         )
     } else {
         ActivityUpsellCopy(

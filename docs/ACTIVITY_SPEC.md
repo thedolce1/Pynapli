@@ -795,8 +795,8 @@ Avoid:
   of 6 locked tiles, also when no row is revealed; there is no count strip under the tabs. Proof:
   `ActivityScreenInteractionTest`, `ActivityRemoveUndoInteractionTest`, `ActivityServiceTest`.
 - [x] Upsell copy is tier-aware (AC-7, A19; founder Q3): Free (or an unknown plan) sees "See who liked
-  you" / "See who viewed you" with "With Social or Select"; Social sees "More people liked you" / "More
-  people viewed you" with "See everyone with Select". The tier is the feed's `entitlementTier` (a linked
+  you" / "See who viewed you" with "With Social or Select"; Social sees "See everyone with Select" with
+  "More people liked you" / "More people viewed you". The tier is the feed's `entitlementTier` (a linked
   partner's shared plan included); the copy comes from `activityUpsellCopy`, a pure function. Proof:
   `ActivityStateHolderTest.upsellCopyIsTierAwareAndNeverANumber`.
 - [x] The reveal cap gates only Likes You and Viewed Me. Requests and Matches are never gated, and

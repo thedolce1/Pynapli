@@ -462,8 +462,8 @@ class ActivityStateHolder(
                 errorMessage = null,
             )
         }
-        if (previous != null) withContext(NonCancellable) { commitRemoval(previous) }
         try {
+            if (previous != null) withContext(NonCancellable) { commitRemoval(previous) }
             delay(undoWindow)
         } finally {
             if (pendingRemoval?.token == removal.token) {

@@ -769,8 +769,8 @@ class ActivityStateHolderTest {
         assertEquals(ActivityUpsellCopy("See who liked you", "With Social or Select"), activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.FREE))
         assertEquals(ActivityUpsellCopy("See who viewed you", "With Social or Select"), activityUpsellCopy(ActivityTabUi.Views, SubscriptionTier.FREE))
         assertEquals(activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.FREE), activityUpsellCopy(ActivityTabUi.Flirts, null))
-        assertEquals(ActivityUpsellCopy("More people liked you", "See everyone with Select"), activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.SOCIAL))
-        assertEquals(ActivityUpsellCopy("More people viewed you", "See everyone with Select"), activityUpsellCopy(ActivityTabUi.Views, SubscriptionTier.SOCIAL))
+        assertEquals(ActivityUpsellCopy("See everyone with Select", "More people liked you"), activityUpsellCopy(ActivityTabUi.Flirts, SubscriptionTier.SOCIAL))
+        assertEquals(ActivityUpsellCopy("See everyone with Select", "More people viewed you"), activityUpsellCopy(ActivityTabUi.Views, SubscriptionTier.SOCIAL))
         for (tier in listOf(null, SubscriptionTier.FREE, SubscriptionTier.SOCIAL, SubscriptionTier.SELECT)) {
             for (tab in ActivityTabUi.entries) {
                 val copy = activityUpsellCopy(tab, tier)
