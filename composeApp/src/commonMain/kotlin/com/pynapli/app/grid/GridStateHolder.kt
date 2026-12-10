@@ -565,8 +565,9 @@ class GridStateHolder(
     val appVisible: StateFlow<Boolean> = _appVisible.asStateFlow()
 
     /**
-     * Web only: whether the browser tab is visible. Android and iOS cancel [runLiveRefresh] with the
-     * realtime jobs in the background; a browser tab keeps its jobs, so the shell reports it here.
+     * Whether the app is visible: web reports the browser tab; Android (onStart/onStop) and iOS
+     * (startRealtime/stopRealtime) report foreground, which gates the in-app polls (AC-2 badges A10).
+     * Android and iOS also cancel [runLiveRefresh] with the realtime jobs in the background.
      */
     fun setAppVisible(visible: Boolean) {
         _appVisible.value = visible

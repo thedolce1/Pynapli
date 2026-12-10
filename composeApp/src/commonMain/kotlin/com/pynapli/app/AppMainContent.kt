@@ -232,6 +232,7 @@ internal fun ColumnScope.PynapliMainContent(
                         // Likes You / Viewed You reveal is a plan perk.
                         onOpenStore = { onOpenStore(StorePaywallFocus.Plans) },
                         onOpenPsyncSession = onOpenPsyncSession,
+                        appVisible = gridStateHolder.appVisible,
                     )
                 PynapliTab.Swipe ->
                     SwipeTabContent(
@@ -621,11 +622,13 @@ private fun ColumnScope.ActivityTabContent(
     scope: CoroutineScope,
     onOpenStore: () -> Unit,
     onOpenPsyncSession: ((String) -> Unit)?,
+    appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val distanceUnit = appSettingsState.settings.distanceUnit
     val profileDetailState by profileDetailStateHolder.state.collectAsState()
+    val appIsVisible by appVisible.collectAsState()
 
     // Blocking or hiding someone from a profile opened here closes the sheet and refetches the feed,
     // so their cards leave Activity straight away.
@@ -643,6 +646,7 @@ private fun ColumnScope.ActivityTabContent(
     ActivityScreen(
         modifier = Modifier.weight(1f),
         stateHolder = activityStateHolder,
+        appVisible = appIsVisible,
         distanceUnit = distanceUnit,
         onOpenStore = onOpenStore,
         onOpenMatch = { event ->

@@ -24,6 +24,7 @@ class ApiActivityFeedRepository(
                 entitlementTier = value.entitlementTier,
                 revealLimit = value.revealLimit,
                 gatedCount = value.gatedCount,
+                seenThrough = value.seenThrough,
             )
         }
 
@@ -41,7 +42,10 @@ class ApiActivityFeedRepository(
             )
         }
 
-    override suspend fun markActivitySeen(eventIds: List<String>): AppResult<MarkActivitySeenResponseDto> = apiClient.markActivitySeen(MarkActivitySeenRequestDto(eventIds = eventIds))
+    override suspend fun markTabSeen(
+        tab: ActivityTabUi,
+        through: String,
+    ): AppResult<MarkActivitySeenResponseDto> = apiClient.markActivitySeen(MarkActivitySeenRequestDto(tab = tab.apiValue, through = through))
 
     override suspend fun dismissActivityEvent(eventId: String): AppResult<DismissActivityEventResponseDto> = apiClient.dismissActivityEvent(eventId)
 

@@ -140,6 +140,7 @@ fun PynapliApp(
             deepLinkStateHolder = graph.deepLinkStateHolder,
             matchCelebrationStateHolder = graph.matchCelebrationStateHolder,
             playingTonightStateHolder = graph.playingTonightStateHolder,
+            appVisible = graph.gridStateHolder.appVisible,
             activeNotification = activeNotification,
             onNotification = { activeNotification = it },
             onSelectTab = { selectedTab = it },
@@ -428,7 +429,7 @@ fun PynapliApp(
                 // S2-6b: Swipe's Likes You opens Activity on Flirts, where swipe likes land.
                 onOpenLikesYou = {
                     onNavTabSelected(PynapliTab.Activity)
-                    scope.launch { graph.activityStateHolder.selectTab(ActivityTabUi.Flirts) }
+                    scope.launch { graph.activityStateHolder.selectTab(ActivityTabUi.Flirts, force = true) }
                 },
                 onOpenGrid = { onNavTabSelected(PynapliTab.Grid) },
                 conversationActions = conversationActions,
@@ -510,7 +511,8 @@ fun PynapliApp(
                         profileSurface = ProfileSurface.None
                         selectedTab = notification.targetTab
                         notification.activityTab?.let { tab ->
-                            scope.launch { graph.activityStateHolder.selectTab(tab) }
+                            // AC-2 badges (A11): refetch even when that tab is already showing.
+                            scope.launch { graph.activityStateHolder.selectTab(tab, force = true) }
                         }
                         activeNotification = null
                     },

@@ -14,7 +14,14 @@ interface ActivityFeedRepository {
 
     suspend fun loadSummary(): AppResult<ActivitySummaryUi>
 
-    suspend fun markActivitySeen(eventIds: List<String>): AppResult<MarkActivitySeenResponseDto>
+    /**
+     * AC-2 badges (A5): the member opened [tab]; the server marks every row of it up to [through] (the feed's
+     * seenThrough) seen, gated rows included.
+     */
+    suspend fun markTabSeen(
+        tab: ActivityTabUi,
+        through: String,
+    ): AppResult<MarkActivitySeenResponseDto>
 
     suspend fun dismissActivityEvent(eventId: String): AppResult<DismissActivityEventResponseDto>
 

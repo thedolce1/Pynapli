@@ -271,8 +271,9 @@ class PynapliCommonGraph(
                     launch { messagesStateHolder.refreshSilently() }
                     launch { conversationStateHolder.refreshOpenConversation() }
                     launch {
-                        activityStateHolder.refreshSummarySilently()
+                        // AC-2 badges (A6): no banner for what came in while away (the push told them).
                         activityStateHolder.refreshSilently()
+                        activityStateHolder.refreshSummarySilently(announce = false)
                     }
                     launch { profileLinksStateHolder.refreshSilently() }
                     // Plan, age verification and export status can all change while away.

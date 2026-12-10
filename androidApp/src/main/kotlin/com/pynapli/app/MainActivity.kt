@@ -285,6 +285,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         isStarted = true
         appGraph?.appInForeground?.value = true
+        appGraph?.setAppVisible(true)
         appGraph?.let { startRealtimeStreams(it) }
         // Re-sync push on every foreground so a rotated FCM token is re-registered (see
         // PushRegistrationSync.syncNow); fingerprint-guarded, so a no-op when nothing changed.
@@ -315,6 +316,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         isStarted = false
         appGraph?.appInForeground?.value = false
+        // AC-2 badges (A10): the in-app polls stop too, so a backgrounded member never looks Online through them.
+        appGraph?.setAppVisible(false)
         pendingLocationSignal?.cancel()
         pendingLocationSignal = null
         val cutShort = pendingFixTicket?.takeIf { pendingFixJob?.isActive == true }

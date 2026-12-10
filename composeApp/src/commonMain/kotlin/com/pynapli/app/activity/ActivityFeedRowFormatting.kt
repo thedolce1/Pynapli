@@ -1,5 +1,6 @@
 package com.pynapli.app.activity
 
+import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.network.dto.ActivityEventDto
 
 internal fun ActivityEventDto.activityText(): String =
@@ -53,19 +54,14 @@ internal fun ActivityEventDto.likeBackFeedback(response: com.pynapli.shared.netw
 /** P-3b R4: a like row can still be answered (older servers send no state: offer it). */
 internal fun ActivityEventDto.likeBackOffered(): Boolean = !matched && likeBackAvailable != false
 
+/**
+ * AC-2 badges (A16): a row renders as new exactly when it lights the badge: an unseen row of the shared badge list
+ * (ActivityBadgeRules, which the server's summary reads too); an album request only while pending. A Psync invite
+ * carries no session state yet (AC-9), so an unseen one renders as new until the tab is opened.
+ */
 internal fun ActivityEventDto.isUnreadBadgeActivity(): Boolean =
     !seen &&
-        when (type) {
-            "flirt",
-            "swipe_like",
-            "pineapple_like",
-            "match",
-            "partner_chat_invite",
-            "psync_invite",
-            "album_granted",
-            -> true
-            "album_request" -> albumRequestStatus == null || albumRequestStatus == "pending"
-            else -> false
-        }
+        type in ActivityBadgeRules.BADGE_EVENT_TYPES &&
+        (type != ActivityBadgeRules.ALBUM_REQUEST || albumRequestStatus == null || albumRequestStatus == "pending")
 
 internal fun String.compactTimeLabel(): String = if (length >= 16 && this[10] == 'T') substring(11, 16) else ""

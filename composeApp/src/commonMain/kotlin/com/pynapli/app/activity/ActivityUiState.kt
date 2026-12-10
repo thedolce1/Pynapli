@@ -80,6 +80,8 @@ data class ActivityFeedUi(
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
     val gatedCount: Int = 0,
+    // AC-2 badges (A5): the tab watermark (first page only), echoed back by ActivityFeedRepository.markTabSeen.
+    val seenThrough: String? = null,
 ) {
     companion object {
         const val DEFAULT_PAGE_SIZE = 30

@@ -6,11 +6,16 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import com.pynapli.shared.activity.ActivityBadgeRules
+import com.pynapli.shared.network.dto.ActivityDeltaDto
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ActivityStateHolderTest {
     @Test
@@ -174,13 +179,13 @@ class ActivityStateHolderTest {
         }
 
     @Test
-    fun visibleActivityLoadMarksLoadedEventsSeenBeforeRefreshingSummary() =
+    fun openingATabMarksItSeenThroughTheServersWatermarkBeforeRefreshingSummary() =
         runTest {
             val first = activityEvent(eventId = "event-1", type = "flirt")
-            val second = activityEvent(eventId = "event-2", type = "match")
+            val second = activityEvent(eventId = "event-2", type = "swipe_like")
             val repository =
                 FakeActivityFeedRepository(
-                    result = AppResult.Success(ActivityFeedUi(items = listOf(first, second))),
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(first, second), seenThrough = "2026-05-01T17:30:00Z")),
                     summaryResult =
                         AppResult.Success(
                             ActivitySummaryUi(
@@ -199,7 +204,8 @@ class ActivityStateHolderTest {
 
             stateHolder.load()
 
-            assertEquals(listOf(listOf("event-1", "event-2")), repository.markSeenCalls)
+            // AC-2 badges (A5): one tab watermark, never ids, so gated rows clear too.
+            assertEquals(listOf(ActivityTabUi.Flirts to "2026-05-01T17:30:00Z"), repository.markSeenCalls)
             assertEquals(1, repository.summaryCalls)
             assertEquals(0, stateHolder.state.value.activityBadgeCount)
         }
@@ -319,11 +325,130 @@ class ActivityStateHolderTest {
             stateHolder.loadMore()
 
             assertEquals(listOf(null, "cursor-2"), repository.loadCalls.map { it.cursor })
-            assertEquals(listOf(listOf("event-1"), listOf("event-2")), repository.markSeenCalls)
+            assertEquals(emptyList(), repository.markSeenCalls, "page 1's watermark covers older pages")
             assertEquals(listOf(first, second), stateHolder.state.value.items)
             assertEquals(null, stateHolder.state.value.nextCursor)
             assertFalse(stateHolder.state.value.isLoadingMore)
         }
+
+    @Test
+    fun aCappedPlansRefreshReplacesTheListSoRevealsNeverAccumulate() {
+        val old = activityEvent(eventId = "like-old", type = "swipe_like", occurredAt = "2026-05-01T17:00:00Z")
+        val fresh = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")
+
+        val merged = mergeRefreshedPage(listOf(old), "page-2", ActivityFeedUi(items = listOf(fresh), nextCursor = "next", revealLimit = 1))
+
+        assertEquals(listOf(fresh), merged.items)
+        assertEquals("next", merged.nextCursor)
+        assertEquals(listOf(fresh), mergeRefreshedPage(listOf(old), null, ActivityFeedUi(items = listOf(fresh))).items, "page 1 is the whole tab")
+    }
+
+    @Test
+    fun aTabLoadedBeforeShowsAtOnceAndRefreshesBehind() =
+        runTest {
+            val flirt = activityEvent(eventId = "flirt-1", type = "flirt")
+            val view = activityEvent(eventId = "view-1", type = "profile_view")
+            val repository = FakeActivityFeedRepository(result = AppResult.Success(ActivityFeedUi(items = listOf(flirt))))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(view)))
+            stateHolder.selectTab(ActivityTabUi.Views)
+            repository.result = AppResult.Failure(AppError(code = "network_error", message = "Offline"))
+
+            stateHolder.selectTab(ActivityTabUi.Flirts)
+
+            // A23: the cached Flirts page shows (no skeleton) even though its refresh failed.
+            assertEquals(listOf(flirt), stateHolder.state.value.items)
+            assertFalse(stateHolder.state.value.isLoading)
+        }
+
+    @Test
+    fun theBannerFiresOnlyWhenTheNewestBadgeTimeRisesFromADelta() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z")))
+            val stateHolder = ActivityStateHolder(repository)
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+
+            // Cold start / sign-in: the first summary is the baseline, never a banner.
+            stateHolder.refreshSummarySilently(announce = false)
+            stateHolder.load()
+            stateHolder.selectTab(ActivityTabUi.Views)
+            stateHolder.loadMore()
+            assertEquals(emptyList(), banners, "A6: no banner on cold start, a tab switch or loadMore")
+
+            // A delta while Activity is not on screen, with a newer badge time: one banner, typed by the delta.
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+            assertEquals(listOf(ActivityBannerSignal(type = "swipe_like", item = null)), banners)
+
+            // The same time again (a repeat summary) or Activity on screen: no banner.
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+            stateHolder.setScreenVisible(true)
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T19:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "flirt", tab = "flirts", occurredAt = "2026-05-01T19:00:00Z"))
+            assertEquals(1, banners.size)
+        }
+
+    @Test
+    fun aDeltaForTheShowingTabNamesTheNewRowInTheBanner() =
+        runTest {
+            val newLike = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt(null)))
+            val stateHolder = ActivityStateHolder(repository)
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+            stateHolder.refreshSummarySilently(announce = false)
+
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(newLike), seenThrough = "2026-05-01T18:00:00Z"))
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+
+            assertEquals(listOf(ActivityBannerSignal(type = "swipe_like", item = newLike)), banners)
+            assertEquals(emptyList(), repository.markSeenCalls, "Activity is not on screen: nothing is marked seen")
+        }
+
+    @Test
+    fun aSilentRefreshMarksTheTabSeenWhileActivityIsOnScreen() =
+        runTest {
+            val repository =
+                FakeActivityFeedRepository(
+                    result =
+                        AppResult.Success(
+                            ActivityFeedUi(items = listOf(activityEvent(eventId = "like-1", type = "swipe_like")), seenThrough = "2026-05-01T17:30:00Z"),
+                        ),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.setScreenVisible(true)
+            stateHolder.load()
+            stateHolder.refreshSilently()
+            assertEquals(1, repository.markSeenCalls.size, "the watermark did not move")
+
+            repository.result =
+                AppResult.Success(
+                    ActivityFeedUi(
+                        items = listOf(activityEvent(eventId = "like-2", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")),
+                        seenThrough = "2026-05-01T18:00:00Z",
+                    ),
+                )
+            stateHolder.refreshSilently()
+
+            // A11: a row that arrives while the member is looking at the tab clears straight away.
+            assertEquals(ActivityTabUi.Flirts to "2026-05-01T18:00:00Z", repository.markSeenCalls.last())
+            assertEquals(2, repository.markSeenCalls.size)
+        }
+
+    @Test
+    fun aRowRendersAsNewExactlyWhenItBadges() {
+        // AC-2 badges (A16): the client's unread marker reads the same list as the server's badge.
+        for (type in ActivityBadgeRules.BADGE_EVENT_TYPES) {
+            assertTrue(activityEvent(eventId = type, type = type).isUnreadBadgeActivity(), "$type badges")
+        }
+        assertFalse(activityEvent(eventId = "m", type = "match").isUnreadBadgeActivity(), "matches live in Messages")
+        assertFalse(activityEvent(eventId = "v", type = "profile_view").isUnreadBadgeActivity(), "views never badge")
+        assertFalse(activityEvent(eventId = "a", type = "album_request").copy(albumRequestStatus = "approved").isUnreadBadgeActivity())
+        assertFalse(activityEvent(eventId = "s", type = "swipe_like").copy(seen = true).isUnreadBadgeActivity())
+    }
 
     @Test
     fun dismissActivityEventRemovesItemFromFeed() =
@@ -400,7 +525,7 @@ private class FakeActivityFeedRepository(
 
     val loadCalls = mutableListOf<ActivityLoadCall>()
     val dismissCalls = mutableListOf<String>()
-    val markSeenCalls = mutableListOf<List<String>>()
+    val markSeenCalls = mutableListOf<Pair<ActivityTabUi, String>>()
     var summaryCalls = 0
 
     override suspend fun loadActivity(
@@ -421,8 +546,11 @@ private class FakeActivityFeedRepository(
         return summaryResult
     }
 
-    override suspend fun markActivitySeen(eventIds: List<String>): AppResult<MarkActivitySeenResponseDto> {
-        markSeenCalls += eventIds
+    override suspend fun markTabSeen(
+        tab: ActivityTabUi,
+        through: String,
+    ): AppResult<MarkActivitySeenResponseDto> {
+        markSeenCalls += tab to through
         return markSeenResult
     }
 
@@ -457,11 +585,15 @@ private data class ActivityLoadCall(
 private fun activityEvent(
     eventId: String,
     type: String = "profile_view",
+    occurredAt: String = "2026-05-01T17:30:00Z",
 ): ActivityEventDto =
     ActivityEventDto(
         eventId = eventId,
         type = type,
         actorUserId = "actor-1",
         actorDisplayName = "Maya",
-        occurredAt = "2026-05-01T17:30:00Z",
+        occurredAt = occurredAt,
     )
+
+private fun summaryAt(latestBadgeOccurredAt: String?): ActivitySummaryUi =
+    ActivitySummaryUi.Empty.copy(badgeCount = if (latestBadgeOccurredAt == null) 0 else 1, latestBadgeOccurredAt = latestBadgeOccurredAt)

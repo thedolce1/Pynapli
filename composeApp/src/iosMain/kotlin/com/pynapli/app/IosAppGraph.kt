@@ -239,6 +239,8 @@ class IosAppGraph(
      */
     fun startRealtime() {
         if (realtimeJobs.isNotEmpty()) return
+        // AC-2 badges (A10): the in-app polls (AppEffects) run only while the app is in front.
+        common.gridStateHolder.setAppVisible(true)
         realtimeJobs = common.startRealtime(realtimeScope)
         // Coming back from the background: the sockets were down, so refetch what they missed.
         realtimeScope.launch { common.onAppForegrounded(signedIn = authStateHolder.state.value.authenticated) }
@@ -257,6 +259,7 @@ class IosAppGraph(
      * is not a backgrounded app — there is no battery gate and no OS teardown — so the socket stays.
      */
     fun stopRealtime() {
+        common.gridStateHolder.setAppVisible(false)
         realtimeJobs.forEach { it.cancel() }
         realtimeJobs = emptyList()
         stopLocationWatchFollowing()

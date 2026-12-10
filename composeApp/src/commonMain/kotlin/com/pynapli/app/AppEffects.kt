@@ -16,14 +16,14 @@ import com.pynapli.app.messages.MessagesStateHolder
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ProfileLinksStateHolder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 
 /**
  * All of [PynapliApp]'s background side-effects in one place (extracted from the App.kt shell):
  * session restore, per-surface loads on auth, deep-link routing, the inbox/activity/open-conversation
- * refresh loops, and the in-app notification derivation + auto-dismiss. Renders no UI, so it is a
- * pure behavior-preserving move — the [LaunchedEffect] keys are unchanged. The shell keeps ownership
- * of navigation/notification state and passes setters; the two "snapshot" vars used only to diff
- * unread/activity deltas live here.
+ * refresh loops (each gated on app visibility, AC-2 badges A10), and the in-app notification derivation +
+ * auto-dismiss. Renders no UI. The shell keeps ownership of navigation/notification state and passes setters; the
+ * inbox "snapshot" used to diff unread counts lives here. Activity banners come from ActivityStateHolder.banners.
  */
 @Composable
 internal fun PynapliAppEffects(
@@ -50,15 +50,19 @@ internal fun PynapliAppEffects(
     matchCelebrationStateHolder: com.pynapli.app.match.MatchCelebrationStateHolder? = null,
     // Safety check-in pushes open Playing Tonight's safety sheet; "I'm OK" also confirms.
     playingTonightStateHolder: com.pynapli.app.tonight.PlayingTonightStateHolder? = null,
+    // AC-2 badges (A10): the app (web: the browser tab) is visible. Every poll here runs only while it is, so a
+    // backgrounded member never keeps looking "Online" through a poll. Null: always visible.
+    appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
     val conversationState by conversationStateHolder.state.collectAsState()
     val messagesState by messagesStateHolder.state.collectAsState()
-    val activityState by activityStateHolder.state.collectAsState()
+    val alwaysVisible = remember { kotlinx.coroutines.flow.MutableStateFlow(true) }
+    val appVisibleFlow = appVisible ?: alwaysVisible
+    val appIsVisible by appVisibleFlow.collectAsState()
 
     var messageUnreadSnapshot by remember { mutableStateOf<Map<String, Int>?>(null) }
-    var activityEventSnapshot by remember { mutableStateOf<Set<String>?>(null) }
 
     LaunchedEffect(authStateHolder) {
         authStateHolder.restoreSession()
@@ -81,7 +85,6 @@ internal fun PynapliAppEffects(
             onClearOverlays()
             onNotification(null)
             messageUnreadSnapshot = null
-            activityEventSnapshot = null
             activityStateHolder.reset()
             profileHubStateHolder.reset()
             profileLinksStateHolder.reset()
@@ -133,7 +136,8 @@ internal fun PynapliAppEffects(
                     onSelectTab(PynapliTab.Activity)
                     val activityTab = command.activityTab
                     if (activityTab != null) {
-                        activityStateHolder.selectTab(activityTab)
+                        // AC-2 badges (A11): a push or banner to the tab already showing still refetches it.
+                        activityStateHolder.selectTab(activityTab, force = true)
                     } else {
                         activityStateHolder.load()
                     }
@@ -194,33 +198,35 @@ internal fun PynapliAppEffects(
         }
     }
 
-    LaunchedEffect(authState.authenticated, messagesStateHolder) {
+    LaunchedEffect(authState.authenticated, messagesStateHolder, appVisibleFlow) {
         if (authState.authenticated) {
-            while (true) {
-                delay(INBOX_REFRESH_INTERVAL_MS)
-                messagesStateHolder.refreshSilently()
-            }
+            pollWhile(listOf(appVisibleFlow), INBOX_REFRESH_INTERVAL_MS) { messagesStateHolder.refreshSilently() }
         }
     }
 
+    // The badge's first summary after sign-in or cold start: the banner's baseline, never a banner (A6).
     LaunchedEffect(authState.authenticated, activityStateHolder) {
         if (authState.authenticated) {
-            activityStateHolder.refreshSummarySilently()
-            while (true) {
-                delay(ACTIVITY_SUMMARY_REFRESH_INTERVAL_MS)
-                activityStateHolder.refreshSummarySilently()
-            }
+            activityStateHolder.refreshSummarySilently(announce = false)
         }
     }
 
-    // Activity stays current whatever the in-app notification setting: that setting only decides
-    // whether a new event shows a banner (below), not whether the tab shows it.
-    LaunchedEffect(authState.authenticated, activityStateHolder) {
+    // AC-2 badges (A10): the Activity socket brings every change (and a reconnect refetches), so there is no feed
+    // poll. Only while the socket is down, and the app visible, a slow summary poll keeps the badge honest.
+    LaunchedEffect(authState.authenticated, activityStateHolder, appVisibleFlow) {
         if (authState.authenticated) {
-            activityStateHolder.refreshSilently()
-            while (true) {
-                delay(ACTIVITY_REFRESH_INTERVAL_MS)
-                activityStateHolder.refreshSilently()
+            runActivitySummaryFallbackPoll(activityStateHolder, appVisibleFlow)
+        }
+    }
+
+    // AC-2 badges (A6): the in-app banner comes only from ActivityStateHolder.banners (a delta, a reconnect or the
+    // socket-down poll raising the newest badge time); the setting decides whether it shows.
+    LaunchedEffect(authState.authenticated, activityStateHolder) {
+        if (!authState.authenticated) return@LaunchedEffect
+        activityStateHolder.banners.collect { signal ->
+            val settings = appSettingsStateHolder.state.value.settings
+            if (settings.activityNotifications) {
+                onNotification(signal.toActivityNotification(settings))
             }
         }
     }
@@ -229,8 +235,9 @@ internal fun PynapliAppEffects(
         conversationState.detail?.conversation?.conversationId,
         conversationState.visible,
         conversationStateHolder,
+        appIsVisible,
     ) {
-        if (conversationState.visible && conversationState.detail != null) {
+        if (conversationState.visible && conversationState.detail != null && appIsVisible) {
             while (true) {
                 delay(OPEN_CONVERSATION_REFRESH_INTERVAL_MS)
                 conversationStateHolder.refreshOpenConversation()
@@ -274,33 +281,6 @@ internal fun PynapliAppEffects(
         messageUnreadSnapshot = currentUnread
     }
 
-    LaunchedEffect(
-        activityState.items,
-        authState.authenticated,
-        appSettingsState.settings.activityNotifications,
-        appSettingsState.settings.notificationDetail,
-    ) {
-        if (!authState.authenticated) return@LaunchedEffect
-        val currentIds = activityState.items.mapTo(mutableSetOf()) { item -> item.eventId }
-        val previousIds = activityEventSnapshot
-        if (previousIds == null) {
-            activityEventSnapshot = currentIds
-            return@LaunchedEffect
-        }
-
-        if (appSettingsState.settings.activityNotifications) {
-            // A match has its own full-screen moment; a banner on top of it would say it twice.
-            val newEvent =
-                activityState.items.firstOrNull { item ->
-                    item.eventId !in previousIds && !(matchCelebrationStateHolder != null && item.type == "match")
-                }
-            if (newEvent != null) {
-                onNotification(newEvent.toActivityNotification(appSettingsState.settings))
-            }
-        }
-        activityEventSnapshot = currentIds
-    }
-
     if (activeNotification != null) {
         LaunchedEffect(activeNotification.id) {
             delay(IN_APP_NOTIFICATION_DURATION_MS)
@@ -311,6 +291,19 @@ internal fun PynapliAppEffects(
 
 private const val INBOX_REFRESH_INTERVAL_MS = 15_000L
 private const val OPEN_CONVERSATION_REFRESH_INTERVAL_MS = 7_500L
-private const val ACTIVITY_REFRESH_INTERVAL_MS = 45_000L
-private const val ACTIVITY_SUMMARY_REFRESH_INTERVAL_MS = 45_000L
+internal const val ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS = 60_000L
+
+/**
+ * AC-2 badges (A10): the Activity summary poll, only while the app is visible and the Activity socket is down (the
+ * socket brings every change, and a reconnect refetches). Runs until cancelled.
+ */
+internal suspend fun runActivitySummaryFallbackPoll(
+    activityStateHolder: ActivityStateHolder,
+    appVisible: kotlinx.coroutines.flow.Flow<Boolean>,
+) {
+    val socketDown = activityStateHolder.realtimeConnected.map { connected -> !connected }
+    pollWhile(listOf(appVisible, socketDown), ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS) {
+        activityStateHolder.refreshSummarySilently()
+    }
+}
 private const val IN_APP_NOTIFICATION_DURATION_MS = 4_000L
