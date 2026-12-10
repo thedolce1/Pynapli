@@ -641,7 +641,9 @@ class PasswordRecoveryIntegrationTest {
         private val delegate: PasswordRecoveryRepository,
     ) : RecordingRecoveryRepository(delegate) {
         val spentAttempts: MutableList<Int> = Collections.synchronizedList(mutableListOf())
-        val completions = java.util.concurrent.atomic.AtomicInteger()
+        val completions =
+            java.util.concurrent.atomic
+                .AtomicInteger()
 
         override suspend fun spendResetAttempt(
             requestHash: String,

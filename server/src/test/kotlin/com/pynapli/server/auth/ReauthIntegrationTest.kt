@@ -203,7 +203,10 @@ class ReauthIntegrationTest {
                 requestId = requestId,
                 downloadUrl = "https://dl.example/$requestId?key=secret",
                 completedAt = java.time.Instant.now(),
-                expiresAt = java.time.Instant.now().plus(java.time.Duration.ofDays(7)),
+                expiresAt =
+                    java.time.Instant
+                        .now()
+                        .plus(java.time.Duration.ofDays(7)),
             )
 
             // A stolen session alone sees the status, never the link (finding 3).
