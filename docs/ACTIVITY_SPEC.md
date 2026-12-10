@@ -429,7 +429,7 @@ paywall and nothing else. The server applies it in `ActivityFeedActions`:
 
 - **Flirts and Views** are capped. **All** caps only its like, flirt and view rows.
 - **Requests and Matches are never gated**, on any plan: every album request, partner chat, Psync
-  and Tonight invite and match is listed, with `gatedCount` 0 and `revealLimit` null.
+  and Tonight invite and match is listed, with `hasGated` false (`gatedCount` 0) and `revealLimit` null.
 - **One window rule.** The revealed rows are the newest N interest rows of the tab (Views: last 7 days),
   counting every row the member removed themself: dismissed, hidden by an unmatch, an actor they blocked or
   hid. Those rows keep their slot and are never shown, so no member action reveals the next liker or viewer.
@@ -744,14 +744,26 @@ Avoid:
 - [x] Signed cursor pagination exists for Activity.
 - [x] Activity screen supports cursor load-more.
 - [x] Activity dismiss exists.
-- [x] Activity screen supports row dismiss.
+- [x] Remove from Activity, with Undo (AC-7, A20). Likes You and Views tiles carry no dismiss X: "Remove from
+  Activity" is in the More menu of the profile sheet opened from an Activity row or tile (and a Requests
+  row keeps its X). The row leaves at once and "Removed from Activity · Undo" shows for 5 s. The server has
+  no undismiss, so the dismiss is sent only after the window; a refresh in the window never brings the row
+  back (nor does one read just before the dismiss landed: dismissed ids stay filtered until sign-out), a second
+  removal sends the first at once, a dismiss that finds the row already gone (another device, a block, a
+  deletion) counts as done, any other failed dismiss puts the row back, and sign-out sends nothing. The Undo bar
+  overlays the bottom of the content like a snackbar (no reflow; the lists keep room below their last row while
+  it shows), is a polite live region, and shows only on the tab the removal came from (on another tab the
+  removal stays pending and still commits when the window ends). The six locked wall tiles are hidden from
+  screen readers; the labelled unlock banner is the one target. A dismissed row keeps its reveal slot (AC-2),
+  so the delay reveals nobody. Proof:
+  `ActivityStateHolderTest`, `ActivityRemoveUndoInteractionTest`.
 - [x] Views require full profile opening.
 - [x] Grid impressions do not count as views.
 - [x] Swipe card appearances do not count as views.
 - [x] Repeat views aggregate with cooldown: one row per viewer with a count, shown as "viewed you 3x"
   (checked in code 2026-11-27, plan G2-4).
-- [x] Viewed Me is a 7-day list (plan G2-4, as Grindr, 2026-11-27): the Views feed, its gated "N more"
-  count (`gatedCount`, from the same query) and `profileViewCount` only take views whose latest
+- [x] Viewed Me is a 7-day list (plan G2-4, as Grindr, 2026-11-27): the Views feed, its "more waiting"
+  flag (`hasGated`, from the same query) and `profileViewCount` only take views whose latest
   `occurred_at` is in the last 7 days (`JdbcActivityFeedSql`, `JdbcActivitySummarySql`). A row stays
   stored until the retention worker removes it at 30 days (unchanged), but is never listed or counted.
   A view more than 7 days after the previous one restarts the count at 1, so the count is about the
@@ -761,7 +773,7 @@ Avoid:
   `aRepeatViewAfterAWeekQuietStartsTheCountAgain`. Free still opens the latest viewer (kept on
   purpose; Grindr shows but does not let Free act on it).
 - [x] A Boost unlocks Viewed Me (founder decision 2026-11-27): from the Boost's start until 24 hours
-  after it ends, the Views tab reveals every viewer on any plan (`revealLimit` null, `gatedCount` 0).
+  after it ends, the Views tab reveals every viewer on any plan (`revealLimit` null, `hasGated` false).
   Only the reveal limit lifts; the rules above decide who is listed. Flirts/likes and the other tabs
   keep the plan's reveal. Server-side (`ActivityFeedActions`, `SubscriptionService.boostUnlocksViewedMe`,
   `BoostPolicy`); proof `BoostViewedMeUnlockIntegrationTest`.
@@ -784,6 +796,15 @@ Avoid:
 - [x] A granted album request reaches the requester. (`album_granted` Activity item (V83) under Requests, one live card per owner and requester that re-surfaces on a re-grant, plus an `album_granted` push under the album-request notification setting, at most one per day per pair. A denial stays silent on purpose.)
 - [x] Album request rows use Review before grant/deny actions.
 - [x] Free/Social/Select gating is implemented.
+- [x] The gated wall has no number (AC-7, A12). The server sends `hasGated`, a flag (older clients still
+  read `gatedCount`, always 0 or 1). A gated Flirts or Views tab shows one upsell banner above a fixed wall
+  of 6 locked tiles, also when no row is revealed; there is no count strip under the tabs. Proof:
+  `ActivityScreenInteractionTest`, `ActivityRemoveUndoInteractionTest`, `ActivityServiceTest`.
+- [x] Upsell copy is tier-aware (AC-7, A19; founder Q3): Free (or an unknown plan) sees "See who liked
+  you" / "See who viewed you" with "With Social or Select"; Social sees "See everyone with Select" with
+  "More people liked you" / "More people viewed you". The tier is the feed's `entitlementTier` (a linked
+  partner's shared plan included); the copy comes from `activityUpsellCopy`, a pure function. Proof:
+  `ActivityStateHolderTest.upsellCopyIsTierAwareAndNeverANumber`.
 - [x] The reveal cap gates only Likes You and Viewed Me. Requests and Matches are never gated, and
   dismissing a revealed row never reveals the next person (AC-2, "What the reveal cap applies to").
 - [x] Profiles opened from the Psync deck are not views (AC-3). Proof: SwipeCorrectnessSafetyIntegrationTest
@@ -820,7 +841,9 @@ Avoid:
 - [x] Activity has a connected Android QA harness for the real installed app path.
 - [x] Activity is not a message inbox.
 - [x] Realtime Activity deltas.
-- [x] OS notification-to-Activity tab deep links with row focus support when the payload includes an Activity event id.
+- [x] OS notification-to-Activity tab deep links. A push opens the right tab, as on Tinder and Grindr; it
+  carries no event id and there is no row focus (AC-7, A25: the row-focus path was never fed by the server
+  and was removed from every client).
 - [x] Activity row distances follow location privacy: the public bucket of the cell-to-cell distance between both people's effective locations (a traveller's travel point, never their home), and none when the actor hides their distance (`SwipeLocationPrivacyTest`).
 
 ## Do Not Implement

@@ -479,6 +479,13 @@ try {
     $freeGatedVisible = @("Jules", "Rae", "Noa" | Where-Object { $null -ne (Find-NodeByText $freeXml $_) }).Count
     if ($freeGatedVisible -gt 1) {
         Write-Warning "Free-plan step: $freeGatedVisible of the 3 new likers are named, so the viewer is not on Free (a linked partner's plan?). The watermark is still checked; gating is not."
+    } else {
+        # AC-7 (A12, A19): the gated wall is count-free and tier-aware. Free hears Social or Select; the old
+        # "N more waiting" line and the "2 FLIRTS" context strip are gone.
+        Assert-TextPresent $freeXml "See who liked you" "Free-plan Flirts wall"
+        Assert-TextAbsent $freeXml "more waiting" "Free-plan Flirts wall"
+        Assert-TextAbsent $freeXml "FLIRTS" "Free-plan Flirts wall"
+        Write-Host "[ok] Free plan: count-free gated wall copy"
     }
 
     $freeDeadline = (Get-Date).AddSeconds(20)

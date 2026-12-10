@@ -382,7 +382,6 @@ class MainActivity : ComponentActivity() {
             AppDeepLinkStateHolder.TARGET_ACTIVITY -> {
                 graph.deepLinkStateHolder.openActivity(
                     tab = PynapliNotificationDeepLinks.activityTabFor(link.activityTab),
-                    eventId = link.activityEventId,
                     openActorUserId = link.openActorUserId,
                 )
             }

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.pynapli.app.activity.REMOVE_FROM_ACTIVITY_LABEL
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPlaceholderGradients
 import com.pynapli.app.design.PynapliSemantic
@@ -96,6 +97,8 @@ internal fun ProfileHero(
     // The key the first photo's small Grid version may already be cached under: painted while the
     // original loads, so opening a profile from the Grid shows the face at once.
     firstPhotoPlaceholderCacheKey: String? = null,
+    // AC-7 (A20): opened from Activity; null hides the menu item.
+    onRemoveFromActivity: (() -> Unit)? = null,
 ) {
     val lastSeen = lastActiveLabel?.takeUnless { online }
     val photos =
@@ -226,6 +229,7 @@ internal fun ProfileHero(
                     onBlockClick = onBlockClick,
                     onReportClick = onReportClick,
                     onInviteProfileLink = onInviteProfileLink,
+                    onRemoveFromActivity = onRemoveFromActivity,
                 )
             }
 
@@ -436,6 +440,7 @@ private fun ProfileOverflowMenu(
     onBlockClick: () -> Unit,
     onReportClick: () -> Unit,
     onInviteProfileLink: (() -> Unit)?,
+    onRemoveFromActivity: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -458,6 +463,23 @@ private fun ProfileOverflowMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
+            onRemoveFromActivity?.let { remove ->
+                DropdownMenuItem(
+                    text = { Text(REMOVE_FROM_ACTIVITY_LABEL) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        remove()
+                    },
+                    modifier = Modifier.handCursor(),
+                )
+            }
             onInviteProfileLink?.let { invite ->
                 DropdownMenuItem(
                     text = { Text("Invite to link as partners") },

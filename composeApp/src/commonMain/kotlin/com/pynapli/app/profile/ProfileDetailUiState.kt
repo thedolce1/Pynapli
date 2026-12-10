@@ -42,6 +42,8 @@ data class ProfileDetailUiState(
     val ownPreviewPhotos: List<OwnPreviewPhoto> = emptyList(),
     // Opened from a like in Likes You: the Activity event the sheet's "Like back" answers.
     val likeBackEventId: String? = null,
+    // AC-7 (A20): opened from an Activity row or tile: the event its "Remove from Activity" removes.
+    val removableActivityEventId: String? = null,
     // P-3b R6: the profile's own "Like back" (PublicProfileDto.likeBackAvailable): in flight, answered,
     // and what the answer said.
     val isLikingBack: Boolean = false,

@@ -170,7 +170,7 @@ internal class ActivityFeedActions(
         // window. Decided once from the window, never from a page. Flirts and Views say it on their last page;
         // All, which pages on through other rows, on its first page only.
         val gatedPage = if (tab == ActivityFeedTab.ALL) cursor == null else nextCursor == null
-        val gatedCount = if (revealWindow?.hasMore == true && gatedPage) 1 else 0
+        val hasGated = revealWindow?.hasMore == true && gatedPage
         val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
         return ActivityFeedResponseDto(
@@ -178,7 +178,9 @@ internal class ActivityFeedActions(
             nextCursor = nextCursor,
             entitlementTier = policy.tier,
             revealLimit = if (policy.fullActivityReveal) null else policy.activityRevealLimit,
-            gatedCount = gatedCount,
+            hasGated = hasGated,
+            // AC-7 (A12): older clients read the same flag as 0 or 1.
+            gatedCount = if (hasGated) 1 else 0,
             // AC-2 badges (A5): echoed back when the member opens the tab; marks every row of it up to here seen,
             // gated rows included, so opening Flirts on a capped plan clears the badge.
             seenThrough = seenThrough?.toString(),

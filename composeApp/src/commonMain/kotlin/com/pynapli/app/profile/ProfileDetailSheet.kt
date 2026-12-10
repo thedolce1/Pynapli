@@ -90,6 +90,8 @@ fun ProfileDetailSheet(
     // full note when there is one (the card shows three lines).
     pineappleLike: Boolean = false,
     pineappleNote: String? = null,
+    // AC-7 (A20): "Remove from Activity" in the More menu; null (hidden) unless opened from an Activity row or tile.
+    onRemoveFromActivity: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (state.selectedCard == null) return
@@ -124,6 +126,7 @@ fun ProfileDetailSheet(
             onLikeBack = onLikeBack,
             pineappleLike = pineappleLike,
             pineappleNote = pineappleNote,
+            onRemoveFromActivity = onRemoveFromActivity,
         )
     }
 }
@@ -163,6 +166,7 @@ internal fun ProfileDetailContent(
     photosByTap: Boolean = false,
     pineappleLike: Boolean = false,
     pineappleNote: String? = null,
+    onRemoveFromActivity: (() -> Unit)? = null,
 ) {
     val card = state.selectedCard ?: return
     val profile = state.profile
@@ -274,6 +278,7 @@ internal fun ProfileDetailContent(
             favorite = profile?.favorite == true,
             onToggleFavorite = onToggleFavorite?.takeIf { profile != null },
             photosByTap = photosByTap,
+            onRemoveFromActivity = onRemoveFromActivity,
         )
         if (pineappleLike) PineappleLikeSection(note = pineappleNote?.takeIf { it.isNotBlank() })
 

@@ -687,9 +687,12 @@ private fun ColumnScope.ActivityTabContent(
                 profileDetailStateHolder.open(
                     event.toActivityProfileCardUi(),
                     likeBackEventId = event.likeBackEventIdOrNull(),
+                    removableActivityEventId = event.eventId,
                 )
             }
         },
+        // AC-7 (A20): the app's scope, so the delayed dismiss outlives a tab switch.
+        onRemoveFromActivity = { eventId -> scope.launch { activityStateHolder.removeFromActivity(eventId) } },
         onOpenPsync = { sessionId -> onOpenPsyncSession?.invoke(sessionId) },
     )
 }

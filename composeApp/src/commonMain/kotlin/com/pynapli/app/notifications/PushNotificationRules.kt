@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonObject
 data class PushDeepLink(
     val target: String,
     val activityTab: String? = null,
-    val activityEventId: String? = null,
     val conversationId: String? = null,
     val openActorUserId: String? = null,
 )
@@ -139,7 +138,6 @@ object PushNotificationRules {
         return PushDeepLink(
             target = target,
             activityTab = data["activityTab"] ?: payload["activityTab"] ?: activityTabForKind(kind),
-            activityEventId = data["activityEventId"] ?: payload["activityEventId"],
             conversationId = data["conversationId"] ?: payload["conversationId"] ?: if (kind == "message") data["subjectId"] else null,
             // "X shared their private album" opens their profile with the album ready to view.
             openActorUserId = if (kind == "album_granted") data["ownerUserId"] ?: payload["ownerUserId"] else null,

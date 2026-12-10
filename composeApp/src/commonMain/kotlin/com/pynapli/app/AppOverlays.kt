@@ -232,6 +232,12 @@ internal fun PynapliOverlays(
         profileDetailState.likeBackEventId
             ?.let { eventId -> activityState?.items?.firstOrNull { it.eventId == eventId } }
             ?.takeIf { event -> !event.matched && event.likeBackAvailable != false }
+    // AC-7 (A20): a profile opened from an Activity row or tile offers "Remove from Activity" while that row is
+    // still listed. It closes the sheet; Activity then shows the Undo.
+    val removableActivityEvent =
+        profileDetailState.removableActivityEventId
+            ?.takeIf { selectedTab == PynapliTab.Activity && !psyncOwnsProfilePeek }
+            ?.let { eventId -> activityState?.items?.firstOrNull { it.eventId == eventId } }
     if ((overlayOwnsProfilePeek || psyncOwnsProfilePeek) && profileDetailState.visible) {
         // Unified profile peek: the exact same ProfileDetailSheet as Grid/Swipe (one profile
         // experience app-wide), with block/report/hide and the shared sheet chrome.
@@ -300,6 +306,15 @@ internal fun PynapliOverlays(
                     scope.launch { profileDetailStateHolder.likeBack() }
                 }
             },
+            onRemoveFromActivity =
+                if (removableActivityEvent != null && activityStateHolder != null) {
+                    {
+                        profileDetailStateHolder.dismiss()
+                        scope.launch { activityStateHolder.removeFromActivity(removableActivityEvent.eventId) }
+                    }
+                } else {
+                    null
+                },
         )
     }
 

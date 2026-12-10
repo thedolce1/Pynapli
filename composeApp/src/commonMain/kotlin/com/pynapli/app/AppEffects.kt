@@ -141,7 +141,6 @@ internal fun PynapliAppEffects(
                     } else {
                         activityStateHolder.load()
                     }
-                    activityStateHolder.focusEvent(command.activityEventId)
                     command.openActorUserId?.let { actorUserId ->
                         activityStateHolder.state.value.items
                             .firstOrNull { it.actorUserId == actorUserId && it.type == "album_granted" }

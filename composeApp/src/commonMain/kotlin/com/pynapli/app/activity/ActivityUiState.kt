@@ -2,6 +2,7 @@ package com.pynapli.app.activity
 
 import androidx.compose.runtime.Immutable
 import com.pynapli.shared.network.dto.ActivityEventDto
+import com.pynapli.shared.network.dto.SubscriptionTier
 
 @Immutable
 data class ActivityUiState(
@@ -15,15 +16,24 @@ data class ActivityUiState(
     val isLoadingMore: Boolean = false,
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
-    val gatedCount: Int = 0,
+    // AC-7 (A12): more Likes You / Viewed Me people wait behind the plan's reveal. A flag, never how many: the
+    // wall is always the same fixed set of locked tiles.
+    val hasGated: Boolean = false,
     val pendingAlbumActionEventId: String? = null,
-    val pendingDismissEventId: String? = null,
-    val focusedEventId: String? = null,
+    // AC-7 (A20): the row just removed from Activity and still undoable (its server call waits out the window).
+    val undoableRemoval: ActivityEventDto? = null,
+    // The tab that removal came from: the Undo bar shows only there (on another tab the removal stays pending).
+    val undoableRemovalTab: ActivityTabUi? = null,
     val actionFeedback: String? = null,
     val errorMessage: String? = null,
 ) {
-    val visibleItems: List<ActivityEventDto>
-        get() = items
+    /** AC-7 (A20): the Undo bar is up: a removal is still undoable and the member is on the tab it came from. */
+    val showsUndoBar: Boolean
+        get() = undoableRemoval != null && undoableRemovalTab == selectedTab
+
+    /** AC-7 (A19): the gated wall's tier-aware upsell copy for the selected tab. */
+    val upsellCopy: ActivityUpsellCopy
+        get() = activityUpsellCopy(selectedTab, entitlementTier)
 
     val activityBadgeCount: Int
         get() = summary.badgeCount
@@ -36,10 +46,8 @@ data class ActivityUiState(
 @Immutable
 data class ActivitySummaryUi(
     val badgeCount: Int,
-    val profileViewCount: Int,
     val flirtCount: Int,
     val likeCount: Int,
-    val matchCount: Int,
     val albumRequestCount: Int,
     val partnerInviteCount: Int,
     val latestBadgeOccurredAt: String?,
@@ -50,10 +58,8 @@ data class ActivitySummaryUi(
         val Empty =
             ActivitySummaryUi(
                 badgeCount = 0,
-                profileViewCount = 0,
                 flirtCount = 0,
                 likeCount = 0,
-                matchCount = 0,
                 albumRequestCount = 0,
                 partnerInviteCount = 0,
                 latestBadgeOccurredAt = null,
@@ -85,11 +91,41 @@ data class ActivityFeedUi(
     val nextCursor: String? = null,
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
-    val gatedCount: Int = 0,
+    val hasGated: Boolean = false,
     // AC-2 badges (A5): the tab watermark (first page only), echoed back by ActivityFeedRepository.markTabSeen.
     val seenThrough: String? = null,
 ) {
     companion object {
         const val DEFAULT_PAGE_SIZE = 30
+    }
+}
+
+/** AC-7 (A19): what the gated wall says. Never a number (no count of gated people). */
+@Immutable
+data class ActivityUpsellCopy(
+    val title: String,
+    val subtitle: String,
+)
+
+/**
+ * AC-7 (A19): tier-aware upsell for the gated Likes You / Viewed Me wall. Free (or a plan the client doesn't know)
+ * is told Social or Select shows who; Social, which already reveals some, is told Select shows everyone. [tier] is
+ * the feed's entitlementTier: the server's plan for the viewer, a linked partner's shared plan included.
+ */
+internal fun activityUpsellCopy(
+    tab: ActivityTabUi,
+    tier: String?,
+): ActivityUpsellCopy {
+    val views = tab == ActivityTabUi.Views
+    return if (tier == SubscriptionTier.SOCIAL) {
+        ActivityUpsellCopy(
+            title = "See everyone with Select",
+            subtitle = if (views) "More people viewed you" else "More people liked you",
+        )
+    } else {
+        ActivityUpsellCopy(
+            title = if (views) "See who viewed you" else "See who liked you",
+            subtitle = "With Social or Select",
+        )
     }
 }
