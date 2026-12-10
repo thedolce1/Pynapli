@@ -28,20 +28,20 @@ data class PushCopy(
  */
 object PushNotificationRules {
     /**
-     * Kinds the app already announces with its in-app banner (AppEffects: messages and Activity events).
-     * While the app is in front their OS notification is skipped, so one flirt is one alert (A24), as on
-     * Tinder and Grindr. Everything else still posts in the foreground: safety check-ins and system
-     * safety, Playing Tonight, Psync session pushes and partner-link invites have no banner, and an
-     * unknown kind fails open.
+     * Kinds the app already announces with its in-app banner while it is in front (AppEffects): a message
+     * (the unread-count banner) and the Activity kinds whose event type is in ActivityBadgeRules.BADGE_EVENT_TYPES
+     * (ActivityStateHolder.banners fires only when the newest badge time rises; push kind `like` is event
+     * type `swipe_like`). Their OS notification is skipped in the foreground, so one flirt is one alert
+     * (A24), as on Tinder and Grindr. Everything else still posts: `match` and `profile_view` are not
+     * badge types so they never banner, and safety, Playing Tonight, Psync session and partner-link pushes
+     * have no banner; an unknown kind fails open. Keep in step with BADGE_EVENT_TYPES.
      */
     private val bannerCoveredKinds =
         setOf(
             "message",
-            "match",
             "like",
             "pineapple_like",
             "flirt",
-            "profile_view",
             "album_request",
             "album_granted",
             "partner_chat_invite",

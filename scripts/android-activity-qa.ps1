@@ -505,7 +505,7 @@ Write-Host "[step] Push fallback: raw FCM extras deep link to Activity > Request
 Tap-BottomNavText "Grid"
 Wait-ForAnyText @("Grid Load", "Dense", "Filters") 30 | Out-Null
 Invoke-Adb @("shell", "am", "start", "-n", "$PackageName/$LaunchActivity", "--es", "kind", "album_request") | Out-Null
-$pushXml = Wait-ForAnyText @("Review", "Open invite") 20
+$pushXml = Wait-ForAnyText @("Review", "Open invite", "Deny", "Grant") 20
 Assert-NoAppErrorText $pushXml "Push fallback deep link"
 $script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
 Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"

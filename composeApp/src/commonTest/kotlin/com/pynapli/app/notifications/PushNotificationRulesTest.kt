@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class PushNotificationRulesTest {
     @Test
     fun socialAndActivityKindsAreSkippedOnlyWhileTheAppIsInFront() {
-        for (kind in listOf("message", "match", "like", "pineapple_like", "flirt", "profile_view", "album_request", "album_granted", "partner_chat_invite", "psync_invite")) {
+        for (kind in listOf("message", "like", "pineapple_like", "flirt", "album_request", "album_granted", "partner_chat_invite", "psync_invite")) {
             assertTrue(PushNotificationRules.suppressWhileForeground(kind, appInForeground = true), kind)
             assertFalse(PushNotificationRules.suppressWhileForeground(kind, appInForeground = false), "$kind: backgrounded or killed always draws")
         }
@@ -22,6 +22,9 @@ class PushNotificationRulesTest {
     fun kindsWithoutAnInAppBannerStillPostInTheForeground() {
         val kinds =
             listOf(
+                // Not badge types, so ActivityStateHolder never banners them.
+                "match",
+                "profile_view",
                 "system_safety",
                 "safety_check_in_due",
                 "safety_overdue_self",
