@@ -31,6 +31,7 @@ import com.pynapli.app.verification.PhotoVerificationSheet
 import com.pynapli.app.verification.PhotoVerificationStateHolder
 import com.pynapli.app.verification.coupleHubSummary
 import com.pynapli.app.verification.hubSummary
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.SupportContactDto
 import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.launch
@@ -390,6 +391,10 @@ fun ProfileHubScreen(
             state = signInMethodsState,
             onDismiss = { showSignInMethods = false },
             onLink = { provider -> scope.launch { signInMethodsStateHolder.link(provider) } },
+            onConfirmReauth = { provider, email, password ->
+                scope.launch { signInMethodsStateHolder.link(provider, ReauthCredentialsDto(email = email.trim(), password = password)) }
+            },
+            onDismissReauth = signInMethodsStateHolder::dismissReauth,
             onUnlink = { provider -> scope.launch { signInMethodsStateHolder.unlink(provider) } },
         )
     }
@@ -420,11 +425,28 @@ fun ProfileHubScreen(
             },
             onDelete = {
                 scope.launch {
-                    if (stateHolder.deleteAccount(deleteAccountConfirmation)) {
+                    val deleted = stateHolder.deleteAccount(deleteAccountConfirmation)
+                    // Deleted, or handed to "Confirm it's you" (which keeps the typed DELETE).
+                    if (deleted || stateHolder.state.value.reauthPrompt != null) {
                         showDeleteAccountConfirm = false
                         deleteAccountConfirmation = ""
-                        onLogout()
                     }
+                    if (deleted) onLogout()
+                }
+            },
+        )
+    }
+
+    state.reauthPrompt?.let { prompt ->
+        val deleting = prompt.action == ReauthAction.DeleteAccount
+        ConfirmItsYouSheet(
+            actionLabel = if (deleting) "Delete account" else "Request export",
+            isSubmitting = if (deleting) state.isDeletingAccount else state.isDataExportMutating,
+            errorMessage = prompt.errorMessage,
+            onDismiss = stateHolder::dismissReauth,
+            onConfirm = { email, password ->
+                scope.launch {
+                    if (stateHolder.confirmReauth(email, password)) onLogout()
                 }
             },
         )

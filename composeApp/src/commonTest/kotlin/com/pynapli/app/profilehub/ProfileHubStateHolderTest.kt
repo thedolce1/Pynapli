@@ -15,6 +15,7 @@ import com.pynapli.shared.network.dto.HiddenProfileSummaryDto
 import com.pynapli.shared.network.dto.HiddenProfilesListDto
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.ProfileDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.ReportCategory
 import com.pynapli.shared.network.dto.ReportHistoryItemDto
 import com.pynapli.shared.network.dto.ReportHistoryListDto
@@ -533,6 +534,64 @@ class ProfileHubStateHolderTest {
             assertEquals("Type DELETE to confirm account deletion.", stateHolder.state.value.errorMessage)
         }
 
+    // SEC-1 step-up: export and deletion ask "Confirm it's you" and retry with the credentials.
+
+    @Test
+    fun anExportThatNeedsTheStepUpOpensConfirmItsYouAndRetries() =
+        runTest {
+            val repository = FakeProfileHubRepository(requestDataExportResult = AppResult.Success(testDataExport()), stepUpPassword = "right-password")
+            val stateHolder = ProfileHubStateHolder(repository)
+
+            stateHolder.requestDataExport()
+            assertEquals(ReauthPrompt(ReauthAction.DataExport), stateHolder.state.value.reauthPrompt)
+            assertNull(stateHolder.state.value.errorMessage, "the sheet explains it, not a banner")
+
+            assertFalse(stateHolder.confirmReauth("me@example.com", "wrong-password"))
+            assertEquals("That email and password don't match this account.", stateHolder.state.value.reauthPrompt?.errorMessage)
+
+            assertFalse(stateHolder.confirmReauth(" me@example.com ", "right-password"))
+            assertNull(stateHolder.state.value.reauthPrompt)
+            assertEquals("requested", stateHolder.state.value.latestDataExport?.status)
+            assertEquals(ReauthCredentialsDto("me@example.com", "right-password"), repository.sentReauth.last())
+        }
+
+    @Test
+    fun aDeletionThatNeedsTheStepUpKeepsTheTypedConfirmationForTheRetry() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    deleteAccountResult = AppResult.Success(DeleteAccountResponseDto(deleted = true, revokedSessionCount = 1, message = "Deleted.")),
+                    stepUpPassword = "right-password",
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+
+            assertFalse(stateHolder.deleteAccount("DELETE"))
+            assertEquals(ReauthPrompt(ReauthAction.DeleteAccount, deleteConfirmation = "DELETE"), stateHolder.state.value.reauthPrompt)
+
+            assertTrue(stateHolder.confirmReauth("me@example.com", "right-password"))
+            assertEquals("DELETE", repository.lastDeleteAccountRequest?.confirmation)
+            assertNull(stateHolder.state.value.reauthPrompt)
+        }
+
+    @Test
+    fun aStaleSessionWithoutAPasswordIsAPlainErrorAndDismissForgetsThePrompt() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    requestDataExportResult = AppResult.Failure(AppError("RECENT_SIGN_IN_REQUIRED", "For your security, sign out and sign in again, then try this within 10 minutes.")),
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.requestDataExport()
+            assertNull(stateHolder.state.value.reauthPrompt)
+            assertEquals("For your security, sign out and sign in again, then try this within 10 minutes.", stateHolder.state.value.errorMessage)
+
+            val stepUp = ProfileHubStateHolder(FakeProfileHubRepository(stepUpPassword = "right-password"))
+            stepUp.requestDataExport()
+            stepUp.dismissReauth()
+            assertNull(stepUp.state.value.reauthPrompt)
+            assertFalse(stepUp.confirmReauth("me@example.com", "right-password"), "nothing waits once dismissed")
+        }
+
     // S2-4c gender lock: available (note + confirm), confirm, locked.
 
     @Test
@@ -698,7 +757,11 @@ private class FakeProfileHubRepository(
     private val updateProfileResult: (UpdateProfileRequestDto) -> AppResult<MeDto> = {
         AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
     },
+    // SEC-1: when set, export and delete answer like the server for a password account: REAUTH_REQUIRED
+    // without credentials, REAUTH_FAILED unless they match, else the configured result.
+    private val stepUpPassword: String? = null,
 ) : ProfileHubRepository {
+    val sentReauth = mutableListOf<ReauthCredentialsDto?>()
     val updateRequests = mutableListOf<UpdateProfileRequestDto>()
     var lastStartRequest: StartAgeVerificationRequestDto? = null
         private set
@@ -773,15 +836,25 @@ private class FakeProfileHubRepository(
     var requestDataExportCalls = 0
         private set
 
-    override suspend fun requestDataExport(): AppResult<AccountDataExportDto> {
+    override suspend fun requestDataExport(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> {
         requestDataExportCalls += 1
-        return requestDataExportResult
+        sentReauth += reauth
+        return stepUpRefusal(reauth) ?: requestDataExportResult
     }
 
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> {
         lastDeleteAccountRequest = request
-        return deleteAccountResult
+        sentReauth += request.reauth
+        return stepUpRefusal(request.reauth) ?: deleteAccountResult
     }
+
+    private fun stepUpRefusal(reauth: ReauthCredentialsDto?): AppResult.Failure? =
+        when {
+            stepUpPassword == null -> null
+            reauth == null -> AppResult.Failure(AppError("REAUTH_REQUIRED", "For your security, confirm it's you with your email and password."))
+            reauth.password != stepUpPassword -> AppResult.Failure(AppError("REAUTH_FAILED", "That email and password don't match this account."))
+            else -> null
+        }
 }
 
 private fun testEntitlement(): SubscriptionEntitlementDto =

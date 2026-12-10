@@ -49,6 +49,7 @@ import com.pynapli.shared.network.dto.NotificationPreferencesDto
 import com.pynapli.shared.network.dto.ProfileLinksSummaryDto
 import com.pynapli.shared.network.dto.PublicProfileDto
 import com.pynapli.shared.network.dto.PushDeviceRegistrationResponseDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.RefreshSessionRequestDto
 import com.pynapli.shared.network.dto.RegisterPushDeviceRequestDto
 import com.pynapli.shared.network.dto.ReportDto
@@ -403,7 +404,7 @@ private class FakeApiClient(
 
     override suspend fun getLatestDataExportRequest(): AppResult<AccountDataExportDto?> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
-    override suspend fun requestDataExport(): AppResult<AccountDataExportDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
+    override suspend fun requestDataExport(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 

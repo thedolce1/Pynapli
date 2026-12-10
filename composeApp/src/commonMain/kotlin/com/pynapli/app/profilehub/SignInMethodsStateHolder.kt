@@ -9,8 +9,10 @@ import com.pynapli.shared.auth.SocialAuthErrorCodes
 import com.pynapli.shared.auth.SocialIdentityRepository
 import com.pynapli.shared.auth.SocialProvider
 import com.pynapli.shared.auth.SocialProviderNonce
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.LinkedIdentitiesDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,10 +103,24 @@ class SignInMethodsStateHolder(
         }
     }
 
-    /** Adds [provider]: the provider's own sign-in for a fresh nonce, then the server links it. */
-    suspend fun link(provider: SocialProvider) {
+    /**
+     * Adds [provider]: the provider's own sign-in for a fresh nonce, then the server links it.
+     *
+     * SEC-1 step-up: an account with a password confirms it first ([reauth], from the inline "Confirm
+     * it's you" form), so the provider sheet opens once and its token is used at once (none is kept).
+     * Without [reauth] such an account only gets the form ([SignInMethodsUiState.reauthFor]).
+     */
+    suspend fun link(
+        provider: SocialProvider,
+        reauth: ReauthCredentialsDto? = null,
+    ) {
         if (_state.value.busyProvider != null) return
-        _state.update { it.copy(busyProvider = provider, errorMessage = null, feedbackMessage = null) }
+        if (reauth == null && _state.value.hasPassword == true) {
+            _state.update { it.copy(reauthFor = provider, reauthError = null, errorMessage = null, feedbackMessage = null) }
+            return
+        }
+        // The form closes while the provider runs, so its other refusals show on the list as before.
+        _state.update { it.copy(busyProvider = provider, errorMessage = null, feedbackMessage = null, reauthFor = null, reauthError = null) }
         try {
             val nonce =
                 when (val issued = repository.nonce()) {
@@ -131,36 +147,54 @@ class SignInMethodsStateHolder(
                         return
                     }
                 }
-            when (val linked = repository.link(provider, credential.idToken, nonce, credential.authorizationCode)) {
+            when (val linked = repository.link(provider, credential.idToken, nonce, credential.authorizationCode, reauth)) {
                 // The answer is the updated list: no refetch needed.
                 is AppResult.Success -> {
                     applyMethods(linked.value)
                     _state.update { it.copy(feedbackMessage = "${provider.displayName} added. You can sign in with it now.") }
                 }
 
+                // The server wants the password (or a different one): back to the form, worded there.
                 is AppResult.Failure ->
-                    _state.update {
-                        it.copy(
-                            errorMessage =
-                                when (linked.error.code) {
-                                    SocialAuthErrorCodes.IDENTITY_IN_USE ->
-                                        "That ${provider.displayName} account is already used to sign in to another Pynapli account."
-
-                                    SocialAuthErrorCodes.PROVIDER_ALREADY_LINKED ->
-                                        "This account already has a ${provider.displayName} account added. Remove it first to add a different one."
-
-                                    // 400 here (never 401, so no session refresh resends the spent nonce).
-                                    SocialAuthErrorCodes.INVALID_TOKEN -> "We couldn't confirm that sign-in. Try again."
-
-                                    SocialAuthErrorCodes.UNAVAILABLE -> "${provider.displayName} sign-in isn't available right now."
-
-                                    else -> linked.error.message
-                                },
-                        )
+                    if (linked.error.code in REAUTH_CODES) {
+                        _state.update {
+                            it.copy(
+                                reauthFor = provider,
+                                reauthError = if (linked.error.code == REAUTH_FAILED) REAUTH_FAILED_MESSAGE else null,
+                            )
+                        }
+                    } else {
+                        showLinkRefusal(provider, linked.error)
                     }
             }
         } finally {
             _state.update { it.copy(busyProvider = null) }
+        }
+    }
+
+    private fun showLinkRefusal(
+        provider: SocialProvider,
+        error: AppError,
+    ) {
+        _state.update {
+            it.copy(
+                errorMessage =
+                    when (error.code) {
+                        SocialAuthErrorCodes.IDENTITY_IN_USE ->
+                            "That ${provider.displayName} account is already used to sign in to another Pynapli account."
+
+                        SocialAuthErrorCodes.PROVIDER_ALREADY_LINKED ->
+                            "This account already has a ${provider.displayName} account added. Remove it first to add a different one."
+
+                        // 400 here (never 401, so no session refresh resends the spent nonce).
+                        SocialAuthErrorCodes.INVALID_TOKEN -> "We couldn't confirm that sign-in. Try again."
+
+                        SocialAuthErrorCodes.UNAVAILABLE -> "${provider.displayName} sign-in isn't available right now."
+
+                        // RECENT_SIGN_IN_REQUIRED (no password, old session) arrives worded by the server.
+                        else -> error.message
+                    },
+            )
         }
     }
 
@@ -201,6 +235,11 @@ class SignInMethodsStateHolder(
         _state.update { it.copy(errorMessage = null, feedbackMessage = null) }
     }
 
+    /** Closes the "Confirm it's you" form without linking. */
+    fun dismissReauth() {
+        _state.update { it.copy(reauthFor = null, reauthError = null) }
+    }
+
     /** Signed out: the next account starts from nothing. */
     fun reset() {
         _state.value = SignInMethodsUiState()
@@ -212,6 +251,9 @@ class SignInMethodsStateHolder(
 
     companion object {
         const val LAST_METHOD_MESSAGE = "This is your only way to sign in. Add another sign-in method before removing it."
+        const val REAUTH_FAILED_MESSAGE = "That email and password don't match this account."
+        private const val REAUTH_FAILED = "REAUTH_FAILED"
+        private val REAUTH_CODES = setOf("REAUTH_REQUIRED", REAUTH_FAILED)
     }
 }
 
@@ -235,6 +277,9 @@ data class SignInMethodsUiState(
     val busyProvider: SocialProvider? = null,
     val errorMessage: String? = null,
     val feedbackMessage: String? = null,
+    // SEC-1: the provider waiting on "Confirm it's you" (email + password), and that form's error.
+    val reauthFor: SocialProvider? = null,
+    val reauthError: String? = null,
 ) {
     /** Providers with an Add button: [available] minus any whose official artwork is not in. */
     internal fun offered(artwork: SocialMarkArtwork = SocialMarkArtwork.Current): List<SocialProvider> = visibleSocialProviders(available, artwork)

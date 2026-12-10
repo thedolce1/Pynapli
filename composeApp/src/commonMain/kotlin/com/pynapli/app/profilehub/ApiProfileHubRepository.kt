@@ -11,6 +11,7 @@ import com.pynapli.shared.network.dto.HiddenProfilesListDto
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.PasswordChangeDto
 import com.pynapli.shared.network.dto.PasswordChangedDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.ReportHistoryListDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -55,7 +56,7 @@ class ApiProfileHubRepository(
 
     override suspend fun latestDataExportRequest(): AppResult<AccountDataExportDto?> = apiClient.getLatestDataExportRequest()
 
-    override suspend fun requestDataExport(): AppResult<AccountDataExportDto> = apiClient.requestDataExport()
+    override suspend fun requestDataExport(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = apiClient.requestDataExport(reauth)
 
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> = apiClient.deleteAccount(request)
 

@@ -29,6 +29,7 @@ import com.pynapli.shared.network.dto.LogoutResponseDto
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.ProfileDto
 import com.pynapli.shared.network.dto.PublicProfileDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.RefreshSessionRequestDto
 import com.pynapli.shared.network.dto.SocialAccountAppealRequestDto
 import com.pynapli.shared.network.dto.SocialNonceDto
@@ -492,7 +493,7 @@ class SocialSignInTest {
             val api = FakeSocialAuthApi(linkResult = AppResult.Failure(AppError(SocialAuthErrorCodes.PROVIDER_ALREADY_LINKED, "raw")))
             val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), FakeSocialProvider())
             holder.load()
-            holder.link(SocialProvider.Google)
+            holder.link(SocialProvider.Google, CREDENTIALS)
             assertEquals(
                 "This account already has a Google account added. Remove it first to add a different one.",
                 holder.state.value.errorMessage,
@@ -612,8 +613,8 @@ class SocialSignInTest {
             val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), provider)
             holder.load()
 
-            holder.link(SocialProvider.Google)
-            holder.link(SocialProvider.Google)
+            holder.link(SocialProvider.Google, CREDENTIALS)
+            holder.link(SocialProvider.Google, CREDENTIALS)
 
             assertEquals(listOf("nonce-1", "nonce-2"), api.links.map { it.second.nonce })
             assertEquals(listOf("nonce-1", "nonce-2"), provider.noncesSeen)
@@ -623,12 +624,65 @@ class SocialSignInTest {
         }
 
     @Test
+    fun aPasswordAccountConfirmsItsPasswordBeforeTheProviderOpens() =
+        runTest {
+            val api = FakeSocialAuthApi()
+            val provider = FakeSocialProvider()
+            val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), provider)
+            holder.load()
+
+            holder.link(SocialProvider.Google)
+            assertEquals(SocialProvider.Google, holder.state.value.reauthFor)
+            assertTrue(provider.noncesSeen.isEmpty(), "no provider sheet before the password")
+            assertTrue(api.links.isEmpty())
+
+            holder.link(SocialProvider.Google, CREDENTIALS)
+            assertNull(holder.state.value.reauthFor)
+            assertEquals(CREDENTIALS, api.links.single().second.reauth)
+        }
+
+    @Test
+    fun aWrongPasswordReopensTheFormWithTheReason() =
+        runTest {
+            val api = FakeSocialAuthApi(linkResult = AppResult.Failure(AppError("REAUTH_FAILED", "raw")))
+            val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), FakeSocialProvider())
+            holder.load()
+
+            holder.link(SocialProvider.Google, CREDENTIALS)
+
+            assertEquals(SocialProvider.Google, holder.state.value.reauthFor)
+            assertEquals(SignInMethodsStateHolder.REAUTH_FAILED_MESSAGE, holder.state.value.reauthError)
+            assertNull(holder.state.value.errorMessage)
+            holder.dismissReauth()
+            assertNull(holder.state.value.reauthFor)
+        }
+
+    @Test
+    fun anAccountWithoutAPasswordLinksStraightAwayAndAStaleSessionIsWordedByTheServer() =
+        runTest {
+            val stale = "For your security, sign out and sign in again, then try this within 10 minutes."
+            val api =
+                FakeSocialAuthApi(
+                    methods = identitiesOf("apple", hasPassword = false),
+                    linkResult = AppResult.Failure(AppError("RECENT_SIGN_IN_REQUIRED", stale)),
+                )
+            val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), FakeSocialProvider())
+            holder.load()
+
+            holder.link(SocialProvider.Google)
+
+            assertNull(api.links.single().second.reauth)
+            assertNull(holder.state.value.reauthFor)
+            assertEquals(stale, holder.state.value.errorMessage)
+        }
+
+    @Test
     fun linkingAGoogleAccountThatBelongsToSomeoneElseIsWorded() =
         runTest {
             val api = FakeSocialAuthApi(linkResult = AppResult.Failure(AppError(SocialAuthErrorCodes.IDENTITY_IN_USE, "raw")))
             val holder = SignInMethodsStateHolder(SocialIdentityRepository(api), FakeSocialProvider())
             holder.load()
-            holder.link(SocialProvider.Google)
+            holder.link(SocialProvider.Google, CREDENTIALS)
             assertEquals(
                 "That Google account is already used to sign in to another Pynapli account.",
                 holder.state.value.errorMessage,
@@ -722,6 +776,9 @@ private fun emailHasAccount(): AppResult<AuthSessionDto> = AppResult.Failure(App
 private val unimplemented = AppError("UNIMPLEMENTED", "Not implemented.")
 
 private const val LINKED_AT = "2026-11-26T00:00:00Z"
+
+// SEC-1: the step-up the password account in these tests confirms before linking.
+private val CREDENTIALS = ReauthCredentialsDto(email = "member@example.com", password = "member-password-1")
 
 /** A `GET /v1/auth/identities` answer with the password method (when [hasPassword]) and [providers]. */
 private fun identitiesOf(

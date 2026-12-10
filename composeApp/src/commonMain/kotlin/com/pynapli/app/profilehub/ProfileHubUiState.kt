@@ -39,6 +39,9 @@ data class ProfileHubUiState(
     val isAgeVerificationMutating: Boolean = false,
     val isDataExportMutating: Boolean = false,
     val isDeletingAccount: Boolean = false,
+    // SEC-1: the server asked this member to confirm it's them (email + password) before an export or
+    // a deletion; the "Confirm it's you" sheet shows while this is set.
+    val reauthPrompt: ReauthPrompt? = null,
     val isChangingPassword: Boolean = false,
     // "Where you're signed in": null until first loaded.
     val signedInDevices: List<com.pynapli.shared.network.dto.SignedInDeviceDto>? = null,
@@ -132,3 +135,14 @@ data class ActivitySettingsDraft(
     val allowIntroNotes: Boolean = true,
     val allowAlbumRequests: Boolean = true,
 )
+
+/** What waits on the SEC-1 step-up, and the inline error after a wrong email or password. */
+@Immutable
+data class ReauthPrompt(
+    val action: ReauthAction,
+    // The typed DELETE, kept so the retry sends the same confirmation.
+    val deleteConfirmation: String? = null,
+    val errorMessage: String? = null,
+)
+
+enum class ReauthAction { DataExport, DeleteAccount }

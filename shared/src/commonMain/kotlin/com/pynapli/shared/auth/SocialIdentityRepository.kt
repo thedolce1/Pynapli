@@ -4,6 +4,7 @@ import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.AuthApi
 import com.pynapli.shared.network.dto.LinkSocialIdentityRequestDto
 import com.pynapli.shared.network.dto.LinkedIdentitiesDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.SocialNonceDto
 import com.pynapli.shared.network.dto.SocialSignInConfigDto
 import com.pynapli.shared.network.dto.UnlinkedIdentityDto
@@ -31,10 +32,12 @@ class SocialIdentityRepository(
         idToken: String,
         nonce: String,
         authorizationCode: String?,
+        // SEC-1 step-up: the member's email + password when the account has one (else REAUTH_REQUIRED).
+        reauth: ReauthCredentialsDto? = null,
     ): AppResult<LinkedIdentitiesDto> =
         authApi.linkSocialIdentity(
             providerWireName = provider.wireName,
-            request = LinkSocialIdentityRequestDto(idToken = idToken, nonce = nonce, authorizationCode = authorizationCode),
+            request = LinkSocialIdentityRequestDto(idToken = idToken, nonce = nonce, authorizationCode = authorizationCode, reauth = reauth),
         )
 
     suspend fun unlink(provider: SocialProvider): AppResult<UnlinkedIdentityDto> = authApi.unlinkSocialIdentity(provider.wireName)
