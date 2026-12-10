@@ -673,6 +673,79 @@ class ProfileHubStateHolderTest {
             assertEquals(1, repository.requestDataExportCalls)
         }
 
+    // SEC-1 review (finding 5): a verified birthdate is read-only; a refused change is said at the field.
+
+    @Test
+    fun aVerifiedBirthdateIsReadOnlyAndNeverSent() =
+        runTest {
+            val verified = testMe().let { it.copy(profile = it.profile.copy(ageVerified = true)) }
+            val repository =
+                FakeProfileHubRepository(
+                    loadMeResult = AppResult.Success(verified),
+                    updateProfileResult = { AppResult.Success(verified) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+            assertTrue(stateHolder.state.value.birthdateLocked)
+
+            stateHolder.updateBirthdate("1980-05-05")
+            assertEquals("1990-01-01", stateHolder.state.value.draft.birthdate, "a stray change is ignored")
+
+            stateHolder.updateDisplayName("Maya B")
+            stateHolder.saveDraft()
+            assertNull(repository.updateRequests.single().birthdate, "null means unchanged on the server")
+            assertEquals("Maya B", repository.updateRequests.single().displayName)
+        }
+
+    @Test
+    fun aRefusedBirthdateChangeIsShownAtTheFieldAndOnlyTheDateIsPutBack() =
+        runTest {
+            val cooldown = "You changed your birthdate recently. You can change it again 30 days after that change."
+            val repository =
+                FakeProfileHubRepository(
+                    updateProfileResult = { AppResult.Failure(AppError("BIRTHDATE_CHANGE_COOLDOWN", cooldown)) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+            assertFalse(stateHolder.state.value.birthdateLocked)
+
+            stateHolder.updateBirthdate("1991-02-02")
+            stateHolder.updateDisplayName("Maya B")
+            stateHolder.saveDraft()
+
+            assertEquals("1991-02-02", repository.updateRequests.single().birthdate)
+            val state = stateHolder.state.value
+            assertEquals(cooldown, state.birthdateError)
+            assertNull(state.errorMessage, "said under the field, not as a silent or generic failure")
+            assertEquals("1990-01-01", state.draft.birthdate)
+            assertEquals("Maya B", state.draft.displayName, "the other edits are kept")
+            assertFalse(state.isSaving)
+
+            stateHolder.updateBirthdate("1991-03-03")
+            assertNull(stateHolder.state.value.birthdateError, "editing the date again clears the message")
+        }
+
+    @Test
+    fun aLockedRefusalMakesTheFieldReadOnly() =
+        runTest {
+            val repository =
+                FakeProfileHubRepository(
+                    updateProfileResult = { AppResult.Failure(AppError("BIRTHDATE_LOCKED", "Your birthdate was confirmed when you verified your age.")) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+
+            stateHolder.updateBirthdate("1991-02-02")
+            stateHolder.saveDraft()
+
+            assertTrue(stateHolder.state.value.birthdateLocked, "verified elsewhere: read-only from now on")
+            assertEquals("1990-01-01", stateHolder.state.value.draft.birthdate)
+            assertEquals("Your birthdate was confirmed when you verified your age.", stateHolder.state.value.birthdateError)
+        }
+
     // S2-4c gender lock: available (note + confirm), confirm, locked.
 
     @Test

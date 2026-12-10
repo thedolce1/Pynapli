@@ -8,7 +8,12 @@ internal class ProfileHubDraftActions(
 ) {
     fun updateDisplayName(value: String) = updateDraft { it.copy(displayName = value) }
 
-    fun updateBirthdate(value: String) = updateDraft { it.copy(birthdate = value) }
+    // Read-only once age verification confirmed it (SEC-1 review); a stray change is ignored here too.
+    fun updateBirthdate(value: String) {
+        if (state.value.birthdateLocked) return
+        state.update { it.copy(birthdateError = null) }
+        updateDraft { it.copy(birthdate = value) }
+    }
 
     // Gender is required (S2-4c): a chip tap always selects; there is no "unset". Once the one in-app
     // change is used (genderLocked) the chips are read-only, and a stray tap is ignored here too.

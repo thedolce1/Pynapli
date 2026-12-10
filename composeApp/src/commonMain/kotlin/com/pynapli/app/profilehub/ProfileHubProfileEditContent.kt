@@ -141,6 +141,8 @@ internal fun ProfileEditContent(
                     BirthdateField(
                         value = state.draft.birthdate,
                         onValueChange = onBirthdateChanged,
+                        locked = state.birthdateLocked,
+                        errorMessage = state.birthdateError,
                     )
                     ProfileTextField(
                         value = state.draft.relationshipContext,
@@ -399,12 +401,17 @@ private fun TagChipFlow(
  * Birthdate field backed by a Material date picker rather than a free-text "YYYY-MM-DD" entry:
  * fewer mistakes, and a familiar calendar. Stores the ISO value the server expects; renders a
  * friendly label. The whole field is a tap target that opens the picker.
+ *
+ * SEC-1 review: [locked] (age verification confirmed the date) shows it read-only with no picker and a
+ * "contact support" hint. [errorMessage] is the server's refusal of a change, shown under the field.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BirthdateField(
     value: String,
     onValueChange: (String) -> Unit,
+    locked: Boolean = false,
+    errorMessage: String? = null,
 ) {
     var showPicker by remember { mutableStateOf(false) }
     val parsed = remember(value) { value.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
@@ -422,7 +429,13 @@ private fun BirthdateField(
             enabled = false,
             label = { Text("Birthdate") },
             placeholder = { Text("Select your birthdate") },
-            trailingIcon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null) },
+            trailingIcon = if (locked) null else ({ Icon(Icons.Filled.CalendarMonth, contentDescription = null) }),
+            supportingText =
+                when {
+                    errorMessage != null -> ({ Text(errorMessage, color = MaterialTheme.colorScheme.error) })
+                    locked -> ({ Text("Contact support to change your birthdate") })
+                    else -> null
+                },
             colors =
                 OutlinedTextFieldDefaults.colors(
                     disabledTextColor = MaterialTheme.colorScheme.onSurface,
@@ -430,21 +443,25 @@ private fun BirthdateField(
                     disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             modifier = Modifier.fillMaxWidth(),
         )
         // A disabled TextField does not take clicks, so an overlay opens the picker for the whole field.
-        Box(
-            modifier =
-                Modifier
-                    .matchParentSize()
-                    .clip(PynapliShape.SmallShape)
-                    .handCursor()
-                    .clickable { showPicker = true },
-        )
+        // A locked (age-verified) birthdate has no overlay: nothing to pick.
+        if (!locked) {
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .clip(PynapliShape.SmallShape)
+                        .handCursor()
+                        .clickable { showPicker = true },
+            )
+        }
     }
 
-    if (showPicker) {
+    if (showPicker && !locked) {
         val initialMillis = parsed?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds()
         val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
         DatePickerDialog(

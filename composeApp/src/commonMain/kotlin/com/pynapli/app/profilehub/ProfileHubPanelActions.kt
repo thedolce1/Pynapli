@@ -19,6 +19,7 @@ internal class ProfileHubPanelActions(
                 draft = existing.me?.profile?.toDraft() ?: existing.draft,
                 feedbackMessage = null,
                 errorMessage = null,
+                birthdateError = null,
             )
         }
     }

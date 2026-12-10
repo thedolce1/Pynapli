@@ -59,7 +59,20 @@ data class ProfileHubUiState(
     val feedbackMessage: String? = null,
     // S2-4c gender lock: "Change your gender to X?" is up, waiting for the member to confirm the save.
     val genderChangeConfirmVisible: Boolean = false,
+    // SEC-1 review: the server refused a birthdate change (BIRTHDATE_LOCKED / BIRTHDATE_CHANGE_COOLDOWN);
+    // shown under the field, which is put back to the saved date.
+    val birthdateError: String? = null,
 ) {
+    /**
+     * SEC-1 review: age verification confirmed the birthdate, so the editor shows it read-only and a save
+     * never sends it (the server refuses a change with BIRTHDATE_LOCKED anyway; support can fix it).
+     */
+    val birthdateLocked: Boolean
+        get() = me?.profile?.ageVerified == true
+
+    val savedBirthdate: String
+        get() = me?.profile?.birthdate.orEmpty()
+
     /** The saved gender (one of the five), or "" while none is set (setting it is free). */
     val savedGender: String
         get() =

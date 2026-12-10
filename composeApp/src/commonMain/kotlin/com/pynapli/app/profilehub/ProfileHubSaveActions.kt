@@ -8,6 +8,10 @@ import kotlinx.coroutines.flow.update
 /** Server error code: the one in-app gender change is used (S2-4c, 409). */
 internal const val GENDER_CHANGE_LOCKED = "GENDER_CHANGE_LOCKED"
 
+/** Server error codes: the birthdate is confirmed by age verification, or was changed in the last 30 days (409). */
+internal const val BIRTHDATE_LOCKED = "BIRTHDATE_LOCKED"
+internal const val BIRTHDATE_CHANGE_COOLDOWN = "BIRTHDATE_CHANGE_COOLDOWN"
+
 internal class ProfileHubSaveActions(
     private val repository: ProfileHubRepository,
     private val state: MutableStateFlow<ProfileHubUiState>,
@@ -41,7 +45,9 @@ internal class ProfileHubSaveActions(
             )
         }
 
-        when (val result = repository.updateProfile(current.draft.toRequest())) {
+        // A verified birthdate is never sent (null = unchanged): the editor shows it read-only.
+        val request = current.draft.toRequest().let { if (current.birthdateLocked) it.copy(birthdate = null) else it }
+        when (val result = repository.updateProfile(request)) {
             is AppResult.Success -> {
                 state.update {
                     it.copy(
@@ -52,6 +58,7 @@ internal class ProfileHubSaveActions(
                         editVisible = false,
                         isSaving = false,
                         errorMessage = null,
+                        birthdateError = null,
                         feedbackMessage = "Profile updated",
                     )
                 }
@@ -69,6 +76,18 @@ internal class ProfileHubSaveActions(
                             draft = it.draft.copy(gender = it.savedGender),
                             isSaving = false,
                             errorMessage = result.error.message,
+                        )
+                    } else if (result.error.code == BIRTHDATE_LOCKED || result.error.code == BIRTHDATE_CHANGE_COOLDOWN) {
+                        // SEC-1 review: say so under the field and put the saved date back; the rest of
+                        // the draft is kept so the member can save it again.
+                        val me = it.me
+                        val lockedMe =
+                            if (result.error.code == BIRTHDATE_LOCKED && me != null) me.copy(profile = me.profile.copy(ageVerified = true)) else me
+                        it.copy(
+                            me = lockedMe,
+                            draft = it.draft.copy(birthdate = it.savedBirthdate),
+                            isSaving = false,
+                            birthdateError = result.error.message,
                         )
                     } else {
                         it.copy(
