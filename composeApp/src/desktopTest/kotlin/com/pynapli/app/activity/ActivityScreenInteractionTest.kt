@@ -507,7 +507,11 @@ class ActivityRemoveUndoInteractionTest {
 
             onNodeWithText("Alex").assertExists()
             onNodeWithTag(ACTIVITY_UNDO_BAR_TAG).assertDoesNotExist()
-            assertEquals(listOf("flirt-1", "flirt-2"), stateHolder.state.value.items.map { it.eventId })
+            assertEquals(
+                listOf("flirt-1", "flirt-2"),
+                stateHolder.state.value.items
+                    .map { it.eventId },
+            )
             assertEquals(emptyList(), repository.dismissCalls)
             removal.cancel()
         }
@@ -530,7 +534,9 @@ class ActivityRemoveUndoInteractionTest {
                 PynapliTheme(themeMode = "dark") {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         com.pynapli.app.profile.ProfileDetailSheet(
-                            state = com.pynapli.app.profile.ProfileDetailUiState(selectedCard = card),
+                            state =
+                                com.pynapli.app.profile
+                                    .ProfileDetailUiState(selectedCard = card),
                             onDismiss = {},
                             onMessage = {},
                             onSpark = {},
@@ -559,7 +565,11 @@ class ActivityRemoveUndoInteractionTest {
 
 private fun assertNoDigits(node: SemanticsNode) {
     // The banner is one clickable, so its merged node carries every line of its copy.
-    val text = node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ") { it.text }
+    val text =
+        node.config
+            .getOrNull(SemanticsProperties.Text)
+            .orEmpty()
+            .joinToString(" ") { it.text }
     assertFalse(text.any { it.isDigit() }, "the upsell names no number: $text")
     assertFalse(text.isBlank(), "the upsell has copy")
 }

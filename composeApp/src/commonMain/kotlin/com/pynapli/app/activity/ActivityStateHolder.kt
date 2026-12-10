@@ -331,7 +331,10 @@ class ActivityStateHolder(
                         // member scrolls again.
                         if (generation != refreshGeneration) return@update existing.copy(isLoadingMore = false)
                         val existingIds = existing.items.mapTo(mutableSetOf()) { it.eventId }
-                        val appended = result.value.items.withoutRemoving().filterNot { it.eventId in existingIds }
+                        val appended =
+                            result.value.items
+                                .withoutRemoving()
+                                .filterNot { it.eventId in existingIds }
                         existing.copy(
                             items = existing.items + appended,
                             nextCursor = result.value.nextCursor,
@@ -518,8 +521,7 @@ class ActivityStateHolder(
         }
     }
 
-    private fun List<ActivityEventDto>.withoutRemoving(): List<ActivityEventDto> =
-        if (removingEventIds.isEmpty()) this else filterNot { it.eventId in removingEventIds }
+    private fun List<ActivityEventDto>.withoutRemoving(): List<ActivityEventDto> = if (removingEventIds.isEmpty()) this else filterNot { it.eventId in removingEventIds }
 
     private suspend fun markTabSeen(
         tab: ActivityTabUi,
