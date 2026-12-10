@@ -402,6 +402,7 @@ class ServerDependencies(
                     blockRepository = core.blockRepository,
                     riskPolicyService = core.riskPolicyService,
                     presenceService = core.presenceService,
+                    presenceVisibility = core.presenceVisibility,
                     rateLimitService = core.rateLimitService,
                     profileViewRecordScope = profileActivityScope,
                     profileViewRecordConcurrency = 4,

@@ -1,8 +1,10 @@
 package com.pynapli.server.presence
 
+import com.pynapli.server.grid.insertActiveTravelLocation
 import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.grid.insertSession
 import com.pynapli.server.grid.setUserCreatedDaysAgo
+import com.pynapli.server.grid.setVisibleWhileTraveling
 import com.pynapli.server.profile.JdbcProfileRepository
 import com.pynapli.server.profile.ProfileService
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -45,6 +47,7 @@ class LastActiveIntegrationTest {
             repository = JdbcProfileRepository(dataSource),
             clock = clock,
             presenceService = PresenceService(FixedPresence(online)),
+            presenceVisibility = JdbcPresenceVisibility(dataSource),
             lastActiveRepository = JdbcLastActiveRepository(dataSource),
         )
 
@@ -75,6 +78,24 @@ class LastActiveIntegrationTest {
             assertEquals(LastActiveBucket.Recent.key, service().getPublicProfile(viewer, target).lastActive)
 
             assertEquals(LastActiveBucket.OnlineNow.key, service(online = setOf(target)).getPublicProfile(viewer, target).lastActive)
+        }
+
+    @Test
+    fun aMemberHiddenWhileTravellingReadsOfflineOnTheirProfile() =
+        runBlocking {
+            // AC-8 review: the profile's dot goes through the Grid's presence gate, as the Activity row that opened it
+            // did. Online in Redis, travelling with "hide me while travelling" on: the fetch succeeds and reads offline.
+            val viewer = user("Viewer")
+            val target = user("Target")
+            dataSource.insertActiveTravelLocation(target, "Elsewhere", latitude = 40.71, longitude = -74.0)
+
+            // Control: visible while travelling, the same member reads online.
+            assertEquals(true, service(online = setOf(target)).getPublicProfile(viewer, target).online)
+
+            dataSource.setVisibleWhileTraveling(target, false)
+            val hidden = service(online = setOf(target)).getPublicProfile(viewer, target)
+            assertEquals(false, hidden.online)
+            assertFalse(hidden.lastActive == LastActiveBucket.OnlineNow.key, "no 'Online now' label past the gate")
         }
 
     @Test
