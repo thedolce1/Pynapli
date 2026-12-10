@@ -50,7 +50,7 @@ class FirebaseMessageConfigTest {
     @Test
     fun configBuildersConstructWithoutFirebaseInit() {
         // Smoke check: the builders translate without throwing (no Firebase app needed).
-        apnsConfigFor(NotificationKind.MESSAGE)
+        apnsConfigFor(NotificationKind.MESSAGE, title = "New message", body = "Open messages")
         androidConfigFor(NotificationKind.FLIRT)
     }
 }

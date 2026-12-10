@@ -7,8 +7,11 @@ import com.pynapli.shared.network.dto.SafetyCheckInRequestDto
 import com.pynapli.shared.network.dto.SafetyOverviewDto
 import com.pynapli.shared.network.dto.SafetyShareDto
 import com.pynapli.shared.network.dto.StartSafetyShareRequestDto
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.time.ExperimentalTime
@@ -78,6 +81,11 @@ class SafetyCheckInStateHolder(
     private val _state = MutableStateFlow(SafetyCheckInUiState())
     val state: StateFlow<SafetyCheckInUiState> = _state.asStateFlow()
 
+    private val _checkedIn = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** One event per successful "I'm OK": the Android shell clears the member's own check-in reminders. */
+    val checkedIn: SharedFlow<Unit> = _checkedIn.asSharedFlow()
+
     suspend fun load() {
         _state.update { it.copy(isLoading = true, errorMessage = null) }
         when (val result = repository.overview()) {
@@ -120,7 +128,7 @@ class SafetyCheckInStateHolder(
     suspend fun imOk(nextMinutes: Int? = null) {
         _state.update { it.copy(isMutating = true, errorMessage = null) }
         when (val result = repository.checkIn(SafetyCheckInRequestDto(nextCheckInMinutes = nextMinutes))) {
-            is AppResult.Success ->
+            is AppResult.Success -> {
                 _state.update {
                     it.copy(
                         isMutating = false,
@@ -128,6 +136,8 @@ class SafetyCheckInStateHolder(
                         notice = if (result.value.partnerIncluded) "Checked in. Your partner can see you're OK." else "Checked in.",
                     )
                 }
+                _checkedIn.tryEmit(Unit)
+            }
             is AppResult.Failure ->
                 _state.update { it.copy(isMutating = false, errorMessage = result.error.message) }
         }

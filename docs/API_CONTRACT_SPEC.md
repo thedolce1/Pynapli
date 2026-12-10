@@ -683,6 +683,20 @@ AC-1, 2026-12-09), neither `actorUserId` nor `subjectId` is sent. The `payload` 
 only on the server's notification row (throttle, contact hide). The client opens the Activity tab, and
 the feed decides what is revealed.
 
+#### Push message shape per platform (AC-6, 2026-12-10)
+
+No FCM message has a top-level `notification` block.
+
+- **Android:** data-only, `android.priority = high` for every kind, `android.collapse_key` = kind. The
+  data map above plus `title` and `body` (the privacy-safe copy from the notification row), which
+  `PynapliFirebaseMessagingService` draws. There is no `android.data`, because it would replace the
+  top-level map.
+- **iOS:** the copy is in `apns.payload.aps.alert {title, body}`, with `sound`, `mutable-content`,
+  `category` = kind, `apns-priority` 10/5 by urgency and `apns-collapse-id` = kind. The data map has no
+  `title`/`body`.
+
+The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`).
+
 ### Messages
 
 - Swipe-originated chat requires a match (Pineapple Like note is the exception). Grid chat follows

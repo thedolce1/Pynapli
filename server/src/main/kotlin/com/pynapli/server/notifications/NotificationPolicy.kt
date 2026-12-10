@@ -157,7 +157,7 @@ internal fun notificationCopy(
         NotificationKind.SAFETY_OVERDUE_SELF ->
             NotificationCopy("Your check-in is overdue", "We've let the people you chose know. Tap if you're OK.")
         NotificationKind.SAFETY_PARTNER_SHARED ->
-            NotificationCopy("Your partner shared their night", "You'll see their check-ins in Pynapli tonight.")
+            NotificationCopy("Your partner shared their night", "You'll see their check-ins tonight.")
         NotificationKind.SAFETY_PARTNER_OVERDUE ->
             NotificationCopy("Your partner missed a check-in", "They haven't checked in yet. You may want to reach them.")
         NotificationKind.SAFETY_PARTNER_OK ->
