@@ -98,6 +98,7 @@ fun PynapliPill(
     accent: Color = PynapliColors.Accent,
     onClick: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val borderColor = if (selected) accent else PynapliColors.Border
     val labelColor = if (selected) accent else PynapliColors.TextSecondary
@@ -125,6 +126,7 @@ fun PynapliPill(
             maxLines = 1,
             softWrap = false,
         )
+        trailing?.invoke()
     }
 }
 

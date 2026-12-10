@@ -212,23 +212,54 @@ class ActivityStateHolder(
         if (current.selectedTab == tab) {
             if (!force && current.items.isNotEmpty()) return
         } else {
-            tabCache[current.selectedTab] = current.toTabPage()
-            val cached = tabCache[tab]
-            _state.update { existing ->
-                existing.copy(
-                    selectedTab = tab,
-                    items = cached?.items.orEmpty().withoutRemoving(),
-                    nextCursor = cached?.nextCursor,
-                    entitlementTier = cached?.entitlementTier ?: existing.entitlementTier,
-                    revealLimit = cached?.revealLimit,
-                    hasGated = cached?.hasGated ?: false,
-                    isLoadingMore = false,
-                    actionFeedback = null,
-                    errorMessage = null,
-                )
-            }
+            swapToTab(tab)
         }
         refresh(showLoading = _state.value.items.isEmpty(), surfaceErrors = true, markSeen = true)
+    }
+
+    /**
+     * A15: the member tapped into Activity from the nav (never a push, banner or Likes You deep link, which name their
+     * own tab): switch to the tab holding the newest unseen item ([initialActivityTab], from the last summary) without
+     * fetching. The screen's open [load] then fetches that tab and marks it seen, so the wrong tab is never marked.
+     */
+    fun preselectTabOnOpen() {
+        val current = _state.value
+        val tab = initialActivityTab(current.summary, current.selectedTab)
+        if (tab != current.selectedTab) swapToTab(tab)
+    }
+
+    /**
+     * A22: the member pulled to refresh. An explicit reload, the same as [load] (the deep refetch, then mark the tab
+     * seen, AC-2); only the pull indicator is its own.
+     */
+    suspend fun pullToRefresh() {
+        val epoch = sessionEpoch
+        _state.update { it.copy(isPullRefreshing = true) }
+        try {
+            load()
+        } finally {
+            if (epoch == sessionEpoch) _state.update { it.copy(isPullRefreshing = false) }
+        }
+    }
+
+    /** A23: shows [tab]'s cached page set at once (empty when never loaded), keeping the tab left behind. */
+    private fun swapToTab(tab: ActivityTabUi) {
+        val current = _state.value
+        tabCache[current.selectedTab] = current.toTabPage()
+        val cached = tabCache[tab]
+        _state.update { existing ->
+            existing.copy(
+                selectedTab = tab,
+                items = cached?.items.orEmpty().withoutRemoving(),
+                nextCursor = cached?.nextCursor,
+                entitlementTier = cached?.entitlementTier ?: existing.entitlementTier,
+                revealLimit = cached?.revealLimit,
+                hasGated = cached?.hasGated ?: false,
+                isLoadingMore = false,
+                actionFeedback = null,
+                errorMessage = null,
+            )
+        }
     }
 
     /**

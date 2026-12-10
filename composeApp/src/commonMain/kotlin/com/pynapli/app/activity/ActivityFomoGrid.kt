@@ -168,8 +168,9 @@ private fun ActivityFomoTile(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
+            // A21: what they did and how long ago ("viewed you · 2h"), as Grindr's Viewed Me.
             Text(
-                text = if (item.pairDisplayName != null) "${item.displayNames()} ${item.activityText()}" else item.activityText(),
+                text = item.tileCaption(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,

@@ -400,6 +400,15 @@ fun PynapliApp(
             profileSurface = ProfileSurface.None
             selectedTab = tab
         }
+
+        // A15: tapping into Activity from the nav opens it on the tab with the newest unseen item. Only here: a push,
+        // banner or Likes You entry names its own tab, and re-tapping Activity while on it keeps the tab.
+        val onBottomNavSelected: (PynapliTab) -> Unit = { tab ->
+            if (tab == PynapliTab.Activity && selectedTab != PynapliTab.Activity) {
+                graph.activityStateHolder.preselectTabOnOpen()
+            }
+            onNavTabSelected(tab)
+        }
         val matchCelebrationShowing =
             graph.matchCelebrationStateHolder
                 ?.state
@@ -497,7 +506,7 @@ fun PynapliApp(
                         selectedTab = selectedTab,
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
-                        onTabSelected = onNavTabSelected,
+                        onTabSelected = onBottomNavSelected,
                         activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                 }
@@ -507,7 +516,7 @@ fun PynapliApp(
                         selectedTab = selectedTab,
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
-                        onTabSelected = onNavTabSelected,
+                        onTabSelected = onBottomNavSelected,
                         activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                     Column(

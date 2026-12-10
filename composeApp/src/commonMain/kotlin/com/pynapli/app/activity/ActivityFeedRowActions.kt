@@ -48,35 +48,17 @@ internal fun ActivityNewPill() {
     )
 }
 
+/** A14: a pending album request is answered right on its row: Deny or Grant, no "Review" step first. */
 @Composable
 internal fun AlbumRequestActions(
     item: ActivityEventDto,
     pendingAction: Boolean,
-    expanded: Boolean,
-    onReviewAlbumRequest: (String) -> Unit,
     onAlbumRequestDecision: (String, Boolean) -> Unit,
 ) {
     if (item.type != "album_request") return
 
     when (item.albumRequestStatus) {
         "pending" -> {
-            if (!expanded) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onReviewAlbumRequest(item.eventId) },
-                        enabled = !pendingAction,
-                        modifier = Modifier.handCursor(enabled = !pendingAction),
-                    ) {
-                        Text(text = "Review", maxLines = 1)
-                    }
-                }
-                return
-            }
             Row(
                 modifier =
                     Modifier

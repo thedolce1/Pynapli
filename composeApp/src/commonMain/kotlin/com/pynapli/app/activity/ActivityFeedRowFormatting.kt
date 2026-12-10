@@ -1,7 +1,11 @@
 package com.pynapli.app.activity
 
+import com.pynapli.app.time.relativeTimeLabel
 import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.network.dto.ActivityEventDto
+import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 internal fun ActivityEventDto.activityText(): String =
     when (type) {
@@ -24,6 +28,20 @@ internal fun ActivityEventDto.activityText(): String =
         "psync_expired" -> "Psync session expired"
         else -> "interacted with you"
     }
+
+/**
+ * A21: a Likes You / Viewed Me tile's caption: what they did (naming a couple, whose tile shows one photo) and how
+ * long ago, on the viewer's clock ("viewed you · 2h"). [nowMillis] and [zone] are for tests.
+ */
+@OptIn(ExperimentalTime::class)
+internal fun ActivityEventDto.tileCaption(
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+): String {
+    val what = if (pairDisplayName != null) "${displayNames()} ${activityText()}" else activityText()
+    val ago = relativeTimeLabel(occurredAt, nowMillis, zone)
+    return if (ago.isEmpty()) what else "$what · $ago"
+}
 
 /** "Maya & Alex" for a like a linked couple made together in Psync; otherwise the actor's name. */
 internal fun ActivityEventDto.displayNames(): String = pairDisplayName?.let { "$actorDisplayName & $it" } ?: actorDisplayName
@@ -63,5 +81,3 @@ internal fun ActivityEventDto.isUnreadBadgeActivity(): Boolean =
     !seen &&
         type in ActivityBadgeRules.BADGE_EVENT_TYPES &&
         (type != ActivityBadgeRules.ALBUM_REQUEST || albumRequestStatus == null || albumRequestStatus == "pending")
-
-internal fun String.compactTimeLabel(): String = if (length >= 16 && this[10] == 'T') substring(11, 16) else ""

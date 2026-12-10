@@ -14,7 +14,8 @@ internal fun ActivityEventDto.toActivityProfileCardUi(): GridProfileCardUi =
         displayName = actorDisplayName,
         thumbnailUrl = actorPhotoUrl,
         thumbnailCacheKey = actorPhotoCacheKey,
-        online = false,
+        // A21: the server's answer, through the Grid's presence gate (never computed here).
+        online = actorOnline,
         distanceLabel = distanceLabel,
         distanceMeters = distanceMeters,
     )

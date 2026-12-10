@@ -7,8 +7,6 @@ import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
 
-internal fun String.compactTimeLabel(): String = if (length >= 16 && this[10] == 'T') substring(11, 16) else ""
-
 internal data class PartnerInviteUiState(
     val label: String,
     val preview: String,

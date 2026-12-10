@@ -1,6 +1,7 @@
 package com.pynapli.app.activity
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +29,7 @@ import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Close
+import com.pynapli.app.time.relativeTimeLabel
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.network.dto.ActivityEventDto
 
@@ -38,6 +39,13 @@ internal const val VIA_PLAYING_TONIGHT_TEST_TAG = "activity-via-playing-tonight"
 /** AC-7 (A20): the one name for removing a row, on the Requests X and in the profile sheet's menu. */
 const val REMOVE_FROM_ACTIVITY_LABEL = "Remove from Activity"
 
+/** A14: what a row's tap does, for screen readers. */
+internal const val OPEN_PROFILE_LABEL = "Open profile"
+
+internal object ActivityRowTags {
+    fun row(eventId: String): String = "activity-row-$eventId"
+}
+
 /** The note a Pineapple Like carried, shown on its row/tile. */
 internal const val ACTIVITY_LIKE_NOTE_TEST_TAG = "activity-like-note"
 
@@ -45,9 +53,7 @@ internal const val ACTIVITY_LIKE_NOTE_TEST_TAG = "activity-like-note"
 internal fun ActivityRow(
     item: ActivityEventDto,
     pendingAction: Boolean,
-    albumReviewExpanded: Boolean,
     distanceUnit: String,
-    onReviewAlbumRequest: (String) -> Unit,
     onAlbumRequestDecision: (String, Boolean) -> Unit,
     onOpenMatch: (ActivityEventDto) -> Unit,
     onOpenPartnerChatInvite: (String) -> Unit,
@@ -67,6 +73,9 @@ internal fun ActivityRow(
         )
     val isNew = item.isUnreadBadgeActivity()
 
+    // A14: tapping the row (avatar, name, what they did) opens their profile, as on Grindr. The clickable reads the
+    // row as one item; Deny/Grant, invite and X stay their own buttons and take their own taps. The profile fetch is
+    // the server's call: one it won't show reads as an error in the sheet.
     Row(
         modifier =
             modifier
@@ -77,10 +86,10 @@ internal fun ActivityRow(
                     } else {
                         Color.Transparent
                     },
-                ).padding(horizontal = 16.dp, vertical = 12.dp)
-                // Read the actor + activity + distance as one item; the review/invite/dismiss
-                // controls stay as their own focusable buttons.
-                .semantics(mergeDescendants = true) {},
+                ).handCursor()
+                .clickable(onClickLabel = OPEN_PROFILE_LABEL) { onOpenProfile(item) }
+                .testTag(ActivityRowTags.row(item.eventId))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -104,7 +113,7 @@ internal fun ActivityRow(
                     ActivityNewPill()
                 }
                 Text(
-                    text = item.occurredAt.compactTimeLabel(),
+                    text = relativeTimeLabel(item.occurredAt),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
@@ -149,8 +158,6 @@ internal fun ActivityRow(
             AlbumRequestActions(
                 item = item,
                 pendingAction = pendingAction,
-                expanded = albumReviewExpanded,
-                onReviewAlbumRequest = onReviewAlbumRequest,
                 onAlbumRequestDecision = onAlbumRequestDecision,
             )
             ActivityPrimaryAction(

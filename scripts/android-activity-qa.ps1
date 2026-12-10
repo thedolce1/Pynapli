@@ -431,19 +431,51 @@ $script:Screenshots.gridAfterLogin = Save-Screen "02_grid_after_login"
 
 Tap-BottomNavText "Activity"
 Wait-ForAnyText @("Activity", "Flirts", "Views") 45 | Out-Null
-# Default tab is Flirts (unified inbound interest: taps + swipe-likes + pineapples (with their notes) —
-# the premium reveal money surface). Matches live in the Messages new-matches rail; album/invite
-# requests are folded into Requests. Flirts/Views render as a 2-up FOMO grid.
+# AC-8 (A15): entered from the nav with no deep link, Activity opens on the tab holding the newest unseen item. The
+# seed's newest is Noa's partner invite (3 minutes ago), so Requests. Recorded, and a warning only: a summary read
+# before the seed landed would still say Flirts.
+$openedXml = (Wait-ForAnyText @("Open invite", "Alex") 20).Xml
+$openedOnTab = if ($null -ne (Find-NodeByText $openedXml "Open invite")) { "requests" } else { "flirts" }
+if ($openedOnTab -eq "requests") {
+    Write-Host "[ok] Activity opened on Requests, the tab with the newest unseen item"
+} else {
+    Write-Warning "Activity opened on Flirts, not Requests (the newest unseen item). Was the summary read before the seed?"
+}
+
+# Flirts: unified inbound interest (taps + swipe-likes + pineapples with their notes, the premium reveal money
+# surface). Matches live in the Messages new-matches rail; album/invite requests are folded into Requests.
+# Flirts/Views render as a FOMO grid.
+Tap-ActivityTabText "Flirts"
+Wait-ForAnyText @("Alex", "sent a Spark") 20 | Out-Null
 $initialXml = Capture-ActivityStage "flirtsTab" "03_activity_flirts"
-Assert-TextPresent $initialXml "Alex" "Initial Activity (Flirts)"
+Assert-TextPresent $initialXml "Alex" "Activity (Flirts)"
 
 Tap-ActivityTabText "Views"
 Wait-ForAnyText @("Maya", "viewed you") 20 | Out-Null
 Capture-ActivityStage "viewsTab" "04_activity_views" | Out-Null
 
 Tap-ActivityTabText "Requests"
-Wait-ForAnyText @("Rae", "Review", "Noa", "Open invite") 20 | Out-Null
-Capture-ActivityStage "requestsTab" "06_activity_requests" | Out-Null
+Wait-ForAnyText @("Rae", "Grant", "Noa", "Open invite") 20 | Out-Null
+$requestsXml = Capture-ActivityStage "requestsTab" "06_activity_requests"
+# AC-8 (A14): Deny and Grant sit on the album request row; the two-step "Review" is gone.
+Assert-TextPresent $requestsXml "Deny" "Requests (inline album answer)"
+Assert-TextAbsent $requestsXml "Review" "Requests (inline album answer)"
+
+# AC-8 (A14): tapping the album request row (its avatar/name side, clear of Deny/Grant) opens Rae's profile, so the
+# owner sees who asks before granting. The profile fetch is the server's call; any answer opens the sheet.
+Write-Host "[step] Requests: tap the album request row to open the requester's profile"
+$raeNode = Find-NodeByText $requestsXml "Rae"
+if ($null -eq $raeNode) { throw "Requests: no album request row for Rae." }
+$raeBounds = Get-Bounds $raeNode
+$raeTapX = $raeBounds.Left + [Math]::Min(60, [int](($raeBounds.Right - $raeBounds.Left) / 2))
+$raeTapY = $raeBounds.Top + [int](($raeBounds.Bottom - $raeBounds.Top) / 4)
+Invoke-Adb @("shell", "input", "tap", "$raeTapX", "$raeTapY") | Out-Null
+$profileXml = (Wait-ForAnyText @("More options") 20).Xml
+Assert-TextPresent $profileXml "Rae" "Profile opened from the album request row"
+$script:Screenshots.albumRowProfile = Save-Screen "06b_activity_album_row_profile"
+Write-Host "[ok] Album request row opened the requester's profile"
+Invoke-Adb @("shell", "input", "keyevent", "KEYCODE_BACK") | Out-Null
+Wait-ForAnyText @("Grant", "Open invite") 20 | Out-Null
 
 # After visiting every tab the app should have marked the loaded rows seen in the backend.
 # Flirts(flirt+swipe_like=2) + Views(1) + Requests(album+invite=2) = 5.
@@ -513,7 +545,7 @@ Write-Host "[step] Push fallback: raw FCM extras deep link to Activity > Request
 Tap-BottomNavText "Grid"
 Wait-ForAnyText @("Grid Load", "Dense", "Filters") 30 | Out-Null
 Invoke-Adb @("shell", "am", "start", "-n", "$PackageName/$LaunchActivity", "--es", "kind", "album_request") | Out-Null
-$pushXml = (Wait-ForAnyText @("Review", "Open invite", "Deny", "Grant") 20).Xml
+$pushXml = (Wait-ForAnyText @("Open invite", "Deny", "Grant") 20).Xml
 Assert-NoAppErrorText $pushXml "Push fallback deep link"
 $script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
 Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"
@@ -525,6 +557,7 @@ Write-Summary @{
     packageName = $PackageName
     apk = $apk.FullName
     seenCount = $seenCount
+    openedOnTab = $openedOnTab
     freePlanFlirtsUnseenAfterOpen = $freeUnseenAfter
     freePlanNamedLikers = $freeGatedVisible
     visualSignatures = $script:VisualSignatures

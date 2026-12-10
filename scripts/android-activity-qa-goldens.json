@@ -1,5 +1,5 @@
 {
-  "description": "Connected Android Activity QA golden assertions. These are structural text and coarse screenshot checks because emulator density, clock, and seeded media can vary. Reconciled 2026-06-21 to the #98 four-tab structure (Flirts/Views/Matches render as a 2-up FOMO photo grid showing actor name + activity text; Requests stays a list with album-review/invite CTAs). The stale activityInitial/likesTab/albumsTab/invitesTab stages were removed and viewsTab/requestsTab added; matchesTab dropped the list-only 'Message' CTA text. Per-tab minNonBlackRatio stays 0.025 for the sparse content tabs. AC-7 (2026-12-10): the count context strip and the \"N more waiting\" gate copy are gone (forbidden on Flirts and Views); the Free-plan wall copy is asserted in the script's Free step.",
+  "description": "Connected Android Activity QA golden assertions. These are structural text and coarse screenshot checks because emulator density, clock, and seeded media can vary. Reconciled 2026-06-21 to the #98 four-tab structure (Flirts/Views/Matches render as a 2-up FOMO photo grid showing actor name + activity text; Requests stays a list with album-review/invite CTAs). The stale activityInitial/likesTab/albumsTab/invitesTab stages were removed and viewsTab/requestsTab added; matchesTab dropped the list-only 'Message' CTA text. Per-tab minNonBlackRatio stays 0.025 for the sparse content tabs. AC-7 (2026-12-10): the count context strip and the \"N more waiting\" gate copy are gone (forbidden on Flirts and Views); the Free-plan wall copy is asserted in the script's Free step. AC-8 (2026-12-10): album requests show Deny/Grant inline (no \"Review\" step), and tile captions carry a relative time (\"sent a Spark · 30m\", matched by substring).",
   "stages": {
     "flirtsTab": {
       "requiredTexts": ["Flirts", "Alex", "sent a Spark"],
@@ -24,7 +24,7 @@
       }
     },
     "requestsTab": {
-      "requiredTexts": ["Requests", "Rae", "requested album access", "Review"],
+      "requiredTexts": ["Requests", "Rae", "requested album access", "Grant"],
       "forbiddenTexts": ["No requests yet.", "Request failed", "Exception"],
       "image": {
         "minWidth": 320,

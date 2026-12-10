@@ -872,6 +872,90 @@ class ActivityStateHolderTest {
         }
         assertEquals("See who liked you", ActivityUiState(entitlementTier = SubscriptionTier.FREE).upsellCopy.title)
     }
+
+    @Test
+    fun enteringActivityFromTheNavOpensTheTabWithTheNewestUnseenItemAndMarksOnlyThatTab() =
+        runTest {
+            // AC-8 (A15): the only unseen item is an album request; the member left Activity on Flirts.
+            val requestsUnread =
+                ActivitySummaryUi.Empty.copy(
+                    badgeCount = 1,
+                    albumRequestCount = 1,
+                    latestBadgeOccurredAt = "2026-05-01T17:30:00Z",
+                    latestBadgeTab = ActivityTabUi.Requests,
+                )
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = emptyList(), seenThrough = "2026-05-01T17:31:00Z")),
+                    summaryResult = AppResult.Success(requestsUnread),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.refreshSummarySilently(announce = false)
+            assertEquals(ActivityTabUi.Flirts, stateHolder.state.value.selectedTab)
+            assertEquals(setOf(ActivityTabUi.Requests), stateHolder.state.value.tabDots)
+
+            stateHolder.preselectTabOnOpen()
+
+            // No fetch yet (the screen's open load fetches), so no tab is marked before it is shown.
+            assertEquals(ActivityTabUi.Requests, stateHolder.state.value.selectedTab)
+            assertEquals(emptyList<ActivityLoadCall>(), repository.loadCalls)
+            stateHolder.load()
+            assertEquals(listOf(ActivityTabUi.Requests), repository.loadCalls.map { it.tab })
+            assertEquals(listOf(ActivityTabUi.Requests to "2026-05-01T17:31:00Z"), repository.markSeenCalls)
+        }
+
+    @Test
+    fun enteringActivityWithNothingUnseenKeepsTheTabTheMemberLeft() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(ActivitySummaryUi.Empty))
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.selectTab(ActivityTabUi.Views)
+
+            stateHolder.preselectTabOnOpen()
+
+            assertEquals(ActivityTabUi.Views, stateHolder.state.value.selectedTab)
+        }
+
+    @Test
+    fun pullToRefreshIsAnExplicitDeepReloadThatMarksTheTabSeen() =
+        runTest {
+            // AC-8 (A22): 40 rows loaded (two pages); a pull refetches as deep as that, then marks the tab seen.
+            val forty = (1..40).map { activityEvent(eventId = "event-$it", type = "flirt") }
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = forty, seenThrough = "2026-05-01T17:31:00Z")),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+            repository.loadCalls.clear()
+            repository.markSeenCalls.clear()
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+
+            val pull = launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.pullToRefresh() }
+
+            assertTrue(stateHolder.state.value.isPullRefreshing, "the pull indicator spins while the reload runs")
+            gate.complete(Unit)
+            pull.join()
+            assertFalse(stateHolder.state.value.isPullRefreshing)
+            assertEquals(listOf(ActivityLoadCall(tab = ActivityTabUi.Flirts, cursor = null, limit = 40)), repository.loadCalls)
+            assertEquals(listOf(ActivityTabUi.Flirts to "2026-05-01T17:31:00Z"), repository.markSeenCalls)
+        }
+
+    @Test
+    fun anOrdinaryOpenNeverSpinsThePullIndicator() =
+        runTest {
+            val repository = FakeActivityFeedRepository()
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+            val stateHolder = ActivityStateHolder(repository)
+
+            val open = launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.load() }
+
+            assertFalse(stateHolder.state.value.isPullRefreshing)
+            gate.complete(Unit)
+            open.join()
+        }
 }
 
 private class FakeActivityFeedRepository(

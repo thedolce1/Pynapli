@@ -44,6 +44,7 @@ import com.pynapli.app.design.icons.filled.ChatBubble
 import com.pynapli.app.design.icons.filled.Check
 import com.pynapli.app.design.icons.filled.Close
 import com.pynapli.app.design.icons.filled.Person
+import com.pynapli.app.time.relativeTimeLabel
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 
@@ -112,7 +113,7 @@ internal fun ConversationRow(
                     UnreadBadge(count = conversation.unreadCount)
                 }
                 Text(
-                    text = conversation.updatedAt.compactTimeLabel(),
+                    text = relativeTimeLabel(conversation.updatedAt),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
