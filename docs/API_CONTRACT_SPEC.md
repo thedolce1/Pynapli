@@ -56,15 +56,19 @@ user-safe; `details` never exposes policy thresholds, risk scores or internals. 
 - Clients keep the stored session on a transient refresh failure (network, 5xx) and retry with the
   token they hold; they clear it only on `INVALID_REFRESH_TOKEN`, `ACCOUNT_NOT_ACTIVE` or a 401 that
   the refresh path has already judged terminal.
-- Reuse detection (SEC-1): a refresh token that a rotation consumed, presented again after its grace
-  (or two or more rotations later), answers `INVALID_REFRESH_TOKEN` **and revokes that session**: both
-  holders are signed out and must sign in again. Inside the grace nothing is revoked. An unknown token
-  revokes nothing.
+- Reuse detection (SEC-1): a refresh token that a rotation consumed, presented again inside its own
+  60 s grace, is replayed (if it is the most recent previous token) or refused with
+  `INVALID_REFRESH_TOKEN`, and nothing is revoked. Presented once that grace has ended, it answers
+  `INVALID_REFRESH_TOKEN` **and revokes that session**: both holders are signed out and must sign in
+  again. An unknown token revokes nothing. Consumed-token records are pruned once they are older than
+  the refresh-token lifetime. The web client serialises refreshes across tabs (Web Locks) so tabs
+  sharing one session never present the same token twice.
 
 ### Step-up re-auth (SEC-1)
 
 `POST /v1/auth/identities/{provider}` (`LinkSocialIdentityRequestDto.reauth`), `POST
-/v1/account/data-export` (optional body `DataExportRequestDto {reauth}`) and `POST /v1/account/delete`
+/v1/account/data-export` (optional body `DataExportRequestDto {reauth}`), `POST
+/v1/account/data-export/link` (same body) and `POST /v1/account/delete`
 (`DeleteAccountRequestDto.reauth`) need more than a session. `reauth` is `ReauthCredentialsDto {email,
 password}`; both DTOs redact it in `toString`. The field is optional, so older bodies still decode.
 
@@ -77,6 +81,22 @@ password}`; both DTOs redact it in `toString`. The field is optional, so older b
 - 403, never 401, so clients don't refresh and replay. The link step-up runs before the provider token
   and nonce are used, so a retry after `REAUTH_REQUIRED` can resend them. After a link that a password
   confirmed, the confirmed address gets a "new sign-in method" email (best effort, off the request).
+- Data export link (SEC-1 review): `GET /v1/account/data-export` and the `POST` that creates an export
+  answer `AccountDataExportDto` **without** `downloadUrl` (status only). `POST
+  /v1/account/data-export/link` returns the ready export with its `downloadUrl` behind the step-up above,
+  or `404 EXPORT_NOT_FOUND` when no export is ready. The `DATA_EXPORT` budget (5 a day per member,
+  `429 RATE_LIMITED`) is charged only when an export is actually created, never by a refused step-up.
+- After an export or a deletion that a typed password approved, that address gets a neutral notice
+  email (best effort, off the request). A fresh Google/Apple sign-in sends none.
+
+### Password reset (`POST /v1/auth/password/reset-request`, `/reset`)
+
+- `reset-request` (`{email}`) answers `200 PasswordResetRequestedDto {sent: true, resetRequestId}` for
+  every valid address, member or not, within or past the silent issuance caps; `503
+  PASSWORD_RESET_UNAVAILABLE` without an email provider; `429 RATE_LIMITED` past the per-network budget.
+- `reset` (`PasswordResetDto {email, code, newPassword, resetRequestId}`) needs the handle of the request
+  that sent the 8-digit code; every failure is `400 INVALID_RESET_CODE`. `resetRequestId` is optional in
+  the DTO only so old bodies decode; without it no code matches. Rules: ONBOARDING_AUTH_SPEC.
 
 ### Email sign-up (`POST /v1/auth/email/signup`, `/verify`, `/resend`)
 
