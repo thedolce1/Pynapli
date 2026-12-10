@@ -1,15 +1,54 @@
 package com.pynapli.server.activity
 
 import com.pynapli.server.contactblocks.ContactBlockSql
+import com.pynapli.shared.activity.ActivityBadgeRules
 
 internal object JdbcActivitySummarySql {
+    /**
+     * AC-2 badges (A16): each summary count column and the badge types it counts. Together they are exactly
+     * ActivityBadgeRules.BADGE_EVENT_TYPES (ActivityBadgeParityTest), and badgeCount is their sum.
+     */
+    val BADGE_COUNT_COLUMNS: Map<String, Set<String>> =
+        linkedMapOf(
+            "flirt_count" to setOf(ActivityBadgeRules.FLIRT),
+            "like_count" to setOf(ActivityBadgeRules.SWIPE_LIKE, ActivityBadgeRules.PINEAPPLE_LIKE, ActivityBadgeRules.INTRO_NOTE),
+            "album_request_count" to setOf(ActivityBadgeRules.ALBUM_REQUEST),
+            "partner_invite_count" to setOf(ActivityBadgeRules.PARTNER_CHAT_INVITE),
+            "psync_invite_count" to setOf(ActivityBadgeRules.PSYNC_INVITE),
+            "album_granted_count" to setOf(ActivityBadgeRules.ALBUM_GRANTED),
+        )
+
+    private fun sqlList(types: Set<String>): String = types.sorted().joinToString(", ") { "'$it'" }
+
+    // An unseen badge row; the pending-only types (album request, Psync invite) only while still actionable.
+    private const val BADGE_ROW = "seen_at IS NULL AND actionable"
+
+    private val countColumns: String =
+        BADGE_COUNT_COLUMNS.entries.joinToString(",\n") { (column, types) ->
+            "COUNT(*) FILTER (WHERE event_type IN (${sqlList(types)}) AND $BADGE_ROW)::integer AS $column"
+        }
+
+    private val badgeTypes: String = sqlList(ActivityBadgeRules.BADGE_EVENT_TYPES)
+
+    private val revealedCountColumns: String =
+        listOf("flirt_count", "like_count").joinToString(",\n") { column ->
+            val types = BADGE_COUNT_COLUMNS.getValue(column)
+            "COUNT(*) FILTER (WHERE event_type IN (${sqlList(types)}) AND $BADGE_ROW AND id = ANY (?::uuid[]))::integer AS revealed_$column"
+        }
+
     val ACTIVITY_SUMMARY_QUERY =
         """
         WITH visible_events AS (
-            SELECT ae.event_type,
+            SELECT ae.id,
+                   ae.event_type,
                    ae.occurred_at,
                    ae.seen_at,
-                   album_request.status AS album_request_status
+                   -- AC-2 badges (A16): pending-only badge types count only while still actionable.
+                   CASE
+                       WHEN ae.event_type = 'album_request' THEN COALESCE(album_request.status, 'pending') = 'pending'
+                       WHEN ae.event_type = 'psync_invite' THEN psync_invite.pending IS NOT NULL
+                       ELSE true
+                   END AS actionable
             FROM activity_events ae
             JOIN users actor
               ON actor.id = ae.actor_user_id
@@ -38,6 +77,21 @@ internal object JdbcActivitySummarySql {
                 ORDER BY r.requested_at DESC, r.id DESC
                 LIMIT 1
             ) album_request ON true
+            -- A Psync invite badges while the invitee has not answered and the invite has not lapsed. Guarded by
+            -- the event type (only psync rows carry a sessionId, always a uuid the server wrote).
+            LEFT JOIN LATERAL (
+                SELECT true AS pending
+                FROM psync_sessions ps
+                JOIN psync_session_participants invitee
+                  ON invitee.session_id = ps.id
+                 AND invitee.user_id = ae.recipient_user_id
+                 AND invitee.consent_status = 'pending'
+                WHERE ae.event_type = 'psync_invite'
+                  AND ps.id = (ae.metadata->>'sessionId')::uuid
+                  AND ps.status IN ('invited', 'configuring')
+                  AND ps.expires_at > now()
+                LIMIT 1
+            ) psync_invite ON true
             WHERE ae.recipient_user_id = ?
               AND ae.visibility_status = 'visible'
               AND ae.deleted_at IS NULL
@@ -69,36 +123,12 @@ internal object JdbcActivitySummarySql {
               AND (ae.event_type <> 'profile_view' OR ae.occurred_at >= now() - interval '7 days')
         )
         SELECT COUNT(*) FILTER (WHERE event_type = 'profile_view')::integer AS profile_view_count,
-               COUNT(*) FILTER (WHERE event_type = 'flirt' AND seen_at IS NULL)::integer AS flirt_count,
-               COUNT(*) FILTER (
-                   WHERE event_type IN ('swipe_like', 'pineapple_like', 'intro_note')
-                     AND seen_at IS NULL
-               )::integer AS like_count,
-               COUNT(*) FILTER (
-                   WHERE event_type = 'album_request'
-                     AND seen_at IS NULL
-                     AND COALESCE(album_request_status, 'pending') = 'pending'
-               )::integer AS album_request_count,
-               COUNT(*) FILTER (
-                   WHERE event_type = 'partner_chat_invite'
-                     AND seen_at IS NULL
-               )::integer AS partner_invite_count,
-               MAX(occurred_at) FILTER (
-                   WHERE seen_at IS NULL
-                     AND (
-                       event_type IN (
-                           'flirt',
-                           'swipe_like',
-                           'pineapple_like',
-                           'intro_note',
-                           'partner_chat_invite'
-                       )
-                       OR (
-                           event_type = 'album_request'
-                           AND COALESCE(album_request_status, 'pending') = 'pending'
-                       )
-                   )
-               ) AS latest_badge_occurred_at
+        $countColumns,
+        -- AC-2 badges (capped counts): the unseen flirts and likes inside a capped plan's reveal window (params 3, 4:
+        -- the window's event ids; empty when nothing is capped). The rest of each count is gated and reaches the
+        -- member as at most one (ActivityManagementActions).
+        $revealedCountColumns,
+        MAX(occurred_at) FILTER (WHERE event_type IN ($badgeTypes) AND $BADGE_ROW) AS latest_badge_occurred_at
         FROM visible_events
         """.trimIndent()
 }

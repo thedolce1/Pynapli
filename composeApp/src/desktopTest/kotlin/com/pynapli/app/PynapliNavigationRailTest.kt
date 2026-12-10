@@ -43,4 +43,29 @@ class PynapliNavigationRailTest {
             onNodeWithText("Messages").performClick()
             assertEquals(listOf(PynapliTab.Messages), selections)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aCappedActivityBadgeOnTheRailIsADotNeverANumber() =
+        runComposeUiTest {
+            // AC-2 badges: a capped plan's Activity badge never shows a count of (gated) people, on the rail too.
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 96.dp, height = 844.dp)) {
+                        PynapliNavigationRail(
+                            selectedTab = PynapliTab.Grid,
+                            unreadMessages = 0,
+                            activityBadgeCount = 4,
+                            onTabSelected = {},
+                            activityBadgeDot = true,
+                        )
+                    }
+                }
+            }
+
+            onNodeWithText("Activity").assertExists()
+            listOf("4", "9+").forEach { number ->
+                onNodeWithText(number, useUnmergedTree = true).assertDoesNotExist()
+            }
+        }
 }

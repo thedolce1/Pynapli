@@ -240,6 +240,9 @@ class AndroidAppGraph(
     /** Set by MainActivity's onStart/onStop, so Grid time only counts while the app is in front. */
     val appInForeground = MutableStateFlow(false)
 
+    /** AC-2 badges (A10): onStart/onStop. Gates the in-app polls (AppEffects) and the Grid liveness refresh. */
+    fun setAppVisible(visible: Boolean) = common.gridStateHolder.setAppVisible(visible)
+
     /** After the first Grid (a short dwell) or the first conversation, never during sign-up. */
     val notificationAskTiming =
         NotificationAskTiming(

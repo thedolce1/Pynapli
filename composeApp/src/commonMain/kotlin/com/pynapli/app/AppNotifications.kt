@@ -136,10 +136,45 @@ private fun ActivityEventDto.activityNotificationBody(): String =
         "album_request" -> "requested album access"
         "album_granted" -> "shared their private album"
         "partner_chat_invite" -> "sent a chat invite"
+        "psync_invite" -> "invited you to Psync"
         else -> "new activity"
     }
 
-private fun ActivityEventDto.activityTab(): ActivityTabUi =
+/**
+ * AC-2 badges (A6): the banner for a new badge-worthy event (ActivityStateHolder.banners). Named by its row when the
+ * refresh served it; otherwise (the delta carries no actor, a reconnect or poll carries no type) count-free copy
+ * that names nobody.
+ */
+internal fun com.pynapli.app.activity.ActivityBannerSignal.toActivityNotification(settings: AppSettings): InAppNotificationUi {
+    item?.let { return it.toActivityNotification(settings) }
+    val standardDetail = settings.notificationDetail == AppSettings.NOTIFICATION_STANDARD
+    return InAppNotificationUi(
+        id = "activity:signal:${type.orEmpty()}:${anonymousBannerSequence++}",
+        kind = InAppNotificationKind.Activity,
+        title = "New activity",
+        body = if (standardDetail) anonymousActivityBody(type) else "Open Activity",
+        targetTab = PynapliTab.Activity,
+        activityTab = type?.let { activityTabFor(it) },
+    )
+}
+
+private var anonymousBannerSequence = 0L
+
+private fun anonymousActivityBody(type: String?): String =
+    when (type) {
+        "flirt" -> "Someone sent you a spark"
+        "swipe_like", "intro_note" -> "Someone liked you"
+        "pineapple_like" -> "Someone sent you a Pineapple"
+        "album_request" -> "Someone requested album access"
+        "album_granted" -> "Someone shared their private album"
+        "partner_chat_invite" -> "You have a chat invite"
+        "psync_invite" -> "You're invited to Psync"
+        else -> "Open Activity"
+    }
+
+private fun ActivityEventDto.activityTab(): ActivityTabUi = activityTabFor(type)
+
+private fun activityTabFor(type: String): ActivityTabUi =
     when (type) {
         "profile_view", "viewed_profile" -> ActivityTabUi.Views
         "flirt", "swipe_like", "pineapple_like" -> ActivityTabUi.Flirts

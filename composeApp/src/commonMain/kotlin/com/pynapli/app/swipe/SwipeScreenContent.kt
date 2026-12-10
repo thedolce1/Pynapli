@@ -81,6 +81,7 @@ internal fun SwipeScreenContent(
     // S2-6b: Likes You (Activity's Flirts) with its unseen-like count, and the shared Boost control,
     // at the end of the chip row; null hides each.
     likesYouCount: Int = 0,
+    likesYouDotOnly: Boolean = false,
     onOpenLikesYou: (() -> Unit)? = null,
     boostControl: (@Composable () -> Unit)? = null,
     // S2-6b: the empty deck's "Browse the Grid" and, while a Boost is ready, "Use a Boost".
@@ -176,6 +177,7 @@ internal fun SwipeScreenContent(
                 filters = state.filters,
                 onFilterSelected = onFilterSelected,
                 likesYouCount = likesYouCount,
+                likesYouDotOnly = likesYouDotOnly,
                 onOpenLikesYou = onOpenLikesYou,
                 boostControl = boostControl,
             )

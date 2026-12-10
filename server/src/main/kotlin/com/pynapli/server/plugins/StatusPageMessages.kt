@@ -199,7 +199,7 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_ALBUM_REQUEST_TARGET" -> "Album request could not be sent."
         "ALBUM_REQUEST_NOT_ALLOWED" -> "This profile is not accepting album requests."
         "ALBUM_REQUEST_NOT_FOUND" -> "Album request was not found."
-        "INVALID_ACTIVITY_TAB", "INVALID_ACTIVITY_CURSOR" -> "Activity could not be loaded."
+        "INVALID_ACTIVITY_TAB", "INVALID_ACTIVITY_CURSOR", "INVALID_ACTIVITY_SEEN_THROUGH" -> "Activity could not be loaded."
         "ACTIVITY_EVENT_NOT_FOUND" -> "Activity item was not found."
         "INVALID_ID", "INVALID_CONVERSATION_TARGET", "INVALID_CONVERSATION_ORIGIN" -> "Request could not be completed."
         "MESSAGING_NOT_ALLOWED" -> "This profile is not accepting grid messages."

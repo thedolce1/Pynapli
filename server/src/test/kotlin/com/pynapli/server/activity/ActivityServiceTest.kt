@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
@@ -165,6 +166,54 @@ class ActivityServiceTest {
             assertEquals(targetUserId, delta.recipientUserId)
             assertEquals("flirt", delta.type)
             assertEquals("flirts", delta.tab)
+        }
+
+    @Test
+    fun markingATabSeenTellsTheMembersOtherDevicesWithAContentFreeDelta() =
+        runBlocking {
+            // AC-2 badges: a second device refetches its summary; the delta names no row and counts nothing.
+            val memberUserId = UUID.randomUUID()
+            val broadcaster = ActivityBroadcaster()
+            val repository = InMemoryActivityRepository(seededEvents = listOf(sampleEvent(UUID.randomUUID(), "flirt", "Maya")))
+            val service = ActivityService(repository, activityBroadcaster = broadcaster)
+
+            val received =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(1_000) { broadcaster.deltas.first() }
+                }
+
+            val response = service.markActivityTabSeen(memberUserId, "flirts", Instant.now().toString())
+
+            val delta = received.await()
+            assertEquals(0, response.markedCount, "the response never counts")
+            assertEquals(memberUserId, delta.recipientUserId)
+            assertEquals(com.pynapli.shared.activity.ActivityBadgeRules.SEEN_DELTA_TYPE, delta.type)
+            assertEquals(null, delta.eventId)
+            assertEquals("all", delta.tab, "no tab refetches its feed for it")
+        }
+
+    @Test
+    fun aNoOpTabSeenPublishesNothing() =
+        runBlocking {
+            // AC-2 badges: nothing unseen in the tab (or everything already seen), so no other device is woken.
+            val memberUserId = UUID.randomUUID()
+            val broadcaster = ActivityBroadcaster()
+            val repository = InMemoryActivityRepository(seededEvents = listOf(sampleEvent(UUID.randomUUID(), "flirt", "Maya")))
+            val service = ActivityService(repository, activityBroadcaster = broadcaster)
+            // Already seen (marked on the fake directly, so no delta is in flight before the subscriber attaches).
+            repository.markActivityTabSeen(memberUserId, setOf("flirt"), Instant.now())
+
+            val received =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeoutOrNull(300) { broadcaster.deltas.first() }
+                }
+
+            // Already seen, then a tab with no rows at all: both mark nothing.
+            service.markActivityTabSeen(memberUserId, "flirts", Instant.now().toString())
+            service.markActivityTabSeen(memberUserId, "views", Instant.now().toString())
+            service.markActivityEventsSeen(memberUserId, listOf(UUID.randomUUID().toString()))
+
+            assertEquals(null, received.await(), "a no-op seen publishes no delta")
         }
 
     @Test
@@ -991,6 +1040,20 @@ private class InMemoryActivityRepository(
     ): Int {
         val ownedEventIds = seededEvents.mapTo(mutableSetOf()) { it.eventId }
         val newlySeen = eventIds.filter { it in ownedEventIds && it !in dismissedEventIds && it !in seenEventIds }
+        seenEventIds += newlySeen
+        return newlySeen.size
+    }
+
+    override suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        eventTypes: Set<String>,
+        through: Instant,
+    ): Int {
+        val newlySeen =
+            seededEvents
+                .filter { it.type in eventTypes && !it.occurredAt.isAfter(through) }
+                .map { it.eventId }
+                .filter { it !in dismissedEventIds && it !in seenEventIds }
         seenEventIds += newlySeen
         return newlySeen.size
     }

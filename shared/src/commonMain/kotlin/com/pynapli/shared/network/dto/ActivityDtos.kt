@@ -9,6 +9,9 @@ data class ActivityFeedResponseDto(
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
     val gatedCount: Int = 0,
+    // AC-2 badges (A5): first page only. The server's clock, read before this page was read (never a row's time);
+    // the client echoes it back as MarkActivitySeenRequestDto.through when the member opens the tab.
+    val seenThrough: String? = null,
 )
 
 @Serializable
@@ -21,15 +24,29 @@ data class ActivitySummaryDto(
     val albumRequestCount: Int = 0,
     val partnerInviteCount: Int = 0,
     val latestBadgeOccurredAt: String? = null,
+    // AC-2 badges (capped counts): the plan caps Likes You / Viewed Me. The counts are clamped (revealed rows count,
+    // every gated row together adds at most 1), and clients show a dot, never a number, on the Activity badge and
+    // the Likes You heart.
+    val countsCapped: Boolean = false,
 )
 
+/**
+ * Two forms on one route (POST /v1/activity/seen):
+ *  - AC-2 badges (A5), the tab watermark: [tab] plus [through] (the feed's seenThrough). Marks every row of
+ *    that tab up to [through] seen, gated rows included, and returns no ids and no count.
+ *  - Older clients: [eventIds], the rows it was sent (a couple card's lead id also marks the folded partner).
+ */
 @Serializable
 data class MarkActivitySeenRequestDto(
-    val eventIds: List<String>,
+    val eventIds: List<String> = emptyList(),
+    val tab: String? = null,
+    val through: String? = null,
 )
 
 @Serializable
 data class MarkActivitySeenResponseDto(
+    // The id form: how many of the ids sent were marked. Always 0 for the tab watermark, which must never
+    // tell a capped plan how many gated rows it cleared.
     val markedCount: Int,
 )
 

@@ -267,12 +267,15 @@ class PynapliCommonGraph(
             refreshAll = {
                 // Every refetch is silent: nothing flashes a spinner or an error over what the user
                 // is reading, and a failure keeps the content on screen.
+                // AC-2 badges (A6): a reconnect racing this resume (web: a wake) must not banner either.
+                activityStateHolder.onAppResumed()
                 coroutineScope {
                     launch { messagesStateHolder.refreshSilently() }
                     launch { conversationStateHolder.refreshOpenConversation() }
                     launch {
-                        activityStateHolder.refreshSummarySilently()
+                        // AC-2 badges (A6): no banner for what came in while away (the push told them).
                         activityStateHolder.refreshSilently()
+                        activityStateHolder.refreshSummarySilently(announce = false)
                     }
                     launch { profileLinksStateHolder.refreshSilently() }
                     // Plan, age verification and export status can all change while away.

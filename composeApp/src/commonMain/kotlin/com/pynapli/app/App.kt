@@ -140,6 +140,7 @@ fun PynapliApp(
             deepLinkStateHolder = graph.deepLinkStateHolder,
             matchCelebrationStateHolder = graph.matchCelebrationStateHolder,
             playingTonightStateHolder = graph.playingTonightStateHolder,
+            appVisible = graph.gridStateHolder.appVisible,
             activeNotification = activeNotification,
             onNotification = { activeNotification = it },
             onSelectTab = { selectedTab = it },
@@ -398,10 +399,29 @@ fun PynapliApp(
             profileSurface = ProfileSurface.None
             selectedTab = tab
         }
+        val matchCelebrationShowing =
+            graph.matchCelebrationStateHolder
+                ?.state
+                ?.collectAsState()
+                ?.value
+                ?.current != null
+        // AC-2 badges (A6, A11): Activity is "on screen" only as the front surface. Anything drawn over it (Tonight,
+        // Psync, the Store sheet, a profile sheet, a conversation, a match moment) means a new row is not seen yet:
+        // it banners and is not marked seen until Activity is in front again.
+        val activityCovered =
+            activitySurfaceCovered(
+                tonightOpen = tonightVisible && graph.playingTonightStateHolder != null,
+                psyncOpen = psyncVisible && psyncStateHolder != null,
+                storeOpen = storePaywallFocus != null,
+                profileSheetOpen = profileDetailState.visible,
+                conversationOpen = conversationState.visible,
+                matchCelebrationOpen = matchCelebrationShowing,
+            )
         val mainContent: @Composable ColumnScope.() -> Unit = {
             PynapliMainContent(
                 profileSurface = profileSurface,
                 selectedTab = selectedTab,
+                activityCovered = activityCovered,
                 gridStateHolder = graph.gridStateHolder,
                 profileDetailStateHolder = graph.profileDetailStateHolder,
                 conversationStateHolder = graph.conversationStateHolder,
@@ -428,7 +448,7 @@ fun PynapliApp(
                 // S2-6b: Swipe's Likes You opens Activity on Flirts, where swipe likes land.
                 onOpenLikesYou = {
                     onNavTabSelected(PynapliTab.Activity)
-                    scope.launch { graph.activityStateHolder.selectTab(ActivityTabUi.Flirts) }
+                    scope.launch { graph.activityStateHolder.selectTab(ActivityTabUi.Flirts, force = true) }
                 },
                 onOpenGrid = { onNavTabSelected(PynapliTab.Grid) },
                 conversationActions = conversationActions,
@@ -458,12 +478,7 @@ fun PynapliApp(
                 onPickVerificationSelfie = platform.onPickVerificationSelfie,
                 onSetDiscreetIcon = platform.onSetDiscreetIcon,
                 discreetIconSupported = platform.discreetIconSupported,
-                swipeDeckCovered =
-                    graph.matchCelebrationStateHolder
-                        ?.state
-                        ?.collectAsState()
-                        ?.value
-                        ?.current != null,
+                swipeDeckCovered = matchCelebrationShowing,
             )
         }
 
@@ -482,6 +497,7 @@ fun PynapliApp(
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
                         onTabSelected = onNavTabSelected,
+                        activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                 }
             } else {
@@ -491,6 +507,7 @@ fun PynapliApp(
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
                         onTabSelected = onNavTabSelected,
+                        activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                     Column(
                         modifier =
@@ -510,7 +527,8 @@ fun PynapliApp(
                         profileSurface = ProfileSurface.None
                         selectedTab = notification.targetTab
                         notification.activityTab?.let { tab ->
-                            scope.launch { graph.activityStateHolder.selectTab(tab) }
+                            // AC-2 badges (A11): refetch even when that tab is already showing.
+                            scope.launch { graph.activityStateHolder.selectTab(tab, force = true) }
                         }
                         activeNotification = null
                     },

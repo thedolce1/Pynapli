@@ -174,6 +174,20 @@ enum class ActivityFeedTab(
                 MATCHES, REQUESTS -> emptySet()
             }
 
+    /**
+     * AC-2 badges (A5): the event types opening this tab marks seen (POST /v1/activity/seen {tab, through}). The
+     * tab's own types plus every badge type that lists nowhere else, so each type of the shared badge list
+     * (ActivityBadgeRules) is cleared by opening some tab: Flirts also clears pre-V92 Intro Notes, which list
+     * under All only but badge as likes. All clears every type.
+     */
+    val seenEventTypes: Set<String>
+        get() =
+            when (this) {
+                FLIRTS -> eventTypes + LEGACY_INTRO_NOTE
+                ALL -> entries.flatMapTo(HashSet()) { it.eventTypes } + LEGACY_INTRO_NOTE
+                VIEWS, MATCHES, REQUESTS -> eventTypes
+            }
+
     companion object {
         // Pre-V92 Intro Notes (a like with a note) only list under All; gated there like a like.
         private const val LEGACY_INTRO_NOTE = "intro_note"

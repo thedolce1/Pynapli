@@ -75,10 +75,40 @@ interface ActivityRepository {
 
     suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord
 
+    /**
+     * AC-2 badges (capped counts): the summary, also counting the unseen flirts and likes inside a capped plan's
+     * reveal window ([revealedEventIds]; ActivitySummaryRecord.revealedFlirtCount/revealedLikeCount). Default for
+     * fakes: no row is revealed.
+     */
+    suspend fun getActivitySummary(
+        recipientUserId: UUID,
+        revealedEventIds: Set<UUID>,
+    ): ActivitySummaryRecord = getActivitySummary(recipientUserId)
+
+    /** The id form of seen; a couple card's lead id also marks its folded partner (A7). Counts only [eventIds]. */
     suspend fun markActivityEventsSeen(
         recipientUserId: UUID,
         eventIds: Set<UUID>,
     ): Int
+
+    /**
+     * AC-2 badges (A5), the tab watermark: every row of [eventTypes] that occurred at or before [through] (clamped
+     * to now) is marked seen, gated rows included. Returns the rows marked, server-internal only (the API never
+     * echoes it; it decides whether other devices hear a "seen" delta). No-op default for fakes that don't model it.
+     */
+    suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        eventTypes: Set<String>,
+        through: Instant,
+    ): Int = 0
+
+    /**
+     * AC-2 badges (A5): the feed's seenThrough, the database clock, read once before
+     * the page's list read. Rows are stamped with the same clock (their transaction's start), so a row arriving
+     * after the read has a later time and stays unseen. Never derived from stored rows: a row-derived value
+     * would time gated, blocked or hidden actors' activity.
+     */
+    suspend fun databaseNow(): Instant = Instant.now()
 
     suspend fun dismissActivityEvent(
         recipientUserId: UUID,
@@ -166,9 +196,16 @@ data class ActivitySummaryRecord(
     val albumRequestCount: Int,
     val partnerInviteCount: Int,
     val latestBadgeOccurredAt: Instant?,
+    // AC-2 badges (A16): a still-open Psync invite and an album grant badge too (ActivityBadgeRules).
+    val psyncInviteCount: Int = 0,
+    val albumGrantedCount: Int = 0,
+    // AC-2 badges (capped counts): the unseen flirts and likes inside the reveal window the summary was asked about.
+    val revealedFlirtCount: Int = 0,
+    val revealedLikeCount: Int = 0,
 ) {
     // Matches are not in the badge: Activity has no Matches tab (they live in the Messages
     // new-matches rail), so no client loads a match row to mark it seen and it would never clear.
+    // One term per JdbcActivitySummarySql.BADGE_COUNT_COLUMNS entry.
     val badgeCount: Int
-        get() = flirtCount + likeCount + albumRequestCount + partnerInviteCount
+        get() = flirtCount + likeCount + albumRequestCount + partnerInviteCount + psyncInviteCount + albumGrantedCount
 }

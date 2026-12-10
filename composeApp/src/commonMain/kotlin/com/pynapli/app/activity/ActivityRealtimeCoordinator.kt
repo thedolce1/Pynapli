@@ -9,16 +9,23 @@ class ActivityRealtimeCoordinator(
     private val onMatch: suspend () -> Unit = {},
 ) {
     suspend fun run() {
-        val refresh: suspend () -> Unit = {
-            activityStateHolder.refreshSummarySilently()
-            activityStateHolder.refreshSilently()
-            onMatch()
-        }
-        // Back after a drop: anything that happened meanwhile had no delta, so refetch.
-        client.connect(onReconnected = refresh).collect { delta ->
-            activityStateHolder.refreshSummarySilently()
-            activityStateHolder.refreshSilently()
-            if (delta.type == MATCH_DELTA_TYPE) onMatch()
+        try {
+            // Back after a drop: anything that happened meanwhile had no delta, so refetch (HTTP is canonical).
+            client
+                .connect(
+                    onReconnected = {
+                        activityStateHolder.onRealtimeReconnected()
+                        onMatch()
+                    },
+                    // AC-2 badges (A10): the slow summary poll runs only while this socket is down.
+                    onSessionChanged = activityStateHolder::setRealtimeConnected,
+                ).collect { delta ->
+                    // AC-2 badges (A6, A9): the delta's own tab refetches; the summary decides the badge and banner.
+                    activityStateHolder.onRealtimeDelta(delta)
+                    if (delta.type == MATCH_DELTA_TYPE) onMatch()
+                }
+        } finally {
+            activityStateHolder.setRealtimeConnected(false)
         }
     }
 

@@ -27,6 +27,10 @@ data class ActivityUiState(
 
     val activityBadgeCount: Int
         get() = summary.badgeCount
+
+    /** AC-2 badges: a capped plan's badge is a dot, never a number (no count of gated people). */
+    val activityBadgeDotOnly: Boolean
+        get() = summary.countsCapped
 }
 
 @Immutable
@@ -39,6 +43,8 @@ data class ActivitySummaryUi(
     val albumRequestCount: Int,
     val partnerInviteCount: Int,
     val latestBadgeOccurredAt: String?,
+    // AC-2 badges: the plan caps Likes You / Viewed Me; the counts are clamped server-side and render as dots.
+    val countsCapped: Boolean = false,
 ) {
     companion object {
         val Empty =
@@ -80,6 +86,8 @@ data class ActivityFeedUi(
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
     val gatedCount: Int = 0,
+    // AC-2 badges (A5): the tab watermark (first page only), echoed back by ActivityFeedRepository.markTabSeen.
+    val seenThrough: String? = null,
 ) {
     companion object {
         const val DEFAULT_PAGE_SIZE = 30

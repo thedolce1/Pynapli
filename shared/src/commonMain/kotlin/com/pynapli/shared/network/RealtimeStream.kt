@@ -92,6 +92,8 @@ class JsonStreamClient<T>(
     fun connect(
         outgoing: Flow<String>? = null,
         onReconnected: suspend () -> Unit = {},
+        // AC-2 badges (A10): true while a socket is open, false once it ends (Activity polls its summary only then).
+        onSessionChanged: (connected: Boolean) -> Unit = {},
     ): Flow<T> =
         flow {
             var attempt = 0
@@ -115,6 +117,7 @@ class JsonStreamClient<T>(
                     }
                 val connectedAt = TimeSource.Monotonic.markNow()
                 var receivedFrame = false
+                onSessionChanged(true)
                 if (connectedBefore) {
                     try {
                         onReconnected()
@@ -144,6 +147,7 @@ class JsonStreamClient<T>(
                 } catch (_: Throwable) {
                     // Fall through to the reconnect path.
                 } finally {
+                    onSessionChanged(false)
                     runCatching { session.close() }
                 }
                 // The session ended: server close, network drop, or a post-upgrade auth rejection

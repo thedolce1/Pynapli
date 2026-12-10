@@ -123,6 +123,7 @@ internal fun SwipeFilterRow(
     likesYouCount: Int = 0,
     onOpenLikesYou: (() -> Unit)? = null,
     boostControl: (@Composable () -> Unit)? = null,
+    likesYouDotOnly: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -148,7 +149,7 @@ internal fun SwipeFilterRow(
             }
         }
         onOpenLikesYou?.let { open ->
-            SwipeLikesYouButton(count = likesYouCount, onClick = open)
+            SwipeLikesYouButton(count = likesYouCount, onClick = open, dotOnly = likesYouDotOnly)
         }
         boostControl?.invoke()
     }
@@ -159,12 +160,19 @@ internal fun SwipeFilterRow(
 internal fun SwipeLikesYouButton(
     count: Int,
     onClick: () -> Unit,
+    // AC-2 badges: a capped plan shows a dot, never a number (no count of gated likers).
+    dotOnly: Boolean = false,
 ) {
-    val description = likesYouContentDescription(count)
+    val description = likesYouContentDescription(count, dotOnly)
     if (count > 0) {
         BadgedBox(
             badge = {
-                Badge { Text(text = if (count > 9) "9+" else count.toString()) }
+                // Material3 draws the small dot only when the badge has no content.
+                if (dotOnly) {
+                    Badge()
+                } else {
+                    Badge { Text(text = if (count > 9) "9+" else count.toString()) }
+                }
             },
         ) {
             PynapliHeaderActionButton(
@@ -186,9 +194,13 @@ internal fun SwipeLikesYouButton(
     }
 }
 
-internal fun likesYouContentDescription(count: Int): String =
+internal fun likesYouContentDescription(
+    count: Int,
+    dotOnly: Boolean = false,
+): String =
     when {
         count <= 0 -> "Likes You"
+        dotOnly -> "Likes You, new likes"
         count == 1 -> "Likes You, 1 new like"
         else -> "Likes You, $count new likes"
     }

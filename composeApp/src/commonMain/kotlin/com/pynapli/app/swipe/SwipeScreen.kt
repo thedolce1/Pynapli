@@ -51,6 +51,8 @@ fun SwipeScreen(
     // S2-6b entry points: Likes You (unseen-like count), the shared Boost control, the Grid, and the
     // empty deck's Boost suggestion (non-null only while a Boost is ready to spend).
     likesYouCount: Int = 0,
+    // AC-2 badges: a capped plan's heart shows a dot, never a number (no count of gated likers).
+    likesYouDotOnly: Boolean = false,
     onOpenLikesYou: (() -> Unit)? = null,
     boostControl: (@Composable () -> Unit)? = null,
     onBrowseGrid: (() -> Unit)? = null,
@@ -207,6 +209,7 @@ fun SwipeScreen(
             }
         },
         likesYouCount = likesYouCount,
+        likesYouDotOnly = likesYouDotOnly,
         onOpenLikesYou = onOpenLikesYou,
         boostControl = boostControl,
         onBrowseGrid = onBrowseGrid,

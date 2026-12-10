@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,13 +39,22 @@ fun ActivityScreen(
     onOpenPartnerChatInvite: (String) -> Unit = {},
     onOpenPsync: (String) -> Unit = {},
     onOpenProfile: (ActivityEventDto) -> Unit = {},
+    // AC-2 badges (A6, A11): Activity is the front surface of a visible app (web: the browser tab), with no
+    // Tonight, Psync, Store, profile sheet or conversation drawn over it (the shell's activitySurfaceCovered).
+    appVisible: Boolean = true,
 ) {
     val state by stateHolder.state.collectAsState()
     val scope = rememberCoroutineScope()
     var expandedAlbumReviewEventId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(stateHolder) {
-        stateHolder.load()
+    // Activity in front of a visible app: no banner, and what arrives is marked seen. Opening it (or coming back to
+    // it) loads the tab and marks it seen, which clears its part of the badge.
+    DisposableEffect(stateHolder) {
+        onDispose { stateHolder.setScreenVisible(false) }
+    }
+    LaunchedEffect(stateHolder, appVisible) {
+        stateHolder.setScreenVisible(appVisible)
+        if (appVisible) stateHolder.load()
     }
 
     ActivityScreenContent(

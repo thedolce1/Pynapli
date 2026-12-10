@@ -213,6 +213,7 @@ internal fun activityStatusFor(code: String): HttpStatusCode =
         "INVALID_ALBUM_REQUEST_TARGET",
         "INVALID_ACTIVITY_TAB",
         "INVALID_ACTIVITY_CURSOR",
+        "INVALID_ACTIVITY_SEEN_THROUGH",
         -> HttpStatusCode.BadRequest
         else -> HttpStatusCode.BadRequest
     }

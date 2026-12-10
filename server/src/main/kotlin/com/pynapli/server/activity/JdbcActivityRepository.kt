@@ -285,11 +285,20 @@ class JdbcActivityRepository(
             }
         }
 
-    override suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord =
+    override suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord = getActivitySummary(recipientUserId, emptySet())
+
+    override suspend fun getActivitySummary(
+        recipientUserId: UUID,
+        revealedEventIds: Set<UUID>,
+    ): ActivitySummaryRecord =
         dataSource.withConnection { connection ->
             connection.prepareStatement(JdbcActivitySql.ACTIVITY_SUMMARY_QUERY).use { statement ->
                 statement.setObject(1, recipientUserId)
                 statement.setString(2, connection.viewerTokenIfTargeted(contactBlockTokens, recipientUserId)) // hidden-from rule
+                // AC-2 badges (capped counts): the reveal window's events, for revealed_flirt_count/revealed_like_count.
+                val revealed = connection.createArrayOf("uuid", revealedEventIds.toTypedArray())
+                statement.setArray(3, revealed)
+                statement.setArray(4, revealed)
                 statement.executeQuery().use { rs ->
                     rs.next()
                     JdbcActivityRowMappers.summary(rs)
@@ -309,7 +318,40 @@ class JdbcActivityRepository(
                     val eventIdArray = connection.createArrayOf("uuid", eventIds.toTypedArray())
                     statement.setObject(1, recipientUserId)
                     statement.setArray(2, eventIdArray)
-                    statement.executeUpdate()
+                    // A7: a couple card's folded partner is marked too, but only the ids sent are counted.
+                    statement.executeQuery().use { rs ->
+                        var marked = 0
+                        while (rs.next()) {
+                            if (rs.getObject("id", UUID::class.java) in eventIds) marked += 1
+                        }
+                        marked
+                    }
+                }
+            }
+        }
+
+    override suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        eventTypes: Set<String>,
+        through: java.time.Instant,
+    ): Int {
+        if (eventTypes.isEmpty()) return 0
+        return dataSource.withConnection { connection ->
+            connection.prepareStatement(JdbcActivitySql.MARK_ACTIVITY_TAB_SEEN_QUERY).use { statement ->
+                statement.setObject(1, recipientUserId)
+                statement.setArray(2, connection.createArrayOf("text", eventTypes.toTypedArray()))
+                statement.setTimestamp(3, Timestamp.from(through))
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    override suspend fun databaseNow(): java.time.Instant =
+        dataSource.withConnection { connection ->
+            connection.prepareStatement(JdbcActivitySql.DATABASE_NOW_QUERY).use { statement ->
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getTimestamp("now").toInstant()
                 }
             }
         }
