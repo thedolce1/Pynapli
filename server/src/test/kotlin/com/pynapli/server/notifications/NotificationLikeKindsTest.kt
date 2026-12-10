@@ -85,6 +85,18 @@ class NotificationLikeKindsTest {
     fun bothKindsAreKnownAndNeverSendTheLikerToTheDevice() {
         assertTrue(NotificationKind.LIKE in NOTIFICATION_KINDS)
         assertTrue(NotificationKind.PINEAPPLE_LIKE in NOTIFICATION_KINDS)
-        assertEquals(setOf(NotificationKind.LIKE, NotificationKind.PINEAPPLE_LIKE), NotificationKind.ANONYMOUS_ACTOR_KINDS)
+        // AC-1: who liked, flirted or viewed is a paid reveal, and an album request sits beside them, so
+        // none of these kinds ever sends the actor to the device.
+        assertEquals(
+            setOf(
+                NotificationKind.LIKE,
+                NotificationKind.PINEAPPLE_LIKE,
+                NotificationKind.FLIRT,
+                NotificationKind.PROFILE_VIEW,
+                NotificationKind.ALBUM_REQUEST,
+            ),
+            NotificationKind.ANONYMOUS_ACTOR_KINDS,
+        )
+        assertTrue(NotificationKind.ANONYMOUS_ACTOR_KINDS.all { it in NOTIFICATION_KINDS })
     }
 }

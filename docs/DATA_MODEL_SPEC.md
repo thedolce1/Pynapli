@@ -217,6 +217,10 @@ every change must keep.
 - Album access is an explicit, revocable grant. A linked partner gets no automatic access.
   **Revocation is free and immediate.**
 - Activity events are separate from messages; Activity is not a message table.
+- A capped plan's reveal window (Free 1, Social 10, ACTIVITY_SPEC "What the reveal cap applies to") reads
+  `activity_events` whatever `deleted_at` and `visibility_status` say, so a row the member removed keeps its
+  slot. V174 `idx_activity_recipient_type_recent (recipient_user_id, event_type, occurred_at DESC, id DESC)`,
+  not partial, serves it (the V11/V55 timeline indexes are partial on visible, undeleted rows).
 
 ### Monetization
 

@@ -626,8 +626,12 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
 
 - Tabs: `all`, `views`, `flirts` (taps, swipe likes, Pineapple Likes, notes), `matches`, `requests`
   (album access, partner/Psync/Tonight invites). The mobile app no longer uses the `matches` tab.
-- Cursors are signed and viewer/tab-scoped and carry seen-count state, so reveal-depth gates apply
-  consistently across pages.
+- Cursors are signed and viewer/tab-scoped. The reveal (Free 1, Social 10, Select all) is worked out on
+  every page from the tab's newest rows, so it stays the same across pages (AC-2).
+- The reveal applies to `flirts` and `views`, and to the like, flirt and view rows of `all`. `requests`
+  and `matches` are never gated on any plan: `gatedCount` 0 and `revealLimit` null. A dismissed row keeps
+  its place in the reveal, so dismissing never reveals the next person (ACTIVITY_SPEC "What the reveal
+  cap applies to").
 - The summary applies the same visibility/block/risk filters as the feed. `badgeCount` excludes
   profile views (`profileViewCount` is separate) and matches (no Activity tab shows them, so they
   could never be marked seen; `matchCount` is kept for installed clients and is always `0`).
@@ -639,6 +643,17 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
 - `/v1/activity/stream` sends `ActivityDeltaDto` invalidation hints for the authenticated recipient
   only. Clients refetch after a delta and **don't mark background-refreshed rows seen**.
 - Activity is not Messages.
+
+#### Push payloads (anonymous actor kinds)
+
+A push's FCM data map is `notificationId`, `recipientUserId`, `kind`, `platform`, `createdAt`, `payload`,
+plus `subjectId` and `actorUserId` where the kind allows. For `like`, `pineapple_like`, `flirt`,
+`profile_view` and `album_request` (`NotificationKind.ANONYMOUS_ACTOR_KINDS`; the last three since
+AC-1, 2026-12-09), neither `actorUserId` nor `subjectId` is sent. The `payload` JSON is only
+`{target: "activity", activityTab, activityEventType, detailLevel}`, with no `viewerUserId`,
+`actorUserId` or `requesterUserId`. Who liked, flirted or viewed is a paid reveal. The actor is kept
+only on the server's notification row (throttle, contact hide). The client opens the Activity tab, and
+the feed decides what is revealed.
 
 ### Messages
 

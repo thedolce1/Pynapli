@@ -185,13 +185,20 @@ internal fun PynapliOverlays(
             onBack = onPsyncDismiss,
             modifier = Modifier.fillMaxSize().closeOnEscape(onPsyncDismiss),
             distanceUnit = appSettingsState.settings.distanceUnit,
+            // AC-3: Psync is a swipe deck, so opening a card (or its partner mini) is not a Viewed Me visit, as in
+            // Swipe; the server believes it only for someone on the viewer's Psync deck (RecentlyDealtLookup).
             onOpenProfile = { card ->
                 psyncProfileOpen = true
-                scope.launch { profileDetailStateHolder.open(card.toProfileCardUi()) }
+                scope.launch { profileDetailStateHolder.open(card.toProfileCardUi(), countsAsView = false) }
             },
             onOpenProfileById = { userId, displayName ->
                 psyncProfileOpen = true
-                scope.launch { profileDetailStateHolder.openLinkedPartner(GridLinkedPartnerUi(userId = userId, displayName = displayName)) }
+                scope.launch {
+                    profileDetailStateHolder.openLinkedPartner(
+                        GridLinkedPartnerUi(userId = userId, displayName = displayName),
+                        countsAsView = false,
+                    )
+                }
             },
             onOpenConversationById = { conversationId, displayName ->
                 scope.launch {

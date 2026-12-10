@@ -91,6 +91,14 @@ data class ActivityFeedQuery(
     val eventTypes: Set<String>,
     val limit: Int,
     val cursor: ActivityCursorAnchor?,
+    // AC-2 (A2): read the capped plan's reveal window instead of the feed (JdbcActivityFeedSql.REVEAL_WINDOW_QUERY):
+    // every row the recipient themself removed is read too (dismissed, hidden by an unmatch, an actor they
+    // blocked or hid), so none of them frees a slot. Only the reveal window sets it.
+    val revealWindow: Boolean = false,
+    // AC-2: on a capped plan, rows of these types are listed only when their id is in [revealedEventIds] (the
+    // reveal window), so a gated like, flirt or view is never read, anchored on or counted by a page.
+    val gatedEventTypes: Set<String> = emptySet(),
+    val revealedEventIds: Set<UUID> = emptySet(),
 )
 
 data class ActivityCursorAnchor(

@@ -367,6 +367,46 @@ class SwipeCorrectnessSafetyIntegrationTest :
             }
         }
 
+        // AC-3 (Activity comb A8): Psync is a swipe deck, so a card opened from it is not a visit either, for
+        // both partners; otherwise two views minutes apart would tell the target the couple is weighing them.
+        "a profile opened from the Psync deck records no Viewed Me row, for either partner; off the deck it does" {
+            runBlocking {
+                val (a, b, card, mini, offDeck) = seed("Ava", "Ben", "Card", "Mini", "OffDeck")
+                val (outsider) = seed("Outsider")
+                dataSource.seedPsyncCard(a, b, card, partnerMini = mini)
+                val profiles =
+                    ProfileService(
+                        repository = JdbcProfileRepository(dataSource),
+                        activityService =
+                            ActivityService(
+                                JdbcActivityRepository(
+                                    dataSource,
+                                    contactBlockTokens =
+                                        com.pynapli.server.contactblocks.ContactBlockTokens
+                                            .localDevelopment(),
+                                ),
+                            ),
+                        recentlyDealtLookup = JdbcRecentlyDealtLookup(dataSource),
+                        unmatchLookup = JdbcUnmatchLookup(dataSource),
+                    )
+
+                for (partner in listOf(a, b)) {
+                    profiles.getPublicProfile(partner, card, fromSwipe = true)
+                    profiles.getPublicProfile(partner, mini, fromSwipe = true)
+                    assertEquals(0, dataSource.profileViews(partner, card), "the card, opened by a partner")
+                    assertEquals(0, dataSource.profileViews(partner, mini), "the card's partner mini, opened by a partner")
+                }
+
+                // A "from Swipe" claim for someone on no deck of the viewer's is ignored: the view is recorded.
+                profiles.getPublicProfile(a, offDeck, fromSwipe = true)
+                assertEquals(1, dataSource.profileViews(a, offDeck))
+
+                // Someone outside the session opening that card leaves a view.
+                profiles.getPublicProfile(outsider, card, fromSwipe = true)
+                assertEquals(1, dataSource.profileViews(outsider, card))
+            }
+        }
+
         "an unmatched pair can't message from each other's profile" {
             runBlocking {
                 val (a, b) = seed("Avery", "Blake")
@@ -418,6 +458,41 @@ private fun DataSource.liveActionsOf(
             s.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
         }
     }
+
+/** An active Psync session of linked [a] and [b] whose deck holds one card, [target], showing [partnerMini]. */
+private fun DataSource.seedPsyncCard(
+    a: UUID,
+    b: UUID,
+    target: UUID,
+    partnerMini: UUID,
+) {
+    val linkId = UUID.randomUUID()
+    exec("INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())", linkId, a, b)
+    val sessionId = UUID.randomUUID()
+    exec(
+        "INSERT INTO psync_sessions (id, partner_link_id, initiator_user_id, status, deck_size, expires_at, started_at) " +
+            "VALUES (?, ?, ?, 'active', 10, now() + interval '1 hour', now())",
+        sessionId,
+        linkId,
+        a,
+    )
+    exec(
+        "INSERT INTO psync_session_participants (session_id, user_id, role, consent_status, approved) " +
+            "VALUES (?, ?, 'initiator', 'accepted', true), (?, ?, 'partner', 'accepted', true)",
+        sessionId,
+        a,
+        sessionId,
+        b,
+    )
+    exec(
+        "INSERT INTO psync_session_cards (id, session_id, position, target_user_id, card_token_hash, card_snapshot) " +
+            "VALUES (?, ?, 0, ?, 'card-token-hash', ?::jsonb)",
+        UUID.randomUUID(),
+        sessionId,
+        target,
+        """{"linkedPartner":{"userId":"$partnerMini"}}""",
+    )
+}
 
 private fun DataSource.profileViews(
     viewer: UUID,

@@ -10,7 +10,8 @@ import javax.sql.DataSource
  * P-4 L4 (S2-7 on Psync): which of [userIds] a viewer may follow live on the Swipe presence surface
  * because they are on the viewer's own live Psync deck. P-1 stopped Psync writing solo `swipe_deck_cards`
  * rows, so the Swipe watch scope (RecentlyDealtLookup) no longer saw Psync cards; this is added to it
- * (ServerDependencies), and kept out of RecentlyDealtLookup, whose `wasRecentlyDealt` is Viewed Me.
+ * (ServerDependencies), and kept out of RecentlyDealtLookup's `recentlyDealtAmong` (its `wasRecentlyDealt`,
+ * the Viewed Me rule, does read Psync cards since AC-3, so opening a Psync card is not a visit).
  *
  * The bound is what the viewer's deck read shows them now (PsyncDeckCoordinator.buildDeckResponse):
  *

@@ -67,8 +67,8 @@ class ProfileService(
     suspend fun getPublicProfile(
         viewerUserId: UUID,
         targetUserId: UUID,
-        // The client opened it from Swipe (`?source=swipe`). Only ever removes a view, and only for
-        // someone the server dealt to the viewer recently (RecentlyDealtLookup).
+        // The client opened it from Swipe or the Psync deck (`?source=swipe`). Only ever removes a view, and
+        // only for someone the server dealt to the viewer recently, solo or on their Psync deck (RecentlyDealtLookup).
         fromSwipe: Boolean = false,
     ): PublicProfileDto {
         if (profile("profile.blockCheck") { blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) } == true) {

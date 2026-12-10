@@ -1458,9 +1458,11 @@ clarity, or safety. The free tier is not "ad-supported": the ad slot and "No ads
   card, only when some answerable partner is not already matched or liked; the partners are read before
   the count (the cap was already checked at 0 before anything about them).
 - Like-back reveal (S2-6a review): on a plan with a capped Likes You reveal (Free 1, Social 10) the
-  liker must be among the rows the viewer's Activity feed reveals (`likeBackRevealsLiker`: the Flirts or
-  All tab read through `ActivityService.listActivity`, the newest `activityRevealLimit` visible rows,
-  after its block, contact-block and risk filters, a "liked you together" row revealing both partners).
+  liker must be among the rows the viewer's Activity feed reveals (`likeBackRevealsLiker`: the Flirts
+  tab read through `ActivityService.listActivity`, the newest `activityRevealLimit` rows, after its
+  block, contact-block and risk filters, a "liked you together" row revealing both partners). AC-2: a
+  like the viewer dismissed keeps its slot and is not listed, so dismissing never makes the next liker
+  answerable (ACTIVITY_SPEC "What the reveal cap applies to").
   Anyone else answers `LIKE_BACK_NOT_AVAILABLE`, the answer for someone who never liked the viewer, so
   the endpoint is no back door into the paid reveal. Select reveals everyone. Fails closed without an
   Activity feed to read. Accepted: the reveal is by position, so a liker pushed out of the revealed rows

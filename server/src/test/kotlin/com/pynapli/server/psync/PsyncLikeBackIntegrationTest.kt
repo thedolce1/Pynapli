@@ -397,6 +397,33 @@ class PsyncLikeBackIntegrationTest :
             }
         }
 
+        // AC-2 (A2): dismissing the revealed like keeps its slot, so it never walks the reveal to the next liker.
+        "after a Free member dismisses the revealed like, the next liker is neither offered nor answerable" {
+            runBlocking {
+                val (older, newer, viewer) = seed("Olive", "Nina", "Vic")
+                val service = swipeService(plans = true)
+                service.submitAction(older, service.dealtRequest(older, viewer, SwipeAction.LIKE, UUID.randomUUID()))
+                service.submitAction(newer, service.dealtRequest(newer, viewer, SwipeAction.LIKE, UUID.randomUUID()))
+                val activity = activityService(plans = true)
+                val revealed = flirts(viewer, plans = true).single()
+                assertEquals(newer.toString(), revealed.actorUserId)
+
+                activity.dismissActivityEvent(viewer, UUID.fromString(revealed.eventId))
+                val lookup =
+                    JdbcLikeBackOfferLookup(
+                        dataSource = dataSource,
+                        activityService = activity,
+                        subscriptionService = SubscriptionService(JdbcSubscriptionRepository(dataSource)),
+                    )
+
+                assertTrue(flirts(viewer, plans = true).isEmpty(), "the dismissed like still holds Free's one reveal")
+                assertFalse(lookup.likeBackOffered(viewer, older), "the older liker stays hidden")
+                val refused = assertFailsWith<SwipeException> { service.likeBack(viewer, LikeBackRequestDto(older.toString())) }
+                assertEquals("LIKE_BACK_NOT_AVAILABLE", refused.code)
+                assertEquals(0, matchesBetween(viewer, older))
+            }
+        }
+
         "the profile's Like back offer does the same feed work whether or not the person liked the viewer" {
             runBlocking {
                 val (older, newer, stranger, viewer) = seed("Olive", "Nina", "Sid", "Vic")
