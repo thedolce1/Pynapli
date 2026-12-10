@@ -391,10 +391,16 @@ class ActivityScreenInteractionTest {
             }
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
             onNodeWithText("Requests").performClick()
-            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.isNotEmpty() }
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.items
+                    .isNotEmpty()
+            }
 
             onNodeWithText("09:15").assertDoesNotExist()
-            onNodeWithText(com.pynapli.app.time.relativeTimeLabel(weekOld)).assertExists()
+            onNodeWithText(
+                com.pynapli.app.time
+                    .relativeTimeLabel(weekOld),
+            ).assertExists()
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -448,7 +454,10 @@ class ActivityScreenInteractionTest {
             }
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
             onNodeWithText("Requests").performClick()
-            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.isNotEmpty() && !stateHolder.state.value.isLoading }
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.items
+                    .isNotEmpty() && !stateHolder.state.value.isLoading
+            }
             val loadsBefore = repository.loadCalls.count { it == ActivityRequest(ActivityTabUi.Requests, null) }
             val seenBefore = repository.markSeenCalls.size
 

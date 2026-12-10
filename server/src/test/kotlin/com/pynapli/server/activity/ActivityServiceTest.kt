@@ -813,8 +813,7 @@ class ActivityServiceTest {
     @Test
     fun getActivitySummaryNamesTheTabOfTheNewestUnseenRowAndTheRequestsCounts() =
         runBlocking {
-            suspend fun summaryFor(record: ActivitySummaryRecord) =
-                ActivityService(InMemoryActivityRepository(summaryRecord = record)).getActivitySummary(UUID.randomUUID())
+            suspend fun summaryFor(record: ActivitySummaryRecord) = ActivityService(InMemoryActivityRepository(summaryRecord = record)).getActivitySummary(UUID.randomUUID())
 
             val base =
                 ActivitySummaryRecord(
@@ -886,7 +885,9 @@ class ActivityServiceTest {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000961")
             val actor = UUID.fromString("00000000-0000-0000-0000-000000000962")
             val repository = InMemoryActivityRepository(seededEvents = listOf(sampleEvent(actor, "flirt", "Maya")))
-            val openGate = com.pynapli.server.presence.PresenceVisibility { true }
+            val openGate =
+                com.pynapli.server.presence
+                    .PresenceVisibility { true }
 
             val noGate =
                 ActivityService(
@@ -912,9 +913,30 @@ class ActivityServiceTest {
                     presenceVisibility = openGate,
                 )
 
-            assertEquals(false, noGate.listActivity(viewer).items.single().actorOnline)
-            assertEquals(false, failing.listActivity(viewer).items.single().actorOnline)
-            assertEquals(true, gated.listActivity(viewer).items.single().actorOnline)
+            assertEquals(
+                false,
+                noGate
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
+            assertEquals(
+                false,
+                failing
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
+            assertEquals(
+                true,
+                gated
+                    .listActivity(viewer)
+                    .items
+                    .single()
+                    .actorOnline,
+            )
         }
 
     @Test
@@ -976,7 +998,8 @@ private class StaticPresenceRepository(
     private val failing: Boolean = false,
 ) : com.pynapli.server.presence.PresenceRepository {
     override suspend fun heartbeat(userId: UUID): com.pynapli.server.presence.PresenceState =
-        com.pynapli.server.presence.PresenceState(online = true, expiresInSeconds = 900)
+        com.pynapli.server.presence
+            .PresenceState(online = true, expiresInSeconds = 900)
 
     override suspend fun onlineUserIds(userIds: Collection<UUID>): Set<UUID> {
         if (failing) error("redis down")
