@@ -70,6 +70,42 @@ object SignupEmailWording {
         If it wasn't, sign in, change your password, remove that sign-in method in Settings, and sign
         out your other devices. If you can't get in, choose "Forgot password?" on the sign-in screen.
         """.trimIndent()
+
+    /**
+     * The forgot-password email (SEC-1 review: 8 digits, bound to the request that asked for it, so only
+     * the device that asked can use it). Same neutral conventions as [codeBody].
+     */
+    fun resetCodeBody(code: String): String =
+        """
+        Your 8-digit code to set a new password is $code
+
+        Enter it on the device where you asked for it. It works for 30 minutes.
+
+        If you didn't ask for this, ignore this email. Your password stays the same without the code.
+        """.trimIndent()
+
+    /** SEC-1 review: sent when the account's password approved a data export or the account's deletion. */
+    fun accountSecurityNoticeBody(notice: AccountSecurityNotice): String =
+        when (notice) {
+            AccountSecurityNotice.DATA_EXPORT_REQUESTED ->
+                """
+                A copy of your account data was just requested. It will be ready to download in the app.
+
+                If this was you, there's nothing to do.
+
+                If it wasn't, sign in, change your password and sign out your other devices. If you can't
+                get in, choose "Forgot password?" on the sign-in screen.
+                """.trimIndent()
+
+            AccountSecurityNotice.ACCOUNT_DELETED ->
+                """
+                Your account was just deleted, and you have been signed out everywhere.
+
+                If this was you, there's nothing to do.
+
+                If it wasn't, contact support as soon as you can.
+                """.trimIndent()
+        }
 }
 
 /**

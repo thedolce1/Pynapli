@@ -94,9 +94,15 @@ fun Application.configureRequestLimits(
                     buildList {
                         if (ceilingsApply) {
                             add(ip to RateLimitedAction.GLOBAL_IP)
-                            // A bearer that isn't a live session is anonymous traffic (SEC-1): a junk
-                            // token must not lift the address to the signed-in ceiling.
-                            if (caller == ip) add(ip to RateLimitedAction.GLOBAL_ANONYMOUS_IP) else add(caller to RateLimitedAction.GLOBAL_USER)
+                            // A bearer that matches no session is anonymous traffic (SEC-1): a junk
+                            // token must not lift the address to the signed-in ceiling. A genuine but
+                            // expired one resolves to its member (resolveUserId). Refresh is never put on
+                            // the anonymous ceiling (SEC-1 review): it carries no bearer, has its own
+                            // AUTH_REFRESH budget, and a crowd resuming behind one NAT must still refresh.
+                            when {
+                                caller != ip -> add(caller to RateLimitedAction.GLOBAL_USER)
+                                path != REFRESH_PATH -> add(ip to RateLimitedAction.GLOBAL_ANONYMOUS_IP)
+                            }
                         }
                         rules.forEach { rule ->
                             val subject =
@@ -279,6 +285,9 @@ internal data class RequestLimitRule(
 
 private const val ID = "[^/]+"
 private const val LOCAL_MEDIA_UPLOAD_PREFIX = "/v1/media/uploads/local/"
+
+// Exempt from GLOBAL_ANONYMOUS_IP only (still under GLOBAL_IP); compared with the router-resolved path.
+private const val REFRESH_PATH = "/v1/auth/refresh"
 private const val BODY_COPY_BUFFER_BYTES = 8_192
 const val DEFAULT_MAX_BODY_BYTES: Long = 1_048_576L
 
@@ -337,7 +346,8 @@ internal val REQUEST_LIMIT_RULES =
         RequestLimitRule(HttpMethod.Post, Regex("/v1/location/current"), RateLimitedAction.LOCATION_UPDATE),
         // "Met in person": one budget for the menu fetch and confirm/take back (ids in the body only).
         RequestLimitRule(HttpMethod.Post, Regex("/v1/met-in-person/(?:offers|confirmations)"), RateLimitedAction.MET_IN_PERSON),
-        RequestLimitRule(HttpMethod.Post, Regex("/v1/account/data-export"), RateLimitedAction.DATA_EXPORT),
+        // POST /v1/account/data-export is charged DATA_EXPORT by AccountLifecycleService once the step-up
+        // passed (SEC-1 review), so a challenge or a mistyped password never spends an export.
         RequestLimitRule(HttpMethod.Post, Regex("/v1/appeals"), RateLimitedAction.APPEAL),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/notifications/devices"), RateLimitedAction.PUSH_REGISTER),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/identities/$ID"), RateLimitedAction.SOCIAL_IDENTITY_CHANGE),

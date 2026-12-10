@@ -26,6 +26,7 @@ fun Application.configureAccountLifecycleRoutes(
     accountLifecycleService: AccountLifecycleService,
 ) {
     routing {
+        // Status only (SEC-1 review): never the download link, which a stolen session alone must not get.
         get("/v1/account/data-export") {
             val user = call.authenticatedUserWithoutActivity(authService)
             val latest = accountLifecycleService.latestDataExportRequest(user.id)
@@ -41,13 +42,21 @@ fun Application.configureAccountLifecycleRoutes(
             // SEC-1 step-up: the archive is the whole account, so a session alone is not enough. The body
             // is optional (older clients send none; they get REAUTH_REQUIRED / RECENT_SIGN_IN_REQUIRED).
             val request = call.optionalBody<DataExportRequestDto>()
+            val verifiedAddress = authService.requireRecentAuthentication(call.requiredBearerToken(), user.id, request?.reauth)
+            call.respond(accountLifecycleService.requestDataExport(user.id, verifiedAddress))
+        }
+
+        // SEC-1 review: the ready export's download link, behind the same step-up as creating it.
+        post("/v1/account/data-export/link") {
+            val user = call.authenticatedUserWithoutActivity(authService)
+            val request = call.optionalBody<DataExportRequestDto>()
             authService.requireRecentAuthentication(call.requiredBearerToken(), user.id, request?.reauth)
-            call.respond(accountLifecycleService.requestDataExport(user.id))
+            call.respond(accountLifecycleService.dataExportLink(user.id))
         }
 
         // Capability URL (local storage only): opened in a browser, which sends no bearer token, so the
         // random key in the link authorizes the download, like a GCS signed URL. Only the owner ever
-        // sees the link (authenticated status endpoint), and it stops working when the export expires.
+        // sees the link (POST /link, behind the step-up), and it stops working when the export expires.
         get("/v1/account/data-export/{requestId}/download") {
             val requestId = call.parameters["requestId"].orEmpty()
             val key = call.request.queryParameters["key"].orEmpty()
@@ -62,8 +71,8 @@ fun Application.configureAccountLifecycleRoutes(
             val user = authService.authenticateWithoutActivity(token)
             val request = call.receive<DeleteAccountRequestDto>()
             // SEC-1 step-up: deletion can't be undone, so a session alone is not enough.
-            authService.requireRecentAuthentication(token, user.id, request.reauth)
-            val response = accountLifecycleService.deleteAccount(user.id, request.confirmation)
+            val verifiedAddress = authService.requireRecentAuthentication(token, user.id, request.reauth)
+            val response = accountLifecycleService.deleteAccount(user.id, request.confirmation, verifiedAddress)
             authService.invalidateCachedSessionsForUser(user.id)
             authService.endPresence(user.id)
             call.respond(response)

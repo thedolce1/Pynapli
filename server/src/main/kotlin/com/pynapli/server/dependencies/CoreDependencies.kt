@@ -209,21 +209,6 @@ internal fun buildCoreDependencies(
             broadcaster = presenceBroadcaster,
             broadcastSurfaces = presenceBroadcastSurfaces,
         )
-    // After the presence objects: a deletion while online tells the surfaces that showed the member.
-    val accountLifecycleService =
-        AccountLifecycleService(
-            repository = accountLifecycleRepository,
-            exportStorage = accountExportStorage,
-            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
-            presenceEligibilityLoss =
-                com.pynapli.server.presence.PresenceEligibilityLossNotifier(
-                    eligibility = presenceSurfaceEligibility,
-                    presenceService = presenceService,
-                    broadcaster = presenceBroadcaster,
-                    scope = backgroundScope,
-                    hidesFromAnyone = { userId -> database.dataSource.hidesFromAnyone(userId) },
-                ),
-        )
     // Plan G2: every authenticated request (and a socket opening) marks the caller online. The
     // in-memory claim keeps it to one Redis + one DB write per user a minute, and the write runs off
     // the request so a slow Redis never delays an unrelated call.
@@ -306,6 +291,28 @@ internal fun buildCoreDependencies(
             launchResetWork = { work -> backgroundScope.launch { work() } },
             rateLimitService = rateLimitService,
             onSessionsRevoked = authService::invalidateCachedSessionsForUser,
+        )
+    // After the presence objects: a deletion while online tells the surfaces that showed the member.
+    // After the reset mailer and the rate limiter: SEC-1 export/deletion notices and the export budget.
+    val accountLifecycleService =
+        AccountLifecycleService(
+            repository = accountLifecycleRepository,
+            exportStorage = accountExportStorage,
+            revokeAppleGrants = appleGrantRevoker?.let { revoker -> revoker::revokeLater },
+            presenceEligibilityLoss =
+                com.pynapli.server.presence.PresenceEligibilityLossNotifier(
+                    eligibility = presenceSurfaceEligibility,
+                    presenceService = presenceService,
+                    broadcaster = presenceBroadcaster,
+                    scope = backgroundScope,
+                    hidesFromAnyone = { userId -> database.dataSource.hidesFromAnyone(userId) },
+                ),
+            rateLimitService = rateLimitService,
+            securityNotices =
+                com.pynapli.server.auth.AccountSecurityNotices(
+                    mailer = passwordRecoveryService.mailer,
+                    launchBackground = { work -> backgroundScope.launch { work() } },
+                ),
         )
     val signedInDevicesService =
         SignedInDevicesService(

@@ -207,6 +207,18 @@ internal class JdbcAuthSessionActions(
                 }
         }
 
+    // Access expiry deliberately ignored (SEC-1 review): only the request limiter's key uses this.
+    suspend fun findRateLimitUserId(accessTokenHash: String): UUID? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT user_id FROM user_sessions WHERE access_token_hash = ? AND revoked_at IS NULL AND refresh_expires_at > now()",
+                ).use { statement ->
+                    statement.setString(1, accessTokenHash)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("user_id", UUID::class.java) else null }
+                }
+        }
+
     suspend fun findRefreshReplay(previousRefreshTokenHash: String): RefreshReplayRecord? =
         withContext(Dispatchers.IO) {
             dataSource.connection.use { connection ->

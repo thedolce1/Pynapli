@@ -35,6 +35,19 @@ internal class AuthRateLimitGuard(
     }
 
     /**
+     * Counts one [action] for [subject] and answers whether it was still within budget, without
+     * throwing: for a budget whose answer must not change the response (SEC-1 reset-code issuance).
+     * True when no limiter is wired.
+     */
+    suspend fun allows(
+        action: String,
+        subject: String,
+    ): Boolean {
+        val limiter = rateLimitService ?: return true
+        return limiter.checkSubject(subject, action, fallbackOnOutage = true).allowed
+    }
+
+    /**
      * Runs before a sign-in's password check. Only failed attempts are counted (see
      * [recordLoginFailure]), and the hard limit is per account *and* client address, so someone on
      * another network can't lock the real user out by failing on purpose; guessing from one address

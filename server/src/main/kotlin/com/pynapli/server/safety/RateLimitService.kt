@@ -165,12 +165,14 @@ class RateLimitService(
                 // like failed sign-ins, so someone elsewhere can't use up the owner's. Each request sends
                 // an email; a handful an hour covers a mistyped inbox.
                 RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET, limit = 5, windowSeconds = ONE_HOUR_SECONDS),
-                // Guessing a 6-digit code: each code also allows only 5 checks, spent atomically.
+                // Checking an 8-digit code: each code also allows only 5 checks, spent atomically, and only
+                // on the request handle it was issued to.
                 RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY, limit = 15, windowSeconds = ONE_HOUR_SECONDS),
-                // Per address from every network: bounds a distributed guesser per account. Short windows,
-                // so filling them can hold the real owner up for minutes, never for good.
-                RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET_ACCOUNT, limit = 10, windowSeconds = FIFTEEN_MINUTES_SECONDS),
-                RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY_ACCOUNT, limit = 20, windowSeconds = FIFTEEN_MINUTES_SECONDS),
+                // Codes issued per address from every network (SEC-1 review). Soft: past either cap the
+                // request still answers the same 2xx, it just sends no email, so the caps never tell anyone
+                // anything. Guesses per account are bounded by issued codes x 5 (at most 150 a day).
+                RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET_ISSUE_HOURLY, limit = 10, windowSeconds = ONE_HOUR_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.AUTH_PASSWORD_RESET_ISSUE_DAILY, limit = 30, windowSeconds = ONE_DAY_SECONDS),
                 // SEC-1 step-up (password re-check before linking a sign-in method, export or deletion):
                 // a stolen bearer token must not become an unlimited password oracle.
                 RateLimitPolicy(action = RateLimitedAction.AUTH_REAUTH, limit = 10, windowSeconds = ONE_HOUR_SECONDS),
@@ -291,8 +293,6 @@ class RateLimitService(
             ).associateBy { it.action }
 
         private const val ONE_MINUTE_SECONDS = 60L
-        private const val FIFTEEN_MINUTES_SECONDS = 15L * 60L
-
         private const val ONE_HOUR_SECONDS = 3_600L
         private const val ONE_DAY_SECONDS = 86_400L
         private const val NUDGE_COOLDOWN_SECONDS = 60L
@@ -313,8 +313,8 @@ object RateLimitedAction {
     const val AUTH_REFRESH = "auth_refresh"
     const val AUTH_PASSWORD_RESET = "auth_password_reset"
     const val AUTH_PASSWORD_RESET_VERIFY = "auth_password_reset_verify"
-    const val AUTH_PASSWORD_RESET_ACCOUNT = "auth_password_reset_account"
-    const val AUTH_PASSWORD_RESET_VERIFY_ACCOUNT = "auth_password_reset_verify_account"
+    const val AUTH_PASSWORD_RESET_ISSUE_HOURLY = "auth_password_reset_issue_hourly"
+    const val AUTH_PASSWORD_RESET_ISSUE_DAILY = "auth_password_reset_issue_daily"
     const val AUTH_REAUTH = "auth_reauth"
     const val AUTH_PASSWORD_CHANGE = "auth_password_change"
     const val REPORT = "report"

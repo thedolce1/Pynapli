@@ -84,6 +84,15 @@ interface AuthRepository {
 
     /** The account's email-and-password sign-in, if it has one (social-only accounts don't). */
     suspend fun findPasswordHash(userId: UUID): PasswordHash?
+
+    /**
+     * SEC-1 review, rate-limit keying only: the user behind [accessTokenHash] when it belongs to an
+     * unrevoked session whose refresh token is still live, *ignoring the access token's expiry*, so a
+     * genuine but expired bearer counts against its member's budget instead of the anonymous one. Never
+     * authenticates anything. Null for a token that matches no live session. The default (test fakes)
+     * resolves nothing.
+     */
+    suspend fun findRateLimitUserId(accessTokenHash: String): UUID? = null
 }
 
 /** A refresh token a rotation consumed: its session, and when the consumed token's replay grace ended. */

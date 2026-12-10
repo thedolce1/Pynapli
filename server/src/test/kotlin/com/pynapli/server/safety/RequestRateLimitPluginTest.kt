@@ -177,6 +177,30 @@ class RequestRateLimitPluginTest {
         }
 
     @Test
+    fun refreshIsNeverHeldByTheAnonymousCeilingButStillCountsPerIp() =
+        testApplication {
+            val repository = CountingRepository()
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1, resolveUserId = { null })
+                routing {
+                    post("/v1/auth/refresh") { call.respond("ok") }
+                    get("/v1/anything") { call.respond("ok") }
+                }
+            }
+
+            // SEC-1 review: a crowd behind one NAT filling the anonymous ceiling must still be able to
+            // refresh; refresh has its own AUTH_REFRESH budget in the service.
+            repeat(120) { client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.41") } }
+            assertEquals(HttpStatusCode.TooManyRequests, client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.41") }.status)
+            repeat(5) {
+                assertEquals(HttpStatusCode.OK, client.post("/v1/auth/refresh") { header(HttpHeaders.XForwardedFor, "198.51.100.41") }.status)
+            }
+            // GLOBAL_IP still sees every refresh.
+            assertTrue(repository.counts.keys.any { it.contains("global_ip") })
+        }
+
+    @Test
     fun oversizedBodiesAreRefusedButMediaUploadsAndUnlistedRoutesPass() =
         testApplication {
             application {

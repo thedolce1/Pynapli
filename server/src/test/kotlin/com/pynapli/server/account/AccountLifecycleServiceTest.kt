@@ -111,7 +111,7 @@ class AccountLifecycleServiceTest {
         }
 
     @Test
-    fun liveReadyExportKeepsItsLink() =
+    fun liveReadyExportKeepsItsLinkButOnlyTheSteppedUpLinkCallHandsItOut() =
         runBlocking {
             val service =
                 AccountLifecycleService(
@@ -119,10 +119,27 @@ class AccountLifecycleServiceTest {
                     clock = Clock.fixed(EXPORT_EXPIRES_AT.minusSeconds(60), ZoneOffset.UTC),
                 )
 
+            // SEC-1 review: the status read never carries the link (a stolen session alone sees status only).
             val status = assertNotNull(service.latestDataExportRequest(EXPORT_OWNER))
-
             assertEquals("ready", status.status)
-            assertEquals(readyExport().downloadUrl, status.downloadUrl)
+            assertNull(status.downloadUrl)
+
+            val link = service.dataExportLink(EXPORT_OWNER)
+            assertEquals("ready", link.status)
+            assertEquals(readyExport().downloadUrl, link.downloadUrl)
+        }
+
+    @Test
+    fun aLapsedExportHasNoLinkToHandOut() =
+        runBlocking {
+            val service =
+                AccountLifecycleService(
+                    repository = FakeAccountLifecycleRepository(latestExport = readyExport()),
+                    clock = Clock.fixed(EXPORT_EXPIRES_AT, ZoneOffset.UTC),
+                )
+
+            val error = assertFailsWith<AccountLifecycleException> { service.dataExportLink(EXPORT_OWNER) }
+            assertEquals("EXPORT_NOT_FOUND", error.code)
         }
 
     @Test

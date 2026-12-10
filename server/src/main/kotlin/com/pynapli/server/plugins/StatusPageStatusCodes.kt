@@ -7,6 +7,8 @@ internal fun accountLifecycleStatusFor(code: String): HttpStatusCode =
         "ACCOUNT_ALREADY_DELETED" -> HttpStatusCode.Conflict
         "INVALID_ACCOUNT_DELETE_CONFIRMATION" -> HttpStatusCode.BadRequest
         "EXPORT_NOT_FOUND" -> HttpStatusCode.NotFound
+        // SEC-1 review: DATA_EXPORT is charged in the service, after the step-up.
+        "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         else -> HttpStatusCode.BadRequest
     }
 

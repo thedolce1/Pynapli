@@ -13,12 +13,15 @@ import com.pynapli.server.auth.social.configureSocialAuthRoutes
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.safety.RateLimitService
+import com.pynapli.server.testsupport.CountingRateLimitRepository
 import com.pynapli.server.testsupport.FakeIdentityProvider
 import com.pynapli.server.testsupport.FakeIdentityProvider.Companion.str
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.QueuedSignupWork
 import com.pynapli.server.testsupport.signUpVerified
 import com.pynapli.server.testsupport.testGenderLockFingerprints
+import com.pynapli.shared.network.dto.AccountDataExportDto
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.DataExportRequestDto
 import com.pynapli.shared.network.dto.DeleteAccountRequestDto
@@ -28,6 +31,7 @@ import com.pynapli.shared.network.dto.SocialNonceDto
 import com.pynapli.shared.network.dto.SocialSignInRequestDto
 import io.ktor.client.HttpClient
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -45,6 +49,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -74,15 +79,20 @@ class ReauthIntegrationTest {
             securityNoticeMailer = notices,
         )
 
+    private val lifecycleRepository =
+        JdbcAccountLifecycleRepository(
+            dataSource,
+            ContactBlockTokens.localDevelopment(),
+            metInPersonAccountData =
+                com.pynapli.server.metinperson.MetInPersonAccountData
+                    .localDevelopment(),
+        )
+
     private val lifecycle =
         AccountLifecycleService(
-            JdbcAccountLifecycleRepository(
-                dataSource,
-                ContactBlockTokens.localDevelopment(),
-                metInPersonAccountData =
-                    com.pynapli.server.metinperson.MetInPersonAccountData
-                        .localDevelopment(),
-            ),
+            lifecycleRepository,
+            rateLimitService = RateLimitService(CountingRateLimitRepository()),
+            securityNotices = AccountSecurityNotices(notices, work::launch),
         )
 
     @BeforeTest
@@ -126,6 +136,91 @@ class ReauthIntegrationTest {
 
             assertEquals(HttpStatusCode.OK, client.delete(token, ReauthCredentialsDto(EMAIL, PASSWORD)).status)
             assertEquals(1, count("SELECT count(*) FROM users WHERE id = ? AND deleted_at IS NOT NULL", UUID.fromString(member.user.userId)))
+        }
+
+    @Test
+    fun aTypedPasswordThatApprovesAnExportOrADeletionTellsTheInbox() =
+        testApplication {
+            serve()
+            val member = authService.signUpVerified(EMAIL, PASSWORD, passwordHasher = hasher)
+
+            assertEquals(HttpStatusCode.OK, client.export(member.accessToken, ReauthCredentialsDto(" Member@Example.com ", PASSWORD)).status)
+            assertTrue(notices.sent.isEmpty(), "the notice goes off the request path")
+            work.runAll()
+            assertEquals(listOf("Member@Example.com" to "DATA_EXPORT_REQUESTED"), notices.sent)
+
+            assertEquals(HttpStatusCode.OK, client.delete(member.accessToken, ReauthCredentialsDto(EMAIL, PASSWORD)).status)
+            work.runAll()
+            assertEquals("member@example.com" to "ACCOUNT_DELETED", notices.sent.last())
+        }
+
+    @Test
+    fun aFreshSocialSignInApprovesWithoutANotice() =
+        testApplication {
+            serve()
+            val session = client.socialSignUp("g-fresh")
+            assertEquals(HttpStatusCode.OK, client.export(session.accessToken, null).status)
+            work.runAll()
+            assertTrue(notices.sent.isEmpty(), "no typed address to tell")
+        }
+
+    @Test
+    fun challengesAndWrongPasswordsNeverSpendTheExportBudget() =
+        testApplication {
+            serve()
+            val member = authService.signUpVerified(EMAIL, PASSWORD, passwordHasher = hasher)
+
+            // SEC-1 review: DATA_EXPORT (5 a day) is charged only when an export is created. Eight challenges
+            // and mistyped passwords (within AUTH_REAUTH's 10 an hour) leave all five exports available.
+            repeat(4) {
+                assertEquals("REAUTH_REQUIRED", client.export(member.accessToken, null).errorCode())
+                assertEquals("REAUTH_FAILED", client.export(member.accessToken, ReauthCredentialsDto(EMAIL, "not-the-password-1")).errorCode())
+            }
+            repeat(DATA_EXPORTS_PER_DAY) {
+                assertEquals(HttpStatusCode.OK, client.export(member.accessToken, ReauthCredentialsDto(EMAIL, PASSWORD)).status)
+            }
+            val limited = client.export(member.accessToken, ReauthCredentialsDto(EMAIL, PASSWORD))
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            assertEquals("RATE_LIMITED", limited.errorCode())
+        }
+
+    @Test
+    fun theDownloadLinkIsOnlyHandedOutBehindTheStepUp() =
+        testApplication {
+            serve()
+            val member = authService.signUpVerified(EMAIL, PASSWORD, passwordHasher = hasher)
+            val token = member.accessToken
+            val created = client.export(token, ReauthCredentialsDto(EMAIL, PASSWORD))
+            val requestId = UUID.fromString(JSON.decodeFromString(AccountDataExportDto.serializer(), created.bodyAsText()).requestId)
+
+            // Not ready yet: there is no link to hand out.
+            assertEquals(HttpStatusCode.NotFound, client.exportLink(token, ReauthCredentialsDto(EMAIL, PASSWORD)).status)
+
+            // The export worker's two steps: claim it, then store the archive.
+            assertEquals(requestId, lifecycleRepository.claimNextPendingExport(java.time.Duration.ofMinutes(10), maxAttempts = 3)?.id)
+            lifecycleRepository.markExportReady(
+                requestId = requestId,
+                downloadUrl = "https://dl.example/$requestId?key=secret",
+                completedAt = java.time.Instant.now(),
+                expiresAt = java.time.Instant.now().plus(java.time.Duration.ofDays(7)),
+            )
+
+            // A stolen session alone sees the status, never the link (finding 3).
+            val status = client.get("/v1/account/data-export") { bearerAuth(token) }
+            assertEquals(HttpStatusCode.OK, status.status)
+            val statusBody = JSON.decodeFromString(AccountDataExportDto.serializer(), status.bodyAsText())
+            assertEquals("ready", statusBody.status)
+            assertNull(statusBody.downloadUrl)
+            assertTrue("dl.example" !in status.bodyAsText())
+
+            assertEquals("REAUTH_REQUIRED", client.exportLink(token, null).errorCode())
+            assertEquals("REAUTH_FAILED", client.exportLink(token, ReauthCredentialsDto(EMAIL, "not-the-password-1")).errorCode())
+            val link = client.exportLink(token, ReauthCredentialsDto(EMAIL, PASSWORD))
+            assertEquals(HttpStatusCode.OK, link.status)
+            assertEquals(
+                "https://dl.example/$requestId?key=secret",
+                JSON.decodeFromString(AccountDataExportDto.serializer(), link.bodyAsText()).downloadUrl,
+            )
         }
 
     @Test
@@ -206,6 +301,16 @@ class ReauthIntegrationTest {
         reauth: ReauthCredentialsDto?,
     ): HttpResponse =
         post("/v1/account/data-export") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody(JSON.encodeToString(DataExportRequestDto.serializer(), DataExportRequestDto(reauth)))
+        }
+
+    private suspend fun HttpClient.exportLink(
+        token: String,
+        reauth: ReauthCredentialsDto?,
+    ): HttpResponse =
+        post("/v1/account/data-export/link") {
             bearerAuth(token)
             contentType(ContentType.Application.Json)
             setBody(JSON.encodeToString(DataExportRequestDto.serializer(), DataExportRequestDto(reauth)))
@@ -309,11 +414,21 @@ class ReauthIntegrationTest {
         ) {
             sent += email to providerName
         }
+
+        override suspend fun sendAccountSecurityNotice(
+            email: String,
+            notice: AccountSecurityNotice,
+        ) {
+            sent += email to notice.name
+        }
     }
 
     private companion object {
         val JSON = Json { ignoreUnknownKeys = true }
         const val EMAIL = "member@example.com"
         const val PASSWORD = "reauth-test-password-1"
+
+        // RateLimitService's DATA_EXPORT budget (per member, per day).
+        const val DATA_EXPORTS_PER_DAY = 5
     }
 }

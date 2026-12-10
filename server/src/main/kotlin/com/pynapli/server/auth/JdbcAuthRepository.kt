@@ -103,4 +103,6 @@ class JdbcAuthRepository(
     override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? = sessions.findSessionSignedInAt(accessTokenHash)
 
     override suspend fun findPasswordHash(userId: UUID): PasswordHash? = passwords.findPasswordHash(userId)
+
+    override suspend fun findRateLimitUserId(accessTokenHash: String): UUID? = sessions.findRateLimitUserId(accessTokenHash)
 }

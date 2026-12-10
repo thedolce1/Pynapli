@@ -53,16 +53,24 @@ data class PasswordResetRequestDto(
     val deviceId: String? = null,
 )
 
+/**
+ * [resetRequestId] (SEC-1): an opaque handle for this request, returned whether or not the address has
+ * an account. The emailed code only works together with it, so the client carries it to
+ * [PasswordResetDto]. Each request gets a new handle, bound to its own code.
+ */
 @Serializable
 data class PasswordResetRequestedDto(
     val sent: Boolean,
+    val resetRequestId: String? = null,
 )
 
+/** [resetRequestId]: the handle from [PasswordResetRequestedDto]; without it no code is accepted. */
 @Serializable
 data class PasswordResetDto(
     val email: String,
     val code: String,
     val newPassword: String,
+    val resetRequestId: String? = null,
 )
 
 @Serializable

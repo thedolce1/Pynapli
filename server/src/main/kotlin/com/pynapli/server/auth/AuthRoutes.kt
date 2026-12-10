@@ -73,16 +73,22 @@ fun Application.configureAuthRoutes(
             }
 
             passwordRecoveryService?.let { recovery ->
-                // Same answer whether or not the email has an account.
+                // Same answer whether or not the email has an account: a fresh handle either way (SEC-1).
                 post("/password/reset-request") {
                     val request = call.receive<PasswordResetRequestDto>()
-                    recovery.requestReset(request.email, request.deviceId, clientIp = call.clientIp(trustedProxyHops))
-                    call.respond(PasswordResetRequestedDto(sent = true))
+                    val resetRequestId = recovery.requestReset(request.email, request.deviceId, clientIp = call.clientIp(trustedProxyHops))
+                    call.respond(PasswordResetRequestedDto(sent = true, resetRequestId = resetRequestId))
                 }
 
                 post("/password/reset") {
                     val request = call.receive<PasswordResetDto>()
-                    recovery.resetPassword(request.email, request.code, request.newPassword, clientIp = call.clientIp(trustedProxyHops))
+                    recovery.resetPassword(
+                        resetRequestId = request.resetRequestId,
+                        email = request.email,
+                        code = request.code,
+                        newPassword = request.newPassword,
+                        clientIp = call.clientIp(trustedProxyHops),
+                    )
                     call.respond(PasswordChangedDto(changed = true))
                 }
 

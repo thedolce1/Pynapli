@@ -188,6 +188,17 @@ class AuthService(
         return credentials.email.trim()
     }
 
+    /**
+     * SEC-1 review, for the request limiter only: whose budget a bearer token counts against. A live
+     * token resolves as [authenticateWithoutActivity] does (cached, no activity); a genuine token whose
+     * access lifetime ran out still resolves to its member while the session is unrevoked and its
+     * refresh token live, so an app resuming with an expired token isn't put on the anonymous ceiling.
+     * Null for anything else (junk, revoked, signed out). Never counts as activity and never throws.
+     */
+    suspend fun rateLimitUserIdFor(accessToken: String): UUID? =
+        runCatching { authenticateWithoutActivity(accessToken).id }.getOrNull()
+            ?: runCatching { repository.findRateLimitUserId(Sha256.hash(accessToken)) }.getOrNull()
+
     suspend fun refresh(refreshToken: String): AuthSessionDto {
         rateLimitGuard.enforce(RateLimitedAction.AUTH_REFRESH, refreshToken)
         return sessionManager.refresh(refreshToken)

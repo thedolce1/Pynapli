@@ -240,7 +240,10 @@ class AuthStateHolder(
         _state.update { current -> current.copy(resetCode = value.filter(Char::isDigit).take(RESET_CODE_LENGTH), errorMessage = null) }
     }
 
-    /** Emails a 6-digit code (also used for "Send a new code"). */
+    /**
+     * Emails an 8-digit code (also used for "Send a new code"). Keeps the request's handle (SEC-1): the
+     * code only works with the request that sent it, so a new request replaces the handle.
+     */
     suspend fun requestPasswordReset() {
         val current = state.value
         if (current.isSubmitting) return
@@ -257,8 +260,9 @@ class AuthStateHolder(
                         isSubmitting = false,
                         resetCodeSent = true,
                         resetCode = "",
+                        resetRequestId = result.value.resetRequestId,
                         // Same words whether or not the address has an account.
-                        resetNotice = "If $email has a Pynapli account, a 6-digit code is on its way. It works for 30 minutes.",
+                        resetNotice = "If $email has a Pynapli account, an 8-digit code is on its way. It works for 30 minutes.",
                     )
                 }
 
@@ -270,7 +274,7 @@ class AuthStateHolder(
         val current = state.value
         if (current.isSubmitting) return
         if (current.resetCode.length != RESET_CODE_LENGTH) {
-            _state.update { it.copy(errorMessage = "Enter the 6-digit code from the email.") }
+            _state.update { it.copy(errorMessage = "Enter the 8-digit code from the email.") }
             return
         }
         // A new password: the shared rule (length + common-password list), as the server checks it.
@@ -287,6 +291,7 @@ class AuthStateHolder(
                     newPassword = current.password,
                     platform = platform,
                     appVersion = appVersion,
+                    resetRequestId = current.resetRequestId,
                     deviceId = deviceIdOrNull,
                 )
         ) {
@@ -296,6 +301,7 @@ class AuthStateHolder(
                         mode = AuthMode.SignIn,
                         password = "",
                         resetCode = "",
+                        resetRequestId = null,
                         resetCodeSent = false,
                         resetNotice = null,
                         isSubmitting = false,
@@ -341,6 +347,7 @@ class AuthStateHolder(
             showWelcome = showWelcome,
             resetCodeSent = false,
             resetCode = "",
+            resetRequestId = null,
             resetNotice = null,
             password = "",
             isSubmitting = false,
@@ -702,7 +709,8 @@ class AuthStateHolder(
         const val SOCIAL_NOT_CONFIRMED = "We couldn't confirm that sign-in. Try again."
         const val SOCIAL_TRY_AGAIN = "Sign-in didn't work. Try again."
 
-        private const val RESET_CODE_LENGTH = 6
+        // The forgot-password code only (SEC-1 review: 8 digits); the sign-up code stays 6.
+        private const val RESET_CODE_LENGTH = 8
         private const val MIN_APPEAL_REASON = 10
         private const val SESSION_ENDED_MESSAGE = "Your session ended. Please sign in again."
     }

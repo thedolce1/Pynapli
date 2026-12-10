@@ -175,6 +175,26 @@ class RefreshRotationIntegrationTest {
         }
 
     @Test
+    fun anExpiredButGenuineAccessTokenStillCountsAgainstItsMembersBudget() =
+        runBlocking<Unit> {
+            val service = authService()
+            val session = service.signUp()
+            val userId = UUID.fromString(session.user.userId)
+            assertEquals(userId, service.rateLimitUserIdFor(session.accessToken))
+
+            // SEC-1 review: past its 15 minutes the token no longer authenticates, but the request
+            // limiter still keys it to the member (not the anonymous ceiling) while the session lives.
+            clock.advance(AUTH_ACCESS_TOKEN_TTL.plusMinutes(5))
+            assertEquals("UNAUTHENTICATED", assertFailsWith<AuthException> { service.authenticateWithoutActivity(session.accessToken) }.code)
+            assertEquals(userId, service.rateLimitUserIdFor(session.accessToken))
+
+            // Junk, and a signed-out session, resolve to nobody.
+            assertEquals(null, service.rateLimitUserIdFor("never-issued-access-token"))
+            service.logout(session.accessToken)
+            assertEquals(null, service.rateLimitUserIdFor(session.accessToken))
+        }
+
+    @Test
     fun anUnknownRefreshTokenRevokesNothing() =
         runBlocking<Unit> {
             val service = authService()

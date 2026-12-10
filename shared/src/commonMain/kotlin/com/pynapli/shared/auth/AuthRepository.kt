@@ -160,16 +160,26 @@ class AuthRepository(
         deviceId: String? = null,
     ): AppResult<PasswordResetRequestedDto> = authApi.requestPasswordReset(PasswordResetRequestDto(email = email, deviceId = deviceId))
 
-    /** Sets the new password with the emailed code, then signs in with it (the reset signed out every device). */
+    /**
+     * Sets the new password with the emailed code, then signs in with it (the reset signed out every
+     * device). [resetRequestId] is the handle [requestPasswordReset] answered with (SEC-1): the code only
+     * works together with the request that sent it.
+     */
     suspend fun resetPasswordAndSignIn(
         email: String,
         code: String,
         newPassword: String,
         platform: String,
         appVersion: String,
+        resetRequestId: String?,
         deviceId: String? = null,
     ): AppResult<StoredSession> =
-        when (val reset = authApi.resetPassword(PasswordResetDto(email = email, code = code, newPassword = newPassword))) {
+        when (
+            val reset =
+                authApi.resetPassword(
+                    PasswordResetDto(email = email, code = code, newPassword = newPassword, resetRequestId = resetRequestId),
+                )
+        ) {
             is AppResult.Success -> loginEmail(email, newPassword, platform, appVersion, deviceId)
             is AppResult.Failure -> reset
         }
