@@ -59,8 +59,9 @@ Reason:
 ## Activity Screen Structure
 
 Compact header, tabs, the list, and upgrade/reveal rows where appropriate. Tabs on mobile: **Flirts**
-(default; taps, swipe likes, Pineapple Likes, notes), **Views**, **Requests**. New matches live in
-the Messages new-matches rail and are not in the Activity badge.
+(default; taps, swipe likes, Pineapple Likes, notes), **Views**, **Requests**. There is **no Matches
+tab** (founder 2026-12-09): new matches live in the Messages new-matches rail and are not in the
+Activity badge. The server keeps `tab=matches` valid for older clients only.
 
 ## Activity Row Design
 
@@ -363,7 +364,7 @@ Free users can see:
 
 - Activity counts
 - Latest visible item in some categories
-- Matches
+- Matches (in the Messages new-matches rail, not an Activity tab)
 - Partner invites
 - Album requests that require action
 - Blurred previews for older/restricted items
@@ -569,43 +570,92 @@ Use WebSocket deltas for:
 
 Do not require constant polling.
 
-If socket is unavailable:
+Built (AC-2 badges, A10): there is no feed poll. The Activity WebSocket brings each change; a delta
+refetches the selected tab only when it is for that tab, then the summary. On reconnect the client
+refetches the selected tab and the summary (HTTP is canonical). If socket is unavailable:
 
 - Fetch Activity on tab open.
-- Fetch badge counts periodically with conservative interval.
+- Fetch the summary every 60 s, only while the socket is down and the app is visible.
+
+No in-app poll (inbox, open conversation, Activity summary) runs while the app is hidden: a hidden
+browser tab, or Android/iOS in the background (onStart/onStop, startRealtime/stopRealtime report
+visibility), so a backgrounded member never keeps looking Online through a poll.
 
 ## Badge Counts
 
 Bottom nav Activity badge should show meaningful new activity, not noise.
 
-Count:
+Count (one list, `ActivityBadgeRules.BADGE_EVENT_TYPES` in `:shared`, read by the summary SQL and by
+the client's "new" marker alike):
 
-- New Likes You
-- New flirts
-- Album requests
-- Partner invites
+- New Likes You (`swipe_like`, `pineapple_like`, pre-V92 `intro_note`)
+- New flirts (`flirt`)
+- Album requests (`album_request`), only while pending
+- Partner chat invites (`partner_chat_invite`)
+- Psync invites (`psync_invite`), only while still open: the invitee has not answered and the session
+  has not lapsed (`psync_sessions.status` invited/configuring, not expired, invitee consent pending)
+- Album grants (`album_granted`)
 
 New matches are **not** in the Activity badge. Activity has no Matches tab (matches live in the
 Messages new-matches rail), so no client ever loads a match row to mark it seen; counting it would
 leave the badge stuck. A new match is announced by the full-screen match moment (once per person
 per match, `match_celebrations`), the match push (`target: messages`) and the new-matches rail.
 
+### Badge and seen rules (AC-2 badges, built 2026-12-10)
+
+Tinder's behaviour: the nav badge appears for new badge-worthy activity, clears when the member
+opens the tab it belongs to, gated rows included (founder Q4), and is right again after a
+reconnect.
+
+- **Seen is a tab watermark.** The first page of `GET /v1/activity` carries `seenThrough`, the newest
+  stored row of that tab, gated rows included. Opening a tab sends it back:
+  `POST /v1/activity/seen {tab, through}`. The server marks every row of the tab's seen types up to
+  `through` (clamped to now) seen and returns no ids and no count (`markedCount` 0), so a capped plan
+  never learns how many gated people it cleared. A row that arrives after the page was read has a later
+  time and stays unseen. Flirts also clears pre-V92 Intro Notes (they badge as likes but list under All).
+  The `{eventIds}` form stays for older clients.
+- **Couple cards.** A "liked you together" card carries its lead event's id. Seen and dismiss on that
+  id also reach the folded partner event (same recipient, actor = the lead's pair user, same
+  `pairSessionId`), so the badge never sticks at +1 and dismiss removes the whole card.
+- **When the client marks seen.** Opening Activity, switching tabs, coming back to Activity, and a push
+  or banner deep link (`selectTab(force = true)`, which refetches even the tab already showing). While
+  Activity is in front of a visible app, a silent refresh that moves the watermark marks it too, so a
+  row that arrives while the member is looking never badges. A background refresh with Activity not
+  in front marks nothing. loadMore marks nothing (page 1's watermark already covers older rows).
+- **Refresh keeps what is loaded.** A refresh merges page 1 into the list: older loaded rows keep their
+  place and cursor, so a delta with page 2 loaded keeps both pages. On a capped plan (or when page 1
+  is the whole tab) the list is replaced, so reveals never accumulate. A loadMore that raced a refresh
+  is dropped. Each tab keeps its last page set, so switching back shows it at once and refreshes behind
+  it (no skeleton).
+- **In-app banner.** It fires only when the summary's `latestBadgeOccurredAt` rises past the highest
+  seen this session, from a realtime delta, a reconnect or the socket-down summary poll. Never from the
+  first summary after sign-in or cold start, a tab switch, loadMore or a resume from the background
+  (the push already told the member), and never while Activity is in front. It names the actor only
+  when the row came in with the refresh of the tab showing (a delta carries no actor; a gated row is
+  never served); otherwise count-free copy that names nobody ("Someone liked you"). Views never badge,
+  so they never banner. Psync copy: "invited you to Psync". The Activity notification setting decides
+  whether it shows.
+
 Current backend behavior:
 
-- `badgeCount` includes unseen flirts, likes, pending album requests, and partner chat invites.
+- `badgeCount` includes unseen flirts, likes, pending album requests, partner chat invites, open Psync
+  invites and album grants (`JdbcActivitySummarySql.BADGE_COUNT_COLUMNS`; parity:
+  `ActivityBadgeParityTest`).
 - Unseen `match` events are excluded from `badgeCount` and from `latestBadgeOccurredAt`.
   `matchCount` stays in the summary DTO for already-installed clients and is always `0`.
 - Profile views are not included in `badgeCount`.
 - `profileViewCount` is returned separately for in-screen Viewed-list copy.
 - Badge counts honor dismiss, block, actor risk, actor visibility, incognito, and Viewed-list opt-out rules.
-- `seen_at` is set only through the seen endpoint for event IDs owned by the authenticated user; cross-user IDs are ignored.
+- `seen_at` is set only through the seen endpoint, for the authenticated user's own rows (a tab
+  watermark, or event IDs; cross-user IDs are ignored).
 - Re-aggregated flirts/profile views/album requests become unread again only when the cooldown allows a meaningful new count.
 
 Current client behavior:
 
 - Bottom-nav Activity badge uses the server `badgeCount`.
-- Opening Activity, switching Activity tabs, or loading another visible page marks only those loaded rows as seen, then refreshes the summary badge.
-- Background Activity feed refresh does not mark rows seen.
+- Opening Activity or switching Activity tabs marks the tab seen through its watermark, then refreshes
+  the summary badge ("Badge and seen rules" above).
+- Background Activity feed refresh marks rows seen only while Activity is in front of a visible app.
 - Summary refresh runs independently of full feed refresh so badge behavior does not depend on the currently selected Activity tab or revealed feed page.
 - Logout resets local Activity feed and summary state.
 
@@ -723,7 +773,18 @@ Avoid:
 - [x] Activity summary/badge endpoint exists.
 - [x] Bottom-nav Activity badge consumes the server summary endpoint.
 - [x] Activity read/seen endpoint exists.
-- [x] Activity badge clears only for loaded visible rows.
+- [x] Opening a tab clears its part of the badge, gated rows included, through a server watermark
+  that returns no count (AC-2 badges, A5). Proof: `ActivitySeenWatermarkIntegrationTest` (a Free
+  member with gated likes reaches badge 0 after opening Flirts).
+- [x] Seen and dismiss on a couple card reach both likes (A7). Proof: `ActivitySeenWatermarkIntegrationTest`,
+  `PairLikeFoldTest`.
+- [x] One badge list for the server summary and the client "new" marker, with open Psync invites and
+  album grants (A16). Proof: `ActivityBadgeParityTest`, `ActivityStateHolderTest`.
+- [x] The in-app banner comes only from a delta, reconnect or socket-down poll raising the newest badge
+  time; never on tab switch, loadMore, sign-in, cold start or resume, never while Activity is in front
+  (A6). A refresh keeps loaded pages (A9), tabs are cached (A23), deep links force a refetch and rows
+  arriving on screen are marked seen (A11), polls stop while the app is hidden and the feed poll is gone
+  (A10). Proof: `ActivityStateHolderTest`, `ActivityScreenInteractionTest`, `AppPollingTest`.
 - [x] Activity rows visually distinguish unseen badge-worthy rows.
 - [x] Activity has a connected Android QA harness for the real installed app path.
 - [x] Activity is not a message inbox.

@@ -245,6 +245,53 @@ function Get-ActivitySeenCount {
     return [int]$value
 }
 
+# AC-2 badges (A5): the dev viewer is Select; the Free-plan step lapses that subscription for a moment and
+# puts it back afterwards (the server's entitlement cache holds a plan for 5 s).
+function Set-DevViewerSelectActive {
+    param([bool]$Active)
+
+    $sql = if ($Active) {
+        "UPDATE subscriptions SET status = 'active', current_period_end = now() + interval '30 days', updated_at = now() WHERE platform = 'dev' AND external_subscription_id = 'dev-select-viewer';"
+    } else {
+        "UPDATE subscriptions SET status = 'expired', current_period_end = now() - interval '1 minute', updated_at = now() WHERE platform = 'dev' AND external_subscription_id = 'dev-select-viewer';"
+    }
+    Invoke-DevSql $sql | Out-Null
+}
+
+# Three fresh likes for the viewer: on Free only the newest is revealed, the other two are gated.
+function Add-GatedLikes {
+    $hashes = @{
+        viewer = Get-Sha256Base64Url "dev@pynapli.local"
+        jules = Get-Sha256Base64Url "jules@pynapli.local"
+        rae = Get-Sha256Base64Url "rae@pynapli.local"
+        noa = Get-Sha256Base64Url "noa@pynapli.local"
+    }
+    $sql = @"
+INSERT INTO activity_events (
+    id, recipient_user_id, actor_user_id, event_type, target_user_id, aggregate_count,
+    first_occurred_at, last_counted_at, occurred_at, updated_at, seen_at, metadata
+)
+SELECT v.id, viewer.id, actor.id, 'swipe_like', viewer.id, 1, now() - v.age, now() - v.age, now() - v.age, now(), NULL, '{}'::jsonb
+FROM (VALUES
+    ('00000000-0000-0000-0000-000000009721'::uuid, '$($hashes.jules)', interval '1 minute'),
+    ('00000000-0000-0000-0000-000000009722'::uuid, '$($hashes.rae)', interval '2 minutes'),
+    ('00000000-0000-0000-0000-000000009723'::uuid, '$($hashes.noa)', interval '3 minutes')
+) AS v(id, actor_hash, age)
+JOIN users actor ON actor.email_hash = v.actor_hash
+JOIN users viewer ON viewer.email_hash = '$($hashes.viewer)'
+ON CONFLICT (id) DO UPDATE
+SET occurred_at = EXCLUDED.occurred_at, updated_at = now(), seen_at = NULL, deleted_at = NULL, visibility_status = 'visible';
+"@
+    Invoke-DevSql $sql | Out-Null
+}
+
+# Unseen badge-worthy Flirts rows (ActivityBadgeRules: flirts and likes): what the Flirts tab adds to badgeCount.
+function Get-UnseenFlirtsBadgeRows {
+    $viewerHash = Get-Sha256Base64Url "dev@pynapli.local"
+    $sql = "SELECT COUNT(*) FROM activity_events ae JOIN users u ON u.id = ae.recipient_user_id WHERE u.email_hash = '$viewerHash' AND ae.event_type IN ('flirt', 'swipe_like', 'pineapple_like', 'intro_note') AND ae.seen_at IS NULL AND ae.deleted_at IS NULL AND ae.visibility_status = 'visible';"
+    return [int](Invoke-DevSql $sql)
+}
+
 function Start-App {
     $component = "$PackageName/$LaunchActivity"
     Grant-QaNotificationPermission -PackageName $PackageName
@@ -411,6 +458,43 @@ if ($seenCount -lt 4) {
 }
 Write-Host "[ok] Activity loaded rows marked seen in backend: $seenCount"
 
+# AC-2 badges (A5): a Free member who opens Flirts with gated likes gets badgeCount 0 for Flirts. The tab
+# watermark marks every row up to the newest one served, gated rows included (before AC-2 the client could
+# only mark the one revealed id, and the badge stuck at 2).
+Write-Host "[step] Free plan: open Flirts with gated likes"
+$freeGatedVisible = $null
+$freeUnseenAfter = $null
+Set-DevViewerSelectActive $false
+try {
+    Add-GatedLikes
+    if ((Get-UnseenFlirtsBadgeRows) -lt 3) { throw "Free-plan seed did not leave 3 unseen likes." }
+    Start-Sleep -Seconds 6
+    Tap-ActivityTabText "Views"
+    Wait-ForAnyText @("Maya", "viewed you") 20 | Out-Null
+    Tap-ActivityTabText "Flirts"
+    Start-Sleep -Milliseconds 1500
+    $freeXml = Dump-Ui "07_activity_flirts_free" -Keep
+    Assert-NoAppErrorText $freeXml "Free-plan Flirts"
+    $script:Screenshots.flirtsFree = Save-Screen "07_activity_flirts_free"
+    $freeGatedVisible = @("Jules", "Rae", "Noa" | Where-Object { $null -ne (Find-NodeByText $freeXml $_) }).Count
+    if ($freeGatedVisible -gt 1) {
+        Write-Warning "Free-plan step: $freeGatedVisible of the 3 new likers are named, so the viewer is not on Free (a linked partner's plan?). The watermark is still checked; gating is not."
+    }
+
+    $freeDeadline = (Get-Date).AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 800
+        $freeUnseenAfter = Get-UnseenFlirtsBadgeRows
+        if ($freeUnseenAfter -eq 0) { break }
+    } while ((Get-Date) -lt $freeDeadline)
+    if ($freeUnseenAfter -ne 0) {
+        throw "Free plan: opening Flirts left $freeUnseenAfter badge-worthy rows unseen (gated likes must clear too)."
+    }
+    Write-Host "[ok] Free plan: Flirts badge rows 0 after opening Flirts with gated likes"
+} finally {
+    Set-DevViewerSelectActive $true
+}
+
 Write-Summary @{
     passed = $true
     baseUrl = $BaseUrl
@@ -418,6 +502,8 @@ Write-Summary @{
     packageName = $PackageName
     apk = $apk.FullName
     seenCount = $seenCount
+    freePlanFlirtsUnseenAfterOpen = $freeUnseenAfter
+    freePlanNamedLikers = $freeGatedVisible
     visualSignatures = $script:VisualSignatures
     screenshots = $script:Screenshots
 }

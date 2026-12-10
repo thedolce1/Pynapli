@@ -625,23 +625,40 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
 ### Activity
 
 - Tabs: `all`, `views`, `flirts` (taps, swipe likes, Pineapple Likes, notes), `matches`, `requests`
-  (album access, partner/Psync/Tonight invites). The mobile app no longer uses the `matches` tab.
+  (album access, partner/Psync/Tonight invites). No client has a Matches tab (new matches live in the
+  Messages rail); `matches` stays valid for older clients only.
 - Cursors are signed and viewer/tab-scoped. The reveal (Free 1, Social 10, Select all) is worked out on
   every page from the tab's newest rows, so it stays the same across pages (AC-2).
 - The reveal applies to `flirts` and `views`, and to the like, flirt and view rows of `all`. `requests`
   and `matches` are never gated on any plan: `gatedCount` 0 and `revealLimit` null. A dismissed row keeps
   its place in the reveal, so dismissing never reveals the next person (ACTIVITY_SPEC "What the reveal
   cap applies to").
-- The summary applies the same visibility/block/risk filters as the feed. `badgeCount` excludes
-  profile views (`profileViewCount` is separate) and matches (no Activity tab shows them, so they
-  could never be marked seen; `matchCount` is kept for installed clients and is always `0`).
-  `latestBadgeOccurredAt` follows the same set. If the recipient disables Viewed lists, view rows
-  disappear from their feed and count.
+- The summary applies the same visibility/block/risk filters as the feed. `badgeCount` counts the
+  unseen rows of one list, `ActivityBadgeRules.BADGE_EVENT_TYPES` in `:shared`: flirts, likes
+  (`swipe_like`, `pineapple_like`, `intro_note`), pending album requests, partner chat invites, open
+  Psync invites (invitee has not answered, session not lapsed) and album grants. It excludes profile
+  views (`profileViewCount` is separate) and matches (no Activity tab shows them; `matchCount` is kept
+  for installed clients and is always `0`). `latestBadgeOccurredAt` follows the same set. If the
+  recipient disables Viewed lists, view rows disappear from their feed and count.
+- `GET /v1/activity` first page (no cursor) carries `seenThrough`: the newest stored row of the tab,
+  gated rows included (a timestamp only; later pages send null).
+- `POST /v1/activity/seen` (AC-2 badges, 2026-12-10) has two forms on one route:
+  - **Tab watermark** `{tab, through}`: `through` is the feed's `seenThrough`. Marks every row of the
+    tab's types (`flirts` also clears pre-V92 `intro_note`; `all` clears every type) that occurred at
+    or before `through`, clamped to now, seen, gated rows included. Responds `{markedCount: 0}` always:
+    no ids and no count, so a capped plan never learns how many gated rows it cleared. A malformed or
+    missing `through` is `400 INVALID_ACTIVITY_SEEN_THROUGH`; an unknown tab `400 INVALID_ACTIVITY_TAB`.
+  - **Ids** `{eventIds}` (older clients, max 100): marks those rows; a couple card's lead id also marks
+    the folded partner event. `markedCount` counts only the ids sent.
+- `POST /v1/activity/{eventId}/dismiss` on a couple card's lead id also removes the folded partner
+  event (same recipient, actor = the lead's pair user, same `pairSessionId`).
 - Album-request respond and dismiss only act on the recipient's own rows.
 - Match and partner-invite CTAs use server-provided ids (`matchId`, `conversationId`); **clients never
   invent a conversation from an Activity row.**
 - `/v1/activity/stream` sends `ActivityDeltaDto` invalidation hints for the authenticated recipient
-  only. Clients refetch after a delta and **don't mark background-refreshed rows seen**.
+  only. Clients refetch after a delta (the selected tab only when the delta is for it, then the
+  summary) and refetch both on reconnect. A background refresh marks the tab seen only while Activity
+  is in front of a visible app (ACTIVITY_SPEC "Badge and seen rules").
 - Activity is not Messages.
 
 #### Push payloads (anonymous actor kinds)
