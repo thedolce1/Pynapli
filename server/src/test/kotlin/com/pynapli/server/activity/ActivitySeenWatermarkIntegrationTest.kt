@@ -47,7 +47,8 @@ class ActivitySeenWatermarkIntegrationTest {
             val member = person("member")
             repeat(3) { index -> event(member, person("liker-$index"), "swipe_like", minutesAgo = 1L + index) }
             event(member, person("flirter"), "flirt", minutesAgo = 5)
-            assertEquals(4, activity.getActivitySummary(member).badgeCount)
+            // Capped counts: the revealed like, plus 1 for every gated row together.
+            assertEquals(2, activity.getActivitySummary(member).badgeCount)
 
             val flirts = activity.listActivity(member, tabText = "flirts")
             assertEquals(1, flirts.items.size, "Free reveals one")
@@ -88,7 +89,8 @@ class ActivitySeenWatermarkIntegrationTest {
             // A pre-V92 Intro Note lists under All only but badges as a like: opening Flirts clears it too.
             event(member, person("noter"), "intro_note", minutesAgo = 12)
             val through = assertNotNull(activity.listActivity(member, tabText = "flirts").seenThrough)
-            event(member, person("late-liker"), "swipe_like", minutesAgo = 0)
+            // Stamped by the database clock after the read, as a real like is.
+            eventNow(member, person("late-liker"), "swipe_like")
 
             activity.markActivityTabSeen(member, "flirts", through)
 
@@ -256,6 +258,25 @@ class ActivitySeenWatermarkIntegrationTest {
         )
         return id
     }
+
+    private fun eventNow(
+        recipient: UUID,
+        actor: UUID,
+        type: String,
+    ) = exec(
+        """
+        INSERT INTO activity_events (
+            id, recipient_user_id, actor_user_id, event_type, target_user_id, aggregate_count,
+            first_occurred_at, last_counted_at, occurred_at, updated_at, metadata
+        )
+        VALUES (?, ?, ?, ?, ?, 1, now(), now(), now(), now(), '{}'::jsonb)
+        """.trimIndent(),
+        UUID.randomUUID(),
+        recipient,
+        actor,
+        type,
+        recipient,
+    )
 
     private fun isSeen(eventId: UUID): Boolean = flag("SELECT seen_at IS NOT NULL FROM activity_events WHERE id = ?", eventId)
 

@@ -8,6 +8,7 @@ import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -16,6 +17,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class ActivityStateHolderTest {
     @Test
@@ -332,16 +335,42 @@ class ActivityStateHolderTest {
         }
 
     @Test
-    fun aCappedPlansRefreshReplacesTheListSoRevealsNeverAccumulate() {
-        val old = activityEvent(eventId = "like-old", type = "swipe_like", occurredAt = "2026-05-01T17:00:00Z")
-        val fresh = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")
+    fun aRefreshRefetchesAsDeepAsTheRowsLoadedAndReplacesTheList() =
+        runTest {
+            // A9: a refresh is canonical. 35 rows loaded over two pages: the refresh asks for 35, and what it
+            // serves replaces the list, so a row gone on the server (blocked, dismissed elsewhere) leaves too.
+            val page1 = (1..30).map { activityEvent(eventId = "like-$it", type = "swipe_like") }
+            val page2 = (31..35).map { activityEvent(eventId = "like-$it", type = "swipe_like") }
+            val repository =
+                FakeActivityFeedRepository(
+                    results =
+                        mutableListOf(
+                            AppResult.Success(ActivityFeedUi(items = page1, nextCursor = "page-2")),
+                            AppResult.Success(ActivityFeedUi(items = page2, nextCursor = "page-3")),
+                        ),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.load()
+            stateHolder.loadMore()
+            assertEquals(35, stateHolder.state.value.items.size)
 
-        val merged = mergeRefreshedPage(listOf(old), "page-2", ActivityFeedUi(items = listOf(fresh), nextCursor = "next", revealLimit = 1))
+            val newLike = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T18:00:00Z")
+            // like-20 was blocked meanwhile; the server answers 35 rows with a cursor past them.
+            val fresh = listOf(newLike) + (page1 + page2).filterNot { it.eventId == "like-20" }
+            repository.result = AppResult.Success(ActivityFeedUi(items = fresh, nextCursor = "page-after-35"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
 
-        assertEquals(listOf(fresh), merged.items)
-        assertEquals("next", merged.nextCursor)
-        assertEquals(listOf(fresh), mergeRefreshedPage(listOf(old), null, ActivityFeedUi(items = listOf(fresh))).items, "page 1 is the whole tab")
-    }
+            assertEquals(35, repository.loadCalls.last().limit)
+            assertNull(repository.loadCalls.last().cursor)
+            assertEquals(fresh, stateHolder.state.value.items)
+            assertEquals("page-after-35", stateHolder.state.value.nextCursor)
+
+            // A short list still asks for a full page.
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(newLike)))
+            stateHolder.refreshSilently()
+            stateHolder.refreshSilently()
+            assertEquals(ActivityFeedUi.DEFAULT_PAGE_SIZE, repository.loadCalls.last().limit)
+        }
 
     @Test
     fun aTabLoadedBeforeShowsAtOnceAndRefreshesBehind() =
@@ -372,12 +401,24 @@ class ActivityStateHolderTest {
 
             // Cold start / sign-in: the first summary is the baseline, never a banner.
             stateHolder.refreshSummarySilently(announce = false)
+            // Each step below sees a NEWER badge time, so any of them announcing would banner.
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T17:10:00Z"))
             stateHolder.load()
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(activityEvent(eventId = "view-1")), nextCursor = "views-2"))
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T17:20:00Z"))
             stateHolder.selectTab(ActivityTabUi.Views)
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T17:30:00Z"))
             stateHolder.loadMore()
-            assertEquals(emptyList(), banners, "A6: no banner on cold start, a tab switch or loadMore")
+            assertEquals("views-2", repository.loadCalls.last().cursor, "loadMore ran")
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T17:40:00Z"))
+            stateHolder.selectTab(ActivityTabUi.Flirts)
+            // A resume re-baselines quietly.
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T17:50:00Z"))
+            stateHolder.refreshSummarySilently(announce = false)
+            assertEquals(emptyList(), banners, "A6: no banner on cold start, a load, a tab switch, loadMore or a resume")
 
             // A delta while Activity is not on screen, with a newer badge time: one banner, typed by the delta.
+            stateHolder.selectTab(ActivityTabUi.Views)
             repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
             stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
             assertEquals(listOf(ActivityBannerSignal(type = "swipe_like", item = null)), banners)
@@ -422,7 +463,7 @@ class ActivityStateHolderTest {
             stateHolder.setScreenVisible(true)
             stateHolder.load()
             stateHolder.refreshSilently()
-            assertEquals(1, repository.markSeenCalls.size, "the watermark did not move")
+            assertEquals(1, repository.markSeenCalls.size, "nothing new arrived")
 
             repository.result =
                 AppResult.Success(
@@ -436,6 +477,130 @@ class ActivityStateHolderTest {
             // A11: a row that arrives while the member is looking at the tab clears straight away.
             assertEquals(ActivityTabUi.Flirts to "2026-05-01T18:00:00Z", repository.markSeenCalls.last())
             assertEquals(2, repository.markSeenCalls.size)
+        }
+
+    @Test
+    fun theBannerNamesNobodyWhenTheServedRowIsNotTheNewBadge() =
+        runTest {
+            // A gated like arrives: the page serves only an older revealed (still unread) like, which must not be
+            // named. An equal instant written differently still names the row.
+            val olderLike = activityEvent(eventId = "like-old", type = "swipe_like", occurredAt = "2026-05-01T17:00:00Z")
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z")))
+            val stateHolder = ActivityStateHolder(repository)
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+            stateHolder.refreshSummarySilently(announce = false)
+
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(olderLike)))
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+            assertEquals(listOf(ActivityBannerSignal(type = "swipe_like", item = null)), banners, "anonymous, never the older liker")
+
+            val newLike = activityEvent(eventId = "like-new", type = "swipe_like", occurredAt = "2026-05-01T19:00:00.000Z")
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(newLike, olderLike)))
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T19:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T19:00:00Z"))
+            assertEquals(ActivityBannerSignal(type = "swipe_like", item = newLike), banners.last())
+        }
+
+    @Test
+    fun aGatedRowArrivingWhileActivityIsInFrontMarksTheTabSeen() =
+        runTest {
+            // No new row is served (the like is gated), but the badge time rose on the tab the member is looking at.
+            val shown = activityEvent(eventId = "like-1", type = "swipe_like")
+            val repository =
+                FakeActivityFeedRepository(
+                    result = AppResult.Success(ActivityFeedUi(items = listOf(shown), seenThrough = "2026-05-01T17:30:00Z")),
+                    summaryResult = AppResult.Success(summaryAt("2026-05-01T17:30:00Z")),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            stateHolder.setScreenVisible(true)
+            stateHolder.load()
+            assertEquals(1, repository.markSeenCalls.size)
+
+            repository.result = AppResult.Success(ActivityFeedUi(items = listOf(shown), seenThrough = "2026-05-01T18:00:01Z"))
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+
+            assertEquals(ActivityTabUi.Flirts to "2026-05-01T18:00:01Z", repository.markSeenCalls.last())
+            assertEquals(2, repository.markSeenCalls.size)
+
+            // Nothing new and the badge time did not rise: no seen call.
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "flirts", occurredAt = "2026-05-01T18:00:00Z"))
+            assertEquals(2, repository.markSeenCalls.size)
+        }
+
+    @Test
+    fun aSeenDeltaRefetchesOnlyTheSummaryAndNeverBanners() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z")))
+            val stateHolder = ActivityStateHolder(repository)
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+            stateHolder.refreshSummarySilently(announce = false)
+            val loadsBefore = repository.loadCalls.size
+            val summariesBefore = repository.summaryCalls
+
+            // Another device of theirs cleared the badge; meanwhile a like came in (the summary shows it).
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z").copy(badgeCount = 3))
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = ActivityBadgeRules.SEEN_DELTA_TYPE, tab = "all", occurredAt = "2026-05-01T18:00:00Z"))
+
+            assertEquals(summariesBefore + 1, repository.summaryCalls)
+            assertEquals(3, stateHolder.state.value.activityBadgeCount)
+            assertEquals(loadsBefore, repository.loadCalls.size, "no feed refetch")
+            assertEquals(emptyList(), repository.markSeenCalls, "no seen call (two devices never ping-pong)")
+            assertEquals(emptyList(), banners)
+
+            // The like's own delta still banners: the seen delta did not move the high-water.
+            stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "swipe_like", tab = "views", occurredAt = "2026-05-01T18:00:00Z"))
+            assertEquals(listOf(ActivityBannerSignal(type = "swipe_like", item = null)), banners)
+        }
+
+    @Test
+    fun aSummaryInFlightAtSignOutNeverLandsInTheNextSession() =
+        runTest {
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z").copy(badgeCount = 5)))
+            val stateHolder = ActivityStateHolder(repository)
+            val gate = CompletableDeferred<Unit>()
+            repository.summaryGate = gate
+            val inFlight = launch { stateHolder.refreshSummarySilently() }
+            testScheduler.runCurrent()
+
+            stateHolder.reset()
+            gate.complete(Unit)
+            inFlight.join()
+
+            assertEquals(0, stateHolder.state.value.activityBadgeCount, "account A's badge never shows for account B")
+            // B's first summary is still B's baseline (never a banner), not a rise over A's time.
+            repository.summaryGate = null
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.refreshSummarySilently()
+            assertEquals(emptyList(), banners)
+        }
+
+    @Test
+    fun aReconnectRacingAResumeNeverBanners() =
+        runTest {
+            val clock = TestTimeSource()
+            val repository = FakeActivityFeedRepository(summaryResult = AppResult.Success(summaryAt("2026-05-01T17:00:00Z")))
+            val stateHolder = ActivityStateHolder(repository, clock)
+            val banners = mutableListOf<ActivityBannerSignal>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { stateHolder.banners.collect { banners += it } }
+            stateHolder.refreshSummarySilently(announce = false)
+
+            // Web: the laptop wakes; the reconnect summary lands before the resume one and sees what came in away.
+            stateHolder.onAppResumed()
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T18:00:00Z"))
+            stateHolder.onRealtimeReconnected()
+            assertEquals(emptyList(), banners, "A6: never on resume")
+
+            // Long after the resume, a reconnect that finds something new does banner.
+            clock += ActivityStateHolder.RESUME_QUIET_WINDOW + 1.seconds
+            repository.summaryResult = AppResult.Success(summaryAt("2026-05-01T19:00:00Z"))
+            stateHolder.onRealtimeReconnected()
+            assertEquals(listOf(ActivityBannerSignal(type = null, item = null)), banners)
         }
 
     @Test
@@ -541,9 +706,14 @@ private class FakeActivityFeedRepository(
         }
     }
 
+    // When set, loadSummary waits for it (a summary still in flight).
+    var summaryGate: CompletableDeferred<Unit>? = null
+
     override suspend fun loadSummary(): AppResult<ActivitySummaryUi> {
         summaryCalls += 1
-        return summaryResult
+        val result = summaryResult
+        summaryGate?.await()
+        return result
     }
 
     override suspend fun markTabSeen(

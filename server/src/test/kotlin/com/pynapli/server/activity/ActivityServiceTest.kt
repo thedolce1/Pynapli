@@ -168,6 +168,28 @@ class ActivityServiceTest {
         }
 
     @Test
+    fun markingATabSeenTellsTheMembersOtherDevicesWithAContentFreeDelta() =
+        runBlocking {
+            // AC-2 badges: a second device refetches its summary; the delta names no row and counts nothing.
+            val memberUserId = UUID.randomUUID()
+            val broadcaster = ActivityBroadcaster()
+            val service = ActivityService(InMemoryActivityRepository(), activityBroadcaster = broadcaster)
+
+            val received =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(1_000) { broadcaster.deltas.first() }
+                }
+
+            service.markActivityTabSeen(memberUserId, "flirts", Instant.now().toString())
+
+            val delta = received.await()
+            assertEquals(memberUserId, delta.recipientUserId)
+            assertEquals(com.pynapli.shared.activity.ActivityBadgeRules.SEEN_DELTA_TYPE, delta.type)
+            assertEquals(null, delta.eventId)
+            assertEquals("all", delta.tab, "no tab refetches its feed for it")
+        }
+
+    @Test
     fun sendFlirtRejectsSelfTarget() =
         runBlocking {
             val userId = UUID.randomUUID()

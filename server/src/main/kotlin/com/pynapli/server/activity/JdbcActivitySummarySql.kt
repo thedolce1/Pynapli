@@ -30,10 +30,17 @@ internal object JdbcActivitySummarySql {
 
     private val badgeTypes: String = sqlList(ActivityBadgeRules.BADGE_EVENT_TYPES)
 
+    private val revealedCountColumns: String =
+        listOf("flirt_count", "like_count").joinToString(",\n") { column ->
+            val types = BADGE_COUNT_COLUMNS.getValue(column)
+            "COUNT(*) FILTER (WHERE event_type IN (${sqlList(types)}) AND $BADGE_ROW AND id = ANY (?::uuid[]))::integer AS revealed_$column"
+        }
+
     val ACTIVITY_SUMMARY_QUERY =
         """
         WITH visible_events AS (
-            SELECT ae.event_type,
+            SELECT ae.id,
+                   ae.event_type,
                    ae.occurred_at,
                    ae.seen_at,
                    -- AC-2 badges (A16): pending-only badge types count only while still actionable.
@@ -117,6 +124,10 @@ internal object JdbcActivitySummarySql {
         )
         SELECT COUNT(*) FILTER (WHERE event_type = 'profile_view')::integer AS profile_view_count,
         $countColumns,
+        -- AC-2 badges (capped counts): the unseen flirts and likes inside a capped plan's reveal window (params 3, 4:
+        -- the window's event ids; empty when nothing is capped). The rest of each count is gated and reaches the
+        -- member as at most one (ActivityManagementActions).
+        $revealedCountColumns,
         MAX(occurred_at) FILTER (WHERE event_type IN ($badgeTypes) AND $BADGE_ROW) AS latest_badge_occurred_at
         FROM visible_events
         """.trimIndent()

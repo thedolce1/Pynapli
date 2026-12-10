@@ -53,17 +53,11 @@ internal object JdbcActivityMutationSql {
           AND seen_at IS NULL
         """.trimIndent()
 
-    /** AC-2 badges (A5): the feed's seenThrough, the newest stored row of the tab's types. Params: recipient, types. */
-    val NEWEST_ACTIVITY_OCCURRED_AT_QUERY =
-        """
-        SELECT MAX(occurred_at) AS newest
-        FROM activity_events
-        WHERE recipient_user_id = ?
-          AND event_type = ANY (?::text[])
-          AND visibility_status = 'visible'
-          AND deleted_at IS NULL
-          AND occurred_at <= now()
-        """.trimIndent()
+    /**
+     * AC-2 badges (A5): the feed's seenThrough, the database clock (rows are stamped with the same now()), read before
+     * the page. Never a stored row's time: that would time gated, blocked and hidden actors.
+     */
+    const val DATABASE_NOW_QUERY = "SELECT now() AS now"
 
     // Params: event id, recipient. The lead row and, for a couple card, its folded partner (A7).
     val DISMISS_ACTIVITY_EVENT_QUERY =

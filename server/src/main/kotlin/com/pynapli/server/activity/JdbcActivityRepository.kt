@@ -285,11 +285,20 @@ class JdbcActivityRepository(
             }
         }
 
-    override suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord =
+    override suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord = getActivitySummary(recipientUserId, emptySet())
+
+    override suspend fun getActivitySummary(
+        recipientUserId: UUID,
+        revealedEventIds: Set<UUID>,
+    ): ActivitySummaryRecord =
         dataSource.withConnection { connection ->
             connection.prepareStatement(JdbcActivitySql.ACTIVITY_SUMMARY_QUERY).use { statement ->
                 statement.setObject(1, recipientUserId)
                 statement.setString(2, connection.viewerTokenIfTargeted(contactBlockTokens, recipientUserId)) // hidden-from rule
+                // AC-2 badges (capped counts): the reveal window's events, for revealed_flirt_count/revealed_like_count.
+                val revealed = connection.createArrayOf("uuid", revealedEventIds.toTypedArray())
+                statement.setArray(3, revealed)
+                statement.setArray(4, revealed)
                 statement.executeQuery().use { rs ->
                     rs.next()
                     JdbcActivityRowMappers.summary(rs)
@@ -337,19 +346,15 @@ class JdbcActivityRepository(
         }
     }
 
-    override suspend fun newestActivityOccurredAt(
-        recipientUserId: UUID,
-        eventTypes: Set<String>,
-    ): java.time.Instant? {
-        if (eventTypes.isEmpty()) return null
-        return dataSource.withConnection { connection ->
-            connection.prepareStatement(JdbcActivitySql.NEWEST_ACTIVITY_OCCURRED_AT_QUERY).use { statement ->
-                statement.setObject(1, recipientUserId)
-                statement.setArray(2, connection.createArrayOf("text", eventTypes.toTypedArray()))
-                statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp("newest")?.toInstant() else null }
+    override suspend fun databaseNow(): java.time.Instant =
+        dataSource.withConnection { connection ->
+            connection.prepareStatement(JdbcActivitySql.DATABASE_NOW_QUERY).use { statement ->
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getTimestamp("now").toInstant()
+                }
             }
         }
-    }
 
     override suspend fun dismissActivityEvent(
         recipientUserId: UUID,

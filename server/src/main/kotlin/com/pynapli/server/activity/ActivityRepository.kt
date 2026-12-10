@@ -75,6 +75,16 @@ interface ActivityRepository {
 
     suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryRecord
 
+    /**
+     * AC-2 badges (capped counts): the summary, also counting the unseen flirts and likes inside a capped plan's
+     * reveal window ([revealedEventIds]; ActivitySummaryRecord.revealedFlirtCount/revealedLikeCount). Default for
+     * fakes: no row is revealed.
+     */
+    suspend fun getActivitySummary(
+        recipientUserId: UUID,
+        revealedEventIds: Set<UUID>,
+    ): ActivitySummaryRecord = getActivitySummary(recipientUserId)
+
     /** The id form of seen; a couple card's lead id also marks its folded partner (A7). Counts only [eventIds]. */
     suspend fun markActivityEventsSeen(
         recipientUserId: UUID,
@@ -91,11 +101,12 @@ interface ActivityRepository {
         through: Instant,
     ) {}
 
-    /** AC-2 badges (A5): the newest stored row of [eventTypes] (the feed's seenThrough); null when none. */
-    suspend fun newestActivityOccurredAt(
-        recipientUserId: UUID,
-        eventTypes: Set<String>,
-    ): Instant? = null
+    /**
+     * AC-2 badges (A5): the feed's seenThrough, the database clock read once before the page's list read. Rows are
+     * stamped with the same clock, so a row arriving after the read has a later time and stays unseen. Never derived
+     * from stored rows: a row-derived value would time gated, blocked or hidden actors' activity.
+     */
+    suspend fun databaseNow(): Instant = Instant.now()
 
     suspend fun dismissActivityEvent(
         recipientUserId: UUID,
@@ -186,6 +197,9 @@ data class ActivitySummaryRecord(
     // AC-2 badges (A16): a still-open Psync invite and an album grant badge too (ActivityBadgeRules).
     val psyncInviteCount: Int = 0,
     val albumGrantedCount: Int = 0,
+    // AC-2 badges (capped counts): the unseen flirts and likes inside the reveal window the summary was asked about.
+    val revealedFlirtCount: Int = 0,
+    val revealedLikeCount: Int = 0,
 ) {
     // Matches are not in the badge: Activity has no Matches tab (they live in the Messages
     // new-matches rail), so no client loads a match row to mark it seen and it would never clear.

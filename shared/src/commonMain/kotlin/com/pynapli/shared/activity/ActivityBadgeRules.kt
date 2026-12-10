@@ -38,6 +38,12 @@ object ActivityBadgeRules {
             PSYNC_INVITE,
         )
 
+    /**
+     * The realtime delta type sent to a member's own Activity sockets after they mark seen or dismiss on any device.
+     * Content-free (no ids, no counts): clients refetch the summary only, and it never banners.
+     */
+    const val SEEN_DELTA_TYPE = "seen"
+
     /** Badge types counted only while still actionable (see the class comment). */
     val PENDING_ONLY_EVENT_TYPES: Set<String> = setOf(ALBUM_REQUEST, PSYNC_INVITE)
 }

@@ -147,7 +147,7 @@ class ActivityScreenInteractionTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aDeltaWithPageTwoLoadedKeepsBothPages() =
+    fun aDeltaWithPageTwoLoadedKeepsItsDepth() =
         runComposeUiTest {
             val repository =
                 StaticActivityScreenRepository(
@@ -182,26 +182,28 @@ class ActivityScreenInteractionTest {
                     .any { it.eventId == "flirt-2" }
             }
 
-            // A new like arrives: page 1 now starts with it (and a fresh cursor of its own).
+            // A new like arrives. The refresh refetches as deep as the rows loaded (the server answers all three,
+            // with a cursor past them).
             repository.responses[ActivityRequest(ActivityTabUi.Flirts, null)] =
                 ActivityFeedUi(
                     items =
                         listOf(
                             activityEvent("flirt-new", "flirt", "Kai", occurredAt = "2026-05-19T18:00:00Z"),
                             activityEvent("flirt-1", "flirt", "Alex", occurredAt = "2026-05-19T17:30:00Z"),
+                            activityEvent("flirt-2", "flirt", "Sam", occurredAt = "2026-05-19T17:00:00Z"),
                         ),
                     nextCursor = "flirts-page-2b",
                 )
             runBlocking { stateHolder.onRealtimeDelta(ActivityDeltaDto(type = "flirt", tab = "flirts", occurredAt = "2026-05-19T18:00:00Z")) }
             waitForIdle()
 
-            // A9: both loaded pages stay, the new row on top; the tail keeps the cursor it was loaded with.
+            // A9: the refresh replaces the list (HTTP is canonical) and both loaded pages' rows are still there.
             assertEquals(
                 listOf("flirt-new", "flirt-1", "flirt-2"),
                 stateHolder.state.value.items
                     .map { it.eventId },
             )
-            assertEquals("flirts-page-3", stateHolder.state.value.nextCursor)
+            assertEquals("flirts-page-2b", stateHolder.state.value.nextCursor)
             onNodeWithText("Kai").assertExists()
             onNodeWithText("Sam").assertExists()
         }

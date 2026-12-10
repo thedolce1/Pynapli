@@ -9,7 +9,7 @@ data class ActivityFeedResponseDto(
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
     val gatedCount: Int = 0,
-    // AC-2 badges (A5): first page only. The newest row of this tab the server holds, gated rows included;
+    // AC-2 badges (A5): first page only. The server's clock, read before this page was read (never a row's time);
     // the client echoes it back as MarkActivitySeenRequestDto.through when the member opens the tab.
     val seenThrough: String? = null,
 )
@@ -24,6 +24,10 @@ data class ActivitySummaryDto(
     val albumRequestCount: Int = 0,
     val partnerInviteCount: Int = 0,
     val latestBadgeOccurredAt: String? = null,
+    // AC-2 badges (capped counts): the plan caps Likes You / Viewed Me. The counts are clamped (revealed rows count,
+    // every gated row together adds at most 1), and clients show a dot, never a number, on the Activity badge and
+    // the Likes You heart.
+    val countsCapped: Boolean = false,
 )
 
 /**

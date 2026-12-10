@@ -44,20 +44,60 @@ internal class ActivityManagementActions(
         return DismissActivityEventResponseDto(eventId = eventId.toString(), dismissed = true)
     }
 
-    suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryDto {
-        val summary = repository.getActivitySummary(recipientUserId)
+    /**
+     * [cap]: the member's plan caps Likes You / Viewed Me (ActivityFeedActions.summaryRevealCap). Then no count tells
+     * them how many gated people liked, flirted or viewed: an unseen flirt or like inside the reveal window counts as
+     * usual, and every gated one together adds exactly 1 (to its own count, and once to badgeCount). Views count up
+     * to the reveal limit, plus 1 past it.
+     */
+    suspend fun getActivitySummary(
+        recipientUserId: UUID,
+        cap: SummaryRevealCap? = null,
+    ): ActivitySummaryDto {
+        val summary =
+            if (cap == null) {
+                repository.getActivitySummary(recipientUserId)
+            } else {
+                repository.getActivitySummary(recipientUserId, cap.revealedEventIds)
+            }
+        val flirtCount = if (cap == null) summary.flirtCount else revealedPlusOne(summary.revealedFlirtCount, summary.flirtCount)
+        val likeCount = if (cap == null) summary.likeCount else revealedPlusOne(summary.revealedLikeCount, summary.likeCount)
+        val badgeCount =
+            if (cap == null) {
+                summary.badgeCount
+            } else {
+                val revealedFlirts = summary.revealedFlirtCount.coerceAtMost(summary.flirtCount)
+                val revealedLikes = summary.revealedLikeCount.coerceAtMost(summary.likeCount)
+                val anyGated = summary.flirtCount > revealedFlirts || summary.likeCount > revealedLikes
+                summary.badgeCount - summary.flirtCount - summary.likeCount + revealedFlirts + revealedLikes + if (anyGated) 1 else 0
+            }
+        val profileViewCount =
+            if (cap == null) {
+                summary.profileViewCount
+            } else {
+                summary.profileViewCount.toLong().coerceAtMost(cap.revealLimit.coerceAtLeast(0).toLong() + 1).toInt()
+            }
         return ActivitySummaryDto(
-            badgeCount = summary.badgeCount,
-            profileViewCount = summary.profileViewCount,
-            flirtCount = summary.flirtCount,
-            likeCount = summary.likeCount,
+            badgeCount = badgeCount,
+            profileViewCount = profileViewCount,
+            flirtCount = flirtCount,
+            likeCount = likeCount,
             // Kept on the wire for installed clients; matches are not counted in Activity any more.
             matchCount = 0,
             albumRequestCount = summary.albumRequestCount,
             partnerInviteCount = summary.partnerInviteCount,
             // badgeCount also counts open Psync invites and album grants (ActivityBadgeRules); no field of their own.
             latestBadgeOccurredAt = summary.latestBadgeOccurredAt?.toString(),
+            countsCapped = cap != null,
         )
+    }
+
+    private fun revealedPlusOne(
+        revealed: Int,
+        total: Int,
+    ): Int {
+        val shown = revealed.coerceAtMost(total)
+        return shown + if (total > shown) 1 else 0
     }
 
     /**

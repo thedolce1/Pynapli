@@ -79,6 +79,8 @@ private val MessagesInboxPaneWidth = 380.dp
 internal fun ColumnScope.PynapliMainContent(
     profileSurface: ProfileSurface,
     selectedTab: PynapliTab,
+    // AC-2 badges (A6, A11): something is drawn over the main content (activitySurfaceCovered).
+    activityCovered: Boolean = false,
     gridStateHolder: GridStateHolder,
     profileDetailStateHolder: ProfileDetailStateHolder,
     conversationStateHolder: ConversationStateHolder,
@@ -233,6 +235,7 @@ internal fun ColumnScope.PynapliMainContent(
                         onOpenStore = { onOpenStore(StorePaywallFocus.Plans) },
                         onOpenPsyncSession = onOpenPsyncSession,
                         appVisible = gridStateHolder.appVisible,
+                        covered = activityCovered,
                     )
                 PynapliTab.Swipe ->
                     SwipeTabContent(
@@ -623,6 +626,7 @@ private fun ColumnScope.ActivityTabContent(
     onOpenStore: () -> Unit,
     onOpenPsyncSession: ((String) -> Unit)?,
     appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>,
+    covered: Boolean,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val appSettingsState by appSettingsStateHolder.state.collectAsState()
@@ -646,7 +650,8 @@ private fun ColumnScope.ActivityTabContent(
     ActivityScreen(
         modifier = Modifier.weight(1f),
         stateHolder = activityStateHolder,
-        appVisible = appIsVisible,
+        // In front of a visible app, with nothing drawn over it (A6, A11).
+        appVisible = appIsVisible && !covered,
         distanceUnit = distanceUnit,
         onOpenStore = onOpenStore,
         onOpenMatch = { event ->
@@ -721,13 +726,15 @@ private fun ColumnScope.SwipeTabContent(
     val distanceUnit = appSettingsState.settings.distanceUnit
     // S2-6b: the heart's count is the unseen swipe likes, Pineapple Likes and intro notes (the
     // summary's likeCount), not the Activity tab badge, which also counts album requests and invites.
-    val likesYouCount =
+    val activitySummary =
         activityStateHolder
             ?.state
             ?.collectAsState()
             ?.value
             ?.summary
-            ?.likeCount ?: 0
+    val likesYouCount = activitySummary?.likeCount ?: 0
+    // AC-2 badges: on a capped plan the heart is a dot (the count is clamped server-side and never shown).
+    val likesYouDotOnly = activitySummary?.countsCapped == true
     // The Grid header's Boost control, the same composable and holder (G3-B).
     val boostControl: (@Composable () -> Unit)? =
         if (boostStateHolder != null) {
@@ -774,6 +781,7 @@ private fun ColumnScope.SwipeTabContent(
         // S2-4b "In common" on cards: the viewer's own saved tags, as the profile peek reads them.
         viewerTags = profileHubState.me?.profile?.toProfileTagSet(),
         likesYouCount = likesYouCount,
+        likesYouDotOnly = likesYouDotOnly,
         onOpenLikesYou = onOpenLikesYou,
         boostControl = boostControl,
         onBrowseGrid = onOpenGrid,
@@ -782,3 +790,16 @@ private fun ColumnScope.SwipeTabContent(
         onUseCurrentLocation = onUseCurrentLocation,
     )
 }
+
+/**
+ * AC-2 badges (A6, A11): whether a surface is drawn over the main content, so Activity (when it is the tab) is not
+ * the front surface: no row arriving now is seen, so it banners and is not marked seen.
+ */
+internal fun activitySurfaceCovered(
+    tonightOpen: Boolean,
+    psyncOpen: Boolean,
+    storeOpen: Boolean,
+    profileSheetOpen: Boolean,
+    conversationOpen: Boolean,
+    matchCelebrationOpen: Boolean,
+): Boolean = tonightOpen || psyncOpen || storeOpen || profileSheetOpen || conversationOpen || matchCelebrationOpen

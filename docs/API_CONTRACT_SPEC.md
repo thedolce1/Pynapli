@@ -640,8 +640,15 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
   views (`profileViewCount` is separate) and matches (no Activity tab shows them; `matchCount` is kept
   for installed clients and is always `0`). `latestBadgeOccurredAt` follows the same set. If the
   recipient disables Viewed lists, view rows disappear from their feed and count.
-- `GET /v1/activity` first page (no cursor) carries `seenThrough`: the newest stored row of the tab,
-  gated rows included (a timestamp only; later pages send null).
+- Capped counts: when the plan caps the reveal (`fullActivityReveal` false) the summary sets
+  `countsCapped: true` and clamps: an unseen flirt or like inside the Flirts reveal window counts, and
+  every gated one together adds exactly 1 (to `flirtCount`/`likeCount`, and once to `badgeCount`);
+  `profileViewCount` is at most the reveal limit plus 1. Clients show the Activity badge and the Likes
+  You heart as a dot, never a number, when `countsCapped`. Uncapped plans get exact counts and
+  `countsCapped: false`.
+- `GET /v1/activity` first page (no cursor) carries `seenThrough`: the server's database clock, read
+  before the page is read (never a stored row's time, so it says nothing about who acted; later pages
+  send null). A row stamped after it stays unseen when it is echoed back.
 - `POST /v1/activity/seen` (AC-2 badges, 2026-12-10) has two forms on one route:
   - **Tab watermark** `{tab, through}`: `through` is the feed's `seenThrough`. Marks every row of the
     tab's types (`flirts` also clears pre-V92 `intro_note`; `all` clears every type) that occurred at
@@ -658,7 +665,11 @@ Liking back a couple (P-3b), on Swipe and Activity routes (details under Swipe a
 - `/v1/activity/stream` sends `ActivityDeltaDto` invalidation hints for the authenticated recipient
   only. Clients refetch after a delta (the selected tab only when the delta is for it, then the
   summary) and refetch both on reconnect. A background refresh marks the tab seen only while Activity
-  is in front of a visible app (ACTIVITY_SPEC "Badge and seen rules").
+  is the uncovered front surface of a visible app (ACTIVITY_SPEC "Badge and seen rules"). After a tab
+  or id seen, a dismiss or an album-request answer, the server sends the member's own sockets a
+  content-free delta `{type: "seen", tab: "all"}` (no `eventId`, no count;
+  `ActivityBadgeRules.SEEN_DELTA_TYPE`): clients refetch only the summary, never banner on it, and never
+  mark seen in response.
 - Activity is not Messages.
 
 #### Push payloads (anonymous actor kinds)

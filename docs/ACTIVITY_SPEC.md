@@ -607,34 +607,54 @@ Tinder's behaviour: the nav badge appears for new badge-worthy activity, clears 
 opens the tab it belongs to, gated rows included (founder Q4), and is right again after a
 reconnect.
 
-- **Seen is a tab watermark.** The first page of `GET /v1/activity` carries `seenThrough`, the newest
-  stored row of that tab, gated rows included. Opening a tab sends it back:
-  `POST /v1/activity/seen {tab, through}`. The server marks every row of the tab's seen types up to
-  `through` (clamped to now) seen and returns no ids and no count (`markedCount` 0), so a capped plan
-  never learns how many gated people it cleared. A row that arrives after the page was read has a later
-  time and stays unseen. Flirts also clears pre-V92 Intro Notes (they badge as likes but list under All).
-  The `{eventIds}` form stays for older clients.
+- **Seen is a tab watermark.** The first page of `GET /v1/activity` carries `seenThrough`: the
+  database clock, read once before the page is read (rows are stamped with the same clock). It is never
+  derived from stored rows, so it cannot time a gated, blocked, contact-hidden, incognito or
+  risk-suppressed actor. Opening a tab sends it back: `POST /v1/activity/seen {tab, through}`. The
+  server marks every row of the tab's seen types up to `through` (clamped to now) seen, gated rows
+  included, and returns no ids and no count (`markedCount` 0), so a capped plan never learns how many
+  gated people it cleared. A row stamped after the read has a later time and stays unseen. Flirts also
+  clears pre-V92 Intro Notes (they badge as likes but list under All). The `{eventIds}` form stays for
+  older clients. Proof: `ActivityBadgePrivacyIntegrationTest`.
+- **Capped counts.** On a plan that caps Likes You / Viewed Me (`fullActivityReveal` false), the summary
+  never tells how many gated people acted: an unseen flirt or like inside the Flirts reveal window (the
+  same policy and window the feed reads) counts as usual, and every gated one together adds exactly 1, to
+  `likeCount`/`flirtCount` and once to `badgeCount`. `profileViewCount` reads at most the reveal limit
+  plus 1. The summary says `countsCapped: true`, and clients then draw the Activity nav badge and the
+  Likes You heart as a dot, never a number. Pre-V92 Intro Notes sit outside the Flirts window, so they
+  count as gated. Proof: `ActivityBadgePrivacyIntegrationTest` (1 revealed + 7 gated likes read 2).
+- **Other devices.** After a tab or id seen, a dismiss or an album answer, the server sends the member's
+  own Activity sockets a content-free delta (`type: "seen"`, tab `all`, no ids, no counts). Clients
+  refetch only the summary; it never banners, never refetches a feed and never marks seen.
 - **Couple cards.** A "liked you together" card carries its lead event's id. Seen and dismiss on that
   id also reach the folded partner event (same recipient, actor = the lead's pair user, same
   `pairSessionId`), so the badge never sticks at +1 and dismiss removes the whole card.
 - **When the client marks seen.** Opening Activity, switching tabs, coming back to Activity, and a push
   or banner deep link (`selectTab(force = true)`, which refetches even the tab already showing). While
-  Activity is in front of a visible app, a silent refresh that moves the watermark marks it too, so a
-  row that arrives while the member is looking never badges. A background refresh with Activity not
-  in front marks nothing. loadMore marks nothing (page 1's watermark already covers older rows).
-- **Refresh keeps what is loaded.** A refresh merges page 1 into the list: older loaded rows keep their
-  place and cursor, so a delta with page 2 loaded keeps both pages. On a capped plan (or when page 1
-  is the whole tab) the list is replaced, so reveals never accumulate. A loadMore that raced a refresh
-  is dropped. Each tab keeps its last page set, so switching back shows it at once and refreshes behind
-  it (no skeleton).
+  Activity is in front, a silent refresh of the tab showing marks it too when new rows arrived or the
+  summary's newest badge time rose (a gated row is never served but is on the tab being looked at), so
+  a row that arrives while the member is looking never badges. "In front" means the Activity tab of a
+  visible app with nothing drawn over it: Tonight, Psync, the Store sheet, a profile sheet, a
+  conversation or a match moment all count as covering it (`activitySurfaceCovered`); closing one
+  reloads the tab and marks it seen. A refresh with Activity not in front marks nothing. loadMore marks
+  nothing (page 1's watermark already covers older rows).
+- **Refresh is canonical.** A refresh replaces the list with a fresh fetch as deep as the rows loaded
+  (at least a page of 30, at most 100), so a delta with page 2 loaded keeps its depth, with no stale
+  tail (a blocked actor, a row dismissed on another device, an old "New" pill) and no gap. A capped
+  plan's page is capped by the server, so reveals never accumulate. A loadMore that raced a refresh is
+  dropped. Each tab keeps its last page set, so switching back shows it at once and refreshes behind it
+  (no skeleton).
 - **In-app banner.** It fires only when the summary's `latestBadgeOccurredAt` rises past the highest
   seen this session, from a realtime delta, a reconnect or the socket-down summary poll. Never from the
   first summary after sign-in or cold start, a tab switch, loadMore or a resume from the background
-  (the push already told the member), and never while Activity is in front. It names the actor only
-  when the row came in with the refresh of the tab showing (a delta carries no actor; a gated row is
-  never served); otherwise count-free copy that names nobody ("Someone liked you"). Views never badge,
-  so they never banner. Psync copy: "invited you to Psync". The Activity notification setting decides
+  (the push already told the member), nor from a reconnect within 30 s of a resume (web: a wake races
+  the reconnect), nor a "seen" delta, and never while Activity is in front. It names the actor only
+  when a row the refresh served is unread and occurred exactly at that newest badge time (compared as
+  instants); otherwise count-free copy that names nobody ("Someone liked you"). Views never badge, so
+  they never banner. Psync copy: "invited you to Psync". The Activity notification setting decides
   whether it shows.
+- **Sign-out.** `reset()` drops every summary, seen and action result still in flight from the old
+  session, so the next account never shows the old badge or inherits its banner baseline.
 
 Current backend behavior:
 
@@ -645,6 +665,7 @@ Current backend behavior:
   `matchCount` stays in the summary DTO for already-installed clients and is always `0`.
 - Profile views are not included in `badgeCount`.
 - `profileViewCount` is returned separately for in-screen Viewed-list copy.
+- On a capped plan the counts are clamped and `countsCapped` is true ("Capped counts" above).
 - Badge counts honor dismiss, block, actor risk, actor visibility, incognito, and Viewed-list opt-out rules.
 - `seen_at` is set only through the seen endpoint, for the authenticated user's own rows (a tab
   watermark, or event IDs; cross-user IDs are ignored).
@@ -652,7 +673,7 @@ Current backend behavior:
 
 Current client behavior:
 
-- Bottom-nav Activity badge uses the server `badgeCount`.
+- Bottom-nav Activity badge uses the server `badgeCount` (a dot when `countsCapped`).
 - Opening Activity or switching Activity tabs marks the tab seen through its watermark, then refreshes
   the summary badge ("Badge and seen rules" above).
 - Background Activity feed refresh marks rows seen only while Activity is in front of a visible app.
@@ -782,9 +803,14 @@ Avoid:
   album grants (A16). Proof: `ActivityBadgeParityTest`, `ActivityStateHolderTest`.
 - [x] The in-app banner comes only from a delta, reconnect or socket-down poll raising the newest badge
   time; never on tab switch, loadMore, sign-in, cold start or resume, never while Activity is in front
-  (A6). A refresh keeps loaded pages (A9), tabs are cached (A23), deep links force a refetch and rows
-  arriving on screen are marked seen (A11), polls stop while the app is hidden and the feed poll is gone
-  (A10). Proof: `ActivityStateHolderTest`, `ActivityScreenInteractionTest`, `AppPollingTest`.
+  (A6). A refresh replaces the list at the loaded depth (A9), tabs are cached (A23), deep links force a
+  refetch and rows arriving while Activity is the uncovered front surface are marked seen (A11), polls
+  stop while the app is hidden and the feed poll is gone (A10). Proof: `ActivityStateHolderTest`,
+  `ActivityScreenInteractionTest`, `AppPollingTest`.
+- [x] AC-2 review: `seenThrough` is the server clock (never a row time), a capped plan's summary counts
+  never reveal how many gated people acted (dots on the nav badge and the Likes You heart), other devices
+  refetch the badge on a content-free "seen" delta, and a sign-out drops in-flight results. Proof:
+  `ActivityBadgePrivacyIntegrationTest`, `ActivityServiceTest`, `ActivityStateHolderTest`.
 - [x] Activity rows visually distinguish unseen badge-worthy rows.
 - [x] Activity has a connected Android QA harness for the real installed app path.
 - [x] Activity is not a message inbox.

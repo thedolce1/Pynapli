@@ -39,6 +39,7 @@ class ApiActivityFeedRepository(
                 albumRequestCount = value.albumRequestCount,
                 partnerInviteCount = value.partnerInviteCount,
                 latestBadgeOccurredAt = value.latestBadgeOccurredAt,
+                countsCapped = value.countsCapped,
             )
         }
 

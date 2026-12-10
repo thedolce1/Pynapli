@@ -45,6 +45,8 @@ internal fun PynapliBottomNavigation(
     unreadMessages: Int,
     activityBadgeCount: Int,
     onTabSelected: (PynapliTab) -> Unit,
+    // AC-2 badges: a capped plan's Activity badge is a dot, never a number (no count of gated people).
+    activityBadgeDot: Boolean = false,
 ) {
     NavigationBar(
         modifier = Modifier.navigationBarsPadding(),
@@ -62,6 +64,7 @@ internal fun PynapliBottomNavigation(
                         tab = tab,
                         isSelected = isSelected,
                         badgeCount = tab.badgeCount(unreadMessages, activityBadgeCount),
+                        dotOnly = tab == PynapliTab.Activity && activityBadgeDot,
                     )
                 },
                 label = { Text(text = tab.label) },
@@ -90,6 +93,8 @@ internal fun PynapliNavigationRail(
     unreadMessages: Int,
     activityBadgeCount: Int,
     onTabSelected: (PynapliTab) -> Unit,
+    // AC-2 badges: a capped plan's Activity badge is a dot, never a number (no count of gated people).
+    activityBadgeDot: Boolean = false,
 ) {
     Row {
         NavigationRail(
@@ -142,12 +147,13 @@ private fun PynapliTabIconWithBadge(
     tab: PynapliTab,
     isSelected: Boolean,
     badgeCount: Int,
+    dotOnly: Boolean = false,
 ) {
     val iconVector = if (isSelected) tab.icons.selected else tab.icons.unselected
     if (badgeCount > 0) {
-        // Pop the badge when it appears or its count increments.
+        // Pop the badge when it appears or its count increments (a dot pops only when it appears).
         val badgePop = remember { Animatable(1f) }
-        LaunchedEffect(badgeCount) {
+        LaunchedEffect(if (dotOnly) 1 else badgeCount) {
             badgePop.snapTo(1.3f)
             badgePop.animateTo(targetValue = 1f, animationSpec = PynapliMotion.popSpringFloat())
         }
@@ -160,7 +166,7 @@ private fun PynapliTabIconWithBadge(
                             scaleY = badgePop.value
                         },
                 ) {
-                    Text(text = badgeCount.toBadgeText())
+                    if (!dotOnly) Text(text = badgeCount.toBadgeText())
                 }
             },
         ) {

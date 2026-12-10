@@ -39,6 +39,10 @@ internal class ActivityFeedActions(
                         throw ActivityException("INVALID_ACTIVITY_CURSOR")
                     }
                 }
+        // AC-2 badges (A5): the tab watermark is the database clock, read once before any row is read, never a stored
+        // row's time (that would time gated, blocked and hidden actors). A row not on this page arrived after it, has
+        // a later time, and stays unseen when the member echoes it back. First page only.
+        val seenThrough = if (cursor == null) repository.databaseNow() else null
         val planPolicy = subscriptionService?.getPolicy(recipientUserId) ?: EntitlementPolicy.unrestricted()
         // Founder decision 2026-11-27: a Boost reveals the booster's whole Viewed Me (the Views tab)
         // from its start until 24 hours after it ends, whatever the plan. Only the reveal limit lifts:
@@ -175,16 +179,22 @@ internal class ActivityFeedActions(
             entitlementTier = policy.tier,
             revealLimit = if (policy.fullActivityReveal) null else policy.activityRevealLimit,
             gatedCount = gatedCount,
-            // AC-2 badges (A5): the tab watermark the client echoes back when the member opens the tab. The newest
-            // stored row of the tab, gated ones included, so opening Flirts on a capped plan clears the badge even
-            // when the revealed row was dismissed. A timestamp only: never which row or how many.
-            seenThrough =
-                if (cursor == null) {
-                    repository.newestActivityOccurredAt(recipientUserId, tab.seenEventTypes)?.toString()
-                } else {
-                    null
-                },
+            // AC-2 badges (A5): echoed back when the member opens the tab; marks every row of it up to here seen,
+            // gated rows included, so opening Flirts on a capped plan clears the badge.
+            seenThrough = seenThrough?.toString(),
         )
+    }
+
+    /**
+     * AC-2 badges (capped counts): what a capped plan's summary may count. Null when the plan reveals everything.
+     * The Flirts reveal window (the same policy and window the feed reads), so an unseen flirt or like counts
+     * when it is revealed, and every gated one together counts at most once (ActivityManagementActions).
+     */
+    suspend fun summaryRevealCap(recipientUserId: UUID): SummaryRevealCap? {
+        val policy = subscriptionService?.getPolicy(recipientUserId) ?: return null
+        if (policy.fullActivityReveal) return null
+        val window = readRevealWindow(recipientUserId, ActivityFeedTab.FLIRTS, policy.activityRevealLimit)
+        return SummaryRevealCap(revealedEventIds = window.eventIds, revealLimit = policy.activityRevealLimit)
     }
 
     /**
@@ -227,6 +237,12 @@ internal class ActivityFeedActions(
         return RevealWindow(eventIds = eventIds, hasMore = rows.size > limit)
     }
 }
+
+/** AC-2 badges: a capped plan's Flirts reveal window ([revealedEventIds]) and reveal limit, for the summary's counts. */
+internal data class SummaryRevealCap(
+    val revealedEventIds: Set<UUID>,
+    val revealLimit: Int,
+)
 
 /** AC-2: a capped plan's reveal window: the events it reveals, and whether interest rows past it exist. */
 private data class RevealWindow(

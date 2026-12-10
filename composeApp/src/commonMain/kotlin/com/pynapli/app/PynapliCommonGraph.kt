@@ -267,6 +267,8 @@ class PynapliCommonGraph(
             refreshAll = {
                 // Every refetch is silent: nothing flashes a spinner or an error over what the user
                 // is reading, and a failure keeps the content on screen.
+                // AC-2 badges (A6): a reconnect racing this resume (web: a wake) must not banner either.
+                activityStateHolder.onAppResumed()
                 coroutineScope {
                     launch { messagesStateHolder.refreshSilently() }
                     launch { conversationStateHolder.refreshOpenConversation() }

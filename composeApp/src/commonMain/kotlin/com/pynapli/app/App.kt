@@ -399,10 +399,29 @@ fun PynapliApp(
             profileSurface = ProfileSurface.None
             selectedTab = tab
         }
+        val matchCelebrationShowing =
+            graph.matchCelebrationStateHolder
+                ?.state
+                ?.collectAsState()
+                ?.value
+                ?.current != null
+        // AC-2 badges (A6, A11): Activity is "on screen" only as the front surface. Anything drawn over it (Tonight,
+        // Psync, the Store sheet, a profile sheet, a conversation, a match moment) means a new row is not seen yet:
+        // it banners and is not marked seen until Activity is in front again.
+        val activityCovered =
+            activitySurfaceCovered(
+                tonightOpen = tonightVisible && graph.playingTonightStateHolder != null,
+                psyncOpen = psyncVisible && psyncStateHolder != null,
+                storeOpen = storePaywallFocus != null,
+                profileSheetOpen = profileDetailState.visible,
+                conversationOpen = conversationState.visible,
+                matchCelebrationOpen = matchCelebrationShowing,
+            )
         val mainContent: @Composable ColumnScope.() -> Unit = {
             PynapliMainContent(
                 profileSurface = profileSurface,
                 selectedTab = selectedTab,
+                activityCovered = activityCovered,
                 gridStateHolder = graph.gridStateHolder,
                 profileDetailStateHolder = graph.profileDetailStateHolder,
                 conversationStateHolder = graph.conversationStateHolder,
@@ -459,12 +478,7 @@ fun PynapliApp(
                 onPickVerificationSelfie = platform.onPickVerificationSelfie,
                 onSetDiscreetIcon = platform.onSetDiscreetIcon,
                 discreetIconSupported = platform.discreetIconSupported,
-                swipeDeckCovered =
-                    graph.matchCelebrationStateHolder
-                        ?.state
-                        ?.collectAsState()
-                        ?.value
-                        ?.current != null,
+                swipeDeckCovered = matchCelebrationShowing,
             )
         }
 
@@ -483,6 +497,7 @@ fun PynapliApp(
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
                         onTabSelected = onNavTabSelected,
+                        activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                 }
             } else {
@@ -492,6 +507,7 @@ fun PynapliApp(
                         unreadMessages = messagesState.unreadCount,
                         activityBadgeCount = activityState.activityBadgeCount,
                         onTabSelected = onNavTabSelected,
+                        activityBadgeDot = activityState.activityBadgeDotOnly,
                     )
                     Column(
                         modifier =

@@ -1,5 +1,6 @@
 package com.pynapli.app.activity
 
+import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ActivityDeltaDto
 import com.pynapli.shared.network.dto.ActivityEventDto
@@ -10,24 +11,33 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Activity's feed, badge and banner (ACTIVITY_SPEC "Badge and seen rules").
  *
  * AC-2 badges (Activity comb A5, A6, A9, A11, A23):
- *  - Seen is a tab watermark (A5): opening a tab sends the feed's seenThrough back, and the server marks every row
- *    of the tab up to it seen, gated rows included. While Activity is on screen a silent refresh that moves the
- *    watermark marks it too (A11).
+ *  - Seen is a tab watermark (A5): opening a tab sends the feed's seenThrough (the server's clock at the read) back,
+ *    and the server marks every row of the tab up to it seen, gated rows included. While Activity is on screen a
+ *    silent refresh marks it too when new rows arrived or the summary's newest badge time rose (A11).
  *  - Each tab keeps its last page set (A23): switching back shows it at once and refreshes behind it.
- *  - A refresh merges page 1 into the loaded list (A9): a delta with page 2 loaded keeps both pages.
+ *  - A refresh is canonical (A9): it replaces the list with a fresh fetch as deep as the rows loaded (at least a
+ *    page, at most [MAX_REFRESH_DEPTH]), so a delta with page 2 loaded keeps its depth with no stale tail or gap.
  *  - The in-app banner ([banners]) fires only when the summary's newest badge time rises past the highest seen
  *    this session, from a realtime delta, a reconnect or the socket-down poll; never on the first summary after
- *    sign-in or cold start, on a tab switch, a loadMore or a resume, and never while Activity is on screen (A6).
+ *    sign-in or cold start, on a tab switch, a loadMore, a resume (or a reconnect racing one), and never while
+ *    Activity is in front (A6). It names someone only when the served row is exactly that newest badge time.
+ *  - A "seen" delta (the member's other device marked seen or dismissed) refetches only the summary.
+ *  - [reset] (sign-out) drops every result still in flight from the old session.
  */
 class ActivityStateHolder(
     private val repository: ActivityFeedRepository,
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val _state = MutableStateFlow(ActivityUiState(isLoading = true))
     val state: StateFlow<ActivityUiState> = _state.asStateFlow()
@@ -45,11 +55,15 @@ class ActivityStateHolder(
     // A23: every tab's last page set, so a tab switch shows it at once (no skeleton) and refreshes behind it.
     private val tabCache = mutableMapOf<ActivityTabUi, ActivityTabPage>()
 
-    // A11: the watermark each tab was last marked seen through.
-    private val markedThrough = mutableMapOf<ActivityTabUi, String>()
     private var loadMoreInFlight = false
     private var refreshGeneration = 0
     private var screenVisible = false
+
+    // Bumped by reset() (sign-out): a summary, seen or action result from the old session is dropped on arrival.
+    private var sessionEpoch = 0
+
+    // A6: when the app last came back to the front; a reconnect summary landing soon after never banners.
+    private var resumedAt: TimeMark? = null
 
     // A6: the newest badge time seen this session, and whether the first summary (the baseline) has arrived.
     private var badgeHighWater: Instant? = null
@@ -60,48 +74,62 @@ class ActivityStateHolder(
         refresh(showLoading = true, surfaceErrors = true, markSeen = true)
     }
 
-    /** A background refetch (resume, delta, reconnect): marks seen only while Activity is on screen (A11). */
+    /** A background refetch (resume): marks seen only while Activity is in front and new rows arrived (A11). */
     suspend fun refreshSilently() {
-        refresh(showLoading = false, surfaceErrors = false, markSeen = false)
+        val outcome = refresh(showLoading = false, surfaceErrors = false, markSeen = false) ?: return
+        val through = outcome.page.seenThrough
+        if (screenVisible && through != null && outcome.newRows.isNotEmpty()) markTabSeen(outcome.tab, through)
     }
 
     /**
      * [announce] false re-baselines without a banner: the resume refetch, where the push already told the member
      * about what came in while away.
      */
-    suspend fun refreshSummarySilently(announce: Boolean = true) = refreshSummary(surfaceErrors = false, announce = announce)
+    suspend fun refreshSummarySilently(announce: Boolean = true) {
+        refreshSummary(surfaceErrors = false, announce = announce)
+    }
 
     /**
      * A realtime delta. Refetches the selected tab only when the delta is for it (A9), then the summary; a rise in
-     * the newest badge time is the banner, named only by a row that came in with this refresh (a delta carries no
-     * actor, and a gated row is never served).
+     * the newest badge time is the banner. A "seen" delta (another device of theirs marked seen or dismissed)
+     * refetches the summary only: no feed, no seen call, no banner, and it never moves the banner's high-water.
      */
     suspend fun onRealtimeDelta(delta: ActivityDeltaDto) {
-        val newRows =
+        if (delta.type == ActivityBadgeRules.SEEN_DELTA_TYPE) {
+            refreshSummary(surfaceErrors = false, announce = false, trackBadgeTime = false)
+            return
+        }
+        val outcome =
             if (delta.tab == _state.value.selectedTab.apiValue) {
                 refresh(showLoading = false, surfaceErrors = false, markSeen = false)
             } else {
-                emptyList()
+                null
             }
-        refreshSummary(
-            surfaceErrors = false,
-            announce = true,
-            bannerType = delta.type,
-            bannerRow = newRows.firstOrNull { it.type == delta.type && it.isUnreadBadgeActivity() },
-        )
+        afterSilentRefresh(outcome, bannerType = delta.type, reconnect = false)
     }
 
     /** The socket came back: deltas sent while it was down are gone, so refetch (HTTP is canonical). */
     suspend fun onRealtimeReconnected() {
-        refreshSilently()
-        refreshSummary(surfaceErrors = false, announce = true)
+        val outcome = refresh(showLoading = false, surfaceErrors = false, markSeen = false)
+        afterSilentRefresh(outcome, bannerType = null, reconnect = true)
+    }
+
+    /**
+     * A6: the app came back to the front (each shell's resume refetch). A reconnect summary racing the resume one
+     * (web: a laptop waking with the tab open) must not banner what came in while away: the push told them.
+     */
+    fun onAppResumed() {
+        resumedAt = timeSource.markNow()
     }
 
     fun setRealtimeConnected(connected: Boolean) {
         _realtimeConnected.value = connected
     }
 
-    /** A6/A11: Activity is the screen in front of a visible app. No banner then, and silent refreshes mark seen. */
+    /**
+     * A6/A11: Activity is the front surface of a visible app (no Tonight, Psync, Store, profile sheet or conversation
+     * over it). No banner then, and silent refreshes mark what arrives seen.
+     */
     fun setScreenVisible(visible: Boolean) {
         screenVisible = visible
     }
@@ -109,11 +137,37 @@ class ActivityStateHolder(
     fun reset() {
         loadMoreInFlight = false
         refreshGeneration += 1
+        sessionEpoch += 1
         tabCache.clear()
-        markedThrough.clear()
+        resumedAt = null
         badgeHighWater = null
         badgeBaselined = false
         _state.value = ActivityUiState()
+    }
+
+    /**
+     * After a silent refetch: the summary (the banner when its newest badge time rose), then, with Activity in front,
+     * mark the refetched tab seen when new rows arrived or the badge time rose (a gated row is never served, but it
+     * is on the tab the member is looking at).
+     */
+    private suspend fun afterSilentRefresh(
+        outcome: RefreshOutcome?,
+        bannerType: String?,
+        reconnect: Boolean,
+    ) {
+        val rose =
+            refreshSummary(
+                surfaceErrors = false,
+                announce = true,
+                bannerType = bannerType,
+                bannerCandidates = outcome?.page?.items.orEmpty(),
+                quietAfterResume = reconnect,
+            )
+        if (outcome == null) return
+        val through = outcome.page.seenThrough ?: return
+        if (screenVisible && outcome.tab == _state.value.selectedTab && (outcome.newRows.isNotEmpty() || rose)) {
+            markTabSeen(outcome.tab, through)
+        }
     }
 
     /**
@@ -152,12 +206,16 @@ class ActivityStateHolder(
         _state.update { current -> current.copy(focusedEventId = eventId) }
     }
 
-    /** Returns the rows this refresh added to the list (none when it was dropped or failed). */
+    /**
+     * Refetches the selected tab and replaces its list (A9: a refresh is canonical), as deep as the rows loaded so
+     * the member keeps their place. [markSeen]: opening the tab marks it seen (A5). Returns what was served and which
+     * rows are new to the list; null when the result was dropped (a newer refresh, a tab switch, sign-out) or failed.
+     */
     private suspend fun refresh(
         showLoading: Boolean,
         surfaceErrors: Boolean,
         markSeen: Boolean,
-    ): List<ActivityEventDto> {
+    ): RefreshOutcome? {
         val generation = ++refreshGeneration
         if (showLoading) {
             _state.update { current ->
@@ -169,8 +227,9 @@ class ActivityStateHolder(
             }
         }
         val selectedTab = _state.value.selectedTab
+        val depth = _state.value.items.size.coerceIn(ActivityFeedUi.DEFAULT_PAGE_SIZE, MAX_REFRESH_DEPTH)
 
-        when (val result = repository.loadActivity(tab = selectedTab)) {
+        when (val result = repository.loadActivity(tab = selectedTab, limit = depth)) {
             is AppResult.Success -> {
                 var accepted = false
                 var newRows = emptyList<ActivityEventDto>()
@@ -181,10 +240,9 @@ class ActivityStateHolder(
                         accepted = true
                         val knownIds = current.items.mapTo(HashSet()) { it.eventId }
                         newRows = result.value.items.filterNot { it.eventId in knownIds }
-                        val merged = mergeRefreshedPage(current.items, current.nextCursor, result.value)
                         current.copy(
-                            items = merged.items,
-                            nextCursor = merged.nextCursor,
+                            items = result.value.items,
+                            nextCursor = result.value.nextCursor,
                             entitlementTier = result.value.entitlementTier,
                             revealLimit = result.value.revealLimit,
                             gatedCount = result.value.gatedCount,
@@ -194,16 +252,15 @@ class ActivityStateHolder(
                         )
                     }
                 }
-                if (!accepted) return emptyList()
+                if (!accepted) return null
                 val through = result.value.seenThrough
-                // A5/A11: opening the tab marks it seen; a silent refresh does when Activity is on screen and the
-                // watermark moved.
-                if (through != null && (markSeen || (screenVisible && markedThrough[selectedTab] != through))) {
+                // A5: opening the tab marks it seen (and refreshes the badge).
+                if (markSeen && through != null) {
                     markTabSeen(selectedTab, through)
                 } else if (markSeen) {
                     refreshSummary(surfaceErrors = false, announce = false)
                 }
-                return newRows
+                return RefreshOutcome(tab = selectedTab, page = result.value, newRows = newRows)
             }
 
             is AppResult.Failure -> {
@@ -226,7 +283,7 @@ class ActivityStateHolder(
                 if (markSeen) {
                     refreshSummary(surfaceErrors = false, announce = false)
                 }
-                return emptyList()
+                return null
             }
         }
     }
@@ -264,7 +321,7 @@ class ActivityStateHolder(
 
                 is AppResult.Failure -> {
                     _state.update { existing ->
-                        if (existing.selectedTab != current.selectedTab) return@update existing
+                        if (existing.selectedTab != current.selectedTab || generation != refreshGeneration) return@update existing
                         existing.copy(
                             isLoadingMore = false,
                             errorMessage = result.error.message,
@@ -287,12 +344,14 @@ class ActivityStateHolder(
         if (item.eventId in _state.value.likedBackEventIds) return
         _state.update { it.copy(likedBackEventIds = it.likedBackEventIds + item.eventId, actionFeedback = null, errorMessage = null) }
         val pairSessionId = item.pairSessionId?.takeIf { item.pairUserId != null }
+        val epoch = sessionEpoch
         val result =
             if (pairSessionId != null) {
                 repository.likeBackCouple(item.actorUserId, pairSessionId)
             } else {
                 repository.likeBack(item.actorUserId)
             }
+        if (epoch != sessionEpoch) return
         when (result) {
             is AppResult.Success -> {
                 _state.update { it.copy(actionFeedback = item.likeBackFeedback(result.value)) }
@@ -316,7 +375,10 @@ class ActivityStateHolder(
             )
         }
 
-        when (val result = repository.respondToAlbumRequest(eventId, approve)) {
+        val epoch = sessionEpoch
+        val result = repository.respondToAlbumRequest(eventId, approve)
+        if (epoch != sessionEpoch) return
+        when (result) {
             is AppResult.Success -> {
                 _state.update { current ->
                     current.copy(
@@ -360,7 +422,10 @@ class ActivityStateHolder(
             )
         }
 
-        when (val result = repository.dismissActivityEvent(eventId)) {
+        val epoch = sessionEpoch
+        val result = repository.dismissActivityEvent(eventId)
+        if (epoch != sessionEpoch) return
+        when (result) {
             is AppResult.Success -> {
                 _state.update { current ->
                     current.copy(
@@ -387,19 +452,33 @@ class ActivityStateHolder(
         tab: ActivityTabUi,
         through: String,
     ) {
-        if (repository.markTabSeen(tab, through) is AppResult.Success) {
-            markedThrough[tab] = through
-        }
+        val epoch = sessionEpoch
+        repository.markTabSeen(tab, through)
+        if (epoch != sessionEpoch) return
         refreshSummary(surfaceErrors = false, announce = false)
     }
 
+    /**
+     * Refetches the summary (the nav badge). Returns whether its newest badge time rose past this session's
+     * high-water; then, when [announce] and Activity is not in front, emits the banner. The banner names the actor
+     * only by a row of [bannerCandidates] (the page this refresh served) that is unread and occurred exactly at that
+     * newest badge time; otherwise it names nobody (a gated or unserved row, a couple card, an older row).
+     * [trackBadgeTime] false (a "seen" delta) leaves the high-water alone. [quietAfterResume]: a reconnect, which
+     * never banners shortly after a resume. A result from before [reset] is dropped.
+     */
+    @OptIn(ExperimentalTime::class)
     private suspend fun refreshSummary(
         surfaceErrors: Boolean,
         announce: Boolean,
         bannerType: String? = null,
-        bannerRow: ActivityEventDto? = null,
-    ) {
-        when (val result = repository.loadSummary()) {
+        bannerCandidates: List<ActivityEventDto> = emptyList(),
+        trackBadgeTime: Boolean = true,
+        quietAfterResume: Boolean = false,
+    ): Boolean {
+        val epoch = sessionEpoch
+        val result = repository.loadSummary()
+        if (epoch != sessionEpoch) return false
+        return when (result) {
             is AppResult.Success -> {
                 _state.update { current ->
                     current.copy(
@@ -407,9 +486,14 @@ class ActivityStateHolder(
                         errorMessage = if (surfaceErrors) null else current.errorMessage,
                     )
                 }
-                if (badgeTimeRose(result.value.latestBadgeOccurredAt) && announce && !screenVisible) {
-                    _banners.tryEmit(ActivityBannerSignal(type = bannerRow?.type ?: bannerType, item = bannerRow))
+                if (!trackBadgeTime) return false
+                val latest = result.value.latestBadgeOccurredAt?.toInstantOrNull()
+                val rose = badgeTimeRose(latest)
+                if (rose && announce && !screenVisible && !(quietAfterResume && resumedRecently())) {
+                    val row = bannerCandidates.firstOrNull { it.isUnreadBadgeActivity() && it.occurredAt.toInstantOrNull() == latest }
+                    _banners.tryEmit(ActivityBannerSignal(type = row?.type ?: bannerType, item = row))
                 }
+                rose
             }
 
             is AppResult.Failure -> {
@@ -418,18 +502,20 @@ class ActivityStateHolder(
                         current.copy(errorMessage = result.error.message)
                     }
                 }
+                false
             }
         }
     }
 
+    private fun resumedRecently(): Boolean = resumedAt?.let { it.elapsedNow() < RESUME_QUIET_WINDOW } == true
+
     /**
-     * A6: whether [latestBadgeOccurredAt] rose past the highest seen this session (the first summary only sets
-     * the baseline). Compared as instants, never as strings; the high-water never goes down, so marking a tab
-     * seen (which lowers or clears the latest) can never make an old row look new.
+     * A6: whether [latest] rose past the highest seen this session (the first summary only sets the baseline).
+     * Compared as instants, never as strings; the high-water never goes down, so marking a tab seen (which lowers
+     * or clears the latest) can never make an old row look new.
      */
     @OptIn(ExperimentalTime::class)
-    private fun badgeTimeRose(latestBadgeOccurredAt: String?): Boolean {
-        val latest = latestBadgeOccurredAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    private fun badgeTimeRose(latest: Instant?): Boolean {
         val previous = badgeHighWater
         val baselined = badgeBaselined
         badgeBaselined = true
@@ -437,9 +523,17 @@ class ActivityStateHolder(
         badgeHighWater = latest
         return baselined
     }
+
+    companion object {
+        /** A9: a refresh refetches as many rows as are loaded, at most this many (the server's page cap). */
+        const val MAX_REFRESH_DEPTH = 100
+
+        /** A6: how long after a resume a reconnect summary stays quiet (web: the wake and the reconnect race). */
+        val RESUME_QUIET_WINDOW: Duration = 30.seconds
+    }
 }
 
-/** A6: a new badge-worthy event to announce. [item] names the actor when the row came in with the refresh. */
+/** A6: a new badge-worthy event to announce. [item] names the actor when the served row is that newest badge time. */
 data class ActivityBannerSignal(
     val type: String?,
     val item: ActivityEventDto?,
@@ -463,33 +557,12 @@ private fun ActivityUiState.toTabPage(): ActivityTabPage =
         gatedCount = gatedCount,
     )
 
-internal data class MergedActivityPage(
-    val items: List<ActivityEventDto>,
-    val nextCursor: String?,
+/** A refresh that landed: its tab, the page served, and the rows new to the list. */
+internal class RefreshOutcome(
+    val tab: ActivityTabUi,
+    val page: ActivityFeedUi,
+    val newRows: List<ActivityEventDto>,
 )
 
-/**
- * A9: a refreshed page 1 merged into the loaded list. Older loaded rows (past page 1's oldest) stay with their
- * cursor, so a delta with page 2 loaded keeps both pages. Replaced outright when page 1 is the whole tab (no next
- * cursor) or the plan is capped ([ActivityFeedUi.revealLimit]): a capped tab's reveal moves with each new row, and
- * keeping the old tail would let a member collect every liker over time.
- */
 @OptIn(ExperimentalTime::class)
-internal fun mergeRefreshedPage(
-    loaded: List<ActivityEventDto>,
-    loadedCursor: String?,
-    fresh: ActivityFeedUi,
-): MergedActivityPage {
-    val replaced = MergedActivityPage(fresh.items, fresh.nextCursor)
-    if (loaded.isEmpty() || fresh.nextCursor == null || fresh.revealLimit != null) return replaced
-    val oldestFresh = fresh.items.lastOrNull()?.occurredAtInstant() ?: return replaced
-    val freshIds = fresh.items.mapTo(HashSet()) { it.eventId }
-    val tail =
-        loaded.filter { item ->
-            item.eventId !in freshIds && item.occurredAtInstant()?.let { it <= oldestFresh } == true
-        }
-    return if (tail.isEmpty()) replaced else MergedActivityPage(fresh.items + tail, loadedCursor)
-}
-
-@OptIn(ExperimentalTime::class)
-private fun ActivityEventDto.occurredAtInstant(): Instant? = runCatching { Instant.parse(occurredAt) }.getOrNull()
+private fun String.toInstantOrNull(): Instant? = runCatching { Instant.parse(this) }.getOrNull()

@@ -39,7 +39,8 @@ fun ActivityScreen(
     onOpenPartnerChatInvite: (String) -> Unit = {},
     onOpenPsync: (String) -> Unit = {},
     onOpenProfile: (ActivityEventDto) -> Unit = {},
-    // AC-2 badges (A6, A11): the app (web: the browser tab) is visible.
+    // AC-2 badges (A6, A11): Activity is the front surface of a visible app (web: the browser tab), with no
+    // Tonight, Psync, Store, profile sheet or conversation drawn over it (the shell's activitySurfaceCovered).
     appVisible: Boolean = true,
 ) {
     val state by stateHolder.state.collectAsState()

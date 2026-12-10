@@ -7,6 +7,7 @@ import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.SubscriptionService
+import com.pynapli.shared.activity.ActivityBadgeRules
 import com.pynapli.shared.network.dto.ActivityFeedResponseDto
 import com.pynapli.shared.network.dto.ActivitySummaryDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
@@ -38,6 +39,8 @@ class ActivityService(
     // Unmatch (S2-1): an unmatched pair can't flirt or request albums; late side effects stay out.
     unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
 ) {
+    private val seenBroadcaster: ActivityBroadcaster? = activityBroadcaster
+
     private val signalActions =
         ActivitySignalActions(
             repository = repository,
@@ -166,32 +169,40 @@ class ActivityService(
         eventId: UUID,
         approve: Boolean,
     ): RespondAlbumAccessResponseDto =
-        managementActions.respondToAlbumAccessRequest(
-            ownerUserId = ownerUserId,
-            eventId = eventId,
-            approve = approve,
-            onGranted = { requesterUserId -> signalActions.recordAlbumGranted(ownerUserId, requesterUserId) },
-        )
+        managementActions
+            .respondToAlbumAccessRequest(
+                ownerUserId = ownerUserId,
+                eventId = eventId,
+                approve = approve,
+                onGranted = { requesterUserId -> signalActions.recordAlbumGranted(ownerUserId, requesterUserId) },
+            ).also { publishSeen(ownerUserId) }
 
     suspend fun dismissActivityEvent(
         recipientUserId: UUID,
         eventId: UUID,
     ): DismissActivityEventResponseDto =
-        managementActions.dismissActivityEvent(
-            recipientUserId = recipientUserId,
-            eventId = eventId,
-        )
+        managementActions
+            .dismissActivityEvent(
+                recipientUserId = recipientUserId,
+                eventId = eventId,
+            ).also { publishSeen(recipientUserId) }
 
-    suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryDto = managementActions.getActivitySummary(recipientUserId)
+    /** AC-2 badges: on a capped plan the counts are clamped so they never tell how many gated people acted. */
+    suspend fun getActivitySummary(recipientUserId: UUID): ActivitySummaryDto =
+        managementActions.getActivitySummary(
+            recipientUserId = recipientUserId,
+            cap = feedActions.summaryRevealCap(recipientUserId),
+        )
 
     suspend fun markActivityEventsSeen(
         recipientUserId: UUID,
         eventIdTexts: List<String>,
     ): MarkActivitySeenResponseDto =
-        managementActions.markActivityEventsSeen(
-            recipientUserId = recipientUserId,
-            eventIdTexts = eventIdTexts,
-        )
+        managementActions
+            .markActivityEventsSeen(
+                recipientUserId = recipientUserId,
+                eventIdTexts = eventIdTexts,
+            ).also { if (eventIdTexts.isNotEmpty()) publishSeen(recipientUserId) }
 
     /** AC-2 badges (A5): POST /v1/activity/seen {tab, through}, the tab watermark (ActivityManagementActions). */
     suspend fun markActivityTabSeen(
@@ -199,11 +210,20 @@ class ActivityService(
         tabText: String,
         throughText: String?,
     ): MarkActivitySeenResponseDto =
-        managementActions.markActivityTabSeen(
-            recipientUserId = recipientUserId,
-            tabText = tabText,
-            throughText = throughText,
-        )
+        managementActions
+            .markActivityTabSeen(
+                recipientUserId = recipientUserId,
+                tabText = tabText,
+                throughText = throughText,
+            ).also { publishSeen(recipientUserId) }
+
+    /**
+     * AC-2 badges: the member's badge changed on one device (seen, dismiss, album answer), so their other devices'
+     * Activity sockets get a content-free "seen" delta (no ids, no counts) and refetch the summary. Never a banner.
+     */
+    private suspend fun publishSeen(recipientUserId: UUID) {
+        seenBroadcaster.publishActivityDelta(recipientUserId, ActivityBadgeRules.SEEN_DELTA_TYPE)
+    }
 
     suspend fun listActivity(
         recipientUserId: UUID,
