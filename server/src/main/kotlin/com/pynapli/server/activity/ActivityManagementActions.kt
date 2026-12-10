@@ -75,7 +75,10 @@ internal class ActivityManagementActions(
             if (cap == null) {
                 summary.profileViewCount
             } else {
-                summary.profileViewCount.toLong().coerceAtMost(cap.revealLimit.coerceAtLeast(0).toLong() + 1).toInt()
+                summary.profileViewCount
+                    .toLong()
+                    .coerceAtMost(cap.revealLimit.coerceAtLeast(0).toLong() + 1)
+                    .toInt()
             }
         return ActivitySummaryDto(
             badgeCount = badgeCount,

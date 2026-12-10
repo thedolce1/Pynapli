@@ -227,7 +227,9 @@ class ActivityStateHolder(
             }
         }
         val selectedTab = _state.value.selectedTab
-        val depth = _state.value.items.size.coerceIn(ActivityFeedUi.DEFAULT_PAGE_SIZE, MAX_REFRESH_DEPTH)
+        val depth =
+            _state.value.items.size
+                .coerceIn(ActivityFeedUi.DEFAULT_PAGE_SIZE, MAX_REFRESH_DEPTH)
 
         when (val result = repository.loadActivity(tab = selectedTab, limit = depth)) {
             is AppResult.Success -> {
