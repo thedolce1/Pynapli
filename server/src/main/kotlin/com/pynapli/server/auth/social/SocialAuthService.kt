@@ -6,6 +6,7 @@ import com.pynapli.server.auth.AuthException
 import com.pynapli.server.auth.AuthRequestValidator
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.NewSocialIdentity
+import com.pynapli.server.auth.PasswordResetMailer
 import com.pynapli.server.auth.UserRecord
 import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.TokenGenerator
@@ -57,6 +58,8 @@ class SocialAuthService(
     /** The same settling as email sign-in, when the token's proven address is the account's address. */
     private val onSignInWithAccountAddress: (suspend (userId: UUID, normalisedEmail: String) -> Unit)? = null,
     private val tokenGenerator: () -> String = TokenGenerator::newToken,
+    /** SEC-1: tells the account's own inbox when a sign-in method is added (the reset mailer). */
+    private val securityNoticeMailer: PasswordResetMailer? = null,
 ) {
     private val validator = AuthRequestValidator(clock)
 
@@ -173,12 +176,22 @@ class SocialAuthService(
         )
     }
 
-    /** Rate-limited per account by the request plugin (SOCIAL_IDENTITY_CHANGE). */
+    /**
+     * Rate-limited per account by the request plugin (SOCIAL_IDENTITY_CHANGE).
+     *
+     * SEC-1: a new sign-in method outlives a password reset, so a stolen session alone must not add
+     * one. The step-up ([AuthService.requireRecentAuthentication]) runs first, before the ID token is
+     * used, so REAUTH_REQUIRED leaves the token and nonce unspent for the retry. When the step-up
+     * checked the account's own address, that inbox gets a notice after the link (best effort, off
+     * the request path).
+     */
     suspend fun link(
         userId: UUID,
+        accessToken: String,
         providerWire: String?,
         request: LinkSocialIdentityRequestDto,
     ): LinkedIdentitiesDto {
+        val verifiedAddress = authService.requireRecentAuthentication(accessToken, userId, request.reauth)
         // 400, not 401, on this signed-in route: a 401 makes clients refresh the session and replay the
         // request, which would only resend a spent nonce (API_CONTRACT_SPEC "Section 5 contract").
         val identity =
@@ -190,7 +203,10 @@ class SocialAuthService(
             }
         val identityId = UUID.randomUUID()
         when (repository.link(userId, identity.toNewIdentity(identityId))) {
-            SocialLinkOutcome.Linked -> storeAppleTokenLater(identityId, identity, request.authorizationCode)
+            SocialLinkOutcome.Linked -> {
+                storeAppleTokenLater(identityId, identity, request.authorizationCode)
+                verifiedAddress?.let { address -> sendSignInMethodAddedNoticeLater(address, identity.provider) }
+            }
             SocialLinkOutcome.AlreadyLinked -> Unit
             // Necessarily says the identity is used; the caller just proved it is theirs.
             SocialLinkOutcome.InUse -> throw AuthException("SOCIAL_IDENTITY_IN_USE")
@@ -249,6 +265,24 @@ class SocialAuthService(
                 throw cancelled
             } catch (error: Exception) {
                 logger.warn("Storing the Apple refresh token failed ({})", error.javaClass.simpleName)
+            }
+        }
+    }
+
+    /** Never throws and never logs the address; skipped while no email provider is configured. */
+    private fun sendSignInMethodAddedNoticeLater(
+        address: String,
+        provider: SocialProvider,
+    ) {
+        val mailer = securityNoticeMailer?.takeIf { it.isConfigured } ?: return
+        val providerName = if (provider == SocialProvider.APPLE) "Apple" else "Google"
+        launchBackground {
+            try {
+                mailer.sendSignInMethodAddedNotice(address, providerName)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logger.warn("Sign-in method notice could not be sent ({})", error.javaClass.simpleName)
             }
         }
     }

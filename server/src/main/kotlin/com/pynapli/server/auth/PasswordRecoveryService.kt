@@ -33,7 +33,8 @@ import java.util.UUID
  */
 class PasswordRecoveryService(
     private val repository: PasswordRecoveryRepository,
-    private val mailer: PasswordResetMailer,
+    /** Also sends the SEC-1 account security notices (SocialAuthService). */
+    val mailer: PasswordResetMailer,
     // Runs a reset request's account work off the request path. No default on purpose: running it
     // inline would make a member's request measurably slower than a stranger's again.
     private val launchResetWork: (suspend () -> Unit) -> Unit,
@@ -216,13 +217,26 @@ data class ResetCodeRecord(
     val attempts: Int,
 )
 
-/** Delivers the reset code. Production needs an email provider (founder setup). */
+/**
+ * Delivers the reset code, and (SEC-1) the account security notices. Production needs an email
+ * provider (founder setup). Pynapli stores no addresses, so every send goes to an address the member
+ * just typed and that hashed to their account.
+ */
 interface PasswordResetMailer {
     val isConfigured: Boolean
 
     suspend fun sendResetCode(
         email: String,
         code: String,
+    )
+
+    /**
+     * SEC-1: a sign-in method ([providerName], e.g. "Google") was just added to the account. Wording:
+     * [SignupEmailWording.signInMethodAddedBody] (neutral, names no product).
+     */
+    suspend fun sendSignInMethodAddedNotice(
+        email: String,
+        providerName: String,
     )
 }
 
@@ -240,9 +254,20 @@ class LocalFilePasswordResetMailer(
         email: String,
         code: String,
     ) {
+        append("${Instant.now()} $email $code")
+    }
+
+    override suspend fun sendSignInMethodAddedNotice(
+        email: String,
+        providerName: String,
+    ) {
+        append("${Instant.now()} $email sign-in-method-added $providerName")
+    }
+
+    private suspend fun append(line: String) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             file.parentFile?.mkdirs()
-            file.appendText("${Instant.now()} $email $code" + System.lineSeparator())
+            file.appendText(line + System.lineSeparator())
         }
     }
 }
@@ -254,5 +279,10 @@ object UnconfiguredPasswordResetMailer : PasswordResetMailer {
     override suspend fun sendResetCode(
         email: String,
         code: String,
+    ) = throw IllegalStateException("No email provider configured")
+
+    override suspend fun sendSignInMethodAddedNotice(
+        email: String,
+        providerName: String,
     ) = throw IllegalStateException("No email provider configured")
 }

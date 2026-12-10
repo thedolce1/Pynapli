@@ -2,6 +2,7 @@ package com.pynapli.server.dependencies
 
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.BoundedWorkLauncher
+import com.pynapli.server.auth.PasswordResetMailer
 import com.pynapli.server.auth.social.AppleGrantRevoker
 import com.pynapli.server.auth.social.AppleTokenClient
 import com.pynapli.server.auth.social.HttpAppleTokenClient
@@ -76,6 +77,8 @@ internal fun buildSocialAuthService(
     onSignInWithAccountAddress: suspend (UUID, String) -> Unit,
     // S2-4c: the deleted-account gender lock check at account creation and first link (K2-keyed).
     genderLockFingerprints: GenderLockFingerprints,
+    // SEC-1: the account notice when a sign-in method is added (the reset mailer).
+    securityNoticeMailer: PasswordResetMailer,
 ): SocialAuthService =
     SocialAuthService(
         verifiers = buildSocialVerifiers(config),
@@ -89,4 +92,5 @@ internal fun buildSocialAuthService(
         launchBackground = BoundedWorkLauncher(backgroundScope, label = "apple-code-exchange")::launch,
         onAccountVerified = onAccountVerified,
         onSignInWithAccountAddress = onSignInWithAccountAddress,
+        securityNoticeMailer = securityNoticeMailer,
     )

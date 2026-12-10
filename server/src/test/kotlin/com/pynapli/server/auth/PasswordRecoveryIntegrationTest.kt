@@ -420,6 +420,13 @@ class PasswordRecoveryIntegrationTest {
         ) {
             sent += email to code
         }
+
+        override suspend fun sendSignInMethodAddedNotice(
+            email: String,
+            providerName: String,
+        ) {
+            sent += email to "notice:$providerName"
+        }
     }
 
     private class FailingMailer : PasswordResetMailer {
@@ -433,6 +440,11 @@ class PasswordRecoveryIntegrationTest {
             attempts += 1
             throw IllegalStateException("provider down")
         }
+
+        override suspend fun sendSignInMethodAddedNotice(
+            email: String,
+            providerName: String,
+        ): Unit = throw IllegalStateException("provider down")
     }
 
     /** Records which repository calls a flow makes, in order, and passes them through. */

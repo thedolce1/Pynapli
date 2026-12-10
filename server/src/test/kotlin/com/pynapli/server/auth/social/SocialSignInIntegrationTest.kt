@@ -33,6 +33,7 @@ import com.pynapli.server.testsupport.testGenderLockFingerprints
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.LinkSocialIdentityRequestDto
 import com.pynapli.shared.network.dto.LinkedIdentitiesDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.SocialAccountAppealRequestDto
 import com.pynapli.shared.network.dto.SocialNonceDto
 import com.pynapli.shared.network.dto.SocialSignInConfigDto
@@ -469,7 +470,7 @@ class SocialSignInIntegrationTest {
                     setBody(
                         JSON.encodeToString(
                             LinkSocialIdentityRequestDto.serializer(),
-                            LinkSocialIdentityRequestDto(idp.idToken(SocialProvider.GOOGLE, "g-x", "not-the-nonce"), nonce),
+                            LinkSocialIdentityRequestDto(idp.idToken(SocialProvider.GOOGLE, "g-x", "not-the-nonce"), nonce, reauth = MEMBER_REAUTH),
                         ),
                     )
                 }
@@ -707,14 +708,17 @@ class SocialSignInIntegrationTest {
         subject: String,
         email: String? = null,
         code: String? = null,
+        // SEC-1: the members these tests link for have a password, so the step-up is sent.
+        reauth: ReauthCredentialsDto? = MEMBER_REAUTH,
+        presetNonce: String? = null,
     ): HttpResponse {
-        val nonce = nonce()
-        val claimNonce = if (provider == SocialProvider.APPLE) SocialIdentityVerifier.sha256Hex(nonce) else nonce
+        val usedNonce = presetNonce ?: nonce()
+        val claimNonce = if (provider == SocialProvider.APPLE) SocialIdentityVerifier.sha256Hex(usedNonce) else usedNonce
         val token = idp.idToken(provider, subject, claimNonce, email = email, emailVerified = email?.let { str("true") })
         return post("/v1/auth/identities/${provider.wire}") {
             bearerAuth(accessToken)
             contentType(ContentType.Application.Json)
-            setBody(JSON.encodeToString(LinkSocialIdentityRequestDto.serializer(), LinkSocialIdentityRequestDto(token, nonce, code)))
+            setBody(JSON.encodeToString(LinkSocialIdentityRequestDto.serializer(), LinkSocialIdentityRequestDto(token, usedNonce, code, reauth)))
         }
     }
 
@@ -767,5 +771,6 @@ class SocialSignInIntegrationTest {
         val JSON = Json { ignoreUnknownKeys = true }
         const val ADULT = "1990-01-01"
         const val PASSWORD = "social-test-password-1"
+        val MEMBER_REAUTH = ReauthCredentialsDto(email = "member@example.com", password = PASSWORD)
     }
 }

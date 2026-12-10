@@ -58,8 +58,15 @@ data class LinkSocialIdentityRequestDto(
     val idToken: String,
     val nonce: String,
     val authorizationCode: String? = null,
+    /**
+     * SEC-1 step-up, required when the account has a password (see [ReauthCredentialsDto]). Checked
+     * before the ID token is used, so a REAUTH_REQUIRED answer leaves the token and nonce unspent.
+     */
+    val reauth: ReauthCredentialsDto? = null,
 ) {
-    override fun toString(): String = "LinkSocialIdentityRequestDto(idToken=$REDACTED, nonce=$REDACTED, authorizationCode=${redactedOrNull(authorizationCode)})"
+    override fun toString(): String =
+        "LinkSocialIdentityRequestDto(idToken=$REDACTED, nonce=$REDACTED, authorizationCode=${redactedOrNull(authorizationCode)}, " +
+            "reauth=${if (reauth == null) "null" else REDACTED})"
 }
 
 private const val REDACTED = "<redacted>"

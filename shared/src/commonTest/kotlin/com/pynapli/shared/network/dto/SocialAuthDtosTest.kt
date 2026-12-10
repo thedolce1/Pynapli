@@ -43,6 +43,24 @@ class SocialAuthDtosTest {
         }
         assertEquals(link, Json.decodeFromString(LinkSocialIdentityRequestDto.serializer(), Json.encodeToString(LinkSocialIdentityRequestDto.serializer(), link)))
         assertEquals(appeal, Json.decodeFromString(SocialAccountAppealRequestDto.serializer(), Json.encodeToString(SocialAccountAppealRequestDto.serializer(), appeal)))
-        assertEquals("LinkSocialIdentityRequestDto(idToken=<redacted>, nonce=<redacted>, authorizationCode=null)", LinkSocialIdentityRequestDto("t", "n").toString())
+        assertEquals("LinkSocialIdentityRequestDto(idToken=<redacted>, nonce=<redacted>, authorizationCode=null, reauth=null)", LinkSocialIdentityRequestDto("t", "n").toString())
+    }
+
+    @Test
+    fun stepUpCredentialsAreNeverPrinted() {
+        val credentials = ReauthCredentialsDto(email = "secret@example.com", password = "secret-password")
+        val texts =
+            listOf(
+                credentials.toString(),
+                LinkSocialIdentityRequestDto("t", "n", reauth = credentials).toString(),
+                DeleteAccountRequestDto(confirmation = "DELETE", reauth = credentials).toString(),
+                DataExportRequestDto(reauth = credentials).toString(),
+            )
+        texts.forEach { text ->
+            assertFalse(text.contains("secret@example.com"), text)
+            assertFalse(text.contains("secret-password"), text)
+        }
+        // An old client's body (no reauth) still decodes.
+        assertEquals(DeleteAccountRequestDto("DELETE"), Json.decodeFromString(DeleteAccountRequestDto.serializer(), """{"confirmation":"DELETE"}"""))
     }
 }

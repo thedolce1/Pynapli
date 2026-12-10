@@ -44,9 +44,10 @@ fun Application.configureSocialAuthRoutes(
         }
 
         post("/v1/auth/identities/{provider}") {
-            val user = authService.authenticateWithoutActivity(call.requiredBearerToken())
+            val token = call.requiredBearerToken()
+            val user = authService.authenticateWithoutActivity(token)
             val request = call.receive<LinkSocialIdentityRequestDto>()
-            call.respond(socialAuthService.link(user.id, call.parameters["provider"], request))
+            call.respond(socialAuthService.link(user.id, token, call.parameters["provider"], request))
         }
 
         delete("/v1/auth/identities/{provider}") {

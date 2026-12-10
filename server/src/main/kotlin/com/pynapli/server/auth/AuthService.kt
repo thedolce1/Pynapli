@@ -10,6 +10,7 @@ import com.pynapli.server.safety.DeviceRiskSignalPublisher
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.shared.network.dto.AuthSessionDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -152,6 +153,39 @@ class AuthService(
             throw AuthException("INVALID_CREDENTIALS")
         }
         return identity
+    }
+
+    /**
+     * SEC-1 step-up for the actions a stolen session must not be able to take alone: linking a
+     * Google/Apple sign-in, requesting a data export and deleting the account.
+     *
+     * - An account with a password must send its email and password ([credentials]); the address must
+     *   be the account's and the password must match. Missing: REAUTH_REQUIRED; wrong: REAUTH_FAILED.
+     *   Checks are rate-limited per account (AUTH_REAUTH), so a stolen token is not a password oracle.
+     * - An account without one (Google/Apple only) needs this session to have been signed in within
+     *   [AUTH_REAUTH_WINDOW] (refreshes don't count); otherwise RECENT_SIGN_IN_REQUIRED.
+     *
+     * All three answer 403, never 401. Returns the typed address when credentials were checked (the
+     * owner's own inbox, since it hashes to the account's), for a security notice; else null.
+     */
+    suspend fun requireRecentAuthentication(
+        accessToken: String,
+        userId: UUID,
+        credentials: ReauthCredentialsDto?,
+    ): String? {
+        val stored = repository.findPasswordHash(userId)
+        if (stored == null) {
+            val signedInAt = repository.findSessionSignedInAt(Sha256.hash(accessToken)) ?: throw AuthException("UNAUTHENTICATED")
+            if (signedInAt.plus(AUTH_REAUTH_WINDOW).isBefore(clock.instant())) throw AuthException("RECENT_SIGN_IN_REQUIRED")
+            return null
+        }
+        if (credentials == null) throw AuthException("REAUTH_REQUIRED")
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_REAUTH, userId.toString())
+        val identity = repository.findEmailIdentity(Sha256.hash(normalizeEmail(credentials.email)))
+        // Always verify the password, so a wrong address and a wrong password take the same time.
+        val passwordMatches = passwordHasher.verify(credentials.password, stored)
+        if (identity?.userId != userId || !passwordMatches) throw AuthException("REAUTH_FAILED")
+        return credentials.email.trim()
     }
 
     suspend fun refresh(refreshToken: String): AuthSessionDto {

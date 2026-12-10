@@ -3,19 +3,23 @@ package com.pynapli.server.account
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUserWithoutActivity
 import com.pynapli.server.auth.requiredBearerToken
+import com.pynapli.shared.network.dto.DataExportRequestDto
 import com.pynapli.shared.network.dto.DeleteAccountRequestDto
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveNullable
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 
 fun Application.configureAccountLifecycleRoutes(
     authService: AuthService,
@@ -34,6 +38,10 @@ fun Application.configureAccountLifecycleRoutes(
 
         post("/v1/account/data-export") {
             val user = call.authenticatedUserWithoutActivity(authService)
+            // SEC-1 step-up: the archive is the whole account, so a session alone is not enough. The body
+            // is optional (older clients send none; they get REAUTH_REQUIRED / RECENT_SIGN_IN_REQUIRED).
+            val request = call.optionalBody<DataExportRequestDto>()
+            authService.requireRecentAuthentication(call.requiredBearerToken(), user.id, request?.reauth)
             call.respond(accountLifecycleService.requestDataExport(user.id))
         }
 
@@ -53,6 +61,8 @@ fun Application.configureAccountLifecycleRoutes(
             // Deleting the account is not activity, and it ends presence at once (privacy review F3).
             val user = authService.authenticateWithoutActivity(token)
             val request = call.receive<DeleteAccountRequestDto>()
+            // SEC-1 step-up: deletion can't be undone, so a session alone is not enough.
+            authService.requireRecentAuthentication(token, user.id, request.reauth)
             val response = accountLifecycleService.deleteAccount(user.id, request.confirmation)
             authService.invalidateCachedSessionsForUser(user.id)
             authService.endPresence(user.id)
@@ -60,3 +70,13 @@ fun Application.configureAccountLifecycleRoutes(
         }
     }
 }
+
+/** The JSON body, or null when there is none (or it doesn't parse): for a route whose body is optional. */
+private suspend inline fun <reified T : Any> ApplicationCall.optionalBody(): T? =
+    try {
+        receiveNullable<T>()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        null
+    }
