@@ -92,6 +92,8 @@ internal fun userSafeMessage(code: String): String =
         "INVALID_PROFILE_FIELD" -> "Profile field is not valid."
         "INVALID_GENDER" -> "Choose your gender: Man, Woman, Trans Man, Trans Woman or Non-Binary."
         "GENDER_CHANGE_LOCKED" -> "Your gender can't be changed again in the app. Contact support to change it."
+        "BIRTHDATE_LOCKED" -> "Your birthdate was confirmed when you verified your age, so it can't be changed in the app. Contact support if it's wrong."
+        "BIRTHDATE_CHANGE_COOLDOWN" -> "You changed your birthdate recently. You can change it again 30 days after that change."
         "INVALID_ORIENTATION" -> "Choose an orientation option; self-describe needs a short label."
         "INVALID_BIO" -> "Bio can be up to 500 characters."
         "INVALID_NEIGHBORHOOD" -> "Neighborhood can be up to 50 characters."

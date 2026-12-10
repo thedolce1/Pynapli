@@ -16,6 +16,7 @@ internal fun profileStatusFor(code: String): HttpStatusCode =
         "AGE_VERIFICATION_REQUIRED" -> HttpStatusCode.Forbidden
         // S2-4c gender lock: the one in-app change is used; only support can change it now.
         "GENDER_CHANGE_LOCKED" -> HttpStatusCode.Conflict
+        "BIRTHDATE_LOCKED", "BIRTHDATE_CHANGE_COOLDOWN" -> HttpStatusCode.Conflict
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "INVALID_DISPLAY_NAME",
         "DISPLAY_NAME_RESERVED",
