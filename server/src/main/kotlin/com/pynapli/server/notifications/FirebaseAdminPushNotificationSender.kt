@@ -176,8 +176,13 @@ internal fun apnsConfigFor(
     val aps =
         Aps
             .builder()
-            .setAlert(ApsAlert.builder().setTitle(title).setBody(body).build())
-            .setSound("default")
+            .setAlert(
+                ApsAlert
+                    .builder()
+                    .setTitle(title)
+                    .setBody(body)
+                    .build(),
+            ).setSound("default")
             .setMutableContent(true)
             .setCategory(kind)
             .build()

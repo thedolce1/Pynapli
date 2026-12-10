@@ -24,8 +24,7 @@ class FcmMessageBuilderTest {
     private val recipient = UUID.randomUUID()
     private val actor = UUID.randomUUID()
 
-    private fun target(platform: String) =
-        PushDeliveryTarget(deviceId = UUID.randomUUID(), userId = recipient, platform = platform, deviceToken = "token-$platform")
+    private fun target(platform: String) = PushDeliveryTarget(deviceId = UUID.randomUUID(), userId = recipient, platform = platform, deviceToken = "token-$platform")
 
     private fun record(
         kind: String,
