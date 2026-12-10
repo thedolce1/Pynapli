@@ -168,14 +168,27 @@ private fun ActivityFomoTile(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            // A21: what they did and how long ago ("viewed you · 2h"), as Grindr's Viewed Me.
-            Text(
-                text = item.tileCaption(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // A21: what they did and how long ago ("viewed you · 2h"), as Grindr's Viewed Me. The time never ellipsizes.
+            val caption = item.tileCaption()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = caption.what,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (caption.ago.isNotEmpty()) {
+                    Text(
+                        text = " · ${caption.ago}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             item.noteText?.let { note ->
                 Text(
                     text = "“$note”",

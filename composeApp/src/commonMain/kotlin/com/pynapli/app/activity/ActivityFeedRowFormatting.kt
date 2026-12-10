@@ -31,17 +31,24 @@ internal fun ActivityEventDto.activityText(): String =
 
 /**
  * A21: a Likes You / Viewed Me tile's caption: what they did (naming a couple, whose tile shows one photo) and how
- * long ago, on the viewer's clock ("viewed you · 2h"). [nowMillis] and [zone] are for tests.
+ * long ago, on the viewer's clock ("viewed you" · "2h"). Two parts, so a long "what" ellipsizes and the time never
+ * does. [nowMillis] and [zone] are for tests.
  */
 @OptIn(ExperimentalTime::class)
 internal fun ActivityEventDto.tileCaption(
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
     zone: TimeZone = TimeZone.currentSystemDefault(),
-): String {
-    val what = if (pairDisplayName != null) "${displayNames()} ${activityText()}" else activityText()
-    val ago = relativeTimeLabel(occurredAt, nowMillis, zone)
-    return if (ago.isEmpty()) what else "$what · $ago"
-}
+): ActivityTileCaption =
+    ActivityTileCaption(
+        what = if (pairDisplayName != null) "${displayNames()} ${activityText()}" else activityText(),
+        ago = relativeTimeLabel(occurredAt, nowMillis, zone),
+    )
+
+/** A21: a tile caption's two parts; [ago] is empty when the time can't be read. */
+internal data class ActivityTileCaption(
+    val what: String,
+    val ago: String,
+)
 
 /** "Maya & Alex" for a like a linked couple made together in Psync; otherwise the actor's name. */
 internal fun ActivityEventDto.displayNames(): String = pairDisplayName?.let { "$actorDisplayName & $it" } ?: actorDisplayName

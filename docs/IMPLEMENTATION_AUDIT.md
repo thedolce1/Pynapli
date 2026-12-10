@@ -1,6 +1,6 @@
 # Pynapli Implementation Status
 
-Updated: 2026-12-08
+Updated: 2026-12-10
 
 What is built and what is still open, per area, against the specs. The specs stay the source of
 truth; this page is the current status snapshot only.

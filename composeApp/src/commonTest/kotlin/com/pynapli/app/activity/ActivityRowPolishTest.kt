@@ -72,10 +72,10 @@ class ActivityRowPolishTest {
     fun aTileCaptionSaysWhatTheyDidAndHowLongAgo() {
         val now = Instant.parse("2026-12-10T18:00:00Z").toEpochMilliseconds()
 
-        assertEquals("viewed you · 2h", event(occurredAt = "2026-12-10T15:30:00Z").tileCaption(now, TimeZone.UTC))
-        assertEquals("viewed you · Dec 3", event(occurredAt = "2026-12-03T09:15:00Z").tileCaption(now, TimeZone.UTC))
+        assertEquals(ActivityTileCaption("viewed you", "2h"), event(occurredAt = "2026-12-10T15:30:00Z").tileCaption(now, TimeZone.UTC))
+        assertEquals(ActivityTileCaption("viewed you", "Dec 3"), event(occurredAt = "2026-12-03T09:15:00Z").tileCaption(now, TimeZone.UTC))
         assertEquals(
-            "Maya & Alex liked you together · 4m",
+            ActivityTileCaption("Maya & Alex liked you together", "4m"),
             event(type = "swipe_like", occurredAt = "2026-12-10T17:56:00Z")
                 .copy(pairUserId = "alex-1", pairDisplayName = "Alex")
                 .tileCaption(now, TimeZone.UTC),
