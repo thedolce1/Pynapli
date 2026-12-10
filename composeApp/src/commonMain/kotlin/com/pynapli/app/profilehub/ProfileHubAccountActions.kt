@@ -1,8 +1,10 @@
 package com.pynapli.app.profilehub
 
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.DeleteAccountRequestDto
 import com.pynapli.shared.network.dto.PasswordChangeDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -44,7 +46,7 @@ internal class ProfileHubAccountActions(
         }
     }
 
-    suspend fun requestDataExport() {
+    suspend fun requestDataExport(reauth: ReauthCredentialsDto? = null) {
         val current = state.value
         if (current.isDataExportMutating) return
 
@@ -56,7 +58,7 @@ internal class ProfileHubAccountActions(
             )
         }
 
-        when (val result = repository.requestDataExport()) {
+        when (val result = repository.requestDataExport(reauth)) {
             is AppResult.Success -> {
                 state.update {
                     it.copy(
@@ -64,22 +66,33 @@ internal class ProfileHubAccountActions(
                         isDataExportMutating = false,
                         errorMessage = null,
                         feedbackMessage = result.value.message,
+                        reauthPrompt = null,
                     )
                 }
             }
 
             is AppResult.Failure -> {
+                val prompt = stepUpPrompt(result.error, ReauthAction.DataExport)
                 state.update {
                     it.copy(
                         isDataExportMutating = false,
-                        errorMessage = result.error.message,
+                        errorMessage = if (prompt == null) result.error.message else null,
+                        reauthPrompt = prompt,
                     )
                 }
             }
         }
     }
 
-    suspend fun deleteAccount(confirmation: String): Boolean {
+    /**
+     * Returns true once the account is deleted. When the server asks the member to confirm it's them
+     * first (SEC-1), this returns false with [ProfileHubUiState.reauthPrompt] set; [confirmReauth]
+     * retries with the same [confirmation].
+     */
+    suspend fun deleteAccount(
+        confirmation: String,
+        reauth: ReauthCredentialsDto? = null,
+    ): Boolean {
         val current = state.value
         if (current.isDeletingAccount) return false
 
@@ -94,7 +107,7 @@ internal class ProfileHubAccountActions(
         return when (
             val result =
                 repository.deleteAccount(
-                    DeleteAccountRequestDto(confirmation = confirmation),
+                    DeleteAccountRequestDto(confirmation = confirmation, reauth = reauth),
                 )
         ) {
             is AppResult.Success -> {
@@ -103,22 +116,62 @@ internal class ProfileHubAccountActions(
                         isDeletingAccount = false,
                         errorMessage = null,
                         feedbackMessage = result.value.message,
+                        reauthPrompt = null,
                     )
                 }
                 true
             }
 
             is AppResult.Failure -> {
+                val prompt = stepUpPrompt(result.error, ReauthAction.DeleteAccount, deleteConfirmation = confirmation)
                 state.update {
                     it.copy(
                         isDeletingAccount = false,
-                        errorMessage = result.error.message,
+                        errorMessage = if (prompt == null) result.error.message else null,
+                        reauthPrompt = prompt,
                     )
                 }
                 false
             }
         }
     }
+
+    /**
+     * Retries what [ProfileHubUiState.reauthPrompt] is waiting on with the member's email + password.
+     * Returns true only when that was the deletion and the account is now deleted.
+     */
+    suspend fun confirmReauth(
+        email: String,
+        password: String,
+    ): Boolean {
+        val prompt = state.value.reauthPrompt ?: return false
+        val credentials = ReauthCredentialsDto(email = email.trim(), password = password)
+        return when (prompt.action) {
+            ReauthAction.DataExport -> {
+                requestDataExport(credentials)
+                false
+            }
+
+            ReauthAction.DeleteAccount -> deleteAccount(prompt.deleteConfirmation.orEmpty(), credentials)
+        }
+    }
+
+    fun dismissReauth() {
+        state.update { it.copy(reauthPrompt = null) }
+    }
+
+    // REAUTH_REQUIRED opens the form; REAUTH_FAILED keeps it open with the reason. Anything else
+    // (RECENT_SIGN_IN_REQUIRED included: no password to ask for) is an ordinary, server-worded error.
+    private fun stepUpPrompt(
+        error: AppError,
+        action: ReauthAction,
+        deleteConfirmation: String? = null,
+    ): ReauthPrompt? =
+        when (error.code) {
+            "REAUTH_REQUIRED" -> ReauthPrompt(action, deleteConfirmation)
+            "REAUTH_FAILED" -> ReauthPrompt(action, deleteConfirmation, errorMessage = error.message)
+            else -> null
+        }
 
     /** Returns true when the password changed; other devices are signed out by the server. */
     suspend fun changePassword(

@@ -1,8 +1,10 @@
 package com.pynapli.server.auth
 
+import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
@@ -83,43 +85,126 @@ internal class JdbcAuthSessionActions(
         replayExpiresAt: Instant,
     ): SessionRecord? =
         withContext(Dispatchers.IO) {
-            dataSource.connection.use { connection ->
-                // One statement: the compare-and-swap and the replay columns land together, so the
-                // presented token becomes the "previous" one exactly when it stops being current, and
-                // overwrites whatever previous token (and sealed replay) the row held before.
-                connection
-                    .prepareStatement(
-                        """
-                        UPDATE user_sessions
-                        SET access_token_hash = ?,
-                            refresh_token_hash = ?,
-                            access_expires_at = ?,
-                            refresh_expires_at = ?,
-                            previous_refresh_token_hash = ?,
-                            replay_nonce = ?,
-                            replay_ciphertext = ?,
-                            replay_expires_at = ?,
-                            last_seen_at = now()
-                        WHERE id = ?
-                          AND refresh_token_hash = ?
-                          AND revoked_at IS NULL
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setString(1, accessTokenHash)
-                        statement.setString(2, refreshTokenHash)
-                        statement.setTimestamp(3, Timestamp.from(accessExpiresAt))
-                        statement.setTimestamp(4, Timestamp.from(refreshExpiresAt))
-                        statement.setString(5, presentedRefreshTokenHash)
-                        statement.setBytes(6, replayNonce)
-                        statement.setBytes(7, replayCiphertext)
-                        statement.setTimestamp(8, Timestamp.from(replayExpiresAt))
-                        statement.setObject(9, sessionId)
-                        statement.setString(10, presentedRefreshTokenHash)
-                        if (statement.executeUpdate() == 0) return@withContext null
+            val rotated =
+                dataSource.connection.use { connection ->
+                    connection.inTransaction {
+                        rotateAndRecordConsumed(
+                            sessionId = sessionId,
+                            presentedRefreshTokenHash = presentedRefreshTokenHash,
+                            accessTokenHash = accessTokenHash,
+                            refreshTokenHash = refreshTokenHash,
+                            accessExpiresAt = accessExpiresAt,
+                            refreshExpiresAt = refreshExpiresAt,
+                            replayNonce = replayNonce,
+                            replayCiphertext = replayCiphertext,
+                            replayExpiresAt = replayExpiresAt,
+                        )
                     }
-            }
-
+                }
+            if (!rotated) return@withContext null
             findSessionByAccessTokenHash(accessTokenHash)
+        }
+
+    /**
+     * The compare-and-swap, and (SEC-1) the consumed token recorded for reuse detection, in the
+     * caller's transaction: a token stops being current exactly when it becomes a known consumed one.
+     */
+    private fun Connection.rotateAndRecordConsumed(
+        sessionId: UUID,
+        presentedRefreshTokenHash: String,
+        accessTokenHash: String,
+        refreshTokenHash: String,
+        accessExpiresAt: Instant,
+        refreshExpiresAt: Instant,
+        replayNonce: ByteArray,
+        replayCiphertext: ByteArray,
+        replayExpiresAt: Instant,
+    ): Boolean {
+        // One statement: the compare-and-swap and the replay columns land together, so the presented
+        // token becomes the "previous" one exactly when it stops being current, and overwrites
+        // whatever previous token (and sealed replay) the row held before.
+        val swapped =
+            prepareStatement(
+                """
+                UPDATE user_sessions
+                SET access_token_hash = ?,
+                    refresh_token_hash = ?,
+                    access_expires_at = ?,
+                    refresh_expires_at = ?,
+                    previous_refresh_token_hash = ?,
+                    replay_nonce = ?,
+                    replay_ciphertext = ?,
+                    replay_expires_at = ?,
+                    last_seen_at = now()
+                WHERE id = ?
+                  AND refresh_token_hash = ?
+                  AND revoked_at IS NULL
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setString(1, accessTokenHash)
+                statement.setString(2, refreshTokenHash)
+                statement.setTimestamp(3, Timestamp.from(accessExpiresAt))
+                statement.setTimestamp(4, Timestamp.from(refreshExpiresAt))
+                statement.setString(5, presentedRefreshTokenHash)
+                statement.setBytes(6, replayNonce)
+                statement.setBytes(7, replayCiphertext)
+                statement.setTimestamp(8, Timestamp.from(replayExpiresAt))
+                statement.setObject(9, sessionId)
+                statement.setString(10, presentedRefreshTokenHash)
+                statement.executeUpdate() > 0
+            }
+        if (!swapped) return false
+        // The consumed token's replay grace ends when the sealed replay's does.
+        prepareStatement(
+            "INSERT INTO consumed_refresh_tokens (token_hash, session_id, grace_ends_at) VALUES (?, ?, ?) ON CONFLICT (token_hash) DO NOTHING",
+        ).use { statement ->
+            statement.setString(1, presentedRefreshTokenHash)
+            statement.setObject(2, sessionId)
+            statement.setTimestamp(3, Timestamp.from(replayExpiresAt))
+            statement.executeUpdate()
+        }
+        return true
+    }
+
+    /** SEC-1: the session that once consumed the refresh token hashing to [tokenHash], if any. */
+    suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT c.session_id, s.user_id, c.grace_ends_at
+                    FROM consumed_refresh_tokens c
+                    JOIN user_sessions s ON s.id = c.session_id
+                    WHERE c.token_hash = ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setString(1, tokenHash)
+                    statement.executeQuery().use { rs ->
+                        if (rs.next()) {
+                            ConsumedRefreshTokenRecord(
+                                sessionId = rs.getObject("session_id", UUID::class.java),
+                                userId = rs.getObject("user_id", UUID::class.java),
+                                graceEndsAt = rs.getTimestamp("grace_ends_at").toInstant(),
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }
+        }
+
+    /**
+     * SEC-1 step-up: when the unrevoked session behind [accessTokenHash] was created by a sign-in.
+     * Refresh rotations update the row in place and never move `created_at`.
+     */
+    suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement("SELECT created_at FROM user_sessions WHERE access_token_hash = ? AND revoked_at IS NULL")
+                .use { statement ->
+                    statement.setString(1, accessTokenHash)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp("created_at").toInstant() else null }
+                }
         }
 
     suspend fun findRefreshReplay(previousRefreshTokenHash: String): RefreshReplayRecord? =

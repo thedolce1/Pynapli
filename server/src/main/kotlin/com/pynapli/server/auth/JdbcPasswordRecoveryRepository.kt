@@ -72,7 +72,9 @@ class JdbcPasswordRecoveryRepository(
         }
     }
 
-    override suspend fun findLiveResetCode(
+    // SEC-1: the increment and the read are one statement, so parallel guesses serialise on the row
+    // lock and each sees its own count (failed_attempts now counts every check, right or wrong).
+    override suspend fun spendResetAttempt(
         userId: UUID,
         now: Instant,
     ): ResetCodeRecord? =
@@ -80,13 +82,19 @@ class JdbcPasswordRecoveryRepository(
             connection
                 .prepareStatement(
                     """
-                    SELECT id, code_hash, failed_attempts
-                    FROM password_reset_codes
-                    WHERE user_id = ?
+                    UPDATE password_reset_codes
+                    SET failed_attempts = failed_attempts + 1
+                    WHERE id = (
+                        SELECT id
+                        FROM password_reset_codes
+                        WHERE user_id = ?
+                          AND consumed_at IS NULL
+                          AND expires_at > ?
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                    )
                       AND consumed_at IS NULL
-                      AND expires_at > ?
-                    ORDER BY created_at DESC
-                    LIMIT 1
+                    RETURNING id, code_hash, failed_attempts
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, userId)
@@ -96,7 +104,7 @@ class JdbcPasswordRecoveryRepository(
                             ResetCodeRecord(
                                 id = rs.getObject("id", UUID::class.java),
                                 codeHash = rs.getString("code_hash"),
-                                failedAttempts = rs.getInt("failed_attempts"),
+                                attempts = rs.getInt("failed_attempts"),
                             )
                         } else {
                             null
@@ -105,31 +113,28 @@ class JdbcPasswordRecoveryRepository(
                 }
         }
 
-    override suspend fun recordFailedAttempt(codeId: UUID) {
-        dataSource.withConnection { connection ->
-            connection
-                .prepareStatement("UPDATE password_reset_codes SET failed_attempts = failed_attempts + 1 WHERE id = ?")
-                .use { statement ->
-                    statement.setObject(1, codeId)
-                    statement.executeUpdate()
-                }
-        }
-    }
-
     override suspend fun completeReset(
         codeId: UUID,
         userId: UUID,
         passwordHash: PasswordHash,
+        maxAttempts: Int,
     ): Boolean =
         dataSource.withConnection { connection ->
             connection.inTransaction {
-                // Consuming the code first under its own condition makes a double submit a no-op.
+                // Consuming the code first under its own condition makes a double submit a no-op, and
+                // re-checks the attempt cap and expiry so a check that raced past them can't land.
                 val consumed =
                     prepareStatement(
-                        "UPDATE password_reset_codes SET consumed_at = now() WHERE id = ? AND user_id = ? AND consumed_at IS NULL",
+                        """
+                        UPDATE password_reset_codes
+                        SET consumed_at = now()
+                        WHERE id = ? AND user_id = ? AND consumed_at IS NULL
+                          AND failed_attempts <= ? AND expires_at > now()
+                        """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, codeId)
                         statement.setObject(2, userId)
+                        statement.setInt(3, maxAttempts)
                         statement.executeUpdate() > 0
                     }
                 if (!consumed) return@inTransaction false

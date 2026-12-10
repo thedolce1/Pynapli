@@ -131,11 +131,58 @@ class RefreshRotationIntegrationTest {
 
             val rotated = service.refresh(original.refreshToken)
             // Inside the grace the consumed token replays the same session (see the tests below); once
-            // the grace has passed it is rejected exactly as before.
+            // the grace has passed it is rejected, and (SEC-1 reuse detection) the session is revoked:
+            // two parties hold it.
             clock.advance(AUTH_REFRESH_REPLAY_GRACE.plusSeconds(1))
 
             assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(original.refreshToken) }.code)
-            service.authenticate(rotated.accessToken)
+            assertEquals("UNAUTHENTICATED", assertFailsWith<AuthException> { service.authenticate(rotated.accessToken) }.code)
+            assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(rotated.refreshToken) }.code)
+        }
+
+    @Test
+    fun aSpentTokenSeveralRotationsOldRevokesTheSessionAndPublishesIt() =
+        runBlocking<Unit> {
+            val relay = RecordingRelay()
+            val service = AuthService(JdbcAuthRepository(dataSource), passwordHasher = PasswordHasher(iterations = 1_000), clock = clock, revocationRelay = relay)
+            val stolen = service.signUp()
+            val userId = UUID.fromString(stolen.user.userId)
+            // Whoever holds the copy keeps rotating; the original token is now three rotations old.
+            var current = service.refresh(stolen.refreshToken)
+            repeat(2) { current = service.refresh(current.refreshToken) }
+            clock.advance(AUTH_REFRESH_REPLAY_GRACE.plusSeconds(5))
+
+            assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(stolen.refreshToken) }.code)
+
+            assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(current.refreshToken) }.code)
+            assertEquals("UNAUTHENTICATED", assertFailsWith<AuthException> { service.authenticate(current.accessToken) }.code)
+            assertEquals(listOf("user:$userId"), relay.published)
+            assertReplayCleared(userId)
+        }
+
+    @Test
+    fun aSpentTokenInsideTheGraceIsRefusedButRevokesNothing() =
+        runBlocking<Unit> {
+            val service = authService()
+            val original = service.signUp()
+            val first = service.refresh(original.refreshToken)
+            val second = service.refresh(first.refreshToken)
+
+            // Two tabs racing: the oldest token arrives a moment late. Refused, never a reason to revoke.
+            assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(original.refreshToken) }.code)
+            service.authenticate(second.accessToken)
+            service.refresh(second.refreshToken)
+        }
+
+    @Test
+    fun anUnknownRefreshTokenRevokesNothing() =
+        runBlocking<Unit> {
+            val service = authService()
+            val original = service.signUp()
+            clock.advance(AUTH_REFRESH_REPLAY_GRACE.plusSeconds(5))
+
+            assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh("never-issued-token") }.code)
+            service.authenticate(original.accessToken)
         }
 
     @Test
@@ -221,8 +268,8 @@ class RefreshRotationIntegrationTest {
             clock.advance(AUTH_REFRESH_REPLAY_GRACE)
 
             assertEquals("INVALID_REFRESH_TOKEN", assertFailsWith<AuthException> { service.refresh(original.refreshToken) }.code)
-            // The session itself is untouched.
-            service.authenticate(first.accessToken)
+            // SEC-1: past the grace a spent token is reuse, so the session itself is revoked.
+            assertEquals("UNAUTHENTICATED", assertFailsWith<AuthException> { service.authenticate(first.accessToken) }.code)
         }
 
     @Test
@@ -494,6 +541,23 @@ internal class RotationCountingRepository(
                 replayCiphertext = replayCiphertext,
                 replayExpiresAt = replayExpiresAt,
             ).also { if (it != null) rotations.incrementAndGet() }
+}
+
+/** Records what the auth service publishes to other replicas. */
+private class RecordingRelay : com.pynapli.server.realtime.RealtimeRelay {
+    val published = mutableListOf<String>()
+
+    override fun publish(
+        channel: String,
+        message: String,
+    ) {
+        published += message
+    }
+
+    override fun subscribe(
+        channel: String,
+        onMessage: (String) -> Unit,
+    ) = Unit
 }
 
 /** A clock the tests move by hand, so the grace is crossed without sleeping. */

@@ -133,6 +133,14 @@ class ProfileHubStateHolder(
 
     suspend fun deleteAccount(confirmation: String): Boolean = account.deleteAccount(confirmation)
 
+    /** SEC-1 "Confirm it's you": retries the export or deletion; true when the account was deleted. */
+    suspend fun confirmReauth(
+        email: String,
+        password: String,
+    ): Boolean = account.confirmReauth(email, password)
+
+    fun dismissReauth() = account.dismissReauth()
+
     suspend fun changePassword(
         currentPassword: String,
         newPassword: String,

@@ -59,6 +59,17 @@ object SignupEmailWording {
 
         If this wasn't you, you can ignore this email. Your account and password are unchanged.
         """.trimIndent()
+
+    /** SEC-1: sent after a Google/Apple sign-in is added to an account (same neutral conventions). */
+    fun signInMethodAddedBody(providerName: String): String =
+        """
+        A new way to sign in was just added to your account: Continue with $providerName.
+
+        If this was you, there's nothing to do.
+
+        If it wasn't, sign in, change your password, remove that sign-in method in Settings, and sign
+        out your other devices. If you can't get in, choose "Forgot password?" on the sign-in screen.
+        """.trimIndent()
 }
 
 /**
