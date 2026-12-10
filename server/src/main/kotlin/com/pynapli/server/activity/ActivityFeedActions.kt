@@ -175,6 +175,15 @@ internal class ActivityFeedActions(
             entitlementTier = policy.tier,
             revealLimit = if (policy.fullActivityReveal) null else policy.activityRevealLimit,
             gatedCount = gatedCount,
+            // AC-2 badges (A5): the tab watermark the client echoes back when the member opens the tab. The newest
+            // stored row of the tab, gated ones included, so opening Flirts on a capped plan clears the badge even
+            // when the revealed row was dismissed. A timestamp only: never which row or how many.
+            seenThrough =
+                if (cursor == null) {
+                    repository.newestActivityOccurredAt(recipientUserId, tab.seenEventTypes)?.toString()
+                } else {
+                    null
+                },
         )
     }
 
@@ -256,9 +265,7 @@ internal fun List<ActivityEventRecord>.foldPairLikeRows(blockedRelatedIds: Set<j
                 -1
             } else {
                 (index + 1 until size).firstOrNull { other ->
-                    !consumed[other] &&
-                        this[other].actorUserId == partner &&
-                        this[other].pairSessionId == session
+                    !consumed[other] && this[other].isFoldedPartnerOf(event)
                 } ?: -1
             }
         if (partnerIndex < 0) {
@@ -270,6 +277,17 @@ internal fun List<ActivityEventRecord>.foldPairLikeRows(blockedRelatedIds: Set<j
     }
     return rows
 }
+
+/**
+ * The event a couple card's [lead] folds in: the like of the lead's partner (actor = the lead's pairUserId) made
+ * in the same Psync session. AC-2 badges (A7): seen and dismiss on the card's (lead) id reach this event too;
+ * JdbcActivityMutationSql.FOLDED_PARTNER_OF_LEAD is its SQL twin (keyed on the stored metadata).
+ */
+internal fun ActivityEventRecord.isFoldedPartnerOf(lead: ActivityEventRecord): Boolean =
+    lead.pairUserId != null &&
+        lead.pairSessionId != null &&
+        actorUserId == lead.pairUserId &&
+        pairSessionId == lead.pairSessionId
 
 /**
  * P-3b R4: a couple's card stands for both likes. It offers Like back while either partner's like can still

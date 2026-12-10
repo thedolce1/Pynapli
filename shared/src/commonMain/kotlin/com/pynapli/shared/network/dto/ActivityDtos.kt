@@ -9,6 +9,9 @@ data class ActivityFeedResponseDto(
     val entitlementTier: String? = null,
     val revealLimit: Int? = null,
     val gatedCount: Int = 0,
+    // AC-2 badges (A5): first page only. The newest row of this tab the server holds, gated rows included;
+    // the client echoes it back as MarkActivitySeenRequestDto.through when the member opens the tab.
+    val seenThrough: String? = null,
 )
 
 @Serializable
@@ -23,13 +26,23 @@ data class ActivitySummaryDto(
     val latestBadgeOccurredAt: String? = null,
 )
 
+/**
+ * Two forms on one route (POST /v1/activity/seen):
+ *  - AC-2 badges (A5), the tab watermark: [tab] plus [through] (the feed's seenThrough). Marks every row of
+ *    that tab up to [through] seen, gated rows included, and returns no ids and no count.
+ *  - Older clients: [eventIds], the rows it was sent (a couple card's lead id also marks the folded partner).
+ */
 @Serializable
 data class MarkActivitySeenRequestDto(
-    val eventIds: List<String>,
+    val eventIds: List<String> = emptyList(),
+    val tab: String? = null,
+    val through: String? = null,
 )
 
 @Serializable
 data class MarkActivitySeenResponseDto(
+    // The id form: how many of the ids sent were marked. Always 0 for the tab watermark, which must never
+    // tell a capped plan how many gated rows it cleared.
     val markedCount: Int,
 )
 

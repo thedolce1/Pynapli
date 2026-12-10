@@ -38,6 +38,8 @@ internal object JdbcActivityRowMappers {
             likeCount = rs.getInt("like_count"),
             albumRequestCount = rs.getInt("album_request_count"),
             partnerInviteCount = rs.getInt("partner_invite_count"),
+            psyncInviteCount = rs.getInt("psync_invite_count"),
+            albumGrantedCount = rs.getInt("album_granted_count"),
             latestBadgeOccurredAt = rs.getTimestamp("latest_badge_occurred_at")?.toInstant(),
         )
 }

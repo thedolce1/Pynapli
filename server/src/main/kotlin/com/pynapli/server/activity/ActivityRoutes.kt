@@ -43,7 +43,13 @@ fun Application.configureActivityRoutes(
         post("/v1/activity/seen") {
             val user = call.authenticatedUser(authService)
             val request = call.receive<MarkActivitySeenRequestDto>()
-            call.respond(activityService.markActivityEventsSeen(user.id, request.eventIds))
+            // AC-2 badges (A5): {tab, through} is the tab watermark; {eventIds} is the older clients' form.
+            val tab = request.tab
+            if (tab != null) {
+                call.respond(activityService.markActivityTabSeen(user.id, tab, request.through))
+            } else {
+                call.respond(activityService.markActivityEventsSeen(user.id, request.eventIds))
+            }
         }
 
         post("/v1/activity/{eventId}/dismiss") {

@@ -193,6 +193,18 @@ class ActivityService(
             eventIdTexts = eventIdTexts,
         )
 
+    /** AC-2 badges (A5): POST /v1/activity/seen {tab, through}, the tab watermark (ActivityManagementActions). */
+    suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        tabText: String,
+        throughText: String?,
+    ): MarkActivitySeenResponseDto =
+        managementActions.markActivityTabSeen(
+            recipientUserId = recipientUserId,
+            tabText = tabText,
+            throughText = throughText,
+        )
+
     suspend fun listActivity(
         recipientUserId: UUID,
         limit: Int = ACTIVITY_DEFAULT_LIMIT,

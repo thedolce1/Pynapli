@@ -79,4 +79,23 @@ class PairLikeFoldTest {
         assertNull(blocked.foldPairLikes(blockedRelatedIds = setOf(alex)).first().pairDisplayName)
         assertNull(onlyOneListed.foldPairLikes(blockedRelatedIds = emptySet()).single().pairDisplayName)
     }
+
+    @Test
+    fun theCardsFoldedPartnerIsTheEventSeenAndDismissReachFromTheLeadId() {
+        // AC-2 badges (A7): the card carries its lead event's id only. isFoldedPartnerOf names the other event the
+        // card stands for; seen and dismiss on the lead id reach exactly it (its SQL twin is proven in
+        // ActivitySeenWatermarkIntegrationTest).
+        val lead = like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1")
+        val partner = like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1")
+        val otherSession = like(alex, "Alex", pair = maya, pairName = "Maya", session = "s2")
+        val stranger = like(kai, "Kai", session = "s1")
+
+        val row = listOf(lead, stranger, otherSession, partner).foldPairLikeRows(blockedRelatedIds = emptySet()).first()
+
+        assertEquals(true, partner.isFoldedPartnerOf(lead))
+        assertEquals(false, otherSession.isFoldedPartnerOf(lead), "another session's like is its own row")
+        assertEquals(false, stranger.isFoldedPartnerOf(lead), "same session, not the partner")
+        assertEquals(false, partner.isFoldedPartnerOf(like(maya, "Maya")), "a lone like folds nothing")
+        assertEquals(3, row.lastIndex, "the card folds the partner's like of the same session")
+    }
 }

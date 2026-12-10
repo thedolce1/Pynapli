@@ -5,6 +5,7 @@ import com.pynapli.shared.network.dto.ActivitySummaryDto
 import com.pynapli.shared.network.dto.DismissActivityEventResponseDto
 import com.pynapli.shared.network.dto.MarkActivitySeenResponseDto
 import com.pynapli.shared.network.dto.RespondAlbumAccessResponseDto
+import java.time.Instant
 import java.util.UUID
 
 internal class ActivityManagementActions(
@@ -54,8 +55,31 @@ internal class ActivityManagementActions(
             matchCount = 0,
             albumRequestCount = summary.albumRequestCount,
             partnerInviteCount = summary.partnerInviteCount,
+            // badgeCount also counts open Psync invites and album grants (ActivityBadgeRules); no field of their own.
             latestBadgeOccurredAt = summary.latestBadgeOccurredAt?.toString(),
         )
+    }
+
+    /**
+     * AC-2 badges (A5): the tab watermark. Marks every row of [tabText]'s seen types (ActivityFeedTab.seenEventTypes)
+     * up to [throughText] (the feed's seenThrough, clamped to now in SQL) seen, gated rows included, so opening
+     * a tab always clears its part of the badge on a capped plan. Returns no ids and no count: a count would tell
+     * a capped plan how many gated people there are.
+     */
+    suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        tabText: String,
+        throughText: String?,
+    ): MarkActivitySeenResponseDto {
+        val tab = ActivityFeedTab.from(tabText)
+        val through =
+            throughText
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { value -> runCatching { Instant.parse(value) }.getOrElse { throw ActivityException("INVALID_ACTIVITY_SEEN_THROUGH") } }
+                ?: throw ActivityException("INVALID_ACTIVITY_SEEN_THROUGH")
+        repository.markActivityTabSeen(recipientUserId, tab.seenEventTypes, through)
+        return MarkActivitySeenResponseDto(markedCount = 0)
     }
 
     suspend fun markActivityEventsSeen(

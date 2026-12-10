@@ -309,10 +309,47 @@ class JdbcActivityRepository(
                     val eventIdArray = connection.createArrayOf("uuid", eventIds.toTypedArray())
                     statement.setObject(1, recipientUserId)
                     statement.setArray(2, eventIdArray)
-                    statement.executeUpdate()
+                    // A7: a couple card's folded partner is marked too, but only the ids sent are counted.
+                    statement.executeQuery().use { rs ->
+                        var marked = 0
+                        while (rs.next()) {
+                            if (rs.getObject("id", UUID::class.java) in eventIds) marked += 1
+                        }
+                        marked
+                    }
                 }
             }
         }
+
+    override suspend fun markActivityTabSeen(
+        recipientUserId: UUID,
+        eventTypes: Set<String>,
+        through: java.time.Instant,
+    ) {
+        if (eventTypes.isEmpty()) return
+        dataSource.withConnection { connection ->
+            connection.prepareStatement(JdbcActivitySql.MARK_ACTIVITY_TAB_SEEN_QUERY).use { statement ->
+                statement.setObject(1, recipientUserId)
+                statement.setArray(2, connection.createArrayOf("text", eventTypes.toTypedArray()))
+                statement.setTimestamp(3, Timestamp.from(through))
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    override suspend fun newestActivityOccurredAt(
+        recipientUserId: UUID,
+        eventTypes: Set<String>,
+    ): java.time.Instant? {
+        if (eventTypes.isEmpty()) return null
+        return dataSource.withConnection { connection ->
+            connection.prepareStatement(JdbcActivitySql.NEWEST_ACTIVITY_OCCURRED_AT_QUERY).use { statement ->
+                statement.setObject(1, recipientUserId)
+                statement.setArray(2, connection.createArrayOf("text", eventTypes.toTypedArray()))
+                statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp("newest")?.toInstant() else null }
+            }
+        }
+    }
 
     override suspend fun dismissActivityEvent(
         recipientUserId: UUID,
