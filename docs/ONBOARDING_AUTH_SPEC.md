@@ -70,8 +70,7 @@ Known residuals:
   per 15 minutes, `AUTH_PASSWORD_RESET_VERIFY_ACCOUNT` 20 per 15 minutes), and `/password/reset` also
   has a per-network request ceiling (`AUTH_PASSWORD_RESET_VERIFY_IP` 30/h). Residuals: someone can
   still hold an address at those ceilings for up to 15 minutes at a time, or burn a code's 5 attempts
-  (the owner asks for a new code); the ceiling still allows on the order of 2,000 guesses a day across
-  fresh codes against a 6-digit code, which a longer code would remove (founder call).
+  (the owner asks for a new code). A longer reset code would widen the margin further (founder call).
 
 ## Signup Flow
 

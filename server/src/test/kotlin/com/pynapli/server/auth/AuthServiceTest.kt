@@ -9,6 +9,7 @@ import com.pynapli.server.testsupport.CountingRateLimitRepository
 import com.pynapli.server.testsupport.InMemoryEmailSignupRepository
 import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -684,6 +685,31 @@ class AuthLoginRateLimitTest {
             assertEquals("RATE_LIMITED", assertFailsWith<AuthException> { login(PASSWORD, "2001:db8:77:1:abcd::9") }.code)
             // Another /64 (a different client) is unaffected.
             assertEquals(false, login(PASSWORD, "2001:db8:77:2::1").accessToken.isEmpty())
+        }
+
+    @Test
+    fun stepUpPasswordChecksStopAtTenAnHourPerAccount() =
+        runBlocking {
+            val session = signup()
+            val userId = UUID.fromString(session.user.userId)
+            // SEC-1: asking for credentials spends nothing; only a real check does.
+            repeat(15) {
+                assertEquals("REAUTH_REQUIRED", assertFailsWith<AuthException> { service.requireRecentAuthentication(session.accessToken, userId, null) }.code)
+            }
+            repeat(10) {
+                assertEquals(
+                    "REAUTH_FAILED",
+                    assertFailsWith<AuthException> {
+                        service.requireRecentAuthentication(session.accessToken, userId, ReauthCredentialsDto(EMAIL, "wrong password guess"))
+                    }.code,
+                )
+            }
+            assertEquals(
+                "RATE_LIMITED",
+                assertFailsWith<AuthException> {
+                    service.requireRecentAuthentication(session.accessToken, userId, ReauthCredentialsDto(EMAIL, PASSWORD))
+                }.code,
+            )
         }
 
     @Test
