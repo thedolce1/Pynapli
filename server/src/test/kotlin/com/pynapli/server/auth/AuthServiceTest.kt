@@ -541,8 +541,7 @@ private class InMemoryAuthRepository : AuthRepository {
     // ReauthIntegrationTest); this fake keeps no consumed-token history.
     override suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? = null
 
-    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? =
-        sessions.values.firstOrNull { it.accessTokenHash == accessTokenHash && it.revokedAt == null }?.let { Instant.now() }
+    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? = sessions.values.firstOrNull { it.accessTokenHash == accessTokenHash && it.revokedAt == null }?.let { Instant.now() }
 
     override suspend fun findPasswordHash(userId: UUID): PasswordHash? = identitiesByEmailHash.values.firstOrNull { it.userId == userId }?.passwordHash
 

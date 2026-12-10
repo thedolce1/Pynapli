@@ -638,7 +638,12 @@ class SocialSignInTest {
 
             holder.link(SocialProvider.Google, CREDENTIALS)
             assertNull(holder.state.value.reauthFor)
-            assertEquals(CREDENTIALS, api.links.single().second.reauth)
+            assertEquals(
+                CREDENTIALS,
+                api.links
+                    .single()
+                    .second.reauth,
+            )
         }
 
     @Test
@@ -671,7 +676,11 @@ class SocialSignInTest {
 
             holder.link(SocialProvider.Google)
 
-            assertNull(api.links.single().second.reauth)
+            assertNull(
+                api.links
+                    .single()
+                    .second.reauth,
+            )
             assertNull(holder.state.value.reauthFor)
             assertEquals(stale, holder.state.value.errorMessage)
         }

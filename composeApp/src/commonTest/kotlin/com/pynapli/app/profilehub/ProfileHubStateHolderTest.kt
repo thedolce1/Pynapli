@@ -547,11 +547,19 @@ class ProfileHubStateHolderTest {
             assertNull(stateHolder.state.value.errorMessage, "the sheet explains it, not a banner")
 
             assertFalse(stateHolder.confirmReauth("me@example.com", "wrong-password"))
-            assertEquals("That email and password don't match this account.", stateHolder.state.value.reauthPrompt?.errorMessage)
+            assertEquals(
+                "That email and password don't match this account.",
+                stateHolder.state.value.reauthPrompt
+                    ?.errorMessage,
+            )
 
             assertFalse(stateHolder.confirmReauth(" me@example.com ", "right-password"))
             assertNull(stateHolder.state.value.reauthPrompt)
-            assertEquals("requested", stateHolder.state.value.latestDataExport?.status)
+            assertEquals(
+                "requested",
+                stateHolder.state.value.latestDataExport
+                    ?.status,
+            )
             assertEquals(ReauthCredentialsDto("me@example.com", "right-password"), repository.sentReauth.last())
         }
 
