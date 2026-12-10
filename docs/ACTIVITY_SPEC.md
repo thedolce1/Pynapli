@@ -754,7 +754,8 @@ Avoid:
   overlays the bottom of the content like a snackbar (no reflow; the lists keep room below their last row while
   it shows), is a polite live region, and shows only on the tab the removal came from (on another tab the
   removal stays pending and still commits when the window ends). The six locked wall tiles are hidden from
-  screen readers; the labelled unlock banner is the one target. A dismissed row keeps its reveal slot (AC-2), so the delay reveals nobody. Proof:
+  screen readers; the labelled unlock banner is the one target. A dismissed row keeps its reveal slot (AC-2),
+  so the delay reveals nobody. Proof:
   `ActivityStateHolderTest`, `ActivityRemoveUndoInteractionTest`.
 - [x] Views require full profile opening.
 - [x] Grid impressions do not count as views.

@@ -70,6 +70,8 @@ internal fun ActivityUndoBar(
     onUndo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // A polite live region: announced when it appears (TalkBack, VoiceOver), so the short Undo window is
+    // reachable without sight.
     Row(
         modifier =
             modifier
@@ -79,7 +81,6 @@ internal fun ActivityUndoBar(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f), PynapliShape.CardShape)
                 .padding(start = 14.dp, end = 4.dp)
-                // Announced when it appears (TalkBack, VoiceOver), so the short Undo window is reachable without sight.
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(ACTIVITY_UNDO_BAR_TAG),
         verticalAlignment = Alignment.CenterVertically,

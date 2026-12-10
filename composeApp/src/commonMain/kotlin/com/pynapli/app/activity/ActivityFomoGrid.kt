@@ -202,6 +202,9 @@ private fun ActivityFomoTile(
 
 @Composable
 private fun ActivityLockedTile(onClick: () -> Unit) {
+    // Hidden from screen readers: the labelled unlock banner above is the one way to the plans, and six unnamed
+    // buttons would read as a count. The test tag sits before clearAndSetSemantics so it survives; the clickable
+    // after it loses its semantics but still takes taps.
     Box(
         modifier =
             Modifier
@@ -211,8 +214,6 @@ private fun ActivityLockedTile(onClick: () -> Unit) {
                 .background(PynapliPlaceholderGradients.neutralTile)
                 .border(1.dp, PynapliColors.BorderSoft, PynapliShape.SmallShape)
                 .testTag(ActivityFomoTags.LOCKED_TILE)
-                // Hidden from screen readers: the labelled unlock banner above is the one way to the plans, and
-                // six unnamed buttons would read as a count. The tag stays (before the clear) for tests.
                 .clearAndSetSemantics {}
                 .handCursor()
                 .clickable(onClick = onClick),
