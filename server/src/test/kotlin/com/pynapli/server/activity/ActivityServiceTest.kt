@@ -200,7 +200,8 @@ class ActivityServiceTest {
             val broadcaster = ActivityBroadcaster()
             val repository = InMemoryActivityRepository(seededEvents = listOf(sampleEvent(UUID.randomUUID(), "flirt", "Maya")))
             val service = ActivityService(repository, activityBroadcaster = broadcaster)
-            service.markActivityTabSeen(memberUserId, "flirts", Instant.now().toString())
+            // Already seen (marked on the fake directly, so no delta is in flight before the subscriber attaches).
+            repository.markActivityTabSeen(memberUserId, setOf("flirt"), Instant.now())
 
             val received =
                 async(start = CoroutineStart.UNDISPATCHED) {

@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /**
  * AC-2 badges review: a Free/Social member never learns who liked or viewed them, or how many gated people did.
- *  - seenThrough is the database clock read before the page, never a stored row's time, so it cannot time a gated,
+ *  - seenThrough is the database clock read before the page (less 2s), never a stored row's time, so it cannot time a gated,
  *    blocked or contact-hidden actor; a row stamped after the read stays unseen when the watermark is echoed back.
  *  - On a capped plan the summary's counts are clamped: revealed unseen rows count, every gated one together adds 1.
  */

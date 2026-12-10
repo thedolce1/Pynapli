@@ -615,8 +615,8 @@ reconnect.
   included, and returns no ids and no count (`markedCount` 0), so a capped plan never learns how many
   gated people it cleared. A row stamped after the read has a later time and stays unseen. `seenThrough`
   is the clock less 2 seconds, because a row is stamped with its transaction's start: a like that began
-  before the read but committed after it (so was not on the page) stays unseen until the next open or
-  silent refresh marks it. Flirts also
+  before the read but committed after it (so was not on the page) stays unseen until a later watermark
+  covers it (the next open or tab switch, or a silent refresh that brings a new row). Flirts also
   clears pre-V92 Intro Notes (they badge as likes but list under All). The `{eventIds}` form stays for
   older clients. Proof: `ActivityBadgePrivacyIntegrationTest`.
 - **Capped counts.** On a plan that caps Likes You / Viewed Me (`fullActivityReveal` false), the summary

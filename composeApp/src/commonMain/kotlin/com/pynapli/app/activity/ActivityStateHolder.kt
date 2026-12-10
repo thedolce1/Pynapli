@@ -22,7 +22,7 @@ import kotlin.time.TimeSource
  * Activity's feed, badge and banner (ACTIVITY_SPEC "Badge and seen rules").
  *
  * AC-2 badges (Activity comb A5, A6, A9, A11, A23):
- *  - Seen is a tab watermark (A5): opening a tab sends the feed's seenThrough (the server's clock at the read) back,
+ *  - Seen is a tab watermark (A5): opening a tab sends the feed's seenThrough (the server clock at the read, less 2s) back,
  *    and the server marks every row of the tab up to it seen, gated rows included. While Activity is on screen a
  *    silent refresh marks it too when new rows arrived or the summary's newest badge time rose (A11).
  *  - Each tab keeps its last page set (A23): switching back shows it at once and refreshes behind it.
