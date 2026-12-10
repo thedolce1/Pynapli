@@ -1,6 +1,7 @@
 package com.pynapli.app.notifications
 
 import com.pynapli.app.AppDeepLinkStateHolder
+import com.pynapli.app.activity.ActivityStateHolder
 import com.pynapli.app.activity.ActivityTabUi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -61,11 +62,28 @@ object PushNotificationRules {
     /** Body every non-safety push shows under the discreet launcher alias: says nothing about the app. */
     const val DISCREET_BODY = "New update"
 
-    /** True when a push of [kind] should not be drawn because the app is in front (A24). */
+    /**
+     * How long after the app comes to the front banner-covered kinds still post as OS notifications. It is
+     * the in-app banner's own quiet window ([ActivityStateHolder.RESUME_QUIET_WINDOW]: the resume reconnect
+     * never banners inside it), so a push landing right after a resume is announced by one of the two, never
+     * by neither. One constant: change it there and both move together.
+     */
+    val FOREGROUND_GRACE_MILLIS: Long = ActivityStateHolder.RESUME_QUIET_WINDOW.inWholeMilliseconds
+
+    /**
+     * True when a push of [kind] should not be drawn because the app is in front and its banner announces it
+     * (A24). [foregroundSinceMillis] is when the app last came to the front (null while it is stopped) and
+     * [nowMillis] is the same monotonic clock now (Android: SystemClock.elapsedRealtime). Within
+     * [FOREGROUND_GRACE_MILLIS] of that resume the push still draws.
+     */
     fun suppressWhileForeground(
         kind: String?,
-        appInForeground: Boolean,
-    ): Boolean = appInForeground && kind in bannerCoveredKinds
+        foregroundSinceMillis: Long?,
+        nowMillis: Long,
+    ): Boolean =
+        foregroundSinceMillis != null &&
+            nowMillis - foregroundSinceMillis >= FOREGROUND_GRACE_MILLIS &&
+            kind in bannerCoveredKinds
 
     fun isSafetyKind(kind: String?): Boolean = kind in safetyKinds
 
@@ -73,8 +91,8 @@ object PushNotificationRules {
      * The text to draw. AC-6: Android pushes are data-only, so the copy arrives as the `title`/`body`
      * data keys; [legacyTitle]/[legacyBody] are a notification block from an older server, then the
      * kind's own fallback. Under the discreet launcher alias the title is the alias's label (the
-     * "Calculator" disguise) and the body is neutral, except safety kinds, whose copy is already neutral
-     * and has to stay readable.
+     * "Calculator" disguise) and the body never comes from the push: a safety kind gets a fixed neutral
+     * line from [discreetSafetyBody] (server copy may name the app), everything else [DISCREET_BODY].
      */
     fun copyFor(
         data: Map<String, String>,
@@ -83,15 +101,30 @@ object PushNotificationRules {
         discreetLabel: String? = null,
     ): PushCopy {
         val kind = data["kind"]
-        val body = data["body"]?.takeIf { it.isNotBlank() } ?: legacyBody?.takeIf { it.isNotBlank() } ?: fallbackBody(kind)
         if (discreetLabel != null) {
-            return PushCopy(title = discreetLabel, body = if (isSafetyKind(kind)) body else DISCREET_BODY)
+            return PushCopy(title = discreetLabel, body = discreetSafetyBody(kind) ?: DISCREET_BODY)
         }
+        val body = data["body"]?.takeIf { it.isNotBlank() } ?: legacyBody?.takeIf { it.isNotBlank() } ?: fallbackBody(kind)
         val title = data["title"]?.takeIf { it.isNotBlank() } ?: legacyTitle?.takeIf { it.isNotBlank() } ?: fallbackTitle(kind)
         return PushCopy(title = title, body = body)
     }
 
-    /** The deep link for a push's data map (or the same keys as Intent extras). */
+    /**
+     * The body a safety kind shows under the discreet launcher alias: readable enough to act on, but it never
+     * names the app or dating. Null for a non-safety kind.
+     */
+    fun discreetSafetyBody(kind: String?): String? =
+        when (kind) {
+            "safety_check_in_due" -> "Check-in reminder. Tap to confirm you're OK."
+            "safety_overdue_self" -> "Check-in overdue. Tap to confirm you're OK."
+            "safety_partner_shared" -> "Check-ins are on tonight."
+            "safety_partner_overdue" -> "A check-in was missed. Tap to see it."
+            "safety_partner_ok" -> "A check-in came in. All OK."
+            "system_safety" -> "Safety update. Tap to open."
+            else -> null
+        }
+
+    /** The deep link for a push's data map (our own data-only push, drawn by the app). */
     fun deepLinkFor(data: Map<String, String>): PushDeepLink {
         val payload = data["payload"].orEmpty().toJsonMap()
         val kind = data["kind"] ?: payload["kind"]
@@ -114,12 +147,21 @@ object PushNotificationRules {
     }
 
     /**
-     * Fallback for a launch Intent that carries a push's raw FCM data as extras instead of our deep-link
-     * extras: a notification the system drew from an older server's notification block. Only when the
-     * extras name a kind, so a plain launcher start is never sent to Activity.
+     * Fallback for a launch that carries a push's raw FCM data as extras: a notification the system drew
+     * from an older server's notification block, which starts the app through its exported launcher alias.
+     * Any installed app can start that alias with any extras, so this is navigation only: the target and the
+     * tab come from `kind` alone ([targetForKind], [activityTabForKind]). A raw `target`, `payload`, event,
+     * conversation or actor id is ignored, so it never opens a specific profile or conversation, and it never
+     * yields [AppDeepLinkStateHolder.TARGET_SAFETY_OK] (a safety kind only opens the safety sheet). Null
+     * without a kind, so a plain launcher start is never sent to Activity.
      */
-    fun deepLinkFromRawExtras(extras: Map<String, String>): PushDeepLink? =
-        if (extras["kind"].isNullOrBlank()) null else deepLinkFor(extras)
+    fun deepLinkFromRawExtras(extras: Map<String, String>): PushDeepLink? {
+        val kind = extras["kind"]?.takeIf { it.isNotBlank() } ?: return null
+        val target =
+            targetForKind(kind).takeUnless { it == AppDeepLinkStateHolder.TARGET_SAFETY_OK }
+                ?: AppDeepLinkStateHolder.TARGET_SAFETY
+        return PushDeepLink(target = target, activityTab = activityTabForKind(kind))
+    }
 
     fun targetForKind(kind: String?): String =
         when (kind) {

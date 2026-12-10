@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
     private val activityScope = MainScope()
     private var isStarted = false
     private var pendingDeepLinkIntent: Intent? = null
+
+    // The check-in reminder an "I'm OK" tap came from, cleared from the shade once the check-in succeeds.
+    private var safetyOkNotificationId: Int? = null
     private var pendingLocationSignal: CancellationSignal? = null
 
     // LOC-1: the running one-shot fix (each enabled provider in turn, bounded); onStop and sign-out
@@ -222,6 +225,14 @@ class MainActivity : ComponentActivity() {
                 if (wanted) requestNotificationPermissionIfUseful()
             }
         }
+        // A successful check-in (the "I'm OK" action or in-app) makes the member's own due/overdue
+        // reminders stale; an action tap never auto-cancels, so clear them here.
+        activityScope.launch {
+            graph.pynapliAppGraph.playingTonightStateHolder?.safetyCheckIn?.checkedIn?.collect {
+                PynapliNotificationDeepLinks.cancelOwnCheckInReminders(applicationContext, safetyOkNotificationId)
+                safetyOkNotificationId = null
+            }
+        }
         pendingDeepLinkIntent?.let { handleNotificationDeepLink(it, graph) }
         pendingDeepLinkIntent = null
         if (isStarted) startRealtimeStreams(graph)
@@ -285,7 +296,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isStarted = true
-        AppForegroundSignal.inForeground = true
+        AppForegroundSignal.foregroundSinceElapsedMillis = SystemClock.elapsedRealtime()
         appGraph?.appInForeground?.value = true
         appGraph?.setAppVisible(true)
         appGraph?.let { startRealtimeStreams(it) }
@@ -317,7 +328,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         isStarted = false
-        AppForegroundSignal.inForeground = false
+        AppForegroundSignal.foregroundSinceElapsedMillis = null
         appGraph?.appInForeground?.value = false
         // AC-2 badges (A10): the in-app polls stop too, so a backgrounded member never looks Online through them.
         appGraph?.setAppVisible(false)
@@ -363,22 +374,20 @@ class MainActivity : ComponentActivity() {
         graph: AndroidAppGraph,
     ) {
         if (intent == null) return
-        // AC-6 (A4): a tap on a notification the system drew (an older server's notification block) brings
-        // only the raw FCM data; map its kind and payload to the deep-link extras first.
-        PynapliNotificationDeepLinks.adoptRawPushExtras(intent)
-        when (PynapliNotificationDeepLinks.targetFromIntent(intent)) {
+        // Our own PendingIntents name MainActivity and carry the deep-link extras; a launcher-alias start
+        // (any app can send one) gets only the navigation-only raw-`kind` fallback. See deepLinkForLaunch.
+        val link = PynapliNotificationDeepLinks.deepLinkForLaunch(intent) ?: return
+        when (link.target) {
             AppDeepLinkStateHolder.TARGET_ACTIVITY -> {
                 graph.deepLinkStateHolder.openActivity(
-                    tab = PynapliNotificationDeepLinks.activityTabFromIntent(intent),
-                    eventId = PynapliNotificationDeepLinks.activityEventIdFromIntent(intent),
-                    openActorUserId = PynapliNotificationDeepLinks.actorProfileToOpen(intent),
+                    tab = PynapliNotificationDeepLinks.activityTabFor(link.activityTab),
+                    eventId = link.activityEventId,
+                    openActorUserId = link.openActorUserId,
                 )
             }
 
             AppDeepLinkStateHolder.TARGET_MESSAGES -> {
-                graph.deepLinkStateHolder.openMessages(
-                    conversationId = PynapliNotificationDeepLinks.conversationIdFromIntent(intent),
-                )
+                graph.deepLinkStateHolder.openMessages(conversationId = link.conversationId)
             }
 
             // Partner invites open the screen where they are answered, not the Activity list.
@@ -388,7 +397,12 @@ class MainActivity : ComponentActivity() {
 
             AppDeepLinkStateHolder.TARGET_SAFETY -> graph.deepLinkStateHolder.openSafety()
 
-            AppDeepLinkStateHolder.TARGET_SAFETY_OK -> graph.deepLinkStateHolder.openSafetyOk()
+            // Reached only from our own "I'm OK" PendingIntent (deepLinkForLaunch). The reminder it came from
+            // is cleared once the check-in succeeds (onAppGraphReady).
+            AppDeepLinkStateHolder.TARGET_SAFETY_OK -> {
+                safetyOkNotificationId = PynapliNotificationDeepLinks.notificationIdFromIntent(intent)
+                graph.deepLinkStateHolder.openSafetyOk()
+            }
 
             AppDeepLinkStateHolder.TARGET_PARTNER -> graph.deepLinkStateHolder.openPartner()
         }

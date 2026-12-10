@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.pynapli.app.R
@@ -25,8 +26,15 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
         if (!canShowNotifications()) return
 
         val kind = message.data["kind"]
-        // A24: the in-app banner already announces social and Activity pushes while the app is in front.
-        if (PushNotificationRules.suppressWhileForeground(kind, AppForegroundSignal.inForeground)) return
+        // A24: the in-app banner already announces social and Activity pushes while the app is in front
+        // (but not in the first seconds after a resume, when the banner stays quiet).
+        val suppress =
+            PushNotificationRules.suppressWhileForeground(
+                kind = kind,
+                foregroundSinceMillis = AppForegroundSignal.foregroundSinceElapsedMillis,
+                nowMillis = SystemClock.elapsedRealtime(),
+            )
+        if (suppress) return
 
         val notificationManager = getSystemService(NotificationManager::class.java)
         PynapliNotificationChannels.ensure(this)
@@ -66,19 +74,23 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
                 .setCategory(Notification.CATEGORY_SOCIAL)
         // Safety check-in reminder: a one-tap "I'm OK" that opens the app and checks in. Android pushes are
         // data-only (AC-6), so this action is there whether the app is in front, backgrounded or killed.
-        if (PynapliNotificationDeepLinks.offersImOk(kind)) {
+        // An action tap does not auto-cancel, so the reminder is posted under a tag and MainActivity clears it
+        // (and every other own check-in reminder) once the check-in succeeds.
+        val offersImOk = PynapliNotificationDeepLinks.offersImOk(kind)
+        if (offersImOk) {
             val imOk =
                 PendingIntent.getActivity(
                     this,
                     requestCode + 1,
-                    PynapliNotificationDeepLinks.imOkIntent(this),
+                    PynapliNotificationDeepLinks.imOkIntent(this, notificationId = requestCode),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             builder.addAction(Notification.Action.Builder(null, "I'm OK", imOk).build())
         }
         val notification = builder.build()
 
-        notificationManager.notify(requestCode, notification)
+        val tag = if (offersImOk) PynapliNotificationDeepLinks.SAFETY_SELF_TAG else null
+        notificationManager.notify(tag, requestCode, notification)
     }
 
     private fun notificationBuilder(): Notification.Builder =

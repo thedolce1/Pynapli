@@ -7,6 +7,8 @@ import com.pynapli.shared.network.dto.SafetyOverviewDto
 import com.pynapli.shared.network.dto.SafetyShareDto
 import com.pynapli.shared.network.dto.StartSafetyShareRequestDto
 import com.pynapli.shared.network.dto.WatchedSafetyShareDto
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,6 +59,23 @@ private class FakeSafetyCheckInRepository : SafetyCheckInRepository {
 }
 
 class SafetyCheckInStateHolderTest {
+    @Test
+    fun onlyASuccessfulCheckInSignalsCheckedIn() =
+        runTest {
+            val repository = FakeSafetyCheckInRepository()
+            val holder = SafetyCheckInStateHolder(repository)
+            var signals = 0
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { holder.checkedIn.collect { signals++ } }
+
+            // No night shared: the check-in fails, so the reminders stay in the shade.
+            holder.imOk()
+            assertEquals(0, signals)
+
+            repository.share = safetyShareDto(status = "overdue")
+            holder.imOk()
+            assertEquals(1, signals)
+        }
+
     @Test
     fun startSendsTheIntervalNicknameAndArea() =
         runTest {

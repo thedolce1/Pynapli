@@ -500,12 +500,13 @@ try {
 # This replays that tap without FCM (no google-services.json needed): from the Grid, a launch carrying
 # kind=album_request must land on Activity > Requests (its texts never appear on the Grid, unlike names).
 # The data-only onMessageReceived path needs real FCM; its manual recipe is in docs/NOTIFICATIONS_SPEC.md
-# ("Android push QA").
+# ("Android push QA"). The launcher alias is exported, so this fallback is navigation only: it reads `kind`
+# alone, and pynapli.deep_link.* extras are ignored unless the Intent names MainActivity (our own PendingIntents).
 Write-Host "[step] Push fallback: raw FCM extras deep link to Activity > Requests"
 Tap-BottomNavText "Grid"
 Wait-ForAnyText @("Grid Load", "Dense", "Filters") 30 | Out-Null
 Invoke-Adb @("shell", "am", "start", "-n", "$PackageName/$LaunchActivity", "--es", "kind", "album_request") | Out-Null
-$pushXml = Wait-ForAnyText @("Review", "Open invite", "Deny", "Grant") 20
+$pushXml = (Wait-ForAnyText @("Review", "Open invite", "Deny", "Grant") 20).Xml
 Assert-NoAppErrorText $pushXml "Push fallback deep link"
 $script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
 Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"

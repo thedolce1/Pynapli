@@ -1,6 +1,7 @@
 package com.pynapli.app.notifications
 
 import com.pynapli.app.AppDeepLinkStateHolder
+import com.pynapli.app.activity.ActivityStateHolder
 import com.pynapli.app.activity.ActivityTabUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -10,11 +11,38 @@ import kotlin.test.assertTrue
 
 /** AC-6 (A4, A24): what an Android push draws, whether it draws, and where a tap lands. */
 class PushNotificationRulesTest {
+    private val bannerKinds = listOf("message", "like", "pineapple_like", "flirt", "album_request", "album_granted", "partner_chat_invite", "psync_invite")
+
+    // Settled in front: well past the resume grace.
+    private val settledSince = 1_000L
+    private val settledNow = settledSince + PushNotificationRules.FOREGROUND_GRACE_MILLIS + 5_000L
+
     @Test
     fun socialAndActivityKindsAreSkippedOnlyWhileTheAppIsInFront() {
-        for (kind in listOf("message", "like", "pineapple_like", "flirt", "album_request", "album_granted", "partner_chat_invite", "psync_invite")) {
-            assertTrue(PushNotificationRules.suppressWhileForeground(kind, appInForeground = true), kind)
-            assertFalse(PushNotificationRules.suppressWhileForeground(kind, appInForeground = false), "$kind: backgrounded or killed always draws")
+        for (kind in bannerKinds) {
+            assertTrue(PushNotificationRules.suppressWhileForeground(kind, foregroundSinceMillis = settledSince, nowMillis = settledNow), kind)
+            assertFalse(
+                PushNotificationRules.suppressWhileForeground(kind, foregroundSinceMillis = null, nowMillis = settledNow),
+                "$kind: backgrounded or killed always draws",
+            )
+        }
+    }
+
+    @Test
+    fun bannerKindsStillDrawDuringTheResumeQuietWindow() {
+        // The resume reconnect never banners inside this window, so the OS notification must announce it.
+        assertEquals(ActivityStateHolder.RESUME_QUIET_WINDOW.inWholeMilliseconds, PushNotificationRules.FOREGROUND_GRACE_MILLIS)
+        val since = 50_000L
+        for (kind in bannerKinds) {
+            assertFalse(PushNotificationRules.suppressWhileForeground(kind, foregroundSinceMillis = since, nowMillis = since), "$kind at resume")
+            assertFalse(
+                PushNotificationRules.suppressWhileForeground(kind, since, since + PushNotificationRules.FOREGROUND_GRACE_MILLIS - 1),
+                "$kind just inside the window",
+            )
+            assertTrue(
+                PushNotificationRules.suppressWhileForeground(kind, since, since + PushNotificationRules.FOREGROUND_GRACE_MILLIS),
+                "$kind once the window has passed",
+            )
         }
     }
 
@@ -38,7 +66,7 @@ class PushNotificationRulesTest {
                 null,
             )
         for (kind in kinds) {
-            assertFalse(PushNotificationRules.suppressWhileForeground(kind, appInForeground = true), "$kind")
+            assertFalse(PushNotificationRules.suppressWhileForeground(kind, foregroundSinceMillis = settledSince, nowMillis = settledNow), "$kind")
         }
     }
 
@@ -68,7 +96,37 @@ class PushNotificationRulesTest {
         assertEquals(PushCopy("Calculator", PushNotificationRules.DISCREET_BODY), flirt)
 
         val checkIn = PushNotificationRules.copyFor(mapOf("kind" to "safety_check_in_due", "title" to "Time to check in", "body" to "Tap I'm OK"), discreetLabel = "Calculator")
-        assertEquals(PushCopy("Calculator", "Tap I'm OK"), checkIn)
+        assertEquals(PushCopy("Calculator", "Check-in reminder. Tap to confirm you're OK."), checkIn)
+    }
+
+    @Test
+    fun underTheDiscreetAliasNoSafetyPushNamesTheApp() {
+        // The server's real safety copy (NotificationPolicy.notificationCopy), including an older build's
+        // "Pynapli" wording, and the per-kind fallbacks (no body at all).
+        val serverCopy =
+            mapOf(
+                "system_safety" to ("Pynapli safety" to "You have a safety update."),
+                "safety_check_in_due" to ("Time to check in" to "Tap to let the people you chose know you're OK."),
+                "safety_overdue_self" to ("Your check-in is overdue" to "We've let the people you chose know. Tap if you're OK."),
+                "safety_partner_shared" to ("Your partner shared their night" to "You'll see their check-ins in Pynapli tonight."),
+                "safety_partner_overdue" to ("Your partner missed a check-in" to "They haven't checked in yet. You may want to reach them."),
+                "safety_partner_ok" to ("Your partner checked in" to "They've let you know they're OK."),
+            )
+        for ((kind, copy) in serverCopy) {
+            val inputs =
+                listOf(
+                    mapOf("kind" to kind, "title" to copy.first, "body" to copy.second),
+                    mapOf("kind" to kind),
+                )
+            for (data in inputs) {
+                val drawn = PushNotificationRules.copyFor(data, legacyTitle = "Pynapli", legacyBody = "Open Pynapli", discreetLabel = "Calculator")
+                assertEquals("Calculator", drawn.title, kind)
+                assertEquals(PushNotificationRules.discreetSafetyBody(kind), drawn.body, kind)
+                for (word in listOf("Pynapli", "dating", "partner", "swing")) {
+                    assertFalse(drawn.body.contains(word, ignoreCase = true), "$kind body names '$word': ${drawn.body}")
+                }
+            }
+        }
     }
 
     @Test
@@ -110,6 +168,39 @@ class PushNotificationRulesTest {
         assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_PSYNC, activityTab = ActivityTabUi.Requests.apiValue), PushNotificationRules.deepLinkFromRawExtras(extras))
         val tonight = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "tonight_invite"))
         assertEquals(AppDeepLinkStateHolder.TARGET_TONIGHT, tonight?.target)
+    }
+
+    @Test
+    fun rawExtrasNeverCarryARawTargetOrAnAction() {
+        // Any installed app can start the exported launcher alias with these extras.
+        for (kind in listOf("flirt", "album_request", "message", "some_future_kind")) {
+            val link = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to kind, "target" to AppDeepLinkStateHolder.TARGET_SAFETY_OK))
+            assertEquals(PushNotificationRules.targetForKind(kind), link?.target, kind)
+        }
+        val viaPayload = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "flirt", "payload" to """{"target":"safety_ok","kind":"safety_check_in_due"}"""))
+        assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_ACTIVITY, activityTab = ActivityTabUi.Flirts.apiValue), viaPayload)
+        // A safety kind only opens the safety sheet; it never checks the member in.
+        for (kind in listOf("safety_check_in_due", "safety_overdue_self", "system_safety")) {
+            assertTrue(PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to kind))?.target != AppDeepLinkStateHolder.TARGET_SAFETY_OK, kind)
+        }
+        assertEquals(AppDeepLinkStateHolder.TARGET_SAFETY, PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "safety_overdue_self"))?.target)
+    }
+
+    @Test
+    fun rawExtrasNeverOpenASpecificPersonConversationOrRow() {
+        val album =
+            PushNotificationRules.deepLinkFromRawExtras(
+                mapOf(
+                    "kind" to "album_granted",
+                    "ownerUserId" to "u-9",
+                    "activityEventId" to "e-1",
+                    "payload" to """{"ownerUserId":"u-9","activityEventId":"e-1"}""",
+                ),
+            )
+        assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_ACTIVITY, activityTab = ActivityTabUi.Requests.apiValue), album)
+
+        val message = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "message", "subjectId" to "c-1", "conversationId" to "c-1"))
+        assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_MESSAGES), message)
     }
 
     @Test
