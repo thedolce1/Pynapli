@@ -489,7 +489,8 @@ class ActivityScreenInteractionTest {
             val refusedLoads = mutableListOf<String>()
             val profiles =
                 com.pynapli.app.profile.ProfileDetailStateHolder(
-                    object : com.pynapli.app.profile.PublicProfileRepository by com.pynapli.app.profile.SamplePublicProfileRepository() {
+                    object : com.pynapli.app.profile.PublicProfileRepository by com.pynapli.app.profile
+                        .SamplePublicProfileRepository() {
                         override suspend fun loadProfile(userId: String): AppResult<com.pynapli.shared.network.dto.PublicProfileDto> {
                             refusedLoads += userId
                             return AppResult.Failure(
@@ -581,7 +582,10 @@ class ActivityScreenInteractionTest {
             assertEquals(listOf("album-1" to true), repository.respondCalls)
 
             gate.complete(Unit)
-            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.pendingAlbumActionEventIds.isEmpty() }
+            waitUntil(timeoutMillis = 5_000) {
+                stateHolder.state.value.pendingAlbumActionEventIds
+                    .isEmpty()
+            }
             assertEquals(emptyList(), opened)
         }
 
