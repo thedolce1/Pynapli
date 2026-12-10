@@ -144,7 +144,14 @@ class ActivityRevealScopeIntegrationTest {
                 pages.flatMap { page -> page.items.map { it.type } },
                 "every request and the match are reached; no gated row is listed",
             )
-            assertEquals(revealed.toString(), pages.first().items.single().actorUserId)
+            assertEquals(
+                revealed.toString(),
+                pages
+                    .first()
+                    .items
+                    .single()
+                    .actorUserId,
+            )
             assertEquals(listOf(1, 0, 0, 0), pages.map { it.gatedCount }, "more waiting, said once, on the first page")
             val cursorPayloads = pages.mapNotNull { it.nextCursor }.map { token -> String(Base64.getUrlDecoder().decode(token.split('.')[1])) }
             assertEquals(3, cursorPayloads.size)
