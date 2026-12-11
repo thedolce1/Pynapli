@@ -1,5 +1,6 @@
 package com.pynapli.server.verification
 
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.config.ServerConfig
@@ -25,13 +26,14 @@ import io.ktor.server.routing.routing
 fun Application.configureAdminPhotoVerificationRoutes(
     config: ServerConfig,
     photoVerificationService: PhotoVerificationService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     suspend fun ApplicationCall.requireSeniorReviewer(): String {
-        val actor = requireAdminActor(adminApiToken)
+        val actor = requireAdminActor(adminApiToken, config)
         requireSeniorAdmin(config, actor.actorId)
-        requireAdminMfa(config, actor.actorId)
+        requireAdminMfa(adminMfaGuard, actor.actorId)
         return actor.actorId
     }
 

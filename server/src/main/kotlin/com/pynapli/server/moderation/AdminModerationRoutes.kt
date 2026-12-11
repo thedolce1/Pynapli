@@ -20,7 +20,7 @@ fun Application.configureAdminModerationRoutes(
     routing {
         route("/v1/admin/messages/review-queue") {
             get {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 val items =
                     moderationService.listOpenMessageReviews(
@@ -32,7 +32,7 @@ fun Application.configureAdminModerationRoutes(
             }
 
             post("/{messageId}/release") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val messageId = call.parameters["messageId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminMessageReviewActionRequestDto>()
@@ -48,7 +48,7 @@ fun Application.configureAdminModerationRoutes(
             }
 
             post("/{messageId}/remove") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val messageId = call.parameters["messageId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminMessageReviewActionRequestDto>()

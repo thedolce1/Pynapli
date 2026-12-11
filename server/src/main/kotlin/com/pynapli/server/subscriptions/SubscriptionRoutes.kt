@@ -1,12 +1,14 @@
 package com.pynapli.server.subscriptions
 
 import com.google.auth.oauth2.TokenVerifier
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.auth.bearerTokenOrNull
 import com.pynapli.server.config.ServerConfig
+import com.pynapli.server.moderation.isConfiguredAdminActor
 import com.pynapli.shared.network.dto.SubmitDevStorePurchaseRequestDto
 import com.pynapli.shared.network.dto.SubmitPlayStoreSubscriptionPurchaseRequestDto
 import io.ktor.server.application.Application
@@ -69,28 +71,38 @@ fun Application.configureSubscriptionRoutes(
 fun Application.configureSubscriptionAdminRoutes(
     config: ServerConfig,
     subscriptionService: SubscriptionService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
+        // SEC-2: who pays for an adult app is a person lookup, so it takes the support view's gate: a
+        // senior admin, a reason, a step-up MFA code, an audit row and the per-IP person-lookup limit.
         get("/v1/admin/subscriptions/users/{userId}/entitlements") {
-            call.requireSubscriptionAdminActor(adminApiToken)
+            val actorId = call.requireSubscriptionAdminActor(adminApiToken, config)
+            requireSeniorAdmin(config, actorId)
+            val reason = call.requiredSubscriptionAdminReason()
+            call.requireAdminMfa(adminMfaGuard, actorId)
             val userId = call.parameters["userId"] ?: throw SubscriptionException("INVALID_ENTITLEMENT_USER")
             val limit = call.request.queryParameters["limit"]
             call.respond(
                 AdminEntitlementListDto(
                     entitlements =
                         subscriptionService
-                            .listStoredEntitlementsForUser(userIdText = userId, limitText = limit)
-                            .map { it.toDto() },
+                            .listStoredEntitlementsForUser(
+                                userIdText = userId,
+                                limitText = limit,
+                                actorId = actorId,
+                                reason = reason,
+                            ).map { it.toDto() },
                 ),
             )
         }
 
         post("/v1/admin/subscriptions/entitlements") {
-            val actorId = call.requireSubscriptionAdminActor(adminApiToken)
+            val actorId = call.requireSubscriptionAdminActor(adminApiToken, config)
             requireSeniorAdmin(config, actorId)
-            call.requireAdminMfa(config, actorId)
+            call.requireAdminMfa(adminMfaGuard, actorId)
             val reason = call.requiredSubscriptionAdminReason()
             val request = call.receive<AdminEntitlementGrantRequestDto>()
             call.respond(
@@ -108,9 +120,9 @@ fun Application.configureSubscriptionAdminRoutes(
         }
 
         post("/v1/admin/subscriptions/entitlements/{entitlementId}/revoke") {
-            val actorId = call.requireSubscriptionAdminActor(adminApiToken)
+            val actorId = call.requireSubscriptionAdminActor(adminApiToken, config)
             requireSeniorAdmin(config, actorId)
-            call.requireAdminMfa(config, actorId)
+            call.requireAdminMfa(adminMfaGuard, actorId)
             val reason = call.requiredSubscriptionAdminReason()
             val entitlementId = call.parameters["entitlementId"] ?: throw SubscriptionException("ENTITLEMENT_NOT_FOUND")
             call.respond(
@@ -124,7 +136,7 @@ fun Application.configureSubscriptionAdminRoutes(
         }
 
         post("/v1/admin/subscriptions/play-store/sync") {
-            call.requireSubscriptionAdminActor(adminApiToken)
+            call.requireSubscriptionAdminActor(adminApiToken, config)
             val limit =
                 call.request.queryParameters["limit"]
                     ?.toIntOrNull()
@@ -159,7 +171,10 @@ fun Application.configurePlayStoreRtdnRoutes(
     }
 }
 
-private fun ApplicationCall.requireSubscriptionAdminActor(expectedToken: String): String {
+private fun ApplicationCall.requireSubscriptionAdminActor(
+    expectedToken: String,
+    config: ServerConfig,
+): String {
     val suppliedToken =
         request.headers["X-Admin-Token"]
             ?: bearerTokenOrNull()
@@ -173,10 +188,14 @@ private fun ApplicationCall.requireSubscriptionAdminActor(expectedToken: String)
         throw SubscriptionException("ADMIN_FORBIDDEN")
     }
 
-    return request.headers["X-Admin-Id"]
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: throw SubscriptionException("INVALID_ADMIN_ACTOR")
+    val actorId =
+        request.headers["X-Admin-Id"]
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw SubscriptionException("INVALID_ADMIN_ACTOR")
+    // SEC-2: with roles configured, only a configured actor may act (see requireAdminActor).
+    if (!config.isConfiguredAdminActor(actorId)) throw SubscriptionException("ADMIN_FORBIDDEN")
+    return actorId
 }
 
 private fun ApplicationCall.requiredSubscriptionAdminReason(): String =

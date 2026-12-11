@@ -77,6 +77,23 @@ internal class JdbcSubscriptionEntitlementActions(
             dataSource.connection.use { connection -> connection.listStoredEntitlementRecordsForUser(userId, limit) }
         }
 
+    suspend fun recordEntitlementListAudit(
+        actorId: String,
+        userId: UUID,
+        reason: String,
+    ) {
+        dataSource.withConnection { connection ->
+            connection.insertAdminAuditLog(
+                actorId = actorId,
+                action = "subscription_entitlement_list_view",
+                targetType = "user",
+                targetId = userId,
+                reason = reason,
+                metadataJson = "{}",
+            )
+        }
+    }
+
     suspend fun grantStoredEntitlement(
         userId: UUID,
         tier: String,

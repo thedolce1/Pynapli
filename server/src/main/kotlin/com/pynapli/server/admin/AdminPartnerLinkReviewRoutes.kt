@@ -20,15 +20,16 @@ import java.util.UUID
 fun Application.configureAdminPartnerLinkReviewRoutes(
     config: ServerConfig,
     service: AdminPartnerLinkReviewService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/partner-links") {
             get("/{userId}") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(config, actor.actorId)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val reason = call.requiredAdminReason()
                 val userId =
                     call.parameters["userId"]

@@ -11,6 +11,7 @@ import com.pynapli.server.activity.JdbcActivityRepository
 import com.pynapli.server.activity.JdbcActivityRetentionRepository
 import com.pynapli.server.admin.AdminDashboardService
 import com.pynapli.server.admin.AdminMediaReviewService
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.AdminPartnerLinkReviewService
 import com.pynapli.server.admin.AdminRequestAuditRecorder
 import com.pynapli.server.admin.AdminSubscriptionSupportService
@@ -21,6 +22,7 @@ import com.pynapli.server.admin.JdbcAdminPartnerLinkReviewRepository
 import com.pynapli.server.admin.JdbcAdminRequestAuditRecorder
 import com.pynapli.server.admin.JdbcAdminSubscriptionSupportRepository
 import com.pynapli.server.admin.JdbcAdminUserLookupRepository
+import com.pynapli.server.admin.RedisAdminMfaAttemptStore
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.PasswordRecoveryService
 import com.pynapli.server.auth.SignedInDevicesService
@@ -112,6 +114,8 @@ class ServerDependencies(
     val adminDashboardService: AdminDashboardService,
     val adminMediaReviewService: AdminMediaReviewService,
     val adminRequestAuditRecorder: AdminRequestAuditRecorder?,
+    // SEC-2: step-up TOTP replay protection and lockout, shared across replicas through Redis.
+    val adminMfaGuard: AdminMfaGuard,
     val locationService: LocationService,
     val travelLocationService: TravelLocationService,
     val travelTripService: com.pynapli.server.location.TravelTripService? = null,
@@ -474,6 +478,7 @@ class ServerDependencies(
                 )
             val adminRequestAuditRecorder =
                 config.adminApiToken?.let { JdbcAdminRequestAuditRecorder(database.dataSource) }
+            val adminMfaGuard = AdminMfaGuard(config, RedisAdminMfaAttemptStore(redisCache))
             val grid =
                 buildGridDependencies(
                     config = config,
@@ -643,6 +648,7 @@ class ServerDependencies(
                 adminDashboardService = adminDashboardService,
                 adminMediaReviewService = adminMediaReviewService,
                 adminRequestAuditRecorder = adminRequestAuditRecorder,
+                adminMfaGuard = adminMfaGuard,
                 locationService = core.locationService,
                 travelLocationService = commerceTravel.travelLocationService,
                 travelTripService = commerceTravel.travelTripService,

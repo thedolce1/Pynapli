@@ -22,7 +22,7 @@ fun Application.configureAdminDashboardRoutes(
 
     routing {
         get("/v1/admin/dashboard") {
-            call.requireAdminActor(adminApiToken)
+            call.requireAdminActor(adminApiToken, config)
             call.respond(service.dashboard())
         }
     }

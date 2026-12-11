@@ -76,7 +76,8 @@ fun Application.configureRequestLimits(
                 val method = call.request.httpMethod
                 val rules =
                     REQUEST_LIMIT_RULES.filter { it.matches(method, path) && (perIpLimits || it.keyBy != LimitKey.CLIENT_IP) }
-                val ceilingsApply = globalCeilings && GLOBAL_CEILING_EXEMPT_PREFIXES.none { path.startsWith(it) }
+                val ceilingsApply =
+                    globalCeilings && path !in GLOBAL_CEILING_EXEMPT_PATHS && GLOBAL_CEILING_EXEMPT_PREFIXES.none { path.startsWith(it) }
                 if (rules.isEmpty() && !ceilingsApply) return@onCall
 
                 // IPv6 per /64, IPv4 per address (SEC-1): one host usually holds a whole /64.
@@ -291,12 +292,15 @@ private const val REFRESH_PATH = "/v1/auth/refresh"
 private const val BODY_COPY_BUFFER_BYTES = 8_192
 const val DEFAULT_MAX_BODY_BYTES: Long = 1_048_576L
 
-// Infrastructure probes, the metrics scrape, and server-to-server callbacks (authenticated by their
-// own tokens/signatures) never count toward the global ceilings. Nor do the two Tonight safety exits
-// (T3 quick exit, T4b venue check-out): leaving must never be refused.
+// The plain liveness probe (Cloud Run) never counts toward the global ceilings. It is an exact match:
+// /health/deep touches Postgres and Redis, so it stays under the anonymous per-IP ceiling (SEC-2).
+private val GLOBAL_CEILING_EXEMPT_PATHS = setOf("/health")
+
+// The metrics scrape and server-to-server callbacks (authenticated by their own tokens/signatures)
+// never count toward the global ceilings. Nor do the two Tonight safety exits (T3 quick exit, T4b
+// venue check-out): leaving must never be refused.
 private val GLOBAL_CEILING_EXEMPT_PREFIXES =
     listOf(
-        "/health",
         "/metrics",
         "/v1/webhooks",
         "/v1/verification/callback",
@@ -359,5 +363,6 @@ internal val REQUEST_LIMIT_RULES =
         // token, not a session, so these are per client IP. Bounds what a leaked token can scrape.
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/users/$ID"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/subscriptions/support/$ID"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
+        RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/subscriptions/users/$ID/entitlements"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/partner-links/$ID"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
     )

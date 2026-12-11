@@ -350,6 +350,7 @@ class RequestRateLimitPluginTest {
                 routing {
                     get("/v1/anything") { call.respond("ok") }
                     get("/health") { call.respond("ok") }
+                    get("/health/deep") { call.respond("ok") }
                 }
             }
 
@@ -359,7 +360,25 @@ class RequestRateLimitPluginTest {
             assertEquals(HttpStatusCode.TooManyRequests, client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.4") }.status)
             assertEquals(HttpStatusCode.OK, client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.5") }.status)
             assertEquals(HttpStatusCode.OK, client.get("/health") { header(HttpHeaders.XForwardedFor, "198.51.100.4") }.status, "probes are exempt")
+            // SEC-2: only the plain probe is exempt; /health/deep touches Postgres and Redis.
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                client.get("/health/deep") { header(HttpHeaders.XForwardedFor, "198.51.100.4") }.status,
+                "the deep check is under the anonymous ceiling",
+            )
         }
+
+    @Test
+    fun theAdminEntitlementListingIsAPersonLookup() {
+        // SEC-2: the per-user entitlement history takes the same per-IP budget as the support view.
+        assertTrue(
+            REQUEST_LIMIT_RULES.any {
+                it.action == RateLimitedAction.ADMIN_PERSON_LOOKUP &&
+                    it.keyBy == LimitKey.CLIENT_IP &&
+                    it.matches(io.ktor.http.HttpMethod.Get, "/v1/admin/subscriptions/users/abc/entitlements")
+            },
+        )
+    }
 
     @Test
     fun signedInTrafficHitsAPerUserCeilingAndAPerAddressCeiling() =

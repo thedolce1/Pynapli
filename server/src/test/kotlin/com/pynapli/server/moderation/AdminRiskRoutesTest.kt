@@ -5,6 +5,8 @@ import com.pynapli.server.admin.AdminTotp
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.InMemoryAdminMfaAttemptStore
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -28,7 +30,7 @@ class AdminRiskRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminRiskRoutes(testConfig(), AdminRiskService(RouteAdminRiskRepository()), revokeSessions = {})
+                configureAdminRiskRoutes(testConfig(), AdminRiskService(RouteAdminRiskRepository()), revokeSessions = {}, adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -47,7 +49,7 @@ class AdminRiskRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminRiskRoutes(testConfig(), AdminRiskService(RouteAdminRiskRepository()), revokeSessions = {})
+                configureAdminRiskRoutes(testConfig(), AdminRiskService(RouteAdminRiskRepository()), revokeSessions = {}, adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -77,7 +79,7 @@ class AdminRiskRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminRiskRoutes(testConfig(), AdminRiskService(repository), revokeSessions = {})
+                configureAdminRiskRoutes(testConfig(), AdminRiskService(repository), revokeSessions = {}, adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -113,7 +115,7 @@ class AdminRiskRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminRiskRoutes(testConfig(), AdminRiskService(repository), revokeSessions = {})
+                configureAdminRiskRoutes(testConfig(), AdminRiskService(repository), revokeSessions = {}, adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -136,6 +138,7 @@ class AdminRiskRoutesTest {
             val userId = UUID.fromString("00000000-0000-0000-0000-000000000923")
             val repository = RouteAdminRiskRepository(action = enforcedAction(userId))
             val revoked = mutableListOf<UUID>()
+            var now = Instant.now().epochSecond
             val config =
                 testConfig().copy(
                     adminRoles = mapOf("senior-1" to "senior", "operator-1" to "operator"),
@@ -145,7 +148,12 @@ class AdminRiskRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminRiskRoutes(config, AdminRiskService(repository), revokeSessions = { revoked += it })
+                configureAdminRiskRoutes(
+                    config,
+                    AdminRiskService(repository),
+                    revokeSessions = { revoked += it },
+                    adminMfaGuard = testAdminMfaGuard(config, nowSeconds = { now }),
+                )
             }
 
             for (action in listOf("lock", "ban", "set-tier")) {
@@ -161,23 +169,154 @@ class AdminRiskRoutesTest {
             assertEquals(null, repository.lastEnforcementAction, "nothing ran without the step-up")
             assertEquals(null, repository.lastTier)
 
-            val code = AdminTotp.generate(MFA_SECRET, Instant.now().epochSecond)
+            val code = AdminTotp.generate(MFA_SECRET, now)
             assertEquals(HttpStatusCode.OK, adminPost("/v1/admin/risk/users/$userId/ban", "senior-1", code, """{"reason":"confirmed abuse"}""").status)
             assertEquals("ban", repository.lastEnforcementAction)
             assertEquals(listOf(userId), revoked, "a ban signs the account out everywhere at once")
-            assertEquals(HttpStatusCode.OK, adminPost("/v1/admin/risk/users/$userId/lock", "senior-1", code, """{"reason":"confirmed abuse"}""").status)
+            // SEC-2: one code buys one action; the next action takes the next 30-second code.
+            now += 30
+            val nextCode = AdminTotp.generate(MFA_SECRET, now)
+            assertEquals(HttpStatusCode.OK, adminPost("/v1/admin/risk/users/$userId/lock", "senior-1", nextCode, """{"reason":"confirmed abuse"}""").status)
             assertEquals(listOf(userId, userId), revoked)
         }
+
+    @Test
+    fun clearAndReviewedNeedASeniorAReasonAndAValidMfaCode() =
+        testApplication {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000924")
+            val repository = RouteAdminRiskRepository(action = enforcedAction(userId))
+            var now = Instant.now().epochSecond
+            val config = gatedConfig()
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAdminRiskRoutes(
+                    config,
+                    AdminRiskService(repository),
+                    revokeSessions = {},
+                    adminMfaGuard = testAdminMfaGuard(config, nowSeconds = { now }),
+                )
+            }
+
+            for (action in listOf("clear", "reviewed")) {
+                val path = "/v1/admin/risk/users/$userId/$action"
+                val code = AdminTotp.generate(MFA_SECRET, now)
+                val asOperator = adminPost(path, "operator-1", mfa = code, body = "{}", reason = "lift quarantine")
+                assertEquals(HttpStatusCode.Forbidden, asOperator.status, "$action as operator")
+                assertTrue(asOperator.bodyAsText().contains("ADMIN_ROLE_REQUIRED"))
+
+                val unknown = adminPost(path, "someone-else", mfa = code, body = "{}", reason = "lift quarantine")
+                assertEquals(HttpStatusCode.Forbidden, unknown.status, "$action as an unconfigured actor")
+                assertTrue(unknown.bodyAsText().contains("ADMIN_FORBIDDEN"))
+
+                val noReason = adminPost(path, "senior-1", mfa = code, body = """{"reason":"in the body only"}""")
+                assertEquals(HttpStatusCode.BadRequest, noReason.status, "$action without X-Admin-Reason")
+                assertTrue(noReason.bodyAsText().contains("MODERATION_REASON_REQUIRED"))
+
+                val noCode = adminPost(path, "senior-1", mfa = null, body = "{}", reason = "lift quarantine")
+                assertEquals(HttpStatusCode.Forbidden, noCode.status, "$action without MFA")
+                assertTrue(noCode.bodyAsText().contains("ADMIN_MFA_REQUIRED"))
+                assertEquals(null, repository.lastActorId, "nothing ran without the gate")
+
+                // The header reason is audited when the body has none.
+                assertEquals(HttpStatusCode.OK, adminPost(path, "senior-1", mfa = code, body = "{}", reason = "lift quarantine").status)
+                assertEquals("senior-1", repository.lastActorId)
+                assertEquals("lift quarantine", repository.lastReason)
+                repository.lastActorId = null
+                now += 30
+            }
+        }
+
+    @Test
+    fun anMfaCodeIsAcceptedOnceAndFiveWrongCodesLockTheActor() =
+        testApplication {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000925")
+            val repository = RouteAdminRiskRepository(action = enforcedAction(userId))
+            val store = InMemoryAdminMfaAttemptStore()
+            val now = Instant.now().epochSecond
+            val config = gatedConfig()
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAdminRiskRoutes(
+                    config,
+                    AdminRiskService(repository),
+                    revokeSessions = {},
+                    adminMfaGuard = testAdminMfaGuard(config, store, nowSeconds = { now }),
+                )
+            }
+            val path = "/v1/admin/risk/users/$userId/clear"
+            val code = AdminTotp.generate(MFA_SECRET, now)
+
+            assertEquals(HttpStatusCode.OK, adminPost(path, "senior-1", code, "{}", reason = "first").status)
+            val replay = adminPost(path, "senior-1", code, "{}", reason = "replayed")
+            assertEquals(HttpStatusCode.Forbidden, replay.status)
+            assertTrue(replay.bodyAsText().contains("ADMIN_MFA_CODE_REUSED"))
+            assertEquals(0L, store.failures["senior-1"] ?: 0L, "a replay is not a guess")
+
+            val validNow = (-1..1).map { AdminTotp.generate(MFA_SECRET, now + it * 30) }.toSet()
+            val wrong = listOf("000000", "111111", "222222", "333333").first { it !in validNow }
+            repeat(5) {
+                val guess = adminPost(path, "senior-1", wrong, "{}", reason = "guess")
+                assertEquals(HttpStatusCode.Forbidden, guess.status)
+                assertTrue(guess.bodyAsText().contains("ADMIN_MFA_REQUIRED"))
+            }
+            // Locked: even the right code for a fresh step is refused until the window ends.
+            store.lastSteps.clear()
+            val locked = adminPost(path, "senior-1", code, "{}", reason = "after lockout")
+            assertEquals(HttpStatusCode.TooManyRequests, locked.status)
+            assertTrue(locked.bodyAsText().contains("ADMIN_MFA_LOCKED"))
+            assertEquals("first", repository.lastReason, "only the first call ran")
+        }
+
+    @Test
+    fun theMfaGateFailsClosedInProductionLikeEnvironmentsWhenTheStoreIsDown() =
+        testApplication {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000926")
+            val repository = RouteAdminRiskRepository(action = enforcedAction(userId))
+            val now = Instant.now().epochSecond
+            val stagingConfig = gatedConfig().copy(environment = "staging")
+            val localConfig = gatedConfig()
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAdminRiskRoutes(
+                    stagingConfig,
+                    AdminRiskService(repository),
+                    revokeSessions = {},
+                    adminMfaGuard = testAdminMfaGuard(stagingConfig, InMemoryAdminMfaAttemptStore(failing = true), nowSeconds = { now }),
+                )
+            }
+            val code = AdminTotp.generate(MFA_SECRET, now)
+
+            val refused = adminPost("/v1/admin/risk/users/$userId/clear", "senior-1", code, "{}", reason = "redis down")
+            assertEquals(HttpStatusCode.ServiceUnavailable, refused.status)
+            assertTrue(refused.bodyAsText().contains("ADMIN_MFA_UNAVAILABLE"))
+            assertEquals(null, repository.lastActorId)
+
+            // Local/test keep working on the stateless check.
+            val localGuard = testAdminMfaGuard(localConfig, InMemoryAdminMfaAttemptStore(failing = true), nowSeconds = { now })
+            localGuard.requireValidCode("senior-1", code)
+        }
+
+    private fun gatedConfig(): ServerConfig =
+        testConfig().copy(
+            adminRoles = mapOf("senior-1" to "senior", "operator-1" to "operator"),
+            adminMfaEnforced = true,
+            adminMfaSecrets = mapOf("senior-1" to MFA_SECRET),
+        )
 
     private suspend fun io.ktor.server.testing.ApplicationTestBuilder.adminPost(
         path: String,
         actorId: String,
         mfa: String?,
         body: String,
+        reason: String? = null,
     ) = client.post(path) {
         header("X-Admin-Token", "test-admin-token")
         header("X-Admin-Id", actorId)
         mfa?.let { header(ADMIN_MFA_HEADER, it) }
+        reason?.let { header("X-Admin-Reason", it) }
         contentType(ContentType.Application.Json)
         setBody(body)
     }

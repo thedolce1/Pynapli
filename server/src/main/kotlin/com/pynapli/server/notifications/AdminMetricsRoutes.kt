@@ -29,7 +29,7 @@ fun Application.configureAdminMetricsRoutes(
     routing {
         route("/v1/admin/metrics/notifications") {
             get {
-                call.requireAdminActor(adminApiToken)
+                call.requireAdminActor(adminApiToken, config)
                 val samples = notificationDispatchWorker.metrics().snapshot()
                 call.respond(
                     NotificationMetricsResponseDto(

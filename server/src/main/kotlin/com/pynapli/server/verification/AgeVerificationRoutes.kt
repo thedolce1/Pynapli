@@ -1,9 +1,13 @@
 package com.pynapli.server.verification
 
+import com.pynapli.server.admin.AdminMfaGuard
+import com.pynapli.server.admin.requireAdminMfa
+import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.requireAdminActor
+import com.pynapli.server.moderation.requiredAdminReason
 import com.pynapli.shared.network.dto.AgeVerificationCallbackRequestDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import io.ktor.server.application.Application
@@ -49,19 +53,30 @@ fun Application.configureAgeVerificationRoutes(
     }
 }
 
+/**
+ * Admin review of an age verification: who counts as a verified adult. SEC-2: a senior admin,
+ * `X-Admin-Reason` and a step-up MFA code, like photo verification decisions. The decision and an
+ * `age_verification.review` audit row are written in one transaction; the audited reason is the
+ * body's `reason` when given, else the header.
+ */
 fun Application.configureAgeVerificationAdminRoutes(
     config: ServerConfig,
     ageVerificationService: AgeVerificationService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/verification/age") {
             post("/{verificationId}/review") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
+                requireSeniorAdmin(config, actor.actorId)
+                val headerReason = call.requiredAdminReason()
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val verificationId = call.parameters["verificationId"] ?: throw VerificationException("INVALID_VERIFICATION_ID")
                 val request = call.receive<AdminAgeVerificationReviewRequestDto>()
-                call.respond(ageVerificationService.review(verificationId, request, actor.actorId))
+                val reviewed = request.copy(reason = request.reason?.takeIf { it.isNotBlank() } ?: headerReason)
+                call.respond(ageVerificationService.review(verificationId, reviewed, actor.actorId))
             }
         }
     }

@@ -64,8 +64,21 @@ class AgeVerificationRepositoryIntegrationTest {
             assertEquals("verified", reviewed.status)
             assertEquals(verifiedAt, reviewed.verifiedAt)
             assertEquals(verifiedAt, dataSource.profileAgeVerifiedAt(userId))
+            // SEC-2: the decision is audited with its reviewer and reason in the same transaction.
+            assertEquals("admin-1|manual age check", dataSource.ageReviewAudit(pending.id))
         }
 }
+
+private fun DataSource.ageReviewAudit(verificationId: UUID): String? =
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                "SELECT admin_actor_id || '|' || reason FROM admin_audit_log WHERE action = 'age_verification.review' AND target_id = ?",
+            ).use { statement ->
+                statement.setObject(1, verificationId)
+                statement.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+            }
+    }
 
 private fun DataSource.tableExists(tableName: String): Boolean =
     connection.use { connection ->

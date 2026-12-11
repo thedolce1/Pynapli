@@ -8,6 +8,7 @@ import com.pynapli.server.plugins.configureStatusPages
 import com.pynapli.server.profile.JdbcProfileRepository
 import com.pynapli.server.profile.toDto
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import com.pynapli.shared.network.dto.ConfirmMetInPersonRequestDto
 import io.ktor.client.request.HttpRequestBuilder
@@ -67,7 +68,7 @@ class AdminMetInPersonRoutesTest {
     private fun Application.install(config: ServerConfig) {
         configureSerialization()
         configureStatusPages()
-        configureAdminMetInPersonRoutes(config, admin)
+        configureAdminMetInPersonRoutes(config, admin, adminMfaGuard = testAdminMfaGuard(config))
     }
 
     private fun HttpRequestBuilder.adminHeaders(

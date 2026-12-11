@@ -1,5 +1,6 @@
 package com.pynapli.server.metinperson
 
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.config.ServerConfig
@@ -28,13 +29,14 @@ import java.util.UUID
 fun Application.configureAdminMetInPersonRoutes(
     config: ServerConfig,
     service: AdminMetInPersonService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     suspend fun ApplicationCall.requireSeniorWithReason(): Pair<String, String> {
-        val actor = requireAdminActor(adminApiToken)
+        val actor = requireAdminActor(adminApiToken, config)
         requireSeniorAdmin(config, actor.actorId)
-        requireAdminMfa(config, actor.actorId)
+        requireAdminMfa(adminMfaGuard, actor.actorId)
         val reason = requiredAdminReason()
         if (reason.length > MAX_REASON_LENGTH) throw ModerationException("MODERATION_REASON_TOO_LONG")
         return actor.actorId to reason

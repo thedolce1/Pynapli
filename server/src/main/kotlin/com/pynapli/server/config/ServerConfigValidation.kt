@@ -1,5 +1,7 @@
 package com.pynapli.server.config
 
+import com.pynapli.server.admin.AdminTotp
+
 data class ServerConfigIssue(
     val code: String,
     val message: String,
@@ -247,6 +249,7 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         code = "ADMIN_API_TOKEN_REQUIRED",
         message = "Production-like admin routes require a strong PYNAPLI_ADMIN_API_TOKEN.",
     )
+    validateAdminHardening(config)
     if (!config.ageVerificationProvider.isNullOrBlank()) {
         require(
             condition =
@@ -322,10 +325,39 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         code = "MET_IN_PERSON_TOKEN_SECRET_REQUIRED",
         message = "Production-like environments need a strong, distinct PYNAPLI_MET_IN_PERSON_TOKEN_SECRET.",
     )
+    // SEC-2: the profiling header is not a secret (any client can send it) and the response headers
+    // leak internal counts and timings, so profiling is for local and load-test runs only.
     require(
-        condition = !config.apiProfilingEnabled || config.apiProfilingHeaderRequired,
-        code = "API_PROFILING_HEADER_REQUIRED",
-        message = "API profiling may be enabled only when gated by X-Pynapli-Profile.",
+        condition = !config.apiProfilingEnabled,
+        code = "API_PROFILING_FORBIDDEN",
+        message = "Production-like environments must not enable API profiling (PYNAPLI_API_PROFILING_ENABLED).",
+    )
+}
+
+/**
+ * SEC-2: the shared admin token alone must never be enough. Staging/production refuse to boot unless
+ * step-up MFA is enforced, admin roles are configured (so X-Admin-Id must name a configured actor),
+ * and every configured actor has a usable TOTP secret.
+ */
+private fun MutableList<ServerConfigIssue>.validateAdminHardening(config: ServerConfig) {
+    require(
+        condition = config.adminMfaEnforced,
+        code = "ADMIN_MFA_ENFORCEMENT_REQUIRED",
+        message = "Production-like environments must set PYNAPLI_ADMIN_MFA_ENFORCED=true.",
+    )
+    require(
+        condition = config.adminRoles.isNotEmpty(),
+        code = "ADMIN_ROLES_REQUIRED",
+        message = "Production-like environments must configure PYNAPLI_ADMIN_ROLES (id:senior,id:operator).",
+    )
+    val actorsWithoutSecret = config.adminRoles.keys.filterNot { AdminTotp.isUsableSecret(config.adminMfaSecrets[it]) }
+    require(
+        condition = actorsWithoutSecret.isEmpty(),
+        code = "ADMIN_MFA_SECRETS_REQUIRED",
+        // Names the actors (not secrets) so the founder knows which TOTP secret to provision.
+        message =
+            "Every admin actor needs a base32 TOTP secret of at least 16 characters in PYNAPLI_ADMIN_MFA_SECRETS; " +
+                "missing or unusable for: ${actorsWithoutSecret.sorted().joinToString()}.",
     )
 }
 

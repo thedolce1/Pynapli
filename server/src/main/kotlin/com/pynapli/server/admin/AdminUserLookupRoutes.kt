@@ -23,15 +23,16 @@ import java.util.UUID
 fun Application.configureAdminUserLookupRoutes(
     config: ServerConfig,
     service: AdminUserLookupService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/users") {
             get("/{userId}") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(config, actor.actorId)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val reason = call.requiredAdminReason()
                 val userId =
                     call.parameters["userId"]
@@ -43,9 +44,9 @@ fun Application.configureAdminUserLookupRoutes(
             // S2-4c support path: set a member's gender past the in-app lock. Same senior + MFA +
             // reason gate as the lookup; recorded in profile_gender_changes and the admin audit log.
             post("/{userId}/gender") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(config, actor.actorId)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val reason = call.requiredAdminReason()
                 val userId =
                     call.parameters["userId"]

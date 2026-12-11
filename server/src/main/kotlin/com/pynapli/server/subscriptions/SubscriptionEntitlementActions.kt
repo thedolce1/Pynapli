@@ -46,10 +46,17 @@ internal class SubscriptionEntitlementActions(
     suspend fun listStoredEntitlementsForUser(
         userIdText: String,
         limitText: String?,
+        actorId: String,
+        reason: String,
     ): List<StoredEntitlementRecord> {
         val userId = userIdText.toUuidOrThrow("INVALID_ENTITLEMENT_USER")
         val limit = limitText?.toIntOrNull()?.coerceIn(1, 100) ?: 50
-        return repository.listStoredEntitlementsForUser(userId, limit)
+        val normalizedActorId = actorId.validatedAdminActor()
+        val normalizedReason = reason.validatedAdminReason()
+        val records = repository.listStoredEntitlementsForUser(userId, limit)
+        // SEC-2: nothing is revealed without an audit row naming who looked and why.
+        repository.recordEntitlementListAudit(actorId = normalizedActorId, userId = userId, reason = normalizedReason)
+        return records
     }
 
     suspend fun grantStoredEntitlement(

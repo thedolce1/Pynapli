@@ -1,5 +1,6 @@
 package com.pynapli.server.moderation
 
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.config.ServerConfig
@@ -16,13 +17,14 @@ import kotlinx.serialization.Serializable
 fun Application.configureAdminAppealRoutes(
     config: ServerConfig,
     adminAppealService: AdminAppealService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/appeals") {
             get {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 val appeals =
                     adminAppealService.listAppeals(
@@ -35,7 +37,7 @@ fun Application.configureAdminAppealRoutes(
             }
 
             post("/{appealId}/mark-under-review") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val appealId = call.parameters["appealId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminAppealActionRequestDto>()
@@ -51,9 +53,9 @@ fun Application.configureAdminAppealRoutes(
             }
 
             post("/{appealId}/decide") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(config, actor.actorId)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val appealId = call.parameters["appealId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminAppealDecisionRequestDto>()

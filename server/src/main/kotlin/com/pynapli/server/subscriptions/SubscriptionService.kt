@@ -112,10 +112,14 @@ class SubscriptionService(
     suspend fun listStoredEntitlementsForUser(
         userIdText: String,
         limitText: String?,
+        actorId: String,
+        reason: String,
     ): List<StoredEntitlementRecord> =
         entitlementActions.listStoredEntitlementsForUser(
             userIdText = userIdText,
             limitText = limitText,
+            actorId = actorId,
+            reason = reason,
         )
 
     suspend fun grantStoredEntitlement(

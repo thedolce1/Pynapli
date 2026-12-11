@@ -21,15 +21,16 @@ import java.util.UUID
 fun Application.configureAdminSubscriptionSupportRoutes(
     config: ServerConfig,
     service: AdminSubscriptionSupportService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/subscriptions/support") {
             get("/{userId}") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(config, actor.actorId)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val reason = call.requiredAdminReason()
                 val userId =
                     call.parameters["userId"]

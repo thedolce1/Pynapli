@@ -10,6 +10,7 @@ import com.pynapli.server.media.StaticMediaUploadSigner
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import com.pynapli.shared.network.dto.CreatePhotoVerificationUploadRequestDto
 import com.pynapli.shared.network.dto.SubmitPhotoVerificationRequestDto
@@ -153,7 +154,7 @@ class AdminPhotoVerificationRoutesTest {
     ) {
         configureSerialization()
         configureStatusPages()
-        configureAdminPhotoVerificationRoutes(config, service)
+        configureAdminPhotoVerificationRoutes(config, service, adminMfaGuard = testAdminMfaGuard(config))
     }
 
     private fun io.ktor.client.request.HttpRequestBuilder.adminHeaders(actorId: String) {

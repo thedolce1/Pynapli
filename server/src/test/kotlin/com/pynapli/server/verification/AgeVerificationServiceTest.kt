@@ -1,14 +1,17 @@
 package com.pynapli.server.verification
 
+import com.pynapli.server.admin.AdminTotp
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
 import com.pynapli.server.testsupport.denyingRateLimitService
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import com.pynapli.shared.network.dto.AgeVerificationCallbackRequestDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
@@ -23,6 +26,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+private const val MFA_SECRET = "JBSWY3DPEHPK3PXP"
 
 class AgeVerificationServiceTest {
     private val now = Instant.parse("2026-05-12T12:00:00Z")
@@ -170,6 +176,56 @@ class AgeVerificationServiceTest {
         }
 
     @Test
+    fun adminAgeReviewNeedsASeniorAReasonAndAValidMfaCode() =
+        testApplication {
+            val userId = UUID.randomUUID()
+            val repository = InMemoryAgeVerificationRepository(profile(userId, birthdate = LocalDate.parse("1990-01-01")))
+            val service = AgeVerificationService(repository, clock)
+            service.start(userId, StartAgeVerificationRequestDto(confirmedAdult = true))
+            val verificationId = repository.records.single().id
+            val config =
+                testServerConfig().copy(
+                    adminApiToken = "test-admin-token",
+                    adminRoles = mapOf("senior-1" to "senior", "ops-1" to "operator"),
+                    adminMfaEnforced = true,
+                    adminMfaSecrets = mapOf("senior-1" to MFA_SECRET),
+                )
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAgeVerificationAdminRoutes(config, service, adminMfaGuard = testAdminMfaGuard(config))
+            }
+            suspend fun review(
+                actorId: String,
+                reason: String?,
+                mfa: String?,
+            ) = client.post("/v1/admin/verification/age/$verificationId/review") {
+                header("X-Admin-Token", "test-admin-token")
+                header("X-Admin-Id", actorId)
+                reason?.let { header("X-Admin-Reason", it) }
+                mfa?.let { header("X-Admin-MFA", it) }
+                contentType(ContentType.Application.Json)
+                setBody("""{"status":"approved"}""")
+            }
+            val code = AdminTotp.generate(MFA_SECRET, Instant.now().epochSecond)
+
+            val operator = review("ops-1", "id checked", code)
+            assertEquals(HttpStatusCode.Forbidden, operator.status)
+            assertTrue(operator.bodyAsText().contains("ADMIN_ROLE_REQUIRED"))
+            assertEquals(HttpStatusCode.Forbidden, review("stranger", "id checked", code).status, "an unconfigured actor is refused")
+            assertEquals(HttpStatusCode.BadRequest, review("senior-1", null, code).status, "a reason is required")
+            val noCode = review("senior-1", "id checked", null)
+            assertEquals(HttpStatusCode.Forbidden, noCode.status)
+            assertTrue(noCode.bodyAsText().contains("ADMIN_MFA_REQUIRED"))
+            assertEquals(null, repository.profileState.ageVerifiedAt, "nobody was marked an adult without the gate")
+
+            assertEquals(HttpStatusCode.OK, review("senior-1", "id checked", code).status)
+            assertEquals("senior-1", repository.records.single().reviewerId)
+            assertEquals("id checked", repository.records.single().reviewReason, "the header reason is recorded")
+            assertNotNull(repository.profileState.ageVerifiedAt)
+        }
+
+    @Test
     fun providerCallbacksAuthenticateWithTheirOwnSignedSecretNotTheAdminToken() =
         testApplication {
             val userId = UUID.randomUUID()
@@ -220,7 +276,7 @@ class AgeVerificationServiceTest {
                 configureSerialization()
                 configureStatusPages()
                 configureAgeVerificationCallbackRoute(testServerConfig().copy(adminApiToken = "test-admin-token"), AgeVerificationService(InMemoryAgeVerificationRepository(profile(UUID.randomUUID(), birthdate = LocalDate.parse("1990-01-01"))), clock))
-                configureAgeVerificationAdminRoutes(testServerConfig().copy(adminApiToken = "test-admin-token"), AgeVerificationService(InMemoryAgeVerificationRepository(profile(UUID.randomUUID(), birthdate = LocalDate.parse("1990-01-01"))), clock))
+                configureAgeVerificationAdminRoutes(testServerConfig().copy(adminApiToken = "test-admin-token"), AgeVerificationService(InMemoryAgeVerificationRepository(profile(UUID.randomUUID(), birthdate = LocalDate.parse("1990-01-01"))), clock), adminMfaGuard = testAdminMfaGuard(testServerConfig().copy(adminApiToken = "test-admin-token")))
             }
             val response =
                 client.post("/v1/verification/callback") {

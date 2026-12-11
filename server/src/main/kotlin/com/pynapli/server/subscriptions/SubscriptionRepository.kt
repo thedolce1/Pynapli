@@ -57,6 +57,13 @@ interface SubscriptionRepository {
         limit: Int,
     ): List<StoredEntitlementRecord> = emptyList()
 
+    /** SEC-2: audits an admin viewing [userId]'s entitlement history (who pays is sensitive). */
+    suspend fun recordEntitlementListAudit(
+        actorId: String,
+        userId: UUID,
+        reason: String,
+    ) {}
+
     suspend fun grantStoredEntitlement(
         userId: UUID,
         tier: String,

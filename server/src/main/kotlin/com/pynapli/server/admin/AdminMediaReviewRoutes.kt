@@ -27,7 +27,7 @@ fun Application.configureAdminMediaReviewRoutes(
     routing {
         route("/v1/admin/media") {
             get("/pending") {
-                call.requireAdminActor(adminApiToken)
+                call.requireAdminActor(adminApiToken, config)
                 call.respond(
                     service.listPending(
                         limitText = call.request.queryParameters["limit"],
@@ -37,14 +37,14 @@ fun Application.configureAdminMediaReviewRoutes(
             }
 
             post("/{assetId}/approve") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val assetId = call.parameters["assetId"] ?: throw ModerationException("INVALID_ID")
                 val request = call.receiveNullable<AdminMediaReviewRequestDto>()
                 call.respond(service.approve(assetId, actor.actorId, request?.reason))
             }
 
             post("/{assetId}/reject") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val assetId = call.parameters["assetId"] ?: throw ModerationException("INVALID_ID")
                 val request = call.receiveNullable<AdminMediaReviewRequestDto>()
                 call.respond(service.reject(assetId, actor.actorId, request?.reason))

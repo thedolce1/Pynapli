@@ -1,8 +1,10 @@
 package com.pynapli.server.subscriptions
 
+import com.pynapli.server.admin.AdminTotp
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -20,6 +22,7 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class SubscriptionAdminRoutesTest {
     @Test
@@ -28,7 +31,7 @@ class SubscriptionAdminRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository()))
+                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -45,7 +48,7 @@ class SubscriptionAdminRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository()))
+                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -65,7 +68,7 @@ class SubscriptionAdminRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository(validUsers = setOf(user))))
+                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(RouteSubscriptionRepository(validUsers = setOf(user))), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -87,7 +90,7 @@ class SubscriptionAdminRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(repository))
+                configureSubscriptionAdminRoutes(testConfig(), SubscriptionService(repository), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val grant =
@@ -118,9 +121,11 @@ class SubscriptionAdminRoutesTest {
                 client.get("/v1/admin/subscriptions/users/$user/entitlements") {
                     header("X-Admin-Token", "test-admin-token")
                     header("X-Admin-Id", "billing-ops")
+                    header("X-Admin-Reason", "billing ticket")
                 }
             assertEquals(HttpStatusCode.OK, list.status)
             assertEquals(1, list.decodeBody<AdminEntitlementListDto>().entitlements.size)
+            assertEquals(listOf("billing-ops|$user|billing ticket"), repository.listAudits, "the listing is audited")
 
             val revoke =
                 client.post("/v1/admin/subscriptions/entitlements/${granted.entitlementId}/revoke") {
@@ -130,6 +135,48 @@ class SubscriptionAdminRoutesTest {
                 }
             assertEquals(HttpStatusCode.OK, revoke.status)
             assertEquals("revoked", revoke.decodeBody<AdminEntitlementDto>().status)
+        }
+
+    @Test
+    fun entitlementListingTakesTheSeniorReasonAndMfaGate() =
+        testApplication {
+            val user = uuid(103)
+            val repository = RouteSubscriptionRepository(validUsers = setOf(user))
+            val config =
+                testConfig().copy(
+                    adminRoles = mapOf("boss" to "senior", "ops-1" to "operator"),
+                    adminMfaEnforced = true,
+                    adminMfaSecrets = mapOf("boss" to MFA_SECRET),
+                )
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureSubscriptionAdminRoutes(config, SubscriptionService(repository), adminMfaGuard = testAdminMfaGuard(config))
+            }
+            suspend fun list(
+                actorId: String,
+                reason: String?,
+                mfa: String?,
+            ) = client.get("/v1/admin/subscriptions/users/$user/entitlements") {
+                header("X-Admin-Token", "test-admin-token")
+                header("X-Admin-Id", actorId)
+                reason?.let { header("X-Admin-Reason", it) }
+                mfa?.let { header("X-Admin-MFA", it) }
+            }
+            val code = AdminTotp.generate(MFA_SECRET, Instant.now().epochSecond)
+
+            val operator = list("ops-1", "billing ticket", code)
+            assertEquals(HttpStatusCode.Forbidden, operator.status)
+            assertTrue(operator.bodyAsText().contains("ADMIN_ROLE_REQUIRED"))
+            assertEquals(HttpStatusCode.Forbidden, list("stranger", "billing ticket", code).status, "an unconfigured actor is refused")
+            assertEquals(HttpStatusCode.BadRequest, list("boss", null, code).status, "a reason is required")
+            val noCode = list("boss", "billing ticket", null)
+            assertEquals(HttpStatusCode.Forbidden, noCode.status)
+            assertTrue(noCode.bodyAsText().contains("ADMIN_MFA_REQUIRED"))
+            assertEquals(emptyList(), repository.listAudits, "nothing was revealed or audited yet")
+
+            assertEquals(HttpStatusCode.OK, list("boss", "billing ticket", code).status)
+            assertEquals(listOf("boss|$user|billing ticket"), repository.listAudits)
         }
 
     @Test
@@ -184,12 +231,23 @@ class SubscriptionAdminRoutesTest {
     private fun testRtdnPayload(): String = """{"version":"1.0","packageName":"com.pynapli.app","eventTimeMillis":"1770000000000","testNotification":{}}"""
 }
 
+private const val MFA_SECRET = "JBSWY3DPEHPK3PXP"
+
 private suspend inline fun <reified T> HttpResponse.decodeBody(): T = Json.decodeFromString(bodyAsText())
 
 private class RouteSubscriptionRepository(
     private val validUsers: Set<UUID> = emptySet(),
 ) : SubscriptionRepository {
     private val entitlements = mutableMapOf<UUID, StoredEntitlementRecord>()
+    val listAudits = mutableListOf<String>()
+
+    override suspend fun recordEntitlementListAudit(
+        actorId: String,
+        userId: UUID,
+        reason: String,
+    ) {
+        listAudits += "$actorId|$userId|$reason"
+    }
 
     override suspend fun findBestActiveOwnSubscription(
         userId: UUID,
