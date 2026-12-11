@@ -30,11 +30,9 @@ class ApiMediaAlbumsRepository(
     private fun MediaAlbumItemDto.toUiWithUrl(kind: MediaAlbumKindUi): MediaAlbumItemUi =
         toUi(
             kind = kind,
-            // Prefer the server-issued (signed, in production) URL; fall back to the
-            // local-dev content endpoint when the server did not supply one.
-            mediaUrl =
-                mediaAsset.contentUrl
-                    ?: apiClient.mediaAssetContentUrl(mediaAsset.mediaAssetId),
+            // Only the server-signed URL (GCS/CDN, or the signed local route). SEC-3: no client-built
+            // fallback; an unsigned URL is refused by every media route.
+            mediaUrl = mediaAsset.contentUrl,
         )
 
     override suspend fun uploadMedia(
@@ -71,9 +69,7 @@ class ApiMediaAlbumsRepository(
             ).map { value ->
                 value.toUi(
                     kind = kind,
-                    mediaUrl =
-                        value.mediaAsset.contentUrl
-                            ?: apiClient.mediaAssetContentUrl(value.mediaAsset.mediaAssetId),
+                    mediaUrl = value.mediaAsset.contentUrl,
                 )
             }
     }

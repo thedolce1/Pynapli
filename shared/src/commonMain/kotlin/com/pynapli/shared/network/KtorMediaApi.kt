@@ -50,6 +50,4 @@ internal class KtorMediaApi(
     override suspend fun listOwnPrivateAlbumGrants(): AppResult<MediaAlbumGrantsResponseDto> = support.authGet("/v1/media/albums/private/grants")
 
     override suspend fun revokePrivateAlbumAccess(granteeUserId: String): AppResult<MediaAlbumGrantDto> = support.authPost("/v1/media/albums/private/grants/$granteeUserId/revoke")
-
-    override fun mediaAssetContentUrl(mediaAssetId: String): String = support.endpoint("/v1/media/uploads/local/$mediaAssetId")
 }

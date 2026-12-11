@@ -65,9 +65,8 @@ fun ConversationSheet(
     PynapliBottomSheet(
         onDismiss = onDismiss,
         modifier = modifier,
-        // SEC-3 finding 47: chat photos show inline here (there is no separate viewer), so the whole
-        // conversation is protected. A report still carries the messages server-side.
-        secure = true,
+        // Not secure, on purpose (founder, SEC-3 review): members need screenshots of a chat as
+        // harassment evidence for a report, as on Grindr. Chat photos still skip the disk cache.
     ) {
         Column(
             modifier =
