@@ -153,6 +153,7 @@ class SubscriptionAdminRoutesTest {
                 configureStatusPages()
                 configureSubscriptionAdminRoutes(config, SubscriptionService(repository), adminMfaGuard = testAdminMfaGuard(config))
             }
+
             suspend fun list(
                 actorId: String,
                 reason: String?,

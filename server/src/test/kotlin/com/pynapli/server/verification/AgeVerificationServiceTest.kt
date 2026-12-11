@@ -195,6 +195,7 @@ class AgeVerificationServiceTest {
                 configureStatusPages()
                 configureAgeVerificationAdminRoutes(config, service, adminMfaGuard = testAdminMfaGuard(config))
             }
+
             suspend fun review(
                 actorId: String,
                 reason: String?,
