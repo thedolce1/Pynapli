@@ -23,6 +23,11 @@
     [string]$ContactBlockEmailKeySecretName = "",
     [string]$ContactBlockTargetKeySecretName = "",
     [string]$MetInPersonTokenSecretName = "",
+    # SEC-2: admin step-up MFA. Each names a Secret Manager secret: the roles secret holds
+    # "actor:senior,actor:operator", the MFA secret holds "actor:BASE32SECRET,..." (one TOTP secret per
+    # actor). Production-like servers refuse to boot without both (and PYNAPLI_ADMIN_MFA_ENFORCED=true).
+    [string]$AdminRolesSecretName = "",
+    [string]$AdminMfaSecretsSecretName = "",
     [string]$RedisUrl = "",
     [string]$VpcConnector = "",
     [string]$ServiceAccount = "",
@@ -60,6 +65,8 @@ if ($productionLike) {
         ContactBlockEmailKeySecretName = $ContactBlockEmailKeySecretName
         ContactBlockTargetKeySecretName = $ContactBlockTargetKeySecretName
         MetInPersonTokenSecretName = $MetInPersonTokenSecretName
+        AdminRolesSecretName = $AdminRolesSecretName
+        AdminMfaSecretsSecretName = $AdminMfaSecretsSecretName
         RedisUrl = $RedisUrl
     }
     $missing = @($requiredValues.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
@@ -79,6 +86,11 @@ $envVars = @(
     "PYNAPLI_ACTIVITY_RETENTION_ENABLED=true",
     "PYNAPLI_MEDIA_CLEANUP_ENABLED=true"
 )
+
+if ($productionLike) {
+    # SEC-2: staging/production refuse to boot without enforced admin MFA.
+    $envVars += "PYNAPLI_ADMIN_MFA_ENFORCED=true"
+}
 
 if (-not [string]::IsNullOrWhiteSpace($FirebaseProjectId)) {
     $envVars += "PYNAPLI_FIREBASE_PROJECT_ID=$FirebaseProjectId"
@@ -131,6 +143,13 @@ if (-not [string]::IsNullOrWhiteSpace($ContactBlockTargetKeySecretName)) {
 if (-not [string]::IsNullOrWhiteSpace($MetInPersonTokenSecretName)) {
     $secretVars += "PYNAPLI_MET_IN_PERSON_TOKEN_SECRET=${MetInPersonTokenSecretName}:latest"
 }
+# Secrets, not env vars: both values hold commas, which would break the comma-joined flag below.
+if (-not [string]::IsNullOrWhiteSpace($AdminRolesSecretName)) {
+    $secretVars += "PYNAPLI_ADMIN_ROLES=${AdminRolesSecretName}:latest"
+}
+if (-not [string]::IsNullOrWhiteSpace($AdminMfaSecretsSecretName)) {
+    $secretVars += "PYNAPLI_ADMIN_MFA_SECRETS=${AdminMfaSecretsSecretName}:latest"
+}
 
 $deployArgs = @(
     "run",
@@ -146,7 +165,11 @@ $deployArgs = @(
     "--memory", $Memory,
     "--min-instances", "$MinInstances",
     "--max-instances", "$MaxInstances",
-    "--set-env-vars", ($envVars -join ",")
+    # SEC-2: --update-* merges into the service's existing values. --set-* would first delete every
+    # env var and secret this script doesn't list (metrics token, RTDN token, age-verification callback
+    # secret, social keys, anything added in the console), silently on each redeploy. Consequence: to
+    # remove a value, run `gcloud run services update --remove-env-vars/--remove-secrets` by hand.
+    "--update-env-vars", ($envVars -join ",")
 )
 
 if ($RequireIam) {
@@ -164,7 +187,7 @@ if (-not [string]::IsNullOrWhiteSpace($CloudSqlInstance)) {
 }
 
 if ($secretVars.Count -gt 0) {
-    $deployArgs += @("--set-secrets", ($secretVars -join ","))
+    $deployArgs += @("--update-secrets", ($secretVars -join ","))
 }
 
 if (-not [string]::IsNullOrWhiteSpace($VpcConnector)) {

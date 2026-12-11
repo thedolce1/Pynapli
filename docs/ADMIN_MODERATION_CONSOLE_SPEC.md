@@ -20,13 +20,30 @@ is **no console UI** and none is planned now; operators call `/v1/admin/*` direc
 - Admin routes are server-only and disabled unless `PYNAPLI_ADMIN_API_TOKEN` is set. Calls send
   `X-Admin-Token`, `X-Admin-Id` and, for sensitive actions, `X-Admin-Reason`.
 - **Roles** (`PYNAPLI_ADMIN_ROLES` = `id:role,...`, `admin/AdminRoles.kt`): operator and senior.
-  Sensitive actions (PII reveals, entitlement grant/revoke, appeal decisions, reported-media removal,
-  risk set-tier, account lock and ban, photo verification review and revoke)
-  need the senior role (`requireSeniorAdmin`, 403 otherwise). Unconfigured = every admin is senior.
-- **Step-up MFA** (`admin/AdminMfa.kt`): with `PYNAPLI_ADMIN_MFA_ENFORCED`, the same sensitive set needs
-  a per-admin TOTP code in `X-Admin-MFA`, verified against `PYNAPLI_ADMIN_MFA_SECRETS`
-  (`ADMIN_MFA_REQUIRED` → 403). Because the actor id is self-declared over a shared token, MFA is the
-  real second factor.
+  Sensitive actions (PII reveals, entitlement grant/revoke and the per-user entitlement listing, appeal
+  decisions, reported-media removal, risk set-tier, clear and mark-reviewed, account lock and ban, age
+  verification review, photo verification review and revoke) need the senior role
+  (`requireSeniorAdmin`, 403 otherwise). Unconfigured (local dev only) = every admin is senior.
+- **Configured actors only (SEC-2):** once roles are configured, `X-Admin-Id` must be one of the listed
+  ids; anything else is `ADMIN_FORBIDDEN` (403), checked right after the token
+  (`requireAdminActor`, `requireSubscriptionAdminActor`). A token holder can't act or be audited under
+  an invented name.
+- **Step-up MFA** (`admin/AdminMfa.kt`, `AdminMfaGuard`): with `PYNAPLI_ADMIN_MFA_ENFORCED`, the same
+  sensitive set needs a per-admin TOTP code in `X-Admin-MFA`, verified against
+  `PYNAPLI_ADMIN_MFA_SECRETS` (`ADMIN_MFA_REQUIRED` → 403). SEC-2 made it stateful, in Redis per actor:
+  - **Replay:** the last accepted time-step is remembered; a code at or below it is refused
+    (`ADMIN_MFA_CODE_REUSED`, 403). One code buys one sensitive action; the next waits for the next
+    30-second code.
+  - **Lockout:** 5 wrong codes in 15 minutes lock the actor (`ADMIN_MFA_LOCKED`, 429) until the window
+    ends, even with a right code. A missing code or a replay is not counted. Logs name the actor only.
+  - **Fail closed:** if Redis is unreachable, staging/production refuse (`ADMIN_MFA_UNAVAILABLE`,
+    503); local/test fall back to the stateless check.
+  - Gate order on the newly gated routes: token, configured actor, senior role, reason, then MFA, so
+    a refused role or missing reason never spends a code.
+- **Production-like startup (SEC-2):** staging/prod refuse to boot unless `PYNAPLI_ADMIN_MFA_ENFORCED=true`,
+  `PYNAPLI_ADMIN_ROLES` is non-empty, and every actor in roles has a usable base32 TOTP secret (≥ 16
+  characters) in `PYNAPLI_ADMIN_MFA_SECRETS` (`ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_REQUIRED`,
+  `ADMIN_MFA_SECRETS_REQUIRED`). Founder provisioning: infra/cloud-run/README.md, "Admin MFA and roles".
 - **Audit:** sensitive handlers write rich reason/target rows to `admin_audit_log`, and
   `AdminAuditPlugin` records every successful admin mutation under `/v1/admin` as an `admin_request`
   row. Listing held messages writes an audit row because it shows message bodies.
@@ -41,11 +58,11 @@ is **no console UI** and none is planned now; operators call `/v1/admin/*` direc
 | Reports | `/v1/admin/reports` | list, mark under review, resolve, resolve + remove reported media, dismiss |
 | Held messages | `/v1/admin/messages/review-queue` | list (needs reason), release, remove |
 | Appeals | `/v1/admin/appeals` | list, mark under review, decide: `upheld`, `reduced`, `restored`, `verification_required`, `escalated` |
-| Risk | `/v1/admin/risk` | list states and events, clear, mark reviewed; set tier, lock, ban (senior + MFA; lock/ban also end the account's sessions and close its sockets at once) |
-| Age verification | `/v1/admin/verification/age/{id}/review` | review with reason |
+| Risk | `/v1/admin/risk` | list states and events; clear and mark reviewed (senior + `X-Admin-Reason` + MFA, SEC-2); set tier, lock, ban (senior + MFA; lock/ban also end the account's sessions and close its sockets at once) |
+| Age verification | `/v1/admin/verification/age/{id}/review` | review (senior + `X-Admin-Reason` + MFA, SEC-2; `age_verification.review` audit row in the same transaction) |
 | Pending profile photos | `/v1/admin/media/pending` | list photos the scanner held, oldest first (paged); approve (ready/approved, now public) or reject with a reason (removed; owner gets a system-safety push). Operator-level |
 | Photo verification | `/v1/admin/verification/photo` | list pending selfies oldest first (needs reason; audited view), approve, reject with a user-visible reason, revoke a user's verification (all senior + MFA) |
-| Entitlements | `/v1/admin/subscriptions/entitlements` | grant, revoke (senior) |
+| Entitlements | `/v1/admin/subscriptions/entitlements`, `/v1/admin/subscriptions/users/{id}/entitlements` | grant, revoke (senior + MFA); per-user listing (senior + `X-Admin-Reason` + MFA, `subscription_entitlement_list_view` audit row, per-IP `ADMIN_PERSON_LOOKUP` limit; SEC-2) |
 
 Moderation priority: (1) underage / CSAM / imminent harm, (2) threats, violence, doxxing,
 (3) non-consensual content, (4) explicit public content, (5) spam and scams, (6) impersonation,
@@ -105,7 +122,11 @@ in lookups by default.
 
 - [ ] Senior-review separation for appeals beyond the role check.
 - [ ] Reveal-reason flow for sensitive data outside the held-message queue.
-- [ ] Per-admin identity and MFA enrollment; separated admin API deployment.
+- [x] Production requires enforced MFA, roles and a TOTP secret per actor; X-Admin-Id must be a
+  configured actor; TOTP replay protection and lockout (SEC-2, 2026-12-11).
+- [ ] Per-admin credentials (e.g. IAP/OIDC identity) instead of a shared token plus a configured id;
+  separated admin API deployment.
+- [ ] `POST /v1/admin/subscriptions/play-store/sync` is still token + configured actor only (no senior/MFA).
 
 ## Do not
 
