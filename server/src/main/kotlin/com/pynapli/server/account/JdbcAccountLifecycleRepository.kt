@@ -50,4 +50,8 @@ class JdbcAccountLifecycleRepository(
     ): AccountDataExportRecord? = exportActions.markExportFailed(requestId, errorMessage)
 
     override suspend fun exportRequestById(requestId: UUID): AccountDataExportRecord? = exportActions.exportRequestById(requestId)
+
+    override suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = exportActions.exportArchivesToPurge(limit)
+
+    override suspend fun markExportArchiveDeleted(requestId: UUID): Boolean = exportActions.markExportArchiveDeleted(requestId)
 }

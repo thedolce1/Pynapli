@@ -151,6 +151,45 @@ internal class JdbcAccountDataExportActions(
             setObject(1, requestId)
         }
 
+    // Deletion sets 'expired' on every export of the account (JdbcAccountDeletionActions); nothing
+    // else does, so this is exactly the archives of deleted accounts still to delete.
+    suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT e.id, e.user_id
+                    FROM account_data_export_requests e
+                    JOIN users u ON u.id = e.user_id
+                    WHERE e.archive_deleted_at IS NULL
+                      AND e.status = 'expired'
+                      AND u.deleted_at IS NOT NULL
+                    ORDER BY e.requested_at
+                    LIMIT ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setInt(1, limit)
+                    statement.executeQuery().use { rs ->
+                        buildList {
+                            while (rs.next()) {
+                                add(ExportArchiveRef(rs.getObject("id", UUID::class.java), rs.getObject("user_id", UUID::class.java)))
+                            }
+                        }
+                    }
+                }
+        }
+
+    suspend fun markExportArchiveDeleted(requestId: UUID): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE account_data_export_requests SET archive_deleted_at = now() WHERE id = ? AND archive_deleted_at IS NULL",
+                ).use { statement ->
+                    statement.setObject(1, requestId)
+                    statement.executeUpdate() == 1
+                }
+        }
+
     private suspend fun querySingle(
         sql: String,
         bind: PreparedStatement.() -> Unit,

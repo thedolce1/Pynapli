@@ -86,6 +86,9 @@ internal class JdbcAccountDeletionActions(
                 // pushes still queued to or about them are dropped.
                 endLiveSessions(connection, userId)
                 dropPendingNotifications(connection, userId)
+                // SEC-3 finding 53: no export link outlives the account; the archives are deleted after
+                // the commit (AccountExportArchivePurger), retried by the export worker until done.
+                expireDataExports(connection, userId)
                 recordDeletionEvent(connection, userId, revokedSessionCount)
 
                 connection.commit()
@@ -594,6 +597,23 @@ internal class JdbcAccountDeletionActions(
             ).use { statement ->
                 statement.setObject(1, userId)
                 return statement.executeUpdate()
+            }
+    }
+
+    private fun expireDataExports(
+        connection: Connection,
+        userId: UUID,
+    ) {
+        connection
+            .prepareStatement(
+                """
+                UPDATE account_data_export_requests
+                SET status = 'expired', download_url = NULL, error_message = NULL
+                WHERE user_id = ?
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, userId)
+                statement.executeUpdate()
             }
     }
 

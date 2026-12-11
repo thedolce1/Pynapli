@@ -105,6 +105,16 @@ class AccountLifecycleService(
             repository.deleteAccount(userId)
                 ?: throw AccountLifecycleException("ACCOUNT_ALREADY_DELETED")
         if (result.appleTokens.isNotEmpty()) runCatching { revokeAppleGrants?.invoke(result.appleTokens) }
+        // SEC-3 finding 53: the export archives go now (best-effort; the export worker retries).
+        exportStorage?.let { storage ->
+            try {
+                AccountExportArchivePurger(repository, storage).purge()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // Retried by the export worker.
+            }
+        }
         liveSurfaces?.let { presenceEligibilityLoss?.afterDeletion(userId, it) }
         securityNotices?.sendLater(verifiedAddress, AccountSecurityNotice.ACCOUNT_DELETED)
 

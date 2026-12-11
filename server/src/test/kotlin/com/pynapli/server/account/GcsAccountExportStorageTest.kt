@@ -70,6 +70,25 @@ class GcsAccountExportStorageTest {
         }
     }
 
+    @Test
+    fun sec3DeleteSignsADeleteForTheSameUserScopedKey() =
+        runBlocking {
+            var deletedUrl: String? = null
+            val storage =
+                GcsAccountExportStorage(
+                    signer,
+                    bucket = "pynapli-private",
+                    uploader = RecordingUploader(),
+                    deleter = { url -> deletedUrl = url; true },
+                )
+
+            assertTrue(storage.delete(userId, requestId))
+
+            val url = deletedUrl!!
+            assertTrue(url.startsWith("https://storage.googleapis.com/pynapli-private/account-exports/$userId/$requestId.json?"), url)
+            assertTrue("X-Goog-Signature=" in url)
+        }
+
     private class RecordingUploader : ExportObjectUploader {
         var url: String? = null
         var bytes: ByteArray? = null

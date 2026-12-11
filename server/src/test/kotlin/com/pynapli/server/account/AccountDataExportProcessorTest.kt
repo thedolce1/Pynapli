@@ -86,6 +86,34 @@ class AccountDataExportProcessorTest {
             assertNull(repository.readyId)
         }
 
+    @Test
+    fun sec3AnArchiveBuiltForAnAccountDeletedMeanwhileIsDeleted() =
+        runBlocking {
+            // FakeRepo.markExportReady returns null: the row left 'processing' (deletion expired it).
+            val repository = FakeRepo(pending = exportRecord("processing"))
+            val storage = FakeStorage()
+            AccountDataExportProcessor(repository, FakeArchiver(), storage, Clock.fixed(now, ZoneOffset.UTC)).processNextPending()
+
+            assertEquals(listOf(userId to requestId), storage.deleted)
+        }
+
+    @Test
+    fun sec3DeletedAccountArchivesAreDeletedAndAFailedDeleteIsRetried() =
+        runBlocking {
+            val other = UUID.fromString("00000000-0000-0000-0000-0000000000b2")
+            val repository = FakeRepo(pending = null, toPurge = mutableListOf(ExportArchiveRef(requestId, userId), ExportArchiveRef(other, userId)))
+            val storage = FakeStorage(failDeletesOf = setOf(other))
+            val processor = AccountDataExportProcessor(repository, FakeArchiver(), storage, Clock.fixed(now, ZoneOffset.UTC))
+
+            assertEquals(1, processor.purgeDeletedAccountArchives())
+            assertEquals(listOf(requestId), repository.archiveDeleted)
+
+            // Storage recovers: the failed one goes on the next tick.
+            storage.failDeletesOf = emptySet()
+            assertEquals(1, processor.purgeDeletedAccountArchives())
+            assertEquals(listOf(requestId, other), repository.archiveDeleted)
+        }
+
     private fun exportRecord(status: String) = AccountDataExportRecord(requestId, userId, status, now, null, null, null, null)
 
     private inner class FakeArchiver : AccountDataExportArchiver {
@@ -94,8 +122,19 @@ class AccountDataExportProcessorTest {
 
     private inner class FakeStorage(
         private val stored: StoredExport = StoredExport("https://dl.example/x", Instant.MAX),
+        var failDeletesOf: Set<UUID> = emptySet(),
     ) : AccountExportStorage {
         var storedForUser: UUID? = null
+        val deleted = mutableListOf<Pair<UUID, UUID>>()
+
+        override suspend fun delete(
+            userId: UUID,
+            requestId: UUID,
+        ): Boolean {
+            if (requestId in failDeletesOf) return false
+            deleted += userId to requestId
+            return true
+        }
 
         override suspend fun store(
             userId: UUID,
@@ -114,7 +153,17 @@ class AccountDataExportProcessorTest {
 
     private inner class FakeRepo(
         var pending: AccountDataExportRecord?,
+        private val toPurge: MutableList<ExportArchiveRef> = mutableListOf(),
     ) : AccountLifecycleRepository {
+        val archiveDeleted = mutableListOf<UUID>()
+
+        override suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = toPurge.take(limit)
+
+        override suspend fun markExportArchiveDeleted(requestId: UUID): Boolean {
+            archiveDeleted += requestId
+            return toPurge.removeIf { it.requestId == requestId }
+        }
+
         var readyId: UUID? = null
         var readyUrl: String? = null
         var readyCompletedAt: Instant? = null

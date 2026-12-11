@@ -46,6 +46,35 @@ class AccountLifecycleRepositoryIntegrationTest {
         }
 
     @Test
+    fun sec3DeletingTheAccountExpiresItsExportsAndQueuesTheirArchivesForDeletion() =
+        runBlocking {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000918")
+            dataSource.insertUserWithProfile(userId, "Noor")
+            val repository =
+                JdbcAccountLifecycleRepository(
+                    dataSource,
+                    com.pynapli.server.contactblocks.ContactBlockTokens
+                        .localDevelopment(),
+                    metInPersonAccountData =
+                        com.pynapli.server.metinperson.MetInPersonAccountData
+                            .localDevelopment(),
+                )
+            val export = repository.createDataExportRequest(userId)
+            val claimed = assertNotNull(repository.claimNextPendingExport(Duration.ofMinutes(15), 3))
+            assertNotNull(repository.markExportReady(claimed.id, "https://dl.example/secret", Instant.now(), Instant.now().plusSeconds(600)))
+            assertTrue(repository.exportArchivesToPurge(10).isEmpty(), "a live account's archive is not purged")
+
+            assertNotNull(repository.deleteAccount(userId))
+
+            val after = assertNotNull(repository.exportRequestById(export.id))
+            assertEquals("expired", after.status)
+            assertNull(after.downloadUrl, "the link must not outlive the account")
+            assertEquals(listOf(ExportArchiveRef(export.id, userId)), repository.exportArchivesToPurge(10))
+            assertTrue(repository.markExportArchiveDeleted(export.id))
+            assertTrue(repository.exportArchivesToPurge(10).isEmpty())
+        }
+
+    @Test
     fun claimBuildArchiveAndMarkReadyCompletesExport() =
         runBlocking {
             val userId = UUID.fromString("00000000-0000-0000-0000-000000000912")

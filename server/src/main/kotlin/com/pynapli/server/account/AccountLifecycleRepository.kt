@@ -40,7 +40,21 @@ interface AccountLifecycleRepository {
     ): AccountDataExportRecord?
 
     suspend fun exportRequestById(requestId: UUID): AccountDataExportRecord?
+
+    /**
+     * SEC-3 finding 53: export requests of deleted accounts whose archive delete hasn't been recorded
+     * yet (the deletion transaction expired them). Defaults suit fakes that store nothing.
+     */
+    suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = emptyList()
+
+    /** Records that the archive of [requestId] is gone; false if it was already recorded. */
+    suspend fun markExportArchiveDeleted(requestId: UUID): Boolean = true
 }
+
+data class ExportArchiveRef(
+    val requestId: UUID,
+    val userId: UUID,
+)
 
 data class AccountDataExportRecord(
     val id: UUID,
