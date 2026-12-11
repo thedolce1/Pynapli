@@ -288,9 +288,9 @@ class RedisAdminMfaAttemptStore(
             ) == 1L
         }
 
-    private fun attemptKey(actorId: String) = "admin_mfa:attempts:$actorId"
+    internal fun attemptKey(actorId: String) = "admin_mfa:attempts:$actorId"
 
-    private fun stepKey(actorId: String) = "admin_mfa:last_step:$actorId"
+    internal fun stepKey(actorId: String) = "admin_mfa:last_step:$actorId"
 
     private companion object {
         val RESERVE_ATTEMPT_SCRIPT =
