@@ -55,11 +55,19 @@ fun Application.configureAdminAppealRoutes(
             post("/{appealId}/decide") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val appealId = call.parameters["appealId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminAppealDecisionRequestDto>()
                         ?: throw ModerationException("MODERATION_REASON_REQUIRED")
+                // SEC-2: every cheap check first; the one-time MFA code is spent last.
+                adminAppealService.validateDecision(
+                    appealIdText = appealId,
+                    outcomeText = request.outcome,
+                    actorId = actor.actorId,
+                    reason = request.reason,
+                    adminNote = request.adminNote,
+                )
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 call.respond(
                     adminAppealService
                         .decideAppeal(

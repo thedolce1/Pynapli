@@ -122,6 +122,29 @@ class SubscriptionService(
             reason = reason,
         )
 
+    /** SEC-2: the admin entitlement routes' input checks, run before the route spends the MFA code. */
+    fun validateEntitlementListing(
+        userIdText: String,
+        actorId: String,
+        reason: String,
+    ) = entitlementActions.validateEntitlementListing(userIdText, actorId, reason)
+
+    fun validateStoredEntitlementGrant(
+        userIdText: String,
+        tierText: String?,
+        sourceText: String?,
+        startsAtText: String?,
+        endsAtText: String?,
+        actorId: String,
+        reason: String,
+    ) = entitlementActions.validateStoredEntitlementGrant(userIdText, tierText, sourceText, startsAtText, endsAtText, actorId, reason)
+
+    fun validateStoredEntitlementRevoke(
+        entitlementIdText: String,
+        actorId: String,
+        reason: String,
+    ) = entitlementActions.validateStoredEntitlementRevoke(entitlementIdText, actorId, reason)
+
     suspend fun grantStoredEntitlement(
         userIdText: String,
         tierText: String?,
@@ -222,6 +245,33 @@ class SubscriptionService(
         )
 
     suspend fun syncDuePlayStoreSubscriptions(limit: Int = PLAY_STORE_SYNC_DEFAULT_LIMIT): PlayStoreSubscriptionSyncSummary = playStoreSyncActions.syncDuePlayStoreSubscriptions(limit)
+
+    /** SEC-2: the manual admin sync's input checks, run by the route before it spends the MFA code. */
+    fun validateAdminPlayStoreSync(
+        actorId: String,
+        reason: String,
+    ) {
+        actorId.validatedAdminActor()
+        reason.validatedAdminReason()
+    }
+
+    /**
+     * SEC-2: an admin-triggered Play sync. Every call costs Google Play Developer API quota, so it is
+     * audited (who, why, how many) before it runs; the background worker calls
+     * [syncDuePlayStoreSubscriptions] directly.
+     */
+    suspend fun syncDuePlayStoreSubscriptionsForAdmin(
+        limit: Int,
+        actorId: String,
+        reason: String,
+    ): PlayStoreSubscriptionSyncSummary {
+        repository.recordPlayStoreSyncAudit(
+            actorId = actorId.validatedAdminActor(),
+            reason = reason.validatedAdminReason(),
+            limit = limit,
+        )
+        return syncDuePlayStoreSubscriptions(limit)
+    }
 
     suspend fun handlePlayStoreRealTimeDeveloperNotification(
         envelope: PlayStoreRtdnEnvelope,

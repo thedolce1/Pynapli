@@ -270,6 +270,52 @@ class AdminRiskRoutesTest {
         }
 
     @Test
+    fun aBadReasonIdOrBodyIsRefusedBeforeTheMfaCodeIsSpent() =
+        testApplication {
+            // SEC-2 review: a typo used to burn the one-time code, so the retry waited for the next one.
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000927")
+            val repository = RouteAdminRiskRepository(action = enforcedAction(userId))
+            val store = InMemoryAdminMfaAttemptStore()
+            val now = 1_700_000_000L
+            val config = gatedConfig()
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAdminRiskRoutes(
+                    config,
+                    AdminRiskService(repository),
+                    revokeSessions = {},
+                    adminMfaGuard = testAdminMfaGuard(config, store, nowSeconds = { now }),
+                )
+            }
+            val code = AdminTotp.generate(MFA_SECRET, now)
+            val base = "/v1/admin/risk/users/$userId"
+
+            val shortReason = adminPost("$base/clear", "senior-1", code, "{}", reason = "x")
+            assertEquals(HttpStatusCode.BadRequest, shortReason.status)
+            assertTrue(shortReason.bodyAsText().contains("MODERATION_REASON_REQUIRED"))
+            val longBodyReason = adminPost("$base/reviewed", "senior-1", code, """{"reason":"${"r".repeat(501)}"}""", reason = "ok reason")
+            assertEquals(HttpStatusCode.BadRequest, longBodyReason.status)
+            assertTrue(longBodyReason.bodyAsText().contains("MODERATION_REASON_TOO_LONG"))
+            val badId = adminPost("/v1/admin/risk/users/not-a-uuid/lock", "senior-1", code, """{"reason":"confirmed abuse"}""")
+            assertEquals(HttpStatusCode.BadRequest, badId.status)
+            assertEquals(HttpStatusCode.BadRequest, adminPost("$base/lock", "senior-1", code, """{"reason":""").status, "malformed JSON")
+            assertEquals(HttpStatusCode.BadRequest, adminPost("$base/lock", "senior-1", code, """{"reason":" "}""").status, "blank reason")
+            val badTier = adminPost("$base/set-tier", "senior-1", code, """{"tier":"nuke","reason":"confirmed abuse"}""")
+            assertEquals(HttpStatusCode.BadRequest, badTier.status)
+            assertTrue(badTier.bodyAsText().contains("INVALID_RISK_TIER"))
+
+            assertTrue(store.lastSteps.isEmpty(), "no code was claimed")
+            assertEquals(0L, store.failures["senior-1"] ?: 0L, "and no attempt was counted")
+            assertEquals(null, repository.lastActorId, "nothing ran")
+
+            // The corrected request goes through with the very same code.
+            assertEquals(HttpStatusCode.OK, adminPost("$base/lock", "senior-1", code, """{"reason":"confirmed abuse"}""").status)
+            assertEquals("lock", repository.lastEnforcementAction)
+            assertEquals(now / 30, store.lastSteps["senior-1"])
+        }
+
+    @Test
     fun theMfaGateFailsClosedInProductionLikeEnvironmentsWhenTheStoreIsDown() =
         testApplication {
             val userId = UUID.fromString("00000000-0000-0000-0000-000000000926")

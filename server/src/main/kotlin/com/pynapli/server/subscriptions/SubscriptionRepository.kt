@@ -64,6 +64,13 @@ interface SubscriptionRepository {
         reason: String,
     ) {}
 
+    /** SEC-2: audits an admin starting a manual Play Store sync of up to [limit] subscriptions. */
+    suspend fun recordPlayStoreSyncAudit(
+        actorId: String,
+        reason: String,
+        limit: Int,
+    ) {}
+
     suspend fun grantStoredEntitlement(
         userId: UUID,
         tier: String,

@@ -72,11 +72,13 @@ fun Application.configureAdminReportRoutes(
             post("/{reportId}/resolve-remove-media") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val reportId = call.parameters["reportId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminReportActionRequestDto>()
                         ?: throw ModerationException("MODERATION_REASON_REQUIRED")
+                // SEC-2: every cheap check first; the one-time MFA code is spent last.
+                adminReportService.validateReportAction(reportIdText = reportId, actorId = actor.actorId, reason = request.reason)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 call.respond(
                     adminReportService
                         .resolveReportAndRemoveMedia(

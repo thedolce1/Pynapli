@@ -5,7 +5,7 @@ import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.requireAdminActor
-import com.pynapli.server.moderation.requiredAdminReason
+import com.pynapli.server.moderation.requiredStepUpAdminReason
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -30,10 +30,11 @@ fun Application.configureAdminPhotoVerificationRoutes(
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
-    suspend fun ApplicationCall.requireSeniorReviewer(): String {
+    // SEC-2 gate order: token and actor, senior role, then the reason, ids, body and query, and the
+    // one-time MFA code last, right before the service call, so a bad request never spends it.
+    fun ApplicationCall.requireSeniorReviewer(): String {
         val actor = requireAdminActor(adminApiToken, config)
         requireSeniorAdmin(config, actor.actorId)
-        requireAdminMfa(adminMfaGuard, actor.actorId)
         return actor.actorId
     }
 
@@ -41,13 +42,17 @@ fun Application.configureAdminPhotoVerificationRoutes(
         route("/v1/admin/verification/photo") {
             get {
                 val actorId = call.requireSeniorReviewer()
-                val reason = call.requiredAdminReason()
+                val reason = call.requiredStepUpAdminReason()
+                val limitText = call.request.queryParameters["limit"]
+                val cursor = call.request.queryParameters["cursor"]
+                photoVerificationService.validateQueueQuery(limitText, cursor)
+                call.requireAdminMfa(adminMfaGuard, actorId)
                 call.respond(
                     photoVerificationService.listPending(
                         actorId = actorId,
                         reason = reason,
-                        limitText = call.request.queryParameters["limit"],
-                        cursor = call.request.queryParameters["cursor"],
+                        limitText = limitText,
+                        cursor = cursor,
                     ),
                 )
             }
@@ -56,6 +61,8 @@ fun Application.configureAdminPhotoVerificationRoutes(
                 val actorId = call.requireSeniorReviewer()
                 val verificationId = call.parameters["verificationId"] ?: throw VerificationException("INVALID_VERIFICATION_ID")
                 val request = call.receiveNullable<AdminPhotoVerificationDecisionRequestDto>()
+                photoVerificationService.validateDecision(verificationId, request?.reason, reasonRequired = false)
+                call.requireAdminMfa(adminMfaGuard, actorId)
                 call.respond(photoVerificationService.approve(verificationId, actorId, request?.reason))
             }
 
@@ -63,6 +70,8 @@ fun Application.configureAdminPhotoVerificationRoutes(
                 val actorId = call.requireSeniorReviewer()
                 val verificationId = call.parameters["verificationId"] ?: throw VerificationException("INVALID_VERIFICATION_ID")
                 val request = call.receiveNullable<AdminPhotoVerificationDecisionRequestDto>()
+                photoVerificationService.validateDecision(verificationId, request?.reason, reasonRequired = true)
+                call.requireAdminMfa(adminMfaGuard, actorId)
                 call.respond(photoVerificationService.reject(verificationId, actorId, request?.reason))
             }
 
@@ -70,6 +79,8 @@ fun Application.configureAdminPhotoVerificationRoutes(
                 val actorId = call.requireSeniorReviewer()
                 val userId = call.parameters["userId"] ?: throw VerificationException("INVALID_USER_ID")
                 val request = call.receiveNullable<AdminPhotoVerificationDecisionRequestDto>()
+                photoVerificationService.validateDecision(userId, request?.reason, reasonRequired = true, invalidIdCode = "INVALID_USER_ID")
+                call.requireAdminMfa(adminMfaGuard, actorId)
                 call.respond(photoVerificationService.revoke(userId, actorId, request?.reason))
             }
         }

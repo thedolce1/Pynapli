@@ -61,31 +61,35 @@ fun Application.configureAdminRiskRoutes(
                 call.respond(AdminRiskEventListDto(items = events.map { it.toDto() }))
             }
 
+            // SEC-2 gate order: token and actor, senior role, reason, path id and body, then the
+            // step-up code last, right before the change, so a refused or malformed request never
+            // spends the admin's one-time code.
             post("/users/{userId}/clear") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                val headerReason = call.requiredAdminReason()
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                val headerReason = call.requiredStepUpAdminReason()
                 val userId = call.parameters["userId"] ?: throw ModerationException("INVALID_ID")
                 val request = call.receiveNullable<AdminRiskActionRequestDto>()
-                call.respond(
-                    adminRiskService
-                        .clearRisk(
-                            userIdText = userId,
-                            actorId = actor.actorId,
-                            reason = request?.reason?.takeIf { it.isNotBlank() } ?: headerReason,
-                        ).toDto(),
-                )
+                val reason = request?.reason?.takeIf { it.isNotBlank() } ?: headerReason
+                adminRiskService.validateRiskAction(userIdText = userId, actorId = actor.actorId, reason = reason)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                call.respond(adminRiskService.clearRisk(userIdText = userId, actorId = actor.actorId, reason = reason).toDto())
             }
 
             post("/users/{userId}/set-tier") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val userId = call.parameters["userId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminRiskSetTierRequestDto>()
                         ?: throw ModerationException("INVALID_RISK_TIER")
+                adminRiskService.validateRiskTierChange(
+                    userIdText = userId,
+                    tierText = request.tier,
+                    actorId = actor.actorId,
+                    reason = request.reason,
+                )
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 call.respond(
                     adminRiskService
                         .setRiskTier(
@@ -100,28 +104,24 @@ fun Application.configureAdminRiskRoutes(
             post("/users/{userId}/reviewed") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                val headerReason = call.requiredAdminReason()
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                val headerReason = call.requiredStepUpAdminReason()
                 val userId = call.parameters["userId"] ?: throw ModerationException("INVALID_ID")
                 val request = call.receiveNullable<AdminRiskActionRequestDto>()
-                call.respond(
-                    adminRiskService
-                        .markRiskReviewed(
-                            userIdText = userId,
-                            actorId = actor.actorId,
-                            reason = request?.reason?.takeIf { it.isNotBlank() } ?: headerReason,
-                        ).toDto(),
-                )
+                val reason = request?.reason?.takeIf { it.isNotBlank() } ?: headerReason
+                adminRiskService.validateRiskAction(userIdText = userId, actorId = actor.actorId, reason = reason)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                call.respond(adminRiskService.markRiskReviewed(userIdText = userId, actorId = actor.actorId, reason = reason).toDto())
             }
 
             post("/users/{userId}/lock") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val userId = call.parameters["userId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminRiskActionRequestDto>()
                         ?: throw ModerationException("MODERATION_REASON_REQUIRED")
+                adminRiskService.validateRiskAction(userIdText = userId, actorId = actor.actorId, reason = request.reason)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val result = adminRiskService.lockAccount(userIdText = userId, actorId = actor.actorId, reason = request.reason)
                 // Sessions were revoked in the same transaction; drop cached ones and close open sockets now.
                 revokeSessions(result.userId)
@@ -131,11 +131,12 @@ fun Application.configureAdminRiskRoutes(
             post("/users/{userId}/ban") {
                 val actor = call.requireAdminActor(adminApiToken, config)
                 requireSeniorAdmin(config, actor.actorId)
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val userId = call.parameters["userId"] ?: throw ModerationException("INVALID_ID")
                 val request =
                     call.receiveNullable<AdminRiskActionRequestDto>()
                         ?: throw ModerationException("MODERATION_REASON_REQUIRED")
+                adminRiskService.validateRiskAction(userIdText = userId, actorId = actor.actorId, reason = request.reason)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 val result = adminRiskService.banAccount(userIdText = userId, actorId = actor.actorId, reason = request.reason)
                 revokeSessions(result.userId)
                 call.respond(result.toDto())

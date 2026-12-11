@@ -46,17 +46,8 @@ class AdminAppealService(
         reason: String?,
         adminNote: String?,
     ): AdminAppealActionRecord {
-        val outcome =
-            outcomeText
-                ?.trim()
-                ?.lowercase()
-                ?.takeIf { it.isNotEmpty() }
-                ?: throw ModerationException("INVALID_APPEAL_OUTCOME")
-        if (outcome !in DECISION_STATUSES) throw ModerationException("INVALID_APPEAL_OUTCOME")
-        val normalizedNote = adminNote?.trim()?.takeIf { it.isNotEmpty() }
-        if (normalizedNote != null && normalizedNote.length > MAX_ADMIN_NOTE_LENGTH) {
-            throw ModerationException("APPEAL_ADMIN_NOTE_TOO_LONG")
-        }
+        val outcome = outcomeText.normalizedOutcomeOrThrow()
+        val normalizedNote = adminNote.normalizedNoteOrThrow()
         val decided =
             repository.decideAppeal(
                 appealId = appealIdText.toUuidOrThrow(),
@@ -70,6 +61,40 @@ class AdminAppealService(
         // the validated low-cardinality set above, never appeal content.
         falsePositiveMetrics?.recordAppealDecision(outcome)
         return decided
+    }
+
+    /** SEC-2: the input checks of [decideAppeal], run by the route before it spends the MFA code. */
+    fun validateDecision(
+        appealIdText: String,
+        outcomeText: String?,
+        actorId: String,
+        reason: String?,
+        adminNote: String?,
+    ) {
+        outcomeText.normalizedOutcomeOrThrow()
+        adminNote.normalizedNoteOrThrow()
+        appealIdText.toUuidOrThrow()
+        actorId.normalizedActorIdOrThrow()
+        reason.normalizedReasonOrThrow()
+    }
+
+    private fun String?.normalizedOutcomeOrThrow(): String {
+        val outcome =
+            this
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw ModerationException("INVALID_APPEAL_OUTCOME")
+        if (outcome !in DECISION_STATUSES) throw ModerationException("INVALID_APPEAL_OUTCOME")
+        return outcome
+    }
+
+    private fun String?.normalizedNoteOrThrow(): String? {
+        val normalizedNote = this?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalizedNote != null && normalizedNote.length > MAX_ADMIN_NOTE_LENGTH) {
+            throw ModerationException("APPEAL_ADMIN_NOTE_TOO_LONG")
+        }
+        return normalizedNote
     }
 
     private fun String.toUuidOrThrow(): UUID = runCatching { UUID.fromString(this) }.getOrElse { throw ModerationException("INVALID_ID") }

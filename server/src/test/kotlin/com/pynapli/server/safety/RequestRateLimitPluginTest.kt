@@ -381,6 +381,32 @@ class RequestRateLimitPluginTest {
     }
 
     @Test
+    fun theManualPlayStoreSyncGetsAFewCallsAnHourPerAddress() =
+        testApplication {
+            // SEC-2: each manual sync spends Google Play API quota, so one address gets a few an hour.
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(CountingRepository()), trustedProxyHops = 1, globalCeilings = false)
+                routing { post("/v1/admin/subscriptions/play-store/sync") { call.respond("ok") } }
+            }
+
+            repeat(6) {
+                assertEquals(
+                    HttpStatusCode.OK,
+                    client.post("/v1/admin/subscriptions/play-store/sync") { header(HttpHeaders.XForwardedFor, "192.0.2.1") }.status,
+                )
+            }
+            assertEquals(
+                HttpStatusCode.TooManyRequests,
+                client.post("/v1/admin/subscriptions/play-store/sync") { header(HttpHeaders.XForwardedFor, "192.0.2.1") }.status,
+            )
+            assertEquals(
+                HttpStatusCode.OK,
+                client.post("/v1/admin/subscriptions/play-store/sync") { header(HttpHeaders.XForwardedFor, "192.0.2.2") }.status,
+            )
+        }
+
+    @Test
     fun signedInTrafficHitsAPerUserCeilingAndAPerAddressCeiling() =
         testApplication {
             application {

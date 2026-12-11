@@ -8,7 +8,7 @@ import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.ModerationException
 import com.pynapli.server.moderation.requireAdminActor
-import com.pynapli.server.moderation.requiredAdminReason
+import com.pynapli.server.moderation.requiredStepUpAdminReason
 import com.pynapli.shared.network.dto.AgeVerificationCallbackRequestDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import io.ktor.server.application.Application
@@ -74,11 +74,13 @@ fun Application.configureAgeVerificationAdminRoutes(
                 // The audit row's actor column takes 2-120 characters; refuse here rather than fail the review.
                 if (actor.actorId.length !in 2..120) throw ModerationException("INVALID_ADMIN_ACTOR")
                 requireSeniorAdmin(config, actor.actorId)
-                val headerReason = call.requiredAdminReason()
-                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                val headerReason = call.requiredStepUpAdminReason()
                 val verificationId = call.parameters["verificationId"] ?: throw VerificationException("INVALID_VERIFICATION_ID")
                 val request = call.receive<AdminAgeVerificationReviewRequestDto>()
                 val reviewed = request.copy(reason = request.reason?.takeIf { it.isNotBlank() } ?: headerReason)
+                // SEC-2: every cheap check first; the one-time MFA code is spent last.
+                ageVerificationService.validateReview(verificationId, reviewed)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
                 call.respond(ageVerificationService.review(verificationId, reviewed, actor.actorId))
             }
         }

@@ -5,6 +5,7 @@ import com.pynapli.server.config.ServerConfig
 import io.ktor.server.application.ApplicationCall
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.UUID
 
 internal data class AdminActor(
     val actorId: String,
@@ -43,6 +44,30 @@ internal fun ApplicationCall.requiredAdminReason(): String =
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
         ?: throw ModerationException("MODERATION_REASON_REQUIRED")
+
+/**
+ * `X-Admin-Reason` for a step-up (MFA-gated) route, checked against the audit row's rule (2..500
+ * characters) in the route, so a bad reason is refused before the route spends the one-time code
+ * (SEC-2). Non-gated routes keep [requiredAdminReason].
+ */
+internal fun ApplicationCall.requiredStepUpAdminReason(): String {
+    val reason = requiredAdminReason()
+    if (reason.length < MIN_STEP_UP_REASON_LENGTH) throw ModerationException("MODERATION_REASON_REQUIRED")
+    if (reason.length > MAX_ADMIN_REASON_LENGTH) throw ModerationException("MODERATION_REASON_TOO_LONG")
+    return reason
+}
+
+/** A UUID path parameter, or [code] (mapped to 400); parsed before a step-up route spends the code. */
+internal fun ApplicationCall.uuidPathParameter(
+    name: String,
+    code: String = "INVALID_ID",
+): UUID =
+    parameters[name]
+        ?.let { runCatching { UUID.fromString(it.trim()) }.getOrNull() }
+        ?: throw ModerationException(code)
+
+private const val MIN_STEP_UP_REASON_LENGTH = 2
+private const val MAX_ADMIN_REASON_LENGTH = 500
 
 private fun constantTimeEquals(
     expected: String,

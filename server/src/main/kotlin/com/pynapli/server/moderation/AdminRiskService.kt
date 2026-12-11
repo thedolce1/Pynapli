@@ -48,10 +48,7 @@ class AdminRiskService(
         actorId: String,
         reason: String?,
     ): AdminRiskActionRecord {
-        val tier =
-            tierText?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-                ?: throw ModerationException("INVALID_RISK_TIER")
-        if (tier !in RISK_TIERS) throw ModerationException("INVALID_RISK_TIER")
+        val tier = tierText.normalizedTierOrThrow()
         val userId = userIdText.toUuidOrThrow()
         val result =
             repository.setRiskTier(
@@ -108,6 +105,39 @@ class AdminRiskService(
         // A locked or banned account must not keep an active trip either.
         travelEnforcement?.onTierChanged(userId, "terminate")
         return result
+    }
+
+    /**
+     * SEC-2: the input checks of [markRiskReviewed], [lockAccount] and [banAccount] (and [clearRisk]),
+     * for the route to run before it spends the admin's one-time MFA code.
+     */
+    fun validateRiskAction(
+        userIdText: String,
+        actorId: String,
+        reason: String?,
+    ) {
+        userIdText.toUuidOrThrow()
+        actorId.normalizedActorIdOrThrow()
+        reason.normalizedReasonOrThrow()
+    }
+
+    /** SEC-2: the input checks of [setRiskTier], run by the route before it spends the MFA code. */
+    fun validateRiskTierChange(
+        userIdText: String,
+        tierText: String?,
+        actorId: String,
+        reason: String?,
+    ) {
+        tierText.normalizedTierOrThrow()
+        validateRiskAction(userIdText, actorId, reason)
+    }
+
+    private fun String?.normalizedTierOrThrow(): String {
+        val tier =
+            this?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                ?: throw ModerationException("INVALID_RISK_TIER")
+        if (tier !in RISK_TIERS) throw ModerationException("INVALID_RISK_TIER")
+        return tier
     }
 
     private fun String?.toLimitOrThrow(): Int {

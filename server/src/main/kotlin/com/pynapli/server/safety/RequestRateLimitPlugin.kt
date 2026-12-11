@@ -365,4 +365,6 @@ internal val REQUEST_LIMIT_RULES =
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/subscriptions/support/$ID"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/subscriptions/users/$ID/entitlements"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Get, Regex("/v1/admin/partner-links/$ID"), RateLimitedAction.ADMIN_PERSON_LOOKUP, LimitKey.CLIENT_IP),
+        // A manual Play sync (SEC-2) spends Google Play API quota, which purchase checks need too.
+        RequestLimitRule(HttpMethod.Post, Regex("/v1/admin/subscriptions/play-store/sync"), RateLimitedAction.ADMIN_PLAY_STORE_SYNC, LimitKey.CLIENT_IP),
     )
