@@ -110,6 +110,12 @@ fun PynapliApp(
                 graph.swipeStateHolder.onPlanTierObserved(tier)
             }
         }
+        // SEC-3 finding 48: sign-out, account deletion and an account switch empty Coil's memory and
+        // disk caches, so the next person on this device can't be served the last one's photos.
+        com.pynapli.app.media.ClearImageCachesOnAccountChange(
+            isCheckingSession = authState.isCheckingSession,
+            userId = authState.session?.userId,
+        )
         LaunchedEffect(authState.isCheckingSession, authState.session == null) {
             if (!authState.isCheckingSession && authState.session == null) {
                 graph.gridStateHolder.clearForSignOut()

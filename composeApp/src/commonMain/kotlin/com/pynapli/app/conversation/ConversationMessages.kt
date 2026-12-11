@@ -206,7 +206,8 @@ private fun MessageMedia(
     ) {
         if (url != null) {
             AsyncImage(
-                model = url,
+                // SEC-3: a chat photo is never written to the disk cache.
+                model = com.pynapli.app.media.rememberPrivateImageModel(url),
                 contentDescription = "Photo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
