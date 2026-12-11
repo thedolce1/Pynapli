@@ -445,7 +445,15 @@ internal fun mediaStatusFor(code: String): HttpStatusCode =
     when (code) {
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "MEDIA_UPLOAD_ALREADY_COMPLETED" -> HttpStatusCode.Conflict
+        // SEC-3: the local create-only PUT (GCS answers 412 itself). Both signers list
+        // x-goog-if-generation-match: 0 in uploadHeaders, so the client treats either 412 as stored.
+        "MEDIA_UPLOAD_ALREADY_STORED" -> HttpStatusCode.PreconditionFailed
+        // SEC-3: an unsigned/expired local media URL, or a PUT that doesn't match its signature.
+        "MEDIA_URL_NOT_AUTHORIZED" -> HttpStatusCode.Forbidden
+        // SEC-3: storage couldn't be read or written for the content check; the client retries.
+        "MEDIA_PROCESSING_UNAVAILABLE" -> HttpStatusCode.ServiceUnavailable
         "MEDIA_ASSET_NOT_FOUND",
+        "MEDIA_UPLOAD_NOT_FOUND",
         "MEDIA_ALBUM_NOT_FOUND",
         "MEDIA_GRANT_NOT_FOUND",
         "ALBUM_REQUEST_NOT_FOUND",
@@ -461,6 +469,9 @@ internal fun mediaStatusFor(code: String): HttpStatusCode =
         "INVALID_MEDIA_SORT_ORDER",
         "MEDIA_ALBUM_PHOTO_CAP_EXCEEDED",
         "MEDIA_ALBUM_ORDER_MISMATCH",
+        "INVALID_MEDIA_CONTENT",
+        "UNSUPPORTED_MEDIA_FORMAT",
+        "MEDIA_IMAGE_TOO_LARGE",
         -> HttpStatusCode.BadRequest
         else -> HttpStatusCode.BadRequest
     }

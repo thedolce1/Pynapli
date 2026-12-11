@@ -36,9 +36,8 @@ class ApiPublicProfileRepository(
     override suspend fun loadPrivateAlbum(userId: String): AppResult<List<MediaAlbumItemUi>> =
         apiClient.listUserPrivateAlbum(userId).map { value ->
             value.items.map { item ->
-                item.toPrivateAlbumUi(
-                    mediaUrl = apiClient.mediaAssetContentUrl(item.mediaAsset.mediaAssetId),
-                )
+                // The server signs a URL only after its grant check (SEC-3): never build one here.
+                item.toPrivateAlbumUi(mediaUrl = item.mediaAsset.contentUrl)
             }
         }
 

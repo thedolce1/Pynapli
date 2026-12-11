@@ -65,6 +65,8 @@ fun ConversationSheet(
     PynapliBottomSheet(
         onDismiss = onDismiss,
         modifier = modifier,
+        // Not secure, on purpose (founder, SEC-3 review): members need screenshots of a chat as
+        // harassment evidence for a report, as on Grindr. Chat photos still skip the disk cache.
     ) {
         Column(
             modifier =

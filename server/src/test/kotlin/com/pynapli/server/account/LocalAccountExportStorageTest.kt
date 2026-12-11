@@ -40,4 +40,20 @@ class LocalAccountExportStorageTest {
             // The key becomes part of a file path, so traversal-shaped input must be refused outright.
             assertNull(storage.read(requestId, "../../etc/passwd"))
         }
+
+    @Test
+    fun sec3DeleteRemovesOnlyThatRequestsArchive() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val requestId = UUID.randomUUID()
+            val kept = UUID.randomUUID()
+            val key = storage.store(userId, requestId, archive).downloadUrl.substringAfter("key=")
+            val keptKey = storage.store(userId, kept, archive).downloadUrl.substringAfter("key=")
+
+            assertTrue(storage.delete(userId, requestId))
+
+            assertNull(storage.read(requestId, key))
+            assertContentEquals(archive.bytes, storage.read(kept, keptKey)?.bytes)
+            assertTrue(storage.delete(userId, requestId), "deleting again is still 'gone'")
+        }
 }

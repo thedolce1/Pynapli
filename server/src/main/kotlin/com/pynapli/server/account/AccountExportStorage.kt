@@ -33,6 +33,15 @@ interface AccountExportStorage {
         requestId: UUID,
         key: String,
     ): ExportArchive?
+
+    /**
+     * SEC-3 finding 53: deletes the stored archive of [requestId], if any. True when it is gone (a
+     * missing archive counts as gone), false when the delete failed and should be retried.
+     */
+    suspend fun delete(
+        userId: UUID,
+        requestId: UUID,
+    ): Boolean = true
 }
 
 /**
@@ -81,6 +90,19 @@ class LocalAccountExportStorage(
             }
         }
 
+    override suspend fun delete(
+        userId: UUID,
+        requestId: UUID,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            // The file name embeds the link secret, so match on the request id prefix.
+            if (!Files.isDirectory(directory)) return@withContext true
+            Files.newDirectoryStream(directory, "$requestId-*.json").use { files ->
+                files.forEach { Files.deleteIfExists(it) }
+            }
+            true
+        }
+
     private fun fileName(
         requestId: UUID,
         key: String,
@@ -106,6 +128,30 @@ fun interface ExportObjectUploader {
         bytes: ByteArray,
         contentType: String,
     )
+}
+
+/** Deletes an object through a pre-signed DELETE URL. Seam so the GCS storage is testable. */
+fun interface ExportObjectDeleter {
+    /** True when the object is gone (deleted now, or already missing). */
+    suspend fun delete(signedUrl: String): Boolean
+}
+
+/** JDK HttpClient deleter: 2xx or 404 is "gone"; anything else is retried later. */
+class JdkExportObjectDeleter(
+    private val httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+    private val requestTimeout: Duration = Duration.ofSeconds(30),
+) : ExportObjectDeleter {
+    override suspend fun delete(signedUrl: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val request =
+                HttpRequest
+                    .newBuilder(URI.create(signedUrl))
+                    .timeout(requestTimeout)
+                    .DELETE()
+                    .build()
+            val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+            status in 200..299 || status == 404
+        }
 }
 
 /** JDK HttpClient uploader: no extra dependency; blocking I/O stays on [Dispatchers.IO]. */
@@ -142,13 +188,14 @@ class GcsAccountExportStorage(
     private val bucket: String,
     private val uploader: ExportObjectUploader = JdkExportObjectUploader(),
     private val ttl: Duration = Duration.ofDays(7),
+    private val deleter: ExportObjectDeleter = JdkExportObjectDeleter(),
 ) : AccountExportStorage {
     override suspend fun store(
         userId: UUID,
         requestId: UUID,
         archive: ExportArchive,
     ): StoredExport {
-        val objectKey = "$OBJECT_PREFIX$userId/$requestId.json"
+        val objectKey = objectKey(userId, requestId)
         val upload = signer.sign(method = "PUT", bucket = bucket, objectKey = objectKey, ttl = UPLOAD_URL_TTL)
         uploader.put(upload.url, archive.bytes, archive.contentType)
         val download = signer.sign(method = "GET", bucket = bucket, objectKey = objectKey, ttl = ttl)
@@ -162,6 +209,19 @@ class GcsAccountExportStorage(
         requestId: UUID,
         key: String,
     ): ExportArchive? = null
+
+    override suspend fun delete(
+        userId: UUID,
+        requestId: UUID,
+    ): Boolean {
+        val signed = signer.sign(method = "DELETE", bucket = bucket, objectKey = objectKey(userId, requestId), ttl = UPLOAD_URL_TTL)
+        return deleter.delete(signed.url)
+    }
+
+    private fun objectKey(
+        userId: UUID,
+        requestId: UUID,
+    ) = "$OBJECT_PREFIX$userId/$requestId.json"
 
     companion object {
         const val OBJECT_PREFIX = "account-exports/"

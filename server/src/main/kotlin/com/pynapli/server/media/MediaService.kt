@@ -27,6 +27,9 @@ class MediaService(
     scanScope: MediaScanScope = MediaScanScope(),
     // Grid thumbnails (G2-2): told about each profile photo approved on upload.
     profilePhotoApproved: ProfilePhotoApprovedListener? = null,
+    // SEC-3: server-side byte check + metadata-free re-encode. MediaDependencies always passes
+    // StoredMediaContentVerifier; the default only suits test fakes that stage nothing.
+    contentVerifier: MediaContentVerifier = MediaContentVerifier.NO_STORE,
 ) {
     private val uploadActions =
         MediaUploadActions(
@@ -38,6 +41,7 @@ class MediaService(
             rateLimitService = rateLimitService,
             scanScope = scanScope,
             profilePhotoApproved = profilePhotoApproved,
+            contentVerifier = contentVerifier,
         )
     private val ownAlbumActions =
         MediaOwnAlbumActions(

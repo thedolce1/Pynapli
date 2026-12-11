@@ -537,7 +537,7 @@ class MediaServiceTest {
                     CreateMediaUploadRequestDto(
                         albumKind = "profile",
                         mediaType = "image",
-                        contentType = "image/webp",
+                        contentType = "image/jpeg",
                         byteSize = 2_048,
                     ),
                 )

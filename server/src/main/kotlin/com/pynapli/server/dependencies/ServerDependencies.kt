@@ -150,6 +150,8 @@ class ServerDependencies(
     val subscriptionService: SubscriptionService,
     val playStoreSubscriptionSyncWorker: PlayStoreSubscriptionSyncWorker?,
     val localMediaUploadStorage: LocalMediaUploadStorage?,
+    // SEC-3: signs/verifies the local media routes (null with GCS storage).
+    val localMediaUrlSigner: com.pynapli.server.media.LocalMediaUrlSigner? = null,
     val activityBroadcaster: ActivityBroadcaster,
     val psyncBroadcaster: com.pynapli.server.psync.PsyncBroadcaster,
     val messageBroadcaster: MessageBroadcaster,
@@ -370,7 +372,8 @@ class ServerDependencies(
             val mediaCleanupWorker =
                 if (config.mediaCleanupEnabled) {
                     MediaCleanupWorker(
-                        service = MediaCleanupService(JdbcMediaCleanupRepository(database.dataSource)),
+                        // SEC-3: the purge deletes each row's storage objects first (finding 50).
+                        service = MediaCleanupService(JdbcMediaCleanupRepository(database.dataSource, media.mediaObjectDeleter)),
                         intervalMillis = config.mediaCleanupIntervalMillis,
                         jobLock = PostgresJobLock(database.dataSource),
                     )
@@ -692,6 +695,7 @@ class ServerDependencies(
                 subscriptionService = commerceTravel.subscriptionService,
                 playStoreSubscriptionSyncWorker = commerceTravel.playStoreSubscriptionSyncWorker,
                 localMediaUploadStorage = media.localMediaUploadStorage,
+                localMediaUrlSigner = media.localMediaUrlSigner,
                 activityBroadcaster = core.activityBroadcaster,
                 psyncBroadcaster = core.psyncBroadcaster,
                 messageBroadcaster = core.messageBroadcaster,

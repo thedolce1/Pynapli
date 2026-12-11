@@ -175,6 +175,8 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        // SEC-3 finding 46: discreet mode keeps the app's contents out of the recents preview.
+        screenSecurity.setDiscreet(isDiscreetIconEnabled())
         // Build the DI graph off the main thread so onCreate doesn't block the first frame on
         // SQLDelight open + Ktor client creation + ~25 state holders. The boot splash shows until
         // the graph is ready, then the real app swaps in; any cold-launch deep link is replayed.
@@ -420,6 +422,12 @@ class MainActivity : ComponentActivity() {
         mediaPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
+    private fun isDiscreetIconEnabled(): Boolean =
+        runCatching {
+            packageManager.getComponentEnabledSetting(ComponentName(this, "$packageName.DiscreetLauncherAlias")) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }.getOrDefault(false)
+
     private fun applyLauncherIcon(discreet: Boolean) {
         runCatching {
             val defaultAlias = ComponentName(this, "$packageName.DefaultLauncherAlias")
@@ -438,6 +446,7 @@ class MainActivity : ComponentActivity() {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP,
             )
+            screenSecurity.setDiscreet(discreet)
         }.onFailure { error ->
             Log.w(TAG, "Failed to apply discreet launcher icon (discreet=$discreet)", error)
         }

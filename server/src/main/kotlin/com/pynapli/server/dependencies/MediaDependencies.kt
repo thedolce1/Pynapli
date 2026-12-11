@@ -63,6 +63,10 @@ internal class MediaDependencies(
     val mediaImageResolver: com.pynapli.server.media.MediaImageResolver? = null,
     val thumbnailScheduler: com.pynapli.server.media.MediaThumbnailScheduler? = null,
     val thumbnailWorker: com.pynapli.server.media.MediaThumbnailWorker? = null,
+    // SEC-3: signs the local media routes (null unless storage is local).
+    val localMediaUrlSigner: com.pynapli.server.media.LocalMediaUrlSigner? = null,
+    // SEC-3: deletes the storage objects of purged media rows (null only for a provider without one).
+    val mediaObjectDeleter: MediaObjectDeleter? = null,
 )
 
 internal fun buildMediaDependencies(
@@ -120,9 +124,23 @@ internal fun buildMediaDependencies(
         } else {
             null
         }
+    // SEC-3 finding 9: local media URLs are HMAC-signed with a per-process key; the local routes
+    // refuse anything unsigned, so the demo tunnel no longer exposes every asset id.
+    val localMediaUrlSigner =
+        if (config.mediaStorageProvider.equals("local", ignoreCase = true)) {
+            com.pynapli.server.media.LocalMediaUrlSigner
+                .random()
+        } else {
+            null
+        }
     val mediaAssetUrlResolver: MediaAssetUrlResolver? =
         when (config.mediaStorageProvider.lowercase()) {
-            "local" -> LocalMediaAssetUrlResolver(config.mediaUploadBaseUrl, churnUrls = config.mediaLocalUrlChurn)
+            "local" ->
+                LocalMediaAssetUrlResolver(
+                    config.mediaUploadBaseUrl,
+                    churnUrls = config.mediaLocalUrlChurn,
+                    urlSigner = localMediaUrlSigner,
+                )
             "gcs" ->
                 if (cdnSignedUrlFactory != null) {
                     CdnMediaAssetUrlResolver(
@@ -150,6 +168,7 @@ internal fun buildMediaDependencies(
                 LocalDevMediaUploadSigner(
                     storageBucket = config.mediaStorageBucket,
                     fallbackBaseUrl = config.mediaUploadBaseUrl,
+                    urlSigner = localMediaUrlSigner,
                 )
 
             "gcs" ->
@@ -171,6 +190,36 @@ internal fun buildMediaDependencies(
     // Founder decision: Vision sees public profile photos (and, via the face detector below,
     // verification selfies) only, unless private-media scanning is switched on.
     val scanScope = MediaScanScope(scanPrivateMedia = config.mediaModerationScanPrivateMedia)
+    // Deletes stored objects: verification selfies after their retention window
+    // (PhotoVerificationService), staged uploads once their clean copy exists, and (SEC-3) every object
+    // of a purged media row (JdbcMediaCleanupRepository).
+    val mediaObjectDeleter: MediaObjectDeleter? =
+        when {
+            gcsSignedUrlFactory != null -> GcsMediaObjectDeleter(gcsSignedUrlFactory)
+            localMediaUploadStorage != null -> LocalMediaObjectDeleter(localMediaUploadStorage)
+            else -> null
+        }
+    // SEC-3: every album and chat image is sniffed, decoded under the 24 MP guard and re-encoded to a
+    // metadata-free JPEG before it can be approved or served. A provider without a store (static)
+    // can't verify, so its staged rows (none: only gcs/local stage) could never be approved.
+    val mediaObjectStore: com.pynapli.server.media.MediaObjectStore? =
+        when {
+            gcsSignedUrlFactory != null ->
+                com.pynapli.server.media
+                    .GcsMediaObjectStore(gcsSignedUrlFactory)
+            localMediaUploadStorage != null ->
+                com.pynapli.server.media
+                    .LocalMediaObjectStore(localMediaUploadStorage)
+            else -> null
+        }
+    val contentVerifier: com.pynapli.server.media.MediaContentVerifier =
+        mediaObjectStore?.let { store ->
+            com.pynapli.server.media.StoredMediaContentVerifier(
+                repository = mediaRepository,
+                store = store,
+                deleter = mediaObjectDeleter,
+            )
+        } ?: com.pynapli.server.media.MediaContentVerifier.NO_STORE
     val mediaService =
         MediaService(
             repository = mediaRepository,
@@ -187,6 +236,7 @@ internal fun buildMediaDependencies(
             contactBlockVisibility = contactBlockVisibility,
             scanScope = scanScope,
             profilePhotoApproved = thumbnails?.scheduler,
+            contentVerifier = contentVerifier,
         )
     // Chat photo media reuses the same signer/asset/scanner/resolver as album media.
     val messageMediaGateway =
@@ -197,15 +247,9 @@ internal fun buildMediaDependencies(
             moderationScanner = moderationScanner,
             rateLimitService = rateLimitService,
             scanScope = scanScope,
+            contentVerifier = contentVerifier,
         )
-    // Verification selfies ride the same signer/asset rows; unlike album media the app deletes their
-    // objects itself after the retention window (PhotoVerificationService.purgeExpiredSelfies).
-    val mediaObjectDeleter: MediaObjectDeleter? =
-        when {
-            gcsSignedUrlFactory != null -> GcsMediaObjectDeleter(gcsSignedUrlFactory)
-            localMediaUploadStorage != null -> LocalMediaObjectDeleter(localMediaUploadStorage)
-            else -> null
-        }
+
     val selfieMediaGateway =
         MediaVerificationSelfieGateway(
             repository = mediaRepository,
@@ -238,6 +282,8 @@ internal fun buildMediaDependencies(
             },
         thumbnailScheduler = thumbnails?.scheduler,
         thumbnailWorker = thumbnails?.worker,
+        localMediaUrlSigner = localMediaUrlSigner,
+        mediaObjectDeleter = mediaObjectDeleter,
     )
 }
 

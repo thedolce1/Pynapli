@@ -32,10 +32,16 @@ class MediaVerificationSelfieGateway(
         val mediaAssetId = UUID.randomUUID()
         val destination =
             uploadSigner.createUploadDestination(
-                ownerUserId = ownerUserId,
-                mediaAssetId = mediaAssetId,
-                albumKind = VERIFICATION_MEDIA_KIND,
-                contentType = contentType,
+                // SEC-3: signed content type and size cap, but not staged: a selfie goes straight to its
+                // key (admin review and the Vision face count read it there) and is never shown to
+                // members; it is deleted on the verification retention schedule.
+                MediaUploadSpec(
+                    ownerUserId = ownerUserId,
+                    mediaAssetId = mediaAssetId,
+                    albumKind = VERIFICATION_MEDIA_KIND,
+                    contentType = contentType,
+                    staged = false,
+                ),
             )
         repository.createAsset(
             ownerUserId = ownerUserId,

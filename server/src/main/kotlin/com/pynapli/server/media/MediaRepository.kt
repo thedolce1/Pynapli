@@ -163,6 +163,12 @@ data class MediaAssetCreate(
     val pixelHeight: Int? = null,
     /** Album kind this upload slot was opened for; used to count open slots against album caps. */
     val intendedAlbumKind: String? = null,
+    /**
+     * SEC-3: the staging key the client uploads to ([MediaUploadDestination.uploadObjectKey]). Set for
+     * album and chat images: the row then can't become ready/approved until [MediaContentVerifier]
+     * wrote the clean copy to [storageObjectKey].
+     */
+    val uploadObjectKey: String? = null,
 )
 
 /** Outcome of [MediaRepository.completeAlbumUpload]. */

@@ -17,8 +17,10 @@ import java.time.Instant
 /**
  * Purges stale `media_assets` rows so abandoned, rejected, and soft-deleted uploads don't
  * accumulate. `media_album_items` cascade on asset delete, so removing an asset also removes it from
- * any album. The underlying storage objects are expired separately by GCS bucket **lifecycle rules**
- * on the `media/` prefix (the recommended pattern) — the app is authoritative for DB state only.
+ * any album. SEC-3 (finding 50): the storage objects go first ([JdbcMediaCleanupRepository]); a row is
+ * only removed once its objects are gone, so nothing is orphaned in the bucket. Soft-deleted assets,
+ * including every asset of a deleted account, keep the [softDeletedRetention] grace (safety/legal
+ * review window) before their objects are deleted.
  */
 class MediaCleanupService(
     private val repository: MediaCleanupRepository,
@@ -54,6 +56,8 @@ data class MediaCleanupSummary(
     val abandonedUploads: Int,
     val rejectedAssets: Int,
     val softDeletedAssets: Int,
+    // SEC-3: staged uploads deleted on retry (their clean copy exists). Not counted in [total].
+    val stagedUploadsDeleted: Int = 0,
 ) {
     val total: Int get() = abandonedUploads + rejectedAssets + softDeletedAssets
 }
@@ -76,13 +80,14 @@ class MediaCleanupWorker(
                         // One replica per tick; the others skip it (see JobLock).
                         jobLock.runExclusive("media-cleanup") {
                             val summary = service.purgeStaleAssets()
-                            if (summary.total > 0) {
+                            if (summary.total > 0 || summary.stagedUploadsDeleted > 0) {
                                 logger.info(
-                                    "Media cleanup removed total={} abandoned={} rejected={} softDeleted={}",
+                                    "Media cleanup removed total={} abandoned={} rejected={} softDeleted={} stagedUploads={}",
                                     summary.total,
                                     summary.abandonedUploads,
                                     summary.rejectedAssets,
                                     summary.softDeletedAssets,
+                                    summary.stagedUploadsDeleted,
                                 )
                             }
                         }

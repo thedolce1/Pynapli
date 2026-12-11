@@ -216,6 +216,8 @@ fun GridProfileBrowser(
         PynapliBottomSheet(
             onDismiss = profileDetailStateHolder::dismiss,
             widePresentation = PynapliWideSheetPresentation.SidePanel,
+            // SEC-3 finding 47: as ProfileDetailSheet.
+            secure = true,
         ) {
             if (showDestinationUpgrade) DestinationSelectBanner(placeLabel = browsingPlaceLabel, onUpgrade = openSelectStore)
             OpenProfile(profileState)
@@ -227,6 +229,8 @@ fun GridProfileBrowser(
         onDismiss = profileDetailStateHolder::dismiss,
         widePresentation = PynapliWideSheetPresentation.SidePanel,
         compactFullScreen = true,
+        // SEC-3 finding 47: the full-screen profile pager.
+        secure = true,
     ) {
         val pages by rememberUpdatedState(model.pages)
         val currentHasMore by rememberUpdatedState(hasMore)

@@ -1,5 +1,6 @@
 package com.pynapli.server.plugins
 
+import com.pynapli.server.media.GCS_IF_GENERATION_MATCH_HEADER
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.Application
@@ -26,6 +27,9 @@ fun Application.configureHTTP(allowedOrigins: List<String> = emptyList()) {
         // for the CORS preflight or the whole request is rejected.
         allowHeader(APP_CHECK_HEADER)
         allowHeader(REQUEST_ID_HEADER)
+        // SEC-3: the local/demo signed media PUT lists the GCS create-only marker in its upload
+        // headers (the route ignores it), so a browser preflight to the local API must allow it.
+        allowHeader(GCS_IF_GENERATION_MATCH_HEADER)
         exposeHeader(REQUEST_ID_HEADER)
         allowedOrigins.forEach { origin ->
             val scheme = origin.substringBefore("://", missingDelimiterValue = "")
