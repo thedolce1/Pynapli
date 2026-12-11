@@ -354,6 +354,29 @@ class ServerConfigValidationTest {
     }
 
     @Test
+    fun productionLikeAdminRolesMustBeSeniorOrOperatorWithAtLeastOneSenior() {
+        // SEC-2 review: a role typo or an operators-only list would boot and then refuse every senior action.
+        val typo = validStagingConfig().copy(adminRoles = mapOf("founder" to "seniro", "helper" to "operator"))
+        val typoIssues = typo.startupValidationIssues()
+        assertEquals(listOf("ADMIN_ROLES_INVALID", "ADMIN_SENIOR_REQUIRED"), typoIssues.map { it.code })
+        val invalid = typoIssues.first { it.code == "ADMIN_ROLES_INVALID" }
+        assertTrue(invalid.message.contains("founder"), "names the actor with the unknown role")
+        assertFalse(invalid.message.contains("seniro"), "names the actor id, not the configured value")
+
+        val unknownForHelper = validStagingConfig().copy(adminRoles = mapOf("founder" to "senior", "helper" to "admin"))
+        assertEquals(listOf("ADMIN_ROLES_INVALID"), unknownForHelper.startupValidationIssues().map { it.code })
+
+        val operatorsOnly = validStagingConfig().copy(adminRoles = mapOf("founder" to "operator", "helper" to "operator"))
+        assertEquals(listOf("ADMIN_SENIOR_REQUIRED"), operatorsOnly.startupValidationIssues().map { it.code })
+
+        // Local dev keeps its optional roles: nothing here applies outside staging/production.
+        assertEquals(
+            emptyList(),
+            localConfig().copy(adminApiToken = "local-admin-token", adminRoles = mapOf("me" to "operator")).startupValidationIssues(),
+        )
+    }
+
+    @Test
     fun anAdminTotpSecretMustBeWellFormedBase32OfAtLeastSixteenCharacters() {
         val tooShort = validStagingConfig().copy(adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET, "helper" to "JBSWY3DP"))
         val notBase32 = validStagingConfig().copy(adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET, "helper" to "not-base32-secret-value!"))
