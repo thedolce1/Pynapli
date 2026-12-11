@@ -275,6 +275,43 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
   metadata call per upload) — overwriting now needs the service account itself. Local dev storage
   still allows overwrite (local only). Web uploads need the bucket's CORS `responseHeader` list to
   include `Content-Type` and `x-goog-if-generation-match` (PATH_TO_TESTERS A9).
+- **Server-checked, metadata-free images (SEC-3, 2026-12-11; written, not yet built or run).**
+  - Album and chat images upload to a private staging key `uploads/{assetId}` that is never signed
+    for GET. On complete (album) or send (chat) the server reads it bounded by the image cap (size
+    checked from the length before any read), checks the signature (JPEG or PNG; WebP, GIF, HTML and
+    anything else refused with `UNSUPPORTED_MEDIA_FORMAT` / `INVALID_MEDIA_CONTENT`), decodes it under
+    the 24 MP guard, and writes a fresh JPEG (longest edge 2048, orientation applied, no EXIF, GPS,
+    XMP, ICC or trailing bytes) to `media/{assetId}`. Only then is the row stamped
+    `content_verified_at` with the real type, size and dimensions, and the staged original deleted.
+    Vision, thumbnails and every viewer read only the clean copy; an appended polyglot payload never
+    survives the re-encode. A refused upload is marked `failed`/`removed` and never attached.
+  - SQL guard: a row that needs the check (`content_check_required`, V179) can't be approved until
+    `content_verified_at` is set, whatever path calls the approval.
+  - WebP is no longer accepted for album or chat uploads (JDK ImageIO, which the thumbnail renderer
+    already uses, can't decode it; no new image library). Clients send JPEG: album photos go through
+    the crop step, chat photos are re-encoded on the device before upload (EXIF never leaves it).
+  - Videos (none can be created by the apps today) get a container-signature check and are always
+    held for a person; no transcoding, so a video keeps its metadata (accepted residual).
+  - Verification selfies are not staged or re-encoded: members never see them and they are deleted
+    on the verification retention schedule (accepted residual).
+  - Rows created before SEC-3 keep their original bytes (no backfill).
+  - Upload URLs also sign `Content-Type` and `x-goog-content-length-range: 1,{cap}` (cap = the media
+    type's limit), so GCS refuses another type or an oversized body. The bucket's CORS
+    `responseHeader` list must include `x-goog-content-length-range` too (PATH_TO_TESTERS A9).
+  - Local dev storage: the `/v1/media/uploads/local` routes need an HMAC signature from a per-process
+    key (expiring; bound to asset + rendition for GET, asset + type + cap + staging for PUT), the PUT
+    is create-only, and GETs send `nosniff`.
+- **Storage deletion (SEC-3).** The media purge deletes a row's objects (served copy and any staged
+  upload) before the row; a failed delete keeps the row and is retried on the next sweep. A row a
+  chat message still references keeps the row (no FK cascade) but its bytes go
+  (`storage_purged_at`). Deleted accounts keep the 30-day soft-delete window before their objects
+  are deleted (review window, unchanged). Account deletion expires every data-export request, nulls
+  its link and deletes the archive (V180, retried by the export worker).
+- **Screen and device protection (SEC-3).** Android holds FLAG_SECURE on the profile peek, the
+  full-screen profile pager and the conversation sheet (chat photos are inline there); with the
+  discreet icon on, the recents preview is blank (API 33+ recents screenshot off, older FLAG_SECURE).
+  Chat and private-album photos skip Coil's disk cache, and sign-out, account deletion and an account
+  switch clear Coil's memory and disk caches.
 - **Object key:** Vision is given `gs://{bucket}/media/{assetId}`. Production keys carry no owner id
   (`mediaObjectKey`); only the local/static dev signers use `users/{ownerId}/...`.
 - **Logging:** asset id and error type only; never the object path, a signed URL or the response
