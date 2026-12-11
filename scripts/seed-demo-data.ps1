@@ -219,8 +219,12 @@ function Test-ProfilePhotoReady {
         $asset = $item.mediaAsset
         if ($null -eq $asset) { continue }
         if ($asset.processingStatus -ne "ready" -or $asset.moderationStatus -ne "approved") { continue }
+        # SEC-3: media routes refuse unsigned URLs, so probe the signed URL the API returned (rewritten
+        # onto BaseUrl, like the upload PUT). Ready + approved without a URL counts as ready.
+        if ([string]::IsNullOrWhiteSpace($asset.contentUrl)) { return $true }
         try {
-            Invoke-WebRequest -Method GET -Uri "$BaseUrl/v1/media/uploads/local/$($asset.mediaAssetId)" -ErrorAction Stop | Out-Null
+            $probeUrl = "$BaseUrl$(([System.Uri]$asset.contentUrl).PathAndQuery)"
+            Invoke-WebRequest -Method GET -Uri $probeUrl -ErrorAction Stop | Out-Null
             return $true
         } catch { continue }
     }

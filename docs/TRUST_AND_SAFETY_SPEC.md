@@ -273,7 +273,10 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
   `media/{assetId}`). The client treats a 412 on a create-only upload as "an earlier attempt already
   stored it". Not done, by choice: pinning the object generation at complete time (an extra GCS
   metadata call per upload) — overwriting now needs the service account itself. Local dev storage
-  still allows overwrite (local only). Web uploads need the bucket's CORS `responseHeader` list to
+  matches it since SEC-3: the local PUT is signed and create-only (atomic `CREATE_NEW`, 412
+  `MEDIA_UPLOAD_ALREADY_STORED` on a second PUT), and its `uploadHeaders` carry the same
+  `x-goog-if-generation-match: 0` marker (ignored by the route, allowed by the API's CORS) so the
+  client treats that 412 as stored too. Web uploads need the bucket's CORS `responseHeader` list to
   include `Content-Type` and `x-goog-if-generation-match` (PATH_TO_TESTERS A9).
 - **Server-checked, metadata-free images (SEC-3, 2026-12-11; written, not yet built or run).**
   - Album and chat images upload to a private staging key `uploads/{assetId}` that is never signed
@@ -285,6 +288,14 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
     `content_verified_at` with the real type, size and dimensions, and the staged original deleted.
     Vision, thumbnails and every viewer read only the clean copy; an appended polyglot payload never
     survives the re-encode. A refused upload is marked `failed`/`removed` and never attached.
+  - One check per row (SEC-3 review, V181): the check claims the row (`content_check_started_at`,
+    taken over after 5 minutes) before reading the staged upload; a second concurrent complete or
+    send reports the row's state (clean if the other check finished, else retry). The clean-copy
+    write is create-only too (GCS `x-goog-if-generation-match: 0`, local `CREATE_NEW`); a 412 means
+    an earlier attempt of the same staged bytes wrote it, so it is recorded, never replaced. The read
+    and the decode share the concurrency permit, so at most two staged originals are in memory.
+  - Clients show private and approved media only through the server-signed `contentUrl`; no client
+    builds a media URL (an unsigned one is refused by every route).
   - SQL guard: a row that needs the check (`content_check_required`, V179) can't be approved until
     `content_verified_at` is set, whatever path calls the approval.
   - WebP is no longer accepted for album or chat uploads (JDK ImageIO, which the thumbnail renderer
@@ -302,14 +313,23 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
     key (expiring; bound to asset + rendition for GET, asset + type + cap + staging for PUT), the PUT
     is create-only, and GETs send `nosniff`.
 - **Storage deletion (SEC-3).** The media purge deletes a row's objects (served copy and any staged
-  upload) before the row; a failed delete keeps the row and is retried on the next sweep. A row a
-  chat message still references keeps the row (no FK cascade) but its bytes go
-  (`storage_purged_at`). Deleted accounts keep the 30-day soft-delete window before their objects
-  are deleted (review window, unchanged). Account deletion expires every data-export request, nulls
-  its link and deletes the archive (V180, retried by the export worker).
-- **Screen and device protection (SEC-3).** Android holds FLAG_SECURE on the profile peek, the
-  full-screen profile pager and the conversation sheet (chat photos are inline there); with the
-  discreet icon on, the recents preview is blank (API 33+ recents screenshot off, older FLAG_SECURE).
+  upload; for a staged row always `uploads/{id}` too, even after its key was cleared, since the
+  signed PUT could recreate it within its TTL; the `uploads/` lifecycle rule is the backstop) before
+  the row; a failed delete keeps the row and is retried on the next sweep. A row a chat message
+  still references keeps the row (no FK cascade) but its bytes go (`storage_purged_at`). Evidence
+  hold: an asset shown by a message under an open review-queue item or an open/under-review report
+  is not purged until the hold ends (the same hold as the message retention sweep). Deleted accounts
+  keep the 30-day soft-delete window before their objects are deleted (review window, unchanged).
+  Account deletion expires every data-export request, nulls its link and deletes that account's
+  archives inline (only its own; other accounts' backlog is the export worker's), retried by the
+  worker (V180). An export run that finishes after its request was expired re-queues the purge and
+  deletes the archive; one superseded by a newer run of the same request (ready or processing)
+  leaves the shared archive key alone.
+- **Screen and device protection (SEC-3).** Android holds FLAG_SECURE on the profile peek (which
+  holds the private-album preview) and the full-screen profile pager. Conversations are **not**
+  protected, by founder decision: members need screenshots of a chat as harassment evidence for a
+  report, as on Grindr. With the discreet icon on, the recents preview is blank (API 33+ recents
+  screenshot off, older FLAG_SECURE).
   Chat and private-album photos skip Coil's disk cache, and sign-out, account deletion and an account
   switch clear Coil's memory and disk caches.
 - **Object key:** Vision is given `gs://{bucket}/media/{assetId}`. Production keys carry no owner id

@@ -377,10 +377,17 @@ function Test-DevProfilePhotoReady {
             continue
         }
 
+        # SEC-3: media routes refuse unsigned URLs, so probe the signed URL the API returned
+        # (rewritten onto BaseUrl, like the upload PUT). Ready + approved without a URL counts as ready.
+        if ([string]::IsNullOrWhiteSpace($asset.contentUrl)) {
+            return $true
+        }
+
         try {
+            $probeUrl = "$BaseUrl$(([System.Uri]$asset.contentUrl).PathAndQuery)"
             Invoke-WebRequest `
                 -Method GET `
-                -Uri "$BaseUrl/v1/media/uploads/local/$($asset.mediaAssetId)" `
+                -Uri $probeUrl `
                 -ErrorAction Stop | Out-Null
             return $true
         } catch {
