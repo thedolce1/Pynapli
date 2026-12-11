@@ -41,12 +41,15 @@ is **no console UI** and none is planned now; operators call `/v1/admin/*` direc
     out for 15 minutes this way (accepted trade-off).
   - **Fail closed:** if Redis is unreachable, staging/production refuse (`ADMIN_MFA_UNAVAILABLE`,
     503); local/test fall back to the stateless check.
-  - Gate order on the newly gated routes: token, configured actor, senior role, reason, then MFA, so
-    a refused role or missing reason never spends a code.
+  - Gate order on every MFA-gated route: token, configured actor, senior role, reason (2..500
+    characters), path ids and body (parse and field checks), then MFA last, right before the service
+    call. A refused role, a bad reason or a malformed body never spends a code; only failures that
+    need the database (not found, wrong state) can come after it.
 - **Production-like startup (SEC-2):** staging/prod refuse to boot unless `PYNAPLI_ADMIN_MFA_ENFORCED=true`,
-  `PYNAPLI_ADMIN_ROLES` is non-empty, and every actor in roles has a usable base32 TOTP secret (≥ 16
-  characters) in `PYNAPLI_ADMIN_MFA_SECRETS` (`ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_REQUIRED`,
-  `ADMIN_MFA_SECRETS_REQUIRED`). Founder provisioning: infra/cloud-run/README.md, "Admin MFA and roles".
+  `PYNAPLI_ADMIN_ROLES` is non-empty, uses only the roles `senior` and `operator` and names at least
+  one `senior`, and every actor in roles has a usable base32 TOTP secret (≥ 16 characters) in
+  `PYNAPLI_ADMIN_MFA_SECRETS` (`ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_REQUIRED`,
+  `ADMIN_ROLES_INVALID` (names the actor ids), `ADMIN_SENIOR_REQUIRED`, `ADMIN_MFA_SECRETS_REQUIRED`). Founder provisioning: infra/cloud-run/README.md, "Admin MFA and roles".
 - **Audit:** sensitive handlers write rich reason/target rows to `admin_audit_log`, and
   `AdminAuditPlugin` records every successful admin mutation under `/v1/admin` as an `admin_request`
   row. Listing held messages writes an audit row because it shows message bodies.
@@ -129,7 +132,9 @@ in lookups by default.
   configured actor; TOTP replay protection and lockout (SEC-2, 2026-12-11).
 - [ ] Per-admin credentials (e.g. IAP/OIDC identity) instead of a shared token plus a configured id;
   separated admin API deployment.
-- [ ] `POST /v1/admin/subscriptions/play-store/sync` is still token + configured actor only (no senior/MFA).
+- [x] `POST /v1/admin/subscriptions/play-store/sync` takes senior + `X-Admin-Reason` + MFA, a per-IP
+  limit (`ADMIN_PLAY_STORE_SYNC`, 6 an hour) and writes a `subscription_play_store_sync` audit row
+  (SEC-2 review, 2026-12-11).
 
 ## Do not
 

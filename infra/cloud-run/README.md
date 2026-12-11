@@ -132,7 +132,9 @@ start in staging or production unless all three hold:
 
 1. `PYNAPLI_ADMIN_MFA_ENFORCED=true`. The deploy script sets it for staging/prod.
 2. `PYNAPLI_ADMIN_ROLES` lists every admin, e.g. `founder:senior,helper:operator`. An `X-Admin-Id` that
-   isn't listed is refused (403), so nobody can act, or be audited, under an invented name.
+   isn't listed is refused (403), so nobody can act, or be audited, under an invented name. The only
+   roles are `senior` and `operator`, and at least one admin must be `senior`; startup refuses anything
+   else (`ADMIN_ROLES_INVALID`, `ADMIN_SENIOR_REQUIRED`).
 3. `PYNAPLI_ADMIN_MFA_SECRETS` has one TOTP secret per admin listed in roles, e.g.
    `founder:JBSW...,helper:KRSX...`. Each secret is base32, at least 16 characters (32 recommended).
 
