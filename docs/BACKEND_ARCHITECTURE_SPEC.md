@@ -181,7 +181,9 @@ export.
   `PYNAPLI_DATABASE_CONNECTION_TIMEOUT_MS`; local defaults 10 / 1 / 5000ms). Pool tuning is not a
   substitute for query optimization.
 - Request profiling (`PYNAPLI_API_PROFILING_ENABLED`, `_HEADER_REQUIRED`, `_SLOW_SPAN_MS`) adds timing
-  headers when a request sends `X-Pynapli-Profile: true`. Local/staging only.
+  headers when a request sends `X-Pynapli-Profile: true`. Local and load-test runs only: staging and
+  production refuse to start with it on (`API_PROFILING_FORBIDDEN`, SEC-2), because the header is not a
+  secret and the headers leak internal counts and timings.
 - **Startup validation** runs before any connection opens. `staging`, `prod` and `production` fail
   fast on local DB/Redis, local media storage, default cursor/deck secrets, missing cryptographic App
   Check settings, missing admin token, missing Firebase project id, missing GCS signing credentials,

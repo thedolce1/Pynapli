@@ -94,8 +94,7 @@ class AdminUserLookupService(
         gender: String,
         reason: String,
     ): AdminUserGenderDto {
-        val key = gender.trim().lowercase()
-        if (key !in ProfileTaxonomies.genderKeys) throw ModerationException("INVALID_GENDER")
+        val key = validatedGenderKey(gender)
         val result =
             profileRepository.adminSetGender(userId = userId, gender = key, adminActorId = actorId, reason = reason)
                 ?: throw ModerationException("USER_NOT_FOUND")
@@ -107,6 +106,13 @@ class AdminUserLookupService(
             genderChangeAvailable = after.profile.genderChangeAvailable,
             genderChanges = profileRepository.genderChanges(userId).map { it.toDto() },
         )
+    }
+
+    /** One of the five gender keys, normalized; the route checks it before it spends the MFA code (SEC-2). */
+    fun validatedGenderKey(gender: String): String {
+        val key = gender.trim().lowercase()
+        if (key !in ProfileTaxonomies.genderKeys) throw ModerationException("INVALID_GENDER")
+        return key
     }
 }
 

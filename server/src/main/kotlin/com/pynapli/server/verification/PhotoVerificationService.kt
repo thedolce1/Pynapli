@@ -147,10 +147,7 @@ class PhotoVerificationService(
         limitText: String?,
         cursor: String?,
     ): AdminPhotoVerificationQueueDto {
-        val limit = limitText?.toIntOrNull() ?: DEFAULT_QUEUE_LIMIT
-        if (limitText != null && limitText.toIntOrNull() == null || limit !in 1..MAX_QUEUE_LIMIT) {
-            throw VerificationException("INVALID_PHOTO_VERIFICATION_QUERY")
-        }
+        val limit = queueLimit(limitText)
         val after = cursor?.let(::decodeCursor)
         val rows = repository.listPending(limit + 1, after)
         val page = rows.take(limit)
@@ -428,6 +425,34 @@ class PhotoVerificationService(
             decidedAt = (decidedAt ?: clock.instant()).toString(),
             verificationId = verificationId.toString(),
         )
+
+    /** SEC-2: the queue query's checks, run by the admin route before it spends the MFA code. */
+    fun validateQueueQuery(
+        limitText: String?,
+        cursor: String?,
+    ) {
+        queueLimit(limitText)
+        cursor?.let(::decodeCursor)
+    }
+
+    /** SEC-2: the input checks of [approve] ([reasonRequired] false) or [reject]/[revoke], before MFA. */
+    fun validateDecision(
+        idText: String,
+        reason: String?,
+        reasonRequired: Boolean,
+        invalidIdCode: String = "INVALID_VERIFICATION_ID",
+    ) {
+        idText.toUuidOrNull() ?: throw VerificationException(invalidIdCode)
+        if (reasonRequired) reason.requiredReason() else reason.cleanOptionalReason()
+    }
+
+    private fun queueLimit(limitText: String?): Int {
+        val limit = limitText?.toIntOrNull() ?: DEFAULT_QUEUE_LIMIT
+        if (limitText != null && limitText.toIntOrNull() == null || limit !in 1..MAX_QUEUE_LIMIT) {
+            throw VerificationException("INVALID_PHOTO_VERIFICATION_QUERY")
+        }
+        return limit
+    }
 
     private fun String?.cleanOptionalReason(): String? {
         val cleaned = this?.trim()?.takeIf { it.isNotEmpty() } ?: return null

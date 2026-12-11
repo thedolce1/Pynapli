@@ -27,54 +27,54 @@ fun Application.configureAdminTonightVenueRoutes(
     routing {
         route("/v1/admin/tonight-venues") {
             get {
-                call.requireAdminActor(adminApiToken)
+                call.requireAdminActor(adminApiToken, config)
                 val query = call.request.queryParameters
                 call.respond(service.list(query["status"], query["flagged"], query["limit"], query["after"]))
             }
 
             get("/suggestions") {
-                call.requireAdminActor(adminApiToken)
+                call.requireAdminActor(adminApiToken, config)
                 val query = call.request.queryParameters
                 call.respond(service.listSuggestions(query["status"], query["limit"]))
             }
 
             post("/suggestions/{suggestionId}/approve") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 val body = call.receiveNullable<AdminTonightVenueSuggestionApproveRequestDto>()
                 call.respond(service.approveSuggestion(call.parameters["suggestionId"], body, actor.actorId, reason))
             }
 
             post("/suggestions/{suggestionId}/reject") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 call.respond(service.rejectSuggestion(call.parameters["suggestionId"], actor.actorId, reason))
             }
 
             post("/{venueId}/approve") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 val body = call.receiveNullable<AdminTonightVenueApproveRequestDto>()
                 call.respond(service.approve(call.parameters["venueId"], body, actor.actorId, reason))
             }
 
             post("/{venueId}/reject") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 call.respond(service.reject(call.parameters["venueId"], actor.actorId, call.requiredAdminReason()))
             }
 
             post("/{venueId}/close") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 call.respond(service.close(call.parameters["venueId"], actor.actorId, call.requiredAdminReason()))
             }
 
             post("/{venueId}/reopen") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 call.respond(service.reopen(call.parameters["venueId"], actor.actorId, call.requiredAdminReason()))
             }
 
             post("/{venueId}/edit") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
                 val reason = call.requiredAdminReason()
                 val body = call.receiveNullable<AdminTonightVenueEditRequestDto>()
                 call.respond(service.edit(call.parameters["venueId"], body, actor.actorId, reason))

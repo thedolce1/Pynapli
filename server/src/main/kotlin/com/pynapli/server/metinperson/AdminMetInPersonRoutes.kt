@@ -1,11 +1,13 @@
 package com.pynapli.server.metinperson
 
+import com.pynapli.server.admin.AdminMfaGuard
 import com.pynapli.server.admin.requireAdminMfa
 import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.ModerationException
 import com.pynapli.server.moderation.requireAdminActor
-import com.pynapli.server.moderation.requiredAdminReason
+import com.pynapli.server.moderation.requiredStepUpAdminReason
+import com.pynapli.server.moderation.uuidPathParameter
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -28,39 +30,41 @@ import java.util.UUID
 fun Application.configureAdminMetInPersonRoutes(
     config: ServerConfig,
     service: AdminMetInPersonService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
-    suspend fun ApplicationCall.requireSeniorWithReason(): Pair<String, String> {
-        val actor = requireAdminActor(adminApiToken)
+    // SEC-2: token and actor, senior role and reason here; each route then parses its path and body
+    // and spends the one-time MFA code last, so a refused or malformed request never burns it.
+    fun ApplicationCall.requireSeniorWithReason(): Pair<String, String> {
+        val actor = requireAdminActor(adminApiToken, config)
         requireSeniorAdmin(config, actor.actorId)
-        requireAdminMfa(config, actor.actorId)
-        val reason = requiredAdminReason()
-        if (reason.length > MAX_REASON_LENGTH) throw ModerationException("MODERATION_REASON_TOO_LONG")
-        return actor.actorId to reason
+        return actor.actorId to requiredStepUpAdminReason()
     }
 
-    fun ApplicationCall.uuidParameter(name: String): UUID =
-        parameters[name]
-            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-            ?: throw ModerationException("INVALID_ID")
+    fun ApplicationCall.uuidParameter(name: String): UUID = uuidPathParameter(name)
 
     routing {
         route("/v1/admin/met-in-person") {
             get("/users/{userId}") {
                 val (actorId, reason) = call.requireSeniorWithReason()
-                call.respond(service.view(actorId, call.uuidParameter("userId"), reason))
+                val userId = call.uuidParameter("userId")
+                call.requireAdminMfa(adminMfaGuard, actorId)
+                call.respond(service.view(actorId, userId, reason))
             }
 
             // Body: { subjectUserId, voided } (false un-voids). The subject is checked against the row's token.
             post("/confirmations/{confirmationId}/void") {
                 val (actorId, reason) = call.requireSeniorWithReason()
+                val confirmationId = call.uuidParameter("confirmationId")
                 val request = call.receive<AdminMetInPersonVoidRequestDto>()
+                val subjectUserId = request.subjectUserId.toUserIdOrThrow()
+                call.requireAdminMfa(adminMfaGuard, actorId)
                 call.respond(
                     service.setConfirmationVoided(
                         actorId = actorId,
-                        subjectUserId = request.subjectUserId.toUserIdOrThrow(),
-                        confirmationId = call.uuidParameter("confirmationId"),
+                        subjectUserId = subjectUserId,
+                        confirmationId = confirmationId,
                         voided = request.voided,
                         reason = reason,
                     ),
@@ -71,18 +75,20 @@ fun Application.configureAdminMetInPersonRoutes(
             post("/vouchers/void") {
                 val (actorId, reason) = call.requireSeniorWithReason()
                 val request = call.receive<AdminMetInPersonVoidVoucherRequestDto>()
-                call.respond(service.setVoucherVoided(actorId, request.voucherUserId.toUserIdOrThrow(), request.voided, reason))
+                val voucherUserId = request.voucherUserId.toUserIdOrThrow()
+                call.requireAdminMfa(adminMfaGuard, actorId)
+                call.respond(service.setVoucherVoided(actorId, voucherUserId, request.voided, reason))
             }
 
             post("/users/{userId}/freeze") {
                 val (actorId, reason) = call.requireSeniorWithReason()
+                val userId = call.uuidParameter("userId")
                 val request = call.receiveNullable<AdminMetInPersonFreezeRequestDto>()
-                call.respond(service.setFrozen(actorId, call.uuidParameter("userId"), request?.frozen ?: true, reason))
+                call.requireAdminMfa(adminMfaGuard, actorId)
+                call.respond(service.setFrozen(actorId, userId, request?.frozen ?: true, reason))
             }
         }
     }
 }
-
-private const val MAX_REASON_LENGTH = 500
 
 private fun String.toUserIdOrThrow(): UUID = runCatching { UUID.fromString(trim()) }.getOrNull() ?: throw ModerationException("INVALID_USER_ID")

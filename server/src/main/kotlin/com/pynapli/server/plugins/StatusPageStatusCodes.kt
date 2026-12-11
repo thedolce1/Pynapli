@@ -363,7 +363,12 @@ internal fun moderationStatusFor(code: String): HttpStatusCode =
         "ADMIN_FORBIDDEN",
         "ADMIN_ROLE_REQUIRED",
         "ADMIN_MFA_REQUIRED",
+        "ADMIN_MFA_CODE_REUSED",
         -> HttpStatusCode.Forbidden
+        // SEC-2: five wrong admin codes in 15 minutes lock the actor; the attempt store being down
+        // refuses (fail closed) in production-like environments.
+        "ADMIN_MFA_LOCKED" -> HttpStatusCode.TooManyRequests
+        "ADMIN_MFA_UNAVAILABLE" -> HttpStatusCode.ServiceUnavailable
         "MESSAGE_REVIEW_NOT_FOUND",
         "REPORT_REVIEW_NOT_FOUND",
         "RISK_REVIEW_NOT_FOUND",

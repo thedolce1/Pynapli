@@ -3,6 +3,7 @@ package com.pynapli.server.admin
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import io.ktor.client.request.get
@@ -26,7 +27,7 @@ class AdminSubscriptionSupportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminSubscriptionSupportRoutes(testConfig(), service())
+                configureAdminSubscriptionSupportRoutes(testConfig(), service(), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -44,7 +45,7 @@ class AdminSubscriptionSupportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminSubscriptionSupportRoutes(testConfig(), service())
+                configureAdminSubscriptionSupportRoutes(testConfig(), service(), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -70,6 +71,7 @@ class AdminSubscriptionSupportRoutesTest {
                             repository = repository,
                             entitlementLookup = { entitlement() },
                         ),
+                    adminMfaGuard = testAdminMfaGuard(testConfig()),
                 )
             }
 
@@ -94,7 +96,7 @@ class AdminSubscriptionSupportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminSubscriptionSupportRoutes(testConfig(), service())
+                configureAdminSubscriptionSupportRoutes(testConfig(), service(), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -113,7 +115,7 @@ class AdminSubscriptionSupportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminSubscriptionSupportRoutes(testConfig(adminToken = null), service())
+                configureAdminSubscriptionSupportRoutes(testConfig(adminToken = null), service(), adminMfaGuard = testAdminMfaGuard(testConfig(adminToken = null)))
             }
 
             val response =
@@ -135,6 +137,7 @@ class AdminSubscriptionSupportRoutesTest {
                 configureAdminSubscriptionSupportRoutes(
                     config = testConfig(adminRoles = mapOf("ops-1" to "operator")),
                     service = service(),
+                    adminMfaGuard = testAdminMfaGuard(testConfig(adminRoles = mapOf("ops-1" to "operator"))),
                 )
             }
 
@@ -157,6 +160,7 @@ class AdminSubscriptionSupportRoutesTest {
                 configureAdminSubscriptionSupportRoutes(
                     config = testConfig(adminRoles = mapOf("boss" to "senior")),
                     service = service(),
+                    adminMfaGuard = testAdminMfaGuard(testConfig(adminRoles = mapOf("boss" to "senior"))),
                 )
             }
 
@@ -179,6 +183,7 @@ class AdminSubscriptionSupportRoutesTest {
                 configureAdminSubscriptionSupportRoutes(
                     config = testConfig(adminMfaEnforced = true, adminMfaSecrets = mapOf("ops-1" to mfaSecret)),
                     service = service(),
+                    adminMfaGuard = testAdminMfaGuard(testConfig(adminMfaEnforced = true, adminMfaSecrets = mapOf("ops-1" to mfaSecret))),
                 )
             }
 
@@ -202,6 +207,7 @@ class AdminSubscriptionSupportRoutesTest {
                 configureAdminSubscriptionSupportRoutes(
                     config = testConfig(adminMfaEnforced = true, adminMfaSecrets = mapOf("ops-1" to mfaSecret)),
                     service = service(),
+                    adminMfaGuard = testAdminMfaGuard(testConfig(adminMfaEnforced = true, adminMfaSecrets = mapOf("ops-1" to mfaSecret))),
                 )
             }
 

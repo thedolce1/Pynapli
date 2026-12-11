@@ -164,23 +164,28 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
                         }.orEmpty(),
             ),
     )
-    configureAdminAppealRoutes(dependencies.config, dependencies.adminAppealService)
+    configureAdminAppealRoutes(dependencies.config, dependencies.adminAppealService, dependencies.adminMfaGuard)
     configureAdminModerationRoutes(dependencies.config, dependencies.messageModerationService)
-    configureAdminReportRoutes(dependencies.config, dependencies.adminReportService)
-    configureAdminRiskRoutes(dependencies.config, dependencies.adminRiskService, dependencies.authService::invalidateCachedSessionsForUser)
+    configureAdminReportRoutes(dependencies.config, dependencies.adminReportService, dependencies.adminMfaGuard)
+    configureAdminRiskRoutes(
+        dependencies.config,
+        dependencies.adminRiskService,
+        dependencies.authService::invalidateCachedSessionsForUser,
+        dependencies.adminMfaGuard,
+    )
     configureAdminMetricsRoutes(dependencies.config, dependencies.notificationDispatchWorker)
     configureProductMetricsRoutes(dependencies.config, dependencies.productMetrics)
-    configureAdminUserLookupRoutes(dependencies.config, dependencies.adminUserLookupService)
-    configureAdminPartnerLinkReviewRoutes(dependencies.config, dependencies.adminPartnerLinkReviewService)
-    configureAdminSubscriptionSupportRoutes(dependencies.config, dependencies.adminSubscriptionSupportService)
+    configureAdminUserLookupRoutes(dependencies.config, dependencies.adminUserLookupService, dependencies.adminMfaGuard)
+    configureAdminPartnerLinkReviewRoutes(dependencies.config, dependencies.adminPartnerLinkReviewService, dependencies.adminMfaGuard)
+    configureAdminSubscriptionSupportRoutes(dependencies.config, dependencies.adminSubscriptionSupportService, dependencies.adminMfaGuard)
     configureAdminDashboardRoutes(dependencies.config, dependencies.adminDashboardService)
     configureAdminMediaReviewRoutes(dependencies.config, dependencies.adminMediaReviewService)
     dependencies.tonightVenueModerationService?.let { configureAdminTonightVenueRoutes(dependencies.config, it) }
-    configureAgeVerificationAdminRoutes(dependencies.config, dependencies.ageVerificationService)
+    configureAgeVerificationAdminRoutes(dependencies.config, dependencies.ageVerificationService, dependencies.adminMfaGuard)
     configureAgeVerificationCallbackRoute(dependencies.config, dependencies.ageVerificationService)
-    configureAdminPhotoVerificationRoutes(dependencies.config, dependencies.photoVerificationService)
-    configureAdminMetInPersonRoutes(dependencies.config, dependencies.adminMetInPersonService)
-    configureSubscriptionAdminRoutes(dependencies.config, dependencies.subscriptionService)
+    configureAdminPhotoVerificationRoutes(dependencies.config, dependencies.photoVerificationService, dependencies.adminMfaGuard)
+    configureAdminMetInPersonRoutes(dependencies.config, dependencies.adminMetInPersonService, dependencies.adminMfaGuard)
+    configureSubscriptionAdminRoutes(dependencies.config, dependencies.subscriptionService, dependencies.adminMfaGuard)
     configurePlayStoreRtdnRoutes(dependencies.config, dependencies.subscriptionService)
     configureAuthRoutes(
         dependencies.authService,

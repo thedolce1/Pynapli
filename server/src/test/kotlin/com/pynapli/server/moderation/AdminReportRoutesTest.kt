@@ -3,6 +3,7 @@ package com.pynapli.server.moderation
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -24,7 +25,7 @@ class AdminReportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminReportRoutes(testConfig(), AdminReportService(RouteAdminReportRepository()))
+                configureAdminReportRoutes(testConfig(), AdminReportService(RouteAdminReportRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -42,7 +43,7 @@ class AdminReportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminReportRoutes(testConfig(), AdminReportService(RouteAdminReportRepository()))
+                configureAdminReportRoutes(testConfig(), AdminReportService(RouteAdminReportRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -70,7 +71,7 @@ class AdminReportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminReportRoutes(testConfig(), AdminReportService(repository))
+                configureAdminReportRoutes(testConfig(), AdminReportService(repository), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -102,7 +103,7 @@ class AdminReportRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminReportRoutes(testConfig(), AdminReportService(repository))
+                configureAdminReportRoutes(testConfig(), AdminReportService(repository), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =

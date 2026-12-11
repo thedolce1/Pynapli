@@ -284,6 +284,8 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.TONIGHT_VENUE_ROSTER, limit = 60, windowSeconds = ONE_HOUR_SECONDS),
                 // Admin per-person lookups per client IP: a moderator works a queue, not a crawl.
                 RateLimitPolicy(action = RateLimitedAction.ADMIN_PERSON_LOOKUP, limit = 300, windowSeconds = ONE_HOUR_SECONDS),
+                // A manual Play sync spends Google Play API quota on up to 500 calls (SEC-2): a few an hour.
+                RateLimitPolicy(action = RateLimitedAction.ADMIN_PLAY_STORE_SYNC, limit = 6, windowSeconds = ONE_HOUR_SECONDS),
                 // Global abuse ceilings (RequestRateLimitPlugin), per minute so a burst is caught fast.
                 // Per user: ten requests a second, sustained, is a script. Per client IP: room for a
                 // venue's shared Wi-Fi. Without a session (sign-in, sign-up, reset): much lower.
@@ -376,6 +378,7 @@ object RateLimitedAction {
     const val PUSH_REGISTER = "push_register"
     const val PRIVATE_ALBUM_FETCH = "private_album_fetch"
     const val ADMIN_PERSON_LOOKUP = "admin_person_lookup"
+    const val ADMIN_PLAY_STORE_SYNC = "admin_play_store_sync"
     const val GLOBAL_USER = "global_user"
     const val GLOBAL_IP = "global_ip"
     const val GLOBAL_ANONYMOUS_IP = "global_anonymous_ip"

@@ -39,6 +39,16 @@ class AgeVerificationService(
         actorId: String,
     ): AgeVerificationStatusDto = reviewActions.review(verificationIdText, request, actorId)
 
+    /** SEC-2: the input checks of [review], run by the admin route before it spends the MFA code. */
+    fun validateReview(
+        verificationIdText: String,
+        request: AdminAgeVerificationReviewRequestDto,
+    ) {
+        verificationIdText.toUuidOrThrow()
+        request.status.normalizeReviewStatus()
+        request.reason.cleanReason()
+    }
+
     suspend fun callback(
         request: AgeVerificationCallbackRequestDto,
         actorId: String,

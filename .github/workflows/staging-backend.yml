@@ -135,6 +135,8 @@ jobs:
             ContactBlockEmailKeySecretName = 'pynapli-staging-contact-block-email-key'
             ContactBlockTargetKeySecretName = 'pynapli-staging-contact-block-target-key'
             MetInPersonTokenSecretName = 'pynapli-staging-met-in-person-token-secret'
+            AdminRolesSecretName = 'pynapli-staging-admin-roles'
+            AdminMfaSecretsSecretName = 'pynapli-staging-admin-mfa-secrets'
             RedisUrl = '${{ inputs.redis_url }}'
             MaxInstances = [int]'${{ inputs.max_instances }}'
           }

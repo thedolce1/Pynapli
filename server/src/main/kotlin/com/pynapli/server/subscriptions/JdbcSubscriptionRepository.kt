@@ -39,6 +39,18 @@ class JdbcSubscriptionRepository(
         limit: Int,
     ): List<StoredEntitlementRecord> = entitlements.listStoredEntitlementsForUser(userId, limit)
 
+    override suspend fun recordEntitlementListAudit(
+        actorId: String,
+        userId: UUID,
+        reason: String,
+    ) = entitlements.recordEntitlementListAudit(actorId, userId, reason)
+
+    override suspend fun recordPlayStoreSyncAudit(
+        actorId: String,
+        reason: String,
+        limit: Int,
+    ) = entitlements.recordPlayStoreSyncAudit(actorId, reason, limit)
+
     override suspend fun grantStoredEntitlement(
         userId: UUID,
         tier: String,

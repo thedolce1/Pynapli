@@ -27,7 +27,7 @@ fun Application.configureProductMetricsRoutes(
     routing {
         route("/v1/admin/metrics/product") {
             get {
-                call.requireAdminActor(adminApiToken)
+                call.requireAdminActor(adminApiToken, config)
                 call.respond(
                     ProductMetricsResponseDto(
                         samples = productMetrics.snapshot().map { ProductMetricSampleDto(event = it.event, count = it.count) },

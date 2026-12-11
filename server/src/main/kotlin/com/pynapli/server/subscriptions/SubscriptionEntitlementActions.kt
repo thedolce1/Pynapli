@@ -4,6 +4,7 @@ import com.pynapli.shared.network.dto.EntitlementSource
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 
 internal class SubscriptionEntitlementActions(
@@ -46,10 +47,17 @@ internal class SubscriptionEntitlementActions(
     suspend fun listStoredEntitlementsForUser(
         userIdText: String,
         limitText: String?,
+        actorId: String,
+        reason: String,
     ): List<StoredEntitlementRecord> {
         val userId = userIdText.toUuidOrThrow("INVALID_ENTITLEMENT_USER")
         val limit = limitText?.toIntOrNull()?.coerceIn(1, 100) ?: 50
-        return repository.listStoredEntitlementsForUser(userId, limit)
+        val normalizedActorId = actorId.validatedAdminActor()
+        val normalizedReason = reason.validatedAdminReason()
+        val records = repository.listStoredEntitlementsForUser(userId, limit)
+        // SEC-2: nothing is revealed without an audit row naming who looked and why.
+        repository.recordEntitlementListAudit(actorId = normalizedActorId, userId = userId, reason = normalizedReason)
+        return records
     }
 
     suspend fun grantStoredEntitlement(
@@ -61,6 +69,67 @@ internal class SubscriptionEntitlementActions(
         actorId: String,
         reason: String,
     ): StoredEntitlementRecord {
+        val grant = parseGrant(userIdText, tierText, sourceText, startsAtText, endsAtText, actorId, reason)
+        val record =
+            repository.grantStoredEntitlement(
+                userId = grant.userId,
+                tier = grant.tier,
+                source = grant.source,
+                startsAt = grant.startsAt,
+                endsAt = grant.endsAt,
+                actorId = grant.actorId,
+                reason = grant.reason,
+            ) ?: throw SubscriptionException("INVALID_ENTITLEMENT_USER")
+        invalidateEntitlement(grant.userId)
+        return record
+    }
+
+    /**
+     * SEC-2: the input checks of the admin entitlement routes ([listStoredEntitlementsForUser],
+     * [grantStoredEntitlement], [revokeStoredEntitlement]), run by the route before it spends the
+     * admin's one-time MFA code, so a typo never burns it.
+     */
+    fun validateEntitlementListing(
+        userIdText: String,
+        actorId: String,
+        reason: String,
+    ) {
+        userIdText.toUuidOrThrow("INVALID_ENTITLEMENT_USER")
+        actorId.validatedAdminActor()
+        reason.validatedAdminReason()
+    }
+
+    fun validateStoredEntitlementGrant(
+        userIdText: String,
+        tierText: String?,
+        sourceText: String?,
+        startsAtText: String?,
+        endsAtText: String?,
+        actorId: String,
+        reason: String,
+    ) {
+        parseGrant(userIdText, tierText, sourceText, startsAtText, endsAtText, actorId, reason)
+    }
+
+    fun validateStoredEntitlementRevoke(
+        entitlementIdText: String,
+        actorId: String,
+        reason: String,
+    ) {
+        entitlementIdText.toUuidOrThrow("ENTITLEMENT_NOT_FOUND")
+        actorId.validatedAdminActor()
+        reason.validatedAdminReason()
+    }
+
+    private fun parseGrant(
+        userIdText: String,
+        tierText: String?,
+        sourceText: String?,
+        startsAtText: String?,
+        endsAtText: String?,
+        actorId: String,
+        reason: String,
+    ): AdminEntitlementGrant {
         val userId = userIdText.toUuidOrThrow("INVALID_ENTITLEMENT_USER")
         val tier =
             tierText
@@ -73,22 +142,26 @@ internal class SubscriptionEntitlementActions(
         val startsAt = startsAtText?.toInstantOrThrow("INVALID_ENTITLEMENT_PERIOD") ?: clock.instant()
         val endsAt = endsAtText?.toInstantOrThrow("INVALID_ENTITLEMENT_PERIOD")
         if (endsAt != null && endsAt <= startsAt) throw SubscriptionException("INVALID_ENTITLEMENT_PERIOD")
-        val normalizedActorId = actorId.validatedAdminActor()
-        val normalizedReason = reason.validatedAdminReason()
-
-        val record =
-            repository.grantStoredEntitlement(
-                userId = userId,
-                tier = tier,
-                source = source,
-                startsAt = startsAt,
-                endsAt = endsAt,
-                actorId = normalizedActorId,
-                reason = normalizedReason,
-            ) ?: throw SubscriptionException("INVALID_ENTITLEMENT_USER")
-        invalidateEntitlement(userId)
-        return record
+        return AdminEntitlementGrant(
+            userId = userId,
+            tier = tier,
+            source = source,
+            startsAt = startsAt,
+            endsAt = endsAt,
+            actorId = actorId.validatedAdminActor(),
+            reason = reason.validatedAdminReason(),
+        )
     }
+
+    private data class AdminEntitlementGrant(
+        val userId: UUID,
+        val tier: String,
+        val source: String,
+        val startsAt: Instant,
+        val endsAt: Instant?,
+        val actorId: String,
+        val reason: String,
+    )
 
     suspend fun revokeStoredEntitlement(
         entitlementIdText: String,

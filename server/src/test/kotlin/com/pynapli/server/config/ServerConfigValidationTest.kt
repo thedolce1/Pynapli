@@ -29,6 +29,8 @@ class ServerConfigValidationTest {
         assertTrue("RUNTIME_CURSOR_SECRETS_REQUIRED" in issueCodes)
         assertTrue("MET_IN_PERSON_TOKEN_SECRET_REQUIRED" in issueCodes)
         assertTrue("CONTACT_BLOCK_KEYS_REQUIRED" in issueCodes)
+        assertTrue("ADMIN_MFA_ENFORCEMENT_REQUIRED" in issueCodes)
+        assertTrue("ADMIN_ROLES_REQUIRED" in issueCodes)
     }
 
     @Test
@@ -328,6 +330,77 @@ class ServerConfigValidationTest {
     }
 
     @Test
+    fun productionLikeEnvironmentsRequireAdminMfaRolesAndASecretPerActor() {
+        // SEC-2: the shared admin token alone must never be enough in staging/production.
+        for (environment in listOf("staging", "prod", "production")) {
+            val valid = validStagingConfig(environment = environment)
+            assertEquals(emptyList(), valid.startupValidationIssues(), environment)
+
+            assertEquals(
+                listOf("ADMIN_MFA_ENFORCEMENT_REQUIRED"),
+                valid.copy(adminMfaEnforced = false).startupValidationIssues().map { it.code },
+                environment,
+            )
+            assertEquals(
+                listOf("ADMIN_ROLES_REQUIRED"),
+                valid.copy(adminRoles = emptyMap()).startupValidationIssues().map { it.code },
+                environment,
+            )
+            val missingSecret = valid.copy(adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET)).startupValidationIssues()
+            assertEquals(listOf("ADMIN_MFA_SECRETS_REQUIRED"), missingSecret.map { it.code }, environment)
+            assertTrue(missingSecret.single().message.contains("helper"), "names the actor without a secret")
+            assertFalse(missingSecret.single().message.contains(FOUNDER_TOTP_SECRET), "never echoes a secret")
+        }
+    }
+
+    @Test
+    fun productionLikeAdminRolesMustBeSeniorOrOperatorWithAtLeastOneSenior() {
+        // SEC-2 review: a role typo or an operators-only list would boot and then refuse every senior action.
+        val typo = validStagingConfig().copy(adminRoles = mapOf("founder" to "seniro", "helper" to "operator"))
+        val typoIssues = typo.startupValidationIssues()
+        assertEquals(listOf("ADMIN_ROLES_INVALID", "ADMIN_SENIOR_REQUIRED"), typoIssues.map { it.code })
+        val invalid = typoIssues.first { it.code == "ADMIN_ROLES_INVALID" }
+        assertTrue(invalid.message.contains("founder"), "names the actor with the unknown role")
+        assertFalse(invalid.message.contains("seniro"), "names the actor id, not the configured value")
+
+        val unknownForHelper = validStagingConfig().copy(adminRoles = mapOf("founder" to "senior", "helper" to "admin"))
+        assertEquals(listOf("ADMIN_ROLES_INVALID"), unknownForHelper.startupValidationIssues().map { it.code })
+
+        val operatorsOnly = validStagingConfig().copy(adminRoles = mapOf("founder" to "operator", "helper" to "operator"))
+        assertEquals(listOf("ADMIN_SENIOR_REQUIRED"), operatorsOnly.startupValidationIssues().map { it.code })
+
+        // Local dev keeps its optional roles: nothing here applies outside staging/production.
+        assertEquals(
+            emptyList(),
+            localConfig().copy(adminApiToken = "local-admin-token", adminRoles = mapOf("me" to "operator")).startupValidationIssues(),
+        )
+    }
+
+    @Test
+    fun anAdminTotpSecretMustBeWellFormedBase32OfAtLeastSixteenCharacters() {
+        val tooShort = validStagingConfig().copy(adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET, "helper" to "JBSWY3DP"))
+        val notBase32 = validStagingConfig().copy(adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET, "helper" to "not-base32-secret-value!"))
+
+        assertEquals(listOf("ADMIN_MFA_SECRETS_REQUIRED"), tooShort.startupValidationIssues().map { it.code })
+        assertEquals(listOf("ADMIN_MFA_SECRETS_REQUIRED"), notBase32.startupValidationIssues().map { it.code })
+    }
+
+    @Test
+    fun localDevKeepsOptionalAdminMfaAndRoles() {
+        assertEquals(emptyList(), localConfig().copy(adminApiToken = "local-admin-token").startupValidationIssues())
+    }
+
+    @Test
+    fun productionLikeEnvironmentsRefuseApiProfiling() {
+        // SEC-2: the profiling header is not a secret, so profiling is local/load-test only.
+        assertEquals(
+            listOf("API_PROFILING_FORBIDDEN"),
+            validStagingConfig().copy(apiProfilingEnabled = true).startupValidationIssues().map { it.code },
+        )
+        assertEquals(emptyList(), localConfig().copy(apiProfilingEnabled = true).startupValidationIssues())
+    }
+
+    @Test
     fun validateForStartupThrowsAllIssueCodes() {
         val error = assertFailsWith<ServerConfigException> { stagingWithLocalDefaults().validateForStartup() }
 
@@ -392,5 +465,13 @@ class ServerConfigValidationTest {
             playStoreSandboxEnabled = playStoreSandboxEnabled,
             corsAllowedOrigins = corsAllowedOrigins,
             mediaModerationProvider = "cloud_vision",
+            adminRoles = mapOf("founder" to "senior", "helper" to "operator"),
+            adminMfaEnforced = true,
+            adminMfaSecrets = mapOf("founder" to FOUNDER_TOTP_SECRET, "helper" to HELPER_TOTP_SECRET),
         )
+
+    private companion object {
+        const val FOUNDER_TOTP_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        const val HELPER_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    }
 }

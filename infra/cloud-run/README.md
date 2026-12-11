@@ -102,7 +102,7 @@ gcloud storage buckets create gs://pynapli-staging-media --location=us-central1 
   --uniform-bucket-level-access --project PROJECT_ID
 ```
 
-## Step 6: Secret Manager (9 secrets)
+## Step 6: Secret Manager (11 secrets)
 
 Values must be strong and unique per environment (`openssl rand -base64 32`). The media signer JSON
 is a service-account key with signing rights for the bucket: the current GCS V4 signing code needs it
@@ -120,7 +120,40 @@ openssl rand -base64 32 | gcloud secrets create pynapli-staging-contact-block-em
 openssl rand -base64 32 | gcloud secrets create pynapli-staging-contact-block-target-key --data-file=- --project PROJECT_ID
 # K3 for "Met in person" tokens: never rotate or delete once confirmations exist (they could no longer be matched).
 openssl rand -base64 32 | gcloud secrets create pynapli-staging-met-in-person-token-secret --data-file=- --project PROJECT_ID
+# Admin step-up MFA (SEC-2): see "Admin MFA and roles" below. Staging will not boot without these two.
+printf 'founder:senior' | gcloud secrets create pynapli-staging-admin-roles --data-file=- --project PROJECT_ID
+printf 'founder:BASE32_TOTP_SECRET' | gcloud secrets create pynapli-staging-admin-mfa-secrets --data-file=- --project PROJECT_ID
 ```
+
+### Admin MFA and roles (founder ops, required: staging and production will not boot without them)
+
+The admin API is one shared token plus a self-declared admin id. Since SEC-2 the server refuses to
+start in staging or production unless all three hold:
+
+1. `PYNAPLI_ADMIN_MFA_ENFORCED=true`. The deploy script sets it for staging/prod.
+2. `PYNAPLI_ADMIN_ROLES` lists every admin, e.g. `founder:senior,helper:operator`. An `X-Admin-Id` that
+   isn't listed is refused (403), so nobody can act, or be audited, under an invented name. The only
+   roles are `senior` and `operator`, and at least one admin must be `senior`; startup refuses anything
+   else (`ADMIN_ROLES_INVALID`, `ADMIN_SENIOR_REQUIRED`).
+3. `PYNAPLI_ADMIN_MFA_SECRETS` has one TOTP secret per admin listed in roles, e.g.
+   `founder:JBSW...,helper:KRSX...`. Each secret is base32, at least 16 characters (32 recommended).
+
+To provision:
+
+- Make one secret per admin: 20 random bytes in base32, for example
+  `python -c "import base64,os;print(base64.b32encode(os.urandom(20)).decode())"`. Add it to an
+  authenticator app (Google Authenticator, 1Password: "enter a setup key", time-based, 6 digits).
+- Store the two lists above as the Secret Manager secrets `pynapli-staging-admin-roles` and
+  `pynapli-staging-admin-mfa-secrets`. They are secrets, not env vars: they hold commas, and the MFA
+  list is sensitive. To change one later, add a version
+  (`gcloud secrets versions add ... --data-file=-`) and redeploy.
+- Sensitive admin calls then need the current 6-digit code in `X-Admin-MFA`. Each code works once: the
+  next sensitive call waits for the next 30-second code. Five wrong codes lock that admin out for
+  15 minutes. If Redis is down, sensitive admin calls are refused (503) rather than skipping the check.
+
+Startup names what is missing: `ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_REQUIRED`,
+`ADMIN_ROLES_INVALID` (with the admin ids whose role is not `senior`/`operator`), `ADMIN_SENIOR_REQUIRED`,
+`ADMIN_MFA_SECRETS_REQUIRED` (with the admin ids that lack a usable secret).
 
 ## Step 7: Cloud Run service account + IAM
 
@@ -158,6 +191,8 @@ creation, and ADC comes from the attached service account.
   -ContactBlockEmailKeySecretName pynapli-staging-contact-block-email-key `
   -ContactBlockTargetKeySecretName pynapli-staging-contact-block-target-key `
   -MetInPersonTokenSecretName pynapli-staging-met-in-person-token-secret `
+  -AdminRolesSecretName pynapli-staging-admin-roles `
+  -AdminMfaSecretsSecretName pynapli-staging-admin-mfa-secrets `
   -RedisUrl redis://MEMORYSTORE_PRIVATE_IP:6379 `
   -VpcConnector pynapli-staging-connector `
   -ServiceAccount pynapli-api@PROJECT_ID.iam.gserviceaccount.com
@@ -168,8 +203,13 @@ Or run the **Deploy Staging API** GitHub workflow.
 - The script deploys with `--allow-unauthenticated` because the apps must reach the API over HTTPS;
   Pynapli still enforces app-level auth, object authorization, rate limits and App Check on
   state-changing routes. Use `-RequireIam` only for internal/admin-only services.
+- The script uses `--update-env-vars` / `--update-secrets`, which merge into the service's existing
+  values. Anything set by hand (console or `gcloud run services update`) survives a redeploy. To remove
+  a value, run `gcloud run services update pynapli-api --remove-env-vars=NAME` (or `--remove-secrets`)
+  yourself; dropping it from the script no longer removes it.
 - Verify `/health` and `/health/deep` both return `200`, and that the logs show Flyway migrations
-  applied at startup.
+  applied at startup. `/health/deep` reports only `ok`/`degraded` per dependency; the failure detail is
+  in the server logs.
 - **CORS:** non-local environments allow `https://app.pynapli.com` by default.
   `PYNAPLI_CORS_ALLOWED_ORIGINS` **replaces** the default, so include that origin when you set it.
   Startup rejects any entry that is not `scheme://host[:port]`, and in staging/prod any entry that is
@@ -192,6 +232,9 @@ Silent defaults to set on purpose:
   `moderation=...`.
 - [ ] `PYNAPLI_DATABASE_MAX_POOL_SIZE` / `PYNAPLI_DATABASE_MIN_IDLE`: instance count multiplies
   connections against the Cloud SQL limit.
+
+Rejected in staging and production: `PYNAPLI_API_PROFILING_ENABLED=true` (SEC-2), and missing admin
+MFA or roles (see "Admin MFA and roles" above).
 
 Rejected outright in production: `PYNAPLI_DEV_STORE_PURCHASES_ENABLED`,
 `PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`, `PYNAPLI_MEDIA_DEV_AUTO_APPROVE_UPLOADS`,

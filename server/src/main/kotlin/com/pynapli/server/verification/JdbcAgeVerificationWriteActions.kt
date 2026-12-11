@@ -2,6 +2,9 @@ package com.pynapli.server.verification
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.moderation.insertAdminAuditLog
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
@@ -105,6 +108,21 @@ internal class JdbcAgeVerificationWriteActions(
                     )
                 if (record != null && status == AGE_STATUS_VERIFIED && verifiedAt != null) {
                     updateProfileAgeVerifiedAt(record.userId, verifiedAt)
+                }
+                if (record != null) {
+                    // SEC-2: who decided someone is (or isn't) a verified adult, why, in the same transaction.
+                    insertAdminAuditLog(
+                        actorId = reviewerId,
+                        action = "age_verification.review",
+                        targetType = "age_verification",
+                        targetId = verificationId,
+                        reason = reason,
+                        metadataJson =
+                            buildJsonObject {
+                                put("status", status)
+                                put("userId", record.userId.toString())
+                            }.toString(),
+                    )
                 }
                 record
             }

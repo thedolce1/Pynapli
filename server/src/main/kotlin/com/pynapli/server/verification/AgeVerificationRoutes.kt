@@ -1,9 +1,14 @@
 package com.pynapli.server.verification
 
+import com.pynapli.server.admin.AdminMfaGuard
+import com.pynapli.server.admin.requireAdminMfa
+import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.config.ServerConfig
+import com.pynapli.server.moderation.ModerationException
 import com.pynapli.server.moderation.requireAdminActor
+import com.pynapli.server.moderation.requiredStepUpAdminReason
 import com.pynapli.shared.network.dto.AgeVerificationCallbackRequestDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import io.ktor.server.application.Application
@@ -49,19 +54,34 @@ fun Application.configureAgeVerificationRoutes(
     }
 }
 
+/**
+ * Admin review of an age verification: who counts as a verified adult. SEC-2: a senior admin,
+ * `X-Admin-Reason` and a step-up MFA code, like photo verification decisions. The decision and an
+ * `age_verification.review` audit row are written in one transaction; the audited reason is the
+ * body's `reason` when given, else the header.
+ */
 fun Application.configureAgeVerificationAdminRoutes(
     config: ServerConfig,
     ageVerificationService: AgeVerificationService,
+    adminMfaGuard: AdminMfaGuard,
 ) {
     val adminApiToken = config.adminApiToken ?: return
 
     routing {
         route("/v1/admin/verification/age") {
             post("/{verificationId}/review") {
-                val actor = call.requireAdminActor(adminApiToken)
+                val actor = call.requireAdminActor(adminApiToken, config)
+                // The audit row's actor column takes 2-120 characters; refuse here rather than fail the review.
+                if (actor.actorId.length !in 2..120) throw ModerationException("INVALID_ADMIN_ACTOR")
+                requireSeniorAdmin(config, actor.actorId)
+                val headerReason = call.requiredStepUpAdminReason()
                 val verificationId = call.parameters["verificationId"] ?: throw VerificationException("INVALID_VERIFICATION_ID")
                 val request = call.receive<AdminAgeVerificationReviewRequestDto>()
-                call.respond(ageVerificationService.review(verificationId, request, actor.actorId))
+                val reviewed = request.copy(reason = request.reason?.takeIf { it.isNotBlank() } ?: headerReason)
+                // SEC-2: every cheap check first; the one-time MFA code is spent last.
+                ageVerificationService.validateReview(verificationId, reviewed)
+                call.requireAdminMfa(adminMfaGuard, actor.actorId)
+                call.respond(ageVerificationService.review(verificationId, reviewed, actor.actorId))
             }
         }
     }

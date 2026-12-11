@@ -55,6 +55,17 @@ class AdminReportService(
             reason = reason.normalizedReasonOrThrow(),
         ) ?: throw ModerationException("REPORT_REVIEW_NOT_FOUND")
 
+    /** SEC-2: the input checks of [resolveReportAndRemoveMedia], run by the route before it spends the MFA code. */
+    fun validateReportAction(
+        reportIdText: String,
+        actorId: String,
+        reason: String?,
+    ) {
+        reportIdText.toUuidOrThrow()
+        actorId.normalizedActorIdOrThrow()
+        reason.normalizedReasonOrThrow()
+    }
+
     suspend fun dismissReport(
         reportIdText: String,
         actorId: String,

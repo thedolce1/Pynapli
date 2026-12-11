@@ -3,6 +3,7 @@ package com.pynapli.server.moderation
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -24,7 +25,7 @@ class AdminAppealRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminAppealRoutes(testConfig(), AdminAppealService(RouteAdminAppealRepository()))
+                configureAdminAppealRoutes(testConfig(), AdminAppealService(RouteAdminAppealRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -42,7 +43,7 @@ class AdminAppealRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminAppealRoutes(testConfig(), AdminAppealService(RouteAdminAppealRepository()))
+                configureAdminAppealRoutes(testConfig(), AdminAppealService(RouteAdminAppealRepository()), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -72,7 +73,7 @@ class AdminAppealRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminAppealRoutes(testConfig(), AdminAppealService(repository))
+                configureAdminAppealRoutes(testConfig(), AdminAppealService(repository), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =

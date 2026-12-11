@@ -3,6 +3,7 @@ package com.pynapli.server.admin
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.plugins.configureSerialization
 import com.pynapli.server.plugins.configureStatusPages
+import com.pynapli.server.testsupport.testAdminMfaGuard
 import com.pynapli.server.testsupport.testServerConfig
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -24,7 +25,7 @@ class AdminPartnerLinkReviewRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminPartnerLinkReviewRoutes(testConfig(), service())
+                configureAdminPartnerLinkReviewRoutes(testConfig(), service(), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -42,7 +43,7 @@ class AdminPartnerLinkReviewRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminPartnerLinkReviewRoutes(testConfig(), service())
+                configureAdminPartnerLinkReviewRoutes(testConfig(), service(), adminMfaGuard = testAdminMfaGuard(testConfig()))
             }
 
             val response =
@@ -64,6 +65,7 @@ class AdminPartnerLinkReviewRoutesTest {
                 configureAdminPartnerLinkReviewRoutes(
                     config = testConfig(),
                     service = AdminPartnerLinkReviewService(repository),
+                    adminMfaGuard = testAdminMfaGuard(testConfig()),
                 )
             }
 
@@ -88,7 +90,7 @@ class AdminPartnerLinkReviewRoutesTest {
             application {
                 configureSerialization()
                 configureStatusPages()
-                configureAdminPartnerLinkReviewRoutes(testConfig(adminToken = null), service())
+                configureAdminPartnerLinkReviewRoutes(testConfig(adminToken = null), service(), adminMfaGuard = testAdminMfaGuard(testConfig(adminToken = null)))
             }
 
             val response =
