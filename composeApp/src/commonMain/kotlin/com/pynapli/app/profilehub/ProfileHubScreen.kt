@@ -81,6 +81,7 @@ fun ProfileHubScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var readyDownloadUrl by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountConfirm by remember { mutableStateOf(false) }
     var deleteAccountConfirmation by remember { mutableStateOf("") }
     var showChangePassword by remember { mutableStateOf(false) }
@@ -304,7 +305,7 @@ fun ProfileHubScreen(
             onOpenAlbums = onOpenAlbums,
             onOpenPartner = stateHolder::openPartner,
             onOpenStore = onOpenStore,
-            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let { url -> runCatching { uriHandler.openUri(url) } } } },
+            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let { url -> readyDownloadUrl = url } } },
             onSignedInDevicesClick = {
                 stateHolder.clearMessage()
                 showSignedInDevices = true
@@ -361,6 +362,22 @@ fun ProfileHubScreen(
             onDismiss = stateHolder::dismissAgeVerification,
             onEditProfile = stateHolder::openEditor,
             onStart = { scope.launch { stateHolder.startAgeVerification() } },
+        )
+    }
+
+    // SEC-1: the export link is fetched after a network await, which browsers no longer treat as the
+    // member's tap, so a direct open can be popup-blocked. Opening it from this button is a fresh tap
+    // on every platform. The link lives only in this composable, never in screen state.
+    readyDownloadUrl?.let { url ->
+        PynapliConfirmDialog(
+            title = "Your export is ready",
+            body = "The download link works for a limited time. Keep the file somewhere private.",
+            confirmLabel = "Open download",
+            onConfirm = {
+                readyDownloadUrl = null
+                runCatching { uriHandler.openUri(url) }
+            },
+            onDismiss = { readyDownloadUrl = null },
         )
     }
 
@@ -454,7 +471,7 @@ fun ProfileHubScreen(
                 scope.launch {
                     when (val outcome = stateHolder.confirmReauth(email, password)) {
                         ReauthOutcome.Deleted -> onLogout()
-                        is ReauthOutcome.OpenLink -> runCatching { uriHandler.openUri(outcome.url) }
+                        is ReauthOutcome.OpenLink -> readyDownloadUrl = outcome.url
                         ReauthOutcome.None -> Unit
                     }
                 }
