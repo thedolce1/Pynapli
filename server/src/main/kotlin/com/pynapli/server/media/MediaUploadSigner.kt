@@ -206,7 +206,10 @@ class LocalDevMediaUploadSigner(
             storageObjectKey = mediaObjectKey(spec.mediaAssetId),
             uploadUrl = "$base/v1/media/uploads/local/${spec.mediaAssetId}?$query",
             uploadMethod = "PUT",
-            uploadHeaders = mapOf("Content-Type" to spec.contentType),
+            // The local PUT is always create-only (the route ignores this header). It is listed so the
+            // client treats a 412 exactly as on GCS: a retry after a lost response finds the bytes already
+            // stored, which is success, not a failed upload.
+            uploadHeaders = mapOf("Content-Type" to spec.contentType, GCS_IF_GENERATION_MATCH_HEADER to "0"),
             expiresAt = clock.instant().plus(ttl),
             uploadObjectKey = mediaUploadObjectKey(spec.mediaAssetId).takeIf { spec.staged },
         )

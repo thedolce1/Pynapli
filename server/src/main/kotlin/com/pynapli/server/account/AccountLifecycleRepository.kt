@@ -43,12 +43,22 @@ interface AccountLifecycleRepository {
 
     /**
      * SEC-3 finding 53: export requests of deleted accounts whose archive delete hasn't been recorded
-     * yet (the deletion transaction expired them). Defaults suit fakes that store nothing.
+     * yet (the deletion transaction expired them), only [userId]'s when given. Defaults suit fakes that
+     * store nothing.
      */
-    suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = emptyList()
+    suspend fun exportArchivesToPurge(
+        limit: Int,
+        userId: UUID? = null,
+    ): List<ExportArchiveRef> = emptyList()
 
     /** Records that the archive of [requestId] is gone; false if it was already recorded. */
     suspend fun markExportArchiveDeleted(requestId: UUID): Boolean = true
+
+    /**
+     * Puts an expired request back in the archive purge queue (clears archive_deleted_at): an export
+     * run stored an archive after the deletion purge had already recorded the request as clean.
+     */
+    suspend fun requeueExportArchivePurge(requestId: UUID): Boolean = true
 }
 
 data class ExportArchiveRef(

@@ -31,6 +31,18 @@ interface MediaContentCheckRepository {
 
     /** The staged upload was deleted. */
     suspend fun clearUploadObjectKey(mediaAssetId: UUID): Boolean
+
+    /**
+     * Claims the row for one content check (V181). True only for the caller that set
+     * content_check_started_at on an unverified row with no claim, or a claim older than five minutes.
+     */
+    suspend fun claimContentCheck(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): Boolean
+
+    /** Drops the claim, so a check that failed for a retryable reason can run again at once. */
+    suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean
 }
 
 data class MediaContentCheckRow(
@@ -158,6 +170,39 @@ internal suspend fun DataSource.clearMediaUploadObjectKey(mediaAssetId: UUID): B
     withConnection { connection ->
         connection
             .prepareStatement("UPDATE media_assets SET upload_object_key = NULL WHERE id = ? AND upload_object_key IS NOT NULL")
+            .use { statement ->
+                statement.setObject(1, mediaAssetId)
+                statement.executeUpdate() == 1
+            }
+    }
+
+internal suspend fun DataSource.claimMediaContentCheck(
+    ownerUserId: UUID,
+    mediaAssetId: UUID,
+): Boolean =
+    withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                UPDATE media_assets
+                SET content_check_started_at = now()
+                WHERE id = ?
+                  AND owner_user_id = ?
+                  AND deleted_at IS NULL
+                  AND content_verified_at IS NULL
+                  AND (content_check_started_at IS NULL OR content_check_started_at < now() - interval '5 minutes')
+                """.trimIndent(),
+            ).use { statement ->
+                statement.setObject(1, mediaAssetId)
+                statement.setObject(2, ownerUserId)
+                statement.executeUpdate() == 1
+            }
+    }
+
+internal suspend fun DataSource.releaseMediaContentCheck(mediaAssetId: UUID): Boolean =
+    withConnection { connection ->
+        connection
+            .prepareStatement("UPDATE media_assets SET content_check_started_at = NULL WHERE id = ? AND content_check_started_at IS NOT NULL")
             .use { statement ->
                 statement.setObject(1, mediaAssetId)
                 statement.executeUpdate() == 1

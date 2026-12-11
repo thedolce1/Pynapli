@@ -169,7 +169,6 @@ class GcsMediaThumbnailStore(
             }.getOrDefault(false)
         }
     }
-
 }
 
 // Album photos are images capped well below this (and the signed upload URL enforces the image cap
@@ -188,8 +187,11 @@ class LocalMediaThumbnailStore(
             // Size first (finding 30), then the bytes.
             val size = storage.servedSize(source.mediaAssetId) ?: throw IOException("original missing")
             if (size > maxOriginalBytes) throw MediaObjectTooLargeException()
-            runCatching { storage.loadUpload(source.mediaAssetId.toString()).bytes }
-                .getOrElse { throw IOException("original missing") }
+            try {
+                storage.loadServedBounded(source.mediaAssetId, maxOriginalBytes)
+            } catch (error: MediaObjectMissingException) {
+                throw IOException("original missing")
+            }
         }
 
     override suspend fun writeThumbnail(

@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
+import java.util.UUID
 
 /**
  * Turns `requested` data-export rows into downloadable archives: claim → build archive → store →
@@ -36,10 +37,7 @@ class AccountDataExportProcessor(
             val stored = storage.store(claimed.userId, claimed.id, archive)
             val ready = repository.markExportReady(claimed.id, stored.downloadUrl, clock.instant(), stored.expiresAt)
             if (ready == null) {
-                // SEC-3 finding 53: the request left 'processing' meanwhile (the account was deleted):
-                // the archive just written must not outlive it.
-                storage.delete(claimed.userId, claimed.id)
-                logger.info("Data export discarded request={}", claimed.id)
+                discardIfDead(claimed)
             } else {
                 logger.info("Data export ready request={}", claimed.id)
             }
@@ -51,6 +49,39 @@ class AccountDataExportProcessor(
             repository.markExportFailed(claimed.id, EXPORT_FAILED_MESSAGE)
         }
         return true
+    }
+
+    /**
+     * SEC-3 finding 53: this run could not mark its request ready. The archive key is per request
+     * (account-exports/{user}/{request}.json on GCS), so it is deleted only when no run can still serve
+     * it: the account was deleted (status 'expired') or the request failed or is gone. When another run
+     * re-claimed the request after this one went stale and is still building it or already marked it
+     * ready, that run's archive lives at the same key, so it is left alone.
+     */
+    private suspend fun discardIfDead(claimed: AccountDataExportRecord) {
+        val current = repository.exportRequestById(claimed.id)
+        if (current != null && current.status in LIVE_STATUSES) {
+            logger.info("Data export superseded by another run request={}", claimed.id)
+            return
+        }
+        val expired = current?.status == "expired"
+        // The deletion purge may already have recorded this request as clean before this archive was
+        // written: put it back in the queue first, so a failed delete below is retried by the worker.
+        if (expired) repository.requeueExportArchivePurge(claimed.id)
+        val gone =
+            try {
+                storage.delete(claimed.userId, claimed.id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                false
+            }
+        if (gone && expired) repository.markExportArchiveDeleted(claimed.id)
+        if (gone) {
+            logger.info("Data export discarded request={}", claimed.id)
+        } else {
+            logger.warn("Data export discard failed request={}; retried by the archive purge", claimed.id)
+        }
     }
 
     /** Fails exports whose worker died on their last allowed attempt. */
@@ -65,6 +96,8 @@ class AccountDataExportProcessor(
     companion object {
         /** User-facing; shown as the export status message when an export fails. */
         const val EXPORT_FAILED_MESSAGE = "We couldn't prepare your data export. Please request a new one."
+
+        private val LIVE_STATUSES = setOf("processing", "ready")
     }
 }
 
@@ -110,11 +143,11 @@ class AccountExportArchivePurger(
 ) {
     private val logger = LoggerFactory.getLogger(AccountExportArchivePurger::class.java)
 
-    /** Returns how many archives were deleted. */
-    suspend fun purge(): Int {
+    /** Returns how many archives were deleted. With [userId], only that account's (account deletion). */
+    suspend fun purge(userId: UUID? = null): Int {
         var deleted = 0
         var failed = 0
-        for (ref in repository.exportArchivesToPurge(batchSize)) {
+        for (ref in repository.exportArchivesToPurge(batchSize, userId)) {
             val gone =
                 try {
                     storage.delete(ref.userId, ref.requestId)

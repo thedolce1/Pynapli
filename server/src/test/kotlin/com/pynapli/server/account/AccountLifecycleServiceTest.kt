@@ -80,11 +80,18 @@ class AccountLifecycleServiceTest {
         runBlocking {
             val userId = UUID.fromString("00000000-0000-0000-0000-000000000905")
             val requestId = UUID.fromString("00000000-0000-0000-0000-000000000906")
-            val repository = FakeAccountLifecycleRepository(archivesToPurge = mutableListOf(ExportArchiveRef(requestId, userId)))
+            // Another deleted account's archive is still queued (its storage delete keeps failing).
+            val otherUser = UUID.fromString("00000000-0000-0000-0000-000000000907")
+            val otherRequest = UUID.fromString("00000000-0000-0000-0000-000000000908")
+            val repository =
+                FakeAccountLifecycleRepository(
+                    archivesToPurge = mutableListOf(ExportArchiveRef(otherRequest, otherUser), ExportArchiveRef(requestId, userId)),
+                )
             val storage = InMemoryExportStorage()
 
             AccountLifecycleService(repository, exportStorage = storage).deleteAccount(userId, "DELETE")
 
+            // Only this account's archive is deleted inline; the backlog is the export worker's.
             assertEquals(listOf(userId to requestId), storage.deleted)
             assertEquals(listOf(requestId), repository.archiveDeleted)
         }
@@ -338,7 +345,10 @@ private class FakeAccountLifecycleRepository(
 ) : AccountLifecycleRepository {
     val archiveDeleted = mutableListOf<UUID>()
 
-    override suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = archivesToPurge.take(limit)
+    override suspend fun exportArchivesToPurge(
+        limit: Int,
+        userId: UUID?,
+    ): List<ExportArchiveRef> = archivesToPurge.filter { userId == null || it.userId == userId }.take(limit)
 
     override suspend fun markExportArchiveDeleted(requestId: UUID): Boolean {
         archiveDeleted += requestId

@@ -153,7 +153,12 @@ internal class JdbcAccountDataExportActions(
 
     // Deletion sets 'expired' on every export of the account (JdbcAccountDeletionActions); nothing
     // else does, so this is exactly the archives of deleted accounts still to delete.
-    suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> =
+    // With [userId] (the inline purge on account deletion) only that account's archives, so a
+    // member's DELETE never waits on a backlog of other accounts' deletes (the worker owns those).
+    suspend fun exportArchivesToPurge(
+        limit: Int,
+        userId: UUID? = null,
+    ): List<ExportArchiveRef> =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
@@ -164,11 +169,14 @@ internal class JdbcAccountDataExportActions(
                     WHERE e.archive_deleted_at IS NULL
                       AND e.status = 'expired'
                       AND u.deleted_at IS NOT NULL
+                      ${if (userId != null) "AND e.user_id = ?" else ""}
                     ORDER BY e.requested_at
                     LIMIT ?
                     """.trimIndent(),
                 ).use { statement ->
-                    statement.setInt(1, limit)
+                    var index = 1
+                    if (userId != null) statement.setObject(index++, userId)
+                    statement.setInt(index, limit)
                     statement.executeQuery().use { rs ->
                         buildList {
                             while (rs.next()) {
@@ -176,6 +184,17 @@ internal class JdbcAccountDataExportActions(
                             }
                         }
                     }
+                }
+        }
+
+    suspend fun requeueExportArchivePurge(requestId: UUID): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE account_data_export_requests SET archive_deleted_at = NULL WHERE id = ? AND status = 'expired'",
+                ).use { statement ->
+                    statement.setObject(1, requestId)
+                    statement.executeUpdate() == 1
                 }
         }
 

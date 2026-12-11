@@ -80,6 +80,8 @@ class LocalMediaRouteSigningTest {
                         MediaUploadSpec(UUID.randomUUID(), assetId, "private", "image/jpeg", maxBytes = 1_000, staged = false),
                     )
                 val signedPut = destination.uploadUrl.removePrefix("http://localhost")
+                // Create-only marker, as on GCS: the client counts a 412 on a retried PUT as stored.
+                assertEquals("0", destination.uploadHeaders[GCS_IF_GENERATION_MATCH_HEADER])
 
                 // Unsigned: refused, nothing written.
                 val unsigned =

@@ -70,8 +70,14 @@ class AccountLifecycleRepositoryIntegrationTest {
             assertEquals("expired", after.status)
             assertNull(after.downloadUrl, "the link must not outlive the account")
             assertEquals(listOf(ExportArchiveRef(export.id, userId)), repository.exportArchivesToPurge(10))
+            // Scoped to one account (the inline purge on deletion): another account's backlog is not its job.
+            assertEquals(listOf(ExportArchiveRef(export.id, userId)), repository.exportArchivesToPurge(10, userId))
+            assertTrue(repository.exportArchivesToPurge(10, UUID.randomUUID()).isEmpty())
             assertTrue(repository.markExportArchiveDeleted(export.id))
             assertTrue(repository.exportArchivesToPurge(10).isEmpty())
+            // A run that stored an archive after that puts the request back in the queue.
+            assertTrue(repository.requeueExportArchivePurge(export.id))
+            assertEquals(listOf(ExportArchiveRef(export.id, userId)), repository.exportArchivesToPurge(10))
         }
 
     @Test

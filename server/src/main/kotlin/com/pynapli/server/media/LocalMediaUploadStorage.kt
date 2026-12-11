@@ -1,25 +1,36 @@
 package com.pynapli.server.media
 
 import com.pynapli.shared.network.dto.MEDIA_VIDEO_MAX_BYTES
+import java.io.InputStream
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Clock
 import java.util.UUID
 
+/**
+ * [openRead] is the single way an upload's bytes are read (tests count it to prove a size check
+ * happens before any byte is loaded, finding 30).
+ */
 class LocalMediaUploadStorage(
     rootDirectory: Path,
     private val clock: Clock = Clock.systemUTC(),
+    private val openRead: (Path) -> InputStream = { Files.newInputStream(it) },
 ) {
     private val rootDirectory = rootDirectory.toAbsolutePath().normalize()
 
     /**
      * Stores an upload. [staged] (SEC-3): the raw bytes go to a private staging file that no route
      * serves; [MediaContentVerifier] reads it, writes the clean copy with [saveClean] and deletes it.
-     * [createOnly] mirrors the GCS `x-goog-if-generation-match: 0` precondition: an existing file is
-     * never overwritten (the local PUT route always asks for it).
+     * [createOnly] mirrors the GCS `x-goog-if-generation-match: 0` precondition: the file is created
+     * atomically with CREATE_NEW, so an existing file is never overwritten or truncated, even by two
+     * PUTs racing (the local PUT route always asks for it). A second PUT gets MEDIA_UPLOAD_ALREADY_STORED.
      */
     fun saveUpload(
         mediaAssetIdText: String,
@@ -34,32 +45,65 @@ class LocalMediaUploadStorage(
 
         val paths = mediaAssetId.localPaths()
         Files.createDirectories(paths.dataPath.parent)
-        if (staged) {
-            if (createOnly && Files.exists(paths.stagedPath)) throw MediaException("MEDIA_UPLOAD_ALREADY_STORED")
-            Files.write(paths.stagedPath, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
-            return LocalMediaUploadRecord(mediaAssetId, paths.stagedPath, paths.metadataPath, bytes.size)
+        try {
+            if (staged) {
+                writeBytes(paths.stagedPath, bytes, createOnly)
+                return LocalMediaUploadRecord(mediaAssetId, paths.stagedPath, paths.metadataPath, bytes.size)
+            }
+            return writeServed(mediaAssetId, contentType, bytes, createOnly)
+        } catch (error: FileAlreadyExistsException) {
+            throw MediaException("MEDIA_UPLOAD_ALREADY_STORED")
         }
-        if (createOnly && Files.exists(paths.dataPath)) throw MediaException("MEDIA_UPLOAD_ALREADY_STORED")
-        return writeServed(mediaAssetId, contentType, bytes)
     }
 
-    /** SEC-3: the server-made clean copy, served from the asset's normal file. Overwrites. */
+    /**
+     * SEC-3: the server-made clean copy, served from the asset's normal file. Create-only, like the GCS
+     * clean-copy write: throws [FileAlreadyExistsException] when a clean copy is already there.
+     */
     fun saveClean(
         mediaAssetId: UUID,
         contentType: String,
         bytes: ByteArray,
     ): LocalMediaUploadRecord {
         Files.createDirectories(mediaAssetId.localPaths().dataPath.parent)
-        return writeServed(mediaAssetId, contentType, bytes)
+        return writeServed(mediaAssetId, contentType, bytes, createOnly = true)
     }
 
-    /** Size of the staged upload, or null when there is none. Read before [loadStaged]. */
+    /** Size of the staged upload, or null when there is none. Read before [loadStagedBounded]. */
     fun stagedSize(mediaAssetId: UUID): Long? = mediaAssetId.localPaths().stagedPath.takeIf { Files.exists(it) }?.let(Files::size)
 
-    fun loadStaged(mediaAssetId: UUID): ByteArray {
-        val path = mediaAssetId.localPaths().stagedPath
-        if (!Files.exists(path)) throw MediaException("MEDIA_ASSET_NOT_FOUND")
-        return Files.readAllBytes(path)
+    /**
+     * The staged upload, reading at most [maxBytes] + 1 bytes whatever the file holds now (a PUT can't
+     * grow it past the size check). Throws [MediaObjectMissingException] / [MediaObjectTooLargeException].
+     */
+    fun loadStagedBounded(
+        mediaAssetId: UUID,
+        maxBytes: Long,
+    ): ByteArray = readFileBounded(mediaAssetId.localPaths().stagedPath, maxBytes)
+
+    /** The served file, bounded the same way as [loadStagedBounded]. */
+    fun loadServedBounded(
+        mediaAssetId: UUID,
+        maxBytes: Long,
+    ): ByteArray = readFileBounded(mediaAssetId.localPaths().dataPath, maxBytes)
+
+    private fun readFileBounded(
+        path: Path,
+        maxBytes: Long,
+    ): ByteArray =
+        try {
+            openRead(path).use { readBounded(it, maxBytes) }
+        } catch (error: NoSuchFileException) {
+            throw MediaObjectMissingException()
+        }
+
+    private fun writeBytes(
+        path: Path,
+        bytes: ByteArray,
+        createOnly: Boolean,
+    ) {
+        val options: Array<OpenOption> = if (createOnly) arrayOf(CREATE_NEW, WRITE) else arrayOf(CREATE, TRUNCATE_EXISTING, WRITE)
+        Files.write(path, bytes, *options)
     }
 
     fun deleteStaged(mediaAssetId: UUID) {
@@ -73,7 +117,7 @@ class LocalMediaUploadStorage(
     ): ByteArray? {
         val path = mediaAssetId.localPaths().dataPath
         if (!Files.exists(path)) return null
-        return Files.newInputStream(path).use { it.readNBytes(count) }
+        return openRead(path).use { it.readNBytes(count) }
     }
 
     /** Size of the served file, or null when there is none. Read before loading it (finding 30). */
@@ -83,11 +127,12 @@ class LocalMediaUploadStorage(
         mediaAssetId: UUID,
         contentType: String?,
         bytes: ByteArray,
+        createOnly: Boolean,
     ): LocalMediaUploadRecord {
         val paths = mediaAssetId.localPaths()
         val dataPath = paths.dataPath
         val metadataPath = paths.metadataPath
-        Files.write(dataPath, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
+        writeBytes(dataPath, bytes, createOnly)
         Files.writeString(
             metadataPath,
             buildString {
@@ -133,7 +178,7 @@ class LocalMediaUploadStorage(
         return LocalMediaUploadContent(
             mediaAssetId = mediaAssetId,
             contentType = metadata["contentType"] ?: "application/octet-stream",
-            bytes = Files.readAllBytes(paths.dataPath),
+            bytes = openRead(paths.dataPath).use { it.readAllBytes() },
         )
     }
 

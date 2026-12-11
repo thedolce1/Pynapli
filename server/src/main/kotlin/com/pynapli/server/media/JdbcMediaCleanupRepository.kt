@@ -83,7 +83,11 @@ class JdbcMediaCleanupRepository(
     private suspend fun deleteObjects(row: PurgeCandidate): Boolean {
         val deleter = objectDeleter ?: return true
         if (!deleter.supports(row.storageProvider)) return true
-        val keys = listOfNotNull(row.storageObjectKey, row.uploadObjectKey).distinct()
+        // A staged row always loses its staging key too, even after upload_object_key was cleared:
+        // the signed PUT for uploads/{id} stays valid for its TTL, so a re-PUT can recreate the raw
+        // original (EXIF/GPS) with nothing pointing at it. The uploads/ lifecycle rule is the backstop.
+        val stagedKey = if (row.contentCheckRequired) mediaUploadObjectKey(row.id) else null
+        val keys = listOfNotNull(row.storageObjectKey, row.uploadObjectKey, stagedKey).distinct()
         // Every key attempted every time (a missing object deletes as "gone").
         var allGone = true
         for (key in keys) {
@@ -144,6 +148,7 @@ class JdbcMediaCleanupRepository(
                                 storageObjectKey = rs.getString("storage_object_key"),
                                 uploadObjectKey = rs.getString("upload_object_key"),
                                 storagePurged = rs.getTimestamp("storage_purged_at") != null,
+                                contentCheckRequired = rs.getBoolean("content_check_required"),
                             ),
                         )
                     }
@@ -166,6 +171,7 @@ class JdbcMediaCleanupRepository(
                                 storageObjectKey = rs.getString("storage_object_key"),
                                 uploadObjectKey = rs.getString("upload_object_key"),
                                 storagePurged = false,
+                                contentCheckRequired = false,
                             ),
                         )
                     }
@@ -190,6 +196,7 @@ class JdbcMediaCleanupRepository(
         val storageObjectKey: String,
         val uploadObjectKey: String?,
         val storagePurged: Boolean,
+        val contentCheckRequired: Boolean,
     )
 
     companion object {
@@ -202,6 +209,8 @@ class JdbcMediaCleanupRepository(
         // G2-2 / S2-5b: a row keeps its rendition markers until the thumbnail reconciler deleted both
         // objects, so a purge never orphans one (card_variant also holds through a rolling deploy).
         // A row whose objects are already gone but that a message still references is skipped.
+        // Evidence hold: an asset shown by a message under an open review or report keeps its bytes
+        // (the same hold as DataRetentionService.PURGE_EXPIRED_MESSAGES); it is purged once the hold ends.
         private val SELECT_CANDIDATES =
             """
             SELECT a.id,
@@ -214,7 +223,8 @@ class JdbcMediaCleanupRepository(
                    a.storage_bucket,
                    a.storage_object_key,
                    a.upload_object_key,
-                   a.storage_purged_at
+                   a.storage_purged_at,
+                   a.content_check_required
             FROM media_assets a
             WHERE (
                     (a.processing_status = 'pending_upload' AND a.deleted_at IS NULL AND a.created_at < ?)
@@ -226,6 +236,22 @@ class JdbcMediaCleanupRepository(
               AND NOT (
                     a.storage_purged_at IS NOT NULL
                     AND EXISTS (SELECT 1 FROM messages m WHERE m.media_asset_id = a.id)
+                  )
+              AND NOT EXISTS (
+                    SELECT 1 FROM messages m
+                    WHERE m.media_asset_id = a.id
+                      AND (
+                            EXISTS (
+                                SELECT 1 FROM message_review_queue q
+                                WHERE q.message_id = m.id AND q.status = 'open'
+                            )
+                         OR EXISTS (
+                                SELECT 1 FROM safety_reports r
+                                WHERE r.target_type = 'message'
+                                  AND r.target_id = m.id::text
+                                  AND r.status IN ('open', 'under_review')
+                            )
+                          )
                   )
             ORDER BY a.storage_purge_attempted_at NULLS FIRST, a.id
             LIMIT ?

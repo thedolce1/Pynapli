@@ -8,6 +8,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.FileAlreadyExistsException
 import java.time.Duration
 import java.util.UUID
 
@@ -39,6 +40,11 @@ interface MediaObjectStore {
         count: Int,
     ): ByteArray
 
+    /**
+     * Writes the clean copy, create-only: throws [MediaObjectAlreadyExistsException] when an object is
+     * already at [objectKey] (GCS 412 on `x-goog-if-generation-match: 0`; a local file already there).
+     * So a concurrent or stale check can never replace a clean copy that was already written.
+     */
     suspend fun write(
         storageBucket: String,
         objectKey: String,
@@ -51,6 +57,8 @@ interface MediaObjectStore {
 class MediaObjectTooLargeException : IOException("media object too large")
 
 class MediaObjectMissingException : IOException("media object missing")
+
+class MediaObjectAlreadyExistsException : IOException("media object already exists")
 
 /**
  * Reads at most [maxBytes] from [stream]; throws [MediaObjectTooLargeException] if there is more.
@@ -136,15 +144,17 @@ class GcsMediaObjectStore(
         contentType: String,
     ) {
         withContext(Dispatchers.IO) {
-            // Content-Type is signed, so the clean copy is always stored as what it is. No create-only
-            // precondition: a retried check overwrites its own earlier clean copy.
+            // Content-Type is signed, so the clean copy is always stored as what it is. Create-only
+            // (signed precondition): a concurrent or stale check gets 412 instead of replacing a clean
+            // copy that may already be approved.
+            val signedHeaders = mapOf("content-type" to contentType, GCS_IF_GENERATION_MATCH_HEADER to "0")
             val signed =
                 signedUrlFactory.sign(
                     method = "PUT",
                     bucket = storageBucket,
                     objectKey = objectKey,
                     ttl = Duration.ofMinutes(1),
-                    extraSignedHeaders = mapOf("content-type" to contentType),
+                    extraSignedHeaders = signedHeaders,
                 )
             val request =
                 HttpRequest
@@ -152,9 +162,11 @@ class GcsMediaObjectStore(
                     .uri(URI.create(signed.url))
                     .timeout(requestTimeout)
                     .header("Content-Type", contentType)
+                    .header(GCS_IF_GENERATION_MATCH_HEADER, "0")
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                     .build()
             val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+            if (status == 412) throw MediaObjectAlreadyExistsException()
             if (status !in 200..299) throw IOException("clean copy write returned HTTP $status")
         }
     }
@@ -176,14 +188,16 @@ class LocalMediaObjectStore(
         maxBytes: Long,
     ): ByteArray =
         withContext(Dispatchers.IO) {
+            // Size first (no byte read for an oversized file), then a read that stops at maxBytes + 1
+            // whatever the file holds by then.
             if (objectKey == mediaUploadObjectKey(mediaAssetId)) {
                 val size = storage.stagedSize(mediaAssetId) ?: throw MediaObjectMissingException()
                 if (size > maxBytes) throw MediaObjectTooLargeException()
-                storage.loadStaged(mediaAssetId)
+                storage.loadStagedBounded(mediaAssetId, maxBytes)
             } else {
                 val size = storage.servedSize(mediaAssetId) ?: throw MediaObjectMissingException()
                 if (size > maxBytes) throw MediaObjectTooLargeException()
-                storage.loadUpload(mediaAssetId.toString()).bytes
+                storage.loadServedBounded(mediaAssetId, maxBytes)
             }
         }
 
@@ -204,6 +218,12 @@ class LocalMediaObjectStore(
         bytes: ByteArray,
         contentType: String,
     ) {
-        withContext(Dispatchers.IO) { storage.saveClean(mediaAssetId, contentType, bytes) }
+        withContext(Dispatchers.IO) {
+            try {
+                storage.saveClean(mediaAssetId, contentType, bytes)
+            } catch (error: FileAlreadyExistsException) {
+                throw MediaObjectAlreadyExistsException()
+            }
+        }
     }
 }

@@ -51,7 +51,12 @@ class JdbcAccountLifecycleRepository(
 
     override suspend fun exportRequestById(requestId: UUID): AccountDataExportRecord? = exportActions.exportRequestById(requestId)
 
-    override suspend fun exportArchivesToPurge(limit: Int): List<ExportArchiveRef> = exportActions.exportArchivesToPurge(limit)
+    override suspend fun exportArchivesToPurge(
+        limit: Int,
+        userId: UUID?,
+    ): List<ExportArchiveRef> = exportActions.exportArchivesToPurge(limit, userId)
 
     override suspend fun markExportArchiveDeleted(requestId: UUID): Boolean = exportActions.markExportArchiveDeleted(requestId)
+
+    override suspend fun requeueExportArchivePurge(requestId: UUID): Boolean = exportActions.requeueExportArchivePurge(requestId)
 }

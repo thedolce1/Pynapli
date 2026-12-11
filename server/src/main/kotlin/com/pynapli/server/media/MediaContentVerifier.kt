@@ -3,6 +3,7 @@ package com.pynapli.server.media
 import com.pynapli.shared.network.dto.MEDIA_IMAGE_MAX_BYTES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -83,7 +84,9 @@ object MediaContentSniffer {
  * server (no new image library), reads JPEG and PNG only; the clients re-encode to JPEG before upload.
  *
  * A refused upload is marked failed/removed (never served; the purge deletes its objects) and its
- * staged original is deleted. Decodes run at most [concurrency] at a time on [Dispatchers.Default].
+ * staged original is deleted. Reads and decodes run at most [concurrency] at a time (decodes on
+ * [Dispatchers.Default]). The row is claimed first (V181) and the clean-copy write is create-only, so
+ * concurrent checks of one asset never both write.
  * Logs carry the asset id and an outcome word only.
  */
 class StoredMediaContentVerifier(
@@ -113,45 +116,93 @@ class StoredMediaContentVerifier(
         val stagedKey = row.uploadObjectKey ?: throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
         if (!store.supports(row.storageProvider)) throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
 
-        val original =
-            try {
-                store.read(row.storageBucket, stagedKey, mediaAssetId, maxImageBytes)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: MediaObjectTooLargeException) {
-                reject(row, "MEDIA_FILE_TOO_LARGE")
-            } catch (error: MediaObjectMissingException) {
-                // Not uploaded (yet): not a rejection, the client can upload and complete again.
-                throw MediaException("MEDIA_UPLOAD_NOT_FOUND")
-            } catch (error: IOException) {
-                logger.warn("Media content read failed for asset {} ({})", mediaAssetId, error.javaClass.simpleName)
-                throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
-            }
-        when (MediaContentSniffer.imageFormat(original)) {
-            "jpeg", "png" -> Unit
-            "webp" -> reject(row, "UNSUPPORTED_MEDIA_FORMAT")
-            else -> reject(row, "INVALID_MEDIA_CONTENT")
+        // One check per row at a time: claim it before reading, so a second /complete or chat send
+        // can't re-read a staged key the owner re-PUT after the first check deleted it, and overwrite
+        // a clean copy that is already being (or has been) moderated.
+        if (!repository.claimContentCheck(ownerUserId, mediaAssetId)) return settledElsewhere(ownerUserId, mediaAssetId)
+        try {
+            return checkAndStore(row, stagedKey)
+        } catch (error: Throwable) {
+            // A refused upload is already final (failed/removed); anything else may be retried at once.
+            withContext(NonCancellable) { repository.releaseContentCheck(mediaAssetId) }
+            throw error
         }
+    }
+
+    /** Another check holds the claim, or finished first: report the row's current state. */
+    private suspend fun settledElsewhere(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): MediaContentOutcome {
+        val current = repository.findContentCheck(ownerUserId, mediaAssetId) ?: throw MediaException("MEDIA_ASSET_NOT_FOUND")
+        if (current.deletedAt != null) throw MediaException("MEDIA_ASSET_NOT_FOUND")
+        if (current.verifiedAt != null) {
+            deleteStaged(current)
+            return MediaContentOutcome.CLEAN_IMAGE
+        }
+        if (current.processingStatus == "failed") throw MediaException("INVALID_MEDIA_CONTENT")
+        // Still running elsewhere: the client retries.
+        throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
+    }
+
+    private suspend fun checkAndStore(
+        row: MediaContentCheckRow,
+        stagedKey: String,
+    ): MediaContentOutcome {
+        val mediaAssetId = row.mediaAssetId
+        // The permit covers the read as well as the decode, so at most [concurrency] staged originals
+        // (up to maxImageBytes each) are in memory at once, however many requests are waiting.
         val clean =
-            try {
-                permits.withPermit { withContext(Dispatchers.Default) { renderer.renderClean(original) } }
-            } catch (error: ThumbnailRenderException) {
-                reject(row, if (error.reason == "TOO_MANY_PIXELS") "MEDIA_IMAGE_TOO_LARGE" else "INVALID_MEDIA_CONTENT")
+            permits.withPermit {
+                val original = readStaged(row, stagedKey)
+                when (MediaContentSniffer.imageFormat(original)) {
+                    "jpeg", "png" -> Unit
+                    "webp" -> reject(row, "UNSUPPORTED_MEDIA_FORMAT")
+                    else -> reject(row, "INVALID_MEDIA_CONTENT")
+                }
+                try {
+                    withContext(Dispatchers.Default) { renderer.renderClean(original) }
+                } catch (error: ThumbnailRenderException) {
+                    reject(row, if (error.reason == "TOO_MANY_PIXELS") "MEDIA_IMAGE_TOO_LARGE" else "INVALID_MEDIA_CONTENT")
+                }
             }
         try {
             store.write(row.storageBucket, row.storageObjectKey, mediaAssetId, clean.bytes, CLEAN_CONTENT_TYPE)
         } catch (error: CancellationException) {
             throw error
+        } catch (error: MediaObjectAlreadyExistsException) {
+            // Create-only write refused: an earlier check of this same staged upload (crashed before it
+            // recorded, or a stale claim) already wrote the clean copy. The staged object is create-only
+            // and only deleted after the record, so that copy came from these same bytes: record it.
+            logger.info("Media clean copy already stored for asset {}", mediaAssetId)
         } catch (error: IOException) {
             logger.warn("Media clean copy write failed for asset {} ({})", mediaAssetId, error.javaClass.simpleName)
             throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
         }
-        // False only when a concurrent check recorded it first (same bytes) or the row went away.
-        repository.recordContentVerified(ownerUserId, mediaAssetId, CLEAN_CONTENT_TYPE, clean.bytes.size.toLong(), clean.width, clean.height)
+        // False only when a concurrent check recorded it first or the row went away.
+        repository.recordContentVerified(row.ownerUserId, mediaAssetId, CLEAN_CONTENT_TYPE, clean.bytes.size.toLong(), clean.width, clean.height)
         deleteStaged(row)
         logger.info("Media content verified for asset {}", mediaAssetId)
         return MediaContentOutcome.CLEAN_IMAGE
     }
+
+    private suspend fun readStaged(
+        row: MediaContentCheckRow,
+        stagedKey: String,
+    ): ByteArray =
+        try {
+            store.read(row.storageBucket, stagedKey, row.mediaAssetId, maxImageBytes)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: MediaObjectTooLargeException) {
+            reject(row, "MEDIA_FILE_TOO_LARGE")
+        } catch (error: MediaObjectMissingException) {
+            // Not uploaded (yet): not a rejection, the client can upload and complete again.
+            throw MediaException("MEDIA_UPLOAD_NOT_FOUND")
+        } catch (error: IOException) {
+            logger.warn("Media content read failed for asset {} ({})", row.mediaAssetId, error.javaClass.simpleName)
+            throw MediaException("MEDIA_PROCESSING_UNAVAILABLE")
+        }
 
     private suspend fun verifyVideo(row: MediaContentCheckRow): MediaContentOutcome {
         if (row.verifiedAt != null) return MediaContentOutcome.VIDEO_HELD

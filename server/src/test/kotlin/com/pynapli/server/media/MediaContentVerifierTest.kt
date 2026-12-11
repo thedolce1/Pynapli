@@ -1,7 +1,10 @@
 package com.pynapli.server.media
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
@@ -126,15 +129,136 @@ class MediaContentVerifierTest {
     @Test
     fun anOversizedUploadIsRefusedFromItsSizeBeforeItIsLoaded() =
         runBlocking {
+            // Every byte read of the local store goes through openRead: a store that loaded the file
+            // before checking its size would open it.
+            var opens = 0
+            val counted =
+                LocalMediaUploadStorage(
+                    root,
+                    openRead = { path ->
+                        opens++
+                        Files.newInputStream(path)
+                    },
+                )
             val repository = FakeContentCheckRepository(stagedRow())
-            storage.saveUpload(assetId.toString(), "image/jpeg", ByteArray(5_000) { 1 }, staged = true)
-            val countingStore = CountingStore(LocalMediaObjectStore(storage))
-            val verifier = StoredMediaContentVerifier(repository, countingStore, LocalMediaObjectDeleter(storage), maxImageBytes = 1_000)
+            counted.saveUpload(assetId.toString(), "image/jpeg", ByteArray(5_000) { 1 }, staged = true)
+            val verifier = StoredMediaContentVerifier(repository, LocalMediaObjectStore(counted), LocalMediaObjectDeleter(counted), maxImageBytes = 1_000)
 
             val error = assertFailsWith<MediaException> { verifier.verify(owner, assetId) }
 
             assertEquals("MEDIA_FILE_TOO_LARGE", error.code)
-            assertEquals(0, countingStore.bytesReturned, "nothing was loaded")
+            assertEquals(0, opens, "the file was never opened, let alone loaded")
+        }
+
+    @Test
+    fun theBoundedReadNeverAsksForMoreThanTheCapPlusOneByte() {
+        // A stream that fails the test if anything reads past maxBytes + 1 (a readAllBytes would).
+        val maxBytes = 1_000L
+        val stream =
+            object : java.io.InputStream() {
+                var served = 0L
+
+                override fun read(): Int {
+                    check(served < maxBytes + 1) { "read past the cap" }
+                    served++
+                    return 1
+                }
+
+                override fun read(
+                    buffer: ByteArray,
+                    offset: Int,
+                    length: Int,
+                ): Int {
+                    val allowed = (maxBytes + 1 - served).toInt()
+                    check(allowed > 0) { "read past the cap" }
+                    val count = minOf(length, allowed)
+                    buffer.fill(1, offset, offset + count)
+                    served += count
+                    return count
+                }
+            }
+
+        assertFailsWith<MediaObjectTooLargeException> { readBounded(stream, maxBytes) }
+        assertEquals(maxBytes + 1, stream.served)
+    }
+
+    @Test
+    fun aSecondConcurrentCheckNeitherReadsNorWrites() =
+        runBlocking {
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
+            val repository = FakeContentCheckRepository(stagedRow())
+            repository.claimAvailable = false // another check holds the row
+
+            val error = assertFailsWith<MediaException> { verifier(repository).verify(owner, assetId) }
+
+            assertEquals("MEDIA_PROCESSING_UNAVAILABLE", error.code)
+            assertNull(storage.servedSize(assetId), "the clean copy is written by the claim holder only")
+            assertNull(repository.recordedType)
+            assertNotNull(storage.stagedSize(assetId), "the staged upload is left for the claim holder")
+        }
+
+    @Test
+    fun aCheckThatLostTheClaimToAFinishedOneReportsItClean() =
+        runBlocking {
+            val repository = FakeContentCheckRepository(stagedRow())
+            repository.claimAvailable = false
+            // The other check finished between our first read and our claim.
+            repository.rowAfterClaimRefused = stagedRow().copy(verifiedAt = Instant.now(), uploadObjectKey = null)
+
+            assertEquals(MediaContentOutcome.CLEAN_IMAGE, verifier(repository).verify(owner, assetId))
+            assertNull(repository.recordedType)
+        }
+
+    @Test
+    fun theCleanCopyWriteIsCreateOnlyAndAnExistingCopyIsRecordedNotReplaced() =
+        runBlocking {
+            // An earlier check of this same staged upload wrote the clean copy and crashed before recording.
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
+            val earlier = plainJpeg()
+            storage.saveClean(assetId, "image/jpeg", earlier)
+            val repository = FakeContentCheckRepository(stagedRow())
+
+            assertEquals(MediaContentOutcome.CLEAN_IMAGE, verifier(repository).verify(owner, assetId))
+
+            assertTrue(storage.loadUpload(assetId.toString()).bytes.contentEquals(earlier), "an existing clean copy is never overwritten")
+            assertEquals("image/jpeg", repository.recordedType)
+            assertNull(storage.stagedSize(assetId))
+            assertFailsWith<MediaObjectAlreadyExistsException> {
+                LocalMediaObjectStore(storage).write("b", mediaObjectKey(assetId), assetId, byteArrayOf(1), "image/jpeg")
+            }
+        }
+
+    @Test
+    fun aRetryableFailureReleasesTheClaim() =
+        runBlocking {
+            val repository = FakeContentCheckRepository(stagedRow())
+
+            assertFailsWith<MediaException> { verifier(repository).verify(owner, assetId) } // not uploaded yet
+
+            assertFalse(assetId in repository.claimed, "the client can upload and complete again at once")
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
+            assertEquals(MediaContentOutcome.CLEAN_IMAGE, verifier(repository).verify(owner, assetId))
+        }
+
+    @Test
+    fun thePermitIsTakenBeforeTheStagedUploadIsRead() =
+        runBlocking {
+            val second = UUID.fromString("20000000-0000-0000-0000-00000000a004")
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
+            storage.saveUpload(second.toString(), "image/jpeg", plainJpeg(), staged = true)
+            val gate = CompletableDeferred<Unit>()
+            val store = GatedStore(LocalMediaObjectStore(storage), gate)
+            val verifier = StoredMediaContentVerifier(FakeContentCheckRepository(stagedRow(), stagedRow(second)), store, LocalMediaObjectDeleter(storage), concurrency = 1)
+
+            val first = launch { verifier.verify(owner, assetId) }
+            val other = launch { verifier.verify(owner, second) }
+            repeat(20) { yield() }
+            assertEquals(1, store.readsStarted, "with one permit only one staged original may be in memory")
+
+            gate.complete(Unit)
+            first.join()
+            other.join()
+            assertEquals(2, store.readsStarted)
         }
 
     @Test
@@ -237,17 +361,42 @@ class MediaContentVerifierTest {
         )
 
     private class FakeContentCheckRepository(
-        private val row: MediaContentCheckRow,
+        vararg rows: MediaContentCheckRow,
     ) : MediaContentCheckRepository {
+        private val rows = rows.toList()
         var recordedType: String? = null
         var recordedSize: Long? = null
         var rejected = false
         var stagedKeyCleared = false
+        /** False: another check holds every row's claim. */
+        var claimAvailable = true
+        var rowAfterClaimRefused: MediaContentCheckRow? = null
+        private var claimRefused = false
+        val claimed = mutableSetOf<UUID>()
 
         override suspend fun findContentCheck(
             ownerUserId: UUID,
             mediaAssetId: UUID,
-        ) = row.takeIf { it.mediaAssetId == mediaAssetId && it.ownerUserId == ownerUserId }
+        ): MediaContentCheckRow? {
+            val row = (if (claimRefused) rowAfterClaimRefused else null) ?: rows.firstOrNull { it.mediaAssetId == mediaAssetId }
+            return row?.takeIf { it.ownerUserId == ownerUserId }
+        }
+
+        override suspend fun claimContentCheck(
+            ownerUserId: UUID,
+            mediaAssetId: UUID,
+        ): Boolean {
+            if (!claimAvailable || mediaAssetId in claimed) {
+                claimRefused = true
+                return false
+            }
+            claimed += mediaAssetId
+            return true
+        }
+
+        override suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean {
+            return claimed.remove(mediaAssetId)
+        }
 
         override suspend fun recordContentVerified(
             ownerUserId: UUID,
@@ -276,17 +425,23 @@ class MediaContentVerifierTest {
         }
     }
 
-    private class CountingStore(
+    /** Counts reads that started and holds each one until [gate] opens. */
+    private class GatedStore(
         private val delegate: MediaObjectStore,
+        private val gate: CompletableDeferred<Unit>,
     ) : MediaObjectStore by delegate {
-        var bytesReturned = 0
+        var readsStarted = 0
 
         override suspend fun read(
             storageBucket: String,
             objectKey: String,
             mediaAssetId: UUID,
             maxBytes: Long,
-        ): ByteArray = delegate.read(storageBucket, objectKey, mediaAssetId, maxBytes).also { bytesReturned += it.size }
+        ): ByteArray {
+            readsStarted++
+            gate.await()
+            return delegate.read(storageBucket, objectKey, mediaAssetId, maxBytes)
+        }
     }
 
     private fun plainJpeg(): ByteArray {

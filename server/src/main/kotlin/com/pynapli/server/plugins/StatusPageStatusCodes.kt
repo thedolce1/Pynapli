@@ -440,7 +440,8 @@ internal fun mediaStatusFor(code: String): HttpStatusCode =
     when (code) {
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "MEDIA_UPLOAD_ALREADY_COMPLETED" -> HttpStatusCode.Conflict
-        // SEC-3: the local create-only PUT (GCS answers 412 itself; the client treats both as stored).
+        // SEC-3: the local create-only PUT (GCS answers 412 itself). Both signers list
+        // x-goog-if-generation-match: 0 in uploadHeaders, so the client treats either 412 as stored.
         "MEDIA_UPLOAD_ALREADY_STORED" -> HttpStatusCode.PreconditionFailed
         // SEC-3: an unsigned/expired local media URL, or a PUT that doesn't match its signature.
         "MEDIA_URL_NOT_AUTHORIZED" -> HttpStatusCode.Forbidden

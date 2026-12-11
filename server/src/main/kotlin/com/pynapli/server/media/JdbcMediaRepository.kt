@@ -28,6 +28,13 @@ class JdbcMediaRepository(
 
     override suspend fun clearUploadObjectKey(mediaAssetId: UUID): Boolean = dataSource.clearMediaUploadObjectKey(mediaAssetId)
 
+    override suspend fun claimContentCheck(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): Boolean = dataSource.claimMediaContentCheck(ownerUserId, mediaAssetId)
+
+    override suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean = dataSource.releaseMediaContentCheck(mediaAssetId)
+
     override suspend fun ensureAlbum(
         ownerUserId: UUID,
         kind: String,
