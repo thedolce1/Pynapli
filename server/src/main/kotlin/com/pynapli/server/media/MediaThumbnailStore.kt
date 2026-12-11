@@ -68,7 +68,7 @@ class GcsMediaThumbnailStore(
     private val signedUrlFactory: GcsV4SignedUrlFactory,
     private val httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
     private val requestTimeout: Duration = Duration.ofSeconds(20),
-    private val maxOriginalBytes: Long = MAX_ORIGINAL_BYTES,
+    private val maxOriginalBytes: Long = MEDIA_THUMBNAIL_MAX_ORIGINAL_BYTES,
 ) : MediaThumbnailStore {
     override fun supports(storageProvider: String): Boolean = storageProvider.equals("gcs", ignoreCase = true)
 
@@ -82,18 +82,10 @@ class GcsMediaThumbnailStore(
                     objectKey = source.storageObjectKey,
                     ttl = Duration.ofMinutes(1),
                 )
-            val request =
-                HttpRequest
-                    .newBuilder()
-                    .uri(URI.create(signed.url))
-                    .timeout(requestTimeout)
-                    .GET()
-                    .build()
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
-            if (response.statusCode() !in 200..299) throw IOException("original read returned HTTP ${response.statusCode()}")
-            val body = response.body()
-            if (body.size > maxOriginalBytes) throw IOException("original too large")
-            body
+            // SEC-3 finding 30: never buffer the whole object first. A Content-Length over the cap
+            // aborts before the body is read, and the stream is cut at the cap + 1 either way. Both
+            // throw IOException subtypes, so the generator counts an attempt and gives up after a few.
+            httpClient.getBounded(signed.url, requestTimeout, maxOriginalBytes)
         }
     }
 
@@ -178,20 +170,24 @@ class GcsMediaThumbnailStore(
         }
     }
 
-    private companion object {
-        // Album photos are images capped well below this; it only bounds a hostile row.
-        const val MAX_ORIGINAL_BYTES = 30L * 1024 * 1024
-    }
 }
+
+// Album photos are images capped well below this (and the signed upload URL enforces the image cap
+// since SEC-3); it only bounds a hostile or legacy row.
+internal const val MEDIA_THUMBNAIL_MAX_ORIGINAL_BYTES = 30L * 1024 * 1024
 
 /** Local/test storage: the thumbnail and card sit next to the upload as `{assetId}.thumb.jpg` / `{assetId}.card.jpg`. */
 class LocalMediaThumbnailStore(
     private val storage: LocalMediaUploadStorage,
+    private val maxOriginalBytes: Long = MEDIA_THUMBNAIL_MAX_ORIGINAL_BYTES,
 ) : MediaThumbnailStore {
     override fun supports(storageProvider: String): Boolean = true
 
     override suspend fun readOriginal(source: ThumbnailSource): ByteArray =
         withContext(Dispatchers.IO) {
+            // Size first (finding 30), then the bytes.
+            val size = storage.servedSize(source.mediaAssetId) ?: throw IOException("original missing")
+            if (size > maxOriginalBytes) throw MediaObjectTooLargeException()
             runCatching { storage.loadUpload(source.mediaAssetId.toString()).bytes }
                 .getOrElse { throw IOException("original missing") }
         }

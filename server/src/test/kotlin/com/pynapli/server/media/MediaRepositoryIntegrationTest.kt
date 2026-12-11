@@ -39,7 +39,7 @@ class MediaRepositoryIntegrationTest {
         runBlocking {
             val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000301")
             val repository = JdbcMediaRepository(dataSource)
-            val cleanup = JdbcMediaCleanupRepository(dataSource)
+            val cleanup = JdbcMediaCleanupRepository(dataSource, RecordingPurgeDeleter())
             dataSource.insertUser(ownerId)
 
             val abandoned =
@@ -75,7 +75,7 @@ class MediaRepositoryIntegrationTest {
             // purge must not delete the row until the reconciler retired that object.
             val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000302")
             val repository = JdbcMediaRepository(dataSource)
-            val cleanup = JdbcMediaCleanupRepository(dataSource)
+            val cleanup = JdbcMediaCleanupRepository(dataSource, RecordingPurgeDeleter())
             dataSource.insertUser(ownerId)
             val rejected =
                 repository.createAsset(ownerId, sampleAssetCreate(ownerId, "rejected-card"), { UUID.fromString("20000000-0000-0000-0000-000000000311") })
@@ -114,6 +114,103 @@ class MediaRepositoryIntegrationTest {
             assertFalse(assetExists(softDeleted.mediaAssetId))
         }
 
+    @Test
+    fun sec3PurgeDeletesEveryStorageObjectBeforeTheRowAndRetriesAFailedDelete() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000303")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val abandonedId = UUID.fromString("20000000-0000-0000-0000-000000000321")
+            val deletedId = UUID.fromString("20000000-0000-0000-0000-000000000322")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "staged-abandoned").copy(storageObjectKey = "media/$abandonedId", uploadObjectKey = "uploads/$abandonedId"),
+                { abandonedId },
+            )
+            repository.createAsset(ownerId, sampleAssetCreate(ownerId, "deleted").copy(storageObjectKey = "media/$deletedId"), { deletedId })
+            dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", deletedId)
+            val cutoff = Instant.now().plus(Duration.ofHours(1))
+
+            // Storage is down: nothing is removed, nothing is orphaned.
+            val failing = RecordingPurgeDeleter(succeed = false)
+            val held = JdbcMediaCleanupRepository(dataSource, failing).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertEquals(0, held.total)
+            assertTrue(assetExists(abandonedId))
+            assertTrue(assetExists(deletedId))
+
+            // Storage is back: every object goes, then the rows.
+            val deleter = RecordingPurgeDeleter()
+            val purged = JdbcMediaCleanupRepository(dataSource, deleter).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertEquals(1, purged.abandonedUploads)
+            assertEquals(1, purged.softDeletedAssets)
+            assertFalse(assetExists(abandonedId))
+            assertFalse(assetExists(deletedId))
+            assertEquals(
+                setOf("media/$abandonedId", "uploads/$abandonedId", "media/$deletedId"),
+                deleter.deletedKeys.toSet(),
+            )
+        }
+
+    @Test
+    fun sec3AStagedImageCanOnlyBeApprovedOnceItsCleanCopyIsRecorded() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000304")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000331")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "staged").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+            repository.markAssetUploaded(ownerId, id)
+
+            assertNull(repository.markAssetReadyApproved(ownerId, id), "an unverified staged image must never be approved")
+
+            assertTrue(repository.recordContentVerified(ownerId, id, "image/jpeg", 2_000, 640, 480))
+            val approved = assertNotNull(repository.markAssetReadyApproved(ownerId, id))
+            assertEquals("approved", approved.moderationStatus)
+            assertEquals("image/jpeg", approved.contentType)
+            assertEquals(2_000L, approved.byteSize)
+            // A retried record changes nothing.
+            assertFalse(repository.recordContentVerified(ownerId, id, "image/png", 9, 1, 1))
+        }
+
+    @Test
+    fun sec3ARefusedUploadIsRemovedAndNeverApprovable() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000305")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000341")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "refused").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+
+            assertTrue(repository.markContentRejected(ownerId, id))
+            val row = assertNotNull(repository.findContentCheck(ownerId, id))
+            assertEquals("failed", row.processingStatus)
+            assertEquals("removed", row.moderationStatus)
+            assertNull(repository.markAssetReadyApproved(ownerId, id))
+        }
+
+    private class RecordingPurgeDeleter(
+        private val succeed: Boolean = true,
+    ) : MediaObjectDeleter {
+        val deletedKeys = mutableListOf<String>()
+
+        override suspend fun delete(
+            storageProvider: String,
+            storageBucket: String,
+            storageObjectKey: String,
+            mediaAssetId: UUID,
+        ): Boolean {
+            if (succeed) deletedKeys += storageObjectKey
+            return succeed
+        }
+    }
     private fun DataSource.execute(
         sql: String,
         mediaAssetId: UUID,

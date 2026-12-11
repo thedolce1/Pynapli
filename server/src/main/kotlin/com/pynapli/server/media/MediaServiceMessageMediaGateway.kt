@@ -24,6 +24,8 @@ class MediaServiceMessageMediaGateway(
     private val rateLimitService: RateLimitService? = null,
     // Chat photos reach the scanner only when private-media scanning is enabled.
     private val scanScope: MediaScanScope = MediaScanScope(),
+    // SEC-3 finding 29: the recipient only ever gets the server's metadata-free re-encode.
+    private val contentVerifier: MediaContentVerifier = MediaContentVerifier.NO_STORE,
 ) : MessageMediaGateway {
     override suspend fun createUploadSlot(
         ownerUserId: UUID,
@@ -42,10 +44,14 @@ class MediaServiceMessageMediaGateway(
         val mediaAssetId = UUID.randomUUID()
         val destination =
             uploadSigner.createUploadDestination(
-                ownerUserId = ownerUserId,
-                mediaAssetId = mediaAssetId,
-                albumKind = MESSAGE_MEDIA_KIND,
-                contentType = contentType,
+                MediaUploadSpec(
+                    ownerUserId = ownerUserId,
+                    mediaAssetId = mediaAssetId,
+                    albumKind = MESSAGE_MEDIA_KIND,
+                    contentType = contentType,
+                    maxBytes = MEDIA_IMAGE_MAX_BYTES,
+                    staged = true,
+                ),
             )
         repository.createAsset(
             ownerUserId = ownerUserId,
@@ -60,6 +66,7 @@ class MediaServiceMessageMediaGateway(
                     pixelWidth = request.pixelWidth,
                     pixelHeight = request.pixelHeight,
                     intendedAlbumKind = MESSAGE_MEDIA_KIND,
+                    uploadObjectKey = destination.uploadObjectKey,
                 ),
             assetIdFactory = { mediaAssetId },
         )
@@ -84,6 +91,9 @@ class MediaServiceMessageMediaGateway(
             return asset.toPrepared()
         }
 
+        // SEC-3: check the bytes and write the clean copy before the photo can be approved or sent. A
+        // refused file throws (the send fails with the reason); a transient storage error too.
+        contentVerifier.verify(senderUserId, mediaAssetId)
         repository.markAssetUploaded(senderUserId, mediaAssetId)
         // Chat photos are private 1:1 content; only a SEVERE (safety/legal) hit refuses the send. By
         // default they are not scanned at all (no third-party scanner sees them) and send as before.
@@ -112,6 +122,7 @@ class MediaServiceMessageMediaGateway(
     private companion object {
         private val logger = LoggerFactory.getLogger(MediaServiceMessageMediaGateway::class.java)
         private const val MESSAGE_MEDIA_KIND = "message"
-        private val IMAGE_CONTENT_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+        // No WebP (SEC-3): the server re-encode reads JPEG and PNG only.
+        private val IMAGE_CONTENT_TYPES = setOf("image/jpeg", "image/png")
     }
 }

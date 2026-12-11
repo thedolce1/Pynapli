@@ -28,9 +28,11 @@ internal suspend fun DataSource.createMediaAsset(
                         byte_size,
                         pixel_width,
                         pixel_height,
-                        intended_album_kind
+                        intended_album_kind,
+                        upload_object_key,
+                        content_check_required
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id,
                               owner_user_id,
                               media_type,
@@ -59,6 +61,9 @@ internal suspend fun DataSource.createMediaAsset(
                     create.pixelWidth?.let { statement.setInt(9, it) } ?: statement.setNull(9, Types.INTEGER)
                     create.pixelHeight?.let { statement.setInt(10, it) } ?: statement.setNull(10, Types.INTEGER)
                     create.intendedAlbumKind?.let { statement.setString(11, it) } ?: statement.setNull(11, Types.VARCHAR)
+                    create.uploadObjectKey?.let { statement.setString(12, it) } ?: statement.setNull(12, Types.VARCHAR)
+                    // SEC-3: a staged image can't be approved until its clean copy exists.
+                    statement.setBoolean(13, create.uploadObjectKey != null && create.mediaType == "image")
                     statement.executeQuery().use { rs ->
                         rs.next()
                         rs.toMediaAssetRecord()

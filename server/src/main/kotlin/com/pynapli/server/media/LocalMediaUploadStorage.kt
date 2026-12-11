@@ -15,20 +15,78 @@ class LocalMediaUploadStorage(
 ) {
     private val rootDirectory = rootDirectory.toAbsolutePath().normalize()
 
+    /**
+     * Stores an upload. [staged] (SEC-3): the raw bytes go to a private staging file that no route
+     * serves; [MediaContentVerifier] reads it, writes the clean copy with [saveClean] and deletes it.
+     * [createOnly] mirrors the GCS `x-goog-if-generation-match: 0` precondition: an existing file is
+     * never overwritten (the local PUT route always asks for it).
+     */
     fun saveUpload(
         mediaAssetIdText: String,
         contentType: String?,
         bytes: ByteArray,
+        staged: Boolean = false,
+        createOnly: Boolean = false,
     ): LocalMediaUploadRecord {
         val mediaAssetId = mediaAssetIdText.toUuidOrThrow()
         if (bytes.isEmpty()) throw MediaException("INVALID_MEDIA_BYTE_SIZE")
         if (bytes.size > MEDIA_VIDEO_MAX_BYTES) throw MediaException("MEDIA_FILE_TOO_LARGE")
 
-        val assetDirectory = rootDirectory.resolve(mediaAssetId.toString().take(2)).normalize()
-        Files.createDirectories(assetDirectory)
+        val paths = mediaAssetId.localPaths()
+        Files.createDirectories(paths.dataPath.parent)
+        if (staged) {
+            if (createOnly && Files.exists(paths.stagedPath)) throw MediaException("MEDIA_UPLOAD_ALREADY_STORED")
+            Files.write(paths.stagedPath, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
+            return LocalMediaUploadRecord(mediaAssetId, paths.stagedPath, paths.metadataPath, bytes.size)
+        }
+        if (createOnly && Files.exists(paths.dataPath)) throw MediaException("MEDIA_UPLOAD_ALREADY_STORED")
+        return writeServed(mediaAssetId, contentType, bytes)
+    }
 
-        val dataPath = assetDirectory.resolve("$mediaAssetId.bin")
-        val metadataPath = assetDirectory.resolve("$mediaAssetId.meta")
+    /** SEC-3: the server-made clean copy, served from the asset's normal file. Overwrites. */
+    fun saveClean(
+        mediaAssetId: UUID,
+        contentType: String,
+        bytes: ByteArray,
+    ): LocalMediaUploadRecord {
+        Files.createDirectories(mediaAssetId.localPaths().dataPath.parent)
+        return writeServed(mediaAssetId, contentType, bytes)
+    }
+
+    /** Size of the staged upload, or null when there is none. Read before [loadStaged]. */
+    fun stagedSize(mediaAssetId: UUID): Long? = mediaAssetId.localPaths().stagedPath.takeIf { Files.exists(it) }?.let(Files::size)
+
+    fun loadStaged(mediaAssetId: UUID): ByteArray {
+        val path = mediaAssetId.localPaths().stagedPath
+        if (!Files.exists(path)) throw MediaException("MEDIA_ASSET_NOT_FOUND")
+        return Files.readAllBytes(path)
+    }
+
+    fun deleteStaged(mediaAssetId: UUID) {
+        Files.deleteIfExists(mediaAssetId.localPaths().stagedPath)
+    }
+
+    /** The first [count] bytes of the served file, or null when there is none. */
+    fun readServedHead(
+        mediaAssetId: UUID,
+        count: Int,
+    ): ByteArray? {
+        val path = mediaAssetId.localPaths().dataPath
+        if (!Files.exists(path)) return null
+        return Files.newInputStream(path).use { it.readNBytes(count) }
+    }
+
+    /** Size of the served file, or null when there is none. Read before loading it (finding 30). */
+    fun servedSize(mediaAssetId: UUID): Long? = mediaAssetId.localPaths().dataPath.takeIf { Files.exists(it) }?.let(Files::size)
+
+    private fun writeServed(
+        mediaAssetId: UUID,
+        contentType: String?,
+        bytes: ByteArray,
+    ): LocalMediaUploadRecord {
+        val paths = mediaAssetId.localPaths()
+        val dataPath = paths.dataPath
+        val metadataPath = paths.metadataPath
         Files.write(dataPath, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
         Files.writeString(
             metadataPath,
@@ -79,9 +137,10 @@ class LocalMediaUploadStorage(
         )
     }
 
-    /** Removes a stored upload, its metadata, its grid thumbnail and card rendition; a missing file is not an error. */
+    /** Removes a stored upload (staged and served), its metadata, its grid thumbnail and card rendition; a missing file is not an error. */
     fun deleteUpload(mediaAssetId: UUID) {
         val paths = mediaAssetId.localPaths()
+        Files.deleteIfExists(paths.stagedPath)
         Files.deleteIfExists(paths.dataPath)
         Files.deleteIfExists(paths.metadataPath)
         Files.deleteIfExists(paths.thumbnailPath)
@@ -132,6 +191,7 @@ class LocalMediaUploadStorage(
         val assetDirectory = rootDirectory.resolve(toString().take(2)).normalize()
         return LocalMediaUploadPaths(
             dataPath = assetDirectory.resolve("$this.bin"),
+            stagedPath = assetDirectory.resolve("$this.staged.bin"),
             metadataPath = assetDirectory.resolve("$this.meta"),
             thumbnailPath = assetDirectory.resolve("$this.thumb.jpg"),
             cardPath = assetDirectory.resolve("$this.card.jpg"),
@@ -169,6 +229,7 @@ data class LocalMediaUploadContent(
 
 private data class LocalMediaUploadPaths(
     val dataPath: Path,
+    val stagedPath: Path,
     val metadataPath: Path,
     val thumbnailPath: Path,
     val cardPath: Path,

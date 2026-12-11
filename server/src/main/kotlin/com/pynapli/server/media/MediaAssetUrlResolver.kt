@@ -27,25 +27,39 @@ class LocalMediaAssetUrlResolver(
     // response like production's signed URLs do (PYNAPLI_MEDIA_LOCAL_URL_CHURN). The route ignores it.
     private val churnUrls: Boolean = false,
     private val clock: java.time.Clock = java.time.Clock.systemUTC(),
+    // SEC-3 finding 9: signs every URL (asset, rendition, expiry). Always set by the server wiring; the
+    // local routes refuse unsigned requests. Null only in unit tests that compare URL shapes.
+    private val urlSigner: LocalMediaUrlSigner? = null,
 ) : MediaAssetUrlResolver {
-    private fun churn(url: String): String = if (churnUrls) "$url?v=${clock.instant().epochSecond}" else url
+    private fun finish(
+        url: String,
+        mediaAssetId: UUID,
+        rendition: String,
+    ): String {
+        val query =
+            listOfNotNull(
+                urlSigner?.signGet(mediaAssetId, rendition),
+                if (churnUrls) "v=${clock.instant().epochSecond}" else null,
+            )
+        return if (query.isEmpty()) url else "$url?${query.joinToString("&")}"
+    }
 
     // Prefer the per-request host (set by configureRequestMediaBaseUrl) so the emulator, a physical
     // device, and localhost each get a media URL they can actually reach; fall back to the static
     // configured base outside a request (background jobs / tests).
     override fun publicContentUrl(mediaAssetId: UUID): String {
         val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
-        return churn("$base/v1/media/uploads/local/$mediaAssetId")
+        return finish("$base/v1/media/uploads/local/$mediaAssetId", mediaAssetId, LocalMediaUrlSigner.RENDITION_ORIGINAL)
     }
 
     override fun thumbnailContentUrl(mediaAssetId: UUID): String {
         val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
-        return churn("$base/v1/media/uploads/local/$mediaAssetId/thumb")
+        return finish("$base/v1/media/uploads/local/$mediaAssetId/thumb", mediaAssetId, LocalMediaUrlSigner.RENDITION_THUMBNAIL)
     }
 
     override fun cardContentUrl(mediaAssetId: UUID): String {
         val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
-        return churn("$base/v1/media/uploads/local/$mediaAssetId/card")
+        return finish("$base/v1/media/uploads/local/$mediaAssetId/card", mediaAssetId, LocalMediaUrlSigner.RENDITION_CARD)
     }
 }
 

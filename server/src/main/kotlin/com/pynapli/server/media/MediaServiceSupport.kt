@@ -13,7 +13,9 @@ internal val MEDIA_ALBUM_KINDS = setOf("profile", "private")
 internal val MEDIA_TYPES = setOf("image", "video")
 internal val MEDIA_CONTENT_TYPES =
     mapOf(
-        "image" to setOf("image/jpeg", "image/png", "image/webp"),
+        // SEC-3: no WebP. Every image is re-encoded server-side with the JDK's ImageIO, which decodes
+        // JPEG and PNG only; the apps re-encode whatever was picked to JPEG before upload.
+        "image" to setOf("image/jpeg", "image/png"),
         "video" to setOf("video/mp4", "video/quicktime"),
     )
 

@@ -241,6 +241,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         authService = dependencies.authService,
         mediaService = dependencies.mediaService,
         localUploadStorage = dependencies.localMediaUploadStorage,
+        localUrlSigner = dependencies.localMediaUrlSigner,
     )
     configureSafetyRoutes(
         authService = dependencies.authService,
