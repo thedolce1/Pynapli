@@ -12,19 +12,22 @@ internal class InMemoryAdminMfaAttemptStore(
     val failures = mutableMapOf<String, Long>()
     val lastSteps = mutableMapOf<String, Long>()
 
-    override suspend fun failureCount(actorId: String): Long {
+    override suspend fun reserveAttempt(
+        actorId: String,
+        maxAttempts: Long,
+        windowSeconds: Long,
+    ): Boolean {
         failIfDown()
-        return failures[actorId] ?: 0L
+        val count = failures[actorId] ?: 0L
+        if (count >= maxAttempts) return false
+        failures[actorId] = count + 1
+        return true
     }
 
-    override suspend fun recordFailure(
-        actorId: String,
-        windowSeconds: Long,
-    ): Long {
+    override suspend fun releaseAttempt(actorId: String) {
         failIfDown()
-        val count = (failures[actorId] ?: 0L) + 1
-        failures[actorId] = count
-        return count
+        val count = failures[actorId] ?: 0L
+        if (count > 0) failures[actorId] = count - 1
     }
 
     override suspend fun claimStep(

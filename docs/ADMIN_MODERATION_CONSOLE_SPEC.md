@@ -35,7 +35,10 @@ is **no console UI** and none is planned now; operators call `/v1/admin/*` direc
     (`ADMIN_MFA_CODE_REUSED`, 403). One code buys one sensitive action; the next waits for the next
     30-second code.
   - **Lockout:** 5 wrong codes in 15 minutes lock the actor (`ADMIN_MFA_LOCKED`, 429) until the window
-    ends, even with a right code. A missing code or a replay is not counted. Logs name the actor only.
+    ends, even with a right code. Each presented code reserves an attempt atomically before the
+    compare and a right code gives it back, so parallel guesses can't pass the cap; a missing code or
+    a replay is not counted. Logs name the actor only. Anyone holding the token can lock a named admin
+    out for 15 minutes this way (accepted trade-off).
   - **Fail closed:** if Redis is unreachable, staging/production refuse (`ADMIN_MFA_UNAVAILABLE`,
     503); local/test fall back to the stateless check.
   - Gate order on the newly gated routes: token, configured actor, senior role, reason, then MFA, so

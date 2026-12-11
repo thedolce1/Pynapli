@@ -138,12 +138,14 @@ data class ServerConfig(
     // (PYNAPLI_TRAVEL_REGION_POLICY). Empty: no destination needs anything extra.
     val travelRegionPolicy: String? = null,
     val adminApiToken: String? = null,
-    // Optional admin role map (PYNAPLI_ADMIN_ROLES = "id:role,id:role"). When empty, role enforcement
-    // is off and every authenticated admin is treated as senior (pre-roles behavior). When set, an
-    // unmapped actor defaults to operator (least privilege) and sensitive actions require senior.
+    // Admin role map (PYNAPLI_ADMIN_ROLES = "id:role,id:role"). When empty (local dev only; staging and
+    // production refuse to boot without it, SEC-2), role enforcement is off and every authenticated
+    // admin is treated as senior. When set, X-Admin-Id must be a listed actor and sensitive actions
+    // require senior.
     val adminRoles: Map<String, String> = emptyMap(),
-    // Step-up MFA for sensitive admin actions. When enforced, those endpoints require a valid TOTP
-    // code (X-Admin-MFA) for the actor's base32 secret. Off by default (local/dev/test unaffected).
+    // Step-up MFA for sensitive admin actions. When enforced, those endpoints require a valid,
+    // single-use TOTP code (X-Admin-MFA) for the actor's base32 secret. Off by default locally;
+    // required in staging/production with a secret for every configured actor (SEC-2).
     val adminMfaEnforced: Boolean = false,
     val adminMfaSecrets: Map<String, String> = emptyMap(),
     // App Check boundary: when true, state-changing requests must carry a verified

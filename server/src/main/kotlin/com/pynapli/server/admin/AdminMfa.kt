@@ -112,11 +112,11 @@ object AdminTotp {
 }
 
 /**
- * Pure step-up decision: satisfied when MFA is not enforced, or when [code] is a valid current TOTP
- * for the actor's configured secret. Kept separate from the call extension so the policy is
- * unit-testable without a running pipeline.
+ * Stateless step-up check: satisfied when MFA is not enforced, or when [code] is a valid current TOTP
+ * for the actor's configured secret. Routes must use [requireAdminMfa] / [AdminMfaGuard] instead, which
+ * add replay protection and lockout (SEC-2); this stays for the policy's unit tests.
  */
-fun adminMfaSatisfied(
+internal fun adminMfaSatisfied(
     config: ServerConfig,
     actorId: String,
     code: String?,
@@ -142,17 +142,23 @@ suspend fun ApplicationCall.requireAdminMfa(
 
 /**
  * Remembers admin TOTP use per actor (SEC-2): the last accepted time-step, so a code is accepted once,
- * and a failure count per window, so guessing locks the actor out. Backed by Redis in the server.
+ * and an attempt count per window, so guessing locks the actor out. Backed by Redis in the server.
  */
 interface AdminMfaAttemptStore {
-    /** Wrong codes counted for [actorId] in the current window. */
-    suspend fun failureCount(actorId: String): Long
-
-    /** Counts one wrong code; the window starts at the first failure and lasts [windowSeconds]. */
-    suspend fun recordFailure(
+    /**
+     * Atomically reserves one attempt for [actorId]: false when [maxAttempts] are already counted in
+     * the current window (locked out), else counts one and returns true. The window starts at the
+     * first counted attempt and lasts [windowSeconds]. Reserving before the compare means parallel
+     * guesses can't slip past the cap.
+     */
+    suspend fun reserveAttempt(
         actorId: String,
+        maxAttempts: Long,
         windowSeconds: Long,
-    ): Long
+    ): Boolean
+
+    /** Gives back a reserved attempt (the code was right), never going below zero. */
+    suspend fun releaseAttempt(actorId: String)
 
     /**
      * Atomically accepts [step] when it is above the last accepted step for [actorId] (and stores it
@@ -170,9 +176,10 @@ interface AdminMfaAttemptStore {
  * - off unless `PYNAPLI_ADMIN_MFA_ENFORCED=true`;
  * - a missing code, or an actor without a configured secret, is refused (`ADMIN_MFA_REQUIRED`) and not
  *   counted;
- * - an actor with [MAX_FAILURES] wrong codes in [FAILURE_WINDOW_SECONDS] is locked out
- *   (`ADMIN_MFA_LOCKED`) until the window ends, even with a right code;
- * - a wrong code counts one failure (`ADMIN_MFA_REQUIRED`);
+ * - every presented code first reserves an attempt atomically; an actor with [MAX_FAILURES] wrong
+ *   codes in [FAILURE_WINDOW_SECONDS] is locked out (`ADMIN_MFA_LOCKED`) until the window ends, even
+ *   with a right code;
+ * - a wrong code keeps its reserved attempt (`ADMIN_MFA_REQUIRED`); a right one gives it back;
  * - a right code is accepted once: a code at or below the actor's last accepted time-step is refused
  *   (`ADMIN_MFA_CODE_REUSED`), so one code buys one sensitive action and the next waits for the next
  *   30-second code.
@@ -194,22 +201,19 @@ class AdminMfaGuard(
         val secret = config.adminMfaSecrets[actorId] ?: throw ModerationException("ADMIN_MFA_REQUIRED")
         val presented = code?.trim()?.takeIf { it.isNotEmpty() } ?: throw ModerationException("ADMIN_MFA_REQUIRED")
 
-        val failures = guarded { store.failureCount(actorId) }
-        if (failures != null && failures >= MAX_FAILURES) {
+        // Reserve the attempt before comparing (SEC-1's pattern): a wrong code keeps it, a right one
+        // gives it back, so only wrong codes count and a burst of parallel guesses can't pass the cap.
+        if (guarded { store.reserveAttempt(actorId, MAX_FAILURES, FAILURE_WINDOW_SECONDS) } == false) {
             logger.warn("Admin MFA refused: actor {} is locked out after repeated wrong codes", actorId)
             throw ModerationException("ADMIN_MFA_LOCKED")
         }
 
         val step = AdminTotp.matchingStep(secret, presented, nowSeconds())
         if (step == null) {
-            val counted = guarded { store.recordFailure(actorId, FAILURE_WINDOW_SECONDS) }
-            if (counted != null && counted >= MAX_FAILURES) {
-                logger.warn("Admin MFA lockout: actor {} reached {} wrong codes", actorId, MAX_FAILURES)
-            } else {
-                logger.warn("Admin MFA wrong code for actor {}", actorId)
-            }
+            logger.warn("Admin MFA wrong code for actor {}", actorId)
             throw ModerationException("ADMIN_MFA_REQUIRED")
         }
+        guarded { store.releaseAttempt(actorId) }
 
         if (guarded { store.claimStep(actorId, step, STEP_MEMORY_SECONDS) } == false) {
             logger.warn("Admin MFA code reuse refused for actor {}", actorId)
@@ -244,23 +248,30 @@ class AdminMfaGuard(
 class RedisAdminMfaAttemptStore(
     private val redisCache: RedisCache,
 ) : AdminMfaAttemptStore {
-    override suspend fun failureCount(actorId: String): Long =
-        withContext(Dispatchers.IO) {
-            redisCache.commands.get(failureKey(actorId))?.toLongOrNull() ?: 0L
-        }
-
-    override suspend fun recordFailure(
+    override suspend fun reserveAttempt(
         actorId: String,
+        maxAttempts: Long,
         windowSeconds: Long,
-    ): Long =
+    ): Boolean =
         withContext(Dispatchers.IO) {
             redisCache.commands.eval<Long>(
-                RECORD_FAILURE_SCRIPT,
+                RESERVE_ATTEMPT_SCRIPT,
                 ScriptOutputType.INTEGER,
-                arrayOf(failureKey(actorId)),
+                arrayOf(attemptKey(actorId)),
+                maxAttempts.toString(),
                 windowSeconds.toString(),
+            ) == 1L
+        }
+
+    override suspend fun releaseAttempt(actorId: String) {
+        withContext(Dispatchers.IO) {
+            redisCache.commands.eval<Long>(
+                RELEASE_ATTEMPT_SCRIPT,
+                ScriptOutputType.INTEGER,
+                arrayOf(attemptKey(actorId)),
             )
         }
+    }
 
     override suspend fun claimStep(
         actorId: String,
@@ -277,18 +288,31 @@ class RedisAdminMfaAttemptStore(
             ) == 1L
         }
 
-    private fun failureKey(actorId: String) = "admin_mfa:failures:$actorId"
+    private fun attemptKey(actorId: String) = "admin_mfa:attempts:$actorId"
 
     private fun stepKey(actorId: String) = "admin_mfa:last_step:$actorId"
 
     private companion object {
-        val RECORD_FAILURE_SCRIPT =
+        val RESERVE_ATTEMPT_SCRIPT =
             """
-            local count = redis.call('INCR', KEYS[1])
-            if count == 1 or redis.call('TTL', KEYS[1]) < 0 then
-                redis.call('EXPIRE', KEYS[1], ARGV[1])
+            local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if count >= tonumber(ARGV[1]) then
+                return 0
             end
-            return count
+            count = redis.call('INCR', KEYS[1])
+            if count == 1 or redis.call('TTL', KEYS[1]) < 0 then
+                redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+            end
+            return 1
+            """.trimIndent()
+
+        val RELEASE_ATTEMPT_SCRIPT =
+            """
+            local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if count > 0 then
+                redis.call('DECR', KEYS[1])
+            end
+            return 1
             """.trimIndent()
 
         val CLAIM_STEP_SCRIPT =

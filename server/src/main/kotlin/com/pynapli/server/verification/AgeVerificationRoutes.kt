@@ -6,6 +6,7 @@ import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.config.ServerConfig
+import com.pynapli.server.moderation.ModerationException
 import com.pynapli.server.moderation.requireAdminActor
 import com.pynapli.server.moderation.requiredAdminReason
 import com.pynapli.shared.network.dto.AgeVerificationCallbackRequestDto
@@ -70,6 +71,8 @@ fun Application.configureAgeVerificationAdminRoutes(
         route("/v1/admin/verification/age") {
             post("/{verificationId}/review") {
                 val actor = call.requireAdminActor(adminApiToken, config)
+                // The audit row's actor column takes 2-120 characters; refuse here rather than fail the review.
+                if (actor.actorId.length !in 2..120) throw ModerationException("INVALID_ADMIN_ACTOR")
                 requireSeniorAdmin(config, actor.actorId)
                 val headerReason = call.requiredAdminReason()
                 call.requireAdminMfa(adminMfaGuard, actor.actorId)
