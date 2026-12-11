@@ -152,6 +152,7 @@ To provision:
   15 minutes. If Redis is down, sensitive admin calls are refused (503) rather than skipping the check.
 
 Startup names what is missing: `ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_REQUIRED`,
+`ADMIN_ROLES_INVALID` (with the admin ids whose role is not `senior`/`operator`), `ADMIN_SENIOR_REQUIRED`,
 `ADMIN_MFA_SECRETS_REQUIRED` (with the admin ids that lack a usable secret).
 
 ## Step 7: Cloud Run service account + IAM
