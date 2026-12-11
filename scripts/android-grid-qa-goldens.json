@@ -127,13 +127,10 @@
         "Request failed"
       ],
       "image": {
+        "secureSurface": true,
         "minWidth": 720,
         "minHeight": 1280,
-        "minDarkRatio": 0.55,
-        "maxBrightRatio": 0.14,
-        "minNonBlackRatio": 0.2,
-        "minAccentYellowRatio": 0.0001,
-        "minColorBucketCount": 10
+        "maxNonBlackRatio": 0.03
       }
     },
     "gridReturnFromProfile": {

@@ -27,11 +27,10 @@
       "requiredTexts": ["Kai", "Message", "Spark"],
       "forbiddenTexts": ["Request failed", "Illegal input", "Exception"],
       "image": {
+        "secureSurface": true,
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
-        "maxBrightRatio": 0.40,
-        "minColorBucketCount": 10
+        "maxNonBlackRatio": 0.03
       }
     },
     "messageSent": {

@@ -87,6 +87,8 @@ function Assert-ImageSignature {
         minDarkRatio = "darkRatio"
         maxBrightRatio = "brightRatio"
         minNonBlackRatio = "nonBlackRatio"
+        # Screen-protected (FLAG_SECURE) surfaces capture as black: their stage asserts that instead.
+        maxNonBlackRatio = "nonBlackRatio"
         minAccentYellowRatio = "accentYellowRatio"
         minColorBucketCount = "colorBucketCount"
     }
