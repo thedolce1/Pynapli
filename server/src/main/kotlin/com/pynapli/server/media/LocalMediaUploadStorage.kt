@@ -102,7 +102,7 @@ class LocalMediaUploadStorage(
         bytes: ByteArray,
         createOnly: Boolean,
     ) {
-        val options: Array<OpenOption> = if (createOnly) arrayOf(CREATE_NEW, WRITE) else arrayOf(CREATE, TRUNCATE_EXISTING, WRITE)
+        val options = if (createOnly) arrayOf<OpenOption>(CREATE_NEW, WRITE) else arrayOf<OpenOption>(CREATE, TRUNCATE_EXISTING, WRITE)
         Files.write(path, bytes, *options)
     }
 
