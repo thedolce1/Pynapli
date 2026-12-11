@@ -169,6 +169,7 @@ class MediaContentVerifierTest {
                     offset: Int,
                     length: Int,
                 ): Int {
+                    if (length == 0) return 0
                     val allowed = (maxBytes + 1 - served).toInt()
                     check(allowed > 0) { "read past the cap" }
                     val count = minOf(length, allowed)
@@ -183,7 +184,7 @@ class MediaContentVerifierTest {
     }
 
     @Test
-    fun aSecondConcurrentCheckNeitherReadsNorWrites() =
+    fun aSecondConcurrentCheckNeitherReadsNorWrites(): Unit =
         runBlocking {
             storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
             val repository = FakeContentCheckRepository(stagedRow())
@@ -210,7 +211,7 @@ class MediaContentVerifierTest {
         }
 
     @Test
-    fun theCleanCopyWriteIsCreateOnlyAndAnExistingCopyIsRecordedNotReplaced() =
+    fun theCleanCopyWriteIsCreateOnlyAndAnExistingCopyIsRecordedNotReplaced(): Unit =
         runBlocking {
             // An earlier check of this same staged upload wrote the clean copy and crashed before recording.
             storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
@@ -328,13 +329,23 @@ class MediaContentVerifierTest {
     }
 
     @Test
-    fun theLocalThumbnailStoreChecksTheSizeBeforeLoading() =
+    fun theLocalThumbnailStoreChecksTheSizeBeforeLoading(): Unit =
         runBlocking {
-            storage.saveUpload(assetId.toString(), "image/jpeg", ByteArray(5_000) { 1 })
-            val store = LocalMediaThumbnailStore(storage, maxOriginalBytes = 1_000)
+            var opens = 0
+            val counted =
+                LocalMediaUploadStorage(
+                    root,
+                    openRead = { path ->
+                        opens++
+                        Files.newInputStream(path)
+                    },
+                )
+            counted.saveUpload(assetId.toString(), "image/jpeg", ByteArray(5_000) { 1 })
+            val store = LocalMediaThumbnailStore(counted, maxOriginalBytes = 1_000)
             assertFailsWith<MediaObjectTooLargeException> {
                 store.readOriginal(ThumbnailSource(assetId, "local", "b", mediaObjectKey(assetId), byteSize = 10))
             }
+            assertEquals(0, opens, "the original was never opened, let alone loaded")
         }
 
     private fun verifier(repository: FakeContentCheckRepository) =
@@ -368,6 +379,7 @@ class MediaContentVerifierTest {
         var recordedSize: Long? = null
         var rejected = false
         var stagedKeyCleared = false
+
         /** False: another check holds every row's claim. */
         var claimAvailable = true
         var rowAfterClaimRefused: MediaContentCheckRow? = null
