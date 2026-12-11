@@ -160,4 +160,36 @@ class DataRetentionIntegrationTest {
             assertEquals(1, summary.passwordResetCodes)
             assertTrue(exists("SELECT 1 FROM password_reset_codes WHERE code_hash = 'h2'"))
         }
+
+    @Test
+    fun consumedRefreshTokensOlderThanTheRefreshLifetimeArePrunedEvenForALiveSession() =
+        runBlocking<Unit> {
+            val me = user("rotating@example.com")
+            val liveSession = UUID.randomUUID()
+            execute(
+                "INSERT INTO user_sessions (id, user_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at, revoked_at) " +
+                    "VALUES (?, ?, 'a-rotating', 'r-rotating', now() + interval '1 hour', now() + interval '30 days', NULL)",
+                liveSession,
+                me,
+            )
+            // SEC-1 review: a session that keeps rotating never dies, so its spent tokens must age out on
+            // their own. Three are past the 30-day refresh lifetime (more than one batch of 2), one is recent.
+            listOf("old-1" to 31, "old-2" to 45, "old-3" to 90, "recent" to 2).forEach { (hash, days) ->
+                execute(
+                    "INSERT INTO consumed_refresh_tokens (token_hash, session_id, grace_ends_at, consumed_at) " +
+                        "VALUES (?, ?, now() - make_interval(days => ?), now() - make_interval(days => ?))",
+                    hash,
+                    liveSession,
+                    days,
+                    days,
+                )
+            }
+
+            val summary = retention.runOnce()
+
+            assertEquals(3, summary.consumedRefreshTokens)
+            assertTrue(exists("SELECT 1 FROM consumed_refresh_tokens WHERE token_hash = 'recent'"))
+            assertFalse(exists("SELECT 1 FROM consumed_refresh_tokens WHERE token_hash LIKE 'old-%'"))
+            assertTrue(exists("SELECT 1 FROM user_sessions WHERE id = ?", liveSession), "the live session itself stays")
+        }
 }

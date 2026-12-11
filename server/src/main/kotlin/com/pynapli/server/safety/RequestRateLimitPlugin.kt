@@ -7,6 +7,7 @@ import com.pynapli.shared.network.dto.ApiErrorDto
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.decodeURLPart
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
@@ -32,7 +33,9 @@ import java.util.UUID
  * Counters live in Redis (via [RateLimitService]), so every replica shares them. Each request is
  * checked against:
  * - global ceilings (abuse-level, per minute): every request per client IP, requests with no bearer
- *   token per client IP, and every signed-in request per user;
+ *   live session per client IP (a missing or junk bearer token alike), and every signed-in request
+ *   per user. "Client IP" is [clientNetwork] everywhere: IPv6 per /64, IPv4 per address;
+ * - rules are matched against [rateLimitPath], the path as the router resolves it;
  * - every matching rule in [REQUEST_LIMIT_RULES]: signed-in rules are keyed by the user the bearer
  *   token belongs to ([resolveUserId]), so signing in again doesn't reset a budget; sign-in-type
  *   rules that run before there is a session are keyed by client IP.
@@ -59,10 +62,12 @@ fun Application.configureRequestLimits(
     install(
         createApplicationPlugin("PynapliRequestLimits") {
             on(ReceiveRequestBytes) { call, body ->
-                if (call.request.path().startsWith(LOCAL_MEDIA_UPLOAD_PREFIX)) body else call.cappedAt(body, maxBodyBytes)
+                if (rateLimitPath(call.request.path()).startsWith(LOCAL_MEDIA_UPLOAD_PREFIX)) body else call.cappedAt(body, maxBodyBytes)
             }
             onCall { call ->
-                val path = call.request.path()
+                // The path as the router sees it, so a doubled slash, a percent-encoded letter or a
+                // trailing slash can't reach a handler while missing its rule (SEC-1).
+                val path = rateLimitPath(call.request.path())
                 val declaredLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 if (declaredLength != null && declaredLength > maxBodyBytes && !path.startsWith(LOCAL_MEDIA_UPLOAD_PREFIX)) {
                     call.respondLimit(HttpStatusCode.PayloadTooLarge, "PAYLOAD_TOO_LARGE", retryAfterSeconds = null)
@@ -74,7 +79,8 @@ fun Application.configureRequestLimits(
                 val ceilingsApply = globalCeilings && GLOBAL_CEILING_EXEMPT_PREFIXES.none { path.startsWith(it) }
                 if (rules.isEmpty() && !ceilingsApply) return@onCall
 
-                val ip = "ip:" + call.clientIp(trustedProxyHops)
+                // IPv6 per /64, IPv4 per address (SEC-1): one host usually holds a whole /64.
+                val ip = "ip:" + call.clientNetwork(trustedProxyHops)
                 val token = call.bearerTokenOrNull()
                 val caller =
                     when {
@@ -88,7 +94,15 @@ fun Application.configureRequestLimits(
                     buildList {
                         if (ceilingsApply) {
                             add(ip to RateLimitedAction.GLOBAL_IP)
-                            if (token == null) add(ip to RateLimitedAction.GLOBAL_ANONYMOUS_IP) else add(caller to RateLimitedAction.GLOBAL_USER)
+                            // A bearer that matches no session is anonymous traffic (SEC-1): a junk
+                            // token must not lift the address to the signed-in ceiling. A genuine but
+                            // expired one resolves to its member (resolveUserId). Refresh is never put on
+                            // the anonymous ceiling (SEC-1 review): it carries no bearer, has its own
+                            // AUTH_REFRESH budget, and a crowd resuming behind one NAT must still refresh.
+                            when {
+                                caller != ip -> add(caller to RateLimitedAction.GLOBAL_USER)
+                                path != REFRESH_PATH -> add(ip to RateLimitedAction.GLOBAL_ANONYMOUS_IP)
+                            }
                         }
                         rules.forEach { rule ->
                             val subject =
@@ -156,7 +170,33 @@ internal fun ApplicationCall.clientIp(trustedProxyHops: Int): String {
 }
 
 /**
- * A client address as the per-client sign-up budgets see it: IPv4 as is, IPv6 bucketed to its /64
+ * The client's network as every per-client rate limit keys it: [rateLimitNetwork] of [clientIp], so
+ * IPv6 is bucketed to its /64 and IPv4 stays per address. Use this, never the raw [clientIp], for a
+ * rate-limit key.
+ */
+internal fun ApplicationCall.clientNetwork(trustedProxyHops: Int): String = rateLimitNetwork(clientIp(trustedProxyHops))
+
+/**
+ * The request path as Ktor's router resolves it (RoutingResolveContext.parse): empty segments (a
+ * doubled or trailing slash) are dropped and each segment is percent-decoded on its own. A `/` that
+ * was encoded inside a segment (`%2F`) stays escaped, so it is still one segment: the router hands it
+ * to a `{id}` parameter whole, and an `[^/]+` rule must match it the same way. A path that doesn't
+ * decode is returned unchanged (the router answers it 400).
+ */
+internal fun rateLimitPath(rawPath: String): String {
+    val segments =
+        rawPath
+            .split('/')
+            .filter { it.isNotEmpty() }
+            .map { segment ->
+                val decoded = runCatching { segment.decodeURLPart() }.getOrNull() ?: return rawPath
+                decoded.replace("/", "%2F")
+            }
+    return "/" + segments.joinToString("/")
+}
+
+/**
+ * A client address as every per-client budget sees it: IPv4 as is, IPv6 bucketed to its /64
  * ("2001:db8:1:2::/64"). One host usually controls a whole /64, so keying on the full IPv6 address
  * would hand it billions of "networks". An IPv4-mapped IPv6 address (::ffff:a.b.c.d) is its IPv4
  * address; brackets and a zone suffix (%eth0) are dropped. Pure string work, no DNS. Anything that
@@ -245,6 +285,9 @@ internal data class RequestLimitRule(
 
 private const val ID = "[^/]+"
 private const val LOCAL_MEDIA_UPLOAD_PREFIX = "/v1/media/uploads/local/"
+
+// Exempt from GLOBAL_ANONYMOUS_IP only (still under GLOBAL_IP); compared with the router-resolved path.
+private const val REFRESH_PATH = "/v1/auth/refresh"
 private const val BODY_COPY_BUFFER_BYTES = 8_192
 const val DEFAULT_MAX_BODY_BYTES: Long = 1_048_576L
 
@@ -272,6 +315,8 @@ internal val REQUEST_LIMIT_RULES =
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/email/signup/resend"), RateLimitedAction.AUTH_SIGNUP_IP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/email/signup/verify"), RateLimitedAction.AUTH_SIGNUP_VERIFY_IP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/password/reset-request"), RateLimitedAction.AUTH_PASSWORD_RESET_IP, LimitKey.CLIENT_IP),
+        // Checking a reset code (SEC-1): guesses from one address (IPv6: one /64) are capped as well.
+        RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/password/reset"), RateLimitedAction.AUTH_PASSWORD_RESET_VERIFY_IP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/account-appeal"), RateLimitedAction.ACCOUNT_APPEAL_IP, LimitKey.CLIENT_IP),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/account-appeal/social/$ID"), RateLimitedAction.ACCOUNT_APPEAL_IP, LimitKey.CLIENT_IP),
         // Continue with Google / Apple (the service adds a per-identity limit once a token verifies).
@@ -301,7 +346,8 @@ internal val REQUEST_LIMIT_RULES =
         RequestLimitRule(HttpMethod.Post, Regex("/v1/location/current"), RateLimitedAction.LOCATION_UPDATE),
         // "Met in person": one budget for the menu fetch and confirm/take back (ids in the body only).
         RequestLimitRule(HttpMethod.Post, Regex("/v1/met-in-person/(?:offers|confirmations)"), RateLimitedAction.MET_IN_PERSON),
-        RequestLimitRule(HttpMethod.Post, Regex("/v1/account/data-export"), RateLimitedAction.DATA_EXPORT),
+        // POST /v1/account/data-export is charged DATA_EXPORT by AccountLifecycleService once the step-up
+        // passed (SEC-1 review), so a challenge or a mistyped password never spends an export.
         RequestLimitRule(HttpMethod.Post, Regex("/v1/appeals"), RateLimitedAction.APPEAL),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/notifications/devices"), RateLimitedAction.PUSH_REGISTER),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/auth/identities/$ID"), RateLimitedAction.SOCIAL_IDENTITY_CHANGE),

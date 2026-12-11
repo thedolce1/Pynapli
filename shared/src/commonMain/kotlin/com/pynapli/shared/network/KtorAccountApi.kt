@@ -2,8 +2,10 @@ package com.pynapli.shared.network
 
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.AccountDataExportDto
+import com.pynapli.shared.network.dto.DataExportRequestDto
 import com.pynapli.shared.network.dto.DeleteAccountRequestDto
 import com.pynapli.shared.network.dto.DeleteAccountResponseDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.http.HttpMethod
@@ -26,7 +28,9 @@ internal class KtorAccountApi(
             }
         }
 
-    override suspend fun requestDataExport(): AppResult<AccountDataExportDto> = support.authPost("/v1/account/data-export")
+    override suspend fun requestDataExport(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = support.authSend(HttpMethod.Post, "/v1/account/data-export", DataExportRequestDto(reauth))
+
+    override suspend fun requestDataExportLink(reauth: ReauthCredentialsDto?): AppResult<AccountDataExportDto> = support.authSend(HttpMethod.Post, "/v1/account/data-export/link", DataExportRequestDto(reauth))
 
     override suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto> = support.authSend(HttpMethod.Post, "/v1/account/delete", request)
 }

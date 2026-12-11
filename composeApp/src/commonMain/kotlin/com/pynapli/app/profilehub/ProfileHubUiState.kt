@@ -39,6 +39,9 @@ data class ProfileHubUiState(
     val isAgeVerificationMutating: Boolean = false,
     val isDataExportMutating: Boolean = false,
     val isDeletingAccount: Boolean = false,
+    // SEC-1: the server asked this member to confirm it's them (email + password) before an export or
+    // a deletion; the "Confirm it's you" sheet shows while this is set.
+    val reauthPrompt: ReauthPrompt? = null,
     val isChangingPassword: Boolean = false,
     // "Where you're signed in": null until first loaded.
     val signedInDevices: List<com.pynapli.shared.network.dto.SignedInDeviceDto>? = null,
@@ -56,7 +59,20 @@ data class ProfileHubUiState(
     val feedbackMessage: String? = null,
     // S2-4c gender lock: "Change your gender to X?" is up, waiting for the member to confirm the save.
     val genderChangeConfirmVisible: Boolean = false,
+    // SEC-1 review: the server refused a birthdate change (BIRTHDATE_LOCKED / BIRTHDATE_CHANGE_COOLDOWN);
+    // shown under the field, which is put back to the saved date.
+    val birthdateError: String? = null,
 ) {
+    /**
+     * SEC-1 review: age verification confirmed the birthdate, so the editor shows it read-only and a save
+     * never sends it (the server refuses a change with BIRTHDATE_LOCKED anyway; support can fix it).
+     */
+    val birthdateLocked: Boolean
+        get() = me?.profile?.ageVerified == true
+
+    val savedBirthdate: String
+        get() = me?.profile?.birthdate.orEmpty()
+
     /** The saved gender (one of the five), or "" while none is set (setting it is free). */
     val savedGender: String
         get() =
@@ -132,3 +148,31 @@ data class ActivitySettingsDraft(
     val allowIntroNotes: Boolean = true,
     val allowAlbumRequests: Boolean = true,
 )
+
+/** What waits on the SEC-1 step-up, and the inline error after a wrong email or password. */
+@Immutable
+data class ReauthPrompt(
+    val action: ReauthAction,
+    // The typed DELETE, kept so the retry sends the same confirmation.
+    val deleteConfirmation: String? = null,
+    val errorMessage: String? = null,
+    // SEC-1 review: RECENT_SIGN_IN_REQUIRED. The account has no password to type, so the sheet explains
+    // that a fresh sign-in is needed and offers "Sign in again" (sign out, back to sign-in) instead of a
+    // form. Nothing is retried from it, and a deletion is never replayed after it.
+    val freshSignInRequired: Boolean = false,
+)
+
+enum class ReauthAction { DataExport, DataExportDownload, DeleteAccount }
+
+/** What the screen does after "Confirm it's you" went through. */
+sealed interface ReauthOutcome {
+    data object None : ReauthOutcome
+
+    /** The account is deleted: sign out. */
+    data object Deleted : ReauthOutcome
+
+    /** The ready export's link: open it (never stored in state). */
+    data class OpenLink(
+        val url: String,
+    ) : ReauthOutcome
+}

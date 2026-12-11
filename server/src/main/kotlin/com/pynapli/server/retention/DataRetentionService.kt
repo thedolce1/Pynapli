@@ -1,5 +1,6 @@
 package com.pynapli.server.retention
 
+import com.pynapli.server.auth.AUTH_REFRESH_TOKEN_TTL
 import com.pynapli.server.db.JobLock
 import com.pynapli.server.db.UnlockedJobs
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,9 @@ import javax.sql.DataSource
  * - **Dead sessions** revoked or past refresh expiry for [deadSessionGrace] (kept that long so the
  *   signed-in-devices history and abuse investigations still see them).
  * - **Password reset codes** expired or used more than a day ago.
+ * - **Consumed refresh tokens** (V175, SEC-1 reuse detection) older than the refresh-token lifetime: a
+ *   token that old would be refused as expired anyway, so detection loses nothing. Without this a
+ *   session that keeps rotating kept every token it ever spent (V178 indexes `consumed_at`).
  * - **Pending email sign-ups** past their 24 hours (V118; sign-up writes also sweep a batch).
  * - **Gender lock fingerprints** (V154, S2-4c) past their 12 months: never read once expired.
  * - **Play notification payloads** (`raw_payload`) older than [rtdnPayloadGrace]: the processed
@@ -53,6 +57,7 @@ class DataRetentionService(
     private val batchSize: Int = 500,
     private val psyncCardSnapshotGrace: Duration = Duration.ofDays(7),
     private val psyncDecisionGrace: Duration = Duration.ofDays(90),
+    private val consumedRefreshTokenGrace: Duration = AUTH_REFRESH_TOKEN_TTL,
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -60,6 +65,7 @@ class DataRetentionService(
                 expiredMessages = repeatBatches { it.purgeExpiredMessages() },
                 deadSessions = repeatBatches { it.deleteBatch(DELETE_DEAD_SESSIONS, deadSessionGrace.seconds) },
                 passwordResetCodes = repeatBatches { it.deleteBatch(DELETE_OLD_RESET_CODES, Duration.ofDays(1).seconds) },
+                consumedRefreshTokens = repeatBatches { it.deleteBatch(DELETE_OLD_CONSUMED_REFRESH_TOKENS, consumedRefreshTokenGrace.seconds) },
                 rtdnPayloads = repeatBatches { it.deleteBatch(CLEAR_OLD_RTDN_PAYLOADS, rtdnPayloadGrace.seconds) },
                 pendingSignups = repeatBatches { it.deleteBatch(DELETE_EXPIRED_PENDING_SIGNUPS, 0L) },
                 genderLockFingerprints = repeatBatches { it.deleteBatch(DELETE_EXPIRED_GENDER_LOCK_FINGERPRINTS, 0L) },
@@ -189,6 +195,16 @@ class DataRetentionService(
             )
             """.trimIndent()
 
+        val DELETE_OLD_CONSUMED_REFRESH_TOKENS =
+            """
+            DELETE FROM consumed_refresh_tokens
+            WHERE token_hash IN (
+                SELECT token_hash FROM consumed_refresh_tokens
+                WHERE consumed_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
         val DELETE_EXPIRED_PENDING_SIGNUPS =
             """
             DELETE FROM pending_email_signups
@@ -303,10 +319,15 @@ data class DataRetentionSummary(
     // Psync P-5 M11: sessions whose card snapshots were minimised / whose decisions and cards were deleted.
     val psyncSnapshotSessions: Int = 0,
     val psyncDecisionSessions: Int = 0,
+    // SEC-1 review: spent refresh tokens older than the refresh-token lifetime.
+    val consumedRefreshTokens: Int = 0,
 ) {
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
-            psyncSnapshotSessions + psyncDecisionSessions
+            psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens
+
+    // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
+    fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
 }
 
 class DataRetentionWorker(
@@ -329,7 +350,7 @@ class DataRetentionWorker(
                             if (summary.total > 0) {
                                 val resetCodes = summary.passwordResetCodes // a count, not a secret
                                 logger.info(
-                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={}",
+                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={} rotatedSessionKeys={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -338,6 +359,7 @@ class DataRetentionWorker(
                                     summary.genderLockFingerprints, // a count, never a fingerprint
                                     summary.psyncSnapshotSessions,
                                     summary.psyncDecisionSessions,
+                                    summary.rotatedSessionKeyCount(),
                                 )
                             }
                         }

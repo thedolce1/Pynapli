@@ -1,7 +1,12 @@
 package com.pynapli.server.account
 
+import com.pynapli.server.auth.AccountSecurityNotice
+import com.pynapli.server.auth.AccountSecurityNotices
+import com.pynapli.server.safety.RateLimitService
+import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.shared.network.dto.AccountDataExportDto
 import com.pynapli.shared.network.dto.DeleteAccountResponseDto
+import kotlinx.coroutines.CancellationException
 import java.time.Clock
 import java.util.UUID
 
@@ -17,10 +22,56 @@ class AccountLifecycleService(
     // S2-7 second review: a member deleted while online sends the surfaces that showed them an ordinary
     // "went offline", so no watcher keeps their dot on "online" (null: no hook).
     private val presenceEligibilityLoss: com.pynapli.server.presence.PresenceEligibilityLossNotifier? = null,
+    // SEC-1 review: the DATA_EXPORT budget is charged here, only when an export is actually created
+    // (after the step-up passed), so a challenge or a mistyped password never spends it.
+    private val rateLimitService: RateLimitService? = null,
+    // SEC-1 review: the neutral notice to the account's inbox when a typed password approved an export
+    // or the deletion (null: none sent).
+    private val securityNotices: AccountSecurityNotices? = null,
 ) {
-    suspend fun latestDataExportRequest(userId: UUID): AccountDataExportDto? = repository.latestDataExportRequest(userId)?.toDto()
+    /**
+     * The latest export's status, never its download link (SEC-1 review): the link is the whole account,
+     * so it is handed out only behind the step-up ([dataExportLink]).
+     */
+    suspend fun latestDataExportRequest(userId: UUID): AccountDataExportDto? = repository.latestDataExportRequest(userId)?.toDto(includeLink = false)
 
-    suspend fun requestDataExport(userId: UUID): AccountDataExportDto = repository.createDataExportRequest(userId).toDto()
+    /**
+     * Creates an export. The caller has already passed the step-up; [verifiedAddress] is the address it
+     * checked (a typed password), which gets a notice, or null (a fresh Google/Apple sign-in).
+     */
+    suspend fun requestDataExport(
+        userId: UUID,
+        verifiedAddress: String? = null,
+    ): AccountDataExportDto {
+        chargeExportBudget(userId)
+        val created = repository.createDataExportRequest(userId)
+        securityNotices?.sendLater(verifiedAddress, AccountSecurityNotice.DATA_EXPORT_REQUESTED)
+        return created.toDto(includeLink = false)
+    }
+
+    /**
+     * The latest export with its download link, for a caller that has just passed the step-up. Only a
+     * live `ready` export has one; anything else is EXPORT_NOT_FOUND (the app refreshes the status).
+     */
+    suspend fun dataExportLink(userId: UUID): AccountDataExportDto {
+        val dto = repository.latestDataExportRequest(userId)?.toDto(includeLink = true)
+        if (dto?.status != "ready" || dto.downloadUrl == null) throw AccountLifecycleException("EXPORT_NOT_FOUND")
+        return dto
+    }
+
+    // Same subject and fail-open behaviour the request plugin used: Redis trouble must not block exports.
+    private suspend fun chargeExportBudget(userId: UUID) {
+        val limiter = rateLimitService ?: return
+        val decision =
+            try {
+                limiter.checkSubject("user:$userId", RateLimitedAction.DATA_EXPORT)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return
+            }
+        if (!decision.allowed) throw AccountLifecycleException("RATE_LIMITED")
+    }
 
     /**
      * Serves a locally stored export to whoever holds its download link ([key] is the link's secret).
@@ -38,9 +89,11 @@ class AccountLifecycleService(
         return storage.read(requestId, key) ?: throw AccountLifecycleException("EXPORT_NOT_FOUND")
     }
 
+    /** [verifiedAddress]: as for [requestDataExport]; a typed password gets the deletion notice. */
     suspend fun deleteAccount(
         userId: UUID,
         confirmation: String,
+        verifiedAddress: String? = null,
     ): DeleteAccountResponseDto {
         if (confirmation.trim() != DELETE_CONFIRMATION) {
             throw AccountLifecycleException("INVALID_ACCOUNT_DELETE_CONFIRMATION")
@@ -53,6 +106,7 @@ class AccountLifecycleService(
                 ?: throw AccountLifecycleException("ACCOUNT_ALREADY_DELETED")
         if (result.appleTokens.isNotEmpty()) runCatching { revokeAppleGrants?.invoke(result.appleTokens) }
         liveSurfaces?.let { presenceEligibilityLoss?.afterDeletion(userId, it) }
+        securityNotices?.sendLater(verifiedAddress, AccountSecurityNotice.ACCOUNT_DELETED)
 
         return DeleteAccountResponseDto(
             deleted = true,
@@ -63,7 +117,7 @@ class AccountLifecycleService(
 
     private fun AccountDataExportRecord.isPastExpiry(): Boolean = expiresAt?.let { !clock.instant().isBefore(it) } ?: false
 
-    private fun AccountDataExportRecord.toDto(): AccountDataExportDto {
+    private fun AccountDataExportRecord.toDto(includeLink: Boolean): AccountDataExportDto {
         // Nothing moves rows from 'ready' to 'expired', so report a lapsed link as expired here
         // rather than hand the app a dead URL.
         val effectiveStatus = if (status == "ready" && isPastExpiry()) "expired" else status
@@ -73,7 +127,7 @@ class AccountLifecycleService(
             requestedAt = requestedAt.toString(),
             completedAt = completedAt?.toString(),
             expiresAt = expiresAt?.toString(),
-            downloadUrl = downloadUrl.takeIf { effectiveStatus == "ready" },
+            downloadUrl = downloadUrl.takeIf { includeLink && effectiveStatus == "ready" },
             message = messageForExportStatus(effectiveStatus, errorMessage),
         )
     }

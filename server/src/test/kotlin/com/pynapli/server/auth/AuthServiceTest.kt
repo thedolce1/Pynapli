@@ -9,6 +9,7 @@ import com.pynapli.server.testsupport.CountingRateLimitRepository
 import com.pynapli.server.testsupport.InMemoryEmailSignupRepository
 import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.server.testsupport.signUpVerified
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -536,6 +537,14 @@ private class InMemoryAuthRepository : AuthRepository {
         return true
     }
 
+    // Reuse detection and the step-up are covered against Postgres (RefreshRotationIntegrationTest,
+    // ReauthIntegrationTest); this fake keeps no consumed-token history.
+    override suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord? = null
+
+    override suspend fun findSessionSignedInAt(accessTokenHash: String): Instant? = sessions.values.firstOrNull { it.accessTokenHash == accessTokenHash && it.revokedAt == null }?.let { Instant.now() }
+
+    override suspend fun findPasswordHash(userId: UUID): PasswordHash? = identitiesByEmailHash.values.firstOrNull { it.userId == userId }?.passwordHash
+
     private class InMemoryReplay(
         val previousRefreshTokenHash: String,
         val nonce: ByteArray,
@@ -663,6 +672,51 @@ class AuthLoginRateLimitTest {
                 assertFailsWith<AuthException> { service.loginEmail("nobody@example.com", "a long enough guess", null, null, null, clientIp = ATTACKER_IP) }.code,
             )
         }
+
+    @Test
+    fun rotatingAddressesInsideOneIpv6Slash64IsStillOneAddress() =
+        runBlocking {
+            signup()
+            // SEC-1: a fresh source address per guess inside one /64 doesn't buy fresh budgets.
+            repeat(10) { index ->
+                assertEquals("INVALID_CREDENTIALS", assertFailsWith<AuthException> { login("wrong password guess", "2001:db8:77:1:$index::1") }.code)
+            }
+            assertEquals("RATE_LIMITED", assertFailsWith<AuthException> { login(PASSWORD, "2001:db8:77:1:abcd::9") }.code)
+            // Another /64 (a different client) is unaffected.
+            assertEquals(false, login(PASSWORD, "2001:db8:77:2::1").accessToken.isEmpty())
+        }
+
+    @Test
+    fun stepUpPasswordChecksStopAtTenAnHourPerAccount() =
+        runBlocking {
+            val session = signup()
+            val userId = UUID.fromString(session.user.userId)
+            // SEC-1: asking for credentials spends nothing; only a real check does.
+            repeat(15) {
+                assertEquals("REAUTH_REQUIRED", assertFailsWith<AuthException> { service.requireRecentAuthentication(session.accessToken, userId, null) }.code)
+            }
+            repeat(10) {
+                assertEquals(
+                    "REAUTH_FAILED",
+                    assertFailsWith<AuthException> {
+                        service.requireRecentAuthentication(session.accessToken, userId, ReauthCredentialsDto(EMAIL, "wrong password guess"))
+                    }.code,
+                )
+            }
+            assertEquals(
+                "RATE_LIMITED",
+                assertFailsWith<AuthException> {
+                    service.requireRecentAuthentication(session.accessToken, userId, ReauthCredentialsDto(EMAIL, PASSWORD))
+                }.code,
+            )
+        }
+
+    @Test
+    fun theSharedAddressAndNetworkKeyBucketsIpv6ToItsSlash64() {
+        assertEquals("a@x.com|2001:db8:1:2::/64", AuthRateLimitGuard.addressAndNetwork("a@x.com", "2001:db8:1:2:3:4:5:6"))
+        assertEquals("a@x.com|203.0.113.9", AuthRateLimitGuard.addressAndNetwork("a@x.com", " 203.0.113.9 "))
+        assertEquals("a@x.com|unknown-address", AuthRateLimitGuard.addressAndNetwork("a@x.com", null))
+    }
 
     @Test
     fun successfulSignInsNeverSpendTheFailureBudget() =

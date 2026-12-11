@@ -11,6 +11,7 @@ import com.pynapli.shared.network.dto.HiddenProfilesListDto
 import com.pynapli.shared.network.dto.MeDto
 import com.pynapli.shared.network.dto.PasswordChangeDto
 import com.pynapli.shared.network.dto.PasswordChangedDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.ReportHistoryListDto
 import com.pynapli.shared.network.dto.StartAgeVerificationRequestDto
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -53,7 +54,11 @@ interface ProfileHubRepository {
 
     suspend fun latestDataExportRequest(): AppResult<AccountDataExportDto?>
 
-    suspend fun requestDataExport(): AppResult<AccountDataExportDto>
+    /** [reauth]: the SEC-1 step-up credentials, sent after the server answered `REAUTH_REQUIRED`. */
+    suspend fun requestDataExport(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
+
+    /** SEC-1 review: the ready export's download link, behind the same step-up as [requestDataExport]. */
+    suspend fun requestDataExportLink(reauth: ReauthCredentialsDto? = null): AppResult<AccountDataExportDto>
 
     suspend fun deleteAccount(request: DeleteAccountRequestDto): AppResult<DeleteAccountResponseDto>
 

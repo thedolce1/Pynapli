@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -256,6 +257,58 @@ class StoredSessionRefresherTest {
 
             assertEquals("newer", token)
             assertEquals("refresh-newer", store.currentSession()?.refreshToken)
+        }
+
+    @Test
+    fun aTabThatWaitedForTheCrossTabLockUsesTheRotatedSessionInsteadOfRefreshing() =
+        runTest {
+            // SEC-1 review: another tab holds the cross-tab lock and rotates the shared session while
+            // this tab waits. Once this tab holds the lock it must re-read the store and never present
+            // refresh-1 again (a reuse after the server's grace revokes the session).
+            val store = seededStore(accessToken = "expired", refreshToken = "refresh-1")
+            val api = FakeRefreshApi(refreshResult = AppResult.Success(session("mine", "refresh-mine")))
+            val otherTab =
+                object : CrossProcessRefreshLock {
+                    var held = 0
+
+                    override suspend fun <T> withLock(block: suspend () -> T): T {
+                        store.save(session("rotated-by-other-tab", "refresh-2"))
+                        held += 1
+                        return block()
+                    }
+                }
+
+            val token = StoredSessionRefresher(api, store, crossProcessLock = otherTab).refreshAccessToken("expired")
+
+            assertEquals("rotated-by-other-tab", token)
+            assertEquals(1, otherTab.held)
+            assertTrue(api.requests.isEmpty(), "the spent refresh token is never presented again")
+            assertEquals("refresh-2", store.currentSession()?.refreshToken)
+        }
+
+    @Test
+    fun theRefreshItselfRunsInsideTheCrossTabLock() =
+        runTest {
+            val store = seededStore(accessToken = "expired", refreshToken = "refresh-1")
+            val api = FakeRefreshApi(refreshResult = AppResult.Success(session("fresh", "refresh-2")))
+            var holding = false
+            var requestsWhileHolding = -1
+            val lock =
+                object : CrossProcessRefreshLock {
+                    override suspend fun <T> withLock(block: suspend () -> T): T {
+                        holding = true
+                        try {
+                            return block().also { requestsWhileHolding = api.requests.size }
+                        } finally {
+                            holding = false
+                        }
+                    }
+                }
+
+            assertEquals("fresh", StoredSessionRefresher(api, store, crossProcessLock = lock).refreshAccessToken("expired"))
+            assertEquals(1, requestsWhileHolding, "the exchange and the save happen while the lock is held")
+            assertFalse(holding, "released afterwards")
+            assertEquals("refresh-2", store.currentSession()?.refreshToken)
         }
 
     private suspend fun seededStore(

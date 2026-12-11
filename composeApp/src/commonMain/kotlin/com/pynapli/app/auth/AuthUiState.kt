@@ -20,6 +20,8 @@ data class AuthUiState(
     // Forgot password: after "Send code", the screen asks for the emailed code and a new password.
     val resetCodeSent: Boolean = false,
     val resetCode: String = "",
+    // SEC-1: the handle "Send code" answered with; the emailed code only works together with it.
+    val resetRequestId: String? = null,
     val resetNotice: String? = null,
     // Sign-in said the account is suspended or banned: the screen offers an appeal with the
     // email and password just typed (a suspended account can't get a session to appeal from).

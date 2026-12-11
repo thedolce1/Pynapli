@@ -45,58 +45,57 @@ class JdbcPasswordRecoveryRepository(
                 }
         }
 
-    override suspend fun replaceResetCode(
+    // SEC-1 review: one row per request, bound to the request's handle; earlier codes stay live.
+    override suspend fun insertResetCode(
         codeId: UUID,
         userId: UUID,
+        requestHash: String,
         codeHash: String,
         expiresAt: Instant,
     ) {
         dataSource.withConnection { connection ->
-            connection.inTransaction {
-                prepareStatement(
-                    "UPDATE password_reset_codes SET consumed_at = now() WHERE user_id = ? AND consumed_at IS NULL",
-                ).use { statement ->
-                    statement.setObject(1, userId)
-                    statement.executeUpdate()
-                }
-                prepareStatement(
-                    "INSERT INTO password_reset_codes (id, user_id, code_hash, expires_at) VALUES (?, ?, ?, ?)",
+            connection
+                .prepareStatement(
+                    "INSERT INTO password_reset_codes (id, user_id, request_hash, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
                 ).use { statement ->
                     statement.setObject(1, codeId)
                     statement.setObject(2, userId)
-                    statement.setString(3, codeHash)
-                    statement.setTimestamp(4, Timestamp.from(expiresAt))
+                    statement.setString(3, requestHash)
+                    statement.setString(4, codeHash)
+                    statement.setTimestamp(5, Timestamp.from(expiresAt))
                     statement.executeUpdate()
                 }
-            }
         }
     }
 
-    override suspend fun findLiveResetCode(
-        userId: UUID,
+    // SEC-1: the increment and the read are one statement, so parallel checks serialise on the row
+    // lock and each sees its own count (failed_attempts counts every check, right or wrong). Keyed on
+    // the request handle only, so checks on another handle never touch this row.
+    override suspend fun spendResetAttempt(
+        requestHash: String,
         now: Instant,
     ): ResetCodeRecord? =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
                     """
-                    SELECT id, code_hash, failed_attempts
-                    FROM password_reset_codes
-                    WHERE user_id = ?
+                    UPDATE password_reset_codes
+                    SET failed_attempts = failed_attempts + 1
+                    WHERE request_hash = ?
                       AND consumed_at IS NULL
                       AND expires_at > ?
-                    ORDER BY created_at DESC
-                    LIMIT 1
+                    RETURNING id, user_id, code_hash, failed_attempts
                     """.trimIndent(),
                 ).use { statement ->
-                    statement.setObject(1, userId)
+                    statement.setString(1, requestHash)
                     statement.setTimestamp(2, Timestamp.from(now))
                     statement.executeQuery().use { rs ->
                         if (rs.next()) {
                             ResetCodeRecord(
                                 id = rs.getObject("id", UUID::class.java),
+                                userId = rs.getObject("user_id", UUID::class.java),
                                 codeHash = rs.getString("code_hash"),
-                                failedAttempts = rs.getInt("failed_attempts"),
+                                attempts = rs.getInt("failed_attempts"),
                             )
                         } else {
                             null
@@ -105,17 +104,6 @@ class JdbcPasswordRecoveryRepository(
                 }
         }
 
-    override suspend fun recordFailedAttempt(codeId: UUID) {
-        dataSource.withConnection { connection ->
-            connection
-                .prepareStatement("UPDATE password_reset_codes SET failed_attempts = failed_attempts + 1 WHERE id = ?")
-                .use { statement ->
-                    statement.setObject(1, codeId)
-                    statement.executeUpdate()
-                }
-        }
-    }
-
     override suspend fun completeReset(
         codeId: UUID,
         userId: UUID,
@@ -123,16 +111,29 @@ class JdbcPasswordRecoveryRepository(
     ): Boolean =
         dataSource.withConnection { connection ->
             connection.inTransaction {
-                // Consuming the code first under its own condition makes a double submit a no-op.
+                // Consuming the code first under its own condition makes a double submit a no-op. No
+                // attempt re-check: the atomic spend already decided this check was in budget, and junk
+                // checks on other handles can't move this row's count.
                 val consumed =
                     prepareStatement(
-                        "UPDATE password_reset_codes SET consumed_at = now() WHERE id = ? AND user_id = ? AND consumed_at IS NULL",
+                        """
+                        UPDATE password_reset_codes
+                        SET consumed_at = now()
+                        WHERE id = ? AND user_id = ? AND consumed_at IS NULL AND expires_at > now()
+                        """.trimIndent(),
                     ).use { statement ->
                         statement.setObject(1, codeId)
                         statement.setObject(2, userId)
                         statement.executeUpdate() > 0
                     }
                 if (!consumed) return@inTransaction false
+                // Every other code issued for the account dies with the reset.
+                prepareStatement(
+                    "UPDATE password_reset_codes SET consumed_at = now() WHERE user_id = ? AND consumed_at IS NULL",
+                ).use { statement ->
+                    statement.setObject(1, userId)
+                    statement.executeUpdate()
+                }
                 updatePassword(userId, passwordHash)
                 revokeSessions(userId, keepAccessTokenHash = null)
                 true

@@ -10,6 +10,7 @@ import com.pynapli.server.safety.DeviceRiskSignalPublisher
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.shared.network.dto.AuthSessionDto
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,7 +22,7 @@ import java.util.UUID
 class AuthService(
     private val repository: AuthRepository,
     private val passwordHasher: PasswordHasher = PasswordHasher(),
-    clock: Clock = Clock.systemUTC(),
+    private val clock: Clock = Clock.systemUTC(),
     accessSessionCacheTtl: Duration = Duration.ofSeconds(5),
     accessSessionCacheMaxSize: Int = 20_000,
     rateLimitService: RateLimitService? = null,
@@ -48,6 +49,8 @@ class AuthService(
             repository = repository,
             clock = clock,
             cache = AuthAccessSessionCache(accessSessionCacheTtl, accessSessionCacheMaxSize),
+            // SEC-1 reuse detection revoked a session: every replica drops it and open sockets re-check.
+            onSessionRevokedForReuse = { userId -> invalidateCachedSessionsForUser(userId) },
         )
 
     // Accounts whose sessions were just revoked (here or on another replica): open realtime sockets
@@ -151,6 +154,50 @@ class AuthService(
         }
         return identity
     }
+
+    /**
+     * SEC-1 step-up for the actions a stolen session must not be able to take alone: linking a
+     * Google/Apple sign-in, requesting a data export and deleting the account.
+     *
+     * - An account with a password must send its email and password ([credentials]); the address must
+     *   be the account's and the password must match. Missing: REAUTH_REQUIRED; wrong: REAUTH_FAILED.
+     *   Checks are rate-limited per account (AUTH_REAUTH), so a stolen token is not a password oracle.
+     * - An account without one (Google/Apple only) needs this session to have been signed in within
+     *   [AUTH_REAUTH_WINDOW] (refreshes don't count); otherwise RECENT_SIGN_IN_REQUIRED.
+     *
+     * All three answer 403, never 401. Returns the typed address when credentials were checked (the
+     * owner's own inbox, since it hashes to the account's), for a security notice; else null.
+     */
+    suspend fun requireRecentAuthentication(
+        accessToken: String,
+        userId: UUID,
+        credentials: ReauthCredentialsDto?,
+    ): String? {
+        val stored = repository.findPasswordHash(userId)
+        if (stored == null) {
+            val signedInAt = repository.findSessionSignedInAt(Sha256.hash(accessToken)) ?: throw AuthException("UNAUTHENTICATED")
+            if (signedInAt.plus(AUTH_REAUTH_WINDOW).isBefore(clock.instant())) throw AuthException("RECENT_SIGN_IN_REQUIRED")
+            return null
+        }
+        if (credentials == null) throw AuthException("REAUTH_REQUIRED")
+        rateLimitGuard.enforce(RateLimitedAction.AUTH_REAUTH, userId.toString())
+        val identity = repository.findEmailIdentity(Sha256.hash(normalizeEmail(credentials.email)))
+        // Always verify the password, so a wrong address and a wrong password take the same time.
+        val passwordMatches = passwordHasher.verify(credentials.password, stored)
+        if (identity?.userId != userId || !passwordMatches) throw AuthException("REAUTH_FAILED")
+        return credentials.email.trim()
+    }
+
+    /**
+     * SEC-1 review, for the request limiter only: whose budget a bearer token counts against. A live
+     * token resolves as [authenticateWithoutActivity] does (cached, no activity); a genuine token whose
+     * access lifetime ran out still resolves to its member while the session is unrevoked and its
+     * refresh token live, so an app resuming with an expired token isn't put on the anonymous ceiling.
+     * Null for anything else (junk, revoked, signed out). Never counts as activity and never throws.
+     */
+    suspend fun rateLimitUserIdFor(accessToken: String): UUID? =
+        runCatching { authenticateWithoutActivity(accessToken).id }.getOrNull()
+            ?: runCatching { repository.findRateLimitUserId(Sha256.hash(accessToken)) }.getOrNull()
 
     suspend fun refresh(refreshToken: String): AuthSessionDto {
         rateLimitGuard.enforce(RateLimitedAction.AUTH_REFRESH, refreshToken)

@@ -131,8 +131,9 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
             trustedProxyHops = dependencies.config.trustedProxyHops,
             perIpLimits = dependencies.config.environment != "local",
             // Signed-in limits follow the account, so a fresh sign-in doesn't reset them.
-            // A budget lookup, not activity: it runs for logout and deletion too (privacy review F3).
-            resolveUserId = { token -> runCatching { dependencies.authService.authenticateWithoutActivity(token).id }.getOrNull() },
+            // A budget lookup, not activity: it runs for logout and deletion too (privacy review F3). A
+            // genuine but expired token still resolves to its member (SEC-1 review); junk does not.
+            resolveUserId = { token -> dependencies.authService.rateLimitUserIdFor(token) },
         )
     }
     configureRequestMediaBaseUrl()

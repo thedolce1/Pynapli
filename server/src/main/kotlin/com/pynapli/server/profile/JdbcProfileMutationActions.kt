@@ -38,12 +38,23 @@ internal class JdbcProfileMutationActions(
                                 editorChanges = connection.editorGenderChanges(userId),
                                 sourceHint = update.genderSourceHint,
                             )
+                        // SEC-1 birthdate lock, on the same locked row (BirthdateLock.kt).
+                        val birthdateRow = connection.lockedBirthdate(userId)
+                        val birthdateChanged =
+                            decideMemberBirthdateWrite(
+                                stored = birthdateRow.birthdate,
+                                requested = update.birthdate,
+                                ageVerified = birthdateRow.ageVerified,
+                                lastChangedAt = birthdateRow.changedAt,
+                                now = birthdateRow.now,
+                            )
                         connection
                             .prepareStatement(
                                 """
                                 UPDATE profiles
                                 SET display_name = ?,
                                     birthdate = ?,
+                                    birthdate_changed_at = CASE WHEN ? THEN now() ELSE birthdate_changed_at END,
                                     display_age = ?,
                                     gender = ?,
                                     orientation = ?,
@@ -66,32 +77,33 @@ internal class JdbcProfileMutationActions(
                             ).use { statement ->
                                 statement.setString(1, update.displayName)
                                 statement.setDate(2, update.birthdate?.let { Date.valueOf(it) })
-                                update.displayAge?.let { statement.setInt(3, it) } ?: statement.setNull(3, java.sql.Types.INTEGER)
-                                statement.setString(4, newGender)
-                                statement.setString(5, update.orientation)
-                                statement.setString(6, update.orientationDetail)
-                                statement.setString(7, update.relationshipContext)
-                                statement.setString(8, update.discoveryStyle)
-                                statement.setBoolean(9, update.bioProvided)
-                                statement.setString(10, update.bio)
+                                statement.setBoolean(3, birthdateChanged)
+                                update.displayAge?.let { statement.setInt(4, it) } ?: statement.setNull(4, java.sql.Types.INTEGER)
+                                statement.setString(5, newGender)
+                                statement.setString(6, update.orientation)
+                                statement.setString(7, update.orientationDetail)
+                                statement.setString(8, update.relationshipContext)
+                                statement.setString(9, update.discoveryStyle)
+                                statement.setBoolean(10, update.bioProvided)
+                                statement.setString(11, update.bio)
                                 // Provided-but-empty tag lists store NULL: the V36 "opted out"
                                 // shape, so cleared profiles drop out of tag-filtered discovery.
-                                statement.setBoolean(11, update.lifestyleTags != null)
-                                statement.setArray(12, connection.toTextArrayOrNull(update.lifestyleTags))
-                                statement.setBoolean(13, update.logisticsTags != null)
-                                statement.setArray(14, connection.toTextArrayOrNull(update.logisticsTags))
-                                statement.setBoolean(15, update.intents != null)
-                                statement.setArray(16, connection.toTextArrayOrNull(update.intents))
-                                statement.setBoolean(17, update.neighborhoodProvided)
-                                statement.setString(18, update.neighborhood)
-                                statement.setBoolean(19, update.experienceLevelProvided)
-                                statement.setString(20, update.experienceLevel)
-                                statement.setBoolean(21, update.boundaries != null)
-                                statement.setArray(22, connection.toTextArrayOrNull(update.boundaries))
-                                statement.setBoolean(23, update.lookingFor != null)
-                                statement.setArray(24, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
-                                statement.setInt(25, update.profileCompletenessScore)
-                                statement.setObject(26, userId)
+                                statement.setBoolean(12, update.lifestyleTags != null)
+                                statement.setArray(13, connection.toTextArrayOrNull(update.lifestyleTags))
+                                statement.setBoolean(14, update.logisticsTags != null)
+                                statement.setArray(15, connection.toTextArrayOrNull(update.logisticsTags))
+                                statement.setBoolean(16, update.intents != null)
+                                statement.setArray(17, connection.toTextArrayOrNull(update.intents))
+                                statement.setBoolean(18, update.neighborhoodProvided)
+                                statement.setString(19, update.neighborhood)
+                                statement.setBoolean(20, update.experienceLevelProvided)
+                                statement.setString(21, update.experienceLevel)
+                                statement.setBoolean(22, update.boundaries != null)
+                                statement.setArray(23, connection.toTextArrayOrNull(update.boundaries))
+                                statement.setBoolean(24, update.lookingFor != null)
+                                statement.setArray(25, connection.createArrayOf("text", update.lookingFor.orEmpty().toTypedArray()))
+                                statement.setInt(26, update.profileCompletenessScore)
+                                statement.setObject(27, userId)
                                 statement.executeUpdate()
                             }
                         if (write is GenderWrite.Record) {
@@ -253,6 +265,31 @@ private fun Connection.lockProfileGender(userId: UUID): LockedGender? =
     prepareStatement("SELECT gender FROM profiles WHERE user_id = ? FOR UPDATE").use { statement ->
         statement.setObject(1, userId)
         statement.executeQuery().use { rs -> if (rs.next()) LockedGender(rs.getString("gender")) else null }
+    }
+
+/** The birthdate inputs to [decideMemberBirthdateWrite], with the database's clock. */
+private data class LockedBirthdate(
+    val birthdate: java.time.LocalDate?,
+    val ageVerified: Boolean,
+    val changedAt: java.time.Instant?,
+    val now: java.time.Instant,
+)
+
+/** Read after [lockProfileGender] in the same transaction, so the row is already locked. */
+private fun Connection.lockedBirthdate(userId: UUID): LockedBirthdate =
+    prepareStatement(
+        "SELECT birthdate, age_verified_at IS NOT NULL AS age_verified, birthdate_changed_at, now() AS db_now FROM profiles WHERE user_id = ?",
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            LockedBirthdate(
+                birthdate = rs.getDate("birthdate")?.toLocalDate(),
+                ageVerified = rs.getBoolean("age_verified"),
+                changedAt = rs.getTimestamp("birthdate_changed_at")?.toInstant(),
+                now = rs.getTimestamp("db_now").toInstant(),
+            )
+        }
     }
 
 /** The member's lock-using rows so far ('editor' or 'restored': [LOCKING_GENDER_SOURCES]); one means locked. */

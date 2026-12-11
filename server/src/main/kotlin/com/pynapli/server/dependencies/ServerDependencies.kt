@@ -632,6 +632,7 @@ class ServerDependencies(
                         onAccountVerified = core.contactBlockSettling::atVerify,
                         onSignInWithAccountAddress = core.contactBlockSettling::atSignIn,
                         genderLockFingerprints = GenderLockFingerprints(core.contactBlockTokens),
+                        securityNoticeMailer = core.passwordRecoveryService.mailer,
                     ),
                 profileService = profileService,
                 favoriteService = favoriteService,

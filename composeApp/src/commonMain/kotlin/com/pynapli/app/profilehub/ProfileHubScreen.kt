@@ -31,6 +31,7 @@ import com.pynapli.app.verification.PhotoVerificationSheet
 import com.pynapli.app.verification.PhotoVerificationStateHolder
 import com.pynapli.app.verification.coupleHubSummary
 import com.pynapli.app.verification.hubSummary
+import com.pynapli.shared.network.dto.ReauthCredentialsDto
 import com.pynapli.shared.network.dto.SupportContactDto
 import com.pynapli.shared.profile.ProfileTaxonomies
 import kotlinx.coroutines.launch
@@ -80,6 +81,7 @@ fun ProfileHubScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var readyDownloadUrl by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountConfirm by remember { mutableStateOf(false) }
     var deleteAccountConfirmation by remember { mutableStateOf("") }
     var showChangePassword by remember { mutableStateOf(false) }
@@ -303,7 +305,7 @@ fun ProfileHubScreen(
             onOpenAlbums = onOpenAlbums,
             onOpenPartner = stateHolder::openPartner,
             onOpenStore = onOpenStore,
-            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let(uriHandler::openUri) } },
+            onRequestDataExport = { scope.launch { stateHolder.onDataExportTapped()?.let { url -> readyDownloadUrl = url } } },
             onSignedInDevicesClick = {
                 stateHolder.clearMessage()
                 showSignedInDevices = true
@@ -363,6 +365,22 @@ fun ProfileHubScreen(
         )
     }
 
+    // SEC-1: the export link is fetched after a network await, which browsers no longer treat as the
+    // member's tap, so a direct open can be popup-blocked. Opening it from this button is a fresh tap
+    // on every platform. The link lives only in this composable, never in screen state.
+    readyDownloadUrl?.let { url ->
+        PynapliConfirmDialog(
+            title = "Your export is ready",
+            body = "The download link works for a limited time. Keep the file somewhere private.",
+            confirmLabel = "Open download",
+            onConfirm = {
+                readyDownloadUrl = null
+                runCatching { uriHandler.openUri(url) }
+            },
+            onDismiss = { readyDownloadUrl = null },
+        )
+    }
+
     if (showLogoutConfirm) {
         PynapliConfirmDialog(
             title = "Log out?",
@@ -390,6 +408,10 @@ fun ProfileHubScreen(
             state = signInMethodsState,
             onDismiss = { showSignInMethods = false },
             onLink = { provider -> scope.launch { signInMethodsStateHolder.link(provider) } },
+            onConfirmReauth = { provider, email, password ->
+                scope.launch { signInMethodsStateHolder.link(provider, ReauthCredentialsDto(email = email.trim(), password = password)) }
+            },
+            onDismissReauth = signInMethodsStateHolder::dismissReauth,
             onUnlink = { provider -> scope.launch { signInMethodsStateHolder.unlink(provider) } },
         )
     }
@@ -420,12 +442,44 @@ fun ProfileHubScreen(
             },
             onDelete = {
                 scope.launch {
-                    if (stateHolder.deleteAccount(deleteAccountConfirmation)) {
+                    val deleted = stateHolder.deleteAccount(deleteAccountConfirmation)
+                    // Deleted, or handed to "Confirm it's you" (which keeps the typed DELETE).
+                    if (deleted || stateHolder.state.value.reauthPrompt != null) {
                         showDeleteAccountConfirm = false
                         deleteAccountConfirmation = ""
-                        onLogout()
+                    }
+                    if (deleted) onLogout()
+                }
+            },
+        )
+    }
+
+    state.reauthPrompt?.let { prompt ->
+        val deleting = prompt.action == ReauthAction.DeleteAccount
+        ConfirmItsYouSheet(
+            actionLabel =
+                when (prompt.action) {
+                    ReauthAction.DeleteAccount -> "Delete account"
+                    ReauthAction.DataExport -> "Request export"
+                    ReauthAction.DataExportDownload -> "Download export"
+                },
+            isSubmitting = if (deleting) state.isDeletingAccount else state.isDataExportMutating,
+            errorMessage = prompt.errorMessage,
+            freshSignInRequired = prompt.freshSignInRequired,
+            onDismiss = stateHolder::dismissReauth,
+            onConfirm = { email, password ->
+                scope.launch {
+                    when (val outcome = stateHolder.confirmReauth(email, password)) {
+                        ReauthOutcome.Deleted -> onLogout()
+                        is ReauthOutcome.OpenLink -> readyDownloadUrl = outcome.url
+                        ReauthOutcome.None -> Unit
                     }
                 }
+            },
+            // SEC-1 review: signs out and returns to sign-in. Never retries the export or the deletion.
+            onSignInAgain = {
+                stateHolder.dismissReauth()
+                onLogout()
             },
         )
     }

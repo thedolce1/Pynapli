@@ -69,7 +69,38 @@ interface AuthRepository {
     suspend fun findRefreshReplay(previousRefreshTokenHash: String): RefreshReplayRecord?
 
     suspend fun revokeSession(sessionId: UUID): Boolean
+
+    /**
+     * SEC-1 reuse detection: the session whose rotation once consumed the refresh token hashing to
+     * [tokenHash] (every rotation records it, see [rotateSession]), or null when no rotation did.
+     */
+    suspend fun findConsumedRefreshToken(tokenHash: String): ConsumedRefreshTokenRecord?
+
+    /**
+     * SEC-1 step-up: when the unrevoked session behind [accessTokenHash] was created by a sign-in
+     * (refresh rotations never move it), or null when there is no such session.
+     */
+    suspend fun findSessionSignedInAt(accessTokenHash: String): Instant?
+
+    /** The account's email-and-password sign-in, if it has one (social-only accounts don't). */
+    suspend fun findPasswordHash(userId: UUID): PasswordHash?
+
+    /**
+     * SEC-1 review, rate-limit keying only: the user behind [accessTokenHash] when it belongs to an
+     * unrevoked session whose refresh token is still live, *ignoring the access token's expiry*, so a
+     * genuine but expired bearer counts against its member's budget instead of the anonymous one. Never
+     * authenticates anything. Null for a token that matches no live session. The default (test fakes)
+     * resolves nothing.
+     */
+    suspend fun findRateLimitUserId(accessTokenHash: String): UUID? = null
 }
+
+/** A refresh token a rotation consumed: its session, and when the consumed token's replay grace ended. */
+data class ConsumedRefreshTokenRecord(
+    val sessionId: UUID,
+    val userId: UUID,
+    val graceEndsAt: Instant,
+)
 
 /**
  * A session's sealed refresh replay: [nonce] and [ciphertext] (AES-GCM, key derived from the consumed

@@ -53,7 +53,7 @@ class PresenceActivityGuardTest {
             assertTrue("authenticateWithoutActivity(" in block(auth, marker), marker)
         }
         val account = source("account/AccountLifecycleRoutes.kt")
-        listOf("get(\"/v1/account/data-export\")", "post(\"/v1/account/data-export\")").forEach { marker ->
+        listOf("get(\"/v1/account/data-export\")", "post(\"/v1/account/data-export\")", "post(\"/v1/account/data-export/link\")").forEach { marker ->
             assertTrue("authenticatedUserWithoutActivity(" in block(account, marker), marker)
         }
     }
@@ -62,7 +62,10 @@ class PresenceActivityGuardTest {
     fun theRateLimitLookupAndTheSocketReAuthTickDoNotCountAsActivity() {
         val application = source("Application.kt")
         val resolve = application.lines().single { "resolveUserId =" in it }
-        assertTrue("authenticateWithoutActivity(" in resolve, resolve)
+        assertTrue("rateLimitUserIdFor(" in resolve, resolve)
+        val auth = source("auth/AuthService.kt")
+        val lookup = auth.substring(auth.indexOf("suspend fun rateLimitUserIdFor("), auth.indexOf("suspend fun refresh("))
+        assertTrue("authenticateWithoutActivity(" in lookup && "authenticate(" !in lookup, lookup)
 
         val stream = source("realtime/RealtimeStreamSupport.kt")
         val tick = stream.substring(stream.indexOf("withTimeoutOrNull(recheckEveryMillis)"))

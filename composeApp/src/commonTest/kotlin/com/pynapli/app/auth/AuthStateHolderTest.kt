@@ -98,7 +98,7 @@ class AuthStateHolderTest {
             assertTrue(holder.state.value.resetCodeSent)
             assertEquals("maya@pynapli.local", api.resetRequests.single())
 
-            holder.updateResetCode("12-34 56x")
+            holder.updateResetCode("12-34 56x78 9")
             holder.updatePassword("short")
             holder.submit()
             assertEquals("Password must be at least 10 characters.", holder.state.value.errorMessage)
@@ -110,7 +110,7 @@ class AuthStateHolderTest {
 
             holder.updatePassword("a-new-password-123")
             holder.submit()
-            assertEquals(PasswordResetDto("maya@pynapli.local", "123456", "a-new-password-123"), api.resets.single())
+            assertEquals(PasswordResetDto("maya@pynapli.local", "12345678", "a-new-password-123", resetRequestId = "handle-1"), api.resets.single())
             assertEquals("a-new-password-123", api.logins.single().password)
             assertTrue(holder.state.value.authenticated)
             assertEquals(AuthMode.SignIn, holder.state.value.mode)
@@ -133,7 +133,7 @@ class AuthStateHolderTest {
             holder.switchMode(AuthMode.ResetPassword)
             holder.updateEmail("maya@pynapli.local")
             holder.submit()
-            holder.updateResetCode("000000")
+            holder.updateResetCode("00000000")
             holder.updatePassword("a-new-password-123")
             holder.submit()
 
@@ -141,6 +141,32 @@ class AuthStateHolderTest {
             assertTrue(holder.state.value.resetCodeSent)
             assertEquals("That code isn't right or has expired. Request a new one.", holder.state.value.errorMessage)
             assertTrue(api.logins.isEmpty())
+        }
+
+    @Test
+    fun aNewCodeCarriesTheNewRequestsHandle() =
+        runTest {
+            val api = FakeAuthApi(loginResult = AppResult.Success(session()))
+            val holder =
+                AuthStateHolder(
+                    authRepository = AuthRepository(authApi = api, profileApi = FakeProfileApi(), sessionStore = InMemoryStore()),
+                    platform = "test",
+                    appVersion = "0.0.0",
+                )
+            holder.switchMode(AuthMode.ResetPassword)
+            holder.updateEmail("maya@pynapli.local")
+            holder.submit()
+            assertEquals("handle-1", holder.state.value.resetRequestId)
+            // "Send a new code": the code that arrives belongs to the new request, so its handle goes with it.
+            holder.requestPasswordReset()
+            assertEquals("handle-2", holder.state.value.resetRequestId)
+
+            holder.updateResetCode("87654321")
+            holder.updatePassword("a-new-password-123")
+            holder.submit()
+
+            assertEquals("handle-2", api.resets.single().resetRequestId)
+            assertEquals(null, holder.state.value.resetRequestId)
         }
 
     @Test
@@ -579,7 +605,7 @@ private class FakeAuthApi(
 
     override suspend fun requestPasswordReset(request: PasswordResetRequestDto): AppResult<PasswordResetRequestedDto> {
         resetRequests += request.email
-        return AppResult.Success(PasswordResetRequestedDto(sent = true))
+        return AppResult.Success(PasswordResetRequestedDto(sent = true, resetRequestId = "handle-${resetRequests.size}"))
     }
 
     override suspend fun resetPassword(request: PasswordResetDto): AppResult<PasswordChangedDto> {

@@ -23,6 +23,7 @@ import com.pynapli.shared.network.SessionRefresherHolder
 import com.pynapli.shared.network.webRealtimeStreams
 import com.pynapli.shared.settings.RetiredLocationConsentKeys
 import com.pynapli.web.auth.LocalStorageSessionStore
+import com.pynapli.web.auth.WebLocksRefreshLock
 import com.pynapli.web.auth.WebSocialSignInProvider
 import com.pynapli.web.platform.BrowserLocalStorage
 import com.pynapli.web.platform.onOtherTabStorageChange
@@ -77,8 +78,11 @@ class WebAppGraph {
                     sessionStore = sessionStore,
                     invalidationBus = sessionInvalidationBus,
                     lock = sessionLock,
-                    // Tabs share the localStorage session but not the refresh mutex: give a tab that
-                    // lost a refresh race time to see the winning tab's saved session.
+                    // SEC-1 review: tabs share the localStorage session, so refreshes are serialised
+                    // across tabs with the Web Locks API.
+                    crossProcessLock = WebLocksRefreshLock(),
+                    // Fallback where that lock is unavailable: give a tab that lost a refresh race time
+                    // to see the winning tab's saved session.
                     settleAttempts = 5,
                     settleDelayMillis = 300,
                 )

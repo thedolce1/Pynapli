@@ -5,6 +5,7 @@ import com.pynapli.server.auth.security.Sha256
 import com.pynapli.server.auth.security.TokenGenerator
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.AuthUserDto
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -13,6 +14,8 @@ internal class AuthSessionManager(
     private val repository: AuthRepository,
     private val clock: Clock,
     private val cache: AuthAccessSessionCache,
+    /** After reuse detection revoked one of [userId]'s sessions: publish it (caches, open sockets). */
+    private val onSessionRevokedForReuse: (userId: UUID) -> Unit = {},
 ) {
     suspend fun createSession(
         user: UserRecord,
@@ -101,11 +104,15 @@ internal class AuthSessionManager(
         presentedRefreshTokenHash: String,
         now: Instant,
     ): AuthSessionDto {
-        val replay =
-            repository.findRefreshReplay(presentedRefreshTokenHash)
-                ?: throw AuthException("INVALID_REFRESH_TOKEN")
+        val replay = repository.findRefreshReplay(presentedRefreshTokenHash)
+        // Not the session's most recent previous token, or that token's grace is over: if a rotation
+        // consumed it, someone is presenting a spent token (SEC-1 reuse detection).
+        if (replay == null || replay.replayExpiresAt <= now) {
+            revokeOnReuse(presentedRefreshTokenHash, now)
+            throw AuthException("INVALID_REFRESH_TOKEN")
+        }
         val session = replay.session
-        if (session.revokedAt != null || session.refreshExpiresAt <= now || replay.replayExpiresAt <= now) {
+        if (session.revokedAt != null || session.refreshExpiresAt <= now) {
             throw AuthException("INVALID_REFRESH_TOKEN")
         }
         val (accessToken, currentRefreshToken) =
@@ -123,6 +130,25 @@ internal class AuthSessionManager(
             refreshToken = currentRefreshToken,
             user = AuthUserDto(userId = session.userId.toString(), status = session.userStatus),
         )
+    }
+
+    /**
+     * SEC-1 refresh-token reuse detection (OAuth 2.0 Security BCP): a refresh token that a rotation
+     * already consumed, presented after its replay grace, means two parties hold this session (the
+     * legitimate client and whoever took a copy). Neither can be told apart, so the whole session is
+     * revoked and the revocation published; the member signs in again. Inside the grace nothing
+     * happens: that is a lost response or two tabs racing (the token is still refused unless it is the
+     * one replayable previous token). The answer is INVALID_REFRESH_TOKEN either way.
+     */
+    private suspend fun revokeOnReuse(
+        presentedRefreshTokenHash: String,
+        now: Instant,
+    ) {
+        val consumed = repository.findConsumedRefreshToken(presentedRefreshTokenHash) ?: return
+        if (now < consumed.graceEndsAt) return
+        if (!repository.revokeSession(consumed.sessionId)) return
+        logger.warn("A spent refresh token was presented again; session {} revoked", consumed.sessionId)
+        onSessionRevokedForReuse(consumed.userId)
     }
 
     suspend fun authenticate(accessToken: String): UserRecord {
@@ -165,6 +191,8 @@ internal class AuthSessionManager(
         cache.removeUser(userId)
     }
 }
+
+private val logger = LoggerFactory.getLogger(AuthSessionManager::class.java)
 
 private fun String?.capped(maxLength: Int): String? =
     this

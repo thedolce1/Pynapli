@@ -170,7 +170,7 @@ fun AuthScreen(
         if (resetting) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = state.resetNotice ?: "Enter the email you signed up with and we'll send you a 6-digit code.",
+                text = state.resetNotice ?: "Enter the email you signed up with and we'll send you an 8-digit code.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxWidth(),
@@ -178,12 +178,12 @@ fun AuthScreen(
         }
         if (resetting && state.resetCodeSent) {
             Spacer(modifier = Modifier.height(12.dp))
-            // Shown in the clear, like the sign-up code: a 6-digit code is read off another screen.
+            // Shown in the clear, like the sign-up code: an 8-digit code is read off another screen.
             LaunchedEffect(Unit) { runCatching { codeFocus.requestFocus() } }
             OutlinedTextField(
                 value = state.resetCode,
                 onValueChange = onResetCodeChanged,
-                label = { Text("6-digit code") },
+                label = { Text("8-digit code") },
                 singleLine = true,
                 enabled = !state.isSubmitting,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),

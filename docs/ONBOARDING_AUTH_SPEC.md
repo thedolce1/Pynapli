@@ -42,15 +42,24 @@ address is a member (server rules, enforced 2026-11-19):
   with a wrong password all return the same `401 INVALID_CREDENTIALS`, and spend the same failed
   sign-in budgets. Account status (`ACCOUNT_NOT_ACTIVE`, `ACCOUNT_NOT_RESTRICTED`) is revealed only
   after the right password. Deleted accounts never match (treated as unknown).
-- **Password reset request** (`/v1/auth/password/reset-request`): answers `200 {"sent":true}` after
-  only the provider check, the rate limit and the email-format check, none of which depend on
-  membership. The account lookup, the code write and the email run off the request path on the
+- **Password reset request** (`/v1/auth/password/reset-request`): answers `200 {"sent":true,
+  "resetRequestId":"…"}` after only the provider check, the rate limit and the email-format check, none
+  of which depend on membership. `resetRequestId` (SEC-1 review) is an opaque 128-bit random handle,
+  issued to members and strangers alike; the server stores only its hash, on the code row that request
+  wrote. Codes are 8 digits (SecureRandom). A new request no longer retires earlier codes; a finished
+  reset consumes every live code of the account. Per-address issuance caps (10 an hour, 30 a day, on
+  the normalised address) are soft: past them the answer is the same 2xx, with a handle, and no email. The account lookup, the code write and the email run off the request path on the
   server's background scope (`launchResetWork`; the handler never waits for them); a failure there is logged by exception type only
   (never the address or code) and cannot change the answer. Non-active accounts get no email, like
   unknown addresses.
-- **Password reset completion** (`/v1/auth/password/reset`): an unknown address, an account without
-  a live code, a dead code and a wrong code all do the same reads and the same failed-attempt write
-  (a zero-row update when there is no live code) and answer `INVALID_RESET_CODE`.
+- **Password reset completion** (`/v1/auth/password/reset`): needs the `resetRequestId` of the
+  request that sent the code, plus the address and the code. An unknown address, an unknown or missing
+  handle, a dead code and a wrong code all do the same reads and the same attempt write (a zero-row
+  update when there is no live code) and answer `INVALID_RESET_CODE`. Every check spends one of that
+  handle's 5 attempts in one atomic `UPDATE … RETURNING` *before* comparing, so parallel guesses get
+  distinct attempt numbers and never more than 5 compares. Attempts count per handle: guesses against
+  someone else's handle, or with none, never spend the owner's code. The account always comes from the
+  code's row and must match the typed address.
 - Rate limits for these flows key on the typed address (and client IP / device), never on whether
   it is a member.
 
@@ -61,11 +70,18 @@ Known residuals:
 - Tiny timing differences remain (an index hit versus miss; a one-row versus zero-row update on a
   wrong reset code). If the PBKDF2 iteration count is ever raised, accounts still on the old count
   verify faster than the decoy: rehash on successful sign-in when that happens.
-- The reset budgets are per typed address (`AUTH_PASSWORD_RESET` 5/h, `AUTH_PASSWORD_RESET_VERIFY`
-  15/h, five wrong tries kill a code), so anyone can exhaust them for a member's address and delay
-  that member's reset for up to an hour. Not an oracle (a stranger's address behaves the same); a
-  per-address-and-IP split is the proposed fix and needs a decision because it trades against the
-  per-address email cap.
+- Reset budgets (SEC-1, 2026-12-10; review round the same day): the hourly budgets
+  (`AUTH_PASSWORD_RESET` 5/h, `AUTH_PASSWORD_RESET_VERIFY` 15/h) key on the normalised address **plus the
+  client network** (an IPv6 client counts as its /64), so a stranger filling their own budget doesn't
+  lock the owner out, and `/password/reset` also has a per-network request ceiling
+  (`AUTH_PASSWORD_RESET_VERIFY_IP` 30/h). There is no per-address refusal on checks any more: a code is
+  only reachable through its own handle, which only the inbox owner's request returns, so guesses
+  without it cost the owner nothing. Issuance is capped per address (`AUTH_PASSWORD_RESET_ISSUE_HOURLY`
+  10/h, `AUTH_PASSWORD_RESET_ISSUE_DAILY` 30/day), silently.
+- Accepted residual (founder decision, review round): an attacker spread over many networks can use up
+  an address's issuance caps (10 an hour, 30 a day), which delays the owner's reset for as long as
+  the attack is sustained but can never take the account over: each emailed code still needs its own
+  handle and is limited to 5 attempts at an 8-digit code.
 
 ## Signup Flow
 
@@ -464,6 +480,16 @@ password, no email code.
 - **Linking** is signed-in only (Settings) and never changes `users.email_hash` or the contact token.
   Unlinking refuses the last sign-in method under a lock on the account row. Unlinking Apple revokes
   its grant.
+- **Step-up (SEC-1, 2026-12-10)**: adding a sign-in method, requesting the data export and deleting
+  the account need more than a session (API_CONTRACT_SPEC "Step-up re-auth"). A password account
+  re-enters email and password in a "Confirm it's you" sheet (Settings > Sign-in methods asks before
+  the provider sheet opens); an account without a password needs a session signed in within 10
+  minutes and is otherwise told to sign out and in again. After a link confirmed by password, that
+  address gets a neutral "new sign-in method" email (`SignupEmailWording.signInMethodAddedBody`).
+  Social-only accounts get no email (the server stores no address to send it to). Unlinking is not
+  stepped up.
+- **Refresh-token reuse (SEC-1)**: a consumed refresh token presented after its 60-second replay grace
+  revokes the session (a stolen copy and the real one are both signed out).
 - **Status:** a suspended/banned/paused account gets `ACCOUNT_NOT_ACTIVE` after the token proved the
   identity (as email sign-in checks the password first). It appeals through
   `/v1/auth/account-appeal/social/{provider}` with a fresh provider sign-in.
@@ -663,6 +689,7 @@ Do not:
 ## Implementation Checklist
 
 - [ ] Partial: email auth is implemented; social auth (server and client) is built behind a flag, not yet live.
+- [x] SEC-1 account takeover hardening (2026-12-10; written, not yet built or run): reset codes spend an attempt atomically before each compare; reset and login budgets key on address + client network (IPv6 /64); request-plugin rules match the routed path; a junk bearer gets the anonymous ceiling; refresh-token reuse revokes the session (V175); step-up for link, export and deletion with a client "Confirm it's you" sheet; birthdate lock (V176). Review round (same day): reset handles + 8-digit codes + silent issuance caps (V177), stepped-up export link, password-approved export/delete notices, export budget charged on creation, expired-token and refresh ceilings, consumed-token pruning (V178), cross-tab web refresh lock, "Sign in again" for stale social-only sessions, read-only verified birthdate. Tests: `PasswordRecoveryIntegrationTest`, `RequestRateLimitPluginTest`, `AuthServiceTest`, `RefreshRotationIntegrationTest`, `ReauthIntegrationTest`, `BirthdateLockIntegrationTest`, `SocialSignInIntegrationTest`, `ProfileHubStateHolderTest`, `SocialSignInTest`, `SocialAuthDtosTest`.
 - [x] Social sign-in server (2026-11-26, Section 5; written, not yet built or run): V129, verified Google/Apple ID tokens with single-use server nonces, age-gated sign-up through the shared account insert, `SOCIAL_EMAIL_HAS_ACCOUNT` only for a provider-verified owner, Settings linking/unlinking with a last-method guard, social appeal, Apple code exchange and revocation on unlink and deletion, sign-in methods in the export, neutral notice for social-only addresses on email sign-up, rate limits, flag off by default. Tests: `SocialIdentityVerifierTest`, `SocialSignInIntegrationTest`, `ServerConfigValidationTest`. Open: client, credentials, live run, adversarial review.
 - [x] Continue with Google / Apple, client (2026-11-26, behind the server flag; see "Continue with Google / Apple: client"): `:shared` DTOs, `AuthApi`/`AuthRepository`/`SocialIdentityRepository`; the `SocialSignInProvider` seam in every shell graph (Android Credential Manager for Google; web GIS + Apple JS; iOS and desktop unavailable); welcome and sign-in buttons; the social sign-up path through Birthday and Policies; Settings > Sign-in methods; `SocialSignInTest` (composeApp) and `KtorSocialAuthApiTest` (shared). Open: live runs need the founder's OAuth clients (PATH_TO_TESTERS A10); iOS waits for D1/D2; no provider button shows until the founder drops in Google's and Apple's official logo files and flips their guards; social-only appeals go through a fresh provider sign-in (`POST /v1/auth/account-appeal/social/{provider}`).
 - [x] Android secure token storage: the persisted session is encrypted at rest with a non-exportable AndroidKeyStore AES-256-GCM key (`SessionTokenCipher` expect/actual; `enc1:` format), legacy plaintext rows upgrade on first read, and an undecryptable value surfaces as a signed-out session. Proven on-device by `scripts/android-secure-token-qa.ps1` (ciphertext in the SQLite DB+WAL, no plaintext token JSON, session survives restart). iOS Keychain actual lands with the iOS phase (pass-through until then, per the Android production gameplan scope, now [archived](archive/ANDROID_PRODUCTION_GAMEPLAN.md)).

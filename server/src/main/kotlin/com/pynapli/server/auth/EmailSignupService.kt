@@ -8,7 +8,6 @@ import com.pynapli.server.auth.security.canonicalEmailHash
 import com.pynapli.server.auth.security.normalizeEmail
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.safety.RateLimitedAction
-import com.pynapli.server.safety.rateLimitNetwork
 import com.pynapli.shared.network.dto.AuthSessionDto
 import com.pynapli.shared.network.dto.EmailSignupStartedDto
 import kotlinx.coroutines.CancellationException
@@ -347,7 +346,7 @@ class EmailSignupService(
     private fun addressAndClient(
         account: String,
         clientIp: String?,
-    ): String = "$account|${clientIp?.trim()?.takeIf { it.isNotEmpty() }?.let(::rateLimitNetwork) ?: "unknown-address"}"
+    ): String = AuthRateLimitGuard.addressAndNetwork(account, clientIp)
 
     private class SignupDraft(
         val account: String,

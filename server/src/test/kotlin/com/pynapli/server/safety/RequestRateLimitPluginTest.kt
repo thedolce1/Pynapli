@@ -87,6 +87,120 @@ class RequestRateLimitPluginTest {
         }
 
     @Test
+    fun loginRulesStillApplyThroughDoubledSlashesEncodedLettersAndTrailingSlashes() =
+        testApplication {
+            val repository = CountingRepository()
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1, globalCeilings = false)
+                routing { post("/v1/auth/email/login") { call.respond("ok") } }
+            }
+
+            // SEC-1: every spelling the router sends to the login handler spends the same budget.
+            // Absolute URLs, so a leading "//" isn't read as a host.
+            val spellings =
+                listOf(
+                    "/v1/auth/email/login",
+                    "//v1/auth/email/login",
+                    "/v1//auth/email/login",
+                    "/v1/auth/email/%6Cogin",
+                    "/v1/auth/email/login/",
+                ).map { "http://localhost$it" }
+            repeat(100) { index ->
+                client.post(spellings[index % spellings.size]) { header(HttpHeaders.XForwardedFor, "203.0.113.70") }
+            }
+            spellings.forEach { spelling ->
+                val limited = client.post(spelling) { header(HttpHeaders.XForwardedFor, "203.0.113.70") }
+                assertEquals(HttpStatusCode.TooManyRequests, limited.status, spelling)
+            }
+            assertEquals(1, repository.counts.keys.count { it.contains("auth_login_ip") })
+        }
+
+    @Test
+    fun routerPathMatchesHowKtorResolvesSegments() {
+        assertEquals("/v1/auth/email/login", rateLimitPath("//v1/auth/email/login"))
+        assertEquals("/v1/auth/email/login", rateLimitPath("/v1/auth//email/login/"))
+        assertEquals("/v1/auth/email/login", rateLimitPath("/v1/auth/email/%6c%6F%67in"))
+        // An encoded slash is part of one segment (the router hands it to `{id}` whole), so it stays one.
+        assertEquals("/v1/profiles/a%2Fb", rateLimitPath("/v1/profiles/a%2Fb"))
+        assertTrue(REQUEST_LIMIT_RULES.any { it.matches(io.ktor.http.HttpMethod.Get, rateLimitPath("/v1/profiles/a%2Fb")) })
+        // ...and doesn't fake a route of its own.
+        assertEquals("/v1%2Fauth/email/login", rateLimitPath("/v1%2Fauth/email/login"))
+        assertEquals("/", rateLimitPath("/"))
+        assertEquals("/", rateLimitPath("//"))
+        // Undecodable: left alone (the router answers 400).
+        assertEquals("/v1/bad%zz", rateLimitPath("/v1/bad%zz"))
+    }
+
+    @Test
+    fun anIpv6ClientIsOneBudgetAcrossItsWholeSlash64() =
+        testApplication {
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(CountingRepository()), trustedProxyHops = 1, globalCeilings = false)
+                routing { post("/v1/auth/password/reset") { call.respond("ok") } }
+            }
+
+            // A new source address per guess inside one /64 is still one client.
+            repeat(30) { index ->
+                val ok = client.post("/v1/auth/password/reset") { header(HttpHeaders.XForwardedFor, "2001:db8:5:6:${index.toString(16)}::1") }
+                assertEquals(HttpStatusCode.OK, ok.status)
+            }
+            val limited = client.post("/v1/auth/password/reset") { header(HttpHeaders.XForwardedFor, "2001:db8:5:6:ffff:1:2:3") }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            // Another /64, and IPv4 per address, are their own clients.
+            assertEquals(HttpStatusCode.OK, client.post("/v1/auth/password/reset") { header(HttpHeaders.XForwardedFor, "2001:db8:5:7::1") }.status)
+            assertEquals(HttpStatusCode.OK, client.post("/v1/auth/password/reset") { header(HttpHeaders.XForwardedFor, "198.51.100.77") }.status)
+        }
+
+    @Test
+    fun aJunkBearerTokenGetsTheAnonymousCeilingNotTheSignedInOne() =
+        testApplication {
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(CountingRepository()), trustedProxyHops = 1, resolveUserId = { null })
+                routing { get("/v1/anything") { call.respond("ok") } }
+            }
+
+            repeat(120) {
+                client.get("/v1/anything") {
+                    header(HttpHeaders.Authorization, "Bearer junk-$it")
+                    header(HttpHeaders.XForwardedFor, "198.51.100.40")
+                }
+            }
+            val limited =
+                client.get("/v1/anything") {
+                    header(HttpHeaders.Authorization, "Bearer more-junk")
+                    header(HttpHeaders.XForwardedFor, "198.51.100.40")
+                }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+        }
+
+    @Test
+    fun refreshIsNeverHeldByTheAnonymousCeilingButStillCountsPerIp() =
+        testApplication {
+            val repository = CountingRepository()
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1, resolveUserId = { null })
+                routing {
+                    post("/v1/auth/refresh") { call.respond("ok") }
+                    get("/v1/anything") { call.respond("ok") }
+                }
+            }
+
+            // SEC-1 review: a crowd behind one NAT filling the anonymous ceiling must still be able to
+            // refresh; refresh has its own AUTH_REFRESH budget in the service.
+            repeat(120) { client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.41") } }
+            assertEquals(HttpStatusCode.TooManyRequests, client.get("/v1/anything") { header(HttpHeaders.XForwardedFor, "198.51.100.41") }.status)
+            repeat(5) {
+                assertEquals(HttpStatusCode.OK, client.post("/v1/auth/refresh") { header(HttpHeaders.XForwardedFor, "198.51.100.41") }.status)
+            }
+            // GLOBAL_IP still sees every refresh.
+            assertTrue(repository.counts.keys.any { it.contains("global_ip") })
+        }
+
+    @Test
     fun oversizedBodiesAreRefusedButMediaUploadsAndUnlistedRoutesPass() =
         testApplication {
             application {
