@@ -317,11 +317,10 @@ class SwipeDeckDiscoveryTest :
             }
         }
 
-        "swipe rewind atomically refunds the consumed Pineapple Like inventory row" {
+        "swipe rewind never refunds the consumed Pineapple Like inventory row" {
             // Drives JdbcSwipeRepository directly so we can prove the SQL: the action
-            // row is marked rewound AND the linked premium_inventory.quantity is
-            // incremented in the same transaction. Mirrors the production path for
-            // a Pineapple Like after the consume step has already decremented the row.
+            // row is marked rewound and the linked premium_inventory.quantity is NOT
+            // incremented (SEC-4 #20: the Pineapple Like was delivered when recorded).
             runBlocking {
                 val viewer = UUID.fromString("00000000-0000-0000-0000-000000000940")
                 val target = UUID.fromString("00000000-0000-0000-0000-000000000941")
@@ -355,9 +354,9 @@ class SwipeDeckDiscoveryTest :
                 assertTrue(rewind.rewound, "Pineapple Like must be rewindable")
                 assertEquals(target.toString(), assertNotNull(rewind.card).userId)
                 assertEquals(
-                    1,
+                    0,
                     dataSource.selectPremiumInventoryQuantity(inventoryId),
-                    "Rewind must increment the originally-consumed premium_inventory row",
+                    "Rewind must not refund the consumed premium_inventory row",
                 )
                 assertTrue(deck.deckSessionId.isNotBlank())
             }

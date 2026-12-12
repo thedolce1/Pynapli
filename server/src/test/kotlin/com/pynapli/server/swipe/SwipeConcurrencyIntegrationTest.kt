@@ -217,7 +217,9 @@ class SwipeConcurrencyIntegrationTest :
             }
         }
 
-        "a rewound Pineapple Like without a note is still refunded" {
+        "a rewound Pineapple Like without a note is not refunded either, so it can't be redelivered" {
+            // SEC-4 (#20): the noteless Pineapple Like's push and Activity row were delivered when it was
+            // recorded. Refunding it on rewind let one unit reach person after person.
             runBlocking {
                 val service = swipeService()
                 val (viewer, target) = seedPair(0)
@@ -226,10 +228,12 @@ class SwipeConcurrencyIntegrationTest :
                 val request = service.dealtRequest(viewer, target, SwipeAction.PINEAPPLE_LIKE, UUID.randomUUID())
 
                 assertTrue(service.submitAction(viewer, request).recorded)
+                assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
                 val rewound = service.rewind(viewer)
                 assertTrue(rewound.rewound)
-                assertEquals(true, rewound.pineappleRefunded)
-                assertEquals(6, dataSource.inventoryQuantity(viewer, "pineapple_like"))
+                assertEquals(false, rewound.pineappleRefunded)
+                // Still 5 (the included one stays spent): a second delivery costs another unit.
+                assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
 
                 val card = rewound.card!!
                 val withNote =
@@ -242,6 +246,7 @@ class SwipeConcurrencyIntegrationTest :
                         noteText = "Hi there",
                     )
                 assertTrue(service.submitAction(viewer, withNote).recorded)
+                assertEquals(4, dataSource.inventoryQuantity(viewer, "pineapple_like"))
             }
         }
 
