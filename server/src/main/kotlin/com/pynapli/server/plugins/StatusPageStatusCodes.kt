@@ -148,6 +148,7 @@ internal fun tonightSessionStatusFor(code: String): HttpStatusCode =
         "TONIGHT_NO_LINKED_PARTNER",
         -> HttpStatusCode.BadRequest
         "TONIGHT_ALREADY_ACTIVE",
+        "TONIGHT_PARTNER_ALREADY_ACTIVE",
         "TONIGHT_NOT_PENDING",
         -> HttpStatusCode.Conflict
         "TONIGHT_WEEKLY_LIMIT_REACHED",

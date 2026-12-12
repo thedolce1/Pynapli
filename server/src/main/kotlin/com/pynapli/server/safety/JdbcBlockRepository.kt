@@ -1,6 +1,9 @@
 package com.pynapli.server.safety
 
+import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
+import com.pynapli.server.profilelink.endPendingLinkInvitesBetween
+import com.pynapli.server.profilelink.severActiveLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.ResultSet
@@ -17,28 +20,43 @@ class JdbcBlockRepository(
         blockIdFactory: () -> UUID,
     ): BlockRecord =
         dataSource.withConnection { connection ->
-            connection
-                .prepareStatement(
-                    """
-                    INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT (blocker_user_id, blocked_user_id) DO UPDATE
-                    SET reason = COALESCE(EXCLUDED.reason, user_blocks.reason),
-                        -- RT-5 D4: an explicit block of a returning account makes a carried block an
-                        -- ordinary one, visible in the Blocked list and undoable.
-                        carried = false
-                    RETURNING id, blocker_user_id, blocked_user_id, reason, created_at
-                    """.trimIndent(),
-                ).use { statement ->
-                    statement.setObject(1, blockIdFactory())
-                    statement.setObject(2, blockerUserId)
-                    statement.setObject(3, blockedUserId)
-                    statement.setString(4, reason)
-                    statement.executeQuery().use { rs ->
-                        rs.next()
-                        rs.toBlockRecord()
-                    }
-                }
+            connection.inTransaction {
+                // SEC-7 (#4, #8), in the block's own transaction: blocking your linked partner ends the link
+                // the way Unlink does (Psync, Tonight together, partner chat invites, couple credit; the
+                // safety share and venue sharing follow the link), and any pending partner invite between
+                // the pair ends. Nothing about either is told to the blocked person.
+                severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId)
+                endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
+                insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory)
+            }
+        }
+
+    private fun java.sql.Connection.insertBlock(
+        blockerUserId: UUID,
+        blockedUserId: UUID,
+        reason: String?,
+        blockIdFactory: () -> UUID,
+    ): BlockRecord =
+        prepareStatement(
+            """
+            INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (blocker_user_id, blocked_user_id) DO UPDATE
+            SET reason = COALESCE(EXCLUDED.reason, user_blocks.reason),
+                -- RT-5 D4: an explicit block of a returning account makes a carried block an
+                -- ordinary one, visible in the Blocked list and undoable.
+                carried = false
+            RETURNING id, blocker_user_id, blocked_user_id, reason, created_at
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, blockIdFactory())
+            statement.setObject(2, blockerUserId)
+            statement.setObject(3, blockedUserId)
+            statement.setString(4, reason)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.toBlockRecord()
+            }
         }
 
     override suspend fun unblock(

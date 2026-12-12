@@ -65,6 +65,34 @@ internal fun Connection.hasActiveOrProposedTonightSession(
         }
     }
 
+/** SEC-7 (#10): [userId] is in a live or proposed session other than [exceptSessionId]. */
+internal fun Connection.hasOtherLiveTonightSession(
+    userId: UUID,
+    exceptSessionId: UUID,
+    now: Instant,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM tonight_session_participants p
+            JOIN tonight_sessions s ON s.id = p.session_id
+            WHERE p.user_id = ?
+              AND s.id <> ?
+              AND s.status IN ('proposed', 'scheduled', 'active')
+              AND s.expires_at > ?
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userId)
+        statement.setObject(2, exceptSessionId)
+        statement.setTimestamp(3, Timestamp.from(now))
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
+
 internal suspend fun DataSource.countTonightSessionsCreatedSince(
     userId: UUID,
     since: Instant,

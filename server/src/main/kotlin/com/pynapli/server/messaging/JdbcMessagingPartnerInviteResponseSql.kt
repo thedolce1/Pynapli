@@ -1,5 +1,6 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.profilelink.lockActiveLinkBetween
 import java.sql.Connection
 import java.util.UUID
 
@@ -33,6 +34,11 @@ internal fun Connection.acceptOpenPartnerInvite(
     if (fullyAccepted && inviteeBlockedInConversation(conversationId, invite.invitedPartnerUserId)) {
         throw MessagingException("MESSAGING_NOT_ALLOWED")
     }
+    // SEC-7 (#3): an invite is the couple's, so it only completes while the two are still linked (FOR SHARE: an
+    // unlink in flight is waited for, and it resolves the invite). An ex never joins the thread.
+    if (fullyAccepted && !lockActiveLinkBetween(invite.inviterUserId, invite.invitedPartnerUserId)) {
+        throw MessagingException("PARTNER_INVITE_NOT_FOUND")
+    }
 
     prepareStatement(
         """
@@ -64,6 +70,29 @@ internal fun Connection.acceptOpenPartnerInvite(
     }
 
     markConversationGroup(conversationId, causedByUserId = invite.invitedPartnerUserId)
+}
+
+/** SEC-7 (#3): FOR SHARE on the links of every pair with an open invite in [conversationId] (see the accept). */
+internal fun Connection.lockPartnerLinksOfOpenInvites(conversationId: UUID) {
+    val pairs =
+        prepareStatement(
+            """
+            SELECT DISTINCT inviter_user_id, invited_partner_user_id
+            FROM partner_chat_invites
+            WHERE thread_id = ?
+              AND resolved_at IS NULL
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, conversationId)
+            statement.executeQuery().use { rs ->
+                buildList {
+                    while (rs.next()) {
+                        add(rs.getObject(1, UUID::class.java) to rs.getObject(2, UUID::class.java))
+                    }
+                }
+            }
+        }
+    pairs.sortedBy { (a, b) -> minOf(a, b).toString() }.forEach { (a, b) -> lockActiveLinkBetween(a, b) }
 }
 
 internal fun Connection.declineOpenPartnerInvite(

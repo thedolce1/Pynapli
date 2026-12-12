@@ -69,6 +69,10 @@ class TonightSessionService(
                 throw TonightSessionException("TONIGHT_NOT_PARTICIPANT")
             TonightSessionRepository.ApproveOutcome.NotPending ->
                 throw TonightSessionException("TONIGHT_NOT_PENDING")
+            TonightSessionRepository.ApproveOutcome.NoLinkedPartner ->
+                throw TonightSessionException("TONIGHT_NO_LINKED_PARTNER")
+            TonightSessionRepository.ApproveOutcome.AlreadyActive ->
+                throw TonightSessionException("TONIGHT_ALREADY_ACTIVE")
         }
     }
 

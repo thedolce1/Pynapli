@@ -2,6 +2,7 @@ package com.pynapli.server.psync
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockForTransaction
+import com.pynapli.server.profilelink.lockActiveLinkById
 import com.pynapli.server.psync.PsyncSessionRepository.ActiveLink
 import com.pynapli.server.psync.PsyncSessionRepository.MutateOutcome
 import kotlinx.coroutines.Dispatchers
@@ -111,6 +112,10 @@ internal suspend fun DataSource.insertPsyncSession(
                 // Both partners can tap Start Psync at once, and each would pass the service's
                 // check before the other's insert. Serialise creates per link and check again here.
                 connection.lockForTransaction(PSYNC_LINK_LOCK_NAMESPACE, session.partnerLinkId.toString())
+                // SEC-7 (#5): the link is read again FOR SHARE in this transaction, so an unlink in flight is
+                // waited for (it locks the link rows FOR UPDATE) and a session is never created on a dead link
+                // where the unlink's cancel step could not see it.
+                if (!connection.lockActiveLinkById(session.partnerLinkId)) throw PsyncException("PSYNC_NO_LINKED_PARTNER")
                 if (connection.hasNonTerminalSessionForLink(session.partnerLinkId)) return@inTransaction null
                 connection
                     .prepareStatement(

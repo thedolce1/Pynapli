@@ -149,6 +149,7 @@ internal fun userSafeMessage(code: String): String =
         "TONIGHT_INVALID_PHOTO" -> "That photo can't be used for this session."
         "TONIGHT_NO_LINKED_PARTNER" -> "You need an active linked partner for a together session."
         "TONIGHT_ALREADY_ACTIVE" -> "You already have an active Playing Tonight session."
+        "TONIGHT_PARTNER_ALREADY_ACTIVE" -> "Your partner already has a Playing Tonight session."
         "TONIGHT_WEEKLY_LIMIT_REACHED" -> "You've reached your weekly Playing Tonight limit."
         "TONIGHT_SESSION_NOT_FOUND" -> "That Playing Tonight session was not found."
         "TONIGHT_NOT_PARTICIPANT" -> "You're not part of that Playing Tonight session."

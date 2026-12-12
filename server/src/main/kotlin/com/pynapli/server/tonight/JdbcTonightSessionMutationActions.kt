@@ -2,6 +2,7 @@ package com.pynapli.server.tonight
 
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockForTransaction
+import com.pynapli.server.profilelink.lockActiveLinkBetween
 import com.pynapli.server.tonight.TonightSessionRepository.ApproveOutcome
 import com.pynapli.server.tonight.TonightSessionRepository.InsertOutcome
 import com.pynapli.server.tonight.TonightSessionRepository.MutateOutcome
@@ -31,6 +32,17 @@ internal suspend fun DataSource.insertTonightSessionIfAllowed(
 
                 if (connection.hasActiveOrProposedTonightSession(session.createdByUserId, now)) {
                     return@inTransaction InsertOutcome.AlreadyActive
+                }
+                // SEC-7 (#10): the partner read happened before this transaction; an unlink may have landed
+                // since. FOR SHARE waits for one in flight, whose cleanup then sees this row.
+                val others = session.participants.map { it.userId }.filter { it != session.createdByUserId }.distinct()
+                if (session.mode == TONIGHT_MODE_TOGETHER) {
+                    if (others.any { !connection.lockActiveLinkBetween(session.createdByUserId, it) }) {
+                        return@inTransaction InsertOutcome.NoLinkedPartner
+                    }
+                    if (others.any { connection.hasActiveOrProposedTonightSession(it, now) }) {
+                        return@inTransaction InsertOutcome.PartnerAlreadyActive
+                    }
                 }
                 if (weeklyCap != null &&
                     connection.countTonightSessionsCreatedSince(session.createdByUserId, weeklyCap.since) >= weeklyCap.limit
@@ -88,6 +100,15 @@ internal suspend fun DataSource.approveTonightParticipant(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 (#10): a together pair's link is read FOR SHARE before the session row is locked, the
+                // order an unlink takes them (link, then sessions), so the two queue instead of deadlocking.
+                // The unlocked read only says whose link; everything is re-read under the lock below.
+                val linkHeld =
+                    connection.loadTonightSession(sessionId)?.let { preview ->
+                        preview.mode != TONIGHT_MODE_TOGETHER ||
+                            preview.createdByUserId == userId ||
+                            connection.lockActiveLinkBetween(preview.createdByUserId, userId)
+                    } ?: true
                 val session =
                     connection.lockTonightSession(sessionId)
                         ?: return@inTransaction ApproveOutcome.SessionNotFound
@@ -101,6 +122,17 @@ internal suspend fun DataSource.approveTonightParticipant(
                     !session.expiresAt.isAfter(now)
                 ) {
                     return@inTransaction ApproveOutcome.NotPending
+                }
+                if (session.mode == TONIGHT_MODE_TOGETHER) {
+                    // SEC-7 (#10): approving puts the pair live as a couple, so they must still be linked.
+                    if (!linkHeld || !connection.lockActiveLinkBetween(session.createdByUserId, userId)) {
+                        return@inTransaction ApproveOutcome.NoLinkedPartner
+                    }
+                    // The same propose lock as a proposal of the approver's own, so they never end up live twice.
+                    connection.lockForTransaction(TONIGHT_PROPOSE_LOCK, userId.toString())
+                    if (connection.hasOtherLiveTonightSession(userId, sessionId, now)) {
+                        return@inTransaction ApproveOutcome.AlreadyActive
+                    }
                 }
 
                 connection.setTonightParticipantApproval(sessionId, userId, TONIGHT_APPROVAL_APPROVED, now)
