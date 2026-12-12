@@ -227,7 +227,18 @@ class GooglePlayStorePurchaseVerifier private constructor(
                                 ).GET(),
                         )
                     if (response.statusCode() !in 200..299) {
-                        logger.warn("Google Play voided purchases lookup was unavailable: status={}", response.statusCode())
+                        if (response.statusCode() == 401 || response.statusCode() == 403) {
+                            // Not transient: every refund RTDN retries until Pub/Sub drops it. The Play
+                            // service account needs the Play Console permission "View financial data,
+                            // orders, and cancellation survey responses" (MONETIZATION_SPEC, ops).
+                            logger.error(
+                                "Google Play voided purchases lookup refused: service account lacks voided-purchases permission " +
+                                    "(View financial data in Play Console); refunds are not applied. status={}",
+                                response.statusCode(),
+                            )
+                        } else {
+                            logger.warn("Google Play voided purchases lookup was unavailable: status={}", response.statusCode())
+                        }
                         return@runCatching PlayStoreVoidedPurchaseLookup.Unavailable
                     }
                     val root = json.parseToJsonElement(response.body()).jsonObject

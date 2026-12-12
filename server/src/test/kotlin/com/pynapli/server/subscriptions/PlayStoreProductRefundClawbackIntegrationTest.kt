@@ -9,6 +9,7 @@ import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.SubmitPlayStoreProductPurchaseRequestDto
 import com.pynapli.shared.network.dto.SubscriptionProductId
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -63,6 +64,7 @@ class PlayStoreProductRefundClawbackIntegrationTest {
     private suspend fun void(
         token: String,
         messageId: String = "void-${UUID.randomUUID()}",
+        eventTime: Instant? = null,
     ): PlayStoreRtdnProcessingResult =
         service.handlePlayStoreRealTimeDeveloperNotification(
             PlayStoreRtdnEnvelope(
@@ -71,6 +73,7 @@ class PlayStoreProductRefundClawbackIntegrationTest {
                 notification =
                     PlayStoreDeveloperNotificationDto(
                         packageName = "com.pynapli.app",
+                        eventTimeMillis = eventTime?.let { JsonPrimitive(it.toEpochMilli().toString()) },
                         voidedPurchaseNotification =
                             PlayStoreVoidedPurchaseNotificationDto(
                                 purchaseToken = token,
@@ -182,11 +185,38 @@ class PlayStoreProductRefundClawbackIntegrationTest {
             buy(member, "refund-likes-token-0007")
             verifier.voided = PlayStoreVoidedPurchaseLookup.NotVoided
 
-            val result = void("refund-likes-token-0007")
+            // Older than the retry window: given up, never acted on.
+            val result = void("refund-likes-token-0007", eventTime = Instant.now().minus(Duration.ofDays(4)))
 
             assertEquals("ignored", result.status)
             assertEquals("VOIDED_PURCHASE_NOT_CONFIRMED", result.errorCode)
             assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+
+            // No event time to bound a retry: also given up.
+            assertEquals("VOIDED_PURCHASE_NOT_CONFIRMED", void("refund-likes-token-0007").errorCode)
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+        }
+
+    @Test
+    fun aRecentVoidGoogleDoesNotListYetIsRetriedAndAppliedOnceListed() =
+        runBlocking<Unit> {
+            val member = user()
+            buy(member, "refund-likes-token-0009")
+            verifier.voided = PlayStoreVoidedPurchaseLookup.NotVoided
+            val reportedAt = Instant.now().minus(Duration.ofHours(1))
+
+            // Not acked: Pub/Sub redelivers it with backoff.
+            val error =
+                assertFailsWith<SubscriptionException> {
+                    void("refund-likes-token-0009", messageId = "void-not-listed-1", eventTime = reportedAt)
+                }
+            assertEquals("RTDN_VERIFICATION_UNAVAILABLE", error.code)
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+
+            // Google lists it by the redelivery: the clawback runs.
+            verifier.voided = PlayStoreVoidedPurchaseLookup.Voided(orderId = null)
+            assertEquals("processed", void("refund-likes-token-0009", messageId = "void-not-listed-1", eventTime = reportedAt).status)
+            assertEquals(0, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
         }
 
     @Test

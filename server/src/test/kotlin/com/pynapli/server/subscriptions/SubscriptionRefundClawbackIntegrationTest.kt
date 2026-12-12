@@ -98,6 +98,8 @@ class SubscriptionRefundClawbackIntegrationTest {
             assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
             verifier.voided = PlayStoreVoidedPurchaseLookup.NotVoided
 
+            // No event time, so no retry window: ignored at once (the window is covered in
+            // PlayStoreProductRefundClawbackIntegrationTest).
             refund(token, "forged-void")
 
             assertEquals("active", subscriptionStatus(token))

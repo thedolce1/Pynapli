@@ -1,6 +1,8 @@
 package com.pynapli.server.subscriptions
 
+import org.slf4j.LoggerFactory
 import java.time.Clock
+import java.time.Duration
 
 internal class PlayStoreRtdnProcessor(
     private val repository: SubscriptionRepository,
@@ -9,6 +11,8 @@ internal class PlayStoreRtdnProcessor(
     private val playStorePurchaseVerifier: PlayStorePurchaseVerifier,
     private val purchaseApplier: PlayStoreSubscriptionPurchaseApplier,
 ) {
+    private val logger = LoggerFactory.getLogger(PlayStoreRtdnProcessor::class.java)
+
     suspend fun handle(envelope: PlayStoreRtdnEnvelope): PlayStoreRtdnProcessingResult {
         val notification = envelope.notification
         val eventInsert =
@@ -295,7 +299,10 @@ internal class PlayStoreRtdnProcessor(
     /**
      * Asks Google whether the purchase was really voided. Null when confirmed (go on); otherwise the
      * result to return: Google unavailable marks the event for retry and throws (Pub/Sub redelivers),
-     * and a void Google doesn't know is ignored, never acted on.
+     * and a void Google doesn't know is never acted on. Google does not promise the Voided Purchases
+     * API lists a void the moment the RTDN is sent, so while the notification is younger than
+     * [VOID_CONFIRMATION_RETRY_WINDOW] an unlisted void is retried the same way (Pub/Sub redelivers with
+     * backoff); after that, or with no event time to bound it, it is ignored with a WARN.
      */
     private suspend fun confirmVoidWithGoogle(
         envelope: PlayStoreRtdnEnvelope,
@@ -306,7 +313,7 @@ internal class PlayStoreRtdnProcessor(
         // The API filters on when Google recorded the void; a day before the event time covers the
         // notification's own delay. Never later than now (a forged future time can't hide a void).
         val eventTime = envelope.eventTime?.takeIf { it <= now } ?: now
-        val voidedSince = eventTime.minus(java.time.Duration.ofDays(1))
+        val voidedSince = eventTime.minus(Duration.ofDays(1))
         return when (
             playStorePurchaseVerifier.findVoidedPurchase(
                 packageName = playStorePackageName,
@@ -317,6 +324,20 @@ internal class PlayStoreRtdnProcessor(
         ) {
             is PlayStoreVoidedPurchaseLookup.Voided -> null
             PlayStoreVoidedPurchaseLookup.NotVoided -> {
+                val reportedAt = envelope.eventTime
+                if (reportedAt != null && Duration.between(reportedAt, now) < VOID_CONFIRMATION_RETRY_WINDOW) {
+                    repository.updatePlayStoreRtdnEventStatus(
+                        messageId = envelope.messageId,
+                        processingStatus = "retry",
+                        errorCode = "VOIDED_PURCHASE_NOT_LISTED_YET",
+                    )
+                    throw SubscriptionException("RTDN_VERIFICATION_UNAVAILABLE")
+                }
+                logger.warn(
+                    "Play voided-purchase RTDN not confirmed by the Voided Purchases API; giving up: messageId={} eventTime={}",
+                    envelope.messageId,
+                    reportedAt,
+                )
                 repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "VOIDED_PURCHASE_NOT_CONFIRMED")
                 envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "VOIDED_PURCHASE_NOT_CONFIRMED")
             }
@@ -351,6 +372,13 @@ internal class PlayStoreRtdnProcessor(
     private companion object {
         const val PLAY_STORE_PRODUCT_TYPE_SUBSCRIPTION = 1
         const val PLAY_STORE_PRODUCT_TYPE_ONE_TIME = 2
+
+        /**
+         * SEC-4: how long after its event time a voided-purchase RTDN that the Voided Purchases API does
+         * not list yet keeps being retried (Pub/Sub redelivers with backoff) before it is ignored. Google
+         * documents no listing delay; 3 days is well inside Pub/Sub's default 7-day retention.
+         */
+        val VOID_CONFIRMATION_RETRY_WINDOW: Duration = Duration.ofDays(3)
 
         fun isLatestOrder(
             voidedOrderId: String?,
