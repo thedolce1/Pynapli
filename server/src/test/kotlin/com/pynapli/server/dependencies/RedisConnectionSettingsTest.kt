@@ -26,7 +26,12 @@ class RedisConnectionSettingsTest {
         val uri = RedisConnectionSettings("redis://localhost:6379").redisUri()
 
         assertFalse(uri.isSsl)
-        assertNull(uri.credentialsProvider.resolveCredentials().block()?.password)
+        assertNull(
+            uri.credentialsProvider
+                .resolveCredentials()
+                .block()
+                ?.password,
+        )
     }
 
     @Test
@@ -35,7 +40,11 @@ class RedisConnectionSettingsTest {
         val client = settings.createClient()
         try {
             // Parses the PEM the way a real handshake would, without a server.
-            assertNotNull(client.options.sslOptions.createSslContextBuilder().build())
+            assertNotNull(
+                client.options.sslOptions
+                    .createSslContextBuilder()
+                    .build(),
+            )
         } finally {
             client.shutdown()
         }

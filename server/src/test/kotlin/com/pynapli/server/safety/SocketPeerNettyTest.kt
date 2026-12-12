@@ -80,7 +80,11 @@ class SocketPeerNettyTest {
             embeddedServer(Netty, port = port, host = "127.0.0.1") {
                 routing {
                     get("/client-ip") {
-                        val lines = call.request.headers.getAll("X-Forwarded-For").orEmpty().size
+                        val lines =
+                            call.request.headers
+                                .getAll("X-Forwarded-For")
+                                .orEmpty()
+                                .size
                         call.respondText("${call.clientIp(trustedProxyHops = 1)}|$lines")
                     }
                 }

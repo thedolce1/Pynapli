@@ -16,8 +16,7 @@ import java.net.InetSocketAddress
  * whatever a remote attacker's own PTR record says for theirs). SEC-4 found it for the loopback check;
  * SEC-6 applies the same rule to the client IP every rate limit is keyed by.
  */
-internal fun ApplicationCall.socketPeerInetAddress(): InetAddress? =
-    nettyRequestOrNull()?.let { netty -> netty.context.channel().remoteAddress() as? InetSocketAddress }?.address
+internal fun ApplicationCall.socketPeerInetAddress(): InetAddress? = nettyRequestOrNull()?.let { netty -> netty.context.channel().remoteAddress() as? InetSocketAddress }?.address
 
 /** Whether this call is served by Netty, where [socketPeerInetAddress] can read the socket. */
 internal fun ApplicationCall.isNettyCall(): Boolean = nettyRequestOrNull() != null
@@ -36,5 +35,4 @@ private fun ApplicationCall.nettyRequestOrNull(): NettyApplicationRequest? {
  * The socket peer as an IP literal: the raw address bytes under Netty (an IPv6 zone such as "%eth0" is
  * dropped), the engine's own value elsewhere. Never a reverse-resolved name.
  */
-internal fun ApplicationCall.socketPeerIp(): String =
-    socketPeerInetAddress()?.hostAddress?.substringBefore('%') ?: request.local.remoteAddress
+internal fun ApplicationCall.socketPeerIp(): String = socketPeerInetAddress()?.hostAddress?.substringBefore('%') ?: request.local.remoteAddress
