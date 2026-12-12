@@ -302,8 +302,7 @@ class PlayStoreProductRefundClawbackIntegrationTest {
             assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
         }
 
-    private fun forgetCreditedRow(token: String) =
-        execute("UPDATE play_store_product_purchases SET inventory_id = NULL WHERE purchase_token = '$token'")
+    private fun forgetCreditedRow(token: String) = execute("UPDATE play_store_product_purchases SET inventory_id = NULL WHERE purchase_token = '$token'")
 
     private fun execute(sql: String) {
         dataSource.connection.use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
