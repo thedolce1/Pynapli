@@ -2,7 +2,7 @@
   "description": "Connected Android Messages QA golden assertions. These use structural text plus coarse screenshot checks because emulator density, clock, keyboard, and seeded media can vary.",
   "stages": {
     "messagesInitial": {
-      "requiredTexts": ["Messages", "Noa, Rae", "Partner invite needs your approval", "Maya, Alex", "You were invited to join this chat", "Kai", "See you tonight", "Accept"],
+      "requiredTexts": ["Messages", "Jules, Rae", "Partner invite needs your approval", "Noa, Alex", "You were invited to join this chat", "Kai", "See you tonight", "Accept"],
       "forbiddenTexts": ["Request failed", "Illegal input", "Exception", "UNAUTHENTICATED"],
       "image": {
         "minWidth": 320,
@@ -56,7 +56,7 @@
       }
     },
     "thirdPartyApproved": {
-      "requiredTexts": ["Messages", "Noa, Rae", "Rae wants to join us.", "Maya, Alex", "You were invited to join this chat"],
+      "requiredTexts": ["Messages", "Jules, Rae", "Rae wants to join us.", "Noa, Alex", "You were invited to join this chat"],
       "forbiddenTexts": ["Partner invite needs your approval", "Request failed", "Exception"],
       "image": {
         "minWidth": 320,
@@ -67,7 +67,7 @@
       }
     },
     "invitedPartnerPrompt": {
-      "requiredTexts": ["Maya", "You were invited to join this chat.", "No messages yet.", "Accept", "Decline"],
+      "requiredTexts": ["Noa", "You were invited to join this chat.", "No messages yet.", "Accept", "Decline"],
       "forbiddenTexts": ["Join us when you are ready.", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
@@ -78,7 +78,7 @@
       }
     },
     "invitedPartnerAccepted": {
-      "requiredTexts": ["Maya", "Message"],
+      "requiredTexts": ["Noa", "Message"],
       "forbiddenTexts": ["Join us when you are ready.", "Joined chat", "You were invited to join this chat.", "Request failed", "Exception"],
       "image": {
         "minWidth": 320,
