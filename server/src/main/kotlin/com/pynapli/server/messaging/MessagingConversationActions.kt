@@ -189,7 +189,9 @@ internal class MessagingConversationActions(
         if (normalized != null && normalized !in MessageExpiryOption.ALL) {
             throw MessagingException("INVALID_MESSAGE_EXPIRY")
         }
-        if (!featureAccess.messageExpiryAllowed(userId)) {
+        // SEC-7 review: only turning a timer on or making it stricter needs the plan. Anyone may turn their
+        // own timer off or loosen it, so a member is never stuck on a timer they can't change.
+        if (tightensOwnTimer(userId, conversationId, normalized) && !featureAccess.messageExpiryAllowed(userId)) {
             throw MessagingException("ENTITLEMENT_REQUIRED")
         }
         conversationGuard.requireOpenConversation(repository, userId, conversationId)
@@ -218,6 +220,23 @@ internal class MessagingConversationActions(
             actorUserId = userId,
         )
         return dtoMapper.toDto(result.conversation, userId)
+    }
+
+    /** Whether [newSeconds] turns [userId]'s own timer on, or makes it stricter, in [conversationId]. */
+    private suspend fun tightensOwnTimer(
+        userId: UUID,
+        conversationId: UUID,
+        newSeconds: Int?,
+    ): Boolean {
+        if (newSeconds == null) return false
+        val current =
+            repository
+                .getConversationDetail(userId, conversationId, limit = 1)
+                ?.conversation
+                ?.participants
+                ?.firstOrNull { it.userId == userId }
+                ?.messageExpirySeconds
+        return current == null || newSeconds < current
     }
 
     private fun expirySystemMessageBody(expirySeconds: Int?): String =

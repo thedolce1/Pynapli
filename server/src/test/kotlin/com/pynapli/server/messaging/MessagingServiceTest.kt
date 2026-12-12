@@ -353,6 +353,36 @@ class MessagingServiceTest {
             assertEquals("ENTITLEMENT_REQUIRED", error.code)
         }
 
+    /** SEC-7 review: a member without the plan can loosen or turn off their own timer, never set or tighten one. */
+    @Test
+    fun aFreeMemberCanLoosenOrTurnOffTheirTimerButNotTightenIt() =
+        runBlocking<Unit> {
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000b1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000b2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service =
+                MessagingService(
+                    repository = repository,
+                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.FREE)),
+                )
+            val conversationId =
+                service
+                    .createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = targetId.toString()))
+                    .conversation
+                    .conversationId
+            // A timer from when the member still had the plan.
+            repository.setConversationExpiry(viewerId, UUID.fromString(conversationId), 3_600, "set 1h")
+
+            assertEquals(86_400, service.setConversationExpiry(viewerId, conversationId, 86_400).messageExpirySeconds)
+            val tighten =
+                assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 3_600) }
+            assertEquals("ENTITLEMENT_REQUIRED", tighten.code)
+            assertNull(service.setConversationExpiry(viewerId, conversationId, null).messageExpirySeconds)
+            val turnOn =
+                assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 2_592_000) }
+            assertEquals("ENTITLEMENT_REQUIRED", turnOn.code)
+        }
+
     @Test
     fun setConversationExpiryRejectsUnsupportedTimer() =
         runBlocking {
