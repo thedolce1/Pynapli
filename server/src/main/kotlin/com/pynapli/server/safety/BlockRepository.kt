@@ -18,6 +18,20 @@ interface BlockRepository {
 
     suspend fun listBlocks(blockerUserId: UUID): List<BlockSummaryRecord>
 
+    /**
+     * SEC-5 (#45): up to [limit] blocks after [after], newest first. The default pages [listBlocks] in
+     * memory (fakes); the JDBC repository reads only the page.
+     */
+    suspend fun listBlocksPage(
+        blockerUserId: UUID,
+        after: SafetyListCursor?,
+        limit: Int,
+    ): List<BlockSummaryRecord> =
+        listBlocks(blockerUserId)
+            .sortedWith(compareByDescending<BlockSummaryRecord> { it.createdAt }.thenBy { it.blockedUserId })
+            .filter { after.admits(it.createdAt, it.blockedUserId) }
+            .take(limit)
+
     suspend fun isBlockedEitherWay(
         userIdA: UUID,
         userIdB: UUID,

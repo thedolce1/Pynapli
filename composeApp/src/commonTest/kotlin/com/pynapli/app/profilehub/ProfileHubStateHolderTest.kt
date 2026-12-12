@@ -228,6 +228,35 @@ class ProfileHubStateHolderTest {
             assertEquals(null, stateHolder.state.value.errorMessage)
         }
 
+    /** SEC-5 (#45): the block list loads one page, then appends the next by cursor until none is left. */
+    @Test
+    fun loadMoreBlocksAppendsTheNextPageUntilTheLast() =
+        runTest {
+            fun block(id: String) = BlockSummaryDto(blockedUserId = id, blockedDisplayName = id, createdAt = "2026-05-26T12:00:00Z")
+            val repository =
+                FakeProfileHubRepository(
+                    blocksPages =
+                        mapOf(
+                            null to BlocksListDto(blocks = listOf(block("a"), block("b")), nextCursor = "page-2"),
+                            "page-2" to BlocksListDto(blocks = listOf(block("b"), block("c")), nextCursor = null),
+                        ),
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+
+            stateHolder.loadBlocks()
+            assertEquals("page-2", stateHolder.state.value.blocksNextCursor)
+            assertEquals("2+ blocked, 0 hidden, 0 reports", safetyCenterSummary(stateHolder.state.value))
+
+            stateHolder.loadMoreBlocks()
+            // A row repeated across pages (unblocked and re-blocked meanwhile) is shown once.
+            assertEquals(listOf("a", "b", "c"), stateHolder.state.value.blockedUsers.map { it.blockedUserId })
+            assertEquals(null, stateHolder.state.value.blocksNextCursor)
+
+            // The last page: nothing more is requested.
+            stateHolder.loadMoreBlocks()
+            assertEquals(listOf(null, "page-2"), repository.requestedBlockCursors)
+        }
+
     @Test
     fun loadSafetyListsStartsIndependentRequestsTogether() =
         runTest {
@@ -905,6 +934,8 @@ private class FakeProfileHubRepository(
     private val beforeLoadAge: suspend () -> Unit = {},
     private val beforeLatestDataExport: suspend () -> Unit = {},
     private val beforeListBlocks: suspend () -> Unit = {},
+    // SEC-5 (#45): when set, answers listBlocks by cursor (paging).
+    private val blocksPages: Map<String?, BlocksListDto>? = null,
     private val beforeListHiddenProfiles: suspend () -> Unit = {},
     private val beforeListReportHistory: suspend () -> Unit = {},
     private val beforeGetSupportContact: suspend () -> Unit = {},
@@ -953,8 +984,12 @@ private class FakeProfileHubRepository(
 
     override suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
-    override suspend fun listBlocks(): AppResult<BlocksListDto> {
+    val requestedBlockCursors = mutableListOf<String?>()
+
+    override suspend fun listBlocks(cursor: String?): AppResult<BlocksListDto> {
         beforeListBlocks()
+        requestedBlockCursors += cursor
+        blocksPages?.let { pages -> return AppResult.Success(pages.getValue(cursor)) }
         return listBlocksResult
     }
 
@@ -963,7 +998,7 @@ private class FakeProfileHubRepository(
         return unblockResult
     }
 
-    override suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto> {
+    override suspend fun listHiddenProfiles(cursor: String?): AppResult<HiddenProfilesListDto> {
         beforeListHiddenProfiles()
         return listHiddenProfilesResult
     }

@@ -34,11 +34,11 @@ interface ProfileHubRepository {
 
     suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto>
 
-    suspend fun listBlocks(): AppResult<BlocksListDto>
+    suspend fun listBlocks(cursor: String? = null): AppResult<BlocksListDto>
 
     suspend fun unblockUser(userId: String): AppResult<Unit>
 
-    suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto>
+    suspend fun listHiddenProfiles(cursor: String? = null): AppResult<HiddenProfilesListDto>
 
     suspend fun unhideProfile(userId: String): AppResult<Unit>
 

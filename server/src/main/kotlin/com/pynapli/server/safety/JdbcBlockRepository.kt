@@ -60,7 +60,13 @@ class JdbcBlockRepository(
                 }
         }
 
-    override suspend fun listBlocks(blockerUserId: UUID): List<BlockSummaryRecord> =
+    override suspend fun listBlocks(blockerUserId: UUID): List<BlockSummaryRecord> = listBlocksPage(blockerUserId, after = null, limit = Int.MAX_VALUE)
+
+    override suspend fun listBlocksPage(
+        blockerUserId: UUID,
+        after: SafetyListCursor?,
+        limit: Int,
+    ): List<BlockSummaryRecord> =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
@@ -74,10 +80,23 @@ class JdbcBlockRepository(
                     WHERE b.blocker_user_id = ?
                       -- RT-5 D4: a block carried onto a returning account would reveal the new account.
                       AND NOT b.carried
+                      -- SEC-5 (#45): keyset paging, newest first.
+                      AND (
+                          ?::timestamptz IS NULL
+                          OR b.created_at < ?::timestamptz
+                          OR (b.created_at = ?::timestamptz AND b.blocked_user_id > ?::uuid)
+                      )
                     ORDER BY b.created_at DESC, b.blocked_user_id ASC
+                    LIMIT ?
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, blockerUserId)
+                    val at = after?.let { java.sql.Timestamp.from(it.createdAt) }
+                    statement.setTimestamp(2, at)
+                    statement.setTimestamp(3, at)
+                    statement.setTimestamp(4, at)
+                    if (after == null) statement.setNull(5, java.sql.Types.OTHER) else statement.setObject(5, after.userId)
+                    statement.setInt(6, limit)
                     statement.executeQuery().use { rs ->
                         buildList {
                             while (rs.next()) {

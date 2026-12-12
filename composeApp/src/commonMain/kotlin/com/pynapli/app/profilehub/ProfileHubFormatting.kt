@@ -117,7 +117,12 @@ internal fun safetyCenterSummary(state: ProfileHubUiState): String =
         state.isBlocksLoading || state.isHiddenProfilesLoading || state.isReportHistoryLoading -> "Loading safety lists"
         state.blockedUsers.isEmpty() && state.hiddenProfiles.isEmpty() && state.reportHistory.isEmpty() ->
             "Guidelines, blocks, hidden"
-        else -> "${state.blockedUsers.size} blocked, ${state.hiddenProfiles.size} hidden, ${state.reportHistory.size} reports"
+        // SEC-5 (#45): the lists are paged; a count past the loaded page reads "50+".
+        else -> {
+            val blocked = "${state.blockedUsers.size}" + if (state.blocksNextCursor != null) "+" else ""
+            val hidden = "${state.hiddenProfiles.size}" + if (state.hiddenProfilesNextCursor != null) "+" else ""
+            "$blocked blocked, $hidden hidden, ${state.reportHistory.size} reports"
+        }
     }
 
 internal fun appSettingsSummary(state: AppSettingsUiState): String {

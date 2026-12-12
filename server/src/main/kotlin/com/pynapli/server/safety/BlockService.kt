@@ -42,11 +42,25 @@ class BlockService(
         return repository.unblock(blockerUserId, targetUserId)
     }
 
-    suspend fun listBlocks(blockerUserId: UUID): BlocksListDto {
+    /**
+     * SEC-5 (#45): one page, newest first: [limit] clamped server-side (default 50, at most 100), and
+     * `nextCursor` while more remain. A client that ignores the cursor sees the newest page.
+     */
+    suspend fun listBlocks(
+        blockerUserId: UUID,
+        cursorText: String? = null,
+        limit: Int? = null,
+    ): BlocksListDto {
         FeatureAccessPolicy.requireAlwaysFreeSafetyFeature(PynapliFeature.ListBlocks)
+        val after = SafetyListCursor.decodeOrNull(cursorText)
+        val pageSize = safetyListPageSize(limit)
+        // One extra row says whether another page exists.
+        val rows = repository.listBlocksPage(blockerUserId, after, pageSize + 1)
+        val page = rows.take(pageSize)
         return BlocksListDto(
+            nextCursor = if (rows.size > pageSize) page.last().let { SafetyListCursor(it.createdAt, it.blockedUserId).encode() } else null,
             blocks =
-                repository.listBlocks(blockerUserId).map { record ->
+                page.map { record ->
                     BlockSummaryDto(
                         blockedUserId = record.blockedUserId.toString(),
                         blockedDisplayName = record.blockedDisplayName,

@@ -29,6 +29,11 @@ data class ProfileHubUiState(
     val ageVerificationStatus: AgeVerificationStatusDto? = null,
     val blockedUsers: List<BlockSummaryDto> = emptyList(),
     val hiddenProfiles: List<HiddenProfileSummaryDto> = emptyList(),
+    // SEC-5 (#45): the server pages both lists; non-null while another page remains.
+    val blocksNextCursor: String? = null,
+    val hiddenProfilesNextCursor: String? = null,
+    val isMoreBlocksLoading: Boolean = false,
+    val isMoreHiddenProfilesLoading: Boolean = false,
     val reportHistory: List<ReportHistoryItemDto> = emptyList(),
     val appeals: List<com.pynapli.shared.network.dto.AppealDto> = emptyList(),
     val isSubmittingAppeal: Boolean = false,

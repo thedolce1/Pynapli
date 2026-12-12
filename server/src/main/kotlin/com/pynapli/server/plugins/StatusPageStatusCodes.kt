@@ -278,6 +278,8 @@ internal fun safetyStatusFor(code: String): HttpStatusCode =
         "BLOCK_SELF_FORBIDDEN",
         "REPORT_SELF_FORBIDDEN",
         -> HttpStatusCode.Forbidden
+        // SEC-5 (#45): a malformed blocks / hidden-profiles page cursor.
+        "INVALID_CURSOR" -> HttpStatusCode.BadRequest
         "INVALID_APPEAL_ID",
         "INVALID_APPEAL_ACTION",
         "INVALID_APPEAL_TARGET",

@@ -49,14 +49,27 @@ class HiddenProfileService(
         return repository.unhideProfile(hiderUserId, targetUserId)
     }
 
-    suspend fun listHiddenProfiles(hiderUserId: UUID): HiddenProfilesListDto {
+    /**
+     * SEC-5 (#45): one page, newest first: [limit] clamped server-side (default 50, at most 100), and
+     * `nextCursor` while more remain.
+     */
+    suspend fun listHiddenProfiles(
+        hiderUserId: UUID,
+        cursorText: String? = null,
+        limit: Int? = null,
+    ): HiddenProfilesListDto {
         FeatureAccessPolicy.requireAlwaysFreeSafetyFeature(PynapliFeature.ListHiddenProfiles)
-        val records = repository.listHiddenProfiles(hiderUserId)
+        val after = SafetyListCursor.decodeOrNull(cursorText)
+        val pageSize = safetyListPageSize(limit)
+        val rows = repository.listHiddenProfilesPage(hiderUserId, after, pageSize + 1)
+        val records = rows.take(pageSize)
+        val nextCursor = if (rows.size > pageSize) records.last().let { SafetyListCursor(it.createdAt, it.hiddenUserId).encode() } else null
         val hidingFromViewer =
             if (records.any { it.photoMediaAssetId != null }) contactBlockVisibility?.hiddenFrom(hiderUserId).orEmpty() else emptySet()
         val photoIds = records.filterNot { it.hiddenUserId in hidingFromViewer }.mapNotNull { it.photoMediaAssetId }
         val images = if (photoIds.isEmpty()) null else mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, photoIds)
         return HiddenProfilesListDto(
+            nextCursor = nextCursor,
             hiddenProfiles =
                 records.map { record ->
                     val tile = record.photoMediaAssetId?.takeUnless { record.hiddenUserId in hidingFromViewer }?.let { images?.tile(it) }

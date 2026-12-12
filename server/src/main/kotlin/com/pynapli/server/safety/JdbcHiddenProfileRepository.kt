@@ -54,6 +54,13 @@ class JdbcHiddenProfileRepository(
         }
 
     override suspend fun listHiddenProfiles(hiderUserId: UUID): List<HiddenProfileSummaryRecord> =
+        listHiddenProfilesPage(hiderUserId, after = null, limit = MAX_HIDDEN_PROFILES_LISTED)
+
+    override suspend fun listHiddenProfilesPage(
+        hiderUserId: UUID,
+        after: SafetyListCursor?,
+        limit: Int,
+    ): List<HiddenProfileSummaryRecord> =
         dataSource.withConnection { connection ->
             connection
                 .prepareStatement(
@@ -103,12 +110,23 @@ class JdbcHiddenProfileRepository(
                             OR (b.blocker_user_id = hp.hidden_user_id AND b.blocked_user_id = hp.hider_user_id)
                      )
                     WHERE hp.hider_user_id = ?
+                      -- SEC-5 (#45): keyset paging, newest first.
+                      AND (
+                          ?::timestamptz IS NULL
+                          OR hp.created_at < ?::timestamptz
+                          OR (hp.created_at = ?::timestamptz AND hp.hidden_user_id > ?::uuid)
+                      )
                     ORDER BY hp.created_at DESC, hp.hidden_user_id ASC
                     LIMIT ?
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, hiderUserId)
-                    statement.setInt(2, MAX_HIDDEN_PROFILES_LISTED)
+                    val at = after?.let { java.sql.Timestamp.from(it.createdAt) }
+                    statement.setTimestamp(2, at)
+                    statement.setTimestamp(3, at)
+                    statement.setTimestamp(4, at)
+                    if (after == null) statement.setNull(5, java.sql.Types.OTHER) else statement.setObject(5, after.userId)
+                    statement.setInt(6, limit)
                     statement.executeQuery().use { rs ->
                         buildList {
                             while (rs.next()) {

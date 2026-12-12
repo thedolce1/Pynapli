@@ -47,7 +47,10 @@ internal class KtorSafetyApi(
             }
         }
 
-    override suspend fun listBlocks(): AppResult<BlocksListDto> = support.authGet("/v1/blocks")
+    override suspend fun listBlocks(cursor: String?): AppResult<BlocksListDto> =
+        support.authGet("/v1/blocks") {
+            if (cursor != null) parameter("cursor", cursor)
+        }
 
     override suspend fun hideProfile(targetUserId: String): AppResult<HiddenProfileSummaryDto> = support.authPost("/v1/hidden-profiles/$targetUserId")
 
@@ -64,7 +67,10 @@ internal class KtorSafetyApi(
             }
         }
 
-    override suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto> = support.authGet("/v1/hidden-profiles")
+    override suspend fun listHiddenProfiles(cursor: String?): AppResult<HiddenProfilesListDto> =
+        support.authGet("/v1/hidden-profiles") {
+            if (cursor != null) parameter("cursor", cursor)
+        }
 
     override suspend fun submitReport(request: CreateReportRequestDto): AppResult<ReportDto> = support.authSend(HttpMethod.Post, "/v1/reports", request)
 

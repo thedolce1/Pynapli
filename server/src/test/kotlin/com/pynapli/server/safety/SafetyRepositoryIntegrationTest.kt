@@ -64,6 +64,71 @@ class SafetyRepositoryIntegrationTest {
             assertEquals(null, byId.getValue(targetWithoutName).blockedDisplayName)
         }
 
+    /**
+     * SEC-5 (#45): GET /v1/blocks and /v1/hidden-profiles page by cursor: every row exactly once across
+     * pages (including rows sharing one created_at), the page size clamped, a bad cursor refused.
+     */
+    @Test
+    fun blocksAndHiddenProfilesPageByCursorWithAClampedLimit() =
+        runBlocking {
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000420")
+            val targets = (1..7).map { UUID.fromString("00000000-0000-0000-0000-0000000004%02d".format(30 + it)) }
+            dataSource.insertUser(viewer)
+            targets.forEach { dataSource.insertUser(it) }
+            val blocks = JdbcBlockRepository(dataSource)
+            val hides = JdbcHiddenProfileRepository(dataSource)
+            targets.forEach { target ->
+                blocks.block(viewer, target, reason = null)
+                hides.hideProfile(viewer, target)
+            }
+            // Three rows share one instant: the user id breaks the tie, so none is skipped or repeated.
+            dataSource.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeUpdate(
+                        "UPDATE user_blocks SET created_at = '2026-12-01T10:00:00Z' WHERE blocked_user_id IN ('${targets[1]}', '${targets[2]}', '${targets[3]}')",
+                    )
+                    statement.executeUpdate(
+                        "UPDATE user_hidden_profiles SET created_at = '2026-12-01T10:00:00Z' WHERE hidden_user_id IN ('${targets[1]}', '${targets[2]}', '${targets[3]}')",
+                    )
+                }
+            }
+
+            val blockService = BlockService(blocks)
+            val seenBlocks = mutableListOf<String>()
+            var cursor: String? = null
+            var pages = 0
+            do {
+                val page = blockService.listBlocks(viewer, cursorText = cursor, limit = 3)
+                assertTrue(page.blocks.size <= 3)
+                seenBlocks += page.blocks.map { it.blockedUserId }
+                cursor = page.nextCursor
+                pages++
+            } while (cursor != null && pages < 10)
+            assertEquals(3, pages)
+            assertEquals(targets.map { it.toString() }.toSet(), seenBlocks.toSet())
+            assertEquals(seenBlocks.size, seenBlocks.toSet().size)
+
+            val hiddenService = HiddenProfileService(hides)
+            val seenHidden = mutableListOf<String>()
+            cursor = null
+            pages = 0
+            do {
+                val page = hiddenService.listHiddenProfiles(viewer, cursorText = cursor, limit = 2)
+                seenHidden += page.hiddenProfiles.map { it.hiddenUserId }
+                cursor = page.nextCursor
+                pages++
+            } while (cursor != null && pages < 10)
+            assertEquals(4, pages)
+            assertEquals(targets.map { it.toString() }.sorted(), seenHidden.sorted())
+
+            // The server clamps the size: a huge limit still answers at most a page of 100.
+            assertEquals(MAX_SAFETY_LIST_PAGE_SIZE, safetyListPageSize(1_000_000))
+            assertEquals(1, safetyListPageSize(-5))
+            assertEquals(null, blockService.listBlocks(viewer, limit = 1_000_000).nextCursor)
+            val error = kotlin.test.assertFailsWith<SafetyException> { blockService.listBlocks(viewer, cursorText = "not-a-cursor") }
+            assertEquals(INVALID_SAFETY_LIST_CURSOR, error.code)
+        }
+
     @Test
     fun hiddenProfileIsOneWayAndCanBeRemoved() =
         runBlocking {

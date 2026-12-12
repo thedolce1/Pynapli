@@ -26,6 +26,7 @@ internal class ProfileHubSafetyActions(
                 state.update {
                     it.copy(
                         blockedUsers = result.value.blocks,
+                        blocksNextCursor = result.value.nextCursor,
                         isBlocksLoading = false,
                         errorMessage = null,
                     )
@@ -59,6 +60,7 @@ internal class ProfileHubSafetyActions(
                 state.update {
                     it.copy(
                         hiddenProfiles = result.value.hiddenProfiles,
+                        hiddenProfilesNextCursor = result.value.nextCursor,
                         isHiddenProfilesLoading = false,
                         errorMessage = null,
                     )
@@ -73,6 +75,48 @@ internal class ProfileHubSafetyActions(
                     )
                 }
             }
+        }
+    }
+
+    /** SEC-5 (#45): appends the next page of blocks; a no-op on the last page or while loading. */
+    suspend fun loadMoreBlocks() {
+        val current = state.value
+        val cursor = current.blocksNextCursor ?: return
+        if (current.isBlocksLoading || current.isMoreBlocksLoading) return
+        state.update { it.copy(isMoreBlocksLoading = true, errorMessage = null) }
+        when (val result = repository.listBlocks(cursor)) {
+            is AppResult.Success ->
+                state.update {
+                    val known = it.blockedUsers.map { block -> block.blockedUserId }.toSet()
+                    it.copy(
+                        blockedUsers = it.blockedUsers + result.value.blocks.filterNot { block -> block.blockedUserId in known },
+                        blocksNextCursor = result.value.nextCursor,
+                        isMoreBlocksLoading = false,
+                    )
+                }
+            is AppResult.Failure ->
+                state.update { it.copy(isMoreBlocksLoading = false, errorMessage = result.error.message) }
+        }
+    }
+
+    /** SEC-5 (#45): appends the next page of hidden profiles; a no-op on the last page or while loading. */
+    suspend fun loadMoreHiddenProfiles() {
+        val current = state.value
+        val cursor = current.hiddenProfilesNextCursor ?: return
+        if (current.isHiddenProfilesLoading || current.isMoreHiddenProfilesLoading) return
+        state.update { it.copy(isMoreHiddenProfilesLoading = true, errorMessage = null) }
+        when (val result = repository.listHiddenProfiles(cursor)) {
+            is AppResult.Success ->
+                state.update {
+                    val known = it.hiddenProfiles.map { profile -> profile.hiddenUserId }.toSet()
+                    it.copy(
+                        hiddenProfiles = it.hiddenProfiles + result.value.hiddenProfiles.filterNot { profile -> profile.hiddenUserId in known },
+                        hiddenProfilesNextCursor = result.value.nextCursor,
+                        isMoreHiddenProfilesLoading = false,
+                    )
+                }
+            is AppResult.Failure ->
+                state.update { it.copy(isMoreHiddenProfilesLoading = false, errorMessage = result.error.message) }
         }
     }
 

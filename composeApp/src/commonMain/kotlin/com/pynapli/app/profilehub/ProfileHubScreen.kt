@@ -255,6 +255,8 @@ fun ProfileHubScreen(
             onBack = stateHolder::dismissSafetyCenter,
             onUnblockUser = { userId -> scope.launch { stateHolder.unblockUser(userId) } },
             onUnhideProfile = { userId -> scope.launch { stateHolder.unhideProfile(userId) } },
+            onLoadMoreBlocks = { scope.launch { stateHolder.loadMoreBlocks() } },
+            onLoadMoreHiddenProfiles = { scope.launch { stateHolder.loadMoreHiddenProfiles() } },
             onAppealRestriction = { reason -> scope.launch { stateHolder.appealRestriction(reason) } },
             onWithdrawAppeal = { appealId -> scope.launch { stateHolder.withdrawAppeal(appealId) } },
             onContactSupport = { contact -> runCatching { uriHandler.openUri(contact.toMailtoUri()) } },
