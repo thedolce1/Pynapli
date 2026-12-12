@@ -1,5 +1,6 @@
 package com.pynapli.server.realtime
 
+import com.pynapli.server.dependencies.RedisConnectionSettings
 import io.lettuce.core.RedisClient
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.pubsub.RedisPubSubAdapter
@@ -48,10 +49,13 @@ object LocalOnlyRealtimeRelay : RealtimeRelay {
  * reconnect) and one connection for async publishes, so a publish never blocks a request thread.
  */
 class RedisRealtimeRelay(
-    redisUrl: String,
+    settings: RedisConnectionSettings,
 ) : RealtimeRelay {
+    /** Tests and tools: a plain URL, no AUTH or custom CA. */
+    constructor(redisUrl: String) : this(RedisConnectionSettings(redisUrl))
+
     private val logger = LoggerFactory.getLogger(RedisRealtimeRelay::class.java)
-    private val client: RedisClient = RedisClient.create(redisUrl)
+    private val client: RedisClient = settings.createClient()
     private val publisher: StatefulRedisConnection<String, String> = client.connect()
     private val subscriber: StatefulRedisPubSubConnection<String, String> = client.connectPubSub()
     private val handlers = ConcurrentHashMap<String, CopyOnWriteArrayList<(String) -> Unit>>()

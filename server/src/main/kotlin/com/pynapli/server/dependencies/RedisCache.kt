@@ -8,9 +8,12 @@ import io.lettuce.core.api.async.RedisAsyncCommands
 import io.lettuce.core.api.sync.RedisCommands
 
 class RedisCache(
-    private val redisUrl: String,
+    private val settings: RedisConnectionSettings,
 ) : AutoCloseable {
-    private val client: RedisClient = RedisClient.create(redisUrl)
+    /** Tests and tools: a plain URL, no AUTH or custom CA. */
+    constructor(redisUrl: String) : this(RedisConnectionSettings(redisUrl))
+
+    private val client: RedisClient = settings.createClient()
     private val connection: StatefulRedisConnection<String, String> = client.connect()
 
     val commands: RedisCommands<String, String>
@@ -24,7 +27,7 @@ class RedisCache(
     val swipePoolCommands: RedisAsyncCommands<String, String> get() = poolConnection.value.async()
 
     /** Carries realtime deltas between API replicas (own pub/sub connections, opened on first use). */
-    private val relay = lazy { RedisRealtimeRelay(redisUrl) }
+    private val relay = lazy { RedisRealtimeRelay(settings) }
     val realtimeRelay: RealtimeRelay get() = relay.value
 
     override fun close() {

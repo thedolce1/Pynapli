@@ -254,7 +254,7 @@ class ServerDependencies(
                 startupSummary.redisConfigured,
             )
             val database = Database(config)
-            val redisCache = RedisCache(config.redisUrl)
+            val redisCache = RedisCache(RedisConnectionSettings.from(config))
             val requestProfilerFactory =
                 RequestProfilerFactory(
                     enabled = config.apiProfilingEnabled,

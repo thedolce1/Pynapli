@@ -19,6 +19,8 @@ class ServerConfigValidationTest {
         assertTrue("DATABASE_URL_NOT_PRODUCTION_SAFE" in issueCodes)
         assertTrue("DATABASE_PASSWORD_NOT_PRODUCTION_SAFE" in issueCodes)
         assertTrue("REDIS_URL_NOT_PRODUCTION_SAFE" in issueCodes)
+        assertTrue("REDIS_TLS_REQUIRED" in issueCodes)
+        assertTrue("REDIS_AUTH_REQUIRED" in issueCodes)
         assertTrue("APP_CHECK_ENFORCEMENT_REQUIRED" in issueCodes)
         assertTrue("APP_CHECK_PROJECT_NUMBER_REQUIRED" in issueCodes)
         assertTrue("GCS_MEDIA_STORAGE_REQUIRED" in issueCodes)
@@ -464,6 +466,36 @@ class ServerConfigValidationTest {
     }
 
     @Test
+    fun productionLikeRedisNeedsTlsWithPeerVerificationAndAuthOutsideTheUrl() {
+        // SEC-6 (#57).
+        val config = validStagingConfig()
+        assertEquals(
+            listOf("REDIS_TLS_REQUIRED"),
+            config.copy(redisUrl = "redis://10.10.0.8:6379").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_TLS_REQUIRED"),
+            config.copy(redisUrl = "rediss://10.10.0.8:6378?verifyPeer=NONE").startupValidationIssues().map { it.code },
+        )
+        assertEquals(emptyList(), config.copy(redisUrl = "rediss://10.10.0.8:6378?verifyPeer=CA").startupValidationIssues())
+        assertEquals(
+            listOf("REDIS_AUTH_REQUIRED"),
+            config.copy(redisPassword = null).startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_URL_CREDENTIALS_FORBIDDEN"),
+            config.copy(redisUrl = "rediss://:inline-password@10.10.0.8:6378").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_TLS_CA_CERT_INVALID"),
+            config.copy(redisTlsCaCertPem = "not a certificate").startupValidationIssues().map { it.code },
+        )
+        assertEquals(emptyList(), config.copy(redisTlsCaCertPem = TEST_REDIS_CA_PEM).startupValidationIssues())
+        // Local keeps plain redis:// with no password.
+        assertEquals(emptyList(), localConfig().startupValidationIssues())
+    }
+
+    @Test
     fun validateForStartupThrowsAllIssueCodes() {
         val error = assertFailsWith<ServerConfigException> { stagingWithLocalDefaults().validateForStartup() }
 
@@ -510,7 +542,8 @@ class ServerConfigValidationTest {
             databaseUser = "pynapli",
             databasePassword = "staging-db-password-abcdefghijklmnopqrstuvwxyz",
             databaseCloudSqlInstance = "pynapli-staging:us-central1:pynapli-postgres",
-            redisUrl = "redis://10.10.0.8:6379",
+            redisUrl = "rediss://10.10.0.8:6378",
+            redisPassword = "memorystore-auth-string-abcdefghijklmnop",
             mediaStorageProvider = "gcs",
             mediaStorageBucket = "pynapli-staging-media",
             mediaGcsSigningServiceAccountPath = "/secure/pynapli-media-signer.json",
@@ -537,5 +570,21 @@ class ServerConfigValidationTest {
     private companion object {
         const val FOUNDER_TOTP_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         const val HELPER_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+        // A throwaway self-signed test CA (public certificate only; its key was discarded).
+        val TEST_REDIS_CA_PEM =
+            """
+                -----BEGIN CERTIFICATE-----
+                MIIBlzCCAT2gAwIBAgIUR5Aeuq2nA/1G0IgT96HpVOxxfnkwCgYIKoZIzj0EAwIw
+                IDEeMBwGA1UEAwwVcHluYXBsaS10ZXN0LXJlZGlzLWNhMCAXDTI2MTIxMjE3MjAy
+                NloYDzIxMjYxMTE4MTcyMDI2WjAgMR4wHAYDVQQDDBVweW5hcGxpLXRlc3QtcmVk
+                aXMtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARC3fX/oH4A+mQ7dAnz8MCC
+                IMchUYRXWbPbrptBV5xh8vftRlcafhFRnH3C2taDozLRwi3+oDo27nGvEmUvHjSO
+                o1MwUTAdBgNVHQ4EFgQUK0JpKlci7pi1MW3kJyD6uJTppfEwHwYDVR0jBBgwFoAU
+                K0JpKlci7pi1MW3kJyD6uJTppfEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQD
+                AgNIADBFAiEAprQVCXURmku/05G93NvlkJJRbHhfyAKs3rsk651PX8ECIE2nQHww
+                Tc5TdDlpvHlbORggMBKRWgz37jxbdkRNEzML
+                -----END CERTIFICATE-----
+            """.trimIndent()
     }
 }

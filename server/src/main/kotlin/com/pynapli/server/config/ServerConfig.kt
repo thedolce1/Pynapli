@@ -16,6 +16,11 @@ data class ServerConfig(
     val apiProfilingHeaderRequired: Boolean = true,
     val apiProfilingSlowSpanThresholdMillis: Double = 250.0,
     val redisUrl: String,
+    // SEC-6: Redis AUTH and TLS. The password is its own (secret) value, never part of PYNAPLI_REDIS_URL,
+    // which is a plain env var and a workflow input. The CA is the PEM a private Redis (Memorystore)
+    // signs its server certificate with; unset, the JVM's default trust store is used.
+    val redisPassword: String? = null,
+    val redisTlsCaCertPem: String? = null,
     val mediaStorageProvider: String = "local",
     val mediaStorageBucket: String = "pynapli-local-media",
     val mediaUploadBaseUrl: String = "http://10.0.2.2:8080",
@@ -62,7 +67,12 @@ data class ServerConfig(
     val dataRetentionEnabled: Boolean = true,
     val dataRetentionIntervalMillis: Long = 60 * 60 * 1_000L,
     val expiredMessageGraceDays: Long = 30,
-    /** Proxies in front of the API that append to X-Forwarded-For (Cloud Run: 1). */
+    /**
+     * Proxies in front of the API that append to X-Forwarded-For (PYNAPLI_TRUSTED_PROXY_HOPS, 0..5).
+     * Cloud Run alone: 1 (its front end appends the address it saw). An external HTTPS load balancer in
+     * front of Cloud Run adds a hop: set 2 AND deploy with `--ingress=internal-and-cloud-load-balancing`,
+     * or a caller hitting the *.run.app URL directly could choose its own address (SEC-6, #60).
+     */
     val trustedProxyHops: Int = 1,
     val activityRetentionEnabled: Boolean = false,
     val activityRetentionIntervalMillis: Long = 60 * 60 * 1_000L,
@@ -273,6 +283,8 @@ data class ServerConfig(
                         ?.coerceAtLeast(0.0)
                         ?: 250.0,
                 redisUrl = System.getenv("PYNAPLI_REDIS_URL") ?: "redis://localhost:6379",
+                redisPassword = System.getenv("PYNAPLI_REDIS_PASSWORD")?.takeIf { it.isNotBlank() },
+                redisTlsCaCertPem = System.getenv("PYNAPLI_REDIS_TLS_CA_CERT")?.takeIf { it.isNotBlank() },
                 mediaStorageProvider = mediaStorageProvider,
                 mediaStorageBucket = System.getenv("PYNAPLI_MEDIA_STORAGE_BUCKET") ?: "pynapli-local-media",
                 mediaUploadBaseUrl = System.getenv("PYNAPLI_MEDIA_UPLOAD_BASE_URL") ?: defaultUploadBaseUrl,
