@@ -127,6 +127,18 @@ printf 'founder:BASE32_TOTP_SECRET' | gcloud secrets create pynapli-staging-admi
 openssl rand -base64 32 | gcloud secrets create pynapli-staging-play-store-account-id-key --data-file=- --project PROJECT_ID
 ```
 
+### Google Play verification service account (founder ops, SEC-4)
+
+Play purchase verification, the sync worker and refund handling call the Google Play Developer API
+with the service account in `PYNAPLI_PLAY_STORE_SERVICE_ACCOUNT_JSON` (or `_PATH`). In Play Console >
+Users and permissions, give it access to the app with the order/subscription permissions and the
+permission the Voided Purchases API needs: we believe it is **"View financial data, orders, and
+cancellation survey responses"** (confirm the exact name in Google's `purchases.voidedpurchases`
+docs when granting). Every voided-purchase RTDN is confirmed through that API before anything is
+revoked or clawed back, so without the permission the lookup answers 401/403, the server logs an
+ERROR ("service account lacks voided-purchases permission"), the RTDN retries until Pub/Sub drops
+it, and no refund is ever applied. `docs/PATH_TO_TESTERS.md` A12.
+
 ### Admin MFA and roles (founder ops, required: staging and production will not boot without them)
 
 The admin API is one shared token plus a self-declared admin id. Since SEC-2 the server refuses to

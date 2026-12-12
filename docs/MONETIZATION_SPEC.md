@@ -453,16 +453,26 @@ Current implementation:
   `premium_inventory` row the purchase credited (`play_store_product_purchases.inventory_id`, V182)
   are removed and the row marked `voided_at`; (2) a Boost still running that was paid from that row
   (`boost_activations.consumed_inventory_id`) is set to `canceled`, which ends the rank lift and the
-  Viewed Me unlock, and counts as one unit taken back; (3) units still owed (already spent, or a
-  purchase credited before V182 with no row recorded) come out of the member's other purchased units of
-  the type, newest first (never included plan units, promo, admin or dev grants); (4) the rest is
+  Viewed Me unlock, and counts as one unit taken back; (3) units still owed (already spent) come out
+  of the member's other purchased units of the type, newest first (never included plan units, promo,
+  admin or dev grants); (4) the rest is
   recorded as `clawback_deficit` on the purchase row. No balance goes below zero. A second
   notification for the same token changes nothing (`PURCHASE_ALREADY_VOIDED`). Rewind and Psync
   refunds skip a voided inventory row, so a clawed-back unit can't come back. A void for a token the
   server never credited is ignored (`PURCHASE_NOT_LINKED`) without calling Google. Proof:
-  `PlayStoreProductRefundClawbackIntegrationTest`. A void that arrives before the app submitted the token
-  is ignored (nothing to claw back), and the later submission is refused because Google's
-  `products.get` then reports `purchaseState` 1 (canceled), which the verifier treats as invalid.
+  `PlayStoreProductRefundClawbackIntegrationTest`. A purchase credited before V182 has no row
+  recorded: the clawback finds its row by the credit transaction (same member and type, a purchased
+  row created with the purchase row, within a minute, not recorded by another purchase), records it,
+  and handles it as above, Boost cancel included. If none can be found, step 3 also marks every row
+  it drains to zero `voided_at`, so a rewind or Psync refund can't restore a unit it took.
+  A void that arrives before the app submitted the token is ignored (`PURCHASE_NOT_LINKED`, nothing
+  to claw back). The later submission is then refused only if Google's `products.get` reports
+  `purchaseState` 1 (canceled) for a refunded purchase: the verifier credits only `purchaseState` 0
+  and treats 1 as invalid. **Unverified:** Google's ProductPurchase reference names 1 "Canceled" but
+  does not say a refund or chargeback sets it; if it stays 0, a purchase refunded before its first
+  submission would still be credited. Open until checked against a real refund in Play Console
+  testing; the fix then is to record ignored one-time voids (token, order id) and refuse to credit
+  them.
   Open: a quantity-based partial refund (`refundType` 2)
   is treated as a full void of the purchase (Pynapli sells quantity 1 per order); the deficit is
   recorded but not yet a risk signal.
@@ -725,9 +735,16 @@ Server-authoritative entitlements:
   it. Verification compares Google's `obfuscatedExternalAccountId` (subscriptionsv2
   `externalAccountIdentifiers`, products top level) with the submitting member's id in constant time;
   another account's id is refused (`PURCHASE_ACCOUNT_MISMATCH`, 409, nothing credited), and the
-  sync worker and RTDN path release a never-verified claim or revoke a bound one. A purchase without
-  the id is refused unless `PYNAPLI_PLAY_STORE_REQUIRE_ACCOUNT_ID=false` (legacy builds; default
-  strict). The key is required, strong and distinct in staging/production and must never rotate.
+  sync worker and RTDN path release a never-verified claim or revoke a bound one. A purchase that
+  carries **no** id is accepted under the earlier rule, first claim wins (a second account gets
+  `PURCHASE_ALREADY_LINKED` for a subscription, `INVALID_PURCHASE_TOKEN` for a one-time product), and
+  is logged without its token (`PlayStoreAccountBinding`, INFO, a running count). Play attaches no id
+  to purchases that never went through the app's billing flow: a promo code redeemed in the Play
+  Store, a purchase started from the Play Store, possibly a resubscribe from Play's subscription
+  center. Refusing those left them unacknowledged, and Google auto-refunds an unacknowledged purchase
+  after 3 days, so the earlier strict switch (`PYNAPLI_PLAY_STORE_REQUIRE_ACCOUNT_ID`) was removed in
+  review. The sync worker likewise never deletes a parked claim that verifies without an id. The key
+  is required, strong and distinct in staging/production and must never rotate.
 - **An unverified resubmission can't relabel a purchase.** The pending upsert keeps the product and
   tier of an active or grace subscription; only a fresh Google verification sets the tier (from the
   verified product id).
@@ -739,8 +756,19 @@ Server-authoritative entitlements:
 - **Voided purchases are confirmed with Google.** Before a voided-purchase RTDN revokes a
   subscription or claws back a one-time purchase, the server queries the Voided Purchases API
   (`purchases.voidedpurchases.list`, `type=1`, from a day before the event, at most 30 days back) for
-  the token and order id. Not listed: ignored (`VOIDED_PURCHASE_NOT_CONFIRMED`). Google unavailable:
-  the event is marked `retry` and answered 503 so Pub/Sub redelivers. Quota: 6000 queries a day.
+  the token and order id. Google unavailable: the event is marked `retry` and answered 503 so Pub/Sub
+  redelivers. Not listed: Google documents no delay between the RTDN and the API listing the void,
+  so while the notification's event time is less than 3 days old
+  (`PlayStoreRtdnProcessor.VOID_CONFIRMATION_RETRY_WINDOW`) it is answered 503 the same way
+  (`retry`, `VOIDED_PURCHASE_NOT_LISTED_YET`) and Pub/Sub redelivers with backoff; after that, or
+  with no event time, it is ignored with a WARN (`VOIDED_PURCHASE_NOT_CONFIRMED`). Quota: 6000
+  queries a day.
+- **Ops: the Voided Purchases API needs its own Play Console permission.** The Play API service
+  account must hold "View financial data, orders, and cancellation survey responses" (Play Console >
+  Users and permissions; confirm the exact name against Google's voidedpurchases docs when
+  granting). Without it every lookup answers 401/403: the server logs an ERROR ("service account
+  lacks voided-purchases permission"), every refund RTDN retries until Pub/Sub drops it, and no
+  refund (subscription or one-time) is ever applied.
 - A sandbox Play Billing verifier (`PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`, never selected when `environment == production`) additionally lets the real Play Store `submit -> verify -> grant` path be exercised end-to-end in dev/QA without Google Play Developer API credentials: it only honors explicitly `sandbox-`prefixed purchase tokens (a `sandbox-invalid…` token exercises the reject path), and any other token falls through to the disabled/pending behavior. Production verification always wins when configured.
 
 Requirements:
@@ -805,7 +833,7 @@ Do not experiment with:
 - [x] Google Play validation is server-authoritative end-to-end (`submit -> verify -> grant`, plus RTDN renewal/cancel/refund reconciliation and a sync worker), and is provable in dev/QA via an env-gated sandbox verifier (`PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`) without prod creds. Remaining: real Play Console service-account credentials/config + product setup (deployment/ops step).
 - [x] The store sheet (no Store tab since 2026-11-17; opened from every paywall, scrolled to what it sells, and from the profile menu's Plans and store row) displays Free/Social/Select, current entitlement, linked-partner benefit, accelerator products, and server-backed inventory balances.
 - [x] Local/dev Store purchase endpoint exists for emulator QA and is environment-gated (off by default and loopback-only since SEC-4).
-- [x] Play purchases are bound to the buying account with `obfuscatedAccountId`; a mismatched or (strict) missing id is refused (SEC-4, gates not yet run).
+- [x] Play purchases are bound to the buying account with `obfuscatedAccountId`; a mismatched id is refused, a missing one falls back to first claim wins (SEC-4, gates not yet run).
 - [x] Refunded/voided one-time purchases are clawed back once per token, never below zero, deficit recorded; voided-purchase RTDNs are confirmed with Google first; RTDN token header-only (SEC-4, gates not yet run).
 - [x] A rewound Pineapple Like is never refunded (SEC-4 #20, gates not yet run).
 - [x] Connected Android Store QA proves login -> Grid -> Profile -> Plans and store, structural Store screenshots, Restore, dev Boost purchase, balance refresh, and no app error text.
