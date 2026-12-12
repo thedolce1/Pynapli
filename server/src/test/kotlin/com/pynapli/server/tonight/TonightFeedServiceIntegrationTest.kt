@@ -87,9 +87,9 @@ class TonightFeedServiceIntegrationTest :
                         .associateBy { it.person.userId }
                 assertEquals(true, gated.getValue(cleanOwner.toString()).linkedPartner?.online, "a visible partner keeps the dot")
                 assertEquals(true, gated.getValue(incognitoOwner.toString()).person.online, "the owner's dot is unchanged")
-                gated.getValue(incognitoOwner.toString()).linkedPartner?.let { mini ->
-                    assertEquals(false, mini.online, "an incognito partner who is online shows no dot")
-                }
+                val incognitoMini = gated.getValue(incognitoOwner.toString()).linkedPartner
+                assertNotNull(incognitoMini, "the feed still shows an incognito partner's mini (age and gender withheld)")
+                assertEquals(false, incognitoMini.online, "an incognito partner who is online shows no dot")
 
                 // No gate wired: no partner dot at all (fails closed).
                 val ungated =

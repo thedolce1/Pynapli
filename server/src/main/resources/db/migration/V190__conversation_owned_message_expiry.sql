@@ -7,9 +7,10 @@
 -- longer saw a timer for that conversation, so the rows were never deleted.
 --
 -- Now the timer belongs to the conversation and the expiry to the message:
---  - conversations.message_expiry_seconds is the conversation's timer: the strictest setting any
---    participant has made (the MESSAGING_SPEC "stricter timer wins" rule), recomputed only when someone
---    changes their setting. Leaving or unmatching never changes it.
+--  - conversations.message_expiry_seconds is the conversation's timer: the strictest setting among the
+--    people in the thread (the MESSAGING_SPEC "stricter timer wins" rule), recomputed only when someone
+--    changes their setting. Leaving or unmatching never changes it. The backfill below counts people who
+--    already left too, so no thread loses a timer it had in effect before the leave.
 --  - messages.expires_at is stamped when a user message is sent (created_at + the timer then). Reads
 --    hide a message once expires_at passes; the purge deletes it expires_at + grace later, for everyone.
 --    Turning a timer on or making it stricter also applies to the history, as before (each message
