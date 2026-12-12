@@ -8,6 +8,13 @@
 # proven docker-psql patterns from seed-dev-data.ps1. Re-runs are idempotent.
 #
 # This script is for LOCAL/DEMO servers only. Never point it at production.
+#
+# SEC-4 (#12) migration: a demo world seeded before SEC-4 has its accounts on the committed dev
+# password (PynapliDevPass123!). When logging in with the demo password fails, the script logs in
+# once with that old password and moves the account to the demo password through
+# POST /v1/auth/password/change, so an existing world keeps working without a reset. That old
+# password is only ever used as the CURRENT password here; it is refused as the new one. If the
+# change route is unavailable, reset the local database and reseed instead.
 param(
     [string]$BaseUrl = "http://localhost:8080",
     # SEC-4 (#12): the demo world is reachable through a public tunnel, so its accounts never use the
@@ -35,7 +42,9 @@ if ([string]::IsNullOrWhiteSpace($Password)) {
         Set-Content -Path $script:DemoPasswordFile -Value $Password -NoNewline
     }
 }
-if ($Password -eq "PynapliDevPass123!") {
+# Pre-SEC-4 demo worlds used this password; it is only ever accepted as the one to move away from.
+$script:LegacyDevPassword = "PynapliDevPass123!"
+if ($Password -eq $script:LegacyDevPassword) {
     throw "The demo world is published through a public tunnel: don't give its accounts the committed dev password. Omit -Password to use the generated one."
 }
 
@@ -155,8 +164,29 @@ function Get-DemoSession {
         platform = "seed"
         appVersion = "0.1.0"
     }
-    Assert-Success -Response $login -Action "Login $Email"
-    return $login.Body
+    if ($login.StatusCode -ge 200 -and $login.StatusCode -lt 300) {
+        return $login.Body
+    }
+
+    # A world seeded before SEC-4: move the account off the committed dev password (see header).
+    $legacy = Invoke-PynapliJson -Method POST -Path "/v1/auth/email/login" -Body @{
+        email = $Email
+        password = $script:LegacyDevPassword
+        deviceId = $deviceId
+        platform = "seed"
+        appVersion = "0.1.0"
+    }
+    if ($legacy.StatusCode -lt 200 -or $legacy.StatusCode -ge 300) {
+        Assert-Success -Response $login -Action "Login $Email"
+    }
+    $change = Invoke-PynapliJson -Method POST -Path "/v1/auth/password/change" -AccessToken $legacy.Body.accessToken -Body @{
+        currentPassword = $script:LegacyDevPassword
+        newPassword = $Password
+    }
+    Assert-Success -Response $change -Action "Move $Email off the old dev password (or reset the local DB and reseed)"
+    Write-Host "  Moved $Email from the old dev password to the demo password."
+    # The change keeps the session that made it.
+    return $legacy.Body
 }
 
 # ---------------------------------------------------------------------------
