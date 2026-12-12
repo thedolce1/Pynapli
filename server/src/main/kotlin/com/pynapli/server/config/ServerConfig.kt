@@ -201,6 +201,9 @@ data class ServerConfig(
     // K3: keys the "Met in person" voucher/pair/conversation tokens (PYNAPLI_MET_IN_PERSON_TOKEN_SECRET).
     // Never rotate or lose it once confirmations exist: the tokens could no longer be matched.
     val metInPersonTokenSecret: String = "pynapli-local-dev-met-in-person-token-secret",
+    // SEC-4 (#10): keys each member's Play obfuscatedAccountId (PlayStoreAccountBinding). Never rotate it
+    // once purchases exist. Production-like environments need a strong, distinct value.
+    val playStoreAccountIdKey: String = "pynapli-local-dev-play-account-id-key",
 ) {
     companion object {
         fun fromEnvironment(): ServerConfig {
@@ -515,11 +518,13 @@ data class ServerConfig(
                         .getenv("PYNAPLI_PLAY_STORE_RTDN_OIDC_SERVICE_ACCOUNT_EMAIL")
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() },
+                // SEC-4 (#4, #19): off unless asked for, even locally (like the dev sign-up shortcuts):
+                // a local server is often behind a demo tunnel, and this route grants plans for free.
                 devStorePurchasesEnabled =
                     System
                         .getenv("PYNAPLI_DEV_STORE_PURCHASES_ENABLED")
                         ?.toBooleanStrictOrNull()
-                        ?: (environment == "local"),
+                        ?: false,
                 // Off unless asked for, even locally: a local server is often behind a demo tunnel.
                 devSignupShortcutsEnabled =
                     System
@@ -667,6 +672,7 @@ data class ServerConfig(
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
                         ?: "pynapli-local-dev-met-in-person-token-secret",
+                playStoreAccountIdKey = nonBlankEnv("PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY") ?: "pynapli-local-dev-play-account-id-key",
             )
         }
     }

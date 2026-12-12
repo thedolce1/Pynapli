@@ -26,10 +26,12 @@ internal const val SWIPE_CARD_ALREADY_USED = "SWIPE_CARD_ALREADY_USED"
 internal const val SWIPE_ACTIONS_DROPPED = "SWIPE_ACTIONS_DROPPED"
 internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the past 24 hours can be rewound."
 
-// RT-4 (R7): a rewound Pineapple Like with a note keeps its unit spent (the note was already delivered).
+// RT-4 (R7), SEC-4 (#20): a rewound Pineapple Like keeps its unit spent (it was already delivered).
 // Client-side notice code; the copy never says when anything comes back and shows no count.
 internal const val PINEAPPLE_NOTE_NOT_REFUNDED = "PINEAPPLE_NOTE_NOT_REFUNDED"
-internal const val PINEAPPLE_NOTE_NOT_REFUNDED_MESSAGE = "Your note was already delivered, so this Pineapple Like stays used."
+
+// SEC-4 (#20): said for every rewound Pineapple Like, with or without a note (it was delivered at once).
+internal const val PINEAPPLE_NOTE_NOT_REFUNDED_MESSAGE = "Your Pineapple Like was already delivered, so it stays used."
 
 /** RT-4 review: inline notices that report what happened, not a failure (drawn neutral, not in error red). */
 internal fun isInformationalSwipeNotice(code: String?): Boolean = code == PINEAPPLE_NOTE_NOT_REFUNDED

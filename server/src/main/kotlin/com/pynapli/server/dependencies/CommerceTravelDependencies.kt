@@ -11,6 +11,7 @@ import com.pynapli.server.location.TravelPlaceDatasetLoader
 import com.pynapli.server.location.TravelPlaceSearchService
 import com.pynapli.server.safety.RateLimitService
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
+import com.pynapli.server.subscriptions.PlayStoreAccountBinding
 import com.pynapli.server.subscriptions.PlayStoreSubscriptionSyncWorker
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.subscriptions.selectPlayStorePurchaseVerifier
@@ -61,6 +62,7 @@ internal fun buildCommerceTravelDependencies(
             productMetrics = productMetrics,
             riskPolicyService = riskPolicyService,
             onPlanLost = { userIds -> travelPlanEnforcement.endUnheldFor(userIds) },
+            playStoreAccountBinding = PlayStoreAccountBinding(key = config.playStoreAccountIdKey),
         )
     // Destination rules come from PYNAPLI_TRAVEL_REGION_POLICY (empty = none); a malformed value
     // fails startup instead of silently allowing a destination ops meant to restrict.

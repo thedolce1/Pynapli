@@ -849,8 +849,10 @@ separately.
 
 - Never trust client premium flags; the linked-partner benefit is server-computed.
 - `GET /v1/subscriptions/inventory` returns the tier catalog, product catalog and the user's balances.
-- `POST /v1/subscriptions/dev/purchases` is local/dev only and must return `403` in production-like
-  environments.
+- `POST /v1/subscriptions/dev/purchases` is local/dev only: `403 DEV_STORE_PURCHASES_DISABLED` unless
+  `PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true` (off by default even locally since SEC-4; production-like
+  startup refuses the flag), then `404` for anything but a direct loopback request (no proxy or tunnel
+  header, like the dev sign-up shortcuts), then bearer auth.
 - App Store validation and restore are not built (iOS).
 
 ### Safety, reports, appeals

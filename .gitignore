@@ -55,3 +55,5 @@ service-account*.json
 .DS_Store
 Thumbs.db
 .pynapli-local-mail/
+# Generated demo-account password (scripts/seed-demo-data.ps1, SEC-4)
+.pynapli-demo/

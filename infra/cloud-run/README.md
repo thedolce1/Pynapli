@@ -102,7 +102,7 @@ gcloud storage buckets create gs://pynapli-staging-media --location=us-central1 
   --uniform-bucket-level-access --project PROJECT_ID
 ```
 
-## Step 6: Secret Manager (11 secrets)
+## Step 6: Secret Manager (12 secrets)
 
 Values must be strong and unique per environment (`openssl rand -base64 32`). The media signer JSON
 is a service-account key with signing rights for the bucket: the current GCS V4 signing code needs it
@@ -123,6 +123,30 @@ openssl rand -base64 32 | gcloud secrets create pynapli-staging-met-in-person-to
 # Admin step-up MFA (SEC-2): see "Admin MFA and roles" below. Staging will not boot without these two.
 printf 'founder:senior' | gcloud secrets create pynapli-staging-admin-roles --data-file=- --project PROJECT_ID
 printf 'founder:BASE32_TOTP_SECRET' | gcloud secrets create pynapli-staging-admin-mfa-secrets --data-file=- --project PROJECT_ID
+# SEC-4: key for Play obfuscatedAccountIds (binds each Play purchase to the buying account). Never rotate.
+openssl rand -base64 32 | gcloud secrets create pynapli-staging-play-store-account-id-key --data-file=- --project PROJECT_ID
+```
+
+### Google Play verification service account (founder ops, SEC-4)
+
+Play purchase verification, the sync worker and refund handling call the Google Play Developer API
+with the service account in `PYNAPLI_PLAY_STORE_SERVICE_ACCOUNT_JSON` (or `_PATH`). In Play Console >
+Users and permissions, give it access to the app with the order/subscription permissions and the
+permission the Voided Purchases API needs: we believe it is **"View financial data, orders, and
+cancellation survey responses"** (confirm the exact name in Google's `purchases.voidedpurchases`
+docs when granting). Every voided-purchase RTDN is confirmed through that API before anything is
+revoked or clawed back, so without the permission the lookup answers 401/403, the server logs an
+ERROR ("service account lacks voided-purchases permission"), the RTDN retries until Pub/Sub drops
+it, and no refund is ever applied. `docs/PATH_TO_TESTERS.md` A12.
+
+Give the RTDN Pub/Sub push subscription an exponential-backoff retry policy and at least 3 days'
+retention, with no dead-letter topic that gives up sooner. A void the API does not list yet is
+answered 503 for 3 days from its event time; immediate redelivery could spend the 6000-a-day Voided
+Purchases quota:
+
+```bash
+gcloud pubsub subscriptions update PLAY_RTDN_SUBSCRIPTION \
+  --min-retry-delay=10s --max-retry-delay=600s --message-retention-duration=7d --project PROJECT_ID
 ```
 
 ### Admin MFA and roles (founder ops, required: staging and production will not boot without them)
@@ -193,6 +217,7 @@ creation, and ADC comes from the attached service account.
   -MetInPersonTokenSecretName pynapli-staging-met-in-person-token-secret `
   -AdminRolesSecretName pynapli-staging-admin-roles `
   -AdminMfaSecretsSecretName pynapli-staging-admin-mfa-secrets `
+  -PlayStoreAccountIdKeySecretName pynapli-staging-play-store-account-id-key `
   -RedisUrl redis://MEMORYSTORE_PRIVATE_IP:6379 `
   -VpcConnector pynapli-staging-connector `
   -ServiceAccount pynapli-api@PROJECT_ID.iam.gserviceaccount.com

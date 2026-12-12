@@ -14,6 +14,12 @@
 
     Test-DevSignupShortcuts returns $true while they are served (scripts/start-demo-tunnel.ps1 uses it
     to refuse to publish a server that has them on).
+
+    SEC-4: the dev Store purchase route (POST /v1/subscriptions/dev/purchases, grants plans, Boosts and
+    Pineapple Likes with no payment) is also off by default, even locally, and answers only direct
+    loopback requests. Test-DevStorePurchases returns $true while it is on (the demo tunnel refuses to
+    start then); Assert-DevStorePurchases fails fast for QA that buys through it (android-store-qa.ps1,
+    whose debug build uses DevStorePurchaseGateway).
 #>
 
 $script:DevSignupInstruction = @"
@@ -55,4 +61,44 @@ function Assert-DevSignupShortcuts {
     }
 }
 
-Export-ModuleMember -Function Test-DevSignupShortcuts, Assert-DevSignupShortcuts
+$script:DevStorePurchasesInstruction = @"
+The local server does not serve dev Store purchases (POST /v1/subscriptions/dev/purchases answered 403).
+They are off by default, even locally. Restart the server with them on, then run this again:
+
+    `$env:PYNAPLI_DEV_STORE_PURCHASES_ENABLED = 'true'
+    .\gradlew.bat :server:run
+
+Turn them off again before exposing the server through a tunnel (scripts/start-demo-tunnel.ps1 refuses otherwise).
+"@
+
+# Probes without a session: the route checks its flag first (403 DEV_STORE_PURCHASES_DISABLED when off),
+# then loopback, then auth (401 when on and no session). So anything but 403 means it is on.
+function Test-DevStorePurchases {
+    param([Parameter(Mandatory)][string]$BaseUrl)
+
+    try {
+        Invoke-RestMethod `
+            -Method POST `
+            -Uri "$BaseUrl/v1/subscriptions/dev/purchases" `
+            -ContentType "application/json" `
+            -Body '{"productId":"probe"}' `
+            -TimeoutSec 5 `
+            -ErrorAction Stop | Out-Null
+        return $true
+    } catch {
+        if ($_.Exception.Response) {
+            return ([int]$_.Exception.Response.StatusCode -ne 403)
+        }
+        throw "Could not reach $BaseUrl to check dev Store purchases: $($_.Exception.Message)"
+    }
+}
+
+function Assert-DevStorePurchases {
+    param([Parameter(Mandatory)][string]$BaseUrl)
+
+    if (-not (Test-DevStorePurchases -BaseUrl $BaseUrl)) {
+        throw $script:DevStorePurchasesInstruction
+    }
+}
+
+Export-ModuleMember -Function Test-DevSignupShortcuts, Assert-DevSignupShortcuts, Test-DevStorePurchases, Assert-DevStorePurchases

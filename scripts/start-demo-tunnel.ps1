@@ -9,6 +9,11 @@
 # with no email and read sign-up codes). Demo flow: start the server with
 # PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED=true, run scripts/seed-demo-data.ps1, restart the server
 # WITHOUT the flag (it is off by default), then run this script.
+#
+# SEC-4: it also refuses while the server serves dev Store purchases (POST /v1/subscriptions/dev/purchases
+# grants plans, Boosts and Pineapple Likes with no payment). They are off by default; never start the
+# demo server with PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true. The demo seed gives the viewers their plans
+# directly, so the demo doesn't need them.
 param(
     [string]$LocalUrl = "http://localhost:8080",
     [string]$CloudflaredPath = "C:\Program Files (x86)\cloudflared\cloudflared.exe",
@@ -23,6 +28,10 @@ if (Test-DevSignupShortcuts -BaseUrl $LocalUrl) {
     throw "The server at $LocalUrl still serves the dev sign-up shortcuts. Restart it without PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED (off by default) before starting a public tunnel."
 }
 Write-Host "[ok] Dev sign-up shortcuts are off on $LocalUrl"
+if (Test-DevStorePurchases -BaseUrl $LocalUrl) {
+    throw "The server at $LocalUrl serves dev Store purchases (free plans and items). Restart it without PYNAPLI_DEV_STORE_PURCHASES_ENABLED (off by default) before starting a public tunnel."
+}
+Write-Host "[ok] Dev Store purchases are off on $LocalUrl"
 
 if (-not (Test-Path $CloudflaredPath)) {
     throw "cloudflared not found at $CloudflaredPath (winget install Cloudflare.cloudflared)"

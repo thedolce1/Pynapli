@@ -263,6 +263,27 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
                     "different from the admin token.",
         )
     }
+    if (config.playStoreRtdnEnabled) {
+        // SEC-4 (#14, #59): a static RTDN token must be strong and its own secret.
+        config.playStoreRtdnWebhookToken?.let { token ->
+            require(
+                condition = token.isStrongRuntimeSecret() && token != config.adminApiToken,
+                code = "PLAY_STORE_RTDN_TOKEN_WEAK",
+                message =
+                    "Production-like Play RTDN needs a strong PYNAPLI_PLAY_STORE_RTDN_WEBHOOK_TOKEN (different from " +
+                        "the admin token), or none (OIDC push).",
+            )
+        }
+        // SEC-4 (#18): an OIDC audience without the expected push service account would accept any
+        // Google-signed ID token minted for that audience.
+        if (!config.playStoreRtdnOidcAudience.isNullOrBlank()) {
+            requireNonBlank(
+                value = config.playStoreRtdnOidcServiceAccountEmail,
+                code = "PLAY_STORE_RTDN_OIDC_EMAIL_REQUIRED",
+                message = "Production-like Play RTDN OIDC needs PYNAPLI_PLAY_STORE_RTDN_OIDC_SERVICE_ACCOUNT_EMAIL.",
+            )
+        }
+    }
     require(
         condition = !config.devStorePurchasesEnabled,
         code = "DEV_STORE_PURCHASES_FORBIDDEN",
@@ -326,6 +347,24 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
                 ),
         code = "MET_IN_PERSON_TOKEN_SECRET_REQUIRED",
         message = "Production-like environments need a strong, distinct PYNAPLI_MET_IN_PERSON_TOKEN_SECRET.",
+    )
+    // SEC-4 (#10): the Play account-binding key. Distinct from every other secret, so a leak of one
+    // doesn't let anyone compute members' Play account ids.
+    require(
+        condition =
+            config.playStoreAccountIdKey.isStrongRuntimeSecret() &&
+                config.playStoreAccountIdKey !in
+                setOf(
+                    config.discoveryCursorSecret,
+                    config.activityCursorSecret,
+                    config.swipeDeckTokenSecret,
+                    config.contactBlockEmailKey,
+                    config.contactBlockTargetKey,
+                    config.metInPersonTokenSecret,
+                    config.adminApiToken,
+                ),
+        code = "PLAY_STORE_ACCOUNT_ID_KEY_REQUIRED",
+        message = "Production-like environments need a strong, distinct PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY.",
     )
     // SEC-2: the profiling header is not a secret (any client can send it) and the response headers
     // leak internal counts and timings, so profiling is for local and load-test runs only.

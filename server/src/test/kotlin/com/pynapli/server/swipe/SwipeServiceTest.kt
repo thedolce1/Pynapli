@@ -1692,12 +1692,11 @@ class SwipeServiceTest {
         }
 
     @Test
-    fun paidRewindOfPineappleLikeRefundsConsumedInventoryRow() =
+    fun paidRewindOfPineappleLikeNeverRefundsTheUnit() =
         runBlocking {
-            // SWIPE_IMPLEMENTATION_SPEC L716: Pineapple Like inventory-safe rewind. The
-            // submit consumes one `premium_inventory` row and the rewind must refund the
-            // exact row atomically — otherwise the user pays for a Pineapple Like they
-            // chose to take back.
+            // SEC-4 (#20): a Pineapple Like is delivered when recorded (push, deck, Likes You,
+            // Activity), so a rewind undoes the swipe but keeps the unit spent. Refunding it let one
+            // unit reach person after person.
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000301")
             val target = UUID.fromString("00000000-0000-0000-0000-000000000302")
             val repository =
@@ -1744,11 +1743,9 @@ class SwipeServiceTest {
             assertTrue(rewind.rewound, "Pineapple Like must be rewindable post-D-phase")
             val restoredCard = assertNotNull(rewind.card)
             assertEquals(target.toString(), restoredCard.userId)
-            assertEquals(
-                listOf(consumedInventoryId),
-                repository.refundedInventoryIds,
-                "Rewind must refund the exact premium_inventory row decremented at submit",
-            )
+            assertTrue(consumedInventoryId.toString().isNotBlank())
+            assertTrue(repository.refundedInventoryIds.isEmpty(), "Rewind must not refund a Pineapple Like")
+            assertEquals(false, rewind.pineappleRefunded)
         }
 
     @Test
@@ -2249,9 +2246,8 @@ private class InMemorySwipeRepository(
         if (findMatch(actorUserId, targetUserId) != null) return false
         actionRecords[actionId] = record.copy(rewoundAt = rewoundAt)
         actions.remove(actorUserId to targetUserId)
-        // Mirror the production path: refund the consumed inventory row atomically
-        // with the action rollback. Tests assert on `refundedInventoryIds`.
-        consumedInventoryIds[actionId]?.let { refundedInventoryIds += it }
+        // Mirror the production path: a rewind never refunds a Pineapple Like (SEC-4 #20), so
+        // `refundedInventoryIds` stays empty.
         upsertDeckSession(session, listOf(card))
         return true
     }

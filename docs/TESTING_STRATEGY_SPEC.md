@@ -292,6 +292,9 @@ Requirements:
 - Docker Postgres/Redis must be running for the local server and deterministic Store reset.
 - One Android emulator/device must be connected through `adb`, or pass `-DeviceId`.
 - Debug builds must expose the `Dev login` button and use the local/dev checkout gateway.
+- The server must be started with `$env:PYNAPLI_DEV_STORE_PURCHASES_ENABLED = 'true'` (SEC-4: off by
+  default even locally, and served only to direct loopback requests; the emulator's `10.0.2.2` reaches
+  the host over loopback). The script asserts it up front. Restart without it before a demo tunnel.
 
 The script writes PNG screenshots, UI hierarchy XML, screenshot signatures, and `qa-summary.json` under `artifacts/android-store-qa/<timestamp>`. A passing run proves the installed app can complete login -> Grid -> Store, render Free/Social/Select plus accelerator products, avoid app error text, exercise Restore, perform the local/dev Boost purchase, and refresh the Store inventory balance through Ktor.
 

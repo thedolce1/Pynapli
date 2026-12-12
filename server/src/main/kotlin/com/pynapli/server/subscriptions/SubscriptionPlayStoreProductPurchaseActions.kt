@@ -21,6 +21,7 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
     private val clock: Clock,
     private val playStorePackageName: String,
     private val playStorePurchaseVerifier: PlayStorePurchaseVerifier,
+    private val accountBinding: PlayStoreAccountBinding,
     private val rateLimitService: RateLimitService?,
     private val getEntitlement: suspend (UUID) -> SubscriptionEntitlementDto,
     private val getInventory: suspend (UUID) -> SubscriptionInventoryResponseDto,
@@ -41,6 +42,14 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
                 is PlayStoreProductVerificationResult.Invalid -> throw SubscriptionException(verification.code)
                 PlayStoreProductVerificationResult.Pending -> STATUS_PENDING
                 is PlayStoreProductVerificationResult.Verified -> {
+                    // SEC-4 (#10): a purchase carrying another account's obfuscatedAccountId is never
+                    // credited. One with none (Play Store-initiated) falls back to first claim wins: the
+                    // token's first account keeps it (OwnedByAnotherAccount below).
+                    val presentedAccountId = verification.obfuscatedExternalAccountId
+                    val reportsIds = playStorePurchaseVerifier.reportsAccountIdentifiers
+                    if (!accountBinding.accepts(userId, presentedAccountId, reportsIds, context = "product")) {
+                        throw SubscriptionException("PURCHASE_ACCOUNT_MISMATCH")
+                    }
                     val credited =
                         repository.creditPlayStoreProductPurchase(
                             purchaseToken = purchaseToken,
@@ -87,9 +96,39 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
 
 enum class ProductPurchaseCredit { Credited, AlreadyCredited, OwnedByAnotherAccount }
 
+/** SEC-4 (#16): what a confirmed void of a one-time purchase did. */
+sealed interface ProductPurchaseClawback {
+    /** No credited purchase has this token (never submitted, or not a Pynapli purchase). */
+    data object NotLinked : ProductPurchaseClawback
+
+    /** Handled before: nothing changes. */
+    data class AlreadyVoided(
+        val userId: UUID,
+    ) : ProductPurchaseClawback
+
+    data class ClawedBack(
+        val userId: UUID,
+        val clawedBackUnits: Int,
+        // Units already spent that could not be taken back (recorded on the purchase row).
+        val deficit: Int,
+        val boostsEnded: Int,
+    ) : ProductPurchaseClawback
+}
+
+internal data class VoidedProductPurchaseRow(
+    val userId: UUID,
+    val inventoryType: String,
+    val quantity: Int,
+    val inventoryId: UUID?,
+    val alreadyVoided: Boolean,
+    val creditedAt: java.time.Instant,
+)
+
 sealed interface PlayStoreProductVerificationResult {
     data class Verified(
         val orderId: String?,
+        // SEC-4 (#10): the purchase's obfuscatedExternalAccountId, when the app set one.
+        val obfuscatedExternalAccountId: String? = null,
     ) : PlayStoreProductVerificationResult
 
     /** Paid with a slow method (cash, bank transfer): credit once Play reports it purchased. */

@@ -20,6 +20,9 @@ $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "lib\PynapliQaUi.psm1") -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot "lib\PynapliQaDevice.psm1") -Force -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot "lib\PynapliQaGolden.psm1") -Force -DisableNameChecking
+# SEC-4: the debug build buys through POST /v1/subscriptions/dev/purchases, which is off by default
+# (start the server with PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true for this QA; loopback only).
+Import-Module (Join-Path $PSScriptRoot "lib\PynapliDevSignup.psm1") -Force -DisableNameChecking
 
 try {
     Add-Type -AssemblyName System.Drawing
@@ -221,6 +224,8 @@ try {
 } catch {
     throw "Ktor is not healthy at $BaseUrl/health/deep. Start the local server before running Android Store QA. $($_.Exception.Message)"
 }
+Assert-DevStorePurchases -BaseUrl $BaseUrl
+Write-Host "[ok] Dev Store purchases are on at $BaseUrl"
 
 if (-not $SkipSeed) {
     Write-Host "[step] Seeding dev data and emulator location"

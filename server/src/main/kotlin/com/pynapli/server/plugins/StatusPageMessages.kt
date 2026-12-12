@@ -275,6 +275,7 @@ internal fun userSafeMessage(code: String): String =
         "DEV_STORE_PURCHASES_DISABLED" -> "Dev Store purchases are not enabled in this environment."
         "INVALID_PURCHASE_TOKEN", "INVALID_PURCHASE_PACKAGE" -> "Purchase could not be verified."
         "PURCHASE_ALREADY_LINKED" -> "This purchase is already linked to another account."
+        "PURCHASE_ACCOUNT_MISMATCH" -> "This purchase was made from a different Pynapli account."
         "INVALID_ENTITLEMENT_USER" -> "User entitlement could not be updated."
         "INVALID_ENTITLEMENT_TIER" -> "Choose a valid entitlement tier."
         "INVALID_ENTITLEMENT_SOURCE" -> "Choose a valid entitlement source."

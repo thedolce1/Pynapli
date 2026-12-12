@@ -5,6 +5,7 @@ import com.pynapli.server.config.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -23,6 +24,14 @@ import java.time.Duration
 import java.time.Instant
 
 interface PlayStorePurchaseVerifier {
+    /**
+     * SEC-4 (#10): true when a verified purchase carries Google's `obfuscatedExternalAccountId` (or its
+     * absence means the app never set one). Only the local sandbox, which never talks to Google, says
+     * false; its purchases skip the account binding.
+     */
+    val reportsAccountIdentifiers: Boolean
+        get() = true
+
     suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,
@@ -40,6 +49,29 @@ interface PlayStorePurchaseVerifier {
         productId: String,
         purchaseToken: String,
     ): PlayStoreProductVerificationResult = PlayStoreProductVerificationResult.VerificationUnavailable
+
+    /**
+     * SEC-4 (#14, #18): asks Google's Voided Purchases API whether [purchaseToken] (and [orderId], when
+     * given: subscription renewals share a token) was voided, before a voided-purchase RTDN is acted on.
+     * Unavailable unless implemented, so an unverifiable notification is retried, never trusted.
+     */
+    suspend fun findVoidedPurchase(
+        packageName: String,
+        purchaseToken: String,
+        orderId: String?,
+        voidedSince: Instant,
+    ): PlayStoreVoidedPurchaseLookup = PlayStoreVoidedPurchaseLookup.Unavailable
+}
+
+sealed interface PlayStoreVoidedPurchaseLookup {
+    data class Voided(
+        val orderId: String?,
+    ) : PlayStoreVoidedPurchaseLookup
+
+    /** Google has no void for this token (and order) in the window: the notification is not trusted. */
+    data object NotVoided : PlayStoreVoidedPurchaseLookup
+
+    data object Unavailable : PlayStoreVoidedPurchaseLookup
 }
 
 data object DisabledPlayStorePurchaseVerifier : PlayStorePurchaseVerifier {
@@ -75,6 +107,8 @@ data class VerifiedPlayStoreSubscriptionPurchase(
     val acknowledgementState: String?,
     val currentPeriodStart: Instant,
     val currentPeriodEnd: Instant,
+    // SEC-4 (#10): externalAccountIdentifiers.obfuscatedExternalAccountId, set by the app at launch.
+    val obfuscatedExternalAccountId: String? = null,
 )
 
 class GooglePlayStorePurchaseVerifier private constructor(
@@ -137,7 +171,11 @@ class GooglePlayStorePurchaseVerifier private constructor(
                         val root = json.parseToJsonElement(response.body()).jsonObject
                         // purchaseState: 0 purchased, 1 canceled, 2 pending.
                         when (root.stringOrNull("purchaseState")?.toIntOrNull() ?: 0) {
-                            0 -> PlayStoreProductVerificationResult.Verified(orderId = root.stringOrNull("orderId"))
+                            0 ->
+                                PlayStoreProductVerificationResult.Verified(
+                                    orderId = root.stringOrNull("orderId"),
+                                    obfuscatedExternalAccountId = root.stringOrNull("obfuscatedExternalAccountId"),
+                                )
                             2 -> PlayStoreProductVerificationResult.Pending
                             else -> PlayStoreProductVerificationResult.Invalid("INVALID_PURCHASE_TOKEN")
                         }
@@ -151,6 +189,76 @@ class GooglePlayStorePurchaseVerifier private constructor(
             }.getOrElse { error ->
                 logger.warn("Google Play product verification failed.", error)
                 PlayStoreProductVerificationResult.VerificationUnavailable
+            }
+        }
+
+    override suspend fun findVoidedPurchase(
+        packageName: String,
+        purchaseToken: String,
+        orderId: String?,
+        voidedSince: Instant,
+    ): PlayStoreVoidedPurchaseLookup =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                // The API only keeps 30 days and refuses an older startTime; type=1 includes
+                // subscriptions. Flat maxResults/token, as in Google's guide and sample request.
+                val oldestAllowed = Instant.now().minus(Duration.ofDays(30)).plus(Duration.ofMinutes(5))
+                val startTime = maxOf(voidedSince, oldestAllowed).toEpochMilli()
+                var pageToken: String? = null
+                repeat(VOIDED_PURCHASES_MAX_PAGES) {
+                    val query =
+                        buildString {
+                            append("type=1&maxResults=$VOIDED_PURCHASES_PAGE_SIZE")
+                            if (pageToken == null) {
+                                append("&startTime=$startTime")
+                            } else {
+                                append("&token=${pageToken!!.pathSegment()}")
+                            }
+                        }
+                    val response =
+                        sendAuthorized(
+                            HttpRequest
+                                .newBuilder()
+                                .uri(
+                                    URI.create(
+                                        "$developerApiBaseUrl/androidpublisher/v3/applications/${packageName.pathSegment()}" +
+                                            "/purchases/voidedpurchases?$query",
+                                    ),
+                                ).GET(),
+                        )
+                    if (response.statusCode() !in 200..299) {
+                        if (response.statusCode() == 401 || response.statusCode() == 403) {
+                            // Not transient: every refund RTDN retries until Pub/Sub drops it. The Play
+                            // service account needs the Play Console permission "View financial data,
+                            // orders, and cancellation survey responses" (MONETIZATION_SPEC, ops).
+                            logger.error(
+                                "Google Play voided purchases lookup refused: service account lacks voided-purchases permission " +
+                                    "(View financial data in Play Console); refunds are not applied. status={}",
+                                response.statusCode(),
+                            )
+                        } else {
+                            logger.warn("Google Play voided purchases lookup was unavailable: status={}", response.statusCode())
+                        }
+                        return@runCatching PlayStoreVoidedPurchaseLookup.Unavailable
+                    }
+                    val root = json.parseToJsonElement(response.body()).jsonObject
+                    val match =
+                        (root["voidedPurchases"] as? JsonArray)
+                            ?.mapNotNull { it as? JsonObject }
+                            ?.firstOrNull { entry ->
+                                entry.stringOrNull("purchaseToken") == purchaseToken &&
+                                    (orderId.isNullOrBlank() || entry.stringOrNull("orderId") == orderId)
+                            }
+                    if (match != null) return@runCatching PlayStoreVoidedPurchaseLookup.Voided(match.stringOrNull("orderId"))
+                    pageToken = (root["tokenPagination"] as? JsonObject)?.stringOrNull("nextPageToken")?.takeIf { it.isNotBlank() }
+                    if (pageToken == null) return@runCatching PlayStoreVoidedPurchaseLookup.NotVoided
+                }
+                // More pages than we read: say unavailable (retry) rather than "not voided".
+                logger.warn("Google Play voided purchases lookup stopped after {} pages", VOIDED_PURCHASES_MAX_PAGES)
+                PlayStoreVoidedPurchaseLookup.Unavailable
+            }.getOrElse { error ->
+                logger.warn("Google Play voided purchases lookup failed.", error)
+                PlayStoreVoidedPurchaseLookup.Unavailable
             }
         }
 
@@ -230,6 +338,8 @@ class GooglePlayStorePurchaseVerifier private constructor(
                 acknowledgementState = root.stringOrNull("acknowledgementState"),
                 currentPeriodStart = startTime,
                 currentPeriodEnd = expiryTime,
+                obfuscatedExternalAccountId =
+                    (root["externalAccountIdentifiers"] as? JsonObject)?.stringOrNull("obfuscatedExternalAccountId"),
             )
 
         if (
@@ -298,6 +408,11 @@ class GooglePlayStorePurchaseVerifier private constructor(
 
     companion object {
         private const val ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
+
+        // Voided Purchases API quota: 6000 queries a day and 30 per 30 seconds per app, so a lookup
+        // reads at most a few pages of 1000.
+        private const val VOIDED_PURCHASES_PAGE_SIZE = 1000
+        private const val VOIDED_PURCHASES_MAX_PAGES = 5
         private const val ACKNOWLEDGEMENT_STATE_PENDING = "ACKNOWLEDGEMENT_STATE_PENDING"
         private const val ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
         private const val ACKNOWLEDGE_BODY = """{"developerPayload":"pynapli-server"}"""

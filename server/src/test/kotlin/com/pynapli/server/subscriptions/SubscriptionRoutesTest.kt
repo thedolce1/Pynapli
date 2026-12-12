@@ -132,6 +132,88 @@ class SubscriptionRoutesTest {
             )
         }
 
+    @Test
+    fun devStorePurchasesAreOffByDefault() {
+        // SEC-4 (#4, #19): off by default, even for a local server: the config default and the
+        // environment parse (when PYNAPLI_DEV_STORE_PURCHASES_ENABLED is not set).
+        assertEquals(false, testServerConfig(environment = "local").devStorePurchasesEnabled)
+        if (System.getenv("PYNAPLI_DEV_STORE_PURCHASES_ENABLED") == null) {
+            assertEquals(false, ServerConfig.fromEnvironment().devStorePurchasesEnabled)
+        }
+    }
+
+    @Test
+    fun devStorePurchaseThroughATunnelOrProxyIsNotFoundAndGrantsNothing() =
+        testApplication {
+            // SEC-4 (#4, #12): even with the flag on, a request a tunnel or proxy forwarded (it carries a
+            // forwarding header; cloudflared's peer is loopback too) is refused like an unknown route.
+            val userId = uuid(204)
+            val token = "store-token-tunnel"
+            val repository = StoreRouteSubscriptionRepository()
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureSubscriptionRoutes(
+                    config = testConfig(devStorePurchasesEnabled = true),
+                    authService = singleSessionAuthService(token, userId),
+                    subscriptionService = SubscriptionService(repository),
+                )
+            }
+
+            listOf("CF-Connecting-IP" to "203.0.113.9", "X-Forwarded-For" to "203.0.113.9", "Via" to "1.1 proxy").forEach { (name, value) ->
+                val response =
+                    client.post("/v1/subscriptions/dev/purchases") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                        header(name, value)
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"productId":"${SubscriptionProductId.PLAY_SELECT_MONTHLY}"}""")
+                    }
+                assertEquals(HttpStatusCode.NotFound, response.status, name)
+            }
+            assertEquals(null, repository.findBestActiveOwnSubscription(userId, Instant.now()))
+        }
+
+    @Test
+    fun devStorePurchaseProbeWithoutCredentialsTellsOnFromOff() =
+        testApplication {
+            // The demo-tunnel guard probes without a session: off answers 403, on answers 401.
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureSubscriptionRoutes(
+                    config = testConfig(devStorePurchasesEnabled = false),
+                    authService = singleSessionAuthService("unused-token", uuid(205)),
+                    subscriptionService = SubscriptionService(StoreRouteSubscriptionRepository()),
+                )
+            }
+            val off =
+                client.post("/v1/subscriptions/dev/purchases") {
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+            assertEquals(HttpStatusCode.Forbidden, off.status)
+        }
+
+    @Test
+    fun devStorePurchaseProbeAnswersUnauthorizedWhenOn() =
+        testApplication {
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureSubscriptionRoutes(
+                    config = testConfig(devStorePurchasesEnabled = true),
+                    authService = singleSessionAuthService("unused-token", uuid(206)),
+                    subscriptionService = SubscriptionService(StoreRouteSubscriptionRepository()),
+                )
+            }
+            val on =
+                client.post("/v1/subscriptions/dev/purchases") {
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+            assertEquals(HttpStatusCode.Unauthorized, on.status)
+        }
+
     private fun testConfig(devStorePurchasesEnabled: Boolean): ServerConfig =
         testServerConfig().copy(
             devStorePurchasesEnabled = devStorePurchasesEnabled,
