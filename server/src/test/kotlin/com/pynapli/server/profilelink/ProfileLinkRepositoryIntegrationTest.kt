@@ -109,7 +109,14 @@ class ProfileLinkRepositoryIntegrationTest {
             val again = repository.createInvitation(requester, target)
 
             assertEquals(invite.linkId, again.linkId, "the row is reused")
-            assertEquals(again.linkId, repository.getSummary(target).incomingInvites.single().linkId)
+            assertEquals(
+                again.linkId,
+                repository
+                    .getSummary(target)
+                    .incomingInvites
+                    .single()
+                    .linkId,
+            )
             assertEquals(ProfileLinkAcceptOutcome.Accepted, repository.acceptInvitation(target, again.linkId))
         }
 

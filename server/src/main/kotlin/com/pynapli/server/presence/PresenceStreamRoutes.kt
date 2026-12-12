@@ -426,7 +426,9 @@ fun Application.configurePresenceStreamRoutes(
             }
 
             // SEC-5 review #12: at most one budget retry pending per socket.
-            val budgetRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val budgetRetryScheduled =
+                java.util.concurrent.atomic
+                    .AtomicBoolean(false)
 
             fun retryAfterBudget(requested: PresenceWatch) {
                 // A newer frame wins; otherwise the refused change waits for the retry.
