@@ -43,8 +43,7 @@ class PlayStoreProductRefundClawbackIntegrationTest {
         verifier.voided = PlayStoreVoidedPurchaseLookup.Voided(orderId = null)
     }
 
-    private suspend fun user(email: String = "member-${UUID.randomUUID()}@example.com") =
-        UUID.fromString(auth.signUpVerified(email, "store-password-1", platform = "android", appVersion = "1.0").user.userId)
+    private suspend fun user(email: String = "member-${UUID.randomUUID()}@example.com") = UUID.fromString(auth.signUpVerified(email, "store-password-1", platform = "android", appVersion = "1.0").user.userId)
 
     private suspend fun buy(
         userId: UUID,

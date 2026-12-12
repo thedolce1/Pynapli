@@ -29,6 +29,7 @@ internal const val NOTHING_TO_REWIND_MESSAGE = "Only your last swipe from the pa
 // RT-4 (R7), SEC-4 (#20): a rewound Pineapple Like keeps its unit spent (it was already delivered).
 // Client-side notice code; the copy never says when anything comes back and shows no count.
 internal const val PINEAPPLE_NOTE_NOT_REFUNDED = "PINEAPPLE_NOTE_NOT_REFUNDED"
+
 // SEC-4 (#20): said for every rewound Pineapple Like, with or without a note (it was delivered at once).
 internal const val PINEAPPLE_NOTE_NOT_REFUNDED_MESSAGE = "Your Pineapple Like was already delivered, so it stays used."
 

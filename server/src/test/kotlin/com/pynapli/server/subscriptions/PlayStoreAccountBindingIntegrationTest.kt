@@ -49,11 +49,9 @@ class PlayStoreAccountBindingIntegrationTest {
 
     private suspend fun user(email: String) = UUID.fromString(auth.signUpVerified(email, "store-password-1", platform = "android", appVersion = "1.0").user.userId)
 
-    private fun productRequest(token: String) =
-        SubmitPlayStoreProductPurchaseRequestDto(productId = SubscriptionProductId.BOOST_SINGLE, purchaseToken = token, packageName = "com.pynapli.app")
+    private fun productRequest(token: String) = SubmitPlayStoreProductPurchaseRequestDto(productId = SubscriptionProductId.BOOST_SINGLE, purchaseToken = token, packageName = "com.pynapli.app")
 
-    private fun subscriptionRequest(token: String) =
-        SubmitPlayStoreSubscriptionPurchaseRequestDto(productId = SubscriptionProductId.PLAY_SELECT_MONTHLY, purchaseToken = token, packageName = "com.pynapli.app")
+    private fun subscriptionRequest(token: String) = SubmitPlayStoreSubscriptionPurchaseRequestDto(productId = SubscriptionProductId.PLAY_SELECT_MONTHLY, purchaseToken = token, packageName = "com.pynapli.app")
 
     private fun verifiedSubscription(
         token: String,
