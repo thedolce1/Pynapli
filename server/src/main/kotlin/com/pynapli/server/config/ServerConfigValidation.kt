@@ -27,6 +27,8 @@ data class ServerStartupSummary(
     val mediaModeration: String,
     val notificationPushProvider: String,
     val appCheckEnforced: Boolean,
+    // SEC-5 (#25): platforms allowed without an App Check token (logged at startup so it is never silent).
+    val appCheckExemptPlatforms: Set<String>,
     val cloudSqlConfigured: Boolean,
     val redisConfigured: Boolean,
 )
@@ -46,6 +48,7 @@ fun ServerConfig.startupSummary(): ServerStartupSummary =
         mediaModeration = if (mediaDevAutoApproveUploads) "dev_auto_approve" else mediaModerationProvider.lowercase(),
         notificationPushProvider = notificationPushProvider,
         appCheckEnforced = appCheckEnforced,
+        appCheckExemptPlatforms = if (appCheckEnforced) appCheckExemptPlatforms else emptySet(),
         cloudSqlConfigured = !databaseCloudSqlInstance.isNullOrBlank(),
         redisConfigured = redisUrl.isNotBlank(),
     )
@@ -214,6 +217,13 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         condition = config.appCheckProjectNumber?.all(Char::isDigit) == true,
         code = "APP_CHECK_PROJECT_NUMBER_REQUIRED",
         message = "Production-like App Check enforcement requires the Firebase project number.",
+    )
+    // SEC-5 (#25): Android ships an App Check provider, so it is always enforced; only platforms without
+    // one (iOS, web) may be exempted, and only by name.
+    require(
+        condition = config.appCheckExemptPlatforms.none { it == "android" || it == "*" },
+        code = "APP_CHECK_ANDROID_EXEMPTION_FORBIDDEN",
+        message = "Production-like environments must enforce App Check for Android; exempt only ios or web.",
     )
     require(
         condition = config.mediaStorageProvider.equals("gcs", ignoreCase = true),

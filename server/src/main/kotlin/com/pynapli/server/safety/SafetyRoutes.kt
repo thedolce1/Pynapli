@@ -24,7 +24,13 @@ fun Application.configureSafetyRoutes(
     routing {
         get("/v1/blocks") {
             val user = call.authenticatedUser(authService)
-            call.respond(blockService.listBlocks(user.id))
+            call.respond(
+                blockService.listBlocks(
+                    user.id,
+                    cursorText = call.request.queryParameters["cursor"],
+                    limit = call.request.queryParameters["limit"]?.toIntOrNull(),
+                ),
+            )
         }
 
         post("/v1/blocks/{userId}") {
@@ -43,7 +49,13 @@ fun Application.configureSafetyRoutes(
 
         get("/v1/hidden-profiles") {
             val user = call.authenticatedUser(authService)
-            call.respond(hiddenProfileService.listHiddenProfiles(user.id))
+            call.respond(
+                hiddenProfileService.listHiddenProfiles(
+                    user.id,
+                    cursorText = call.request.queryParameters["cursor"],
+                    limit = call.request.queryParameters["limit"]?.toIntOrNull(),
+                ),
+            )
         }
 
         post("/v1/hidden-profiles/{userId}") {

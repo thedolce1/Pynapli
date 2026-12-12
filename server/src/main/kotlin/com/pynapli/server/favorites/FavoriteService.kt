@@ -39,6 +39,13 @@ class FavoriteService internal constructor(
     // The viewer's own hides: a hidden person never shows as a partner mini on a card here either, as
     // on the Grid (the list itself already leaves hidden people out in SQL).
     private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    // SEC-5 review (#2, #8): who the viewer may follow live (reach, a visible tie, a favorite). Adding a star
+    // needs it at that moment (Grindr: you star people you saw), and the list shows a dot or a last-active
+    // time only inside it. Null: no gate (unit tests); production always supplies it.
+    private val presenceFollowScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
+    // The Grid's presence gate: a star needs a target the Grid could show (else a reach test would probe
+    // where an incognito member is), and the list's dots go through it as everywhere else. Null: no gate.
+    private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     suspend fun add(
         viewerUserId: UUID,
@@ -49,6 +56,10 @@ class FavoriteService internal constructor(
         // Same answer as for a missing account, so a star can't probe who blocked whom.
         if (blockRepository?.isBlockedEitherWay(viewerUserId, target) == true) throw GridException("PROFILE_NOT_FOUND")
         if (contactBlockVisibility?.isHiddenFrom(viewerUserId, target) == true) throw GridException("PROFILE_NOT_FOUND")
+        // SEC-5 review #2: only someone the viewer could see and follow right now (their reach, a visible tie,
+        // or already a favorite), with the same answer as a missing account, so a remembered id from another
+        // city can't be starred to follow it. Stars added before this rule stay.
+        if (!canStar(viewerUserId, target)) throw GridException("PROFILE_NOT_FOUND")
         when (repository.add(viewerUserId, target, MAX_FAVORITES)) {
             FavoriteAddResult.ADDED, FavoriteAddResult.ALREADY_FAVORITE -> Unit
             FavoriteAddResult.LIMIT_REACHED -> throw GridException("FAVORITES_LIMIT_REACHED")
@@ -90,8 +101,12 @@ class FavoriteService internal constructor(
         val rows = repository.listVisible(viewerUserId, MAX_FAVORITES).filterNot { it.userId in hiddenFromViewer }
         if (rows.isEmpty()) return GridQueryResponseDto(items = emptyList())
 
+        // SEC-5 review (#2, #8): presence only for rows the viewer may follow (a favorite is in the scope, so
+        // this is nearly every row) and the Grid's presence gate admits. Outside it a row is unknown: no dot,
+        // no last-active time, never sorted as online.
+        val followed = followedAmong(viewerUserId, rows.map { it.userId })
         val online =
-            runCatching { presenceService?.onlineUserIds(rows.map { it.userId }).orEmpty() }
+            runCatching { if (followed.isEmpty()) emptySet() else presenceService?.onlineUserIds(followed).orEmpty() }
                 .getOrDefault(emptySet())
         // Online first, then the coarse order bucket, then the stable tiebreak and id (total order).
         val ordered =
@@ -125,8 +140,8 @@ class FavoriteService internal constructor(
                     verified = h?.verified ?: false,
                     coupleVerified = h?.coupleVerified ?: false,
                     fresh = h?.fresh ?: false,
-                    lastActiveAt = h?.lastActiveAt,
-                    activityHidden = h?.activityHidden ?: true,
+                    lastActiveAt = h?.lastActiveAt?.takeIf { row.userId in followed },
+                    activityHidden = (h?.activityHidden ?: true) || row.userId !in followed,
                 ).toGridCardDto(online, mediaAssetUrlResolver, images = images)
             }
         val nextCursor =
@@ -137,6 +152,26 @@ class FavoriteService internal constructor(
             }
         return GridQueryResponseDto(items = cards, nextCursor = nextCursor)
     }
+
+    private suspend fun canStar(
+        viewerUserId: UUID,
+        target: UUID,
+    ): Boolean {
+        val showable = presenceVisibility?.let { gate -> runCatching { gate.broadcastable(target) }.getOrDefault(false) } ?: true
+        if (!showable) return false
+        val scope = presenceFollowScope ?: return true
+        return runCatching { target in scope.followableAmong(viewerUserId, setOf(target)) }.getOrDefault(false)
+    }
+
+    /** The rows whose presence the viewer may see: followable and past the presence gate. Fails closed. */
+    private suspend fun followedAmong(
+        viewerUserId: UUID,
+        ids: List<UUID>,
+    ): Set<UUID> =
+        runCatching {
+            val followable = presenceFollowScope?.followableAmong(viewerUserId, ids.toSet()) ?: ids.toSet()
+            if (followable.isEmpty()) emptySet() else presenceVisibility?.broadcastableAmong(followable) ?: followable
+        }.getOrDefault(emptySet())
 
     private fun parseTarget(
         viewerUserId: UUID,

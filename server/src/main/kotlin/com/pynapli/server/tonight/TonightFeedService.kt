@@ -44,6 +44,8 @@ class TonightFeedService(
     // "Hide from people you know": someone hiding from the viewer drops like a blocked owner (and
     // their partner mini like a blocked partner). Aggregate counts elsewhere are untouched.
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // SEC-5 (#41): each load is a ranking query of up to 200 rows, so it has its own budget.
+    private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
 ) {
     // Exclusions and DTO mapping, shared with the venue roster (T4b) so the two can't drift.
     private val rowVisibility =
@@ -66,6 +68,9 @@ class TonightFeedService(
         // T2: false = "Matches you" (the default), true = "Everyone" (drops only the looking-for match).
         showEveryone: Boolean = false,
     ): TonightFeedResponseDto {
+        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.TONIGHT_FEED_QUERY)?.allowed == false) {
+            throw TonightSessionException("RATE_LIMITED")
+        }
         val normalizedIntent = intent?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (normalizedIntent != null && normalizedIntent !in VALID_INTENTS) {
             throw TonightSessionException("INVALID_TONIGHT_INTENT")

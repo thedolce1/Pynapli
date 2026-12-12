@@ -217,7 +217,7 @@ private fun Connection.findLatestRewindableActionRow(
               ST_DWithin(v.geom, ul.geom, ?)
               OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))
           )
-          AND pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) <= $radiusMeters
+          AND pynapli_membership_distance_m(ds.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) <= $radiusMeters
           AND NOT EXISTS (
               SELECT 1
               FROM user_blocks ub
@@ -252,8 +252,8 @@ private fun Connection.findLatestRewindableActionRow(
         statement.setObject(4, viewerUserId)
         // "Who can like me" (likesFromAdmitsSql's one placeholder): the viewer's partner's hidden-from set.
         statement.setArray(5, createArrayOf("uuid", likerPartnerHidesFrom.toTypedArray()))
-        statement.setDouble(6, radiusMeters + CoarseLocation.CELL_PAD_METERS)
-        statement.setDouble(7, radiusMeters + CoarseLocation.CELL_PAD_METERS)
+        statement.setDouble(6, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
+        statement.setDouble(7, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
         statement.setObject(8, viewerUserId)
         statement.setObject(9, viewerUserId)
         statement.setObject(10, viewerUserId)

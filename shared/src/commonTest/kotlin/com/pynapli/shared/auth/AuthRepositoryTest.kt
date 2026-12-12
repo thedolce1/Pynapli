@@ -688,13 +688,13 @@ private class FakeApiClient(
 
     override suspend fun unblockUser(targetUserId: String): AppResult<Unit> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
-    override suspend fun listBlocks(): AppResult<BlocksListDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
+    override suspend fun listBlocks(cursor: String?): AppResult<BlocksListDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
     override suspend fun hideProfile(targetUserId: String): AppResult<HiddenProfileSummaryDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
     override suspend fun unhideProfile(targetUserId: String): AppResult<Unit> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
-    override suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
+    override suspend fun listHiddenProfiles(cursor: String?): AppResult<HiddenProfilesListDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
     override suspend fun submitReport(request: CreateReportRequestDto): AppResult<ReportDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 

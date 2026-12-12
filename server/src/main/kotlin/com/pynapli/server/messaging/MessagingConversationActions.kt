@@ -119,11 +119,18 @@ internal class MessagingConversationActions(
         val conversation =
             repository.markConversationRead(userId, conversationId)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-        if (featureAccess.readReceiptsAllowed(userId)) {
+        val readReceiptCache = mutableMapOf<UUID, Boolean>()
+        if (featureAccess.readReceiptsAllowed(userId, readReceiptCache)) {
+            // SEC-5 (#34): the socket hint is a read receipt too, so a participant whose plan has no read
+            // receipts (Free) never gets it, exactly as the HTTP DTO masks `read` for them.
+            val recipients =
+                conversation.participants.filter { participant ->
+                    participant.userId == userId || featureAccess.readReceiptsAllowed(participant.userId, readReceiptCache)
+                }
             realtimePublisher.publishDelta(
                 type = MessageDeltaType.MESSAGE_READ,
                 conversationId = conversationId,
-                participants = conversation.participants,
+                participants = recipients,
                 statuses = MessagingParticipantStatuses.active,
                 actorUserId = userId,
             )

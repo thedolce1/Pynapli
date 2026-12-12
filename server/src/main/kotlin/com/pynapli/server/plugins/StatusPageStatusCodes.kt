@@ -22,6 +22,7 @@ internal fun profileStatusFor(code: String): HttpStatusCode =
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "INVALID_DISPLAY_NAME",
         "DISPLAY_NAME_RESERVED",
+        "DISPLAY_NAME_INVALID_CHARACTERS",
         "INVALID_BIRTHDATE",
         "AGE_RESTRICTED",
         "INVALID_DISCOVERY_STYLE",
@@ -58,7 +59,11 @@ internal fun profileLinkStatusFor(code: String): HttpStatusCode =
         "PROFILE_LINK_GENDER_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PROFILE_LINK_INVITE_EXISTS" -> HttpStatusCode.Conflict
-        "PROFILE_LINK_COOLDOWN" -> HttpStatusCode.TooManyRequests
+        "PROFILE_LINK_COOLDOWN",
+        // SEC-5 (#43): the requester's own pending-invite cap and daily budget.
+        "PROFILE_LINK_PENDING_LIMIT",
+        "RATE_LIMITED",
+        -> HttpStatusCode.TooManyRequests
         "INVALID_PROFILE_LINK_TARGET" -> HttpStatusCode.BadRequest
         else -> HttpStatusCode.BadRequest
     }
@@ -274,6 +279,8 @@ internal fun safetyStatusFor(code: String): HttpStatusCode =
         "BLOCK_SELF_FORBIDDEN",
         "REPORT_SELF_FORBIDDEN",
         -> HttpStatusCode.Forbidden
+        // SEC-5 (#45): a malformed blocks / hidden-profiles page cursor.
+        "INVALID_CURSOR" -> HttpStatusCode.BadRequest
         "INVALID_APPEAL_ID",
         "INVALID_APPEAL_ACTION",
         "INVALID_APPEAL_TARGET",

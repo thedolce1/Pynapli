@@ -114,7 +114,7 @@ class JdbcHomeSparseRadius(
         excluded: Set<UUID>,
     ): Int {
         val center = "ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography"
-        val padded = radiusMeters + CoarseLocation.CELL_PAD_METERS
+        val padded = radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
         val limit = SparseGridLadder.SPARSE_FIRST_PAGE
         val excludedArray = createArrayOf("uuid", excluded.toTypedArray())
 
@@ -174,7 +174,7 @@ class JdbcHomeSparseRadius(
                       )
                       AND NOT (u.id = ANY(?::uuid[]))
                       AND $discoverable
-                      AND pynapli_coarse_distance_m($center, ul.geom) <= ?
+                      AND pynapli_membership_distance_m(ds.show_distance, $center, ul.geom) <= ?
                     ORDER BY ul.geom <-> $center
                     LIMIT ?
                 ) counted
@@ -201,7 +201,7 @@ class JdbcHomeSparseRadius(
                       AND ds.visible_while_traveling = true
                       AND NOT (u.id = ANY(?::uuid[]))
                       AND $discoverable
-                      AND pynapli_coarse_distance_m($center, tl.geom) <= ?
+                      AND pynapli_membership_distance_m(ds.show_distance, $center, tl.geom) <= ?
                     ORDER BY tl.geom <-> $center
                     LIMIT ?
                 ) counted

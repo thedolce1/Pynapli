@@ -137,7 +137,11 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         )
     }
     configureRequestMediaBaseUrl()
-    configureAppCheck(dependencies.config.appCheckEnforced, selectAppCheckVerifier(dependencies.config))
+    configureAppCheck(
+        dependencies.config.appCheckEnforced,
+        selectAppCheckVerifier(dependencies.config),
+        exemptPlatforms = dependencies.config.appCheckExemptPlatforms,
+    )
     configureAdminAudit(dependencies.adminRequestAuditRecorder)
     configureHealthRoutes(dependencies.config.environment, dependencies::checkAll)
     configurePrometheusMetrics(
@@ -222,6 +226,8 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         contactBlockVisibility = dependencies.contactBlockVisibility,
         snapshots = dependencies.presenceSnapshotService,
         swipeWatchScope = dependencies.swipePresenceWatchScope,
+        gridWatchScope = dependencies.gridPresenceWatchScope,
+        rateLimitService = dependencies.rateLimitService,
     )
     configurePresenceHeartbeatRoutes(dependencies.authService, dependencies.presenceService)
     configureGridRoutes(dependencies.authService, dependencies.gridService, dependencies.requestProfilerFactory)

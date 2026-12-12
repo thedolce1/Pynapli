@@ -160,6 +160,8 @@ class ServerDependencies(
     val presenceSnapshotService: com.pynapli.server.presence.PresenceSnapshotService? = null,
     // S2-7 review: a Swipe presence watch follows live only cards dealt to the viewer (null: none live).
     val swipePresenceWatchScope: com.pynapli.server.presence.SwipePresenceWatchScope? = null,
+    // SEC-5 (#36/#39): Grid presence follows only members within the viewer's reach or tied to them.
+    val gridPresenceWatchScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val hiddenProfileRepository: HiddenProfileRepository,
@@ -243,13 +245,17 @@ class ServerDependencies(
             config.validateForStartup()
             val startupSummary = config.startupSummary()
             logger.info(
-                "Pynapli API startup: environment={} port={} mediaProvider={} moderation={} pushProvider={} appCheck={} cloudSql={} redis={}",
+                "Pynapli API startup: environment={} port={} mediaProvider={} moderation={} pushProvider={} appCheck={} appCheckExemptPlatforms={} cloudSql={} redis={}",
                 startupSummary.environment,
                 startupSummary.port,
                 startupSummary.mediaStorageProvider,
                 startupSummary.mediaModeration,
                 startupSummary.notificationPushProvider,
                 startupSummary.appCheckEnforced,
+                startupSummary.appCheckExemptPlatforms
+                    .sorted()
+                    .joinToString(",")
+                    .ifEmpty { "none" },
                 startupSummary.cloudSqlConfigured,
                 startupSummary.redisConfigured,
             )
@@ -320,6 +326,11 @@ class ServerDependencies(
                     reportTokenSecret = config.metInPersonTokenSecret,
                     crowd = tonightCheckIns,
                 )
+            // SEC-5 review: one presence follow scope (reach, a visible tie, a favorite) for the Grid socket and
+            // every HTTP surface outside Browse-a-city that shows a dot (profile detail, Favorites, Activity).
+            val presenceFollowScope =
+                com.pynapli.server.presence
+                    .JdbcGridPresenceWatchScope(database.dataSource)
             val activityService =
                 ActivityService(
                     repository = JdbcActivityRepository(database.dataSource, contactBlockTokens = core.contactBlockTokens),
@@ -341,6 +352,7 @@ class ServerDependencies(
                     // AC-8 (A21): online dots on Activity go through the Grid's presence gate.
                     presenceService = core.presenceService,
                     presenceVisibility = core.presenceVisibility,
+                    presenceFollowScope = presenceFollowScope,
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -395,6 +407,8 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     hiddenProfileRepository = core.hiddenProfileRepository,
+                    presenceFollowScope = presenceFollowScope,
+                    presenceVisibility = core.presenceVisibility,
                 )
             val profileService =
                 ProfileService(
@@ -435,6 +449,7 @@ class ServerDependencies(
                             activityService = activityService,
                             subscriptionService = commerceTravel.subscriptionService,
                         ),
+                    presenceFollowScope = presenceFollowScope,
                 )
             val profileLinkService =
                 ProfileLinkService(
@@ -450,6 +465,9 @@ class ServerDependencies(
                     onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
                     // RT-3 (C2, C4): device overlap and partner hopping at activation.
                     linkRiskSignalPublisher = core.riskService,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    rateLimitService = core.rateLimitService,
+                    hiddenProfileRepository = core.hiddenProfileRepository,
                 )
             val adminUserLookupService =
                 AdminUserLookupService(
@@ -519,6 +537,7 @@ class ServerDependencies(
                         }
                     },
                     checkInHooks = tonightCheckIns,
+                    rateLimitService = core.rateLimitService,
                 )
             val safetyCheckIn =
                 buildSafetyCheckInDependencies(
@@ -723,6 +742,7 @@ class ServerDependencies(
                                 if (rest.isEmpty()) solo else solo + psyncDeck.liveDeckAmong(viewerId, rest)
                             }
                         },
+                gridPresenceWatchScope = presenceFollowScope,
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,
                 hiddenProfileRepository = core.hiddenProfileRepository,

@@ -569,6 +569,43 @@ class MessagingServiceTest {
         }
 
     @Test
+    fun paidReadersReceiptNeverReachesAFreeMemberOverTheSocket() =
+        runBlocking {
+            // SEC-5 (#34): Free never sees `read`, over HTTP or the socket.
+            val freeMemberId = UUID.fromString("00000000-0000-0000-0000-0000000000a5")
+            val paidReaderId = UUID.fromString("00000000-0000-0000-0000-0000000000a6")
+            val repository = InMemoryMessagingRepository(setOf(freeMemberId))
+            val broadcaster = MessageBroadcaster()
+            val service =
+                MessagingService(
+                    repository = repository,
+                    messageBroadcaster = broadcaster,
+                    subscriptionService = subscriptionService(mapOf(paidReaderId to SubscriptionTier.SOCIAL)),
+                )
+            val detail =
+                service.createDirectConversation(
+                    paidReaderId,
+                    CreateDirectConversationRequestDto(targetUserId = freeMemberId.toString()),
+                )
+            service.sendMessage(paidReaderId, detail.conversation.conversationId, SendMessageRequestDto("Hi"))
+            val readerOwnDelta =
+                async {
+                    broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_READ && it.recipientUserId == paidReaderId }
+                }
+            val freeMemberDelta =
+                async {
+                    broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_READ && it.recipientUserId == freeMemberId }
+                }
+            delay(10)
+
+            service.markConversationRead(paidReaderId, detail.conversation.conversationId)
+
+            assertEquals(paidReaderId, withTimeout(1_000) { readerOwnDelta.await() }.recipientUserId)
+            assertNull(withTimeoutOrNull(150) { freeMemberDelta.await() })
+            freeMemberDelta.cancel()
+        }
+
+    @Test
     fun selectTypingIndicatorPublishesOnlyToSelectRecipients() =
         runBlocking {
             val viewerId = UUID.fromString("00000000-0000-0000-0000-000000000067")

@@ -29,13 +29,14 @@ interface SafetyApi {
 
     suspend fun unblockUser(targetUserId: String): AppResult<Unit>
 
-    suspend fun listBlocks(): AppResult<BlocksListDto>
+    // SEC-5 (#45): one page; pass the previous page's nextCursor for the next.
+    suspend fun listBlocks(cursor: String? = null): AppResult<BlocksListDto>
 
     suspend fun hideProfile(targetUserId: String): AppResult<HiddenProfileSummaryDto>
 
     suspend fun unhideProfile(targetUserId: String): AppResult<Unit>
 
-    suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto>
+    suspend fun listHiddenProfiles(cursor: String? = null): AppResult<HiddenProfilesListDto>
 
     suspend fun submitReport(request: CreateReportRequestDto): AppResult<ReportDto>
 

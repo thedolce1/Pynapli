@@ -58,6 +58,7 @@ internal fun userSafeMessage(code: String): String =
         "PROFILE_NOT_FOUND" -> "Profile was not found."
         "INVALID_DISPLAY_NAME" -> "Display name must be 2 to 32 characters."
         "DISPLAY_NAME_RESERVED" -> "That name is reserved. Choose another display name."
+        "DISPLAY_NAME_INVALID_CHARACTERS" -> "Display names can't include line breaks or hidden characters."
         "INVALID_BIRTHDATE" -> "Enter a valid birthdate."
         "AGE_RESTRICTED" -> "You must be 18 or older to use Pynapli."
         "BIRTHDATE_REQUIRED" -> "Add your birthdate before starting age verification."
@@ -111,6 +112,7 @@ internal fun userSafeMessage(code: String): String =
         "PROFILE_LINK_INVITE_NOT_FOUND" -> "Link invite was not found."
         "PROFILE_LINK_NOT_FOUND" -> "Linked profile was not found."
         "PROFILE_LINK_COOLDOWN" -> "Partner linking is temporarily limited after a recent unlink."
+        "PROFILE_LINK_PENDING_LIMIT" -> "You have several partner invites waiting. Ask your partner to invite you, or try again in a few days."
         // RT-1 (R6): one neutral answer for anything about the person invited.
         "LINK_INVITE_NOT_AVAILABLE" -> "You can't send a link request to this person right now."
         // RT-3 (R3, C1): one neutral answer for anything about the person who sent the invite.

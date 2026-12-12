@@ -176,6 +176,9 @@ private val AppCheckHeaderPlugin =
     createClientPlugin("PynapliAppCheckHeader", ::AppCheckHeaderPluginConfig) {
         val tokenProvider = pluginConfig.tokenProvider
         onRequest { request, _ ->
+            tokenProvider.clientPlatform?.let { platform ->
+                if (!request.headers.contains(CLIENT_PLATFORM_HEADER)) request.headers.append(CLIENT_PLATFORM_HEADER, platform)
+            }
             val token = tokenProvider.appCheckToken()?.trim()?.takeIf { it.isNotEmpty() } ?: return@onRequest
             request.headers.append(APP_CHECK_HEADER, token)
         }

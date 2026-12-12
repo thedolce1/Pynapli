@@ -17,6 +17,20 @@ interface HiddenProfileRepository {
 
     suspend fun listHiddenProfiles(hiderUserId: UUID): List<HiddenProfileSummaryRecord>
 
+    /**
+     * SEC-5 (#45): up to [limit] hidden profiles after [after], newest first. The default pages
+     * [listHiddenProfiles] in memory (fakes); the JDBC repository reads only the page.
+     */
+    suspend fun listHiddenProfilesPage(
+        hiderUserId: UUID,
+        after: SafetyListCursor?,
+        limit: Int,
+    ): List<HiddenProfileSummaryRecord> =
+        listHiddenProfiles(hiderUserId)
+            .sortedWith(compareByDescending<HiddenProfileSummaryRecord> { it.createdAt }.thenBy { it.hiddenUserId })
+            .filter { after.admits(it.createdAt, it.hiddenUserId) }
+            .take(limit)
+
     suspend fun listHiddenProfileIds(hiderUserId: UUID): Set<UUID>
 }
 

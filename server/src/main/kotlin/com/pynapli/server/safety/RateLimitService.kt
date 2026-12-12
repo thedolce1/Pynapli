@@ -250,6 +250,15 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.SWIPE_ACTION, limit = 500, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.FIRST_MESSAGE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.GRID_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
+                // SEC-5 (#40/#41): Swipe deck deals and Tonight feed loads, each a full ranking query, get
+                // the Grid's budget: far above a real session (a deal is up to 60 cards), well under a scrape.
+                RateLimitPolicy(action = RateLimitedAction.SWIPE_DECK_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_FEED_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
+                // SEC-5 (#39): presence watch changes applied per user, across replicas and sockets. A socket
+                // applies at most one a second (frames coalesce); the app sends one when the visible range
+                // settles, so an hour of steady scrolling stays well inside, while a script cycling id sets
+                // to sample online state stops after ~40 minutes a day of trying.
+                RateLimitPolicy(action = RateLimitedAction.PRESENCE_SUBSCRIBE, limit = 2_400, windowSeconds = ONE_HOUR_SECONDS),
                 // Grid pages reaching into the Section 3 locked window (paywall tiles past the tier depth),
                 // counted on top of GRID_QUERY. G3-D made the window endless, so every Free page after the
                 // first spends it, and a refresh or filter change starts the spend again. A page of 60 is 20
@@ -313,6 +322,8 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.THREAD_CREATE, limit = 100, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.TYPING, limit = 2_400, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE, limit = 20, windowSeconds = ONE_HOUR_SECONDS),
+                // SEC-5 (#43): invites actually sent per day, on top of the hourly route limit above.
+                RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE_DAILY, limit = 10, windowSeconds = ONE_DAY_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.SESSION_CREATE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.BLOCK_OR_HIDE, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Unmatch (S2-1): far above real use; only stops a script hammering the pair lock.
@@ -393,6 +404,9 @@ object RateLimitedAction {
     const val FIRST_MESSAGE = "first_message"
     const val GRID_QUERY = "grid_query"
     const val GRID_LOCKED_PAGE = "grid_locked_page"
+    const val SWIPE_DECK_QUERY = "swipe_deck_query"
+    const val TONIGHT_FEED_QUERY = "tonight_feed_query"
+    const val PRESENCE_SUBSCRIBE = "presence_subscribe"
     const val MEDIA_UPLOAD = "media_upload"
     const val TRAVEL_SEARCH = "travel_search"
     const val TRAVEL_BROWSE = "travel_browse"
@@ -433,6 +447,7 @@ object RateLimitedAction {
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
     const val PROFILE_LINK_INVITE = "profile_link_invite"
+    const val PROFILE_LINK_INVITE_DAILY = "profile_link_invite_daily"
     const val SESSION_CREATE = "session_create"
     const val BLOCK_OR_HIDE = "block_or_hide"
     const val UNMATCH = "unmatch"

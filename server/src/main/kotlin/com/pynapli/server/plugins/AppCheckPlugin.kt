@@ -16,6 +16,12 @@ import io.ktor.server.request.path
 
 const val APP_CHECK_HEADER = "X-Firebase-AppCheck"
 
+/**
+ * SEC-5 (#25): the client's declared platform ("android", "ios", "web", "desktop"), sent by the shared
+ * Ktor client. Client-declared: it only selects the compatibility exemption below, never grants anything.
+ */
+const val CLIENT_PLATFORM_HEADER = "X-Pynapli-Platform"
+
 private val MUTATING_METHODS = setOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete)
 
 // Requests that do not originate from an app instance and so cannot carry an App Check token:
@@ -36,17 +42,36 @@ internal fun appCheckRequired(
     return true
 }
 
+/**
+ * SEC-5 (#25): whether a request that must pass App Check does. A token, when sent, is always verified
+ * (a bad token never falls back to the exemption). Without one, only a declared platform in
+ * [exemptPlatforms] passes (iOS and web until their providers ship); an absent or unknown platform, and
+ * Android, are refused.
+ */
+internal suspend fun appCheckPasses(
+    token: String?,
+    declaredPlatform: String?,
+    exemptPlatforms: Set<String>,
+    verifier: AppCheckVerifier,
+): Boolean {
+    if (!token.isNullOrBlank()) return verifier.verify(token)
+    val platform = declaredPlatform?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+    return platform != "android" && platform in exemptPlatforms
+}
+
 private class AppCheckPluginConfig {
     var verifier: AppCheckVerifier = DisabledAppCheckVerifier
+    var exemptPlatforms: Set<String> = emptySet()
 }
 
 private val AppCheckEnforcement =
     createApplicationPlugin(name = "AppCheckEnforcement", createConfiguration = ::AppCheckPluginConfig) {
         val verifier = pluginConfig.verifier
+        val exemptPlatforms = pluginConfig.exemptPlatforms
         onCall { call ->
             val request = call.request
             if (appCheckRequired(request.httpMethod, request.path()) &&
-                !verifier.verify(request.header(APP_CHECK_HEADER))
+                !appCheckPasses(request.header(APP_CHECK_HEADER), request.header(CLIENT_PLATFORM_HEADER), exemptPlatforms, verifier)
             ) {
                 throw AppCheckException("APP_CHECK_REQUIRED")
             }
@@ -57,9 +82,14 @@ private val AppCheckEnforcement =
 fun Application.configureAppCheck(
     enforced: Boolean,
     verifier: AppCheckVerifier,
+    // SEC-5 (#25): ServerConfig.appCheckExemptPlatforms. Empty: every platform needs a token.
+    exemptPlatforms: Set<String> = emptySet(),
 ) {
     if (!enforced) return
-    install(AppCheckEnforcement) { this.verifier = verifier }
+    install(AppCheckEnforcement) {
+        this.verifier = verifier
+        this.exemptPlatforms = exemptPlatforms
+    }
 }
 
 /**

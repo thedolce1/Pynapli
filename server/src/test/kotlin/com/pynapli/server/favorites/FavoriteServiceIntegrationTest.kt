@@ -112,6 +112,48 @@ class FavoriteServiceIntegrationTest {
             assertEquals("PROFILE_NOT_FOUND", assertFailsWith<GridException> { service.add(viewer, blocker.toString()) }.code)
         }
 
+    /**
+     * SEC-5 review #2: a star needs someone the viewer could see and follow now (within reach, a visible tie,
+     * or already a favorite); a remembered id from another city, or an incognito member, reads not found.
+     * A star made before the rule stays, shows its dot, and stays followable.
+     */
+    @Test
+    fun aStarNeedsSomeoneTheViewerCouldFollowNow() =
+        runBlocking<Unit> {
+            val viewer = user("Viewer")
+            val near = user("Near", latitude = 37.45)
+            val far = user("Far", longitude = 2.35, latitude = 48.85)
+            val incognito = user("Incognito", latitude = 37.43)
+            dataSource.exec("UPDATE discovery_settings SET incognito = true WHERE user_id = ?", incognito)
+            val scope =
+                com.pynapli.server.presence
+                    .JdbcGridPresenceWatchScope(dataSource)
+            val gated =
+                FavoriteService(
+                    repository = JdbcFavoriteRepository(dataSource),
+                    cursorCodec = codec,
+                    presenceService = PresenceService(presence),
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    presenceFollowScope = scope,
+                    presenceVisibility =
+                        com.pynapli.server.presence
+                            .JdbcPresenceVisibility(dataSource),
+                )
+
+            assertTrue(gated.add(viewer, near.toString()).favorite)
+            assertEquals("PROFILE_NOT_FOUND", assertFailsWith<GridException> { gated.add(viewer, far.toString()) }.code)
+            assertEquals("PROFILE_NOT_FOUND", assertFailsWith<GridException> { gated.add(viewer, incognito.toString()) }.code)
+            assertEquals(setOf(near), scope.followableAmong(viewer, setOf(near, far)))
+
+            // A star from before the rule (written straight to the table) is kept, shown and followed.
+            dataSource.exec("INSERT INTO favorite_profiles (user_id, favorite_user_id) VALUES ('$viewer', ?)", far)
+            presence.online += far
+            assertEquals(setOf(near, far), scope.followableAmong(viewer, setOf(near, far)))
+            assertTrue(gated.add(viewer, far.toString()).favorite, "re-adding an existing star is fine")
+            val card = assertNotNull(gated.list(viewer, null, null).items.firstOrNull { it.userId == far.toString() })
+            assertTrue(card.online)
+        }
+
     @Test
     fun theCapStopsNewFavoritesButNotReAdds() =
         runBlocking {

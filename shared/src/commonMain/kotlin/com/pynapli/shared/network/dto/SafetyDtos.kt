@@ -51,6 +51,8 @@ data class BlockSummaryDto(
 @Serializable
 data class BlocksListDto(
     val blocks: List<BlockSummaryDto>,
+    // SEC-5 (#45): the next page's cursor (GET /v1/blocks?cursor=), null on the last page.
+    val nextCursor: String? = null,
 )
 
 @Serializable
@@ -68,6 +70,8 @@ data class HiddenProfileSummaryDto(
 @Serializable
 data class HiddenProfilesListDto(
     val hiddenProfiles: List<HiddenProfileSummaryDto>,
+    // SEC-5 (#45): the next page's cursor (GET /v1/hidden-profiles?cursor=), null on the last page.
+    val nextCursor: String? = null,
 )
 
 @Serializable

@@ -237,8 +237,16 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
   zero-width characters dropped, any Unicode whitespace as a space, `Locale.ROOT` lowercase,
   diacritics stripped, common Cyrillic/Greek/Latin confusables folded to Latin. So no-break
   spaces, zero-width characters, a Cyrillic "е", punctuation and suffixes ("New member 2") don't get
-  round it. Digit look-alikes ("Adm1n") are not folded. Members who already carry such a name are
-  not renamed; the check runs when a name is set.
+  round it. Latin small capitals ("ᴀᴅᴍɪɴ") fold to their letters, and a second reading folds digits
+  that pass for letters (0 o, 1 l or i at each place, 3 e, 4 a, 5 s, 7 t), so "Pynap1i Supp0rt" is
+  caught while "Admin1" still matches with digits dropped (SEC-5). Members who already carry such a
+  name are not renamed; the check runs when a name is set (a stored name re-sent unchanged by an
+  editor is not re-checked).
+- **Invisible characters in names (SEC-5):** the direction marks RTL keyboards insert (LRM, RLM, ALM)
+  are stripped and the name stored without them. Control characters, line/paragraph separators and
+  every other invisible format character (bidi embeddings, overrides and isolates, zero-width space,
+  soft hyphen, tags) are refused with `DISPLAY_NAME_INVALID_CHARACTERS`; only the zero-width joiner and
+  non-joiner (emoji sequences, Persian and Indic typing) are kept.
 - **What the member sees:** their own pending photo, labelled "Being reviewed · only you can see it",
   in the album manager, Edit profile, the onboarding photo step and their own profile preview. The
   server returns a pending photo only to its owner (owner album listing); every other viewer's query

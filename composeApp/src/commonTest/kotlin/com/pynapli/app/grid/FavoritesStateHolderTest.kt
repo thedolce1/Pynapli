@@ -71,6 +71,8 @@ class FavoritesStateHolderTest {
 
             holder.applyPresenceDelta(PresenceDeltaDto(userId = "b", online = true, lastActiveAt = ""))
             holder.applyPresenceDelta(PresenceDeltaDto(userId = "nobody", online = true, lastActiveAt = ""))
+            // SEC-5: an "unknown" answer never overrides the dot the page showed.
+            holder.applyPresenceDelta(PresenceDeltaDto(userId = "b", online = false, lastActiveAt = "", known = false))
             assertEquals(
                 listOf("a" to false, "b" to true),
                 holder.state.value.cards

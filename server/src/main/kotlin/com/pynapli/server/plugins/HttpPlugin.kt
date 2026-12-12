@@ -28,6 +28,8 @@ fun Application.configureHTTP(allowedOrigins: List<String> = emptyList()) {
         // The shared client attaches this on attested requests; browsers need it allowlisted
         // for the CORS preflight or the whole request is rejected.
         allowHeader(APP_CHECK_HEADER)
+        // SEC-5 (#25): the declared client platform (selects the App Check compatibility exemption).
+        allowHeader(CLIENT_PLATFORM_HEADER)
         allowHeader(REQUEST_ID_HEADER)
         // SEC-3: the local/demo signed media PUT lists the GCS create-only marker in its upload
         // headers (the route ignores it), so a browser preflight to the local API must allow it.

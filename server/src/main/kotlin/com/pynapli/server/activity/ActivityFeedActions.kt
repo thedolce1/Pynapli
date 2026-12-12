@@ -24,6 +24,9 @@ internal class ActivityFeedActions(
     // AC-8 (A21): the online dot on rows and tiles, through the Grid's presence gate. Both or nobody shows online.
     private val presenceService: PresenceService? = null,
     private val presenceVisibility: PresenceVisibility? = null,
+    // SEC-5 review: a row's dot only for an actor the recipient may follow (reach, a visible tie, a favorite);
+    // anyone else's presence is unknown. Null: no scope (unit tests); production supplies it.
+    private val presenceFollowScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
 ) {
     suspend fun listActivity(
         recipientUserId: UUID,
@@ -180,7 +183,7 @@ internal class ActivityFeedActions(
         val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
         // A21: only for the rows served, which are already past blocks, "hide from people you know", risk and the reveal.
-        val onlineActorIds = onlineActorIdsFor(rows.map { it.actorUserId })
+        val onlineActorIds = onlineActorIdsFor(recipientUserId, rows.map { it.actorUserId })
         return ActivityFeedResponseDto(
             items = rows.map { it.toDto(mediaAssetUrlResolver, images).copy(actorOnline = it.actorUserId in onlineActorIds) },
             nextCursor = nextCursor,
@@ -201,13 +204,18 @@ internal class ActivityFeedActions(
      * travelling, not quarantined), so Activity never shows a dot the Grid would hide (as onlineSwipeUserIdsFor does for
      * Swipe). Fails closed: no presence service or gate, or any error, shows nobody online.
      */
-    private suspend fun onlineActorIdsFor(actorIds: Collection<UUID>): Set<UUID> {
+    private suspend fun onlineActorIdsFor(
+        recipientUserId: UUID,
+        actorIds: Collection<UUID>,
+    ): Set<UUID> {
         val service = presenceService ?: return emptySet()
         val gate = presenceVisibility ?: return emptySet()
         val distinct = actorIds.distinct()
         if (distinct.isEmpty()) return emptySet()
         return try {
-            val online = service.onlineUserIds(distinct)
+            // SEC-5 review: the follow scope first, so presence is read only for actors the recipient may follow.
+            val followable = presenceFollowScope?.followableAmong(recipientUserId, distinct.toSet()) ?: distinct.toSet()
+            val online = if (followable.isEmpty()) emptySet() else service.onlineUserIds(followable)
             if (online.isEmpty()) emptySet() else online intersect gate.broadcastableAmong(online)
         } catch (cancelled: CancellationException) {
             throw cancelled

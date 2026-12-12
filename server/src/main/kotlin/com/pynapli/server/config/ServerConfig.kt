@@ -170,6 +170,12 @@ data class ServerConfig(
     // are cryptographically verified (RS256 JWT vs Google's App Check JWKS, issuer/audience keyed to
     // this number). When absent, enforcement falls back to requiring a non-blank header only.
     val appCheckProjectNumber: String? = null,
+    // SEC-5 (#25): client platforms (declared in X-Pynapli-Platform) whose requests may omit the App Check
+    // token while their App Check provider is not wired: iOS (App Attest) and web (reCAPTCHA Enterprise)
+    // today. A COMPATIBILITY exemption, not a control: the platform is client-declared, so a script can
+    // claim it. A request that carries a token is always verified, and an absent or unknown platform is
+    // always enforced. Android may never be listed in a production-like environment.
+    val appCheckExemptPlatforms: Set<String> = DEFAULT_APP_CHECK_EXEMPT_PLATFORMS,
     // Browser origins allowed to call the API (the web PWA). Full `scheme://host[:port]`
     // strings, comma-separated in PYNAPLI_CORS_ALLOWED_ORIGINS. Local default covers the
     // wasm dev server; every non-local environment defaults to https://app.pynapli.com so a
@@ -630,6 +636,11 @@ data class ServerConfig(
                         .getenv("PYNAPLI_APP_CHECK_PROJECT_NUMBER")
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() },
+                appCheckExemptPlatforms =
+                    System
+                        .getenv("PYNAPLI_APP_CHECK_EXEMPT_PLATFORMS")
+                        ?.let(::parseAppCheckExemptPlatforms)
+                        ?: DEFAULT_APP_CHECK_EXEMPT_PLATFORMS,
                 corsAllowedOrigins =
                     corsAllowedOriginsFromEnvironment(environmentVariables, environment),
                 passwordResetMailer =
@@ -756,3 +767,14 @@ fun ServerConfig.appleSignInConfigured(): Boolean =
         !appleTeamId.isNullOrBlank() &&
         !appleKeyId.isNullOrBlank() &&
         !applePrivateKeyPem.isNullOrBlank()
+
+/** SEC-5 (#25): iOS and web until App Attest / reCAPTCHA Enterprise providers ship (founder follow-up). */
+val DEFAULT_APP_CHECK_EXEMPT_PLATFORMS: Set<String> = setOf("ios", "web")
+
+/** `PYNAPLI_APP_CHECK_EXEMPT_PLATFORMS`: comma-separated, case-insensitive; blank or "none" exempts nothing. */
+internal fun parseAppCheckExemptPlatforms(value: String): Set<String> =
+    value
+        .split(',')
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() && it != "none" }
+        .toSet()
