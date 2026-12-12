@@ -239,6 +239,13 @@ interface SubscriptionRepository {
         errorCode: String? = null,
     ) = Unit
 
+    /**
+     * SEC-4 (#10): deletes a Play subscription row for [purchaseToken] that is still 'pending' and was
+     * never verified with Google (`last_verified_at` null): an unbound claim parked while verification
+     * was unavailable, which granted nothing. True when a row went. Default: nothing (stubs).
+     */
+    suspend fun releaseUnverifiedPlayStoreSubscriptionClaim(purchaseToken: String): Boolean = false
+
     suspend fun upsertPendingPlayStoreSubscriptionPurchase(
         userId: UUID,
         productId: String,

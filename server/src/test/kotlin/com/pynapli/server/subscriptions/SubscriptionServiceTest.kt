@@ -974,6 +974,10 @@ private class CountingActiveEntitlementRepository(
 private class FakePlayStorePurchaseVerifier(
     private val result: PlayStorePurchaseVerificationResult,
 ) : PlayStorePurchaseVerifier {
+    // These tests are about verification and RTDN handling, not the SEC-4 account binding (that is
+    // PlayStoreAccountBindingIntegrationTest), so this fake behaves like the sandbox.
+    override val reportsAccountIdentifiers: Boolean = false
+
     override suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,

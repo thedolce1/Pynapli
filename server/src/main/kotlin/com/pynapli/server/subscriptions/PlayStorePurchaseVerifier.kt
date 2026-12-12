@@ -23,6 +23,14 @@ import java.time.Duration
 import java.time.Instant
 
 interface PlayStorePurchaseVerifier {
+    /**
+     * SEC-4 (#10): true when a verified purchase carries Google's `obfuscatedExternalAccountId` (or its
+     * absence means the app never set one). Only the local sandbox, which never talks to Google, says
+     * false; its purchases skip the account binding.
+     */
+    val reportsAccountIdentifiers: Boolean
+        get() = true
+
     suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,
@@ -75,6 +83,8 @@ data class VerifiedPlayStoreSubscriptionPurchase(
     val acknowledgementState: String?,
     val currentPeriodStart: Instant,
     val currentPeriodEnd: Instant,
+    // SEC-4 (#10): externalAccountIdentifiers.obfuscatedExternalAccountId, set by the app at launch.
+    val obfuscatedExternalAccountId: String? = null,
 )
 
 class GooglePlayStorePurchaseVerifier private constructor(
@@ -137,7 +147,11 @@ class GooglePlayStorePurchaseVerifier private constructor(
                         val root = json.parseToJsonElement(response.body()).jsonObject
                         // purchaseState: 0 purchased, 1 canceled, 2 pending.
                         when (root.stringOrNull("purchaseState")?.toIntOrNull() ?: 0) {
-                            0 -> PlayStoreProductVerificationResult.Verified(orderId = root.stringOrNull("orderId"))
+                            0 ->
+                                PlayStoreProductVerificationResult.Verified(
+                                    orderId = root.stringOrNull("orderId"),
+                                    obfuscatedExternalAccountId = root.stringOrNull("obfuscatedExternalAccountId"),
+                                )
                             2 -> PlayStoreProductVerificationResult.Pending
                             else -> PlayStoreProductVerificationResult.Invalid("INVALID_PURCHASE_TOKEN")
                         }
@@ -230,6 +244,8 @@ class GooglePlayStorePurchaseVerifier private constructor(
                 acknowledgementState = root.stringOrNull("acknowledgementState"),
                 currentPeriodStart = startTime,
                 currentPeriodEnd = expiryTime,
+                obfuscatedExternalAccountId =
+                    (root["externalAccountIdentifiers"] as? JsonObject)?.stringOrNull("obfuscatedExternalAccountId"),
             )
 
         if (

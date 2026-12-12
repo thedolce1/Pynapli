@@ -177,6 +177,8 @@ class JdbcSubscriptionRepository(
         errorCode: String?,
     ): Unit = purchases.updatePlayStoreRtdnEventStatus(messageId, processingStatus, errorCode)
 
+    override suspend fun releaseUnverifiedPlayStoreSubscriptionClaim(purchaseToken: String): Boolean = purchases.releaseUnverifiedPlayStoreSubscriptionClaim(purchaseToken)
+
     override suspend fun upsertPendingPlayStoreSubscriptionPurchase(
         userId: UUID,
         productId: String,

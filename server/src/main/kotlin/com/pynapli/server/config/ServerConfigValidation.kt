@@ -348,6 +348,24 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         code = "MET_IN_PERSON_TOKEN_SECRET_REQUIRED",
         message = "Production-like environments need a strong, distinct PYNAPLI_MET_IN_PERSON_TOKEN_SECRET.",
     )
+    // SEC-4 (#10): the Play account-binding key. Distinct from every other secret, so a leak of one
+    // doesn't let anyone compute members' Play account ids.
+    require(
+        condition =
+            config.playStoreAccountIdKey.isStrongRuntimeSecret() &&
+                config.playStoreAccountIdKey !in
+                setOf(
+                    config.discoveryCursorSecret,
+                    config.activityCursorSecret,
+                    config.swipeDeckTokenSecret,
+                    config.contactBlockEmailKey,
+                    config.contactBlockTargetKey,
+                    config.metInPersonTokenSecret,
+                    config.adminApiToken,
+                ),
+        code = "PLAY_STORE_ACCOUNT_ID_KEY_REQUIRED",
+        message = "Production-like environments need a strong, distinct PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY.",
+    )
     // SEC-2: the profiling header is not a secret (any client can send it) and the response headers
     // leak internal counts and timings, so profiling is for local and load-test runs only.
     require(

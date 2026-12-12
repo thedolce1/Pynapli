@@ -21,6 +21,7 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
     private val clock: Clock,
     private val playStorePackageName: String,
     private val playStorePurchaseVerifier: PlayStorePurchaseVerifier,
+    private val accountBinding: PlayStoreAccountBinding,
     private val rateLimitService: RateLimitService?,
     private val getEntitlement: suspend (UUID) -> SubscriptionEntitlementDto,
     private val getInventory: suspend (UUID) -> SubscriptionInventoryResponseDto,
@@ -41,6 +42,11 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
                 is PlayStoreProductVerificationResult.Invalid -> throw SubscriptionException(verification.code)
                 PlayStoreProductVerificationResult.Pending -> STATUS_PENDING
                 is PlayStoreProductVerificationResult.Verified -> {
+                    // SEC-4 (#10): only the account that launched the purchase (its obfuscatedAccountId)
+                    // is credited, never whoever submits the token first.
+                    if (!accountBinding.accepts(userId, verification.obfuscatedExternalAccountId, playStorePurchaseVerifier.reportsAccountIdentifiers)) {
+                        throw SubscriptionException("PURCHASE_ACCOUNT_MISMATCH")
+                    }
                     val credited =
                         repository.creditPlayStoreProductPurchase(
                             purchaseToken = purchaseToken,
@@ -90,6 +96,8 @@ enum class ProductPurchaseCredit { Credited, AlreadyCredited, OwnedByAnotherAcco
 sealed interface PlayStoreProductVerificationResult {
     data class Verified(
         val orderId: String?,
+        // SEC-4 (#10): the purchase's obfuscatedExternalAccountId, when the app set one.
+        val obfuscatedExternalAccountId: String? = null,
     ) : PlayStoreProductVerificationResult
 
     /** Paid with a slow method (cash, bank transfer): credit once Play reports it purchased. */

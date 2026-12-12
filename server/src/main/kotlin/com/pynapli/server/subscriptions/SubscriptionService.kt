@@ -30,6 +30,8 @@ class SubscriptionService(
     // partners it covered; an admin revoke: that member), so their Travel rows are ended. Wired to
     // TravelPlanEnforcement.endUnheldFor; readers already ignore such rows (V166).
     private val onPlanLost: suspend (Collection<UUID>) -> Unit = {},
+    // SEC-4 (#10): issues each member's Play obfuscatedAccountId and checks verified purchases carry it.
+    private val playStoreAccountBinding: PlayStoreAccountBinding = PlayStoreAccountBinding(PlayStoreAccountBinding.LOCAL_DEFAULT_KEY),
 ) {
     private val logger = LoggerFactory.getLogger(SubscriptionService::class.java)
     private val entitlementCache =
@@ -42,6 +44,8 @@ class SubscriptionService(
             repository = repository,
             invalidateEntitlement = entitlementCache::invalidate,
             onRevoked = { userId, clawBack -> afterSubscriptionRevoked(userId, clawBack) },
+            accountBinding = playStoreAccountBinding,
+            verifierReportsAccountIds = playStorePurchaseVerifier.reportsAccountIdentifiers,
         )
     private val playStoreRtdnProcessor =
         PlayStoreRtdnProcessor(
@@ -82,6 +86,7 @@ class SubscriptionService(
             playStorePackageName = playStorePackageName,
             playStorePurchaseVerifier = playStorePurchaseVerifier,
             purchaseApplier = playStorePurchaseApplier,
+            accountBinding = playStoreAccountBinding,
             rateLimitService = rateLimitService,
             productMetrics = productMetrics,
             getEntitlement = ::getEntitlement,
@@ -92,6 +97,7 @@ class SubscriptionService(
             clock = clock,
             playStorePackageName = playStorePackageName,
             playStorePurchaseVerifier = playStorePurchaseVerifier,
+            accountBinding = playStoreAccountBinding,
             rateLimitService = rateLimitService,
             getEntitlement = ::getEntitlement,
             getInventory = ::getInventory,
@@ -224,7 +230,11 @@ class SubscriptionService(
 
     fun getInventory(): SubscriptionInventoryResponseDto = SubscriptionCatalog.inventory()
 
-    suspend fun getInventory(userId: UUID): SubscriptionInventoryResponseDto = inventoryActions.getInventory(userId)
+    suspend fun getInventory(userId: UUID): SubscriptionInventoryResponseDto =
+        inventoryActions
+            .getInventory(userId)
+            // SEC-4 (#10): the caller's own id (never the 2-for-1 subscriber's), for the Play checkout.
+            .copy(playStoreObfuscatedAccountId = playStoreAccountBinding.obfuscatedAccountIdFor(userId))
 
     suspend fun recordDevStorePurchase(
         userId: UUID,

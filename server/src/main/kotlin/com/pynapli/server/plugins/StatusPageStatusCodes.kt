@@ -342,6 +342,7 @@ internal fun subscriptionStatusFor(code: String): HttpStatusCode =
         "BOOST_NOT_FOUND" -> HttpStatusCode.NotFound
         "RISK_RESTRICTED" -> HttpStatusCode.Forbidden
         "PURCHASE_ALREADY_LINKED" -> HttpStatusCode.Conflict
+        "PURCHASE_ACCOUNT_MISMATCH" -> HttpStatusCode.Conflict
         "INVALID_SUBSCRIPTION_PRODUCT",
         "INVALID_STORE_PRODUCT",
         "INVALID_PURCHASE_TOKEN",

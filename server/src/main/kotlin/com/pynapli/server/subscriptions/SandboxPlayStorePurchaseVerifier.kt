@@ -25,6 +25,10 @@ class SandboxPlayStorePurchaseVerifier(
 ) : PlayStorePurchaseVerifier {
     private val logger = LoggerFactory.getLogger(SandboxPlayStorePurchaseVerifier::class.java)
 
+    // Sandbox tokens never come from Play, so there is no account id to bind (SEC-4 #10). Never
+    // selected in production.
+    override val reportsAccountIdentifiers: Boolean = false
+
     override suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,

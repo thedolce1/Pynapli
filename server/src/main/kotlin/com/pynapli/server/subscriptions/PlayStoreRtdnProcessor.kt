@@ -185,6 +185,15 @@ internal class PlayStoreRtdnProcessor(
                     errorCode = "PURCHASE_NOT_LINKED",
                 )
             }
+        if (stored != null && purchaseApplier.rejectIfBoundToAnotherAccount(stored, purchase, clock.instant())) {
+            repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "processed", "PURCHASE_ACCOUNT_MISMATCH")
+            return envelope.result(
+                status = "processed",
+                purchaseToken = purchaseToken,
+                productId = purchase.productId,
+                errorCode = "PURCHASE_ACCOUNT_MISMATCH",
+            )
+        }
         val subscription =
             purchaseApplier.applyVerifiedPurchase(
                 userId = userId,
