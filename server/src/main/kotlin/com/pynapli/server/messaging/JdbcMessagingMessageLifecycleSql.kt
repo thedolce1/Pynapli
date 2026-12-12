@@ -67,6 +67,8 @@ internal fun Connection.insertMessageMediaReveal(
         WHERE m.id = ?
           AND m.media_asset_id IS NOT NULL
           AND m.deleted_at IS NULL
+          -- SEC-7 review: no reveal of a disappeared photo (MESSAGE_EXPIRY_FILTER's rule).
+          AND (m.message_type <> 'user' OR m.expires_at IS NULL OR m.expires_at > now())
         ON CONFLICT (message_id, user_id) DO NOTHING
         """.trimIndent(),
     ).use { statement ->

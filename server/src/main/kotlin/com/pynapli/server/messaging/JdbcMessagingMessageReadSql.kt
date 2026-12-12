@@ -95,7 +95,10 @@ internal fun Connection.loadLastMessage(
         }
     }
 
-/** Loads a single message enriched with media facts for [userId], gated to an active participant. */
+/**
+ * Loads a single message enriched with media facts for [userId], gated to an active participant. An expired
+ * (disappeared) message reads as missing (SEC-7 review).
+ */
 internal fun Connection.loadMessageForViewer(
     userId: UUID,
     messageId: UUID,
@@ -120,6 +123,8 @@ internal fun Connection.loadMessageForViewer(
         FROM messages
         WHERE id = ?
           AND deleted_at IS NULL
+          -- SEC-7 review: a disappeared message is gone here too (the reveal path), as in the thread.
+          AND $MESSAGE_EXPIRY_FILTER
           -- An active participant, and (RT-1) never a message from before they joined.
           AND ${viewerHistoryWindowSql("messages")}
         """.trimIndent(),
