@@ -196,7 +196,7 @@ class ProfileService(
         requireProfileMutationRateLimit(userId)
         val current = repository.getMe(userId) ?: throw ProfileException("PROFILE_NOT_FOUND")
         val update =
-            request.keepingUnsent(current.profile).toProfileUpdate(clock).copy(
+            request.keepingUnsent(current.profile).toProfileUpdate(clock, storedDisplayName = current.profile.displayName).copy(
                 // S2-4c: the repository decides the gender lock in its transaction, on what it reads there.
                 genderProvided = request.gender != null,
                 genderSourceHint = request.genderSource,

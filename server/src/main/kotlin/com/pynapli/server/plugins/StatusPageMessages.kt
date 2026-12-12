@@ -58,6 +58,7 @@ internal fun userSafeMessage(code: String): String =
         "PROFILE_NOT_FOUND" -> "Profile was not found."
         "INVALID_DISPLAY_NAME" -> "Display name must be 2 to 32 characters."
         "DISPLAY_NAME_RESERVED" -> "That name is reserved. Choose another display name."
+        "DISPLAY_NAME_INVALID_CHARACTERS" -> "Display names can't include line breaks or hidden characters."
         "INVALID_BIRTHDATE" -> "Enter a valid birthdate."
         "AGE_RESTRICTED" -> "You must be 18 or older to use Pynapli."
         "BIRTHDATE_REQUIRED" -> "Add your birthdate before starting age verification."

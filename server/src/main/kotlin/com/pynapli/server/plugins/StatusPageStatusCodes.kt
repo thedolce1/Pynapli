@@ -22,6 +22,7 @@ internal fun profileStatusFor(code: String): HttpStatusCode =
         "RATE_LIMITED" -> HttpStatusCode.TooManyRequests
         "INVALID_DISPLAY_NAME",
         "DISPLAY_NAME_RESERVED",
+        "DISPLAY_NAME_INVALID_CHARACTERS",
         "INVALID_BIRTHDATE",
         "AGE_RESTRICTED",
         "INVALID_DISCOVERY_STYLE",
