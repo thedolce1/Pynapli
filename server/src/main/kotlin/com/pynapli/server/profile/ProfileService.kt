@@ -57,6 +57,11 @@ class ProfileService(
     // AC-8 review: the profile's online dot goes through the Grid's presence gate (core.presenceVisibility), as
     // Activity rows (ActivityFeedActions.onlineActorIdsFor) and Swipe cards do. Null: nobody shows online.
     private val presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // SEC-5 review #1: the online dot and last-active line only for someone the viewer may follow (their reach,
+    // a visible tie, a favorite: JdbcGridPresenceWatchScope); anyone else's presence is unknown, so polling a
+    // remembered id from another city tells nothing. Null: no scope (unit tests); production supplies it.
+    // The fetch itself is budgeted per viewer by the PROFILE_FETCH route rule (300 an hour).
+    private val presenceFollowScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
 ) {
     private val profileViewRecorder =
         ProfileViewActivityRecorder(
@@ -130,8 +135,11 @@ class ProfileService(
             profile("profile.unmatch") {
                 runCatching { unmatchLookup?.isUnmatched(viewerUserId, targetUserId) }.getOrNull() == true
             }
-        val online = profile("profile.presence") { isOnline(targetUserId) }
-        val lastActive = profile("profile.lastActive") { lastActiveBucket(targetUserId, online) }
+        // Always read first, whatever it answers, so its cost never says anything about the presence below.
+        val followable = profile("profile.presenceScope") { mayFollow(viewerUserId, targetUserId) }
+        val online = followable && profile("profile.presence") { isOnline(targetUserId) }
+        // Not followable: no label at all (a bucket for online=false would still describe the real last activity).
+        val lastActive = if (followable) profile("profile.lastActive") { lastActiveBucket(targetUserId, online) } else null
         val favorite =
             profile("profile.favorite") {
                 runCatching { favoriteService?.isFavorite(viewerUserId, targetUserId) }.getOrNull() ?: false
@@ -171,6 +179,21 @@ class ProfileService(
                     .milliseconds
             }
         return LastActiveBucket.bucketFor(online = online, sinceLastActive = since)?.key
+    }
+
+    // SEC-5 review #1: inside the viewer's presence follow scope. Fails closed (an error: unknown).
+    private suspend fun mayFollow(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+    ): Boolean {
+        val scope = presenceFollowScope ?: return true
+        return try {
+            targetUserId in scope.followableAmong(viewerUserId, setOf(targetUserId))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // Fail-safe presence lookup: online in Redis now AND past the Grid's presence gate (active, profile visible,

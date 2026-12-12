@@ -355,6 +355,52 @@ class ProfileServiceTest {
             assertEquals(true, profile.online)
         }
 
+    /** SEC-5 review #1: outside the follow scope presence is unknown: no dot and no last-active line, online or not. */
+    @Test
+    fun getPublicProfileShowsNoPresenceForSomeoneTheViewerMayNotFollow() =
+        runBlocking {
+            val userId = UUID.randomUUID()
+            val viewer = UUID.randomUUID()
+            val lastActive =
+                object : com.pynapli.server.presence.LastActiveRepository {
+                    override suspend fun record(
+                        userId: UUID,
+                        at: Instant,
+                    ) = Unit
+
+                    override suspend fun lookup(userId: UUID) =
+                        com.pynapli.server.presence
+                            .LastActiveLookup(hidden = false, lastActiveAt = clock.instant().minusSeconds(3_600))
+                }
+            val asked = mutableListOf<Pair<UUID, Set<UUID>>>()
+
+            fun service(
+                online: Set<UUID>,
+                followable: Boolean,
+            ) = ProfileService(
+                repository = InMemoryProfileRepository(userId),
+                clock = clock,
+                presenceService = PresenceService(StaticPresenceRepository(online)),
+                presenceVisibility = PresenceVisibility { true },
+                lastActiveRepository = lastActive,
+                presenceFollowScope =
+                    com.pynapli.server.presence.GridPresenceWatchScope { viewerId, ids ->
+                        asked += viewerId to ids
+                        if (followable) ids else emptySet()
+                    },
+            )
+
+            for (online in listOf(setOf(userId), emptySet())) {
+                val far = service(online, followable = false).getPublicProfile(viewer, userId)
+                assertEquals(false, far.online)
+                assertEquals(null, far.lastActive)
+            }
+            assertEquals(viewer to setOf(userId), asked.first())
+            // Inside the scope the dot and the line are as before.
+            assertEquals(true, service(setOf(userId), followable = true).getPublicProfile(viewer, userId).online)
+            assertNotNull(service(emptySet(), followable = true).getPublicProfile(viewer, userId).lastActive)
+        }
+
     @Test
     fun getPublicProfileShowsOfflineWhenThePresenceGateRefusesOrIsMissing() =
         runBlocking {

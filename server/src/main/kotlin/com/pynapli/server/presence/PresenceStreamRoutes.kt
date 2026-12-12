@@ -46,6 +46,12 @@ const val MAX_PRESENCE_SUBSCRIPTION: Int = 200
  */
 const val PRESENCE_SNAPSHOT_MIN_INTERVAL_MILLIS: Long = 1_000L
 
+/**
+ * SEC-5 review #12: a watch change refused for the PRESENCE_SUBSCRIBE budget is kept and tried again this much
+ * later (unless a newer frame replaced it), so a socket never stays on an old id set once budget returns.
+ */
+const val PRESENCE_SUBSCRIBE_RETRY_MILLIS: Long = 60_000L
+
 /** After a failed snapshot (a read failed), the socket tries again on its own this much later. */
 const val PRESENCE_SNAPSHOT_RETRY_MILLIS: Long = 30_000L
 
@@ -131,7 +137,7 @@ internal fun parseSubscription(
  * viewer's reach or tied to them ([GridPresenceWatchScope], SEC-5); on
  * Swipe only the ids dealt to the viewer ([SwipePresenceWatchScope]), resolved when the watch changes
  * and again once [resolvedAtMillis] is older than [SWIPE_PRESENCE_WATCH_REFRESH_MILLIS]. Every other id
- * reads "offline" in the snapshot and gets no transitions, exactly like an ineligible member.
+ * reads "offline" in the snapshot (on a reach-scoped Grid, "unknown": SEC-5 review) and gets no transitions.
  */
 internal data class PresenceWatch(
     val surface: PresenceSurface,
@@ -257,6 +263,8 @@ fun Application.configurePresenceStreamRoutes(
     rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
     // SEC-5 (#35): at most one watch resolve (a DB read) per socket this often; frames in between coalesce.
     watchResolveMinIntervalMillis: Long = snapshotMinIntervalMillis,
+    // SEC-5 review #12: a watch change refused for budget is tried again this much later.
+    subscribeRetryMillis: Long = PRESENCE_SUBSCRIBE_RETRY_MILLIS,
 ) {
     installRealtimeWebSocketsIfNeeded()
 
@@ -358,8 +366,16 @@ fun Application.configurePresenceStreamRoutes(
                                 answeredLive = watch.live
                                 continue
                             }
-                            // Ids outside watch.live (a Swipe id never dealt to this viewer) read "offline".
-                            val frames = service.snapshot(viewerId, entering, watch.surface, liveIds = watch.live)
+                            // Ids outside watch.live read "offline" on Swipe (a card never dealt to this viewer) and
+                            // "unknown" on a reach-scoped Grid (SEC-5 review: the client keeps its HTTP dot).
+                            val frames =
+                                service.snapshot(
+                                    viewerId,
+                                    entering,
+                                    watch.surface,
+                                    liveIds = watch.live,
+                                    unknownOutsideLive = gridScoped && watch.surface == PresenceSurface.GRID,
+                                )
                             // A failed snapshot answers nothing; leave its ids unanswered, and keep the live
                             // set they were last answered under, so the next pass still sees an id that left
                             // scope as changed and answers it "offline" (S2-7 third review).
@@ -397,13 +413,29 @@ fun Application.configurePresenceStreamRoutes(
             // replicas. A Redis failure never closes the socket: the watch is still reach-scoped.
             suspend fun withinSubscribeBudget(): Boolean {
                 val limiter = rateLimitService ?: return true
+                val action = com.pynapli.server.safety.RateLimitedAction.PRESENCE_SUBSCRIBE
                 return try {
-                    limiter.check(viewerId, com.pynapli.server.safety.RateLimitedAction.PRESENCE_SUBSCRIBE).allowed
+                    // Peek first, so a refused change (and each retry of it) never spends the budget.
+                    limiter.peek(viewerId, action).allowed && limiter.check(viewerId, action).allowed
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     logger.debug("Presence subscribe budget unavailable: {}", error.message)
                     true
+                }
+            }
+
+            // SEC-5 review #12: at most one budget retry pending per socket.
+            val budgetRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+            fun retryAfterBudget(requested: PresenceWatch) {
+                // A newer frame wins; otherwise the refused change waits for the retry.
+                pendingWatch.compareAndSet(null, requested)
+                if (!budgetRetryScheduled.compareAndSet(false, true)) return
+                launch {
+                    delay(subscribeRetryMillis)
+                    budgetRetryScheduled.set(false)
+                    resolveSignal.trySend(Unit)
                 }
             }
 
@@ -418,8 +450,12 @@ fun Application.configurePresenceStreamRoutes(
                         val current = subscription.get()
                         val changed = requested.surface != current.surface || requested.userIds != current.userIds
                         if (changed) {
-                            // Over budget: the previous watch stays (a refused change follows nobody new).
-                            if (!withinSubscribeBudget()) continue
+                            // Over budget: the previous watch stays (a refused change follows nobody new) and the
+                            // change is tried again later, so it is applied once budget returns (review #12).
+                            if (!withinSubscribeBudget()) {
+                                retryAfterBudget(requested)
+                                continue
+                            }
                             watchLock.withLock {
                                 subscription.set(resolvePresenceWatch(requested, viewerId, swipeWatchScope, gridWatchScope, clock.millis()))
                             }

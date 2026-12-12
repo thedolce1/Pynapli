@@ -2,11 +2,18 @@ package com.pynapli.shared.network.dto
 
 import kotlinx.serialization.Serializable
 
+/**
+ * One presence answer. [known] false (SEC-5 review): the server won't say whether this member is online for
+ * this viewer (beyond their reach with no tie or favorite, or not showable to them). The client keeps
+ * whatever the page it fetched over HTTP said and draws nothing new; [online] is then always false and the
+ * frame is identical whether the member is online or not. Older clients read it as offline.
+ */
 @Serializable
 data class PresenceDeltaDto(
     val userId: String,
     val online: Boolean,
     val lastActiveAt: String,
+    val known: Boolean = true,
 )
 
 /**

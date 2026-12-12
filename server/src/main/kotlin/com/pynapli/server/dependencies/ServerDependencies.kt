@@ -326,6 +326,11 @@ class ServerDependencies(
                     reportTokenSecret = config.metInPersonTokenSecret,
                     crowd = tonightCheckIns,
                 )
+            // SEC-5 review: one presence follow scope (reach, a visible tie, a favorite) for the Grid socket and
+            // every HTTP surface outside Browse-a-city that shows a dot (profile detail, Favorites, Activity).
+            val presenceFollowScope =
+                com.pynapli.server.presence
+                    .JdbcGridPresenceWatchScope(database.dataSource)
             val activityService =
                 ActivityService(
                     repository = JdbcActivityRepository(database.dataSource, contactBlockTokens = core.contactBlockTokens),
@@ -347,6 +352,7 @@ class ServerDependencies(
                     // AC-8 (A21): online dots on Activity go through the Grid's presence gate.
                     presenceService = core.presenceService,
                     presenceVisibility = core.presenceVisibility,
+                    presenceFollowScope = presenceFollowScope,
                 )
             val activityRetentionWorker =
                 if (config.activityRetentionEnabled) {
@@ -401,6 +407,8 @@ class ServerDependencies(
                     contactBlockVisibility = core.contactBlockVisibility,
                     mediaImages = media.mediaImageResolver,
                     hiddenProfileRepository = core.hiddenProfileRepository,
+                    presenceFollowScope = presenceFollowScope,
+                    presenceVisibility = core.presenceVisibility,
                 )
             val profileService =
                 ProfileService(
@@ -441,6 +449,7 @@ class ServerDependencies(
                             activityService = activityService,
                             subscriptionService = commerceTravel.subscriptionService,
                         ),
+                    presenceFollowScope = presenceFollowScope,
                 )
             val profileLinkService =
                 ProfileLinkService(
@@ -733,9 +742,7 @@ class ServerDependencies(
                                 if (rest.isEmpty()) solo else solo + psyncDeck.liveDeckAmong(viewerId, rest)
                             }
                         },
-                gridPresenceWatchScope =
-                    com.pynapli.server.presence
-                        .JdbcGridPresenceWatchScope(database.dataSource),
+                gridPresenceWatchScope = presenceFollowScope,
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,
                 hiddenProfileRepository = core.hiddenProfileRepository,

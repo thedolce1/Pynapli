@@ -17,7 +17,11 @@ import javax.sql.DataSource
  * incognito, not quarantined), blocks and contact hides are still applied by [PresenceVisibility] and
  * the stream, on top of this.
  *
- * A Browse-a-city tile is beyond the viewer's own reach, so its dot reads offline until a tie exists.
+ * SEC-5 review (#1-#3, #8): a FAVORITE is followed too (starring is the viewer's explicit follow; adding one
+ * now needs this same scope at the moment of adding, FavoriteService.add). The same scope gates presence on
+ * every HTTP surface outside Browse-a-city (profile detail, Favorites, Activity). A Browse-a-city tile is
+ * beyond the viewer's own reach: its HTTP dot stands (Grindr Explore parity, budgeted by browse limits) and
+ * the socket answers it "unknown", never "offline", until a tie exists.
  */
 class JdbcGridPresenceWatchScope(
     private val dataSource: DataSource,
@@ -58,6 +62,12 @@ class JdbcGridPresenceWatchScope(
                                 AND pynapli_membership_distance_m(ds.show_distance, reach_ac.geom, COALESCE(tl.geom, ul.geom)) <= ?
                           )
                           OR ${DestinationReachSql.visibleTie(actorExpr = "a.id", targetExpr = "r.user_id")}
+                          OR EXISTS (
+                              SELECT 1
+                              FROM favorite_profiles fav
+                              WHERE fav.user_id = a.id
+                                AND fav.favorite_user_id = r.user_id
+                          )
                       )
                     """.trimIndent(),
                 ).use { statement ->

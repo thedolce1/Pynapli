@@ -62,27 +62,71 @@ class PresenceReachScopeTest {
             assertTrue(requested.copy(resolvedAtMillis = 0).isStaleAt(SWIPE_PRESENCE_WATCH_REFRESH_MILLIS, SWIPE_PRESENCE_WATCH_REFRESH_MILLIS, gridScoped = true))
         }
 
+    /**
+     * SEC-5 review (#1-#3, #8): a member out of reach reads "unknown" on the socket, never "offline", so a
+     * Browse-a-city tile keeps its HTTP dot; and the frame is the same whether they are online or not.
+     */
     @Test
-    fun aMemberOutOfReachReadsOfflineOnTheSocketEvenWhileOnline() =
+    fun aMemberOutOfReachReadsUnknownOnTheSocketWhetherOnlineOrNot() {
+        val near = UUID.randomUUID()
+        val farOnline = UUID.randomUUID()
+        val farOffline = UUID.randomUUID()
+        val answers = mutableMapOf<String, PresenceDeltaDto>()
         testApplication {
-            val near = UUID.randomUUID()
-            val far = UUID.randomUUID()
             application {
                 configurePresenceStreamRoutes(
                     authService = authService(),
                     broadcaster = PresenceBroadcaster(),
                     blockRepository = NoopBlockRepository(),
-                    snapshots = snapshots(online = setOf(near, far)),
+                    snapshots = snapshots(online = setOf(near, farOnline)),
                     snapshotMinIntervalMillis = 0,
-                    gridWatchScope = GridPresenceWatchScope { _, ids -> ids - far },
+                    gridWatchScope = GridPresenceWatchScope { _, ids -> ids - farOnline - farOffline },
                 )
             }
             val client = createClient { install(ClientWebSockets) }
             runBlocking {
                 client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
-                    send(subscribeFrame(near, far))
-                    val answers = List(2) { nextDelta() }.associate { it.userId to it.online }
-                    assertEquals(mapOf(near.toString() to true, far.toString() to false), answers)
+                    send(subscribeFrame(near, farOnline, farOffline))
+                    repeat(3) { nextDelta().let { answers[it.userId] = it } }
+                }
+            }
+        }
+        assertEquals(true, answers.getValue(near.toString()).online)
+        assertEquals(true, answers.getValue(near.toString()).known)
+        val online = answers.getValue(farOnline.toString())
+        val offline = answers.getValue(farOffline.toString())
+        assertEquals(false, online.known)
+        assertEquals(online.copy(userId = ""), offline.copy(userId = ""), "no oracle: identical frames")
+    }
+
+    /** SEC-5 review #12: a change refused for budget is applied once budget returns, with no new frame. */
+    @Test
+    fun aWatchChangeRefusedForBudgetIsAppliedWhenBudgetReturns() =
+        testApplication {
+            val online = UUID.randomUUID()
+            val counters = CountingRateLimitRepository()
+            val key = "pynapli:rate:${RateLimitedAction.PRESENCE_SUBSCRIBE}:$viewer"
+            counters.counts[key] = 2_400
+            application {
+                configurePresenceStreamRoutes(
+                    authService = authService(),
+                    broadcaster = PresenceBroadcaster(),
+                    blockRepository = NoopBlockRepository(),
+                    snapshots = snapshots(online = setOf(online)),
+                    snapshotMinIntervalMillis = 0,
+                    gridWatchScope = GridPresenceWatchScope { _, ids -> ids },
+                    rateLimitService = RateLimitService(counters),
+                    subscribeRetryMillis = 300,
+                )
+            }
+            val client = createClient { install(ClientWebSockets) }
+            runBlocking {
+                client.webSocket("/v1/presence/stream", request = { header(HttpHeaders.Authorization, "Bearer $token") }) {
+                    send(subscribeFrame(online))
+                    assertNull(withTimeoutOrNull(200) { incoming.receive() }, "a refused watch change answered")
+                    assertEquals(2_400L, counters.counts[key], "a refused change spends nothing")
+                    counters.counts[key] = 0
+                    assertEquals(true, nextDelta().online)
                 }
             }
         }
