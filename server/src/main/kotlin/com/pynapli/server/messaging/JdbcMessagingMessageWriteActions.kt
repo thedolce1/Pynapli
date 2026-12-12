@@ -96,6 +96,9 @@ internal suspend fun DataSource.deleteOwnMessagingMessage(
         connection.use { connection ->
             connection.autoCommit = false
             try {
+                // SEC-7 fix round 2: the conversation row before the message row, in the order a timer change
+                // (which then stamps every message in the conversation) takes them.
+                connection.conversationIdOfMessage(messageId)?.let { connection.lockConversationRow(it) }
                 val message = connection.deleteOwnVisibleMessage(userId, messageId)
 
                 if (message == null) {

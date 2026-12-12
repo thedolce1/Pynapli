@@ -163,6 +163,8 @@ internal fun Connection.leaveConversationInTransaction(
 ): Boolean {
     // Lock the open invites first, in the same order accept/decline do.
     loadOpenPartnerInvites(conversationId, forUpdate = true)
+    // SEC-7 fix round 2: the conversation row before the seat, in the order a timer change takes them.
+    lockConversationRow(conversationId)
     val wasActive = participantStatus(conversationId, userId) == ParticipantStatus.Active
     val updated = leaveConversationParticipant(userId, conversationId)
     if (updated > 0) {

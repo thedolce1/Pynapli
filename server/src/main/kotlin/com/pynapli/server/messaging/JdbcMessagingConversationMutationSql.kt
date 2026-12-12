@@ -58,6 +58,8 @@ internal fun Connection.markSenderReadAt(
  * committed settings, and a send stamps `expires_at` from the timer as it stands once the lock is held (the
  * INSERT's own statement snapshot is taken after it). `NO KEY UPDATE` is the lock the later
  * `touchConversation` UPDATE takes anyway, and it doesn't block the foreign-key checks of other inserts.
+ * Lock order: every path that writes a seat or a message of the conversation in the same transaction as a
+ * timer change could (leave/unmatch, deleting your own message, moderation release) takes this lock first.
  */
 internal fun Connection.lockConversationRow(conversationId: UUID) {
     prepareStatement("SELECT 1 FROM conversations WHERE id = ? FOR NO KEY UPDATE").use { statement ->
@@ -65,6 +67,13 @@ internal fun Connection.lockConversationRow(conversationId: UUID) {
         statement.executeQuery().use { }
     }
 }
+
+/** The conversation [messageId] belongs to (no lock), so a caller can take [lockConversationRow] first. */
+internal fun Connection.conversationIdOfMessage(messageId: UUID): UUID? =
+    prepareStatement("SELECT conversation_id FROM messages WHERE id = ?").use { statement ->
+        statement.setObject(1, messageId)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
+    }
 
 /** Sets the caller's own disappearing-messages timer; returns rows updated (0 = not active). */
 internal fun Connection.setParticipantExpiry(

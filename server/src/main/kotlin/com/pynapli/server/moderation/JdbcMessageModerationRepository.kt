@@ -3,6 +3,8 @@ package com.pynapli.server.moderation
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.messaging.consumeMatchInInbox
+import com.pynapli.server.messaging.conversationIdOfMessage
+import com.pynapli.server.messaging.lockConversationRow
 import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
@@ -105,6 +107,9 @@ class JdbcMessageModerationRepository(
         auditAction: String,
     ): MessageReviewActionRecord? {
         inTransaction {
+            // SEC-7 fix round 2: the conversation row before the message row, in the order a timer change
+            // (which then stamps every message in the conversation) takes them.
+            conversationIdOfMessage(messageId)?.let { lockConversationRow(it) }
             val queued =
                 lockOpenQueuedMessage(messageId) ?: run {
                     rollback()
