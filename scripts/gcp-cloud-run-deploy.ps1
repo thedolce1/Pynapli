@@ -78,6 +78,8 @@ if ($productionLike) {
         PlayStoreAccountIdKeySecretName = $PlayStoreAccountIdKeySecretName
         RedisUrl = $RedisUrl
         RedisPasswordSecretName = $RedisPasswordSecretName
+        # Memorystore's server CA is not in the JVM trust store; the server refuses to boot without it.
+        RedisTlsCaCertSecretName = $RedisTlsCaCertSecretName
         ServiceAccount = $ServiceAccount
     }
     $missing = @($requiredValues.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
@@ -90,9 +92,10 @@ if ($productionLike) {
 }
 
 # SEC-6 (#52): the API runs as a least-privilege account (infra/cloud-run/README.md step 7), never as the
-# Firebase Admin SDK account, whose project-wide Firebase rights a server compromise would inherit.
-if ($ServiceAccount -match "firebase-adminsdk") {
-    throw "Refusing to run Cloud Run as the Firebase Admin SDK service account ($ServiceAccount). Use the pynapli-api runtime account."
+# Firebase Admin SDK account, whose project-wide Firebase rights a server compromise would inherit, nor as
+# the default Compute Engine or App Engine account (SEC-6 review), which often hold project Editor.
+if ($ServiceAccount -match 'firebase-adminsdk|-compute@developer\.gserviceaccount\.com$|@appspot\.gserviceaccount\.com$') {
+    throw "Refusing to run Cloud Run as a broad default or Firebase Admin SDK service account ($ServiceAccount). Use the pynapli-api runtime account."
 }
 
 $envVars = @(

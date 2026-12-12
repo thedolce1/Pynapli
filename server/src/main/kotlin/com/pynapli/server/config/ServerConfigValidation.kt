@@ -404,7 +404,15 @@ private fun MutableList<ServerConfigIssue>.validateRedisTransport(config: Server
         code = "REDIS_AUTH_REQUIRED",
         message = "Production-like environments need Redis AUTH: set PYNAPLI_REDIS_PASSWORD (the Memorystore AUTH string).",
     )
-    config.redisTlsCaCertPem?.let { pem ->
+    // SEC-6 review: Memorystore signs with a per-instance Google-managed CA the JVM trust store doesn't
+    // hold, so without it every connection fails PKIX validation inside RedisCache's eager connect, a
+    // boot crash with no config issue code. Required, never "fall back to the JVM trust store".
+    requireNonBlank(
+        value = config.redisTlsCaCertPem,
+        code = "REDIS_TLS_CA_CERT_REQUIRED",
+        message = "Production-like environments need PYNAPLI_REDIS_TLS_CA_CERT: the Memorystore server CA (PEM), from Secret Manager.",
+    )
+    config.redisTlsCaCertPem?.takeIf { it.isNotBlank() }?.let { pem ->
         require(
             condition = pem.isParsableX509Pem(),
             code = "REDIS_TLS_CA_CERT_INVALID",
