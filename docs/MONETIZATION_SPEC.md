@@ -446,18 +446,25 @@ Current implementation:
 - Risk (G3-B review, 2026-11-27): quarantined and terminated accounts (RiskPolicyService's
   social-action tiers) can't start a Boost (403 `RISK_RESTRICTED`, nothing spent) and get no Viewed Me
   unlock, even from a Boost started before the restriction. Friction still Boosts.
-- **Open follow-up: a refunded Boost is not reversed.** A voided-purchase RTDN for a one-time product
-  (`productType` other than subscription) is ignored as `PURCHASE_NOT_LINKED`
-  (`PlayStoreRtdnProcessor.processVoidedPurchaseRtdn` handles subscriptions only), and nothing links a
-  purchase to what it bought: `play_store_product_purchases` (V88) records the token and quantity but
-  the `premium_inventory` units it credits carry no purchase token, and `boost_activations` (V34)
-  carries no inventory id. So neither an unspent refunded Boost nor a Boost already started from it
-  can be found to cancel. Fixing it needs a schema change (a purchase token or grant id on
-  `premium_inventory`, a source inventory id on `boost_activations`) plus one-time-product void
-  handling that removes unspent units and sets a running Boost from them to `canceled` (which stops
-  the rank lift and the Viewed Me unlock, both of which skip canceled rows). Not built in G3-B.
-  (RT-2, 2026-12-08: `boost_activations.consumed_inventory_id` (V166) now records the paying row, which
-  the one-time-product void path can use; that path is still not built.)
+- **A refunded one-time purchase takes back what it credited (SEC-4, 2026-12-11; gates not yet run).**
+  A voided-purchase RTDN for a one-time product (`productType` 2: Boosts, Pineapple Likes) is first
+  confirmed with Google's Voided Purchases API (see "Play payments hardening" below), then
+  `clawBackPlayStoreProductPurchase` runs once per purchase token: (1) the unspent units of the
+  `premium_inventory` row the purchase credited (`play_store_product_purchases.inventory_id`, V182)
+  are removed and the row marked `voided_at`; (2) a Boost still running that was paid from that row
+  (`boost_activations.consumed_inventory_id`) is set to `canceled`, which ends the rank lift and the
+  Viewed Me unlock, and counts as one unit taken back; (3) units still owed (already spent, or a
+  purchase credited before V182 with no row recorded) come out of the member's other purchased units of
+  the type, newest first (never included plan units, promo, admin or dev grants); (4) the rest is
+  recorded as `clawback_deficit` on the purchase row. No balance goes below zero. A second
+  notification for the same token changes nothing (`PURCHASE_ALREADY_VOIDED`). Rewind and Psync
+  refunds skip a voided inventory row, so a clawed-back unit can't come back. A void for a token the
+  server never credited is ignored (`PURCHASE_NOT_LINKED`) without calling Google. Proof:
+  `PlayStoreProductRefundClawbackIntegrationTest`. Open: a void that arrives before the app submitted
+  the token is ignored and the later submission still credits (Play normally refuses to verify a voided
+  token, so it should fail verification; not proven); a quantity-based partial refund (`refundType` 2)
+  is treated as a full void of the purchase (Pynapli sells quantity 1 per order); the deficit is
+  recorded but not yet a risk signal.
 - **A refunded subscription takes back what it granted and was not spent (RT-2 M2, 2026-12-08).** On a
   Play refund of the current period (`SUBSCRIPTION_STATE_REVOKED`, or a voided purchase whose order id
   is the subscription's latest verified order), for the subscriber and every partner the subscription covered: the plan is re-read, the period's
@@ -562,10 +569,12 @@ Shipped 2026-11-17: Intro Notes are no longer a product. A Pineapple Like option
 (`SwipeActionRequestDto.noteText`, trimmed, 1-140 characters, `PineappleLikeNote` in `:shared`).
 
 - One Pineapple Like unit is spent either way, inside the swipe record transaction under the pair
-  lock. Rewinding a Pineapple Like without a note refunds it; **rewinding one with a note never does**
-  (RT-4, red team R7: the note is delivered the moment it is recorded), the rewind response says so
-  (`SwipeRewindResponseDto.pineappleRefunded = false`) and the app shows "Your note was already
-  delivered, so this Pineapple Like stays used." A new note to the same person costs another unit; no
+  lock. **Rewinding a Pineapple Like never refunds it, with or without a note** (RT-4, red team R7,
+  for noted ones; SEC-4 #20, 2026-12-11, for noteless ones: the push, deck front, Likes You and
+  Activity row are delivered the moment it is recorded, so a refund let one unit reach person after
+  person; Tinder keeps a rewound Super Like spent too). The rewind response says so
+  (`SwipeRewindResponseDto.pineappleRefunded = false`) and the app shows "Your Pineapple Like was
+  already delivered, so it stays used." A new note to the same person costs another unit; no
   note cooldown (KISS, founder 2026-12-08). SWIPE_IMPLEMENTATION_SPEC "Pineapple Like".
 - A noted Pineapple Like is a positive swipe everywhere (match both orders, like-back from Activity,
   Psync).
@@ -703,7 +712,34 @@ Server-authoritative entitlements:
 - Ktor stores normalized entitlement.
 - Client reads entitlement from Ktor.
 - Firebase/Remote Config may show paywall variants but cannot grant premium.
-- Local/debug builds may use a Ktor-only dev purchase endpoint for emulator QA. This must stay disabled outside local/dev environments and must not be treated as production billing.
+- Local/debug builds may use a Ktor-only dev purchase endpoint for emulator QA. This must stay disabled outside local/dev environments and must not be treated as production billing. Since SEC-4 it is off by default even locally (`PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true` turns it on; `scripts/android-store-qa.ps1` checks), answers only direct loopback requests (anything through a tunnel or proxy gets 404), and `scripts/start-demo-tunnel.ps1` refuses to start while it is on.
+
+### Play payments hardening (SEC-4, 2026-12-11; gates not yet run)
+
+- **Purchases are bound to the buying account.** The server issues each member a stable opaque
+  `obfuscatedAccountId` (HMAC-SHA256 of the user id under `PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY`,
+  base64url, 43 characters, no PII; `SubscriptionInventoryResponseDto.playStoreObfuscatedAccountId`).
+  The Android checkout fetches it and passes it to `BillingFlowParams.Builder.setObfuscatedAccountId`
+  (Play Billing stays in `:androidApp`); checkout fails closed (`BILLING_ACCOUNT_UNAVAILABLE`) without
+  it. Verification compares Google's `obfuscatedExternalAccountId` (subscriptionsv2
+  `externalAccountIdentifiers`, products top level) with the submitting member's id in constant time;
+  another account's id is refused (`PURCHASE_ACCOUNT_MISMATCH`, 409, nothing credited), and the
+  sync worker and RTDN path release a never-verified claim or revoke a bound one. A purchase without
+  the id is refused unless `PYNAPLI_PLAY_STORE_REQUIRE_ACCOUNT_ID=false` (legacy builds; default
+  strict). The key is required, strong and distinct in staging/production and must never rotate.
+- **An unverified resubmission can't relabel a purchase.** The pending upsert keeps the product and
+  tier of an active or grace subscription; only a fresh Google verification sets the tier (from the
+  verified product id).
+- **RTDN authentication.** The static webhook token is read only from the `X-Pynapli-Webhook-Token`
+  header, never `?token=`; staging/production require it strong and distinct from the admin token
+  (`PLAY_STORE_RTDN_TOKEN_WEAK`). With OIDC (Pub/Sub authenticated push, the production path) the push
+  service-account email is required alongside the audience (`PLAY_STORE_RTDN_OIDC_EMAIL_REQUIRED`), and
+  the route refuses an audience without it.
+- **Voided purchases are confirmed with Google.** Before a voided-purchase RTDN revokes a
+  subscription or claws back a one-time purchase, the server queries the Voided Purchases API
+  (`purchases.voidedpurchases.list`, `type=1`, from a day before the event, at most 30 days back) for
+  the token and order id. Not listed: ignored (`VOIDED_PURCHASE_NOT_CONFIRMED`). Google unavailable:
+  the event is marked `retry` and answered 503 so Pub/Sub redelivers. Quota: 6000 queries a day.
 - A sandbox Play Billing verifier (`PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`, never selected when `environment == production`) additionally lets the real Play Store `submit -> verify -> grant` path be exercised end-to-end in dev/QA without Google Play Developer API credentials: it only honors explicitly `sandbox-`prefixed purchase tokens (a `sandbox-invalid…` token exercises the reject path), and any other token falls through to the disabled/pending behavior. Production verification always wins when configured.
 
 Requirements:
@@ -767,7 +803,10 @@ Do not experiment with:
 - [ ] StoreKit validation exists.
 - [x] Google Play validation is server-authoritative end-to-end (`submit -> verify -> grant`, plus RTDN renewal/cancel/refund reconciliation and a sync worker), and is provable in dev/QA via an env-gated sandbox verifier (`PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`) without prod creds. Remaining: real Play Console service-account credentials/config + product setup (deployment/ops step).
 - [x] The store sheet (no Store tab since 2026-11-17; opened from every paywall, scrolled to what it sells, and from the profile menu's Plans and store row) displays Free/Social/Select, current entitlement, linked-partner benefit, accelerator products, and server-backed inventory balances.
-- [x] Local/dev Store purchase endpoint exists for emulator QA and is environment-gated.
+- [x] Local/dev Store purchase endpoint exists for emulator QA and is environment-gated (off by default and loopback-only since SEC-4).
+- [x] Play purchases are bound to the buying account with `obfuscatedAccountId`; a mismatched or (strict) missing id is refused (SEC-4, gates not yet run).
+- [x] Refunded/voided one-time purchases are clawed back once per token, never below zero, deficit recorded; voided-purchase RTDNs are confirmed with Google first; RTDN token header-only (SEC-4, gates not yet run).
+- [x] A rewound Pineapple Like is never refunded (SEC-4 #20, gates not yet run).
 - [x] Connected Android Store QA proves login -> Grid -> Profile -> Plans and store, structural Store screenshots, Restore, dev Boost purchase, balance refresh, and no app error text.
 - [x] Restore purchases exists.
 - [x] Activity gating is implemented.

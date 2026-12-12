@@ -102,7 +102,7 @@ gcloud storage buckets create gs://pynapli-staging-media --location=us-central1 
   --uniform-bucket-level-access --project PROJECT_ID
 ```
 
-## Step 6: Secret Manager (11 secrets)
+## Step 6: Secret Manager (12 secrets)
 
 Values must be strong and unique per environment (`openssl rand -base64 32`). The media signer JSON
 is a service-account key with signing rights for the bucket: the current GCS V4 signing code needs it
@@ -123,6 +123,8 @@ openssl rand -base64 32 | gcloud secrets create pynapli-staging-met-in-person-to
 # Admin step-up MFA (SEC-2): see "Admin MFA and roles" below. Staging will not boot without these two.
 printf 'founder:senior' | gcloud secrets create pynapli-staging-admin-roles --data-file=- --project PROJECT_ID
 printf 'founder:BASE32_TOTP_SECRET' | gcloud secrets create pynapli-staging-admin-mfa-secrets --data-file=- --project PROJECT_ID
+# SEC-4: key for Play obfuscatedAccountIds (binds each Play purchase to the buying account). Never rotate.
+openssl rand -base64 32 | gcloud secrets create pynapli-staging-play-store-account-id-key --data-file=- --project PROJECT_ID
 ```
 
 ### Admin MFA and roles (founder ops, required: staging and production will not boot without them)
@@ -193,6 +195,7 @@ creation, and ADC comes from the attached service account.
   -MetInPersonTokenSecretName pynapli-staging-met-in-person-token-secret `
   -AdminRolesSecretName pynapli-staging-admin-roles `
   -AdminMfaSecretsSecretName pynapli-staging-admin-mfa-secrets `
+  -PlayStoreAccountIdKeySecretName pynapli-staging-play-store-account-id-key `
   -RedisUrl redis://MEMORYSTORE_PRIVATE_IP:6379 `
   -VpcConnector pynapli-staging-connector `
   -ServiceAccount pynapli-api@PROJECT_ID.iam.gserviceaccount.com

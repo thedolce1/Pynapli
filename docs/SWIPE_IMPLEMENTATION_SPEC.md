@@ -213,14 +213,16 @@ optionally carries `noteText`:
 - Trimmed; blank is no note; 140 characters max (`PineappleLikeNote.MAX_LENGTH`,
   `PINEAPPLE_LIKE_NOTE_TOO_LONG`). A note on any other action is `INVALID_SWIPE_ACTION`, and so is the
   retired `intro_note` action.
-- One Pineapple Like unit is spent either way, in the record transaction under the pair lock;
-  rewinding a Pineapple Like without a note refunds it. **RT-4 (red team R7, 2026-12-08):** a note is
-  delivered the moment it is recorded (the target's deck, Likes You and Activity show it at once), so
-  rewinding a Pineapple Like with a note undoes the swipe but never refunds the unit. A new note to the
+- One Pineapple Like unit is spent either way, in the record transaction under the pair lock.
+  **Rewinding a Pineapple Like never refunds the unit.** RT-4 (red team R7, 2026-12-08) did this for a
+  noted one (the note is delivered the moment it is recorded: the target's deck, Likes You and
+  Activity show it at once); SEC-4 (#20, 2026-12-11) extends it to every Pineapple Like, because the
+  noteless one's push and Activity row are delivered just the same, and a refund let one unit reach
+  person after person (Tinder keeps a rewound Super Like spent too). A new note to the
   same person costs another Pineapple Like; there is no per-person note cooldown (KISS, founder
   2026-12-08: the spent unit is the deterrent, and the recipient has block and the note toggle). The
-  rewind response carries `pineappleRefunded` (false for a noted one, true for any other Pineapple Like,
-  null otherwise) and the app shows "Your note was already delivered, so this Pineapple Like stays used."
+  rewind response carries `pineappleRefunded` (false for every Pineapple Like, null otherwise) and the
+  app shows "Your Pineapple Like was already delivered, so it stays used."
   as the deck's inline notice, drawn as neutral information rather than an error (RT-4 review).
 - It is a positive swipe: matches in both orders, can be liked back from Activity, counts in Psync.
 - The recipient's `Allow notes with Pineapple Likes` toggle off refuses only the note
@@ -312,8 +314,8 @@ Current MVP implementation:
 - Social and Select users can server-rewind the latest eligible Like or Pass.
 - The server soft-rewinds the previous action, keeps history, and issues a fresh deck session/card token for the restored card.
 - Local queued swipes can be undone before sync.
-- Rewinding a Pineapple Like refunds the exact inventory row it consumed, in the same transaction,
-  unless it carried a note (RT-4, R7: delivered, so never refunded).
+- Rewinding a Pineapple Like never refunds the inventory row it consumed (RT-4 R7 for noted ones,
+  SEC-4 #20 for all: delivered when recorded).
 - **Bound (S2-1, 2026-12-01):** only the viewer's single most recent
   decision (by `created_at`, rewound or not) can come back: one step, as on Tinder. It must be under
   24 hours old, never a like delivered from Psync (`psync_session_id` set, it belongs to the "liked you
@@ -1595,9 +1597,8 @@ used to browse someone else without leaving a view, and it can never add a view.
 - [x] Cursor pagination continues a deck session without duplicates; the client auto-loads the next
   page below a threshold, deduping against pending actions.
 - [x] Rewind is server-aware for the latest eligible Like/Pass/Pineapple Like and local queued
-  actions. **Pineapple Like inventory is refunded atomically** with the rewind
-  (`swipe_actions.consumed_inventory_id`, same transaction), except a Pineapple Like with a note, which
-  is never refunded, and the sender can't note that person for 7 days after (RT-4, R7, 2026-12-08;
+  actions. A rewound Pineapple Like is never refunded (RT-4 R7 for a noted one; SEC-4 #20, 2026-12-11,
+  for every one), and after a noted one the sender can't note that person for 7 days after (RT-4, R7, 2026-12-08;
   `SwipeConcurrencyIntegrationTest`).
 - [x] S2-1 correctness and safety (2026-12-01): stale deck recovery
   (24-hour card-token window, client re-deal keeping the queue), unmatch, like-back target rule
