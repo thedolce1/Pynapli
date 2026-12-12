@@ -322,6 +322,82 @@ class SubscriptionRepositoryIntegrationTest {
         }
 
     @Test
+    fun anUnverifiedResubmissionNeverRelabelsAVerifiedActivePurchase() =
+        runBlocking {
+            // SEC-4 (#17): a Social subscriber resubmits their token as Select while Google is
+            // unavailable. The pending upsert must not move the verified row's tier or product.
+            val user = uuid(502)
+            val now = Instant.parse("2026-05-06T12:00:00Z")
+            val purchaseToken = "play-store-token-502"
+            dataSource.insertUser(user)
+            val repository = JdbcSubscriptionRepository(dataSource)
+            repository.upsertVerifiedPlayStoreSubscriptionPurchase(
+                userId = user,
+                productId = "pynapli_social_monthly",
+                purchaseToken = purchaseToken,
+                orderId = "GPA.502",
+                tier = SubscriptionTier.SOCIAL,
+                status = "active",
+                externalStatus = "SUBSCRIPTION_STATE_ACTIVE",
+                acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                acknowledgedAt = now,
+                currentPeriodStart = now,
+                currentPeriodEnd = Instant.parse("2026-06-06T12:00:00Z"),
+                verifiedAt = now,
+            )
+
+            val pending =
+                repository.upsertPendingPlayStoreSubscriptionPurchase(
+                    userId = user,
+                    productId = "pynapli_select_monthly",
+                    purchaseToken = purchaseToken,
+                    tier = SubscriptionTier.SELECT,
+                    now = now.plusSeconds(60),
+                )
+
+            assertEquals(SubscriptionTier.SOCIAL, pending.tier)
+            assertEquals("active", pending.status)
+            assertEquals("pynapli_social_monthly", dataSource.subscriptionMetadata(purchaseToken)["external_product_id"])
+            assertEquals(SubscriptionTier.SOCIAL, repository.findBestActiveOwnSubscription(user, now.plusSeconds(120))?.tier)
+        }
+
+    @Test
+    fun anUnverifiedResubmissionOfALapsedPurchaseParksItPendingWithoutEntitlement() =
+        runBlocking {
+            val user = uuid(503)
+            val now = Instant.parse("2026-05-06T12:00:00Z")
+            val purchaseToken = "play-store-token-503"
+            dataSource.insertUser(user)
+            val repository = JdbcSubscriptionRepository(dataSource)
+            repository.upsertVerifiedPlayStoreSubscriptionPurchase(
+                userId = user,
+                productId = "pynapli_social_monthly",
+                purchaseToken = purchaseToken,
+                orderId = "GPA.503",
+                tier = SubscriptionTier.SOCIAL,
+                status = "expired",
+                externalStatus = "SUBSCRIPTION_STATE_EXPIRED",
+                acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                acknowledgedAt = now,
+                currentPeriodStart = now.minusSeconds(86_400),
+                currentPeriodEnd = now.minusSeconds(60),
+                verifiedAt = now,
+            )
+
+            val pending =
+                repository.upsertPendingPlayStoreSubscriptionPurchase(
+                    userId = user,
+                    productId = "pynapli_select_monthly",
+                    purchaseToken = purchaseToken,
+                    tier = SubscriptionTier.SELECT,
+                    now = now,
+                )
+
+            assertEquals("pending", pending.status)
+            assertNull(repository.findBestActiveOwnSubscription(user, now.plusSeconds(1)))
+        }
+
+    @Test
     fun playStoreRtdnEventsAreDeduplicatedAndStatusTracked() =
         runBlocking {
             val repository = JdbcSubscriptionRepository(dataSource)
