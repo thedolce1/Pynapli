@@ -358,7 +358,7 @@ class ProfileServiceTest {
     /** SEC-5 review #1: outside the follow scope presence is unknown: no dot and no last-active line, online or not. */
     @Test
     fun getPublicProfileShowsNoPresenceForSomeoneTheViewerMayNotFollow() =
-        runBlocking {
+        runBlocking<Unit> {
             val userId = UUID.randomUUID()
             val viewer = UUID.randomUUID()
             val lastActive =

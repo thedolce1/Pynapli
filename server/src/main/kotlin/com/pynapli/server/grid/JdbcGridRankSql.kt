@@ -719,11 +719,6 @@ private fun Connection.hasTierOneCandidateOutsideCut(
 }
 
 /**
- * One rank pass. [cutIds] null is the full rank over everyone in the radius (the SQL as it was before
- * the pre-cut); otherwise `nearby_ids` is the cut set from [selectPrecut] and everything after it is
- * the same SQL.
- */
-/**
  * SEC-5 review #7: the Grid's radius membership over the `grid_cell` distance ([runGridRank]); equal to
  * `pynapli_membership_distance_m(ds.show_distance, v.geom, effective point)` (V187).
  */
@@ -735,6 +730,11 @@ private val GRID_MEMBERSHIP_METERS_SQL: String =
         distance = "grid_cell.distance_meters",
     )
 
+/**
+ * One rank pass. [cutIds] null is the full rank over everyone in the radius (the SQL as it was before
+ * the pre-cut); otherwise `nearby_ids` is the cut set from [selectPrecut] and everything after it is
+ * the same SQL.
+ */
 private fun Connection.runGridRank(
     args: GridRankArgs,
     cutIds: List<UUID>?,

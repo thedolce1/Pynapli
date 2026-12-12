@@ -413,13 +413,6 @@ internal class RelaxLevels(
     }
 }
 
-/**
- * FROM and JOINs of a deck candidate row (S2-5: shared by [queryDeckRank] and the viewer-free candidate
- * pool, JdbcSwipeCandidatePoolSql). Needs `viewer_location v` (a `geom` column), `candidate_ids` and
- * `tier_photo_owners` CTEs. Aliases: `u` users, `p` profiles, `ds` discovery_settings, `ars`
- * account_risk_states, `target_travel` the candidate's active trip, `tier_photo` / `tier_ula` the tier
- * joins, `coarse.distance_meters` the cell-to-cell distance from the candidate's EFFECTIVE location. No binds.
- */
 /** SEC-5 review #7: the deck's radius membership over the `coarse_cell` distance ([deckCandidateJoinsSql]). */
 private val DECK_MEMBERSHIP_METERS_SQL: String =
     CoarseLocation.membershipFromDistanceSql(
@@ -429,6 +422,13 @@ private val DECK_MEMBERSHIP_METERS_SQL: String =
         distance = "coarse_cell.distance_meters",
     )
 
+/**
+ * FROM and JOINs of a deck candidate row (S2-5: shared by [queryDeckRank] and the viewer-free candidate
+ * pool, JdbcSwipeCandidatePoolSql). Needs `viewer_location v` (a `geom` column), `candidate_ids` and
+ * `tier_photo_owners` CTEs. Aliases: `u` users, `p` profiles, `ds` discovery_settings, `ars`
+ * account_risk_states, `target_travel` the candidate's active trip, `tier_photo` / `tier_ula` the tier
+ * joins, `coarse.distance_meters` the cell-to-cell distance from the candidate's EFFECTIVE location. No binds.
+ */
 internal fun deckCandidateJoinsSql(): String =
     """
     FROM viewer_location v
