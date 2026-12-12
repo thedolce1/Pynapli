@@ -1012,6 +1012,6 @@ class MetInPersonIntegrationTest {
     }
 
     private companion object {
-        const val INTEGRATION_KEY = "met-in-person-integration-key-0123456789"
+        const val INTEGRATION_KEY = "met-in-person-integration-key-0123456789" // gitleaks:allow
     }
 }
