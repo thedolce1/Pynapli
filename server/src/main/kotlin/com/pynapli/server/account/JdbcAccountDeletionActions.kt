@@ -206,6 +206,8 @@ internal class JdbcAccountDeletionActions(
                 "DELETE FROM saved_grid_filters WHERE user_id = ?" to 1,
                 "DELETE FROM saved_swipe_filters WHERE user_id = ?" to 1,
                 "DELETE FROM travel_trips WHERE user_id = ?" to 1,
+                // SEC-7 review: a Psync session's city goes with the Travel point it came from.
+                TravelRetentionSql.clearPsyncLocationLabels("tl.user_id = ?") to 1,
                 TravelRetentionSql.scrubReferencedPoints("tl.user_id = ?") to 1,
                 TravelRetentionSql.deleteUnreferencedPoints("tl.user_id = ?") to 1,
             )

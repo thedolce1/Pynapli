@@ -48,7 +48,7 @@ import javax.sql.DataSource
  *   and its `psync_session_matches` stay (recap, Activity, the together-match pairing).
  * - **Travel** (SEC-7 #12): a Travel point [travelGrace] after it ended, and a planned trip [travelGrace]
  *   after its last day. A point a Swipe like still references loses its place instead of its row
- *   ([TravelRetentionSql]).
+ *   ([TravelRetentionSql]). A Psync session dealt around the point loses its city label first.
  * - **Interest activity** (SEC-7 #13): profile views, flirts and likes ([interestActivityGrace] after they
  *   last happened). The feed already hid them by age; now the rows go.
  * - **Handled notifications** (sent, skipped or failed) [notificationGrace] after they were queued.
@@ -86,6 +86,8 @@ class DataRetentionService(
                 psyncSnapshotSessions = repeatBatches { it.deleteBatch(MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS, psyncCardSnapshotGrace.seconds) },
                 travelTrips = repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_TRIPS, travelGrace.toDays()) },
                 travelPoints =
+                    // The Psync sessions' city first, while they still point at the Travel point.
+                    repeatBatches { it.deleteBatch(CLEAR_OLD_TRAVEL_PSYNC_LABELS, travelGrace.seconds) } +
                     repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_POINTS, travelGrace.seconds) } +
                         repeatBatches { it.deleteBatch(SCRUB_OLD_TRAVEL_POINTS, travelGrace.seconds) },
                 interestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_INTEREST_ACTIVITY, interestActivityGrace.seconds) },
@@ -316,6 +318,9 @@ class DataRetentionService(
                 LIMIT ?
             )
             """.trimIndent()
+
+        val CLEAR_OLD_TRAVEL_PSYNC_LABELS =
+            TravelRetentionSql.clearPsyncLocationLabels(TravelRetentionSql.ENDED_BEFORE_GRACE, batched = true)
 
         val DELETE_OLD_TRAVEL_POINTS = TravelRetentionSql.deleteUnreferencedPoints(TravelRetentionSql.ENDED_BEFORE_GRACE, batched = true)
 

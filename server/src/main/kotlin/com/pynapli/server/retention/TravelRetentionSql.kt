@@ -11,6 +11,28 @@ package com.pynapli.server.retention
  * scrubbed row keeps only what that rule reads (status, active_until) and no place at all.
  */
 internal object TravelRetentionSql {
+    /**
+     * SEC-7 review: clears the place a Psync session shows ("Las Vegas, Nevada") when it was dealt around one
+     * of the points in [where]. The session row stays for the recap, so without this the city outlived the
+     * point. Runs before [scrubReferencedPoints] / [deleteUnreferencedPoints], while the session still points
+     * at the Travel point.
+     */
+    fun clearPsyncLocationLabels(
+        where: String,
+        batched: Boolean = false,
+    ): String =
+        """
+        UPDATE psync_sessions
+        SET location_label = NULL
+        WHERE id IN (
+            SELECT ps.id FROM psync_sessions ps
+            JOIN travel_locations tl ON tl.id = ps.travel_location_id
+            WHERE $where
+              AND ps.location_label IS NOT NULL
+            ${if (batched) "LIMIT ?" else ""}
+        )
+        """.trimIndent()
+
     /** Scrubs the place from the points in [where] that a like still references. */
     fun scrubReferencedPoints(
         where: String,

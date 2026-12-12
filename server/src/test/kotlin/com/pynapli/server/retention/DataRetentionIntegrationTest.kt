@@ -288,6 +288,59 @@ class DataRetentionIntegrationTest {
             assertEquals(0, retention.runOnce().travelPoints)
         }
 
+    /**
+     * SEC-7 review: a Psync session dealt around a Travel point loses its city ("Lisbon") with the point, whether
+     * the point is deleted or scrubbed; a session around a recent trip keeps it. The session row stays.
+     */
+    @Test
+    fun aPsyncSessionLosesItsTravelCityWithTheTravelPoint() =
+        runBlocking<Unit> {
+            val me = user("psync-traveller@example.com")
+            val partner = user("psync-partner@example.com")
+            val them = user("psync-local@example.com")
+            val linkId = UUID.randomUUID()
+            execute(
+                "INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at) VALUES (?, ?, ?, 'active', now())",
+                linkId,
+                me,
+                partner,
+            )
+            fun session(point: UUID): UUID {
+                val sessionId = UUID.randomUUID()
+                execute(
+                    "INSERT INTO psync_sessions (id, partner_link_id, initiator_user_id, status, deck_size, expires_at, " +
+                        "travel_location_id, location_label) VALUES (?, ?, ?, 'expired', 10, now(), ?, 'Lisbon, Lisboa')",
+                    sessionId,
+                    linkId,
+                    me,
+                    point,
+                )
+                return sessionId
+            }
+            val deletedPoint = travelPoint(me, endedDaysAgo = 40)
+            val scrubbedPoint = travelPoint(me, endedDaysAgo = 40)
+            val recentPoint = travelPoint(me, endedDaysAgo = 10)
+            execute(
+                "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, travel_location_id, created_at) " +
+                    "VALUES (?, ?, ?, 'like', ?, now() - interval '45 days')",
+                UUID.randomUUID(),
+                me,
+                them,
+                scrubbedPoint,
+            )
+            val aroundDeleted = session(deletedPoint)
+            val aroundScrubbed = session(scrubbedPoint)
+            val aroundRecent = session(recentPoint)
+
+            retention.runOnce()
+
+            listOf(aroundDeleted, aroundScrubbed).forEach { sessionId ->
+                assertTrue(exists("SELECT 1 FROM psync_sessions WHERE id = ? AND location_label IS NULL", sessionId), "the city is gone")
+            }
+            assertTrue(exists("SELECT 1 FROM psync_sessions WHERE id = ? AND location_label = 'Lisbon, Lisboa'", aroundRecent))
+            assertEquals(0, retention.runOnce().travelPoints)
+        }
+
     /** SEC-7 (#13): views, flirts and likes, and handled notifications, are deleted after 90 days. */
     @Test
     fun interestActivityAndHandledNotificationsArePrunedAfterNinetyDays() =
