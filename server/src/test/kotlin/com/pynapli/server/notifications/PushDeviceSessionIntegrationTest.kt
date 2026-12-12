@@ -1,6 +1,7 @@
 package com.pynapli.server.notifications
 
 import com.pynapli.server.account.JdbcAccountLifecycleRepository
+import com.pynapli.server.auth.AuthException
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.JdbcAuthRepository
 import com.pynapli.server.auth.security.PasswordHasher
@@ -13,6 +14,7 @@ import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** A phone stops getting notifications when the session that registered it ends, for good (SEC-7 #6). */
@@ -39,6 +41,25 @@ class PushDeviceSessionIntegrationTest {
     )
 
     private suspend fun tokens(userId: UUID) = notifications.listActivePushTargets(userId).map { it.deviceToken }.toSet()
+
+    /**
+     * SEC-7 review: a registration always carries its session. A token rotated mid-request answers
+     * UNAUTHENTICATED (the client refreshes and registers again) instead of a sessionless row that never gets a
+     * push; the refreshed token resolves to the same session, which survives the rotation.
+     */
+    @Test
+    fun aRegistrationWithARotatedTokenIsRefusedNotStoredWithoutItsSession() =
+        runBlocking<Unit> {
+            val phone = signUp()
+            val (user, sessionId) = auth.authenticateWithSessionWithoutActivity(phone.accessToken)
+            assertEquals(UUID.fromString(phone.user.userId), user.id)
+
+            val refreshed = auth.refresh(phone.refreshToken)
+
+            val refused = assertFailsWith<AuthException> { auth.authenticateWithSessionWithoutActivity(phone.accessToken) }
+            assertEquals("UNAUTHENTICATED", refused.code)
+            assertEquals(sessionId, auth.authenticateWithSessionWithoutActivity(refreshed.accessToken).second)
+        }
 
     @Test
     fun aDeviceStopsReceivingWhenItsSessionIsSignedOut() =
