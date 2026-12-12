@@ -3,7 +3,7 @@
 # close any pre-release bump. Gradle dependencies stay on the manual, docs-verified upgrade path.
 version: 2
 updates:
-  # Bumps action SHAs (with their `# vX.Y.Z` comments) once the workflows pin them.
+  # Bumps the workflows' action SHAs together with their `# vX.Y.Z` comments.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -11,8 +11,8 @@ updates:
     groups:
       github-actions:
         patterns: ['*']
-  # infra/server.Dockerfile's base image (and its digest once pinned). Check the first run picked the
-  # file up: Dependabot matches Dockerfile names by pattern.
+  # infra/server.Dockerfile's base image digest. Check the first run picked the file up: Dependabot
+  # matches Dockerfile names by pattern.
   - package-ecosystem: docker
     directory: /infra
     schedule:

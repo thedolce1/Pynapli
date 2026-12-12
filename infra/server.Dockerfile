@@ -1,7 +1,7 @@
-# SEC-6 (#62) TODO: pin by digest, `FROM eclipse-temurin:17-jre@sha256:<digest>`, reading the digest
-# from Docker Hub or `docker buildx imagetools inspect eclipse-temurin:17-jre` (never from memory);
-# Dependabot (.github/dependabot.yml) then keeps it current. Runs as the non-root uid 10001 below.
-FROM eclipse-temurin:17-jre
+# SEC-6 (#62): pinned by digest (the multi-arch index, read with `docker buildx imagetools inspect
+# eclipse-temurin:17-jre` on 2026-12-12), so a re-pushed tag can't change what ships. Dependabot
+# (.github/dependabot.yml) bumps the digest; never edit it from memory. Runs as the non-root uid 10001.
+FROM eclipse-temurin:17-jre@sha256:7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf
 
 WORKDIR /app
 
