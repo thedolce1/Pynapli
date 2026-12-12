@@ -11,10 +11,14 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
+import io.ktor.server.netty.NettyApplicationRequest
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.routing.RoutingCall
+import io.ktor.server.routing.RoutingPipelineCall
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import java.net.InetSocketAddress
 
 /**
  * Email sign-up (ONBOARDING_AUTH_SPEC, "Membership privacy"). The sign-up and resend answers are
@@ -124,11 +128,35 @@ fun Application.configureEmailSignupRoutes(
  * a header, so it can't be spoofed; a client could only add headers, which makes it more likely to
  * be refused, never less.
  */
-internal fun ApplicationCall.isDirectLoopbackRequest(): Boolean =
-    isDirectLoopbackRequest(
+internal fun ApplicationCall.isDirectLoopbackRequest(): Boolean {
+    val socketPeerIsLoopback = socketPeerIsLoopback()
+    if (socketPeerIsLoopback != null) {
+        return socketPeerIsLoopback && hasNoForwardingHeaders(request.headers.names())
+    }
+    return isDirectLoopbackRequest(
         remoteAddress = request.local.remoteAddress,
         headerNames = request.headers.names(),
     )
+}
+
+/**
+ * The socket peer's raw address under Netty, or null on another engine (the in-process test engine).
+ * `request.local.remoteAddress` is `InetSocketAddress.hostString`, which turns into a host NAME once
+ * anything has reverse-resolved the peer: "kubernetes.docker.internal" for 127.0.0.1 on a machine with
+ * Docker Desktop's hosts entry, and whatever a remote attacker's own PTR record says ("localhost") for
+ * theirs. So the Netty path checks the address bytes and never a name.
+ */
+private fun ApplicationCall.socketPeerIsLoopback(): Boolean? {
+    val engineRequest =
+        when (this) {
+            is RoutingCall -> pipelineCall.engineCall.request
+            is RoutingPipelineCall -> engineCall.request
+            else -> request
+        }
+    val nettyRequest = engineRequest as? NettyApplicationRequest ?: return null
+    val address = (nettyRequest.context.channel().remoteAddress() as? InetSocketAddress)?.address ?: return false
+    return address.isLoopbackAddress
+}
 
 internal fun isDirectLoopbackRequest(
     remoteAddress: String,
@@ -145,11 +173,14 @@ internal fun isDirectLoopbackRequest(
             .substringBefore('%')
             .lowercase()
     if (peer !in LOOPBACK_PEERS && !isIpv4Loopback(peer)) return false
-    return headerNames.none { name ->
+    return hasNoForwardingHeaders(headerNames)
+}
+
+private fun hasNoForwardingHeaders(headerNames: Collection<String>): Boolean =
+    headerNames.none { name ->
         val header = name.lowercase()
         header in FORWARDING_HEADERS || FORWARDING_HEADER_PREFIXES.any { header.startsWith(it) }
     }
-}
 
 // "localhost" is what Ktor's in-process test engine reports for its own (loopback) peer.
 private val LOOPBACK_PEERS = setOf("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "localhost")

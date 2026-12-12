@@ -28,6 +28,8 @@ import java.security.MessageDigest
 
 private val rtdnJson = Json { ignoreUnknownKeys = true }
 
+private val devPurchaseLogger = org.slf4j.LoggerFactory.getLogger("com.pynapli.server.subscriptions.DevStorePurchases")
+
 internal const val PLAY_STORE_RTDN_TOKEN_HEADER = "X-Pynapli-Webhook-Token"
 
 fun Application.configureSubscriptionRoutes(
@@ -65,6 +67,13 @@ fun Application.configureSubscriptionRoutes(
         post("/v1/subscriptions/dev/purchases") {
             if (!config.devStorePurchasesEnabled) throw SubscriptionException("DEV_STORE_PURCHASES_DISABLED")
             if (!call.isDirectLoopbackRequest()) {
+                // Header names only: never the peer address.
+                devPurchaseLogger.info(
+                    "Dev Store purchase refused: not a direct loopback request (headers={})",
+                    call.request.headers
+                        .names()
+                        .sorted(),
+                )
                 call.respond(HttpStatusCode.NotFound)
                 return@post
             }
