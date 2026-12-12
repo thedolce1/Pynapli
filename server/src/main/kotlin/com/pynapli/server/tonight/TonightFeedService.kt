@@ -68,6 +68,9 @@ class TonightFeedService(
         // T2: false = "Matches you" (the default), true = "Everyone" (drops only the looking-for match).
         showEveryone: Boolean = false,
     ): TonightFeedResponseDto {
+        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.TONIGHT_FEED_QUERY)?.allowed == false) {
+            throw TonightSessionException("RATE_LIMITED")
+        }
         val normalizedIntent = intent?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (normalizedIntent != null && normalizedIntent !in VALID_INTENTS) {
             throw TonightSessionException("INVALID_TONIGHT_INTENT")
@@ -85,9 +88,6 @@ class TonightFeedService(
                 boundaryItems = boundaryItems,
             ) { TonightSessionException("INVALID_TONIGHT_FILTER") }
         requireFilterAccess(viewerUserId, filters)
-        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.TONIGHT_FEED_QUERY)?.allowed == false) {
-            throw TonightSessionException("RATE_LIMITED")
-        }
 
         // L-09: snapped to the same fixed radius steps as the Grid.
         val boundedRadius = CoarseLocation.snapRadiusMeters(radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))
