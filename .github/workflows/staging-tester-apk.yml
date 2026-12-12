@@ -29,16 +29,27 @@ on:
         required: true
         default: 'Pynapli staging tester build.'
 
+# SEC-6: read-only by default; only this job may mint the GCP OIDC token (App Distribution).
 permissions:
   contents: read
-  id-token: write
+
+# Inputs reach the shell through env, never inlined into `run:`. Actions are still tag-pinned: pin
+# each to its full commit SHA (SEC-6 follow-up).
 
 jobs:
   build:
     name: Build Staging APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STAGING_API_BASE_URL: ${{ inputs.api_base_url }}
+      STAGING_WEBSOCKET_BASE_URL: ${{ inputs.websocket_base_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -65,8 +76,8 @@ jobs:
           ./gradlew
           :shared:jvmTest
           :androidApp:assembleStaging
-          -Ppynapli.android.stagingApiBaseUrl="${{ inputs.api_base_url }}"
-          -Ppynapli.android.stagingWebsocketBaseUrl="${{ inputs.websocket_base_url }}"
+          -Ppynapli.android.stagingApiBaseUrl="$STAGING_API_BASE_URL"
+          -Ppynapli.android.stagingWebsocketBaseUrl="$STAGING_WEBSOCKET_BASE_URL"
           --console=plain
 
       - name: Upload staging APK artifact
@@ -108,7 +119,9 @@ jobs:
 
       - name: Install Firebase CLI
         if: ${{ inputs.distribute_to_firebase == true }}
-        run: npm install --global firebase-tools
+        # Pinned (SEC-6): this job holds a GCP OIDC token, so a fresh unreviewed release must not run
+        # in it. Bump deliberately to a stable release.
+        run: npm install --global firebase-tools@15.21.0
 
       - name: Distribute to Firebase App Distribution
         if: ${{ inputs.distribute_to_firebase == true }}
@@ -130,6 +143,6 @@ jobs:
         run: |
           echo "### Staging tester APK" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "API: ${{ inputs.api_base_url }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "WebSocket: ${{ inputs.websocket_base_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "API: $STAGING_API_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "WebSocket: $STAGING_WEBSOCKET_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
           echo "Artifact: pynapli-staging-tester-apk" >> "$GITHUB_STEP_SUMMARY"

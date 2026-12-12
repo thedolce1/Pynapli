@@ -39,16 +39,18 @@ on:
         required: true
         default: 'pynapli'
       redis_url:
-        description: 'Memorystore Redis URL, e.g. redis://10.0.0.3:6379'
+        description: 'Memorystore Redis URL with TLS and no password, e.g. rediss://10.0.0.3:6378 (AUTH comes from the pynapli-staging-redis-auth secret)'
         required: true
       media_storage_bucket:
         description: 'GCS bucket for signed media storage'
         required: true
         default: 'pynapli-staging-media'
+      # SEC-6 (#52): the least-privilege runtime account from infra/cloud-run/README.md step 7, e.g.
+      # pynapli-api@<project>.iam.gserviceaccount.com. No default: blank would mean Cloud Run's default
+      # compute account, and the Firebase Admin SDK account is refused by the deploy script.
       service_account:
-        description: 'Cloud Run service account email'
-        required: false
-        default: 'firebase-adminsdk-fbsvc@pynapli.iam.gserviceaccount.com'
+        description: 'Cloud Run runtime service account (least-privilege pynapli-api@..., never firebase-adminsdk-*)'
+        required: true
       vpc_connector:
         description: 'Serverless VPC Access connector name, if Redis uses private IP'
         required: false
@@ -63,16 +65,41 @@ on:
         required: true
         default: false
 
+# SEC-6: read-only by default; only the deploy job may mint the GCP OIDC token.
 permissions:
   contents: read
-  id-token: write
+
+# Inputs reach the shell through env, never inlined into `run:` (a quote in an input would otherwise
+# break out of the script). Actions are still tag-pinned: pin each to its full commit SHA (SEC-6
+# follow-up).
 
 jobs:
   deploy:
     name: Build, Push, Deploy
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT_ID: ${{ inputs.project_id }}
+      REGION: ${{ inputs.region }}
+      SERVICE_NAME: ${{ inputs.service_name }}
+      REPOSITORY: ${{ inputs.repository }}
+      FIREBASE_PROJECT_ID: ${{ inputs.firebase_project_id }}
+      APP_CHECK_PROJECT_NUMBER: ${{ inputs.app_check_project_number }}
+      CLOUD_SQL_INSTANCE: ${{ inputs.cloud_sql_instance }}
+      DATABASE_NAME: ${{ inputs.database_name }}
+      DATABASE_USER: ${{ inputs.database_user }}
+      REDIS_URL: ${{ inputs.redis_url }}
+      MEDIA_STORAGE_BUCKET: ${{ inputs.media_storage_bucket }}
+      RUNTIME_SERVICE_ACCOUNT: ${{ inputs.service_account }}
+      VPC_CONNECTOR: ${{ inputs.vpc_connector }}
+      MAX_INSTANCES: ${{ inputs.max_instances }}
+      REQUIRE_IAM: ${{ inputs.require_iam }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -104,9 +131,9 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/gcp-server-image-push.ps1 `
-            -ProjectId '${{ inputs.project_id }}' `
-            -Region '${{ inputs.region }}' `
-            -Repository '${{ inputs.repository }}' `
+            -ProjectId $env:PROJECT_ID `
+            -Region $env:REGION `
+            -Repository $env:REPOSITORY `
             -ImageName 'pynapli-api' `
             -CreateRepository
 
@@ -114,19 +141,19 @@ jobs:
         shell: pwsh
         run: |
           $deployArgs = @{
-            ProjectId = '${{ inputs.project_id }}'
-            Region = '${{ inputs.region }}'
-            ServiceName = '${{ inputs.service_name }}'
-            Repository = '${{ inputs.repository }}'
+            ProjectId = $env:PROJECT_ID
+            Region = $env:REGION
+            ServiceName = $env:SERVICE_NAME
+            Repository = $env:REPOSITORY
             ImageName = 'pynapli-api'
             Environment = 'staging'
-            FirebaseProjectId = '${{ inputs.firebase_project_id }}'
-            AppCheckProjectNumber = '${{ inputs.app_check_project_number }}'
-            CloudSqlInstance = '${{ inputs.cloud_sql_instance }}'
-            DatabaseName = '${{ inputs.database_name }}'
-            DatabaseUser = '${{ inputs.database_user }}'
+            FirebaseProjectId = $env:FIREBASE_PROJECT_ID
+            AppCheckProjectNumber = $env:APP_CHECK_PROJECT_NUMBER
+            CloudSqlInstance = $env:CLOUD_SQL_INSTANCE
+            DatabaseName = $env:DATABASE_NAME
+            DatabaseUser = $env:DATABASE_USER
             DatabasePasswordSecret = 'pynapli-staging-db-password'
-            MediaStorageBucket = '${{ inputs.media_storage_bucket }}'
+            MediaStorageBucket = $env:MEDIA_STORAGE_BUCKET
             MediaGcsSigningServiceAccountJsonSecret = 'pynapli-staging-media-signer-json'
             AdminApiTokenSecret = 'pynapli-staging-admin-api-token'
             DiscoveryCursorSecretName = 'pynapli-staging-discovery-cursor-secret'
@@ -138,17 +165,18 @@ jobs:
             AdminRolesSecretName = 'pynapli-staging-admin-roles'
             AdminMfaSecretsSecretName = 'pynapli-staging-admin-mfa-secrets'
             PlayStoreAccountIdKeySecretName = 'pynapli-staging-play-store-account-id-key'
-            RedisUrl = '${{ inputs.redis_url }}'
-            MaxInstances = [int]'${{ inputs.max_instances }}'
+            # SEC-6: Redis AUTH string and TLS CA come from Secret Manager, never from an input.
+            RedisPasswordSecretName = 'pynapli-staging-redis-auth'
+            RedisTlsCaCertSecretName = 'pynapli-staging-redis-ca'
+            RedisUrl = $env:REDIS_URL
+            MaxInstances = [int]$env:MAX_INSTANCES
+            ServiceAccount = $env:RUNTIME_SERVICE_ACCOUNT
           }
 
-          if ('${{ inputs.service_account }}'.Trim()) {
-            $deployArgs.ServiceAccount = '${{ inputs.service_account }}'
+          if ("$env:VPC_CONNECTOR".Trim()) {
+            $deployArgs.VpcConnector = $env:VPC_CONNECTOR
           }
-          if ('${{ inputs.vpc_connector }}'.Trim()) {
-            $deployArgs.VpcConnector = '${{ inputs.vpc_connector }}'
-          }
-          if ('${{ inputs.require_iam }}' -eq 'true') {
+          if ($env:REQUIRE_IAM -eq 'true') {
             $deployArgs.RequireIam = $true
           }
 
@@ -158,9 +186,9 @@ jobs:
         name: Resolve and smoke-test service URL
         shell: pwsh
         run: |
-          $url = (& gcloud run services describe '${{ inputs.service_name }}' `
-            --project '${{ inputs.project_id }}' `
-            --region '${{ inputs.region }}' `
+          $url = (& gcloud run services describe $env:SERVICE_NAME `
+            --project $env:PROJECT_ID `
+            --region $env:REGION `
             --format 'value(status.url)').Trim()
           if (-not $url) {
             throw "Cloud Run service URL was empty."
@@ -173,7 +201,9 @@ jobs:
           Invoke-WebRequest -UseBasicParsing -Uri "$url/health/deep" -TimeoutSec 30 | Out-Null
 
       - name: Deployment summary
+        env:
+          SERVICE_URL: ${{ steps.service-url.outputs.service_url }}
         run: |
           echo "### Staging API deployed" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "URL: ${{ steps.service-url.outputs.service_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: $SERVICE_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -20,6 +20,14 @@ on:
       - '**/*.md'
       - 'docs/**'
 
+# SEC-6: least privilege. The jobs only read the repository (artifact uploads use the runtime token,
+# not GITHUB_TOKEN), so nothing here may write to it.
+permissions:
+  contents: read
+
+# Third-party actions are still referenced by tag: pin each to its full commit SHA with a
+# `# vX.Y.Z` comment (SEC-6 follow-up; Dependabot then keeps the SHAs current).
+
 # A newer push to the same pull request or ref replaces the run in progress.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -31,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -46,6 +56,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -118,6 +130,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # Both token checks run first because they need no Gradle: a violation reports in seconds and
       # isn't hidden behind a failing wasm compile. The second runs even if the first fails, so one
       # CI round reports both kinds of drift.
@@ -154,6 +168,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
