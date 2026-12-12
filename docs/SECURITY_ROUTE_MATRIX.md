@@ -83,6 +83,14 @@ This document is enforced by `RouteSecurityMatrixTest`: every `*Routes.kt` file 
 - Admin roles + step-up MFA: a two-tier operator/senior model (`PYNAPLI_ADMIN_ROLES`) gates the sensitive set — PII reveals (user lookup / subscription support / partner-link review), entitlement grant/revoke, appeal decisions, reported-media removal — behind `requireSeniorAdmin` (403 for operators/unmapped actors); a no-op when unconfigured. On the same set, `requireAdminMfa` enforces a per-admin TOTP step-up (RFC 6238, `X-Admin-MFA`) when `PYNAPLI_ADMIN_MFA_ENFORCED` is set — the real second factor on top of the shared token + actor id. SEC-2 (2026-12-11): (1) staging/prod refuse to boot unless MFA is enforced, roles are configured and every configured actor has a usable TOTP secret; (2) with roles configured, `X-Admin-Id` must be a configured actor (`ADMIN_FORBIDDEN` otherwise); (3) `AdminMfaGuard` remembers each actor's last accepted time-step in Redis (replay → `ADMIN_MFA_CODE_REUSED`) and locks an actor after 5 wrong codes in 15 minutes (`ADMIN_MFA_LOCKED`), failing closed (`ADMIN_MFA_UNAVAILABLE`) in staging/prod when Redis is down; (4) API profiling is refused at staging/prod startup.
 - Pagination/session tokens: grid, activity-feed, and swipe deck/card/cursor tokens are HMAC-signed (constant-time compare), viewer-bound, and scope/filter-bound; swipe tokens additionally carry generated/expiry windows. Contracts pinned by `DiscoveryCursorCodecTest`/`ActivityCursorCodecTest`/`SwipeDeckTokenCodecTest`.
 
+- SEC-7 (2026-12-12, written, not yet run):
+  - A revoked or purged session never brings pushes back. `push_devices.session_id` cascades on
+    delete, a revoke trigger disables the device, and delivery requires a live session.
+  - Couple actions (Psync create, Tonight together, partner-chat accept, link accept) re-check the link,
+    blocks, unmatches and hides under the link lock.
+  - Link-accept refusals are the neutral `LINK_ACCEPT_NOT_AVAILABLE`.
+  - The data export's incoming activity goes through the Activity feed's own read.
+
 ## Remaining Hardening
 
 - Admin access control: a two-tier operator/senior **role gate** (`requireSeniorAdmin`), **step-up TOTP MFA** (`requireAdminMfa`), and the general **audit middleware** now ship (all off/no-op until configured). Since SEC-2 MFA and roles are mandatory in staging/prod and the actor id must be configured. Still remaining before production: production `/v1/admin` API separation, and eventually real per-admin identities (replacing the shared token + configured-id bootstrap).

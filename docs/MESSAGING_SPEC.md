@@ -384,6 +384,17 @@ Expiry rules:
 - Both participants see a system message when an expiry timer is set or changed.
 - If both users set timers, stricter timer wins.
 - Expiry must not remove moderation/legal retention where required.
+- SEC-7 (2026-12-12): the timer belongs to the conversation, and the expiry to each message.
+  - `conversations.message_expiry_seconds` is the strictest setting anyone in the thread has made,
+    people who left included. Leaving or unmatching never relaxes it.
+  - A user message is stamped `expires_at` when it is sent. Turning a timer on or making it stricter also
+    applies to earlier messages; nothing ever moves an expiry later, so turning the timer off never
+    brings a message back.
+  - Reads hide a message once `expires_at` passes. The retention job deletes it, and its chat photo, for
+    everyone after the moderation grace (V190).
+- SEC-7: unlinking, or blocking your linked partner, resolves every open partner chat invite between the
+  two (either direction) and declines the invited seats. Accepting a partner chat invite re-checks the
+  active link under the link lock (`PARTNER_INVITE_NOT_FOUND` once it has ended).
 
 ## Blocking And Reporting
 

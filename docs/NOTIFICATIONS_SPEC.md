@@ -258,6 +258,14 @@ Server-side notification limits:
 
 ## Implementation Checklist
 
+- [ ] SEC-7 (2026-12-12, written, not yet run): a push device ends with its session. V189 makes
+  `push_devices.session_id` `ON DELETE CASCADE`, and a trigger disables the device when its session is
+  revoked (logout, sign out other devices, password reset, reuse detection, deletion). NULL-session rows
+  are disabled, and delivery and the active-device count require a live session. Sign-in re-binds through
+  the registration fingerprint. Android forgets its stored registration on a real sign-out (not during
+  the cold-start session check), so signing back in always re-registers, and it draws no push while no
+  registration is stored. `PushDeviceSessionIntegrationTest`.
+
 - [x] FCM token management exists.
 - [x] Ktor notification service exists.
 - [x] Notification detail settings exist.
