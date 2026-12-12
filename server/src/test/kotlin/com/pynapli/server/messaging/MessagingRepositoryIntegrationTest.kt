@@ -1209,6 +1209,62 @@ class MessagingRepositoryIntegrationTest {
         }
 
     /**
+     * SEC-7 fix round 2: a seat's timer is cleared when the member leaves, is re-invited, or becomes active again,
+     * so a value from an earlier stint never drives the conversation's timer when someone else changes theirs.
+     */
+    @Test
+    fun aReSeatedMembersOldTimerNeverDrivesTheConversationTimer() =
+        runBlocking<Unit> {
+            val inviter = UUID.fromString("00000000-0000-0000-0000-0000000008c4")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000008c5")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000008c6")
+            listOf(inviter to "Inviter", target to "Target", partner to "Partner").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(inviter, target, origin = "grid")!!.conversationId
+
+            suspend fun seatPartner() {
+                assertEquals(
+                    true,
+                    repository.inviteLinkedPartner(inviter, chat, partner) is PartnerInviteResult.Invited,
+                    "the partner is invited",
+                )
+                repository.acceptPartnerInvite(partner, chat)
+                repository.acceptPartnerInvite(target, chat)
+            }
+
+            seatPartner()
+            assertEquals(true, dataSource.partnerSeat(chat, partner).first, "the partner is in")
+            repository.setConversationExpiry(partner, chat, 3_600, "set 1h")
+            assertEquals(true, repository.leaveConversation(partner, chat))
+            assertNull(dataSource.partnerSeat(chat, partner).second, "leaving clears the seat's timer")
+            // The others turn the inherited timer off.
+            repository.setConversationExpiry(target, chat, null, "off")
+            assertNull(dataSource.conversationTimerOf(chat))
+
+            // A value left on the seat by a stint from before this fix.
+            dataSource.setSeatTimer(chat, partner, 3_600)
+            assertEquals(
+                true,
+                repository.inviteLinkedPartner(inviter, chat, partner) is PartnerInviteResult.Invited,
+                "the partner is invited again",
+            )
+            assertNull(dataSource.partnerSeat(chat, partner).second, "a re-invite clears the seat's timer")
+            dataSource.setSeatTimer(chat, partner, 3_600)
+            repository.acceptPartnerInvite(partner, chat)
+            repository.acceptPartnerInvite(target, chat)
+            assertEquals(true, dataSource.partnerSeat(chat, partner).first, "the partner is in")
+            assertNull(dataSource.partnerSeat(chat, partner).second, "becoming active again clears the seat's timer")
+
+            // Someone else changing their timer: the recompute never picks up the partner's old 1h.
+            repository.setConversationExpiry(inviter, chat, 86_400, "set 24h")
+            assertEquals(86_400, dataSource.conversationTimerOf(chat))
+        }
+
+    /**
      * SEC-7 review (#8/#9): two members changing their timers at the same moment never leave the thread on the
      * looser one: the recompute runs under the conversation's row lock, so it always sees the other's setting.
      */
@@ -1612,6 +1668,38 @@ class MessagingRepositoryIntegrationTest {
                 ).use { statement ->
                     statement.setObject(1, conversationId)
                     statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp(1) else null }
+                }
+        }
+
+    private fun DataSource.setSeatTimer(
+        conversationId: UUID,
+        userId: UUID,
+        seconds: Int,
+    ) = exec(
+        "UPDATE conversation_participants SET message_expiry_seconds = ? WHERE conversation_id = ? AND user_id = ?",
+        seconds,
+        conversationId,
+        userId,
+    )
+
+    /** Whether [userId]'s seat in [conversationId] is active, and its own timer. */
+    private fun DataSource.partnerSeat(
+        conversationId: UUID,
+        userId: UUID,
+    ): Pair<Boolean, Int?> =
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT invitation_status = 'active' AND left_at IS NULL, message_expiry_seconds " +
+                        "FROM conversation_participants WHERE conversation_id = ? AND user_id = ?",
+                ).use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.setObject(2, userId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        val active = rs.getBoolean(1)
+                        active to rs.getInt(2).takeUnless { rs.wasNull() }
+                    }
                 }
         }
 

@@ -208,7 +208,8 @@ private fun Connection.activateInvitedPartner(
             joined_at = now(),
             last_read_at = now(),
             invitation_responded_at = now(),
-            left_at = NULL
+            left_at = NULL,
+            message_expiry_seconds = NULL
         WHERE conversation_id = ?
           AND user_id = ?
           AND invitation_status = 'invited'

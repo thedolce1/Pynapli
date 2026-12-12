@@ -222,21 +222,21 @@ internal class MessagingConversationActions(
         return dtoMapper.toDto(result.conversation, userId)
     }
 
-    /** Whether [newSeconds] turns [userId]'s own timer on, or makes it stricter, in [conversationId]. */
+    /**
+     * Whether [newSeconds] turns a timer on or makes one stricter: stricter than [userId]'s own setting in
+     * [conversationId], or than the conversation's current timer (SEC-7 fix round 2: so a stale or dormant
+     * seat value never lets someone without the plan turn the conversation's timer on or tighten it).
+     */
     private suspend fun tightensOwnTimer(
         userId: UUID,
         conversationId: UUID,
         newSeconds: Int?,
     ): Boolean {
         if (newSeconds == null) return false
-        val current =
-            repository
-                .getConversationDetail(userId, conversationId, limit = 1)
-                ?.conversation
-                ?.participants
-                ?.firstOrNull { it.userId == userId }
-                ?.messageExpirySeconds
-        return current == null || newSeconds < current
+        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
+        val own = conversation?.participants?.firstOrNull { it.userId == userId }?.messageExpirySeconds
+        val conversationTimer = conversation?.effectiveExpirySeconds
+        return own == null || newSeconds < own || conversationTimer == null || newSeconds < conversationTimer
     }
 
     private fun expirySystemMessageBody(expirySeconds: Int?): String =

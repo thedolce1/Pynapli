@@ -137,7 +137,8 @@ internal fun Connection.leaveConversationParticipant(
         UPDATE conversation_participants
         SET invitation_status = 'left',
             invitation_responded_at = COALESCE(invitation_responded_at, now()),
-            left_at = now()
+            left_at = now(),
+            message_expiry_seconds = NULL
         WHERE conversation_id = ?
           AND user_id = ?
           AND left_at IS NULL
