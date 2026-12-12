@@ -1015,6 +1015,149 @@ class MessagingRepositoryIntegrationTest {
             assertEquals(3_600, dataSource.conversationTimerOf(leftChat), "the conversation keeps its timer")
         }
 
+    /** SEC-7 review: a disappeared chat photo can't be revealed (or have a reveal recorded) by its message id. */
+    @Test
+    fun aDisappearedPhotoCannotBeRevealed() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008e1")
+            val recipient = UUID.fromString("00000000-0000-0000-0000-0000000008e2")
+            dataSource.insertUserWithProfile(sender, "Sender")
+            dataSource.insertUserWithProfile(recipient, "Recipient")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(sender, recipient, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(sender, chat, 3_600, "set 1h")
+            val assetId = UUID.fromString("00000000-0000-0000-0000-0000000008e9")
+            dataSource.insertMessageMediaAsset(sender, assetId)
+            val sent =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = chat,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "",
+                )!!
+            dataSource.ageStampedMessages(chat, "2 hours")
+
+            assertNull(repository.recordMediaReveal(recipient, sent.messageId))
+            assertEquals(
+                0,
+                dataSource.connection.use { connection ->
+                    connection.prepareStatement("SELECT count(*) FROM message_media_reveals WHERE message_id = ?").use { statement ->
+                        statement.setObject(1, sent.messageId)
+                        statement.executeQuery().use { rs ->
+                            rs.next()
+                            rs.getInt(1)
+                        }
+                    }
+                },
+                "no reveal is recorded for a disappeared photo",
+            )
+        }
+
+    /**
+     * SEC-7 review (#5/#10): V190's backfill follows the rule that was in effect. A leaver's timer covers only
+     * what was sent while they were in the thread; the conversation's timer comes from the people still in it.
+     */
+    @Test
+    fun theV190BackfillNeverAppliesALeaversTimerToMessagesSentAfterTheyLeft() =
+        runBlocking<Unit> {
+            val leaver = UUID.fromString("00000000-0000-0000-0000-0000000008f1")
+            val stayer = UUID.fromString("00000000-0000-0000-0000-0000000008f2")
+            val strict = UUID.fromString("00000000-0000-0000-0000-0000000008f3")
+            listOf(leaver to "Leaver", stayer to "Stayer", strict to "Strict").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            val repository = messagingRepository()
+            // A 1:1 thread whose only timer belonged to the person who left.
+            val untimed = repository.getOrCreateDirectConversation(leaver, stayer, origin = "grid")!!.conversationId
+            // A thread whose remaining member keeps a looser timer of their own.
+            val timed = repository.getOrCreateDirectConversation(leaver, strict, origin = "grid")!!.conversationId
+            listOf(untimed, timed).forEach { chat ->
+                dataSource.exec(
+                    "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'left', " +
+                        "left_at = now() - interval '5 hours' WHERE conversation_id = ? AND user_id = ?",
+                    chat,
+                    leaver,
+                )
+            }
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 604800 WHERE conversation_id = ? AND user_id = ?",
+                timed,
+                strict,
+            )
+            val beforeLeave = mutableMapOf<UUID, UUID>()
+            val afterLeave = mutableMapOf<UUID, UUID>()
+            listOf(untimed to stayer, timed to strict).forEach { (chat, member) ->
+                beforeLeave[chat] = dataSource.insertPreV190Message(chat, leaver, "before", "10 hours")
+                afterLeave[chat] = dataSource.insertPreV190Message(chat, member, "after", "3 hours")
+            }
+            // As the database stood before V190: no conversation timer, nothing stamped.
+            dataSource.exec("UPDATE conversations SET message_expiry_seconds = NULL WHERE id IN (?, ?)", untimed, timed)
+
+            dataSource.runV190()
+
+            assertNull(dataSource.conversationTimerOf(untimed), "a leaver's timer never becomes the thread's timer")
+            assertEquals(604_800, dataSource.conversationTimerOf(timed), "the remaining member's timer is the thread's")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(beforeLeave.getValue(untimed)), "sent while the leaver was there")
+            assertNull(dataSource.stampedExpirySeconds(afterLeave.getValue(untimed)), "sent after the leaver left")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(beforeLeave.getValue(timed)))
+            assertEquals(604_800L, dataSource.stampedExpirySeconds(afterLeave.getValue(timed)))
+
+            fun bodies(
+                viewer: UUID,
+                chat: UUID,
+            ) = runBlocking {
+                repository
+                    .getConversationDetail(viewer, chat, limit = 50)!!
+                    .messages
+                    .filter { it.messageType == "user" }
+                    .map { it.body }
+            }
+            assertEquals(listOf("after"), bodies(stayer, untimed), "the stayer's later messages are still there")
+            assertEquals(listOf("after"), bodies(strict, timed))
+        }
+
+    /**
+     * SEC-7 review (#8/#9): two members changing their timers at the same moment never leave the thread on the
+     * looser one: the recompute runs under the conversation's row lock, so it always sees the other's setting.
+     */
+    @Test
+    fun concurrentTimerChangesNeverLoseTheStricterTimer() =
+        runBlocking<Unit> {
+            val first = UUID.fromString("00000000-0000-0000-0000-0000000008a7")
+            val second = UUID.fromString("00000000-0000-0000-0000-0000000008a8")
+            dataSource.insertUserWithProfile(first, "First")
+            dataSource.insertUserWithProfile(second, "Second")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(first, second, origin = "grid")!!.conversationId
+            repeat(10) { round ->
+                repository.setConversationExpiry(first, chat, null, "off")
+                repository.setConversationExpiry(second, chat, null, "off")
+                val start = java.util.concurrent.CountDownLatch(1)
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+                try {
+                    val strictChange =
+                        pool.submit<Unit> {
+                            start.await()
+                            runBlocking<Unit> { repository.setConversationExpiry(first, chat, 3_600, "set 1h") }
+                        }
+                    val looseChange =
+                        pool.submit<Unit> {
+                            start.await()
+                            runBlocking<Unit> { repository.setConversationExpiry(second, chat, 86_400, "set 24h") }
+                        }
+                    start.countDown()
+                    strictChange.get(30, java.util.concurrent.TimeUnit.SECONDS)
+                    looseChange.get(30, java.util.concurrent.TimeUnit.SECONDS)
+                } finally {
+                    pool.shutdownNow()
+                }
+                assertEquals(3_600, dataSource.conversationTimerOf(chat), "round $round: the stricter timer wins")
+            }
+        }
+
     @Test
     fun strictestParticipantExpiryTimerWins() =
         runBlocking {
@@ -1300,6 +1443,74 @@ class MessagingRepositoryIntegrationTest {
                     statement.executeUpdate()
                 }
         }
+    }
+
+    private fun messagingRepository() =
+        JdbcMessagingRepository(
+            dataSource,
+            contactBlockTokens =
+                com.pynapli.server.contactblocks.ContactBlockTokens
+                    .localDevelopment(),
+        )
+
+    private fun DataSource.exec(
+        sql: String,
+        vararg params: Any,
+    ) {
+        connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    /** A user message as it stood before V190: no stamped expiry, sent [ago] (a Postgres interval) ago. */
+    private fun DataSource.insertPreV190Message(
+        conversationId: UUID,
+        senderUserId: UUID,
+        body: String,
+        ago: String,
+    ): UUID {
+        val messageId = UUID.randomUUID()
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, created_at) " +
+                        "VALUES (?, ?, ?, ?, 'visible', now() - ?::interval)",
+                ).use { statement ->
+                    statement.setObject(1, messageId)
+                    statement.setObject(2, conversationId)
+                    statement.setObject(3, senderUserId)
+                    statement.setString(4, body)
+                    statement.setString(5, ago)
+                    statement.executeUpdate()
+                }
+        }
+        return messageId
+    }
+
+    /** The stamped expiry as seconds after the message was sent, or null when it has none. */
+    private fun DataSource.stampedExpirySeconds(messageId: UUID): Long? =
+        connection.use { connection ->
+            connection
+                .prepareStatement("SELECT EXTRACT(EPOCH FROM expires_at - created_at)::bigint FROM messages WHERE id = ?")
+                .use { statement ->
+                    statement.setObject(1, messageId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        rs.getLong(1).takeUnless { rs.wasNull() }
+                    }
+                }
+        }
+
+    /** Re-runs V190 (it is re-runnable: every DDL step is IF [NOT] EXISTS, the backfill only fills NULLs). */
+    private fun DataSource.runV190() {
+        val sql =
+            requireNotNull(
+                javaClass.classLoader.getResource("db/migration/V190__conversation_owned_message_expiry.sql"),
+            ) { "V190 not on the classpath" }.readText()
+        connection.use { connection -> connection.createStatement().use { it.execute(sql) } }
     }
 
     private fun DataSource.conversationTimerOf(conversationId: UUID): Int? =

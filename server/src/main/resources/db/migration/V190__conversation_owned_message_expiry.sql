@@ -9,8 +9,10 @@
 -- Now the timer belongs to the conversation and the expiry to the message:
 --  - conversations.message_expiry_seconds is the conversation's timer: the strictest setting among the
 --    people in the thread (the MESSAGING_SPEC "stricter timer wins" rule), recomputed only when someone
---    changes their setting. Leaving or unmatching never changes it. The backfill below counts people who
---    already left too, so no thread loses a timer it had in effect before the leave.
+--    changes their setting. Leaving or unmatching never changes it. The backfill below follows the rule that
+--    was in effect: the conversation's timer comes from the people still in the thread, and each existing
+--    message gets the strictest timer among the people in the thread when it was sent (a leaver's timer
+--    covers what was sent while they were there, never what was sent after they left).
 --  - messages.expires_at is stamped when a user message is sent (created_at + the timer then). Reads
 --    hide a message once expires_at passes; the purge deletes it expires_at + grace later, for everyone.
 --    Turning a timer on or making it stricter also applies to the history, as before (each message
@@ -30,25 +32,37 @@ ALTER TABLE conversations
 ALTER TABLE messages
     ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
--- Backfill: the strictest timer anyone in the conversation holds, including people who have left
--- (whose timer the old rule dropped), and stamp the existing user messages with it.
+-- Backfill (SEC-7 review): the conversation's timer is the strictest among the people still in it, as the
+-- old read-time rule had it. A timer of someone who already left must not become the thread's timer, or
+-- every message the others sent after the leave would vanish at migration and be purged 30 days later.
 UPDATE conversations c
 SET message_expiry_seconds = t.seconds
 FROM (
     SELECT conversation_id, MIN(message_expiry_seconds) AS seconds
     FROM conversation_participants
     WHERE message_expiry_seconds IS NOT NULL
+      AND left_at IS NULL
+      AND invitation_status = 'active'
     GROUP BY conversation_id
 ) t
 WHERE c.id = t.conversation_id;
 
+-- Each existing user message: the strictest timer among the people in the thread when it was sent (still
+-- there, or left after it). A message sent after everyone with a timer had left keeps no expiry.
 UPDATE messages m
-SET expires_at = m.created_at + make_interval(secs => c.message_expiry_seconds)
-FROM conversations c
-WHERE c.id = m.conversation_id
-  AND c.message_expiry_seconds IS NOT NULL
-  AND m.message_type = 'user'
-  AND m.expires_at IS NULL;
+SET expires_at = m.created_at + make_interval(secs => t.seconds)
+FROM (
+    SELECT msg.id, MIN(cp.message_expiry_seconds) AS seconds
+    FROM messages msg
+    JOIN conversation_participants cp
+      ON cp.conversation_id = msg.conversation_id
+     AND cp.message_expiry_seconds IS NOT NULL
+     AND (cp.left_at IS NULL OR cp.left_at > msg.created_at)
+    WHERE msg.message_type = 'user'
+      AND msg.expires_at IS NULL
+    GROUP BY msg.id
+) t
+WHERE m.id = t.id;
 
 CREATE INDEX IF NOT EXISTS idx_messages_expires_at
 ON messages (expires_at)
