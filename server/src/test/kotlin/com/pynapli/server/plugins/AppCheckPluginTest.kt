@@ -1,6 +1,7 @@
 package com.pynapli.server.plugins
 
 import com.pynapli.server.config.ServerConfig
+import com.pynapli.server.config.startupValidationIssues
 import com.pynapli.server.safety.DisabledAppCheckVerifier
 import com.pynapli.server.safety.FirebaseAppCheckVerifier
 import com.pynapli.server.safety.HeaderPresenceAppCheckVerifier
@@ -90,6 +91,51 @@ class AppCheckPluginTest {
             // Exempt non-app origin passes without a header.
             assertEquals(HttpStatusCode.OK, client.post("/v1/webhooks/play-store/rtdn").status)
         }
+
+    /**
+     * SEC-5 (#25): iOS and web, which have no App Check provider yet, pass without a token when listed;
+     * Android, an unknown or absent platform, and any bad token never do.
+     */
+    @Test
+    fun onlyDeclaredExemptPlatformsPassWithoutATokenAndATokenIsAlwaysVerified() =
+        testApplication {
+            val rejectAll = com.pynapli.server.safety.AppCheckVerifier { false }
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configureAppCheck(enforced = true, verifier = rejectAll, exemptPlatforms = setOf("ios", "web"))
+                echoRoutes()
+            }
+
+            assertEquals(HttpStatusCode.OK, client.post("/v1/echo") { header(CLIENT_PLATFORM_HEADER, "ios") }.status)
+            assertEquals(HttpStatusCode.OK, client.post("/v1/echo") { header(CLIENT_PLATFORM_HEADER, "Web") }.status)
+            assertEquals(HttpStatusCode.Forbidden, client.post("/v1/echo") { header(CLIENT_PLATFORM_HEADER, "android") }.status)
+            assertEquals(HttpStatusCode.Forbidden, client.post("/v1/echo") { header(CLIENT_PLATFORM_HEADER, "desktop") }.status)
+            assertEquals(HttpStatusCode.Forbidden, client.post("/v1/echo") { header(CLIENT_PLATFORM_HEADER, "") }.status)
+            assertEquals(HttpStatusCode.Forbidden, client.post("/v1/echo").status)
+            // A presented token is verified even from an exempt platform: a forged one never slips through.
+            val forged =
+                client.post("/v1/echo") {
+                    header(CLIENT_PLATFORM_HEADER, "web")
+                    header(APP_CHECK_HEADER, "forged")
+                }
+            assertEquals(HttpStatusCode.Forbidden, forged.status)
+        }
+
+    @Test
+    fun appCheckExemptionsParseAndAndroidCanNeverBeExemptInProduction() {
+        assertEquals(setOf("ios", "web"), com.pynapli.server.config.parseAppCheckExemptPlatforms(" iOS , web ,"))
+        assertEquals(emptySet(), com.pynapli.server.config.parseAppCheckExemptPlatforms("none"))
+        runBlocking {
+            assertFalse(appCheckPasses(null, "android", setOf("android"), DisabledAppCheckVerifier))
+        }
+        val issues =
+            testServerConfig()
+                .copy(environment = "production", appCheckEnforced = true, appCheckExemptPlatforms = setOf("ios", "android"))
+                .startupValidationIssues()
+                .map { it.code }
+        assertTrue("APP_CHECK_ANDROID_EXEMPTION_FORBIDDEN" in issues, issues.toString())
+    }
 
     @Test
     fun disabledBoundaryIsANoOp() =

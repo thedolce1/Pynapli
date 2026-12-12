@@ -245,13 +245,14 @@ class ServerDependencies(
             config.validateForStartup()
             val startupSummary = config.startupSummary()
             logger.info(
-                "Pynapli API startup: environment={} port={} mediaProvider={} moderation={} pushProvider={} appCheck={} cloudSql={} redis={}",
+                "Pynapli API startup: environment={} port={} mediaProvider={} moderation={} pushProvider={} appCheck={} appCheckExemptPlatforms={} cloudSql={} redis={}",
                 startupSummary.environment,
                 startupSummary.port,
                 startupSummary.mediaStorageProvider,
                 startupSummary.mediaModeration,
                 startupSummary.notificationPushProvider,
                 startupSummary.appCheckEnforced,
+                startupSummary.appCheckExemptPlatforms.sorted().joinToString(",").ifEmpty { "none" },
                 startupSummary.cloudSqlConfigured,
                 startupSummary.redisConfigured,
             )

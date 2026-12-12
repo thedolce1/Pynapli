@@ -31,7 +31,7 @@ import com.pynapli.shared.auth.StoredSessionRefresher
 import com.pynapli.shared.auth.createPlatformSessionTokenCipher
 import com.pynapli.shared.core.config.PynapliConfig
 import com.pynapli.shared.network.KtorPynapliApiClient
-import com.pynapli.shared.network.NoAppCheckTokenProvider
+import com.pynapli.shared.network.PlatformOnlyAppCheckTokenProvider
 import com.pynapli.shared.network.SessionRefresherHolder
 import com.pynapli.shared.network.iosRealtimeStreams
 import com.pynapli.shared.settings.SqlDelightAppSettingsStore
@@ -113,7 +113,8 @@ class IosAppGraph(
             accessTokenProvider = sessionStore,
             // App Check on Apple uses DeviceCheck/App Attest via the Firebase Apple SDK, which is
             // Swift-side and lands with the Firebase step of the plan.
-            appCheckTokenProvider = NoAppCheckTokenProvider,
+            // SEC-5 (#25): no App Check provider yet; declares the platform so the server can apply its exemption.
+            appCheckTokenProvider = PlatformOnlyAppCheckTokenProvider("ios"),
             sessionRefresher = sessionRefresher,
         ).also { client ->
             sessionRefresher.delegate =

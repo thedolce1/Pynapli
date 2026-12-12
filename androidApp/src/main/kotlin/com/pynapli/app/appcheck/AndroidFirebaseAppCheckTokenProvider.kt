@@ -15,6 +15,9 @@ class AndroidFirebaseAppCheckTokenProvider(
 ) : AppCheckTokenProvider {
     private val appContext = context.applicationContext
 
+    // SEC-5 (#25): Android always presents a token; declaring the platform keeps it enforced server-side.
+    override val clientPlatform: String = "android"
+
     override suspend fun appCheckToken(): String? =
         withTimeoutOrNull(APP_CHECK_TOKEN_TIMEOUT_MILLIS) {
             runCatching {
