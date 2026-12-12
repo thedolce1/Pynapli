@@ -25,8 +25,10 @@ class JdbcBlockRepository(
                 // the way Unlink does (Psync, Tonight together, partner chat invites, couple credit; the
                 // safety share and venue sharing follow the link), and any pending partner invite between
                 // the pair ends. Nothing about either is told to the blocked person.
-                severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId)
+                // Invites first: an accept in flight holds the invite row, so this waits for it; if the accept
+                // won, the sever below (a later statement) sees the fresh link and ends it too.
                 endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
+                severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId)
                 insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory)
             }
         }

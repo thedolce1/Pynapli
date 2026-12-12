@@ -21,17 +21,7 @@ class PushRegistrationCoordinator(
         userId: String?,
         settings: AppSettings,
     ) {
-        val currentUserId =
-            userId?.trim()?.takeIf { it.isNotEmpty() } ?: run {
-                // SEC-7 (#7): signed out (or the session was invalidated). The server binds a device to the
-                // session that registered it and turns it off when that session ends, but the fingerprint
-                // below has no session in it, so signing back in as the same person would match it and skip
-                // the registration, leaving the device on the dead session: no pushes, safety alerts
-                // included. Forgetting it here makes the next sign-in always register (and rebind) again.
-                // iOS has no unregister-on-logout hook yet, and Android's can fail offline; this covers both.
-                registrationStore.clear()
-                return
-            }
+        val currentUserId = userId?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val token = tokenProvider.currentToken()?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val registration =
             PushDeviceRegistration(
@@ -56,6 +46,18 @@ class PushRegistrationCoordinator(
                 )
             is AppResult.Failure -> Unit
         }
+    }
+
+    /**
+     * SEC-7 (#7): call once the member is known to be signed out (sign-out, an invalidated session), never
+     * while the stored session is still being restored. The server binds a device to the session that
+     * registered it and turns it off when that session ends, but the fingerprint has no session in it, so
+     * signing back in as the same person would match it and skip the registration, leaving the device on
+     * the dead session: no pushes, safety alerts included. Forgetting it makes the next sign-in register
+     * (and rebind) again. iOS has no unregister-on-logout hook yet, and Android's can fail offline.
+     */
+    fun forgetRegistration() {
+        registrationStore.clear()
     }
 
     suspend fun unregisterCurrentDevice() {

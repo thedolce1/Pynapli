@@ -143,6 +143,7 @@ class PushRegistrationCoordinatorTest {
 
             coordinator.syncAuthenticatedDevice("user-1", AppSettings())
             // Signed out without a successful unregister (iOS, or Android offline).
+            coordinator.forgetRegistration()
             coordinator.syncAuthenticatedDevice(null, AppSettings())
             assertEquals(null, store.currentSnapshot())
             coordinator.syncAuthenticatedDevice("user-1", AppSettings())

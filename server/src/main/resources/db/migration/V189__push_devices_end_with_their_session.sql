@@ -7,9 +7,12 @@
 --  1. revoking a session disables its devices at once (a trigger, so every revoke path is covered:
 --     sign-out, "sign out other devices", password reset, account deletion, moderation);
 --  2. deleting a session deletes its devices (CASCADE), so a purge can never produce a NULL;
---  3. existing NULL rows, and rows of sessions already revoked, are disabled. The apps re-register on
---     their next start (SEC-7 #7 makes the client fingerprint include the session), which rebinds the
---     device to a live session; the delivery query no longer has a NULL branch.
+--  3. existing NULL rows, and rows of sessions already revoked, are disabled; the delivery query no
+--     longer has a NULL branch. An app re-registers (and so rebinds the device to its live session) when
+--     its registration fingerprint changes: a new app version, a rotated token, a settings change, or a
+--     sign-in after a sign-out (SEC-7 #7: signing out now forgets the fingerprint). A NULL-row install
+--     that changes none of these stays without pushes until it does; V86 was long ago, so such rows
+--     should be rare or absent.
 
 DO $$
 DECLARE

@@ -1,5 +1,6 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.moderation.JdbcMessageModerationRepository
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -772,6 +773,9 @@ class MessagingRepositoryIntegrationTest {
             dataSource.insertUserWithProfile(inviter, "Inviter")
             dataSource.insertUserWithProfile(target, "Target")
             dataSource.insertUserWithProfile(partner, "Partner")
+            // SEC-7 (#3): a partner invite only completes while the two are still linked.
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
             val repository =
                 JdbcMessagingRepository(
                     dataSource,
