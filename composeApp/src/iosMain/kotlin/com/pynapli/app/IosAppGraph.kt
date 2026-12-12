@@ -62,10 +62,11 @@ import platform.Foundation.NSBundle
  *
  * TWO THINGS ARE DELIBERATELY NOT DONE HERE, both requiring a Mac:
  *
- *  1. [sessionStore] uses the platform cipher, which on iOS is still a pass-through — so session
- *     tokens are stored UNENCRYPTED. That is the blocker in step 3 of the plan and must close before
- *     any build reaches a user. It is not fixed here because cryptographic code that compiles but
- *     was never executed is worse than a documented gap: it looks solved.
+ *  1. The Keychain calls themselves. [sessionStore] stores tokens only through the shell's
+ *     [IosKeychainBridge], which is a required parameter (SEC-6, #49): there is no plaintext fallback,
+ *     so a shell that forgets it does not compile. The Swift `KeychainStore` behind it is step 3 of
+ *     the plan; cryptographic code that compiles but was never executed is worse than a documented
+ *     gap, so it is written on a Mac where it can run.
  *  2. Push registration and StoreKit. The Store ships read-only first, exactly as web does.
  */
 class IosAppGraph(
@@ -81,21 +82,18 @@ class IosAppGraph(
      * Keychain access, supplied by the Swift shell — the same seam [installId] uses, and for the same
      * reason: this is platform code that belongs where it can be compiled and run.
      *
-     * Leave null ONLY for a throwaway dev build. Null means the session falls back to
-     * [createPlatformSessionTokenCipher]'s pass-through and **tokens are stored in plaintext**, which
-     * is the open blocker in docs/IOS_BRINGUP_PLAN.md step 3. Supply it before any build reaches a
-     * user; see [KeychainSessionTokenCipher] for exactly what the Swift side must do.
+     * Required, with no default (SEC-6, #49): the old nullable parameter fell back to
+     * [createPlatformSessionTokenCipher]'s pass-through, so a shell that forgot it stored tokens in
+     * plaintext and still ran. Manual DI should fail the build on a missing dependency instead. See
+     * [KeychainSessionTokenCipher] for exactly what the Swift side must do.
      */
-    keychain: IosKeychainBridge? = null,
+    keychain: IosKeychainBridge,
 ) {
     private val database = IosPynapliDatabaseFactory().createDatabase()
     private val sessionStore =
         SqlDelightSessionStore(
             database = database,
-            cipher =
-                keychain?.let {
-                    KeychainSessionTokenCipher(read = it.read, write = it.write, delete = it.delete)
-                } ?: createPlatformSessionTokenCipher(),
+            cipher = KeychainSessionTokenCipher(read = keychain.read, write = keychain.write, delete = keychain.delete),
         )
 
     // Same construction cycle as the other shells: the HTTP client needs a refresher to recover from

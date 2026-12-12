@@ -15,7 +15,8 @@ package com.pynapli.shared.auth
  * storage. Twenty lines of idiomatic Swift, written where they can actually be compiled and run,
  * beat a hundred lines of blind interop.
  *
- * The security gap therefore stays OPEN and documented until the shell supplies the hooks; see
+ * `IosAppGraph` never uses this default: its Keychain bridge is a required parameter (SEC-6), so the
+ * app cannot be built to store tokens in plaintext. The Swift Keychain code itself is
  * `docs/IOS_BRINGUP_PLAN.md` step 3.
  */
 actual fun createPlatformSessionTokenCipher(): SessionTokenCipher = PassThroughSessionTokenCipher
@@ -45,7 +46,8 @@ actual fun createPlatformSessionTokenCipher(): SessionTokenCipher = PassThroughS
  *  - `kSecClassGenericPassword`, with a fixed `kSecAttrService` + `kSecAttrAccount`.
  *  - `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` — Apple's guidance for auth tokens: readable
  *    by background work after first unlock, unreadable on a device not unlocked since boot, never
- *    synced to iCloud and never migrated to another device.
+ *    synced to iCloud and never migrated to another device. Also leave `kSecAttrSynchronizable` unset
+ *    or false, so the item never joins iCloud Keychain.
  *  - `SecItemAdd` returns `errSecDuplicateItem` instead of overwriting, so a duplicate must fall back
  *    to `SecItemUpdate`; otherwise a second sign-in silently keeps the first session's token.
  *  - [read] must return null on `errSecItemNotFound` rather than throwing.

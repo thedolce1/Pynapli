@@ -102,7 +102,8 @@ final class AppState {
         let config = PynapliConfig(apiBaseUrl: "https://api.pynapli.com",
                                    websocketBaseUrl: "wss://api.pynapli.com",
                                    environment: .prod)
-        graph = IosPynapliEntry.shared.createGraph(config: config, installId: KeychainInstallId.value())
+        graph = IosPynapliEntry.shared.createGraph(config: config, installId: KeychainInstallId.value(),
+                                                   keychain: KeychainStore.bridge)  // required (SEC-6)
         // Before the first startRealtime(): it sets graph.onSilentLocationFixWanted (step 4, LOC-1).
         locationBridge = LocationBridge(graph: graph)
     }
@@ -181,8 +182,10 @@ tokens in plaintext.
   for anything else; `forgetStoredSecret()` deletes on sign-out.
 - `IosKeychainBridge` (`:composeApp` iosMain) — the shell's hand-off, plus a Swift sketch and the
   exact Apple-doc checklist to verify while writing it.
-- `IosPynapliEntry.createGraph(config:installId:keychain:)` — omit `keychain` and you get the
-  documented plaintext fallback; supply it and the session is Keychain-backed.
+- `IosPynapliEntry.createGraph(config:installId:keychain:)` — `keychain` is **required** (SEC-6,
+  2026-12-12): the old optional parameter fell back to plaintext tokens, so a shell that forgot it ran
+  anyway. Now it does not compile without the bridge. The Swift item must use
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and must not be synchronizable (no iCloud Keychain).
 - `SessionTokenCipher.forgetStoredSecret()` (new, default no-op) called from
   `SqlDelightSessionStore.clear()`. **This is load-bearing only on iOS:** the row is a reference, so
   without it sign-out would delete the pointer and orphan the token on the device. Android is
