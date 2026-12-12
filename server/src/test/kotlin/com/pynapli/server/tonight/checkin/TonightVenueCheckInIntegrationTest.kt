@@ -252,6 +252,33 @@ class TonightVenueCheckInIntegrationTest :
             }
         }
 
+        "SEC-5: being near the venue is not enough; only a live, visible check-in of the caller's own session opens the roster" {
+            runBlocking {
+                val world = CheckInWorld(dataSource)
+                val venue = dataSource.insertVenue(VENUE_NAME, VENUE_LAT, VENUE_LON, TonightVenueRules.STATUS_ACTIVE)
+                val viewer = dataSource.member("Vic")
+                val other = dataSource.member("Bea")
+                // Verified, a live session, a fresh location right at the venue, but never checked in.
+                val nearby = dataSource.member("Ned")
+                // Checked in, but still inside their own visibility delay.
+                val late = dataSource.member("Lou")
+                dataSource.liveSession(viewer)
+                dataSource.liveSession(other)
+                dataSource.liveSession(nearby)
+                dataSource.liveSession(late)
+                world.checkIns.checkIn(viewer, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.checkIns.checkIn(other, TonightCheckInRequestDto(venue.toString(), "15"))
+                world.advance(Duration.ofMinutes(36))
+                world.checkIns.checkIn(late, TonightCheckInRequestDto(venue.toString(), "15"))
+
+                fun encode(response: TonightFeedResponseDto) = world.json.encodeToString(TonightFeedResponseDto.serializer(), response)
+                val realEmpty = encode(TonightFeedResponseDto())
+                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.any { it.person.userId == other.toString() })
+                assertEquals(realEmpty, encode(world.checkIns.roster(nearby, venue.toString())), "near the venue without a check-in")
+                assertEquals(realEmpty, encode(world.checkIns.roster(late, venue.toString())), "checked in, still inside the delay")
+            }
+        }
+
         "the roster drops blocks both ways, hides, unverified, incognito and restricted owners, and non-mutual matches" {
             runBlocking {
                 val world = CheckInWorld(dataSource)
