@@ -468,9 +468,9 @@ Current implementation:
   A void that arrives before the app submitted the token is ignored (`PURCHASE_NOT_LINKED`, nothing
   to claw back). The later submission is then refused only if Google's `products.get` reports
   `purchaseState` 1 (canceled) for a refunded purchase: the verifier credits only `purchaseState` 0
-  and treats 1 as invalid. **Unverified:** Google's ProductPurchase reference names 1 "Canceled" but
-  does not say a refund or chargeback sets it; if it stays 0, a purchase refunded before its first
-  submission would still be credited. Open until checked against a real refund in Play Console
+  and treats 1 as invalid. **Unverified:** we have not checked Google's ProductPurchase reference or
+  a real refund to confirm that a refund or chargeback sets `purchaseState` 1; if it stays 0, a
+  purchase refunded before its first submission would still be credited. Open until checked against a real refund in Play Console
   testing; the fix then is to record ignored one-time voids (token, order id) and refuse to credit
   them.
   Open: a quantity-based partial refund (`refundType` 2)
@@ -757,12 +757,18 @@ Server-authoritative entitlements:
   subscription or claws back a one-time purchase, the server queries the Voided Purchases API
   (`purchases.voidedpurchases.list`, `type=1`, from a day before the event, at most 30 days back) for
   the token and order id. Google unavailable: the event is marked `retry` and answered 503 so Pub/Sub
-  redelivers. Not listed: Google documents no delay between the RTDN and the API listing the void,
-  so while the notification's event time is less than 3 days old
-  (`PlayStoreRtdnProcessor.VOID_CONFIRMATION_RETRY_WINDOW`) it is answered 503 the same way
-  (`retry`, `VOIDED_PURCHASE_NOT_LISTED_YET`) and Pub/Sub redelivers with backoff; after that, or
-  with no event time, it is ignored with a WARN (`VOIDED_PURCHASE_NOT_CONFIRMED`). Quota: 6000
-  queries a day.
+  redelivers. Not listed: we have not verified how soon the API lists a void after the RTDN, so
+  while the notification's event time is less than 3 days old
+  (`PlayStoreRtdnProcessor.VOID_CONFIRMATION_RETRY_WINDOW`; up to 5 minutes in the future is
+  tolerated as clock skew) it is answered 503 the same way (`retry`,
+  `VOIDED_PURCHASE_NOT_LISTED_YET`) and Pub/Sub redelivers; after that, with no event time, or with
+  one further in the future, it is ignored with a WARN (`VOIDED_PURCHASE_NOT_CONFIRMED`). Quota: 6000
+  queries a day, so the push subscription needs an exponential-backoff retry policy (ops below).
+- **Ops: the RTDN push subscription's retry policy.** Configure the Pub/Sub push subscription with
+  exponential backoff (for example 10 s minimum, 600 s maximum), message retention of at least 3
+  days (the default 7 is fine) and no dead-letter topic that gives up sooner. Immediate redelivery of
+  a few unlisted voids for 3 days could spend the 6000-a-day Voided Purchases quota and stall every
+  refund.
 - **Ops: the Voided Purchases API needs its own Play Console permission.** The Play API service
   account must hold "View financial data, orders, and cancellation survey responses" (Play Console >
   Users and permissions; confirm the exact name against Google's voidedpurchases docs when

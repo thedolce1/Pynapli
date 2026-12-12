@@ -139,6 +139,16 @@ revoked or clawed back, so without the permission the lookup answers 401/403, th
 ERROR ("service account lacks voided-purchases permission"), the RTDN retries until Pub/Sub drops
 it, and no refund is ever applied. `docs/PATH_TO_TESTERS.md` A12.
 
+Give the RTDN Pub/Sub push subscription an exponential-backoff retry policy and at least 3 days'
+retention, with no dead-letter topic that gives up sooner. A void the API does not list yet is
+answered 503 for 3 days from its event time; immediate redelivery could spend the 6000-a-day Voided
+Purchases quota:
+
+```bash
+gcloud pubsub subscriptions update PLAY_RTDN_SUBSCRIPTION \
+  --min-retry-delay=10s --max-retry-delay=600s --message-retention-duration=7d --project PROJECT_ID
+```
+
 ### Admin MFA and roles (founder ops, required: staging and production will not boot without them)
 
 The admin API is one shared token plus a self-declared admin id. Since SEC-2 the server refuses to

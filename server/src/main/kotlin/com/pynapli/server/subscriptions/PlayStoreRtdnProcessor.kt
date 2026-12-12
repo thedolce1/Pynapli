@@ -299,10 +299,11 @@ internal class PlayStoreRtdnProcessor(
     /**
      * Asks Google whether the purchase was really voided. Null when confirmed (go on); otherwise the
      * result to return: Google unavailable marks the event for retry and throws (Pub/Sub redelivers),
-     * and a void Google doesn't know is never acted on. Google does not promise the Voided Purchases
+     * and a void Google doesn't know is never acted on. We have not verified that the Voided Purchases
      * API lists a void the moment the RTDN is sent, so while the notification is younger than
      * [VOID_CONFIRMATION_RETRY_WINDOW] an unlisted void is retried the same way (Pub/Sub redelivers with
-     * backoff); after that, or with no event time to bound it, it is ignored with a WARN.
+     * backoff); after that, with no event time, or with one too far in the future to bound the retry,
+     * it is ignored with a WARN.
      */
     private suspend fun confirmVoidWithGoogle(
         envelope: PlayStoreRtdnEnvelope,
@@ -325,7 +326,9 @@ internal class PlayStoreRtdnProcessor(
             is PlayStoreVoidedPurchaseLookup.Voided -> null
             PlayStoreVoidedPurchaseLookup.NotVoided -> {
                 val reportedAt = envelope.eventTime
-                if (reportedAt != null && Duration.between(reportedAt, now) < VOID_CONFIRMATION_RETRY_WINDOW) {
+                // A time more than a few minutes ahead (beyond clock skew) can't bound a retry: given up.
+                val age = reportedAt?.let { Duration.between(it, now) }
+                if (age != null && age >= MAX_EVENT_CLOCK_SKEW.negated() && age < VOID_CONFIRMATION_RETRY_WINDOW) {
                     repository.updatePlayStoreRtdnEventStatus(
                         messageId = envelope.messageId,
                         processingStatus = "retry",
@@ -375,10 +378,13 @@ internal class PlayStoreRtdnProcessor(
 
         /**
          * SEC-4: how long after its event time a voided-purchase RTDN that the Voided Purchases API does
-         * not list yet keeps being retried (Pub/Sub redelivers with backoff) before it is ignored. Google
-         * documents no listing delay; 3 days is well inside Pub/Sub's default 7-day retention.
+         * not list yet keeps being retried (Pub/Sub redelivers with backoff) before it is ignored. The
+         * API's listing delay is unverified; 3 days is well inside Pub/Sub's default 7-day retention.
          */
         val VOID_CONFIRMATION_RETRY_WINDOW: Duration = Duration.ofDays(3)
+
+        /** How far ahead of the server clock an RTDN event time may be and still bound a retry. */
+        val MAX_EVENT_CLOCK_SKEW: Duration = Duration.ofMinutes(5)
 
         fun isLatestOrder(
             voidedOrderId: String?,

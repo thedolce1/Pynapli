@@ -276,7 +276,7 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                     statement.setString(2, voidedOrderId)
                     statement.setInt(3, purchase.quantity - owed)
                     statement.setInt(4, owed)
-                    statement.setObject(5, grantId)
+                    if (grantId == null) statement.setNull(5, java.sql.Types.OTHER) else statement.setObject(5, grantId)
                     statement.setString(6, purchaseToken)
                     statement.executeUpdate()
                 }

@@ -42,18 +42,21 @@ class PlayStoreAccountBinding(
     /**
      * False only when a purchase verified with [presentedAccountId] carries another account's id. A
      * verifier that never reports account identifiers (the local sandbox) is not checked. An absent id
-     * is accepted (first claim wins, enforced by the caller's storage) and counted; [context] names the
-     * path for the log line ("subscription", "product", "sync").
+     * is accepted (first claim wins, enforced by the caller's storage). Only a member's own submission
+     * ([countAbsent], the submit paths) logs and counts it, so sync and RTDN re-verifications of the
+     * same purchase don't inflate the count; [context] names the path for the log line.
      */
     fun accepts(
         userId: UUID,
         presentedAccountId: String?,
         verifierReportsAccountIds: Boolean,
         context: String = "purchase",
+        countAbsent: Boolean = true,
     ): Boolean {
         if (!verifierReportsAccountIds) return true
         val presented = presentedAccountId?.trim()?.takeIf { it.isNotEmpty() }
         if (presented == null) {
+            if (!countAbsent) return true
             val count = absentIdentifierCount.incrementAndGet()
             logger.info("Play purchase verified without an obfuscatedAccountId; first claim wins: path={} seen={}", context, count)
             return true

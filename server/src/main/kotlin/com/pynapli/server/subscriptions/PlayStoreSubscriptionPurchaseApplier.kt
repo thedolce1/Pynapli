@@ -36,6 +36,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 presentedAccountId = purchase.obfuscatedExternalAccountId,
                 verifierReportsAccountIds = verifierReportsAccountIds,
                 context = "sync",
+                countAbsent = false,
             )
         ) {
             return false

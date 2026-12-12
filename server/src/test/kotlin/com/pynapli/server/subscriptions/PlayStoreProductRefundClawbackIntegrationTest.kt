@@ -192,8 +192,10 @@ class PlayStoreProductRefundClawbackIntegrationTest {
             assertEquals("VOIDED_PURCHASE_NOT_CONFIRMED", result.errorCode)
             assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
 
-            // No event time to bound a retry: also given up.
+            // No event time, or one far in the future, can't bound a retry: also given up.
             assertEquals("VOIDED_PURCHASE_NOT_CONFIRMED", void("refund-likes-token-0007").errorCode)
+            val future = Instant.now().plus(Duration.ofDays(1))
+            assertEquals("VOIDED_PURCHASE_NOT_CONFIRMED", void("refund-likes-token-0007", eventTime = future).errorCode)
             assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
         }
 
