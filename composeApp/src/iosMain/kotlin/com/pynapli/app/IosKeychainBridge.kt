@@ -11,7 +11,8 @@ package com.pynapli.app
  * and see `KeychainSessionTokenCipher` for the rationale and the full checklist:
  *
  * ```swift
- * // kSecClassGenericPassword, fixed service + account, AfterFirstUnlockThisDeviceOnly.
+ * // kSecClassGenericPassword, fixed service + account, AfterFirstUnlockThisDeviceOnly, and
+ * // kSecAttrSynchronizable = false (never synced to iCloud Keychain).
  * // SecItemAdd returns errSecDuplicateItem instead of overwriting -> fall back to SecItemUpdate,
  * // or a second sign-in keeps the first session's token.
  * // read must return nil on errSecItemNotFound, never throw.

@@ -129,7 +129,7 @@ class NotificationServiceTest {
                     userId,
                     RegisterPushDeviceRequestDto(
                         platform = " Android ",
-                        deviceToken = " 1234567890abcdef ",
+                        deviceToken = " 1234567890abcdef ", // gitleaks:allow
                         appVersion = "0.1.0",
                         locale = "en-CA",
                         timezone = "America/Toronto",
@@ -153,7 +153,7 @@ class NotificationServiceTest {
                 assertFailsWith<NotificationException> {
                     service.registerPushDevice(
                         userId,
-                        RegisterPushDeviceRequestDto(platform = "web", deviceToken = "1234567890abcdef"),
+                        RegisterPushDeviceRequestDto(platform = "web", deviceToken = "1234567890abcdef"), // gitleaks:allow
                     )
                 }
             val tokenError =
@@ -479,7 +479,7 @@ private class InMemoryNotificationRepository(
         notificationIdFactory: () -> UUID,
     ): NotificationOutboxRecord? {
         if (failOutboxWrites) throw java.sql.SQLException("check constraint violated")
-        if (outbox.any { it.idempotencyKey == notification.idempotencyKey }) return null
+        if (outbox.any { it.idempotencyKey == notification.idempotencyKey }) return null // gitleaks:allow
         outbox.add(notification)
         return NotificationOutboxRecord(
             notificationId = notificationIdFactory(),

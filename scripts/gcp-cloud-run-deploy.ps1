@@ -31,7 +31,12 @@
     # SEC-4: the HMAC key behind Play obfuscatedAccountIds. Production-like servers refuse to boot without
     # it (PLAY_STORE_ACCOUNT_ID_KEY_REQUIRED). Never rotate: stored purchases are bound to ids derived from it.
     [string]$PlayStoreAccountIdKeySecretName = "",
+    # SEC-6: rediss://HOST:PORT with no password in it (production-like servers refuse plain redis:// and
+    # an inline password). The Memorystore AUTH string and its server CA certificate come from Secret
+    # Manager: PYNAPLI_REDIS_PASSWORD and PYNAPLI_REDIS_TLS_CA_CERT.
     [string]$RedisUrl = "",
+    [string]$RedisPasswordSecretName = "",
+    [string]$RedisTlsCaCertSecretName = "",
     [string]$VpcConnector = "",
     [string]$ServiceAccount = "",
     [int]$MinInstances = 0,
@@ -72,11 +77,25 @@ if ($productionLike) {
         AdminMfaSecretsSecretName = $AdminMfaSecretsSecretName
         PlayStoreAccountIdKeySecretName = $PlayStoreAccountIdKeySecretName
         RedisUrl = $RedisUrl
+        RedisPasswordSecretName = $RedisPasswordSecretName
+        # Memorystore's server CA is not in the JVM trust store; the server refuses to boot without it.
+        RedisTlsCaCertSecretName = $RedisTlsCaCertSecretName
+        ServiceAccount = $ServiceAccount
     }
     $missing = @($requiredValues.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
     if ($missing.Count -gt 0) {
         throw "Missing required production-like deployment values: $($missing -join ', ')."
     }
+    if (-not $RedisUrl.Trim().ToLowerInvariant().StartsWith("rediss://")) {
+        throw "RedisUrl must be rediss:// (TLS) for $Environment; the server refuses plain redis:// (REDIS_TLS_REQUIRED)."
+    }
+}
+
+# SEC-6 (#52): the API runs as a least-privilege account (infra/cloud-run/README.md step 7), never as the
+# Firebase Admin SDK account, whose project-wide Firebase rights a server compromise would inherit, nor as
+# the default Compute Engine or App Engine account (SEC-6 review), which often hold project Editor.
+if ($ServiceAccount -match 'firebase-adminsdk|-compute@developer\.gserviceaccount\.com$|@appspot\.gserviceaccount\.com$') {
+    throw "Refusing to run Cloud Run as a broad default or Firebase Admin SDK service account ($ServiceAccount). Use the pynapli-api runtime account."
 }
 
 $envVars = @(
@@ -156,6 +175,13 @@ if (-not [string]::IsNullOrWhiteSpace($AdminMfaSecretsSecretName)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($PlayStoreAccountIdKeySecretName)) {
     $secretVars += "PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY=${PlayStoreAccountIdKeySecretName}:latest"
+}
+if (-not [string]::IsNullOrWhiteSpace($RedisPasswordSecretName)) {
+    $secretVars += "PYNAPLI_REDIS_PASSWORD=${RedisPasswordSecretName}:latest"
+}
+# A PEM holds no commas, so it is safe in the comma-joined flag; it is a secret only to keep it versioned.
+if (-not [string]::IsNullOrWhiteSpace($RedisTlsCaCertSecretName)) {
+    $secretVars += "PYNAPLI_REDIS_TLS_CA_CERT=${RedisTlsCaCertSecretName}:latest"
 }
 
 $deployArgs = @(

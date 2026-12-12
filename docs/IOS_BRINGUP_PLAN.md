@@ -102,7 +102,8 @@ final class AppState {
         let config = PynapliConfig(apiBaseUrl: "https://api.pynapli.com",
                                    websocketBaseUrl: "wss://api.pynapli.com",
                                    environment: .prod)
-        graph = IosPynapliEntry.shared.createGraph(config: config, installId: KeychainInstallId.value())
+        graph = IosPynapliEntry.shared.createGraph(config: config, installId: KeychainInstallId.value(),
+                                                   keychain: KeychainStore.bridge)  // required (SEC-6)
         // Before the first startRealtime(): it sets graph.onSilentLocationFixWanted (step 4, LOC-1).
         locationBridge = LocationBridge(graph: graph)
     }
@@ -173,16 +174,19 @@ store rather than custom cryptography.
 #### Kotlin side DONE 2026-07-29 — Swift side still open
 
 The seam is now written, compiled by `compileKotlinIosSimulatorArm64`, and unit-tested where it can
-execute. **The blocker is still open**: nothing calls the Keychain yet, so an unwired build stores
-tokens in plaintext.
+execute. **The blocker is still open**: nothing calls the Keychain yet. Since SEC-6 (2026-12-12) an
+unwired shell no longer runs with plaintext tokens: it does not compile, because `createGraph` requires
+the bridge. So step 2's first run needs a `KeychainStore` (even a first draft) before it can launch.
 
 - `KeychainSessionTokenCipher` (`:shared` iosMain) — takes `read`/`write`/`delete` from the shell.
   `encrypt` writes and returns the sentinel `kc1`; `decrypt` returns the payload for `kc1` and null
   for anything else; `forgetStoredSecret()` deletes on sign-out.
 - `IosKeychainBridge` (`:composeApp` iosMain) — the shell's hand-off, plus a Swift sketch and the
   exact Apple-doc checklist to verify while writing it.
-- `IosPynapliEntry.createGraph(config:installId:keychain:)` — omit `keychain` and you get the
-  documented plaintext fallback; supply it and the session is Keychain-backed.
+- `IosPynapliEntry.createGraph(config:installId:keychain:)` — `keychain` is **required** (SEC-6,
+  2026-12-12): the old optional parameter fell back to plaintext tokens, so a shell that forgot it ran
+  anyway. Now it does not compile without the bridge. The Swift item must use
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and must not be synchronizable (no iCloud Keychain).
 - `SessionTokenCipher.forgetStoredSecret()` (new, default no-op) called from
   `SqlDelightSessionStore.clear()`. **This is load-bearing only on iOS:** the row is a reference, so
   without it sign-out would delete the pointer and orphan the token on the device. Android is

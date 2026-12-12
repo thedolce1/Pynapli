@@ -3,6 +3,10 @@ package com.pynapli.server.config
 import com.pynapli.server.admin.ADMIN_ROLE_OPERATOR
 import com.pynapli.server.admin.ADMIN_ROLE_SENIOR
 import com.pynapli.server.admin.AdminTotp
+import io.lettuce.core.RedisURI
+import io.lettuce.core.SslVerifyMode
+import java.net.URI
+import java.security.cert.CertificateFactory
 
 data class ServerConfigIssue(
     val code: String,
@@ -203,6 +207,7 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         code = "REDIS_URL_NOT_PRODUCTION_SAFE",
         message = "Production-like environments must not use the local Docker Redis URL.",
     )
+    validateRedisTransport(config)
     require(
         condition = config.appCheckEnforced,
         code = "APP_CHECK_ENFORCEMENT_REQUIRED",
@@ -384,6 +389,52 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
         message = "Production-like environments must not enable API profiling (PYNAPLI_API_PROFILING_ENABLED).",
     )
 }
+
+/**
+ * SEC-6 (#57): Redis holds rate-limit counters, presence, sessions' revocation fan-out and sign-in
+ * nonces, so anything else on the VPC must not be able to read or reset it. Staging/production need
+ * TLS with peer verification (`rediss://`, never `verifyPeer=NONE`) and AUTH, with the password in
+ * PYNAPLI_REDIS_PASSWORD (a secret) rather than in the URL (a plain env var and a workflow input).
+ * A CA certificate, when given, must parse, or every connection would fail its handshake at runtime.
+ */
+private fun MutableList<ServerConfigIssue>.validateRedisTransport(config: ServerConfig) {
+    val uri = runCatching { RedisURI.create(config.redisUrl) }.getOrNull()
+    require(
+        condition = uri != null && uri.isSsl && uri.verifyMode != SslVerifyMode.NONE,
+        code = "REDIS_TLS_REQUIRED",
+        message = "Production-like environments need PYNAPLI_REDIS_URL to be rediss:// with peer verification (not verifyPeer=NONE).",
+    )
+    require(
+        condition = runCatching { URI(config.redisUrl).rawUserInfo }.getOrNull().isNullOrEmpty(),
+        code = "REDIS_URL_CREDENTIALS_FORBIDDEN",
+        message = "Keep the Redis password out of PYNAPLI_REDIS_URL; put it in PYNAPLI_REDIS_PASSWORD (a Secret Manager secret).",
+    )
+    require(
+        condition = !config.redisPassword.isNullOrBlank(),
+        code = "REDIS_AUTH_REQUIRED",
+        message = "Production-like environments need Redis AUTH: set PYNAPLI_REDIS_PASSWORD (the Memorystore AUTH string).",
+    )
+    // SEC-6 review: Memorystore signs with a per-instance Google-managed CA the JVM trust store doesn't
+    // hold, so without it every connection fails PKIX validation inside RedisCache's eager connect, a
+    // boot crash with no config issue code. Required, never "fall back to the JVM trust store".
+    requireNonBlank(
+        value = config.redisTlsCaCertPem,
+        code = "REDIS_TLS_CA_CERT_REQUIRED",
+        message = "Production-like environments need PYNAPLI_REDIS_TLS_CA_CERT: the Memorystore server CA (PEM), from Secret Manager.",
+    )
+    config.redisTlsCaCertPem?.takeIf { it.isNotBlank() }?.let { pem ->
+        require(
+            condition = pem.isParsableX509Pem(),
+            code = "REDIS_TLS_CA_CERT_INVALID",
+            message = "PYNAPLI_REDIS_TLS_CA_CERT must be one or more PEM X.509 certificates.",
+        )
+    }
+}
+
+private fun String.isParsableX509Pem(): Boolean =
+    runCatching {
+        CertificateFactory.getInstance("X.509").generateCertificates(byteInputStream()).isNotEmpty()
+    }.getOrDefault(false)
 
 /**
  * SEC-2: the shared admin token alone must never be enough. Staging/production refuse to boot unless

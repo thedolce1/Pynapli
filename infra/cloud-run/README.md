@@ -66,10 +66,18 @@ The first Flyway migration runs `CREATE EXTENSION IF NOT EXISTS postgis;`.
 
 ```bash
 gcloud sql instances create pynapli-postgres --database-version=POSTGRES_16 \
-  --region=us-central1 --tier=db-custom-1-3840 --storage-size=10GB --project PROJECT_ID
+  --region=us-central1 --tier=db-custom-1-3840 --storage-size=10GB \
+  --backup-start-time=03:00 --enable-point-in-time-recovery --deletion-protection \
+  --project PROJECT_ID
 gcloud sql databases create pynapli_staging --instance=pynapli-postgres --project PROJECT_ID
 gcloud sql users create pynapli --instance=pynapli-postgres --password='STRONG_DB_PASSWORD' --project PROJECT_ID
 ```
+
+SEC-6 (#58): point-in-time recovery bounds data loss to minutes rather than the last daily backup, and
+deletion protection stops one mistaken `gcloud sql instances delete`. For an instance that already
+exists: `gcloud sql instances patch pynapli-postgres --enable-point-in-time-recovery
+--deletion-protection --project PROJECT_ID`. Before production, run and write down one restore drill
+(clone to a point in time, point a scratch server at it). (SEC-6: confirm each flag against the current `gcloud` reference when you run it.)
 
 The server reaches Cloud SQL through the Java PostgreSQL socket factory:
 
@@ -89,20 +97,43 @@ same region and VPC.
 gcloud compute networks vpc-access connectors create pynapli-staging-connector \
   --region=us-central1 --range=10.8.0.0/28 --project PROJECT_ID
 gcloud redis instances create pynapli-redis --size=1 --region=us-central1 \
-  --redis-version=redis_7_0 --project PROJECT_ID
-gcloud redis instances describe pynapli-redis --region=us-central1 --project PROJECT_ID --format='value(host)'
+  --redis-version=redis_7_0 --enable-auth --transit-encryption-mode=SERVER_AUTHENTICATION \
+  --project PROJECT_ID
+gcloud redis instances describe pynapli-redis --region=us-central1 --project PROJECT_ID \
+  --format='value(host,port)'
+# The AUTH string and the server CA certificate, each into its own secret (step 6):
+gcloud redis instances get-auth-string pynapli-redis --region=us-central1 --project PROJECT_ID
+gcloud redis instances describe pynapli-redis --region=us-central1 --project PROJECT_ID \
+  --format='value(serverCaCerts[0].cert)'
 ```
 
-Then `PYNAPLI_REDIS_URL=redis://MEMORYSTORE_PRIVATE_IP:6379`.
+Then `PYNAPLI_REDIS_URL=rediss://MEMORYSTORE_PRIVATE_IP:PORT` (`rediss`, TLS; with in-transit encryption
+Memorystore serves TLS on its own port, 6378 at the time of writing: use the port `describe` prints),
+with **no password in the URL**. SEC-6 (#57): staging and production refuse to start on plain
+`redis://` (`REDIS_TLS_REQUIRED`), on `verifyPeer=NONE`, without `PYNAPLI_REDIS_PASSWORD`
+(`REDIS_AUTH_REQUIRED`) or with a password in the URL (`REDIS_URL_CREDENTIALS_FORBIDDEN`). The AUTH
+string goes in the `pynapli-staging-redis-auth` secret and the CA PEM in `pynapli-staging-redis-ca`
+(`PYNAPLI_REDIS_TLS_CA_CERT`), so the server trusts exactly that CA. The CA is required too
+(`REDIS_TLS_CA_CERT_REQUIRED`): Memorystore signs with a per-instance CA the JVM trust store doesn't
+hold, so without it every connection would fail the TLS handshake at boot. Transit encryption can only be
+chosen when the instance is created: an instance made without it must be recreated. If the handshake
+fails on hostname verification (the certificate may not name the private IP), append
+`?verifyPeer=CA` to the URL, which still checks the chain against the pinned CA; `NONE` is refused.
+(SEC-6: confirm each flag against the current `gcloud` reference when you run it.)
 
 ## Step 5: Cloud Storage media bucket
 
 ```bash
 gcloud storage buckets create gs://pynapli-staging-media --location=us-central1 \
-  --uniform-bucket-level-access --project PROJECT_ID
+  --uniform-bucket-level-access --public-access-prevention --project PROJECT_ID
 ```
 
-## Step 6: Secret Manager (12 secrets)
+SEC-6 (#58): public-access prevention makes a stray `allUsers` / `allAuthenticatedUsers` grant fail
+instead of publishing every private photo. Media is only ever read through signed URLs, which it does
+not affect. Existing bucket (and the data-export bucket, if separate):
+`gcloud storage buckets update gs://BUCKET --public-access-prevention`. (SEC-6: confirm each flag against the current `gcloud` reference when you run it.)
+
+## Step 6: Secret Manager (14 secrets)
 
 Values must be strong and unique per environment (`openssl rand -base64 32`). The media signer JSON
 is a service-account key with signing rights for the bucket: the current GCS V4 signing code needs it
@@ -125,6 +156,9 @@ printf 'founder:senior' | gcloud secrets create pynapli-staging-admin-roles --da
 printf 'founder:BASE32_TOTP_SECRET' | gcloud secrets create pynapli-staging-admin-mfa-secrets --data-file=- --project PROJECT_ID
 # SEC-4: key for Play obfuscatedAccountIds (binds each Play purchase to the buying account). Never rotate.
 openssl rand -base64 32 | gcloud secrets create pynapli-staging-play-store-account-id-key --data-file=- --project PROJECT_ID
+# SEC-6: Memorystore AUTH string and server CA (step 4). Never put the AUTH string in PYNAPLI_REDIS_URL.
+printf '%s' 'MEMORYSTORE_AUTH_STRING' | gcloud secrets create pynapli-staging-redis-auth --data-file=- --project PROJECT_ID
+gcloud secrets create pynapli-staging-redis-ca --data-file=path/to/memorystore-server-ca.pem --project PROJECT_ID
 ```
 
 ### Google Play verification service account (founder ops, SEC-4)
@@ -185,10 +219,50 @@ Startup names what is missing: `ADMIN_MFA_ENFORCEMENT_REQUIRED`, `ADMIN_ROLES_RE
 gcloud iam service-accounts create pynapli-api --project PROJECT_ID
 ```
 
+SEC-6 (#52): Cloud Run must run as this account. Never use the Firebase Admin SDK account
+(`firebase-adminsdk-*`): it has project-wide Firebase admin rights (Auth, Remote Config, App Check,
+Hosting, FCM to every device), which any server compromise would inherit through the metadata server.
+The deploy script refuses it, and the staging workflow has no default for the account. Nor the
+default Compute Engine account (`PROJECT_NUMBER-compute@developer.gserviceaccount.com`) or the App
+Engine default account (`PROJECT_ID@appspot.gserviceaccount.com`), which usually hold the broad Editor
+role: the script refuses those too (SEC-6 review).
+
 Grant (one `add-iam-policy-binding` per role): `roles/cloudsql.client`,
 `roles/secretmanager.secretAccessor`, `roles/storage.objectAdmin` (scoped to the media bucket), and
 `roles/firebasecloudmessaging.admin` so ADC covers push. No JSON key: the org policy blocks key
 creation, and ADC comes from the attached service account.
+
+### GitHub Actions deploy identity (founder ops, SEC-6 review)
+
+The Deploy Staging API and Staging Tester APK workflows sign in to GCP with GitHub's OIDC token
+through Workload Identity Federation (secrets `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_CI_SERVICE_ACCOUNT`).
+Both are `workflow_dispatch`, which runs on whatever branch the dispatcher picks, and that branch's
+copy of the workflow (or of a Gradle build script) could ask for the token. Two gates, both needed:
+
+1. **GitHub environment `staging`** (Settings > Environments > New environment, named exactly
+   `staging`): deployment branches and tags = **Selected branches**, `main` only; **Required
+   reviewers** = the founder. Both deploy jobs declare `environment: staging`. Create and protect it
+   before the first run: GitHub creates a missing environment on first use with no protection at all.
+2. **Provider attribute condition** on this repository AND `refs/heads/main`, so a token minted for any
+   other ref is refused by Google even if the environment were misconfigured. Confirm every flag
+   against the current `gcloud iam workload-identity-pools` reference before running:
+
+```bash
+gcloud iam workload-identity-pools create github --location=global --project PROJECT_ID
+gcloud iam workload-identity-pools providers create-oidc github-main \
+  --location=global --workload-identity-pool=github --project PROJECT_ID \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository=='OWNER/REPO' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding CI_SERVICE_ACCOUNT_EMAIL --project PROJECT_ID \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/OWNER/REPO"
+```
+
+`OWNER/REPO` is the GitHub repository (e.g. `owner/PynapliMVP`). An existing provider gets the
+condition with `providers update-oidc ... --attribute-condition=...`. With `environment:` set, the
+token's `sub` becomes `repo:OWNER/REPO:environment:staging` (GitHub's documented format; confirm),
+so never bind on `sub` with a branch in it; the `ref` claim is still `refs/heads/main`.
 
 ## Step 8: deploy the API
 
@@ -218,7 +292,9 @@ creation, and ADC comes from the attached service account.
   -AdminRolesSecretName pynapli-staging-admin-roles `
   -AdminMfaSecretsSecretName pynapli-staging-admin-mfa-secrets `
   -PlayStoreAccountIdKeySecretName pynapli-staging-play-store-account-id-key `
-  -RedisUrl redis://MEMORYSTORE_PRIVATE_IP:6379 `
+  -RedisUrl rediss://MEMORYSTORE_PRIVATE_IP:6378 `
+  -RedisPasswordSecretName pynapli-staging-redis-auth `
+  -RedisTlsCaCertSecretName pynapli-staging-redis-ca `
   -VpcConnector pynapli-staging-connector `
   -ServiceAccount pynapli-api@PROJECT_ID.iam.gserviceaccount.com
 ```
@@ -258,8 +334,10 @@ Silent defaults to set on purpose:
 - [ ] `PYNAPLI_DATABASE_MAX_POOL_SIZE` / `PYNAPLI_DATABASE_MIN_IDLE`: instance count multiplies
   connections against the Cloud SQL limit.
 
-Rejected in staging and production: `PYNAPLI_API_PROFILING_ENABLED=true` (SEC-2), and missing admin
-MFA or roles (see "Admin MFA and roles" above).
+Rejected in staging and production: `PYNAPLI_API_PROFILING_ENABLED=true` (SEC-2), missing admin
+MFA or roles (see "Admin MFA and roles" above), and Redis without TLS, AUTH or its CA certificate
+(SEC-6, step 4). `PYNAPLI_REDIS_RATE_LIMIT_TIMEOUT_MS` (default 500) bounds each rate-limit wait on
+Redis; past it the per-IP sign-in limits are answered in-process on that replica.
 
 Rejected outright in production: `PYNAPLI_DEV_STORE_PURCHASES_ENABLED`,
 `PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`, `PYNAPLI_MEDIA_DEV_AUTO_APPROVE_UPLOADS`,
@@ -277,7 +355,12 @@ Email: with no email provider wired, nobody can create an account (sign-up answe
 ## Step 10: domain, PWA, site
 
 - [ ] Map **`api.pynapli.com`** to the Cloud Run service (Cloud Run → Manage custom domains, or a load
-  balancer). TLS is provisioned for you.
+  balancer). TLS is provisioned for you. **Client IP (SEC-6):** per-IP sign-in limits trust
+  `PYNAPLI_TRUSTED_PROXY_HOPS` entries from the end of X-Forwarded-For (default 1, right for Cloud Run
+  alone and for domain mapping). With an external HTTPS load balancer in front, set it to 2 **and**
+  redeploy with `--ingress=internal-and-cloud-load-balancing`; with 2 and open ingress, callers of the
+  `*.run.app` URL could choose their own address. Confirm the hop count against Google's load balancer
+  docs for the topology you pick.
 - [ ] PWA: leave `window.__PYNAPLI_API_BASE__ = null` (uses `api.pynapli.com`) or set the API URL;
   build `webApp/build/dist/wasmJs/productionExecutable`; deploy to **`app.pynapli.com`** (a second
   Firebase Hosting site, SPA rewrite to `index.html`). Give that site the response headers in

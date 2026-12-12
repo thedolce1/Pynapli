@@ -7,6 +7,8 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.plugins.cors.routing.CORS
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 
 /**
  * CORS for browser clients (the web PWA). Native mobile clients are unaffected — CORS
@@ -46,6 +48,12 @@ fun Application.configureHTTP(allowedOrigins: List<String> = emptyList()) {
 /**
  * Baseline security headers on every response. The API serves JSON only, so the browser may not
  * sniff types, frame it, or send referrers. HSTS is set outside local (local runs plain HTTP).
+ *
+ * SEC-6 (#63): responses are `Cache-Control: no-store`, so profiles, messages and short-lived signed
+ * media URLs are not kept in a shared device's browser cache or by an intermediary. The one exception
+ * is the local/demo media download (GET under [LOCAL_MEDIA_DOWNLOAD_PREFIX]): it serves image bytes
+ * behind a short-lived signature and keeps its previous caching. Production media is served by GCS or
+ * the CDN, never by these routes.
  */
 fun Application.configureSecurityHeaders(environment: String) {
     val sendHsts = environment != "local"
@@ -55,6 +63,12 @@ fun Application.configureSecurityHeaders(environment: String) {
                 call.response.headers.append("X-Content-Type-Options", "nosniff", safeOnly = false)
                 call.response.headers.append("X-Frame-Options", "DENY", safeOnly = false)
                 call.response.headers.append("Referrer-Policy", "no-referrer", safeOnly = false)
+                val isLocalMediaDownload =
+                    call.request.httpMethod == HttpMethod.Get && call.request.path().startsWith(LOCAL_MEDIA_DOWNLOAD_PREFIX)
+                if (!isLocalMediaDownload) {
+                    call.response.headers.append(HttpHeaders.CacheControl, "no-store", safeOnly = false)
+                    call.response.headers.append(HttpHeaders.Pragma, "no-cache", safeOnly = false)
+                }
                 if (sendHsts) {
                     call.response.headers.append("Strict-Transport-Security", "max-age=31536000; includeSubDomains", safeOnly = false)
                 }
@@ -62,3 +76,6 @@ fun Application.configureSecurityHeaders(environment: String) {
         },
     )
 }
+
+/** The local/demo signed media download routes (MediaRoutes), the only responses left cacheable. */
+internal const val LOCAL_MEDIA_DOWNLOAD_PREFIX = "/v1/media/uploads/local/"

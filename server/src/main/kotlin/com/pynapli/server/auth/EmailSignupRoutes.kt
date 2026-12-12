@@ -1,6 +1,8 @@
 package com.pynapli.server.auth
 
 import com.pynapli.server.safety.clientIp
+import com.pynapli.server.safety.isNettyCall
+import com.pynapli.server.safety.socketPeerInetAddress
 import com.pynapli.shared.network.dto.DevSignupCodeDto
 import com.pynapli.shared.network.dto.DevSignupCodeRequestDto
 import com.pynapli.shared.network.dto.EmailSignupCodeResentDto
@@ -11,14 +13,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
-import io.ktor.server.netty.NettyApplicationRequest
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
-import io.ktor.server.routing.RoutingCall
-import io.ktor.server.routing.RoutingPipelineCall
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
-import java.net.InetSocketAddress
 
 /**
  * Email sign-up (ONBOARDING_AUTH_SPEC, "Membership privacy"). The sign-up and resend answers are
@@ -139,23 +137,10 @@ internal fun ApplicationCall.isDirectLoopbackRequest(): Boolean {
     )
 }
 
-/**
- * The socket peer's raw address under Netty, or null on another engine (the in-process test engine).
- * `request.local.remoteAddress` is `InetSocketAddress.hostString`, which turns into a host NAME once
- * anything has reverse-resolved the peer: "kubernetes.docker.internal" for 127.0.0.1 on a machine with
- * Docker Desktop's hosts entry, and whatever a remote attacker's own PTR record says ("localhost") for
- * theirs. So the Netty path checks the address bytes and never a name.
- */
 private fun ApplicationCall.socketPeerIsLoopback(): Boolean? {
-    val engineRequest =
-        when (this) {
-            is RoutingCall -> pipelineCall.engineCall.request
-            is RoutingPipelineCall -> engineCall.request
-            else -> request
-        }
-    val nettyRequest = engineRequest as? NettyApplicationRequest ?: return null
-    val address = (nettyRequest.context.channel().remoteAddress() as? InetSocketAddress)?.address ?: return false
-    return address.isLoopbackAddress
+    // Netty: the raw address bytes, never a reverse-resolved name (SEC-4; see socketPeerInetAddress).
+    if (!isNettyCall()) return null
+    return socketPeerInetAddress()?.isLoopbackAddress ?: false
 }
 
 internal fun isDirectLoopbackRequest(

@@ -29,13 +29,12 @@ object IosPynapliEntry {
      * Builds the graph once. Hold the result for the app's lifetime — constructing it twice would
      * open a second SQLDelight connection and a second set of WebSocket clients.
      *
-     * @param keychain the shell's Keychain access. Omitting it leaves session tokens in **plaintext**
-     *   (see [IosAppGraph]) — acceptable for a first bring-up build, never for one a user installs.
+     * @param keychain the shell's Keychain access. Required (SEC-6): there is no plaintext fallback.
      */
     fun createGraph(
         config: PynapliConfig,
         installId: String,
-        keychain: IosKeychainBridge? = null,
+        keychain: IosKeychainBridge,
     ): IosAppGraph =
         IosAppGraph(
             pynapliConfig = config,

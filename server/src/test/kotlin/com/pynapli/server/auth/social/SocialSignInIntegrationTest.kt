@@ -536,7 +536,7 @@ class SocialSignInIntegrationTest {
 
     private fun realAppleClient(subject: String): HttpAppleTokenClient {
         val ecKeys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-        val pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder().encodeToString(ecKeys.private.encoded) + "\n-----END PRIVATE KEY-----"
+        val pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder().encodeToString(ecKeys.private.encoded) + "\n-----END PRIVATE KEY-----" // gitleaks:allow
         val idToken = "e30.${FakeIdentityProvider.b64("""{"sub":"$subject","aud":"${FakeIdentityProvider.APPLE_CLIENT_ID}"}""".toByteArray())}.sig"
         idp.tokenResponse = 200 to """{"refresh_token":"r-late","id_token":"$idToken","token_type":"bearer"}"""
         return HttpAppleTokenClient(
@@ -604,7 +604,7 @@ class SocialSignInIntegrationTest {
     fun theRealAppleClientSignsItsSecretAndSendsWhatAppleDocuments() =
         runBlocking {
             val ecKeys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-            val pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder().encodeToString(ecKeys.private.encoded) + "\n-----END PRIVATE KEY-----"
+            val pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder().encodeToString(ecKeys.private.encoded) + "\n-----END PRIVATE KEY-----" // gitleaks:allow
             val client =
                 HttpAppleTokenClient(
                     teamId = "TEAM123456",

@@ -2,6 +2,7 @@ package com.pynapli.server.safety
 
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -13,6 +14,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Bounded: at most [maxKeys] counters, least recently used evicted first, so a flood of distinct
  * subjects can't grow the heap. Logs once when it takes over and once when Redis is back;
  * [active] and [fallbackChecks] are exported on /metrics.
+ *
+ * [active] is replica-wide state for logs, metrics and the recovery clear. It never tells one request
+ * whether its own check fell back: that comes back from the check itself (SEC-6 review).
  */
 class RateLimitOutageFallback(
     maxKeys: Int = DEFAULT_MAX_KEYS,
@@ -20,26 +24,38 @@ class RateLimitOutageFallback(
 ) {
     val repository = InProcessRateLimitRepository(maxKeys, clock)
 
-    @Volatile
-    var active: Boolean = false
-        private set
+    private val activeFlag = AtomicBoolean(false)
+
+    /** True from the first Redis failure a rate-limit check sees until the next Redis answer. */
+    val active: Boolean get() = activeFlag.get()
 
     private val checks = AtomicLong()
 
     /** Rate-limit checks answered here instead of by Redis, since start. */
     val fallbackChecks: Long get() = checks.get()
 
-    internal fun failedOver(error: Throwable) {
+    /** One check answered in-process; [error] is the Redis failure, or null when seen earlier in the request. */
+    internal fun failedOver(error: Throwable?) {
         checks.incrementAndGet()
-        if (!active) {
-            active = true
-            logger.warn("Redis rate limiting unavailable ({}); using in-process limits on this replica", error.javaClass.simpleName)
+        markUnavailable(error)
+    }
+
+    /**
+     * Redis failed a check that has no fallback (a global ceiling, which fails open). Nothing was answered
+     * here, but the outage is real: [active] and the logs say so, and the next Redis answer clears
+     * whatever the request's remaining checks count in-process.
+     */
+    internal fun markUnavailable(error: Throwable?) {
+        if (activeFlag.compareAndSet(false, true)) {
+            logger.warn(
+                "Redis rate limiting unavailable ({}); using in-process limits on this replica",
+                error?.javaClass?.simpleName ?: "failed earlier in the request",
+            )
         }
     }
 
     internal fun recovered() {
-        if (active) {
-            active = false
+        if (activeFlag.compareAndSet(true, false)) {
             repository.clear()
             logger.info("Redis rate limiting is back; in-process fallback limits dropped")
         }

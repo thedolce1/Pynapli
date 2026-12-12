@@ -1,16 +1,26 @@
 package com.pynapli.server.safety
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 class RateLimitService(
     private val repository: RateLimitRepository,
     private val riskSignalPublisher: RateLimitRiskSignalPublisher? = null,
     /** Answers checks made with `fallbackOnOutage` while [repository] (Redis) is unreachable. */
     val outageFallback: RateLimitOutageFallback = RateLimitOutageFallback(),
+    /**
+     * The longest any check waits on [repository] before it counts as a failure (SEC-6 review). The
+     * Redis repository awaits Lettuce's async API, whose futures never time out on their own, so without
+     * this a Redis that stops answering would hold each request until it reconnected; and sign-in would
+     * wait that long before the in-process fallback took over.
+     */
+    private val redisCallTimeout: Duration = DEFAULT_REDIS_CALL_TIMEOUT,
 ) {
     suspend fun check(
         userId: UUID,
@@ -18,10 +28,12 @@ class RateLimitService(
     ): RateLimitDecision {
         val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
         val counter =
-            repository.increment(
-                key = policy.keyFor(userId),
-                windowSeconds = policy.windowSeconds,
-            )
+            onRedis { store ->
+                store.increment(
+                    key = policy.keyFor(userId),
+                    windowSeconds = policy.windowSeconds,
+                )
+            }
         val decision =
             RateLimitDecision(
                 allowed = counter.count <= policy.limit,
@@ -62,7 +74,7 @@ class RateLimitService(
         action: String,
     ): RateLimitDecision {
         val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
-        val counter = repository.current(policy.keyFor(userId))
+        val counter = onRedis { store -> store.current(policy.keyFor(userId)) }
         val count = counter?.count ?: 0
         return RateLimitDecision(
             allowed = count < policy.limit,
@@ -82,21 +94,50 @@ class RateLimitService(
         subject: String,
         action: String,
         fallbackOnOutage: Boolean = false,
-    ): RateLimitDecision {
+    ): RateLimitDecision = checkSubjectReportingFallback(subject, action, fallbackOnOutage).decision
+
+    /**
+     * [checkSubject], also saying whether THIS call was answered in-process. The request plugin decides
+     * from it, never from the shared [RateLimitOutageFallback.active] flag, which another request can
+     * flip at any moment (SEC-6 review).
+     */
+    internal suspend fun checkSubjectReportingFallback(
+        subject: String,
+        action: String,
+        fallbackOnOutage: Boolean,
+    ): SubjectCheck {
         val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
-        val counter =
+        val answer =
             withOutageFallback(fallbackOnOutage) { store ->
                 store.increment(key = policy.subjectKeyFor(subject), windowSeconds = policy.windowSeconds)
             }
-        return RateLimitDecision(
-            allowed = counter.count <= policy.limit,
-            action = policy.action,
-            count = counter.count,
-            limit = policy.limit,
-            ttlSeconds = counter.ttlSeconds,
-            windowSeconds = policy.windowSeconds,
-        )
+        return SubjectCheck(policy.decisionFor(answer.value), answeredInProcess = answer.inProcess)
     }
+
+    /**
+     * Counts one [action] for [subject] on the in-process [outageFallback] only, without trying Redis:
+     * for a caller that has already seen Redis fail while handling this request (SEC-6, #55), so one
+     * request never waits on a dead Redis more than once. Counted as a fallback check like any other.
+     */
+    internal suspend fun checkSubjectInProcess(
+        subject: String,
+        action: String,
+    ): RateLimitDecision {
+        val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
+        outageFallback.failedOver(error = null)
+        val counter = outageFallback.repository.increment(key = policy.subjectKeyFor(subject), windowSeconds = policy.windowSeconds)
+        return policy.decisionFor(counter)
+    }
+
+    private fun RateLimitPolicy.decisionFor(counter: RateLimitCounter): RateLimitDecision =
+        RateLimitDecision(
+            allowed = counter.count <= limit,
+            action = action,
+            count = counter.count,
+            limit = limit,
+            ttlSeconds = counter.ttlSeconds,
+            windowSeconds = windowSeconds,
+        )
 
     /**
      * Where [subject] stands against [action]'s limit without counting anything: allowed while the
@@ -109,7 +150,7 @@ class RateLimitService(
         fallbackOnOutage: Boolean = false,
     ): RateLimitDecision {
         val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
-        val counter = withOutageFallback(fallbackOnOutage) { store -> store.current(policy.subjectKeyFor(subject)) }
+        val counter = withOutageFallback(fallbackOnOutage) { store -> store.current(policy.subjectKeyFor(subject)) }.value
         val count = counter?.count ?: 0
         return RateLimitDecision(
             allowed = count < policy.limit,
@@ -121,22 +162,47 @@ class RateLimitService(
         )
     }
 
+    /** Runs [block] on Redis within [redisCallTimeout]; a timeout throws [RateLimitStoreTimeoutException]. */
+    private suspend fun <T> onRedis(block: suspend (RateLimitRepository) -> T): T {
+        // Boxed, so a legitimate null answer (no counter yet) is not mistaken for a timeout.
+        val answer =
+            withTimeoutOrNull(redisCallTimeout) { StoreAnswer(block(repository), inProcess = false) }
+                ?: throw RateLimitStoreTimeoutException(redisCallTimeout)
+        return answer.value
+    }
+
+    /**
+     * Runs [block] on Redis ([onRedis]). Any answer from Redis ends an outage (the in-process counters
+     * are dropped, whichever kind of check saw it fail); a failure or timeout is answered in-process when
+     * [enabled], and rethrown otherwise.
+     */
     private suspend fun <T> withOutageFallback(
         enabled: Boolean,
         block: suspend (RateLimitRepository) -> T,
-    ): T {
-        if (!enabled) return block(repository)
-        return try {
-            block(repository).also { outageFallback.recovered() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            outageFallback.failedOver(error)
-            block(outageFallback.repository)
-        }
+    ): StoreAnswer<T> {
+        val answer =
+            try {
+                StoreAnswer(onRedis(block), inProcess = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!enabled) throw error
+                outageFallback.failedOver(error)
+                return StoreAnswer(block(outageFallback.repository), inProcess = true)
+            }
+        outageFallback.recovered()
+        return answer
     }
 
+    private class StoreAnswer<T>(
+        val value: T,
+        val inProcess: Boolean,
+    )
+
     companion object {
+        /** Redis answers a rate-limit script in well under a millisecond on the VPC; 500 ms is an outage. */
+        val DEFAULT_REDIS_CALL_TIMEOUT: Duration = 500.milliseconds
+
         private val logger = LoggerFactory.getLogger(RateLimitService::class.java)
 
         private val POLICIES =
@@ -398,6 +464,17 @@ object RateLimitedAction {
     const val GLOBAL_IP = "global_ip"
     const val GLOBAL_ANONYMOUS_IP = "global_anonymous_ip"
 }
+
+/** A subject check's decision, and whether this call was answered by the in-process fallback. */
+internal class SubjectCheck(
+    val decision: RateLimitDecision,
+    val answeredInProcess: Boolean,
+)
+
+/** Redis did not answer a rate-limit check in time: treated like any other Redis failure. */
+class RateLimitStoreTimeoutException(
+    timeout: Duration,
+) : IllegalStateException("Rate-limit store did not answer within $timeout")
 
 data class RateLimitDecision(
     val allowed: Boolean,

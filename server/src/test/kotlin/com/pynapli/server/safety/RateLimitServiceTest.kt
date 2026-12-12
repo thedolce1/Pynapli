@@ -1,6 +1,7 @@
 package com.pynapli.server.safety
 
 import com.pynapli.server.testsupport.CountingRateLimitRepository
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import java.util.UUID
 import kotlin.test.Test
@@ -8,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class RateLimitServiceTest {
     @Test
@@ -29,6 +31,61 @@ class RateLimitServiceTest {
             assertTrue(service.checkSubject("someone", RateLimitedAction.AUTH_SIGNUP, fallbackOnOutage = true).allowed)
             assertFalse(service.outageFallback.active)
             assertEquals(0, service.outageFallback.repository.size(), "in-process counters are dropped once Redis is back")
+        }
+
+    @Test
+    fun aRedisThatStopsAnsweringIsAnOutageAfterTheTimeoutNotAfterLettucesMinute() =
+        runBlocking {
+            // SEC-6 review: a hung connection used to hold each check for Lettuce's 60 s default.
+            val hung = HungRateLimitRepository()
+            val service = RateLimitService(hung, redisCallTimeout = 50.milliseconds)
+
+            assertTrue(service.checkSubject("someone", RateLimitedAction.AUTH_SIGNUP, fallbackOnOutage = true).allowed)
+            assertTrue(service.outageFallback.active)
+            assertEquals(1, service.outageFallback.fallbackChecks)
+            assertFailsWith<RateLimitStoreTimeoutException> { service.checkSubject("someone", RateLimitedAction.AUTH_SIGNUP) }
+            // Per-user limits too: an async Redis future never times out on its own.
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000731")
+            assertFailsWith<RateLimitStoreTimeoutException> { service.check(userId, RateLimitedAction.REPORT) }
+            assertFailsWith<RateLimitStoreTimeoutException> { service.peek(userId, RateLimitedAction.REPORT) }
+            assertEquals(4, hung.calls)
+        }
+
+    @Test
+    fun whetherACheckFellBackIsReportedPerCallNotReadFromTheSharedFlag() =
+        runBlocking {
+            // SEC-6 review: another request's failure must not make this one think it fell back.
+            val redis = CountingRateLimitRepository()
+            val service = RateLimitService(redis)
+            service.outageFallback.markUnavailable(IllegalStateException("another request saw Redis fail"))
+
+            val answeredByRedis = service.checkSubjectReportingFallback("someone", RateLimitedAction.AUTH_SIGNUP, fallbackOnOutage = true)
+            assertFalse(answeredByRedis.answeredInProcess)
+            assertFalse(service.outageFallback.active, "a Redis answer ends the outage")
+
+            redis.down = true
+            val answeredInProcess = service.checkSubjectReportingFallback("someone", RateLimitedAction.AUTH_SIGNUP, fallbackOnOutage = true)
+            assertTrue(answeredInProcess.answeredInProcess)
+        }
+
+    @Test
+    fun requestLevelFallbackCountsAsAnOutageAndAnyRedisAnswerClearsItsCounters() =
+        runBlocking {
+            // SEC-6 review: checks the request plugin sends straight to the in-process limiter must show
+            // on /metrics, and their counters must not outlive the outage.
+            val redis = CountingRateLimitRepository()
+            val service = RateLimitService(redis)
+            redis.down = true
+            service.checkSubjectInProcess("ip:203.0.113.7", RateLimitedAction.AUTH_LOGIN_IP)
+            assertTrue(service.outageFallback.active)
+            assertEquals(1, service.outageFallback.fallbackChecks)
+            assertEquals(1, service.outageFallback.repository.size())
+
+            redis.down = false
+            // A check with no fallback (a global ceiling) is enough to see that Redis is back.
+            service.checkSubject("ip:203.0.113.7", RateLimitedAction.GLOBAL_IP)
+            assertFalse(service.outageFallback.active)
+            assertEquals(0, service.outageFallback.repository.size())
         }
 
     @Test
@@ -114,6 +171,24 @@ class RateLimitServiceTest {
             assertFalse(key.contains("alex", ignoreCase = true))
             assertFalse(key.contains("example", ignoreCase = true))
         }
+}
+
+/** A Redis connection that never answers: every call suspends until it is cancelled. */
+private class HungRateLimitRepository : RateLimitRepository {
+    var calls = 0
+
+    override suspend fun increment(
+        key: String,
+        windowSeconds: Long,
+    ): RateLimitCounter {
+        calls += 1
+        awaitCancellation()
+    }
+
+    override suspend fun current(key: String): RateLimitCounter? {
+        calls += 1
+        awaitCancellation()
+    }
 }
 
 private class SequencedRateLimitRepository(

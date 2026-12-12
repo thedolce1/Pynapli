@@ -1,0 +1,25 @@
+# Secret scanning config for gitleaks (SEC-6). Used by .github/workflows/secret-scan.yml and, when
+# gitleaks is installed locally, by scripts/hooks/pre-push.
+#
+# Starts from gitleaks' default rule set and allowlists only what is fake by construction. Keep this
+# list short and narrow: every entry is a place a real secret could hide. Test sources are scanned
+# like everything else (SEC-6 review): mark a throwaway value with a `gitleaks:allow` comment on its
+# own line, or add its exact value here; never allowlist a directory.
+
+title = "Pynapli gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Published test vectors and documented placeholders"
+regexes = [
+    # The RFC 6238 / RFC 4226 test seed ("12345678901234567890" in base32), used by the TOTP tests.
+    '''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''',
+]
+paths = [
+    # Every value in the example env file is a placeholder.
+    '''^\.env\.example$''',
+    # Pinned hashes of vendored files, not secrets.
+    '''^webApp/vendor-maplibre\.sha256$''',
+]

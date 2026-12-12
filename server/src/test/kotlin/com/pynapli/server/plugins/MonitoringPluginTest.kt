@@ -2,10 +2,12 @@ package com.pynapli.server.plugins
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
@@ -64,6 +66,27 @@ class MonitoringPluginTest {
             assertEquals("DENY", response.headers["X-Frame-Options"])
             assertEquals("no-referrer", response.headers["Referrer-Policy"])
             assertTrue(response.headers["Strict-Transport-Security"]?.startsWith("max-age=") == true)
+            assertEquals("no-store", response.headers["Cache-Control"])
+            assertEquals("no-cache", response.headers["Pragma"])
+        }
+
+    @Test
+    fun apiResponsesAreNoStoreButTheLocalMediaDownloadKeepsItsCaching() =
+        testApplication {
+            // SEC-6 (#63).
+            application {
+                configureSecurityHeaders(environment = "local")
+                routing {
+                    get("/v1/me") { call.respond("{}") }
+                    post("/v1/media/uploads/local/{id}") { call.respond("ok") }
+                    get("/v1/media/uploads/local/{id}/thumb") { call.respond("bytes") }
+                }
+            }
+            assertEquals("no-store", client.get("/v1/me").headers["Cache-Control"])
+            assertEquals("no-store", client.post("/v1/media/uploads/local/abc").headers["Cache-Control"])
+            val media = client.get("/v1/media/uploads/local/abc/thumb")
+            assertEquals(null, media.headers["Cache-Control"])
+            assertEquals("nosniff", media.headers["X-Content-Type-Options"])
         }
 
     @Test

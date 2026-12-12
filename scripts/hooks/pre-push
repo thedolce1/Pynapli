@@ -26,6 +26,8 @@
 # that branch's push only succeeded if its gate passed. (One caveat: a branch pushed with
 # --no-verify is trusted the same way, which is what --no-verify already means.)
 #
+# Also runs gitleaks over the pushed commits when it is on PATH (SEC-6; optional, CI always scans).
+#
 # Escape hatches:
 #   git push --no-verify        skip the gate entirely (use when you know why)
 #   PYNAPLI_HOOK_DRY_RUN=1      print the chosen gate and exit without running it
@@ -47,6 +49,7 @@ zero=$(git hash-object --stdin </dev/null | tr '[0-9a-f]' '0')
 
 # Collect every path this push would publish. Reads the ref updates git feeds us on stdin.
 changed_paths=""
+scan_ranges=""
 saw_ref=0
 skipped_verified=
 while read -r local_ref local_oid remote_ref remote_oid; do
@@ -65,8 +68,9 @@ while read -r local_ref local_oid remote_ref remote_oid; do
         continue
     fi
 
-    if [ "$remote_oid" = "$zero" ]; then
-        # New branch on the remote: the slice's content is what it adds over main.
+    if [ "$remote_oid" = "$zero" ] || ! git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
+        # New branch on the remote, or a remote tip this clone doesn't have (moved from another machine,
+        # force-pushed): the slice's content is what it adds over main.
         base=$(git merge-base origin/main "$local_oid" 2>/dev/null || echo "")
         if [ -z "$base" ]; then
             # Cannot establish a range — fall back to the strictest gate rather than guess.
@@ -78,6 +82,7 @@ while read -r local_ref local_oid remote_ref remote_oid; do
         range="$remote_oid..$local_oid"
     fi
 
+    scan_ranges="$scan_ranges $range"
     paths=$(git diff --name-only "$range" 2>/dev/null || echo "composeApp/UNKNOWN")
     changed_paths="$changed_paths
 $paths"
@@ -95,6 +100,26 @@ if [ -z "$(printf '%s' "$changed_paths" | tr -d '[:space:]')" ]; then
         echo "pre-push: no file changes in this push, skipping the gate."
     fi
     exit 0
+fi
+
+# Secret scan (SEC-6): the pushed commits, when gitleaks is installed. Optional locally (CI's
+# secret-scan workflow is the gate); a finding blocks the push. Config: .gitleaks.toml.
+# Findings exit with $leaks_exit_code; any other failure is gitleaks itself failing to run (a bad
+# range, a broken install), which only warns, since CI scans every push anyway (SEC-6 review).
+leaks_exit_code=3
+if [ -n "$scan_ranges" ] && command -v gitleaks >/dev/null 2>&1; then
+    for scan_range in $scan_ranges; do
+        rc=0
+        gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code "$leaks_exit_code" --log-opts="$scan_range" . || rc=$?
+        if [ "$rc" -eq "$leaks_exit_code" ]; then
+            echo ""
+            echo "pre-push: gitleaks found a possible secret in $scan_range - push aborted."
+            echo "pre-push: remove it from the commits (and rotate it), or mark a false positive with 'gitleaks:allow'."
+            exit 1
+        elif [ "$rc" -ne 0 ]; then
+            echo "pre-push: WARNING: gitleaks failed to run on $scan_range (exit $rc); not scanned here, CI's secret scan still runs."
+        fi
+    done
 fi
 
 # The platform gate: Android/Compose code gets the full gate, everything else the fast one.

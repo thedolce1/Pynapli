@@ -1,5 +1,6 @@
 package com.pynapli.server.config
 
+import com.pynapli.server.testsupport.TestRedisCa
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,6 +20,9 @@ class ServerConfigValidationTest {
         assertTrue("DATABASE_URL_NOT_PRODUCTION_SAFE" in issueCodes)
         assertTrue("DATABASE_PASSWORD_NOT_PRODUCTION_SAFE" in issueCodes)
         assertTrue("REDIS_URL_NOT_PRODUCTION_SAFE" in issueCodes)
+        assertTrue("REDIS_TLS_REQUIRED" in issueCodes)
+        assertTrue("REDIS_AUTH_REQUIRED" in issueCodes)
+        assertTrue("REDIS_TLS_CA_CERT_REQUIRED" in issueCodes)
         assertTrue("APP_CHECK_ENFORCEMENT_REQUIRED" in issueCodes)
         assertTrue("APP_CHECK_PROJECT_NUMBER_REQUIRED" in issueCodes)
         assertTrue("GCS_MEDIA_STORAGE_REQUIRED" in issueCodes)
@@ -464,6 +468,45 @@ class ServerConfigValidationTest {
     }
 
     @Test
+    fun productionLikeRedisNeedsTlsWithPeerVerificationAndAuthOutsideTheUrl() {
+        // SEC-6 (#57).
+        val config = validStagingConfig()
+        assertEquals(
+            listOf("REDIS_TLS_REQUIRED"),
+            config.copy(redisUrl = "redis://10.10.0.8:6379").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_TLS_REQUIRED"),
+            config.copy(redisUrl = "rediss://10.10.0.8:6378?verifyPeer=NONE").startupValidationIssues().map { it.code },
+        )
+        assertEquals(emptyList(), config.copy(redisUrl = "rediss://10.10.0.8:6378?verifyPeer=CA").startupValidationIssues())
+        assertEquals(
+            listOf("REDIS_AUTH_REQUIRED"),
+            config.copy(redisPassword = null).startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_URL_CREDENTIALS_FORBIDDEN"),
+            config.copy(redisUrl = "rediss://:inline-password@10.10.0.8:6378").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_TLS_CA_CERT_INVALID"),
+            config.copy(redisTlsCaCertPem = "not a certificate").startupValidationIssues().map { it.code },
+        )
+        // SEC-6 review: Memorystore's CA is not in the JVM trust store, so staging/production require it.
+        assertEquals(
+            listOf("REDIS_TLS_CA_CERT_REQUIRED"),
+            config.copy(redisTlsCaCertPem = null).startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("REDIS_TLS_CA_CERT_REQUIRED"),
+            config.copy(redisTlsCaCertPem = "  ").startupValidationIssues().map { it.code },
+        )
+        assertEquals(emptyList(), config.startupValidationIssues())
+        // Local keeps plain redis:// with no password.
+        assertEquals(emptyList(), localConfig().startupValidationIssues())
+    }
+
+    @Test
     fun validateForStartupThrowsAllIssueCodes() {
         val error = assertFailsWith<ServerConfigException> { stagingWithLocalDefaults().validateForStartup() }
 
@@ -510,7 +553,9 @@ class ServerConfigValidationTest {
             databaseUser = "pynapli",
             databasePassword = "staging-db-password-abcdefghijklmnopqrstuvwxyz",
             databaseCloudSqlInstance = "pynapli-staging:us-central1:pynapli-postgres",
-            redisUrl = "redis://10.10.0.8:6379",
+            redisUrl = "rediss://10.10.0.8:6378",
+            redisPassword = "memorystore-auth-string-abcdefghijklmnop",
+            redisTlsCaCertPem = TestRedisCa.PEM,
             mediaStorageProvider = "gcs",
             mediaStorageBucket = "pynapli-staging-media",
             mediaGcsSigningServiceAccountPath = "/secure/pynapli-media-signer.json",

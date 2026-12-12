@@ -29,25 +29,37 @@ on:
         required: true
         default: 'Pynapli staging tester build.'
 
+# SEC-6: read-only by default. Only the distribute job may mint the GCP OIDC token, and it runs no
+# build: the Gradle build (every plugin and build-time dependency) and setup-android run in `build`,
+# which has no id-token permission (SEC-6 review).
 permissions:
   contents: read
-  id-token: write
+
+# Inputs reach the shell through env, never inlined into `run:`. Actions are pinned to full commit SHAs
+# (Dependabot bumps them).
 
 jobs:
   build:
     name: Build Staging APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      STAGING_API_BASE_URL: ${{ inputs.api_base_url }}
+      STAGING_WEBSOCKET_BASE_URL: ${{ inputs.websocket_base_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
       - name: Write Firebase Android config
         env:
@@ -65,20 +77,39 @@ jobs:
           ./gradlew
           :shared:jvmTest
           :androidApp:assembleStaging
-          -Ppynapli.android.stagingApiBaseUrl="${{ inputs.api_base_url }}"
-          -Ppynapli.android.stagingWebsocketBaseUrl="${{ inputs.websocket_base_url }}"
+          -Ppynapli.android.stagingApiBaseUrl="$STAGING_API_BASE_URL"
+          -Ppynapli.android.stagingWebsocketBaseUrl="$STAGING_WEBSOCKET_BASE_URL"
           --console=plain
 
       - name: Upload staging APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pynapli-staging-tester-apk
           path: androidApp/build/outputs/apk/staging/*.apk
           if-no-files-found: error
           retention-days: 14
 
+      - name: Tester APK summary
+        run: |
+          echo "### Staging tester APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "API: $STAGING_API_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "WebSocket: $STAGING_WEBSOCKET_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact: pynapli-staging-tester-apk" >> "$GITHUB_STEP_SUMMARY"
+
+  distribute:
+    name: Distribute to Firebase App Distribution
+    needs: build
+    if: ${{ inputs.distribute_to_firebase == true }}
+    runs-on: ubuntu-latest
+    # SEC-6 review: same gate as the backend deploy. The `staging` environment (main only, a required
+    # reviewer) and the Workload Identity provider's ref condition keep another branch from minting it.
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
       - name: Check Firebase distribution secrets
-        if: ${{ inputs.distribute_to_firebase == true }}
         env:
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           GCP_CI_SERVICE_ACCOUNT: ${{ secrets.GCP_CI_SERVICE_ACCOUNT }}
@@ -94,24 +125,30 @@ jobs:
             exit 1
           fi
 
+      - name: Download staging APK artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pynapli-staging-tester-apk
+          path: apk
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Installed BEFORE the GCP credentials exist, with install scripts off, so no package in
+      # firebase-tools' (unlocked) dependency tree runs code while a credentials file is on disk.
+      # Pinned to a stable release checked on npm (`npm view firebase-tools@15.21.0 version`,
+      # 2026-12-12); bump deliberately.
+      - name: Install Firebase CLI
+        run: npm install --global --ignore-scripts firebase-tools@15.21.0
+
       - id: auth
-        if: ${{ inputs.distribute_to_firebase == true }}
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_CI_SERVICE_ACCOUNT }}
 
-      - uses: actions/setup-node@v4
-        if: ${{ inputs.distribute_to_firebase == true }}
-        with:
-          node-version: 22
-
-      - name: Install Firebase CLI
-        if: ${{ inputs.distribute_to_firebase == true }}
-        run: npm install --global firebase-tools
-
       - name: Distribute to Firebase App Distribution
-        if: ${{ inputs.distribute_to_firebase == true }}
         env:
           FIREBASE_ANDROID_APP_ID: ${{ secrets.FIREBASE_ANDROID_APP_ID }}
           FIREBASE_PROJECT_ID: ${{ inputs.firebase_project_id }}
@@ -119,17 +156,9 @@ jobs:
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
-          APK_PATH="$(ls -t androidApp/build/outputs/apk/staging/*.apk | head -n 1)"
+          APK_PATH="$(ls -t apk/*.apk | head -n 1)"
           firebase appdistribution:distribute "$APK_PATH" \
             --project "$FIREBASE_PROJECT_ID" \
             --app "$FIREBASE_ANDROID_APP_ID" \
             --groups "$FIREBASE_GROUPS" \
             --release-notes "$RELEASE_NOTES"
-
-      - name: Tester APK summary
-        run: |
-          echo "### Staging tester APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "API: ${{ inputs.api_base_url }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "WebSocket: ${{ inputs.websocket_base_url }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Artifact: pynapli-staging-tester-apk" >> "$GITHUB_STEP_SUMMARY"

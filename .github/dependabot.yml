@@ -1,0 +1,23 @@
+# SEC-6 (#56, #62): keeps the supply-chain pins current. Monthly and grouped, so it is one pull
+# request per ecosystem, not a stream. Stable releases only (docs/OFFICIAL_TECH_REFERENCE_GUIDE.md):
+# close any pre-release bump. Gradle dependencies stay on the manual, docs-verified upgrade path.
+version: 2
+updates:
+  # Bumps the workflows' action SHAs together with their `# vX.Y.Z` comments.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ['*']
+  # infra/server.Dockerfile's base image digest. Check the first run picked the file up: Dependabot
+  # matches Dockerfile names by pattern.
+  - package-ecosystem: docker
+    directory: /infra
+    schedule:
+      interval: monthly
+    ignore:
+      # The JDK major (17) moves with the Gradle toolchain and CI's setup-java, never on its own.
+      - dependency-name: eclipse-temurin
+        update-types: ['version-update:semver-major']
