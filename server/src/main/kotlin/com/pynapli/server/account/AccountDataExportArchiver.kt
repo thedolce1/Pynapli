@@ -57,7 +57,7 @@ class JdbcAccountDataExportArchiver(
                     put("discoverySettings", connection.queryRows("SELECT * FROM discovery_settings WHERE user_id = ?", userId))
                     put(
                         "sentMessages",
-                        connection.queryRows("SELECT * FROM messages WHERE sender_user_id = ? ORDER BY created_at", userId),
+                        connection.queryRows(SENT_MESSAGES_SQL, userId),
                     )
                     EXPORT_SECTIONS.forEach { (name, sql) -> put(name, connection.queryRows(sql, userId)) }
                     // Rows other people caused that this person was never shown ("Hide from people you
@@ -117,6 +117,22 @@ class JdbcAccountDataExportArchiver(
 
     companion object {
         private val PRETTY_JSON = kotlinx.serialization.json.Json { prettyPrint = true }
+
+        /**
+         * SEC-7 review: the person's sent messages by the app's own read rules. An unsent (deleted) message keeps
+         * its row but not its text, and a disappeared one is gone, as it is from every thread. Internal fields
+         * (body fingerprint, safety reason, idempotency key) stay out.
+         */
+        internal val SENT_MESSAGES_SQL =
+            """
+            SELECT id, conversation_id,
+                   CASE WHEN deleted_at IS NULL THEN body ELSE '' END AS body,
+                   created_at, deleted_at, moderation_status, message_type, media_asset_id
+            FROM messages
+            WHERE sender_user_id = ?
+              AND (message_type <> 'user' OR expires_at IS NULL OR expires_at > now())
+            ORDER BY created_at
+            """.trimIndent()
 
         /**
          * Everything else the person did or set up, column by column. Left out on purpose: secrets
@@ -236,6 +252,14 @@ class JdbcAccountDataExportArchiver(
                     FROM conversation_participants cp
                     JOIN conversations c ON c.id = cp.conversation_id, me
                     WHERE cp.user_id = me.id
+                      -- SEC-7 review, the inbox rule: a block either way with anyone else in it closes it.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM conversation_participants other
+                          JOIN user_blocks b
+                            ON (b.blocker_user_id = me.id AND b.blocked_user_id = other.user_id)
+                            OR (b.blocker_user_id = other.user_id AND b.blocked_user_id = me.id)
+                          WHERE other.conversation_id = cp.conversation_id AND other.user_id <> me.id
+                      )
                       -- The inbox rule: a conversation whose every other participant hides from this
                       -- person (or did, when it was created) isn't theirs, whoever created it.
                       AND (
@@ -304,6 +328,13 @@ class JdbcAccountDataExportArchiver(
                           WHERE cb.target_token = me.hidden_token
                             AND cb.blocker_user_id = CASE WHEN m.user_a = me.id THEN m.user_b ELSE m.user_a END
                             AND (cb.released_at IS NULL OR m.created_at < cb.released_at)
+                      )
+                      -- SEC-7 review: a block either way ends the match in the app; the export can't tell a
+                      -- blocked person it was a block rather than an unmatch.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_user_id = me.id OR b.blocked_user_id = me.id)
+                            AND CASE WHEN m.user_a = me.id THEN m.user_b ELSE m.user_a END IN (b.blocker_user_id, b.blocked_user_id)
                       )
                     ORDER BY m.created_at
                     """.trimIndent(),
