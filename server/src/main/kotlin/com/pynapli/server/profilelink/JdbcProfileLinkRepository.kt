@@ -64,6 +64,11 @@ class JdbcProfileLinkRepository(
             maxPendingOutgoing = maxPendingOutgoing,
         )
 
+    override suspend fun countLivePendingOutgoing(
+        requesterUserId: UUID,
+        excludingTargetUserId: UUID,
+    ): Int = mutationActions.countLivePendingOutgoing(requesterUserId, excludingTargetUserId)
+
     override suspend fun acceptInvitation(
         recipientUserId: UUID,
         linkId: UUID,

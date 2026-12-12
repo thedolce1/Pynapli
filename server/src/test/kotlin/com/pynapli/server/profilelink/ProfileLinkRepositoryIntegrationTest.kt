@@ -64,6 +64,68 @@ class ProfileLinkRepositoryIntegrationTest {
             assertEquals(1, dataSource.countPendingBetween(userA, userB))
         }
 
+    /** SEC-5 review #10: an invite older than the pending window has expired everywhere, and frees the pair. */
+    @Test
+    fun anExpiredInviteIsGoneForBothSidesAndThePairCanInviteAgain() =
+        runBlocking<Unit> {
+            val requester = UUID.fromString("00000000-0000-0000-0000-000000000921")
+            val target = UUID.fromString("00000000-0000-0000-0000-000000000922")
+            val other = UUID.fromString("00000000-0000-0000-0000-000000000923")
+            dataSource.insertUserWithProfile(requester, "Requester")
+            dataSource.insertUserWithProfile(target, "Target")
+            dataSource.insertUserWithProfile(other, "Other")
+            val repository = JdbcProfileLinkRepository(dataSource)
+
+            val invite = repository.createInvitation(requester, target)
+            assertEquals(1, repository.countLivePendingOutgoing(requester, excludingTargetUserId = other))
+            dataSource.ageInvite(invite.linkId, days = PENDING_INVITE_WINDOW_DAYS + 1)
+
+            assertEquals(emptyList(), repository.getSummary(target).incomingInvites, "the target no longer sees it")
+            assertEquals(emptyList(), repository.getSummary(requester).outgoingInvites, "nor does the sender")
+            assertEquals(null, repository.getPendingInvitationForRecipient(target, invite.linkId), "it can't be accepted")
+            assertEquals(ProfileLinkAcceptOutcome.NotFound, repository.acceptInvitation(target, invite.linkId))
+            assertEquals(false, repository.declineInvitation(target, invite.linkId))
+            assertEquals(null, repository.findPendingBetween(requester, target))
+            assertEquals(0, repository.countLivePendingOutgoing(requester, excludingTargetUserId = other), "it no longer holds a slot")
+
+            // The other way round is not refused by the pending-pair index, and is not a re-invite wait.
+            val reverse = repository.createInvitation(target, requester)
+            assertEquals(target, repository.getPendingInvitationForRecipient(requester, reverse.linkId)?.requesterUserId)
+            assertEquals(1, dataSource.countPendingBetween(requester, target))
+            assertEquals(false, repository.hasRecentDeclinedInvite(requester, target, java.time.Instant.EPOCH), "a system decline")
+        }
+
+    @Test
+    fun anExpiredInviteCanBeSentAgainInTheSameDirection() =
+        runBlocking<Unit> {
+            val requester = UUID.fromString("00000000-0000-0000-0000-000000000931")
+            val target = UUID.fromString("00000000-0000-0000-0000-000000000932")
+            dataSource.insertUserWithProfile(requester, "Requester")
+            dataSource.insertUserWithProfile(target, "Target")
+            val repository = JdbcProfileLinkRepository(dataSource)
+
+            val invite = repository.createInvitation(requester, target)
+            dataSource.ageInvite(invite.linkId, days = PENDING_INVITE_WINDOW_DAYS + 1)
+            val again = repository.createInvitation(requester, target)
+
+            assertEquals(invite.linkId, again.linkId, "the row is reused")
+            assertEquals(again.linkId, repository.getSummary(target).incomingInvites.single().linkId)
+            assertEquals(ProfileLinkAcceptOutcome.Accepted, repository.acceptInvitation(target, again.linkId))
+        }
+
+    private fun DataSource.ageInvite(
+        linkId: UUID,
+        days: Int,
+    ) {
+        connection.use { connection ->
+            connection.prepareStatement("UPDATE user_profile_links SET updated_at = now() - make_interval(days => ?) WHERE id = ?").use { statement ->
+                statement.setInt(1, days)
+                statement.setObject(2, linkId)
+                statement.executeUpdate()
+            }
+        }
+    }
+
     @Test
     fun pendingPairUniqueIndexExists() {
         assertTrue(dataSource.indexExists("idx_user_profile_links_pending_pair"))

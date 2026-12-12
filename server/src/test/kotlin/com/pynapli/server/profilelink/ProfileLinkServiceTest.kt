@@ -250,6 +250,50 @@ class ProfileLinkServiceTest {
             )
         }
 
+    /**
+     * SEC-5 review #4: at the pending cap or out of budget, an invitable target and one that isn't (far, no
+     * tie) get the very same answer, so the refusal reveals nothing about the target.
+     */
+    @Test
+    fun atTheCapOrOutOfBudgetEveryTargetGetsTheSameRefusal() =
+        runBlocking<Unit> {
+            val requester = uuid(240)
+            val earlier = (241..243).map { uuid(it) }
+            val invitable = uuid(244)
+            val far = uuid(245)
+            val counters =
+                com.pynapli.server.testsupport
+                    .CountingRateLimitRepository()
+            val service =
+                ProfileLinkService(
+                    repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, invitable, far) + earlier),
+                    destinationReachPolicy = reachPolicy(beyond = setOf(far), tied = emptySet()),
+                    rateLimitService =
+                        com.pynapli.server.safety
+                            .RateLimitService(counters),
+                )
+            earlier.forEach { target ->
+                service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+            }
+
+            for (target in listOf(invitable, far)) {
+                val error =
+                    assertFailsWith<ProfileLinkException> {
+                        service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+                    }
+                assertEquals(PROFILE_LINK_PENDING_LIMIT, error.code, "target $target")
+            }
+
+            counters.counts["pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY}:$requester"] = 10
+            for (target in listOf(invitable, far)) {
+                val error =
+                    assertFailsWith<ProfileLinkException> {
+                        service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+                    }
+                assertEquals(PROFILE_LINK_RATE_LIMITED, error.code, "target $target")
+            }
+        }
+
     /** SEC-5 (#43): a daily budget of invites actually sent, spent only when the invite would go out. */
     @Test
     fun theDailyInviteBudgetRefusesOnceSpent() =
@@ -620,6 +664,11 @@ private class InMemoryProfileLinkRepository(
                     unlinkedAt = checkNotNull(it.unlinkedAt),
                 )
             }
+
+    override suspend fun countLivePendingOutgoing(
+        requesterUserId: UUID,
+        excludingTargetUserId: UUID,
+    ): Int = rows.count { it.userId == requesterUserId && it.linkedUserId != excludingTargetUserId && it.status == ProfileLinkStatus.PENDING }
 
     override suspend fun createInvitation(
         requesterUserId: UUID,

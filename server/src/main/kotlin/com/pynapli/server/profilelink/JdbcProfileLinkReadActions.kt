@@ -104,8 +104,7 @@ internal class JdbcProfileLinkReadActions(
                     FROM user_profile_links
                     WHERE id = ?
                       AND linked_user_id = ?
-                      AND status = 'pending'
-                      AND unlinked_at IS NULL
+                      AND ${livePendingInviteSql()}
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, linkId)
@@ -126,8 +125,7 @@ internal class JdbcProfileLinkReadActions(
                     """
                     SELECT id, user_id, linked_user_id
                     FROM user_profile_links
-                    WHERE status = 'pending'
-                      AND unlinked_at IS NULL
+                    WHERE ${livePendingInviteSql()}
                       AND (
                           (user_id = ? AND linked_user_id = ?)
                           OR (user_id = ? AND linked_user_id = ?)
@@ -393,10 +391,10 @@ internal fun Connection.queryProfileLinks(
                 "upl.user_id = ? AND upl.status = 'active' AND upl.unlinked_at IS NULL" to
                     ProfileLinkDirection.CURRENT
             JdbcProfileLinkQueryKind.Incoming ->
-                "upl.linked_user_id = ? AND upl.status = 'pending' AND upl.unlinked_at IS NULL" to
+                "upl.linked_user_id = ? AND ${livePendingInviteSql("upl.")}" to
                     ProfileLinkDirection.INCOMING
             JdbcProfileLinkQueryKind.Outgoing ->
-                "upl.user_id = ? AND upl.status = 'pending' AND upl.unlinked_at IS NULL" to
+                "upl.user_id = ? AND ${livePendingInviteSql("upl.")}" to
                     ProfileLinkDirection.OUTGOING
         }
     val otherUserExpression =

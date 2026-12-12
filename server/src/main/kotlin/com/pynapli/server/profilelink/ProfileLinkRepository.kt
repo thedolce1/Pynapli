@@ -47,6 +47,16 @@ interface ProfileLinkRepository {
         linkIdFactory: () -> UUID = UUID::randomUUID,
     ): ProfileLinkRecord
 
+    /**
+     * SEC-5 review #4: the requester's pending invites to anyone but [excludingTargetUserId] that have not
+     * expired (PENDING_INVITE_WINDOW_DAYS), read-only, so the cap can be refused before anything about the
+     * target is looked at. The insert still re-checks it under its lock. 0 in fakes that don't track it.
+     */
+    suspend fun countLivePendingOutgoing(
+        requesterUserId: UUID,
+        excludingTargetUserId: UUID,
+    ): Int = 0
+
     suspend fun acceptInvitation(
         recipientUserId: UUID,
         linkId: UUID,

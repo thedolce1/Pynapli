@@ -64,13 +64,18 @@ class ProfileLinkService(
             throw ProfileLinkException("RISK_RESTRICTED")
         }
         val targetUserId = request.targetUserId.toUuidOrThrow()
-        validateCanRequestLink(requesterUserId, targetUserId)
         // SEC-5 (#43): read-only first, so a refused invite (over budget or at the pending cap) never
         // spends the day; the budget is spent once the invite has been written. A crash between the
-        // two only under-counts by one.
+        // two only under-counts by one. Review #4: both are about the requester alone and run BEFORE any
+        // check of the target, so at the cap or out of budget every target gets the same answer and a
+        // refusal can't tell an invitable target from one that isn't.
         if (rateLimitService?.peek(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY)?.allowed == false) {
             throw ProfileLinkException(PROFILE_LINK_RATE_LIMITED)
         }
+        if (repository.countLivePendingOutgoing(requesterUserId, excludingTargetUserId = targetUserId) >= maxPendingOutgoingInvites) {
+            throw ProfileLinkException(PROFILE_LINK_PENDING_LIMIT)
+        }
+        validateCanRequestLink(requesterUserId, targetUserId)
 
         val invitation = repository.createInvitation(requesterUserId, targetUserId, maxPendingOutgoing = maxPendingOutgoingInvites)
         runCatching { rateLimitService?.check(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY) }
@@ -328,12 +333,23 @@ private val LINK_DECLINE_COOLDOWN: Duration = Duration.ofDays(7)
 const val LINK_INVITE_NOT_AVAILABLE = "LINK_INVITE_NOT_AVAILABLE"
 
 /**
- * SEC-5 (#43): pending outgoing invites a requester may hold at once; older than
- * [PENDING_INVITE_WINDOW_DAYS] they stop counting (there is no cancel yet, so an ignored invite can't lock
- * someone out for good). A partner can always invite them instead: incoming invites never count.
+ * SEC-5 (#43): pending outgoing invites a requester may hold at once. A partner can always invite them
+ * instead: incoming invites never count.
  */
 const val MAX_PENDING_OUTGOING_INVITES = 3
+
+/**
+ * SEC-5 (#43, review #10): an invite unanswered this long (since it was sent or re-sent) has expired, everywhere:
+ * the target no longer sees it or can accept it, it leaves the sender's outgoing list and pending cap, and
+ * the pair can invite each other again at once (the expired row is ended as a system decline). There is no
+ * withdraw action, so expiry is what frees a mistaken invite.
+ */
 const val PENDING_INVITE_WINDOW_DAYS = 7
+
+/** SQL: a pending invite row that has not expired ([PENDING_INVITE_WINDOW_DAYS]); [prefix] is a table alias plus dot. */
+internal fun livePendingInviteSql(prefix: String = ""): String =
+    "${prefix}status = 'pending' AND ${prefix}unlinked_at IS NULL " +
+        "AND ${prefix}updated_at > now() - make_interval(days => $PENDING_INVITE_WINDOW_DAYS)"
 
 /** SEC-5 (#43): about the requester only (their own pending invites), so told plainly. */
 const val PROFILE_LINK_PENDING_LIMIT = "PROFILE_LINK_PENDING_LIMIT"
