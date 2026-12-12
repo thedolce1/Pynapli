@@ -276,7 +276,7 @@ internal class PlayStoreRtdnProcessor(
             return envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "PURCHASE_NOT_LINKED")
         }
         confirmVoidWithGoogle(envelope, purchaseToken, notification.orderId)?.let { return it }
-        return when (val clawback = repository.clawBackPlayStoreProductPurchase(purchaseToken, notification.orderId, clock.instant())) {
+        return when (repository.clawBackPlayStoreProductPurchase(purchaseToken, notification.orderId, clock.instant())) {
             ProductPurchaseClawback.NotLinked -> {
                 repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "PURCHASE_NOT_LINKED")
                 envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "PURCHASE_NOT_LINKED")

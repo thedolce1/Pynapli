@@ -460,9 +460,10 @@ Current implementation:
   notification for the same token changes nothing (`PURCHASE_ALREADY_VOIDED`). Rewind and Psync
   refunds skip a voided inventory row, so a clawed-back unit can't come back. A void for a token the
   server never credited is ignored (`PURCHASE_NOT_LINKED`) without calling Google. Proof:
-  `PlayStoreProductRefundClawbackIntegrationTest`. Open: a void that arrives before the app submitted
-  the token is ignored and the later submission still credits (Play normally refuses to verify a voided
-  token, so it should fail verification; not proven); a quantity-based partial refund (`refundType` 2)
+  `PlayStoreProductRefundClawbackIntegrationTest`. A void that arrives before the app submitted the token
+  is ignored (nothing to claw back), and the later submission is refused because Google's
+  `products.get` then reports `purchaseState` 1 (canceled), which the verifier treats as invalid.
+  Open: a quantity-based partial refund (`refundType` 2)
   is treated as a full void of the purchase (Pynapli sells quantity 1 per order); the deficit is
   recorded but not yet a risk signal.
 - **A refunded subscription takes back what it granted and was not spent (RT-2 M2, 2026-12-08).** On a

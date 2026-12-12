@@ -134,9 +134,12 @@ class SubscriptionRoutesTest {
 
     @Test
     fun devStorePurchasesAreOffByDefault() {
-        // SEC-4 (#4, #19): the config default is off, even for a local server (the environment parse
-        // defaults to false as well; see ServerConfig.fromEnvironment).
+        // SEC-4 (#4, #19): off by default, even for a local server: the config default and the
+        // environment parse (when PYNAPLI_DEV_STORE_PURCHASES_ENABLED is not set).
         assertEquals(false, testServerConfig(environment = "local").devStorePurchasesEnabled)
+        if (System.getenv("PYNAPLI_DEV_STORE_PURCHASES_ENABLED") == null) {
+            assertEquals(false, ServerConfig.fromEnvironment().devStorePurchasesEnabled)
+        }
     }
 
     @Test

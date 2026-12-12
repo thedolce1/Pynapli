@@ -159,7 +159,7 @@ class SwipeConcurrencyIntegrationTest :
             }
         }
 
-        "a Pineapple Like spent in the record transaction is refunded when it is rewound" {
+        "a Pineapple Like spent in the record transaction stays spent when it is rewound" {
             runBlocking {
                 val service = swipeService()
                 val (viewer, target) = seedPair(0)
@@ -168,13 +168,13 @@ class SwipeConcurrencyIntegrationTest :
                 val request = service.dealtRequest(viewer, target, SwipeAction.PINEAPPLE_LIKE, UUID.randomUUID())
 
                 // Social includes 1 Pineapple Like a week (V117), granted in the record transaction and
-                // spent before the 5 purchased: 1 + 5 - 1 left, and the rewind gives the included one back.
+                // spent before the 5 purchased: 1 + 5 - 1 left. SEC-4 (#20): the rewind gives nothing back.
                 assertTrue(service.submitAction(viewer, request).recorded)
                 assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
                 assertEquals(5, dataSource.purchasedInventoryQuantity(viewer, "pineapple_like"))
                 assertTrue(service.rewind(viewer).rewound)
 
-                assertEquals(6, dataSource.inventoryQuantity(viewer, "pineapple_like"))
+                assertEquals(5, dataSource.inventoryQuantity(viewer, "pineapple_like"))
                 assertEquals(5, dataSource.purchasedInventoryQuantity(viewer, "pineapple_like"))
             }
         }

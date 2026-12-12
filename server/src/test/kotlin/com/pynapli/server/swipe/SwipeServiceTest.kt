@@ -1743,7 +1743,7 @@ class SwipeServiceTest {
             assertTrue(rewind.rewound, "Pineapple Like must be rewindable post-D-phase")
             val restoredCard = assertNotNull(rewind.card)
             assertEquals(target.toString(), restoredCard.userId)
-            assertNotNull(consumedInventoryId)
+            assertTrue(consumedInventoryId.toString().isNotBlank())
             assertTrue(repository.refundedInventoryIds.isEmpty(), "Rewind must not refund a Pineapple Like")
             assertEquals(false, rewind.pineappleRefunded)
         }
