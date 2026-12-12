@@ -113,7 +113,9 @@ with **no password in the URL**. SEC-6 (#57): staging and production refuse to s
 `redis://` (`REDIS_TLS_REQUIRED`), on `verifyPeer=NONE`, without `PYNAPLI_REDIS_PASSWORD`
 (`REDIS_AUTH_REQUIRED`) or with a password in the URL (`REDIS_URL_CREDENTIALS_FORBIDDEN`). The AUTH
 string goes in the `pynapli-staging-redis-auth` secret and the CA PEM in `pynapli-staging-redis-ca`
-(`PYNAPLI_REDIS_TLS_CA_CERT`), so the server trusts exactly that CA. Transit encryption can only be
+(`PYNAPLI_REDIS_TLS_CA_CERT`), so the server trusts exactly that CA. The CA is required too
+(`REDIS_TLS_CA_CERT_REQUIRED`): Memorystore signs with a per-instance CA the JVM trust store doesn't
+hold, so without it every connection would fail the TLS handshake at boot. Transit encryption can only be
 chosen when the instance is created: an instance made without it must be recreated. If the handshake
 fails on hostname verification (the certificate may not name the private IP), append
 `?verifyPeer=CA` to the URL, which still checks the chain against the pinned CA; `NONE` is refused.
@@ -221,12 +223,46 @@ SEC-6 (#52): Cloud Run must run as this account. Never use the Firebase Admin SD
 (`firebase-adminsdk-*`): it has project-wide Firebase admin rights (Auth, Remote Config, App Check,
 Hosting, FCM to every device), which any server compromise would inherit through the metadata server.
 The deploy script refuses it, and the staging workflow has no default for the account. Nor the
-default compute account, which usually holds the broad Editor role.
+default Compute Engine account (`PROJECT_NUMBER-compute@developer.gserviceaccount.com`) or the App
+Engine default account (`PROJECT_ID@appspot.gserviceaccount.com`), which usually hold the broad Editor
+role: the script refuses those too (SEC-6 review).
 
 Grant (one `add-iam-policy-binding` per role): `roles/cloudsql.client`,
 `roles/secretmanager.secretAccessor`, `roles/storage.objectAdmin` (scoped to the media bucket), and
 `roles/firebasecloudmessaging.admin` so ADC covers push. No JSON key: the org policy blocks key
 creation, and ADC comes from the attached service account.
+
+### GitHub Actions deploy identity (founder ops, SEC-6 review)
+
+The Deploy Staging API and Staging Tester APK workflows sign in to GCP with GitHub's OIDC token
+through Workload Identity Federation (secrets `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_CI_SERVICE_ACCOUNT`).
+Both are `workflow_dispatch`, which runs on whatever branch the dispatcher picks, and that branch's
+copy of the workflow (or of a Gradle build script) could ask for the token. Two gates, both needed:
+
+1. **GitHub environment `staging`** (Settings > Environments > New environment, named exactly
+   `staging`): deployment branches and tags = **Selected branches**, `main` only; **Required
+   reviewers** = the founder. Both deploy jobs declare `environment: staging`. Create and protect it
+   before the first run: GitHub creates a missing environment on first use with no protection at all.
+2. **Provider attribute condition** on this repository AND `refs/heads/main`, so a token minted for any
+   other ref is refused by Google even if the environment were misconfigured. Confirm every flag
+   against the current `gcloud iam workload-identity-pools` reference before running:
+
+```bash
+gcloud iam workload-identity-pools create github --location=global --project PROJECT_ID
+gcloud iam workload-identity-pools providers create-oidc github-main \
+  --location=global --workload-identity-pool=github --project PROJECT_ID \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition="assertion.repository=='OWNER/REPO' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding CI_SERVICE_ACCOUNT_EMAIL --project PROJECT_ID \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/OWNER/REPO"
+```
+
+`OWNER/REPO` is the GitHub repository (e.g. `owner/PynapliMVP`). An existing provider gets the
+condition with `providers update-oidc ... --attribute-condition=...`. With `environment:` set, the
+token's `sub` becomes `repo:OWNER/REPO:environment:staging` (GitHub's documented format; confirm),
+so never bind on `sub` with a branch in it; the `ref` claim is still `refs/heads/main`.
 
 ## Step 8: deploy the API
 
@@ -299,7 +335,9 @@ Silent defaults to set on purpose:
   connections against the Cloud SQL limit.
 
 Rejected in staging and production: `PYNAPLI_API_PROFILING_ENABLED=true` (SEC-2), missing admin
-MFA or roles (see "Admin MFA and roles" above), and Redis without TLS or AUTH (SEC-6, step 4).
+MFA or roles (see "Admin MFA and roles" above), and Redis without TLS, AUTH or its CA certificate
+(SEC-6, step 4). `PYNAPLI_REDIS_RATE_LIMIT_TIMEOUT_MS` (default 500) bounds each rate-limit wait on
+Redis; past it the per-IP sign-in limits are answered in-process on that replica.
 
 Rejected outright in production: `PYNAPLI_DEV_STORE_PURCHASES_ENABLED`,
 `PYNAPLI_PLAY_STORE_SANDBOX_ENABLED`, `PYNAPLI_MEDIA_DEV_AUTO_APPROVE_UPLOADS`,
