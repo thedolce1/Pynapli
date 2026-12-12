@@ -69,4 +69,35 @@ class SocketPeerNettyTest {
             server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
         }
     }
+
+    @Test
+    fun everyForwardedForLineCountsSoAProxysSeparateLineIsTheOneTrusted() {
+        // SEC-6 review: reading only the first line let a client's own forged line pick its address. Over
+        // a real socket, because Ktor's test client folds repeated header values into one line.
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val port = ServerSocket(0, 0, loopback).use { it.localPort }
+        val server =
+            embeddedServer(Netty, port = port, host = "127.0.0.1") {
+                routing {
+                    get("/client-ip") {
+                        val lines = call.request.headers.getAll("X-Forwarded-For").orEmpty().size
+                        call.respondText("${call.clientIp(trustedProxyHops = 1)}|$lines")
+                    }
+                }
+            }.start(wait = false)
+        try {
+            val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+            val request =
+                HttpRequest
+                    .newBuilder(URI("http://127.0.0.1:$port/client-ip"))
+                    .header("X-Forwarded-For", "1.2.3.4")
+                    .header("X-Forwarded-For", "203.0.113.7")
+                    .GET()
+                    .build()
+            val answer = client.send(request, HttpResponse.BodyHandlers.ofString()).body()
+            assertEquals("203.0.113.7|2", answer, "the proxy's own line, the last entry across both lines")
+        } finally {
+            server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+        }
+    }
 }

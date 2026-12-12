@@ -256,7 +256,7 @@ internal fun buildCoreDependencies(
         RateLimitService(
             repository = RedisRateLimitRepository(redisCache),
             riskSignalPublisher = riskService,
-            subjectCallTimeout = config.redisRateLimitTimeoutMillis.milliseconds,
+            redisCallTimeout = config.redisRateLimitTimeoutMillis.milliseconds,
         )
     val productMetrics = ProductMetrics()
     val authService =

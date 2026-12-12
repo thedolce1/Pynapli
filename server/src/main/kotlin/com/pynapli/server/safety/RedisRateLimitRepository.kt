@@ -6,8 +6,9 @@ import kotlinx.coroutines.future.await
 
 /**
  * Rate-limit counters in Redis. Async commands awaited cancellably, so a caller's timeout really ends
- * the wait ([RateLimitService] bounds every subject check this way; SEC-6 review). A blocking call
- * would hold its thread for Lettuce's 60 s default during an outage, whatever timeout wrapped it.
+ * the wait ([RateLimitService] bounds every check this way; SEC-6 review). A blocking call would hold
+ * its thread for Lettuce's 60 s default during an outage, whatever timeout wrapped it, and the async
+ * futures themselves never time out (Lettuce's command timeouts are off by default).
  */
 class RedisRateLimitRepository(
     private val redisCache: RedisCache,

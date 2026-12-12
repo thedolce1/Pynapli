@@ -38,13 +38,17 @@ class RateLimitServiceTest {
         runBlocking {
             // SEC-6 review: a hung connection used to hold each check for Lettuce's 60 s default.
             val hung = HungRateLimitRepository()
-            val service = RateLimitService(hung, subjectCallTimeout = 50.milliseconds)
+            val service = RateLimitService(hung, redisCallTimeout = 50.milliseconds)
 
             assertTrue(service.checkSubject("someone", RateLimitedAction.AUTH_SIGNUP, fallbackOnOutage = true).allowed)
             assertTrue(service.outageFallback.active)
             assertEquals(1, service.outageFallback.fallbackChecks)
             assertFailsWith<RateLimitStoreTimeoutException> { service.checkSubject("someone", RateLimitedAction.AUTH_SIGNUP) }
-            assertEquals(2, hung.calls)
+            // Per-user limits too: an async Redis future never times out on its own.
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000731")
+            assertFailsWith<RateLimitStoreTimeoutException> { service.check(userId, RateLimitedAction.REPORT) }
+            assertFailsWith<RateLimitStoreTimeoutException> { service.peek(userId, RateLimitedAction.REPORT) }
+            assertEquals(4, hung.calls)
         }
 
     @Test
