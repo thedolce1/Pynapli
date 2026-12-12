@@ -168,7 +168,7 @@ The options as they were put:
    Review fixes (2026-12-08, after a four-area adversarial review; no migration, gates not yet run):
    - A replayed send (an idempotency-key replay of text or a photo, or the sender's own keyless photo retry) publishes nothing: no delta, no push, no act toward the recipient. A retry of a held photo a moderator removed answers with the stored message, never a fresh notification. Replays carry the photo's content type and size.
    - Only first messages store a body fingerprint, so in-chat reuse no longer feeds the first-message duplicate hold (text and captions).
-   - A noted Pineapple Like's rewind says the unit stayed spent (`SwipeRewindResponseDto.pineappleRefunded`, app notice "Your note was already delivered, so this Pineapple Like stays used."). MONETIZATION_SPEC now matches.
+   - A noted Pineapple Like's rewind says the unit stayed spent (`SwipeRewindResponseDto.pineappleRefunded`). Superseded by SEC-4 (2026-12-11): no rewound Pineapple Like is refunded, note or not, and the app notice is now "Your Pineapple Like was already delivered, so it stays used." MONETIZATION_SPEC and SWIPE_IMPLEMENTATION_SPEC match.
    - R8 qualification: a message qualifies a reporter only if they could read it as a participant (no pending or declined invitee, nothing before an invited reporter joined or after they left). Linked partners count as one reporter, as do reporters that share a device. The tenure path needs a reporter outside quarantine and terminate, and at most one tenure-only reporter counts toward quarantine. One reporter's points against one person stop at their largest single report.
    - Admin reports: severe categories first only for a qualified reporter; `?lane=severe|normal` reaches each lane.
 
