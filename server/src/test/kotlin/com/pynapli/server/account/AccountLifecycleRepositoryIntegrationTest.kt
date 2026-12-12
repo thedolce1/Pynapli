@@ -103,6 +103,7 @@ class AccountLifecycleRepositoryIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 )
 
             repository.createDataExportRequest(userId)

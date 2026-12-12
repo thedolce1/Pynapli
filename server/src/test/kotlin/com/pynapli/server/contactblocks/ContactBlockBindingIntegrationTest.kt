@@ -372,6 +372,7 @@ class ContactBlockBindingIntegrationTest :
                         metInPersonAccountData =
                             com.pynapli.server.metinperson.MetInPersonAccountData
                                 .localDevelopment(),
+                        incomingActivity = com.pynapli.server.activity.ActivityFeedExport(graph.activity),
                     ).buildArchive(BLOCKER)
                 val text = archive.bytes.decodeToString()
                 val rows = Json.parseToJsonElement(text).jsonObject["hideFromPeopleYouKnow"] as JsonArray

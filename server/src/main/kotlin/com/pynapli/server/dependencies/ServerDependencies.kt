@@ -695,7 +695,8 @@ class ServerDependencies(
                 mediaCleanupWorker = mediaCleanupWorker,
                 mediaThumbnailWorker = media.thumbnailWorker,
                 mediaThumbnailScheduler = media.thumbnailScheduler,
-                accountDataExportWorker = core.accountDataExportWorker,
+                // SEC-7 (#15): incoming activity exported only as the Activity feed shows it.
+                accountDataExportWorker = core.accountDataExportWorkerFor(com.pynapli.server.activity.ActivityFeedExport(activityService)),
                 notificationService = core.notificationService,
                 notificationDispatchWorker = core.notificationDispatchWorker,
                 productMetrics = core.productMetrics,
