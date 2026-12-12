@@ -452,6 +452,8 @@ class ServerDependencies(
                     onUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
                     // RT-3 (C2, C4): device overlap and partner hopping at activation.
                     linkRiskSignalPublisher = core.riskService,
+                    destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    rateLimitService = core.rateLimitService,
                 )
             val adminUserLookupService =
                 AdminUserLookupService(

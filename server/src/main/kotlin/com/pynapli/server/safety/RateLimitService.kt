@@ -256,6 +256,8 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.THREAD_CREATE, limit = 100, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.TYPING, limit = 2_400, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE, limit = 20, windowSeconds = ONE_HOUR_SECONDS),
+                // SEC-5 (#43): invites actually sent per day, on top of the hourly route limit above.
+                RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE_DAILY, limit = 10, windowSeconds = ONE_DAY_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.SESSION_CREATE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.BLOCK_OR_HIDE, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 // Unmatch (S2-1): far above real use; only stops a script hammering the pair lock.
@@ -379,6 +381,7 @@ object RateLimitedAction {
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
     const val PROFILE_LINK_INVITE = "profile_link_invite"
+    const val PROFILE_LINK_INVITE_DAILY = "profile_link_invite_daily"
     const val SESSION_CREATE = "session_create"
     const val BLOCK_OR_HIDE = "block_or_hide"
     const val UNMATCH = "unmatch"

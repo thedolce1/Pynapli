@@ -32,6 +32,13 @@ class ProfileLinkService(
     private val onUnlinked: suspend (Collection<UUID>) -> Unit = {},
     // RT-3 (C2, C4): risk signals raised after a link activates (device overlap, partner hopping).
     private val linkRiskSignalPublisher: com.pynapli.server.safety.LinkRiskSignalPublisher? = null,
+    // SEC-5 (#43): an invite reaches only someone the requester could start contact with: within their
+    // reach or tied to them (a match, a thread, a profile link; DestinationReachPolicy), Select exempt as
+    // for every first contact. A far stranger reads the same neutral refusal as a block.
+    private val destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    // SEC-5 (#43): a per-user daily invite budget next to the hourly route limit.
+    private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
+    private val maxPendingOutgoingInvites: Int = MAX_PENDING_OUTGOING_INVITES,
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -56,8 +63,12 @@ class ProfileLinkService(
         }
         val targetUserId = request.targetUserId.toUuidOrThrow()
         validateCanRequestLink(requesterUserId, targetUserId)
+        // SEC-5 (#43): spent only by an invite that would be sent, so refusals never use up the day.
+        if (rateLimitService?.check(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY)?.allowed == false) {
+            throw ProfileLinkException(PROFILE_LINK_RATE_LIMITED)
+        }
 
-        val invitation = repository.createInvitation(requesterUserId, targetUserId)
+        val invitation = repository.createInvitation(requesterUserId, targetUserId, maxPendingOutgoing = maxPendingOutgoingInvites)
         // An invite the target sees: if they hide from the requester (a bind that raced it), the pair is
         // exempt from now on.
         contactBlockVisibility?.noteActToward(requesterUserId, targetUserId)
@@ -194,6 +205,7 @@ class ProfileLinkService(
             contactBlockVisibility?.isHiddenFrom(requesterUserId, targetUserId) != true &&
             blockRepository?.isBlockedEitherWay(requesterUserId, targetUserId) != true &&
             unmatchLookup?.isUnmatched(requesterUserId, targetUserId) != true &&
+            destinationReachPolicy?.requiresSelect(requesterUserId, targetUserId) != true &&
             !repository.hasActiveLink(targetUserId) &&
             !inLinkCooldown(targetUserId) &&
             !repository.hasRecentDeclinedInvite(requesterUserId, targetUserId, clock.instant().minus(LINK_DECLINE_COOLDOWN))
@@ -308,6 +320,18 @@ private val LINK_DECLINE_COOLDOWN: Duration = Duration.ofDays(7)
 
 /** RT-1 (R6): the one refusal of an invite for anything about the target. */
 const val LINK_INVITE_NOT_AVAILABLE = "LINK_INVITE_NOT_AVAILABLE"
+
+/**
+ * SEC-5 (#43): pending outgoing invites a requester may hold at once; older than
+ * [PENDING_INVITE_WINDOW_DAYS] they stop counting (there is no cancel yet, so an ignored invite can't lock
+ * someone out for good). A partner can always invite them instead: incoming invites never count.
+ */
+const val MAX_PENDING_OUTGOING_INVITES = 3
+const val PENDING_INVITE_WINDOW_DAYS = 7
+
+/** SEC-5 (#43): about the requester only (their own pending invites), so told plainly. */
+const val PROFILE_LINK_PENDING_LIMIT = "PROFILE_LINK_PENDING_LIMIT"
+const val PROFILE_LINK_RATE_LIMITED = "RATE_LIMITED"
 
 /** RT-3 (R3, C1): the one refusal of an accept for anything about the inviter. */
 const val LINK_ACCEPT_NOT_AVAILABLE = "LINK_ACCEPT_NOT_AVAILABLE"

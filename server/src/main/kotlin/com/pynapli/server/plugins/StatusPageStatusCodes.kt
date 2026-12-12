@@ -58,7 +58,11 @@ internal fun profileLinkStatusFor(code: String): HttpStatusCode =
         "PROFILE_LINK_GENDER_REQUIRED",
         -> HttpStatusCode.Forbidden
         "PROFILE_LINK_INVITE_EXISTS" -> HttpStatusCode.Conflict
-        "PROFILE_LINK_COOLDOWN" -> HttpStatusCode.TooManyRequests
+        "PROFILE_LINK_COOLDOWN",
+        // SEC-5 (#43): the requester's own pending-invite cap and daily budget.
+        "PROFILE_LINK_PENDING_LIMIT",
+        "RATE_LIMITED",
+        -> HttpStatusCode.TooManyRequests
         "INVALID_PROFILE_LINK_TARGET" -> HttpStatusCode.BadRequest
         else -> HttpStatusCode.BadRequest
     }

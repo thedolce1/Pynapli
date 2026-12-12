@@ -179,6 +179,94 @@ class ProfileLinkServiceTest {
             assertEquals(target, notifications.events.single().recipientUserId)
         }
 
+    /** SEC-5 (#43): a far stranger with no tie reads the one neutral refusal, and gets no push. */
+    @Test
+    fun anInviteToSomeoneBeyondReachWithoutATieIsRefusedNeutrallyAndSendsNoPush() =
+        runBlocking {
+            val requester = uuid(200)
+            val far = uuid(201)
+            val tied = uuid(202)
+            val notifications = RecordingNotificationPublisher()
+            val service =
+                ProfileLinkService(
+                    repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, far, tied)),
+                    notificationPublisher = notifications,
+                    destinationReachPolicy = reachPolicy(beyond = setOf(far), tied = setOf(tied)),
+                )
+
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = far.toString()))
+                }
+            assertEquals(LINK_INVITE_NOT_AVAILABLE, error.code)
+            assertEquals(emptyList(), notifications.events)
+
+            // A tie (a match or a thread) keeps long-distance couples able to link, push and all.
+            service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = tied.toString()))
+            assertEquals(tied, notifications.events.single().recipientUserId)
+        }
+
+    /** SEC-5 (#43): at most three pending outgoing invites; incoming ones never count. */
+    @Test
+    fun pendingOutgoingInvitesAreCappedAtThree() =
+        runBlocking {
+            val requester = uuid(210)
+            val targets = (211..214).map { uuid(it) }
+            val inviter = uuid(215)
+            val repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, inviter) + targets)
+            val service = ProfileLinkService(repository = repository)
+            // Someone else's invite to the requester: incoming, not counted.
+            service.createInvitation(inviter, CreateProfileLinkInvitationRequestDto(targetUserId = requester.toString()))
+
+            targets.take(3).forEach { target ->
+                service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+            }
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = targets[3].toString()))
+                }
+
+            assertEquals(PROFILE_LINK_PENDING_LIMIT, error.code)
+            assertEquals(3, service.getSummary(requester).outgoingInvites.size)
+            // The invite the requester received can still be accepted.
+            service.acceptInvitation(requester, service.getSummary(requester).incomingInvites.single().linkId)
+        }
+
+    /** SEC-5 (#43): a daily budget of invites actually sent, spent only when the invite would go out. */
+    @Test
+    fun theDailyInviteBudgetRefusesOnceSpent() =
+        runBlocking {
+            val requester = uuid(220)
+            val target = uuid(221)
+            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val key = "pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY}:$requester"
+            counters.counts[key] = 10
+            val notifications = RecordingNotificationPublisher()
+            val service =
+                ProfileLinkService(
+                    repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, target)),
+                    notificationPublisher = notifications,
+                    rateLimitService =
+                        com.pynapli.server.safety
+                            .RateLimitService(counters),
+                )
+
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+                }
+            assertEquals(PROFILE_LINK_RATE_LIMITED, error.code)
+            assertEquals(emptyList(), notifications.events)
+            assertEquals(emptyList(), service.getSummary(requester).outgoingInvites)
+
+            // A refused self-invite never spends the budget.
+            counters.counts[key] = 0
+            assertFailsWith<ProfileLinkException> {
+                service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = requester.toString()))
+            }
+            assertEquals(0L, counters.counts[key])
+        }
+
     @Test
     fun acceptInvitationCreatesCurrentLinkForBothUsers() =
         runBlocking {
@@ -473,7 +561,10 @@ private class InMemoryProfileLinkRepository(
         requesterUserId: UUID,
         targetUserId: UUID,
         linkIdFactory: () -> UUID,
+        maxPendingOutgoing: Int,
     ): ProfileLinkRecord {
+        val pending = rows.count { it.userId == requesterUserId && it.linkedUserId != targetUserId && it.status == ProfileLinkStatus.PENDING }
+        if (pending >= maxPendingOutgoing) throw ProfileLinkException(PROFILE_LINK_PENDING_LIMIT)
         val existing = rows.firstOrNull { it.userId == requesterUserId && it.linkedUserId == targetUserId }
         val row =
             if (existing != null && existing.status in setOf(ProfileLinkStatus.DECLINED, ProfileLinkStatus.UNLINKED)) {
@@ -692,3 +783,36 @@ private class RecordingNotificationPublisher : NotificationPublisher {
         return null
     }
 }
+
+/** A reach policy for a Free requester: [beyond] are out of reach, [tied] are far but tied. */
+private fun reachPolicy(
+    beyond: Set<UUID>,
+    tied: Set<UUID>,
+): com.pynapli.server.location.DestinationReachPolicy =
+    com.pynapli.server.location.DestinationReachPolicy(
+        repository =
+            object : com.pynapli.server.location.DestinationReachRepository {
+                override suspend fun reachOf(
+                    actorUserId: UUID,
+                    targetUserId: UUID,
+                    reachMeters: Int,
+                    actorWithoutLocationIsBeyond: Boolean,
+                    allowMutualLike: Boolean,
+                ) = when (targetUserId) {
+                    in tied -> com.pynapli.server.location.DestinationReachAnswer.TIED
+                    in beyond -> com.pynapli.server.location.DestinationReachAnswer.BEYOND
+                    else -> com.pynapli.server.location.DestinationReachAnswer.REACHABLE
+                }
+
+                override suspend fun beyondAmong(
+                    actorUserId: UUID,
+                    targetUserIds: List<UUID>,
+                    reachMeters: Int,
+                    actorWithoutLocationIsBeyond: Boolean,
+                ): Set<UUID> = targetUserIds.filterTo(mutableSetOf()) { it in beyond }
+            },
+        subscriptionService =
+            com.pynapli.server.subscriptions.SubscriptionService(
+                com.pynapli.server.testsupport.StaticSubscriptionRepository(),
+            ),
+    )

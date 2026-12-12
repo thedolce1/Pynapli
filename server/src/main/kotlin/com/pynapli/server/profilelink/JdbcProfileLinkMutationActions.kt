@@ -1,6 +1,7 @@
 package com.pynapli.server.profilelink
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.db.withConnection
 import java.sql.Connection
 import java.sql.SQLException
@@ -14,8 +15,45 @@ internal class JdbcProfileLinkMutationActions(
         requesterUserId: UUID,
         targetUserId: UUID,
         linkIdFactory: () -> UUID,
+        maxPendingOutgoing: Int,
     ): ProfileLinkRecord =
         dataSource.withConnection { connection ->
+            connection.inTransaction {
+                // SEC-5 (#43): the requester's own recent pending invites are capped. The lock serialises one
+                // requester's concurrent invites so the count can't be raced past.
+                connection.lockForTransaction("profile_link_invite", requesterUserId.toString())
+                val pending =
+                    connection
+                        .prepareStatement(
+                            """
+                            SELECT count(*)
+                            FROM user_profile_links
+                            WHERE user_id = ?
+                              AND linked_user_id <> ?
+                              AND status = 'pending'
+                              AND unlinked_at IS NULL
+                              AND updated_at > now() - make_interval(days => ?)
+                            """.trimIndent(),
+                        ).use { statement ->
+                            statement.setObject(1, requesterUserId)
+                            statement.setObject(2, targetUserId)
+                            statement.setInt(3, PENDING_INVITE_WINDOW_DAYS)
+                            statement.executeQuery().use { rs ->
+                                rs.next()
+                                rs.getInt(1)
+                            }
+                        }
+                if (pending >= maxPendingOutgoing) throw ProfileLinkException(PROFILE_LINK_PENDING_LIMIT)
+                insertInvitation(connection, requesterUserId, targetUserId, linkIdFactory)
+            }
+        }
+
+    private fun insertInvitation(
+        connection: Connection,
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        linkIdFactory: () -> UUID,
+    ): ProfileLinkRecord {
             try {
                 connection
                     .prepareStatement(
@@ -47,11 +85,11 @@ internal class JdbcProfileLinkMutationActions(
                 throw error
             }
 
-            connection
+            return connection
                 .queryProfileLinks(requesterUserId, JdbcProfileLinkQueryKind.Outgoing)
                 .firstOrNull { it.otherUserId == targetUserId }
                 ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
-        }
+    }
 
     suspend fun acceptInvitation(
         recipientUserId: UUID,

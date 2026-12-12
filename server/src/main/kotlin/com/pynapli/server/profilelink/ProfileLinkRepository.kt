@@ -41,6 +41,10 @@ interface ProfileLinkRepository {
         requesterUserId: UUID,
         targetUserId: UUID,
         linkIdFactory: () -> UUID = UUID::randomUUID,
+        // SEC-5 (#43): refuse with PROFILE_LINK_PENDING_LIMIT when the requester already has this many pending
+        // invites to other people sent in the last PENDING_INVITE_WINDOW_DAYS, checked in the insert's
+        // transaction.
+        maxPendingOutgoing: Int = Int.MAX_VALUE,
     ): ProfileLinkRecord
 
     suspend fun acceptInvitation(

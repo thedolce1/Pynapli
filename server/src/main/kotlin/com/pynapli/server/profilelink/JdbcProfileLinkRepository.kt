@@ -55,11 +55,13 @@ class JdbcProfileLinkRepository(
         requesterUserId: UUID,
         targetUserId: UUID,
         linkIdFactory: () -> UUID,
+        maxPendingOutgoing: Int,
     ): ProfileLinkRecord =
         mutationActions.createInvitation(
             requesterUserId = requesterUserId,
             targetUserId = targetUserId,
             linkIdFactory = linkIdFactory,
+            maxPendingOutgoing = maxPendingOutgoing,
         )
 
     override suspend fun acceptInvitation(
