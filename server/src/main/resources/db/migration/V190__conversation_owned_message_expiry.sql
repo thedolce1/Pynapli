@@ -47,9 +47,12 @@ FROM (
 ) t
 WHERE c.id = t.conversation_id;
 
--- Each existing user message: the strictest timer among the people in the thread when it was sent (still an
--- active member, or left after it). A seat that is only invited (a re-invite clears left_at but keeps the old
--- timer) or declined counts for nothing. A message sent after everyone with a timer had left keeps no expiry.
+-- Each existing user message: the strictest timer among the people in the thread when it was sent. Only a seat's
+-- active stint counts: an active member who had joined by then, or a member who left from active membership
+-- after it was sent (joined_at is set on activation; a re-invite moves invited_at past it without touching
+-- joined_at, so a seat that left or was declined while only invited, carrying an old timer, is not one).
+-- A declined or invited-only seat counts for nothing. A message sent after everyone with a timer had left
+-- keeps no expiry.
 UPDATE messages m
 SET expires_at = m.created_at + make_interval(secs => t.seconds)
 FROM (
@@ -58,7 +61,15 @@ FROM (
     JOIN conversation_participants cp
       ON cp.conversation_id = msg.conversation_id
      AND cp.message_expiry_seconds IS NOT NULL
-     AND ((cp.left_at IS NULL AND cp.invitation_status = 'active') OR cp.left_at > msg.created_at)
+     AND cp.joined_at <= msg.created_at
+     AND (
+         (cp.invitation_status = 'active' AND cp.left_at IS NULL)
+         OR (
+             cp.invitation_status = 'left'
+             AND cp.left_at > msg.created_at
+             AND cp.joined_at >= COALESCE(cp.invited_at, cp.joined_at)
+         )
+     )
     WHERE msg.message_type = 'user'
       AND msg.expires_at IS NULL
     GROUP BY msg.id

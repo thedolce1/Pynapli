@@ -1098,6 +1098,12 @@ class MessagingRepositoryIntegrationTest {
                 timed,
                 strict,
             )
+            // Everyone joined well before the messages below were sent.
+            dataSource.exec(
+                "UPDATE conversation_participants SET joined_at = now() - interval '1 day' WHERE conversation_id IN (?, ?)",
+                untimed,
+                timed,
+            )
             val beforeLeave = mutableMapOf<UUID, UUID>()
             val afterLeave = mutableMapOf<UUID, UUID>()
             listOf(untimed to stayer, timed to strict).forEach { (chat, member) ->
@@ -1128,6 +1134,78 @@ class MessagingRepositoryIntegrationTest {
             }
             assertEquals(listOf("after"), bodies(stayer, untimed), "the stayer's later messages are still there")
             assertEquals(listOf("after"), bodies(strict, timed))
+        }
+
+    /**
+     * SEC-7 fix round 2: V190 counts only a seat's active stints. A re-invited seat carrying an old timer that is
+     * then declined (V188's cleanup sets left_at = now()), a seat that left while only invited, and a member's
+     * timer for messages sent before they joined never stamp a message.
+     */
+    @Test
+    fun theV190BackfillCountsOnlyActiveStints() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008f4")
+            val declined = UUID.fromString("00000000-0000-0000-0000-0000000008f5")
+            val leftInvited = UUID.fromString("00000000-0000-0000-0000-0000000008f6")
+            val lateJoiner = UUID.fromString("00000000-0000-0000-0000-0000000008f7")
+            listOf(sender to "Sender", declined to "Declined", leftInvited to "LeftInvited", lateJoiner to "LateJoiner")
+                .forEach { (id, name) -> dataSource.insertUserWithProfile(id, name) }
+            val repository = messagingRepository()
+            val declinedChat = repository.getOrCreateDirectConversation(sender, declined, origin = "grid")!!.conversationId
+            val leftInvitedChat = repository.getOrCreateDirectConversation(sender, leftInvited, origin = "grid")!!.conversationId
+            val lateChat = repository.getOrCreateDirectConversation(sender, lateJoiner, origin = "grid")!!.conversationId
+            dataSource.exec(
+                "UPDATE conversation_participants SET joined_at = now() - interval '1 day' WHERE conversation_id IN (?, ?, ?)",
+                declinedChat,
+                leftInvitedChat,
+                lateChat,
+            )
+            // Active a day ago with a 1h timer, left, re-invited 2 hours ago (the old timer kept), then declined
+            // by a V188-style cleanup at migration time.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'declined', " +
+                    "invited_at = now() - interval '2 hours', invitation_responded_at = now(), left_at = now() " +
+                    "WHERE conversation_id = ? AND user_id = ?",
+                declinedChat,
+                declined,
+            )
+            // The same, but left the thread an hour ago while only invited.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'left', " +
+                    "invited_at = now() - interval '2 hours', invitation_responded_at = now() - interval '1 hour', " +
+                    "left_at = now() - interval '1 hour' WHERE conversation_id = ? AND user_id = ?",
+                leftInvitedChat,
+                leftInvited,
+            )
+            // Joined an hour ago with a 1h timer.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, joined_at = now() - interval '1 hour' " +
+                    "WHERE conversation_id = ? AND user_id = ?",
+                lateChat,
+                lateJoiner,
+            )
+            val declinedEarly = dataSource.insertPreV190Message(declinedChat, sender, "early", "3 hours")
+            val declinedLate = dataSource.insertPreV190Message(declinedChat, sender, "late", "30 minutes")
+            val whileInvited = dataSource.insertPreV190Message(leftInvitedChat, sender, "while invited", "90 minutes")
+            val beforeJoin = dataSource.insertPreV190Message(lateChat, sender, "before join", "3 hours")
+            val afterJoin = dataSource.insertPreV190Message(lateChat, sender, "after join", "30 minutes")
+            dataSource.exec(
+                "UPDATE conversations SET message_expiry_seconds = NULL WHERE id IN (?, ?, ?)",
+                declinedChat,
+                leftInvitedChat,
+                lateChat,
+            )
+
+            dataSource.runV190()
+
+            assertNull(dataSource.conversationTimerOf(declinedChat))
+            assertNull(dataSource.stampedExpirySeconds(declinedEarly), "a declined seat counts for nothing")
+            assertNull(dataSource.stampedExpirySeconds(declinedLate), "a declined seat counts for nothing")
+            assertNull(dataSource.conversationTimerOf(leftInvitedChat))
+            assertNull(dataSource.stampedExpirySeconds(whileInvited), "a seat that left while only invited counts for nothing")
+            assertEquals(3_600, dataSource.conversationTimerOf(lateChat))
+            assertNull(dataSource.stampedExpirySeconds(beforeJoin), "sent before the member joined")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(afterJoin), "sent while the member was there")
         }
 
     /**
