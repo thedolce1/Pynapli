@@ -281,7 +281,13 @@ cell) only:
 - **Known residual (hide distance):** someone who hides distance shows no distance and gets a
   location-independent order bucket, but radius membership is still judged on their real (public)
   cell, so a viewer stepping the radius chips can still learn roughly how far they are (to the
-  radius steps). Recorded, not fixed.
+  radius steps). **Closed by SEC-5 (2026-12-11):** radius membership of someone who hides distance
+  is judged from their 0.05° block (`pynapli_membership_distance_m`, V187) in every people surface (Grid,
+  Swipe deck/pool/eligibility/rewind, Tonight feed, home sparse radius, destination reach), with the
+  GiST pre-filters padded 4 km so they stay a superset. Order buckets of members who show distance are
+  their distance label's bucket (no finer), and the precut cut snaps to a label edge. Residual: the
+  ~5 km block itself is learnable, and a hidden member whose block centre sits past the 2 km step drops
+  out of it. Proof: `GridLocationPrivacyTest` (the bracket attack from a 7x7 lattice).
 
 - **Browse a city (G3-C):** a browse token replaces only the browsing viewer's centre with a
   cell (SWIPE_IMPLEMENTATION_SPEC "Browse a city"); every rule above holds from that cell, nobody
@@ -533,6 +539,13 @@ This keeps the grid feeling alive without feeling chaotic.
 ## Presence States
 
 What ships (plan G2/G4/G11, 2026-11-24):
+
+- **Who can be followed (SEC-5, 2026-12-11):** a Grid presence watch (`/v1/presence/stream`) answers
+  live state, snapshot and transitions, only for members within the viewer's own Grid reach (the
+  largest radius step from their own centre, hidden distance judged from the block) or tied to them
+  (inbox thread, match, profile link, announced trip): `JdbcGridPresenceWatchScope`. Anyone else reads
+  offline, exactly like an ineligible member; a Browse-a-city tile's dot reads offline unless tied.
+  Watch changes coalesce to one resolve a second per socket and spend `PRESENCE_SUBSCRIBE` (2,400/hour).
 
 - **Online** (green dot): a Redis key `presence:user:{id}` with a **15-minute** TTL
   (`RedisPresenceRepository.ONLINE_TTL_SECONDS = 900`), refreshed only by real use: an authenticated

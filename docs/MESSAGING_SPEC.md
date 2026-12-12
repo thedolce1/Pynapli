@@ -355,7 +355,7 @@ Base states:
 
 Paid states:
 
-- Social/Select: read receipts, visible only when both sender and active recipient participants are receipt-eligible.
+- Social/Select: read receipts, visible only when both sender and active recipient participants are receipt-eligible. The `message_read` socket delta follows the same rule (SEC-5): it goes to the reader and to participants whose plan includes read receipts, never to a Free member.
 - Select: typing status, delivered as a short-lived realtime hint.
 
 Trust/safety internal states:
