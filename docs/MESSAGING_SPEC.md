@@ -392,15 +392,23 @@ Expiry rules:
     applies to earlier messages; nothing ever moves an expiry later, so turning the timer off never
     brings a message back.
   - Reads hide a message once `expires_at` passes, the photo-reveal path and the data export included.
+    The export's conversation list follows the inbox: a block either way with someone still in the thread
+    (active or invited) leaves it out; a block with a former or declined seat doesn't.
     The retention job deletes it, and its chat photo, for everyone after the moderation grace (V190).
-  - Only turning a timer on or making your own stricter needs Social/Select (`ENTITLEMENT_REQUIRED`).
-    Any member may turn their own timer off or loosen it, so nobody is stuck on a timer inherited from
-    someone who left; the recompute then follows the members still in the thread.
+  - Only turning a timer on or making one stricter needs Social/Select (`ENTITLEMENT_REQUIRED`): a request
+    stricter than your own setting or than the conversation's current timer (or any timer while the
+    conversation has none). Any member may turn their own timer off or loosen it, so nobody is stuck on a
+    timer inherited from someone who left; the recompute then follows the members still in the thread.
+  - A member's own setting lasts one stint: leaving, being re-invited and becoming active again clear it,
+    so a value from an earlier stint never drives the conversation's timer.
   - Timer changes and sends lock the conversation row first, so a concurrent change never loses the
-    stricter timer and a send is stamped with the timer in force.
+    stricter timer and a send is stamped with the timer in force. Leaving or unmatching, deleting your own
+    message and a moderation release take the same lock before touching seat or message rows.
   - V190's backfill followed the rule that was in effect: the conversation's timer from active members
-    only; each existing message from the strictest timer among the active members, or people who left
-    after it was sent. A leaver's timer never hides what was sent after they left.
+    only; each existing message from the strictest timer among the seats active when it was sent (an
+    active member who had joined by then, or a member who left from active membership after it). A
+    declined, invited-only or left-while-invited seat counts for nothing, and a leaver's timer never hides
+    what was sent after they left or before they joined.
 - SEC-7: unlinking, or blocking your linked partner, resolves every open partner chat invite between the
   two (either direction) and declines the invited seats. Accepting a partner chat invite re-checks the
   active link under the link lock (`PARTNER_INVITE_NOT_FOUND` once it has ended). Sending one does too
