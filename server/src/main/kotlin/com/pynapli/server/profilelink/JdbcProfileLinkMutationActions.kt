@@ -54,41 +54,41 @@ internal class JdbcProfileLinkMutationActions(
         targetUserId: UUID,
         linkIdFactory: () -> UUID,
     ): ProfileLinkRecord {
-            try {
-                connection
-                    .prepareStatement(
-                        """
-                        INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at, unlinked_at)
-                        VALUES (?, ?, ?, 'pending', NULL, NULL)
-                        ON CONFLICT (user_id, linked_user_id) DO UPDATE
-                        SET status = 'pending',
-                            accepted_at = NULL,
-                            unlinked_at = NULL,
-                            -- RT-3 review: a fresh invite carries no earlier decline.
-                            declined_by_user_id = NULL,
-                            updated_at = now()
-                        WHERE user_profile_links.status IN ('declined', 'unlinked')
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setObject(1, linkIdFactory())
-                        statement.setObject(2, requesterUserId)
-                        statement.setObject(3, targetUserId)
-                        statement.executeUpdate()
-                    }
-            } catch (error: SQLException) {
-                // A reverse-direction invite won the pending-pair unique-index race
-                // (V71): surface the same code the sequential duplicate check uses
-                // instead of a 500.
-                if (error.sqlState == UNIQUE_VIOLATION_SQLSTATE) {
-                    throw ProfileLinkException("PROFILE_LINK_INVITE_EXISTS")
+        try {
+            connection
+                .prepareStatement(
+                    """
+                    INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at, unlinked_at)
+                    VALUES (?, ?, ?, 'pending', NULL, NULL)
+                    ON CONFLICT (user_id, linked_user_id) DO UPDATE
+                    SET status = 'pending',
+                        accepted_at = NULL,
+                        unlinked_at = NULL,
+                        -- RT-3 review: a fresh invite carries no earlier decline.
+                        declined_by_user_id = NULL,
+                        updated_at = now()
+                    WHERE user_profile_links.status IN ('declined', 'unlinked')
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, linkIdFactory())
+                    statement.setObject(2, requesterUserId)
+                    statement.setObject(3, targetUserId)
+                    statement.executeUpdate()
                 }
-                throw error
+        } catch (error: SQLException) {
+            // A reverse-direction invite won the pending-pair unique-index race
+            // (V71): surface the same code the sequential duplicate check uses
+            // instead of a 500.
+            if (error.sqlState == UNIQUE_VIOLATION_SQLSTATE) {
+                throw ProfileLinkException("PROFILE_LINK_INVITE_EXISTS")
             }
+            throw error
+        }
 
-            return connection
-                .queryProfileLinks(requesterUserId, JdbcProfileLinkQueryKind.Outgoing)
-                .firstOrNull { it.otherUserId == targetUserId }
-                ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
+        return connection
+            .queryProfileLinks(requesterUserId, JdbcProfileLinkQueryKind.Outgoing)
+            .firstOrNull { it.otherUserId == targetUserId }
+            ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
     }
 
     suspend fun acceptInvitation(

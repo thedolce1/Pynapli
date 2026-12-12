@@ -425,7 +425,10 @@ fun Application.configurePresenceStreamRoutes(
                             }
                         }
                         snapshotSignal.trySend(Unit)
-                        if (changed) delay(watchResolveMinIntervalMillis)
+                        // Only a resolve that read the database waits out the interval.
+                        val readDatabase =
+                            if (requested.surface == PresenceSurface.SWIPE) swipeWatchScope != null else gridWatchScope != null
+                        if (changed && readDatabase) delay(watchResolveMinIntervalMillis)
                     }
                 }
 

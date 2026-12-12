@@ -455,6 +455,7 @@ class ServerDependencies(
                     linkRiskSignalPublisher = core.riskService,
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
                     rateLimitService = core.rateLimitService,
+                    hiddenProfileRepository = core.hiddenProfileRepository,
                 )
             val adminUserLookupService =
                 AdminUserLookupService(

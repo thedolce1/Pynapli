@@ -214,7 +214,14 @@ class ProfileLinkServiceTest {
             val targets = (211..214).map { uuid(it) }
             val inviter = uuid(215)
             val repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, inviter) + targets)
-            val service = ProfileLinkService(repository = repository)
+            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val service =
+                ProfileLinkService(
+                    repository = repository,
+                    rateLimitService =
+                        com.pynapli.server.safety
+                            .RateLimitService(counters),
+                )
             // Someone else's invite to the requester: incoming, not counted.
             service.createInvitation(inviter, CreateProfileLinkInvitationRequestDto(targetUserId = requester.toString()))
 
@@ -228,6 +235,8 @@ class ProfileLinkServiceTest {
 
             assertEquals(PROFILE_LINK_PENDING_LIMIT, error.code)
             assertEquals(3, service.getSummary(requester).outgoingInvites.size)
+            // The refused fourth invite spent nothing from the day.
+            assertEquals(3L, counters.counts["pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY}:$requester"])
             // The invite the requester received can still be accepted.
             service.acceptInvitation(requester, service.getSummary(requester).incomingInvites.single().linkId)
         }
@@ -259,12 +268,56 @@ class ProfileLinkServiceTest {
             assertEquals(emptyList(), notifications.events)
             assertEquals(emptyList(), service.getSummary(requester).outgoingInvites)
 
-            // A refused self-invite never spends the budget.
+            // A refused self-invite never spends the budget; a sent invite spends one.
             counters.counts[key] = 0
             assertFailsWith<ProfileLinkException> {
                 service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = requester.toString()))
             }
             assertEquals(0L, counters.counts[key])
+            service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = target.toString()))
+            assertEquals(1L, counters.counts[key])
+            assertEquals(target, notifications.events.single().recipientUserId)
+        }
+
+    /** SEC-5 (#43): a target who hid the requester gets the neutral refusal and no push. */
+    @Test
+    fun aTargetWhoHidTheRequesterCantBeInvited() =
+        runBlocking {
+            val requester = uuid(230)
+            val hider = uuid(231)
+            val notifications = RecordingNotificationPublisher()
+            val hides =
+                object : com.pynapli.server.safety.HiddenProfileRepository {
+                    override suspend fun hideProfile(
+                        hiderUserId: UUID,
+                        hiddenUserId: UUID,
+                        hideIdFactory: () -> UUID,
+                    ): com.pynapli.server.safety.HiddenProfileRecord = throw UnsupportedOperationException()
+
+                    override suspend fun unhideProfile(
+                        hiderUserId: UUID,
+                        hiddenUserId: UUID,
+                    ): Boolean = false
+
+                    override suspend fun listHiddenProfiles(hiderUserId: UUID): List<com.pynapli.server.safety.HiddenProfileSummaryRecord> = emptyList()
+
+                    override suspend fun listHiddenProfileIds(hiderUserId: UUID): Set<UUID> = if (hiderUserId == hider) setOf(requester) else emptySet()
+                }
+            val service =
+                ProfileLinkService(
+                    repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, hider)),
+                    notificationPublisher = notifications,
+                    hiddenProfileRepository = hides,
+                )
+
+            val error =
+                assertFailsWith<ProfileLinkException> {
+                    service.createInvitation(requester, CreateProfileLinkInvitationRequestDto(targetUserId = hider.toString()))
+                }
+            assertEquals(LINK_INVITE_NOT_AVAILABLE, error.code)
+            assertEquals(emptyList(), notifications.events)
+            // The other way round is untouched: the hider can still invite.
+            service.createInvitation(hider, CreateProfileLinkInvitationRequestDto(targetUserId = requester.toString()))
         }
 
     @Test

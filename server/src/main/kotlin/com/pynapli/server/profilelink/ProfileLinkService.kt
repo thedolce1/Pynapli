@@ -39,6 +39,8 @@ class ProfileLinkService(
     // SEC-5 (#43): a per-user daily invite budget next to the hourly route limit.
     private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
     private val maxPendingOutgoingInvites: Int = MAX_PENDING_OUTGOING_INVITES,
+    // SEC-5 (#43): a target who hid the requester gets no invite (and no push), under the neutral refusal.
+    private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -63,12 +65,15 @@ class ProfileLinkService(
         }
         val targetUserId = request.targetUserId.toUuidOrThrow()
         validateCanRequestLink(requesterUserId, targetUserId)
-        // SEC-5 (#43): spent only by an invite that would be sent, so refusals never use up the day.
-        if (rateLimitService?.check(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY)?.allowed == false) {
+        // SEC-5 (#43): read-only first, so a refused invite (over budget or at the pending cap) never
+        // spends the day; the budget is spent once the invite has been written. A crash between the
+        // two only under-counts by one.
+        if (rateLimitService?.peek(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY)?.allowed == false) {
             throw ProfileLinkException(PROFILE_LINK_RATE_LIMITED)
         }
 
         val invitation = repository.createInvitation(requesterUserId, targetUserId, maxPendingOutgoing = maxPendingOutgoingInvites)
+        runCatching { rateLimitService?.check(requesterUserId, com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY) }
         // An invite the target sees: if they hide from the requester (a bind that raced it), the pair is
         // exempt from now on.
         contactBlockVisibility?.noteActToward(requesterUserId, targetUserId)
@@ -206,6 +211,7 @@ class ProfileLinkService(
             blockRepository?.isBlockedEitherWay(requesterUserId, targetUserId) != true &&
             unmatchLookup?.isUnmatched(requesterUserId, targetUserId) != true &&
             destinationReachPolicy?.requiresSelect(requesterUserId, targetUserId) != true &&
+            hiddenProfileRepository?.listHiddenProfileIds(targetUserId)?.contains(requesterUserId) != true &&
             !repository.hasActiveLink(targetUserId) &&
             !inLinkCooldown(targetUserId) &&
             !repository.hasRecentDeclinedInvite(requesterUserId, targetUserId, clock.instant().minus(LINK_DECLINE_COOLDOWN))
