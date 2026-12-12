@@ -40,7 +40,7 @@ class JdbcTonightFeedRepository(
             connection.prepareStatement(FEED_SQL).use { statement ->
                 // The pre-filter is widened by how far a "Just my city" placement can sit from the
                 // owner's own point; exact membership (by the placed point) runs after it.
-                val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS + CITY_PREFILTER_PAD_METERS
+                val paddedRadius = radiusMeters + CoarseLocation.PREFILTER_PAD_METERS + CITY_PREFILTER_PAD_METERS
                 var index = 1
                 statement.setObject(index++, viewerUserId) // viewer_location CTE
                 statement.setInt(index++, radiusMeters) // order bucket: hidden placement span
@@ -361,7 +361,9 @@ class JdbcTonightFeedRepository(
                 ST_DWithin(v.geom, owner_ul.geom, ?)
                 OR (owner_travel.geom IS NOT NULL AND ST_DWithin(v.geom, owner_travel.geom, ?))
             )
-            AND pynapli_coarse_distance_m(v.geom, placed.geom) <= ?
+            -- SEC-5 (#31/#41): an owner hiding distance (or whose partner hides it) is matched from their
+            -- coarse block, so stepping the radius can't place them more finely than that.
+            AND pynapli_membership_distance_m(owner_ds.show_distance AND NOT couple.partner_hides_location, v.geom, placed.geom) <= ?
             """.trimIndent()
 
         /**

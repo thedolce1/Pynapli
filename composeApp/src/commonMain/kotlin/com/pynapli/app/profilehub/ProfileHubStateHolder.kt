@@ -159,6 +159,10 @@ class ProfileHubStateHolder(
 
     suspend fun loadHiddenProfiles() = safety.loadHiddenProfiles()
 
+    suspend fun loadMoreBlocks() = safety.loadMoreBlocks()
+
+    suspend fun loadMoreHiddenProfiles() = safety.loadMoreHiddenProfiles()
+
     suspend fun loadReportHistory() = safety.loadReportHistory()
 
     suspend fun loadSupportContact() = safety.loadSupportContact()

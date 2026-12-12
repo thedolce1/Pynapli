@@ -36,11 +36,11 @@ class ApiProfileHubRepository(
 
     override suspend fun updateDiscoverySettings(request: UpdateDiscoverySettingsRequestDto): AppResult<MeDto> = apiClient.updateDiscoverySettings(request)
 
-    override suspend fun listBlocks(): AppResult<BlocksListDto> = apiClient.listBlocks()
+    override suspend fun listBlocks(cursor: String?): AppResult<BlocksListDto> = apiClient.listBlocks(cursor)
 
     override suspend fun unblockUser(userId: String): AppResult<Unit> = apiClient.unblockUser(userId)
 
-    override suspend fun listHiddenProfiles(): AppResult<HiddenProfilesListDto> = apiClient.listHiddenProfiles()
+    override suspend fun listHiddenProfiles(cursor: String?): AppResult<HiddenProfilesListDto> = apiClient.listHiddenProfiles(cursor)
 
     override suspend fun unhideProfile(userId: String): AppResult<Unit> = apiClient.unhideProfile(userId)
 

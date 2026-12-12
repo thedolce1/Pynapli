@@ -46,6 +46,11 @@ class PresenceSnapshotService(
         // S2-7 review: when set, only these ids may read "online" (a Swipe watch's dealt cards); every
         // other asked id gets the same "offline" frame as an ineligible member.
         liveIds: Set<UUID>? = null,
+        // SEC-5 review (#1-#3, #8), the Grid: every asked id that is not both live (followable) and showable to
+        // the viewer gets the same "unknown" frame instead of "offline", so a Browse-a-city tile or a far
+        // favorite keeps the dot its HTTP page showed, and the frame never tells online from offline, far
+        // from near, or blocked/incognito from merely out of reach.
+        unknownOutsideLive: Boolean = false,
     ): List<PresenceDeltaDto> {
         // Re-reading is harmless: the online key's lapse is jittered at its source
         // (RedisPresenceRepository, 0-60 s per refresh), so no reader, this one included, can time a
@@ -54,6 +59,7 @@ class PresenceSnapshotService(
         val asked = userIds.distinct().take(MAX_PRESENCE_SUBSCRIPTION)
         if (asked.isEmpty()) return emptyList()
         val gate = gateFor(surface) ?: return emptyList()
+        var showable: Set<UUID> = emptySet()
         val online =
             try {
                 val excluded =
@@ -62,6 +68,7 @@ class PresenceSnapshotService(
                 val candidates = asked.filter { it != viewerId && it !in excluded && (liveIds == null || it in liveIds) }
                 val broadcastable = if (candidates.isEmpty()) emptySet() else gate.broadcastableAmong(candidates)
                 val eligible = candidates.filter { it in broadcastable }
+                showable = eligible.toSet()
                 if (eligible.isEmpty()) emptySet() else presenceService.onlineUserIds(eligible)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -70,7 +77,11 @@ class PresenceSnapshotService(
             }
         val answeredMinute = now.truncatedTo(ChronoUnit.MINUTES).toString()
         return asked.map { userId ->
-            PresenceDeltaDto(userId = userId.toString(), online = userId in online, lastActiveAt = answeredMinute)
+            if (unknownOutsideLive && userId !in showable) {
+                PresenceDeltaDto(userId = userId.toString(), online = false, lastActiveAt = answeredMinute, known = false)
+            } else {
+                PresenceDeltaDto(userId = userId.toString(), online = userId in online, lastActiveAt = answeredMinute)
+            }
         }
     }
 }

@@ -42,6 +42,8 @@ class ActivityService(
     // nobody shows online.
     presenceService: com.pynapli.server.presence.PresenceService? = null,
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // SEC-5 review: Activity dots only for actors the recipient may follow (JdbcGridPresenceWatchScope).
+    presenceFollowScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
 ) {
     private val seenBroadcaster: ActivityBroadcaster? = activityBroadcaster
 
@@ -70,6 +72,7 @@ class ActivityService(
             mediaImages = mediaImages,
             presenceService = presenceService,
             presenceVisibility = presenceVisibility,
+            presenceFollowScope = presenceFollowScope,
         )
     private val managementActions =
         ActivityManagementActions(

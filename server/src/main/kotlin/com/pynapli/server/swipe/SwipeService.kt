@@ -117,7 +117,14 @@ class SwipeService(
     suspend fun queryDeck(
         viewerUserId: UUID,
         request: SwipeDeckRequestDto,
-    ): SwipeDeckResponseDto = deckQuery.queryDeck(viewerUserId, request)
+    ): SwipeDeckResponseDto {
+        // SEC-5 (#40): each deal is a full ranking, so it has its own budget, as the Grid has GRID_QUERY.
+        // A Psync deal is capped by PSYNC_EMPTY_DEAL and the session lifecycle, not here.
+        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.SWIPE_DECK_QUERY)?.allowed == false) {
+            throw SwipeException("RATE_LIMITED")
+        }
+        return deckQuery.queryDeck(viewerUserId, request)
+    }
 
     /**
      * The ranked deck a Psync session is dealt from. Unlike [queryDeck] it does not leave out people

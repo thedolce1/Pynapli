@@ -25,7 +25,8 @@ keeps the rules a route list can't show.
 
 - JSON over HTTPS, `kotlinx.serialization`, versioned under `/v1`.
 - Requests: `Authorization: Bearer <access_token>`, `X-Firebase-AppCheck: <token>` when App Check is
-  available. Responses carry `X-Request-Id`.
+  available, and `X-Pynapli-Platform: android|ios|web|desktop` (SEC-5: without a token, only a platform the
+  server exempts, iOS and web until their App Check providers ship, passes a mutation). Responses carry `X-Request-Id`.
 - Idempotency keys travel in the body (`actionId` for swipe actions, `clientIdempotencyKey` for
   messages and similar mutations).
 - Rate-limited requests answer `429 RATE_LIMITED` with `Retry-After`.
@@ -242,6 +243,9 @@ id, key id and key are all set (deletion must be able to revoke).
 
 ### Playing Tonight map (`POST /v1/tonight/feed/query`, `GET /v1/tonight/feed`, T1)
 
+- SEC-5: the feed spends `TONIGHT_FEED_QUERY` (720/hour, `429 RATE_LIMITED`) before any other work, and
+  the Swipe deck `SWIPE_DECK_QUERY` (720/hour). Radius membership of a session whose owner hides distance
+  is judged from their 0.05-degree block, so radius steps can't bracket them.
 - No new route: the feed response `TonightFeedResponseDto {items, bubbles}` gains `bubbles:
   [TonightMapBubbleDto {bubbleKey, latitude, longitude, count, thumbnails: [{url, cacheKey?}] (max 3),
   sessionIds, placeLabel?}]`, and each `TonightFeedItemDto` a `bubbleKey?`. Both default to empty/null,
@@ -845,6 +849,15 @@ Either user can unlink. A link never grants control of the other account, its me
 and partner-link APIs never mutate another user's settings. The subscription benefit is computed
 separately.
 
+- `POST /v1/profile-links/invitations` (SEC-5): the target must be someone the requester could start
+  contact with (within reach or a visible tie; Select exempt), else the neutral `403 LINK_INVITE_NOT_AVAILABLE`.
+  `429 PROFILE_LINK_PENDING_LIMIT` at 3 pending outgoing invites (incoming ones never count);
+  `429 RATE_LIMITED` past 10 invites sent a day; both are checked before anything about the target. An
+  invite unanswered for 7 days has expired: gone from both summaries, can't be accepted or declined
+  (`PROFILE_LINK_INVITE_NOT_FOUND`), holds no slot, and either person may invite again. The invite push is unchanged.
+- Display names (SEC-5 review): LRM/RLM/ALM are stripped; other invisible or line-breaking characters are
+  `400 DISPLAY_NAME_INVALID_CHARACTERS`.
+
 ### Subscriptions
 
 - Never trust client premium flags; the linked-partner benefit is server-computed.
@@ -879,6 +892,9 @@ only (nothing is sent outside the app):
 - Block, report, hide, appeals and support contact are **never premium**.
 - Blocks apply across Grid, Swipe, Activity and Messages. Hiding removes a profile from the viewer's
   discovery without treating it as blocked.
+- `GET /v1/blocks` and `GET /v1/hidden-profiles` are cursor-paged (SEC-5): `?cursor=` (the previous
+  page's `nextCursor`) and `?limit=` (clamped 1..100, default 50), newest first; `nextCursor` is null on
+  the last page (defaulted, so older clients read the first page). A malformed cursor is `400 INVALID_CURSOR`.
 - A `message` report needs `targetId` = a message the reported person sent into a conversation the
   reporter belongs to (left or not); anything else answers `REPORT_TARGET_NOT_FOUND`. The text is
   copied into the report (`evidence_text`) so moderators see it even after deletion.
@@ -950,7 +966,13 @@ distinct valid ids. Each subscribe frame is answered with one `PresenceDeltaDto`
 answered on this socket since it last entered): `online = true` only for a member the stream would
 broadcast, not blocked either way, not hiding from the viewer and online now; the same `online = false`
 frame for everyone else. At most one such snapshot a second per socket (2026-12-01).
-`lastActiveAt` is the emission minute.
+`lastActiveAt` is the emission minute. SEC-5 review: on the Grid surface, an id the viewer may not
+follow (beyond their reach with no visible tie or favorite) or that is not showable to them is answered
+with `known = false` (`online = false`, the same frame whether that member is online or not; a field
+older clients ignore and read as offline). Clients keep the card's HTTP state for it. The same follow
+scope gates `online`/`lastActive` on `GET /v1/profiles/{id}`, the Favorites list and Activity rows
+(no dot, no last-active line outside it); Browse-a-city Grid pages keep their HTTP online flags.
+`PUT /v1/favorites/{userId}` refuses a target that isn't showable and followable with `PROFILE_NOT_FOUND`.
 
 ### Admin
 

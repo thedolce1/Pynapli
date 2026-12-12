@@ -38,7 +38,7 @@ internal fun Connection.loadSwipeCandidatePool(
     val relaxation = key.relaxation
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + key.radiusMeters).max()
-    val paddedRadius = widestRadius + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = widestRadius + CoarseLocation.PREFILTER_PAD_METERS
     val levels = RelaxLevels(filters, key.radiusMeters, relaxation, partnerGate = false)
     val sql =
         """
@@ -61,6 +61,7 @@ ${CoarseLocation.nearbyIdsSql(widestRadius)}
                    p.display_age,
                    ds.show_distance,
                    coarse.distance_meters,
+                   coarse.membership_meters,
                    EXISTS (
                        SELECT 1
                        FROM boost_activations ba

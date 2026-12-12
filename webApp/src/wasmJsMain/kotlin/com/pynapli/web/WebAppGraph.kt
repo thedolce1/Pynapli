@@ -18,7 +18,7 @@ import com.pynapli.shared.auth.SessionMutationLock
 import com.pynapli.shared.auth.StoredSessionRefresher
 import com.pynapli.shared.core.config.PynapliEnvironment
 import com.pynapli.shared.network.KtorPynapliApiClient
-import com.pynapli.shared.network.NoAppCheckTokenProvider
+import com.pynapli.shared.network.PlatformOnlyAppCheckTokenProvider
 import com.pynapli.shared.network.SessionRefresherHolder
 import com.pynapli.shared.network.webRealtimeStreams
 import com.pynapli.shared.settings.RetiredLocationConsentKeys
@@ -69,7 +69,8 @@ class WebAppGraph {
         KtorPynapliApiClient(
             config = pynapliConfig,
             accessTokenProvider = sessionStore,
-            appCheckTokenProvider = NoAppCheckTokenProvider,
+            // SEC-5 (#25): no App Check provider yet; declares the platform so the server can apply its exemption.
+            appCheckTokenProvider = PlatformOnlyAppCheckTokenProvider("web"),
             sessionRefresher = sessionRefresher,
         ).also { client ->
             sessionRefresher.delegate =

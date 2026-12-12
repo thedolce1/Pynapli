@@ -1,6 +1,7 @@
 package com.pynapli.server.profilelink
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.db.lockForTransaction
 import com.pynapli.server.db.withConnection
 import java.sql.Connection
 import java.sql.SQLException
@@ -14,44 +15,116 @@ internal class JdbcProfileLinkMutationActions(
         requesterUserId: UUID,
         targetUserId: UUID,
         linkIdFactory: () -> UUID,
+        maxPendingOutgoing: Int,
     ): ProfileLinkRecord =
         dataSource.withConnection { connection ->
-            try {
-                connection
-                    .prepareStatement(
-                        """
-                        INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at, unlinked_at)
-                        VALUES (?, ?, ?, 'pending', NULL, NULL)
-                        ON CONFLICT (user_id, linked_user_id) DO UPDATE
-                        SET status = 'pending',
-                            accepted_at = NULL,
-                            unlinked_at = NULL,
-                            -- RT-3 review: a fresh invite carries no earlier decline.
-                            declined_by_user_id = NULL,
-                            updated_at = now()
-                        WHERE user_profile_links.status IN ('declined', 'unlinked')
-                        """.trimIndent(),
-                    ).use { statement ->
-                        statement.setObject(1, linkIdFactory())
-                        statement.setObject(2, requesterUserId)
-                        statement.setObject(3, targetUserId)
-                        statement.executeUpdate()
-                    }
-            } catch (error: SQLException) {
-                // A reverse-direction invite won the pending-pair unique-index race
-                // (V71): surface the same code the sequential duplicate check uses
-                // instead of a 500.
-                if (error.sqlState == UNIQUE_VIOLATION_SQLSTATE) {
-                    throw ProfileLinkException("PROFILE_LINK_INVITE_EXISTS")
-                }
-                throw error
+            connection.inTransaction {
+                // SEC-5 (#43): the requester's own recent pending invites are capped. The lock serialises one
+                // requester's concurrent invites so the count can't be raced past.
+                connection.lockForTransaction("profile_link_invite", requesterUserId.toString())
+                // SEC-5 review #10: an expired invite either way between the pair is ended first (a system
+                // decline, so no re-invite wait), so the upsert below can reuse the row and the V71
+                // pending-pair index never refuses a fresh invite over one nobody can answer any more.
+                connection.expirePendingInvitesBetween(requesterUserId, targetUserId)
+                val pending = connection.countLivePendingOutgoing(requesterUserId, excludingTargetUserId = targetUserId)
+                if (pending >= maxPendingOutgoing) throw ProfileLinkException(PROFILE_LINK_PENDING_LIMIT)
+                insertInvitation(connection, requesterUserId, targetUserId, linkIdFactory)
             }
-
-            connection
-                .queryProfileLinks(requesterUserId, JdbcProfileLinkQueryKind.Outgoing)
-                .firstOrNull { it.otherUserId == targetUserId }
-                ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
         }
+
+    /** SEC-5 review #4: the requester's live pending invites to people other than the target (read-only). */
+    suspend fun countLivePendingOutgoing(
+        requesterUserId: UUID,
+        excludingTargetUserId: UUID,
+    ): Int = dataSource.withConnection { connection -> connection.countLivePendingOutgoing(requesterUserId, excludingTargetUserId) }
+
+    private fun Connection.countLivePendingOutgoing(
+        requesterUserId: UUID,
+        excludingTargetUserId: UUID,
+    ): Int =
+        prepareStatement(
+            """
+            SELECT count(*)
+            FROM user_profile_links
+            WHERE user_id = ?
+              AND linked_user_id <> ?
+              AND ${livePendingInviteSql()}
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, requesterUserId)
+            statement.setObject(2, excludingTargetUserId)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getInt(1)
+            }
+        }
+
+    private fun Connection.expirePendingInvitesBetween(
+        userIdA: UUID,
+        userIdB: UUID,
+    ) {
+        prepareStatement(
+            """
+            UPDATE user_profile_links
+            SET status = 'declined',
+                declined_by_user_id = NULL,
+                updated_at = now()
+            WHERE status = 'pending'
+              AND unlinked_at IS NULL
+              AND NOT (${livePendingInviteSql()})
+              AND ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?))
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userIdA)
+            statement.setObject(2, userIdB)
+            statement.setObject(3, userIdB)
+            statement.setObject(4, userIdA)
+            statement.executeUpdate()
+        }
+    }
+
+    private fun insertInvitation(
+        connection: Connection,
+        requesterUserId: UUID,
+        targetUserId: UUID,
+        linkIdFactory: () -> UUID,
+    ): ProfileLinkRecord {
+        try {
+            connection
+                .prepareStatement(
+                    """
+                    INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at, unlinked_at)
+                    VALUES (?, ?, ?, 'pending', NULL, NULL)
+                    ON CONFLICT (user_id, linked_user_id) DO UPDATE
+                    SET status = 'pending',
+                        accepted_at = NULL,
+                        unlinked_at = NULL,
+                        -- RT-3 review: a fresh invite carries no earlier decline.
+                        declined_by_user_id = NULL,
+                        updated_at = now()
+                    WHERE user_profile_links.status IN ('declined', 'unlinked')
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, linkIdFactory())
+                    statement.setObject(2, requesterUserId)
+                    statement.setObject(3, targetUserId)
+                    statement.executeUpdate()
+                }
+        } catch (error: SQLException) {
+            // A reverse-direction invite won the pending-pair unique-index race
+            // (V71): surface the same code the sequential duplicate check uses
+            // instead of a 500.
+            if (error.sqlState == UNIQUE_VIOLATION_SQLSTATE) {
+                throw ProfileLinkException("PROFILE_LINK_INVITE_EXISTS")
+            }
+            throw error
+        }
+
+        return connection
+            .queryProfileLinks(requesterUserId, JdbcProfileLinkQueryKind.Outgoing)
+            .firstOrNull { it.otherUserId == targetUserId }
+            ?: throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
+    }
 
     suspend fun acceptInvitation(
         recipientUserId: UUID,
@@ -142,8 +215,7 @@ internal class JdbcProfileLinkMutationActions(
                         updated_at = now()
                     WHERE id = ?
                       AND linked_user_id = ?
-                      AND status = 'pending'
-                      AND unlinked_at IS NULL
+                      AND ${livePendingInviteSql()}
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setBoolean(1, byRecipient)
@@ -283,8 +355,7 @@ internal class JdbcProfileLinkMutationActions(
             FROM user_profile_links
             WHERE id = ?
               AND linked_user_id = ?
-              AND status = 'pending'
-              AND unlinked_at IS NULL
+              AND ${livePendingInviteSql()}
             FOR UPDATE
             """.trimIndent(),
         ).use { statement ->

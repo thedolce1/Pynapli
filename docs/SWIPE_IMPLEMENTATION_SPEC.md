@@ -1114,6 +1114,10 @@ The card DTO carries `online` (and the partner mini's `online`), populated at de
 
 ### Live presence on the deck (S2-7, 2026-12-05)
 
+SEC-5 (2026-12-11): watch changes are coalesced (one dealt-cards lookup a second per socket) and spend
+`PRESENCE_SUBSCRIBE`; a deck deal spends `SWIPE_DECK_QUERY` (720/hour, like `GRID_QUERY`). Radius membership
+of someone who hides distance is judged from their 0.05-degree block, as on the Grid.
+
 The Grid's live dots (G3-A) on Swipe: the dots on the top cards follow people coming online and going
 offline while the deck is on screen.
 

@@ -62,8 +62,8 @@ import javax.sql.DataSource
  *   too). The answer is no more than the Grid's own radius-step membership, which the Grid and the
  *   Swipe deck (`beyondReach`) already show up front, so the cap is defence in depth, not the
  *   privacy boundary.
- *   Hiding distance (show_distance = false) does not change it: such people are still in the Grid's
- *   radius membership, which is the same radius step.
+ *   Hiding distance (show_distance = false) is judged the way the Grid judges it (SEC-5): from the
+ *   member's coarse 0.05-degree block ([CoarseLocation.HIDDEN_DISTANCE_CELL_DEGREES]), never their cell.
  * - An actor with no location of their own is beyond reach of everyone who has one (they could
  *   otherwise clear their location and reach anyone), unless a tie exists. A target with no location
  *   stays reachable (nothing to judge).
@@ -270,6 +270,7 @@ class JdbcDestinationReachRepository(
                     target AS (
                         SELECT ul.geom AS home_geom,
                                tl.geom AS travel_geom,
+                               ds.show_distance,
                                ${DestinationReachSql.TARGET_DISCOVERABLE} AS discoverable
                         FROM users u
                         JOIN profiles p ON p.user_id = u.id
@@ -363,6 +364,7 @@ class JdbcDestinationReachRepository(
                         SELECT u.id AS user_id,
                                ul.geom AS home_geom,
                                tl.geom AS travel_geom,
+                               ds.show_distance,
                                ${DestinationReachSql.TARGET_DISCOVERABLE} AS discoverable
                         FROM unnest(?::uuid[]) AS requested(user_id)
                         JOIN users u ON u.id = requested.user_id
@@ -455,7 +457,8 @@ internal object DestinationReachSql {
             OR EXISTS (
                 SELECT 1
                 FROM actor_center beyond_ac
-                WHERE pynapli_coarse_distance_m(beyond_ac.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
+                -- SEC-5 (#31): a target hiding distance is judged from their coarse block, as on the Grid.
+                WHERE pynapli_membership_distance_m(t.show_distance, beyond_ac.geom, COALESCE(t.travel_geom, t.home_geom)) > ?
             )
         )
         """.trimIndent()

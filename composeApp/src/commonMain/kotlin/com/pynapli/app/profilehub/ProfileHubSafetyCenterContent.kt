@@ -60,6 +60,9 @@ internal fun ProfileHubSafetyCenterContent(
     modifier: Modifier = Modifier,
     onAppealRestriction: (String) -> Unit = {},
     onWithdrawAppeal: (String) -> Unit = {},
+    // SEC-5 (#45): the next page of each list, shown as "Show more" while the server has one.
+    onLoadMoreBlocks: () -> Unit = {},
+    onLoadMoreHiddenProfiles: () -> Unit = {},
     // "Share my night" safety check-in; null hides the section.
     safetyCheckIn: SafetyCheckInStateHolder? = null,
 ) {
@@ -179,6 +182,11 @@ internal fun ProfileHubSafetyCenterContent(
                     onUnblockUser = onUnblockUser,
                 )
             }
+            if (state.blocksNextCursor != null) {
+                item(key = "blocks-more") {
+                    SafetyListMoreButton(isLoading = state.isMoreBlocksLoading, onClick = onLoadMoreBlocks)
+                }
+            }
         }
 
         item {
@@ -215,6 +223,11 @@ internal fun ProfileHubSafetyCenterContent(
                     isUnhiding = state.unhidingUserId == hiddenProfile.hiddenUserId,
                     onUnhideProfile = onUnhideProfile,
                 )
+            }
+            if (state.hiddenProfilesNextCursor != null) {
+                item(key = "hidden-more") {
+                    SafetyListMoreButton(isLoading = state.isMoreHiddenProfilesLoading, onClick = onLoadMoreHiddenProfiles)
+                }
             }
         }
 
@@ -265,6 +278,23 @@ internal fun SafetyCenterInfoRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/** SEC-5 (#45): loads the next page of a paged safety list. */
+@Composable
+private fun SafetyListMoreButton(
+    isLoading: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        TextButton(
+            onClick = onClick,
+            enabled = !isLoading,
+            modifier = Modifier.handCursor(enabled = !isLoading),
+        ) {
+            Text(if (isLoading) "Loading" else "Show more")
         }
     }
 }

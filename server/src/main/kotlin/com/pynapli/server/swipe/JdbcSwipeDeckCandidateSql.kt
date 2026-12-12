@@ -138,13 +138,13 @@ internal fun Connection.listLinkedCandidateUserIdsNear(
           AND linked_user.id <> ALL(?::uuid[])
           $partnerShownToEveryViewer
           -- Same membership as the deck: the effective location's cell within the radius step.
-          AND pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) <= ?
+          AND pynapli_membership_distance_m(target_settings.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) <= ?
         -- Only matters past the limit: a stable, distance-independent cut (the deck's L-08 tiebreak).
         ORDER BY pynapli_order_tiebreak(v.order_seed, upl.user_id), upl.user_id
         LIMIT ?
         """.trimIndent(),
     ).use { statement ->
-        val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
+        val paddedRadius = radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
         // Bound in SQL order; the running index keeps added placeholders from shifting the rest.
         var index = 1
         statement.setObject(index++, viewerUserId)

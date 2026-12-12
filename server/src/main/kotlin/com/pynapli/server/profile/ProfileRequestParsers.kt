@@ -85,12 +85,22 @@ private fun storedKey(
     allowed: Set<String>,
 ): String? = key?.takeIf { it in allowed && (it != ProfileTaxonomies.SELF_DESCRIBE || !detail.isNullOrBlank()) }
 
-internal fun UpdateProfileRequestDto.toProfileUpdate(clock: Clock): ProfileUpdate {
-    val trimmedName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+internal fun UpdateProfileRequestDto.toProfileUpdate(
+    clock: Clock,
+    // The name already stored. Re-sent unchanged (editors send every field), it skips the character and
+    // reserved-name checks, which run when a name is set: a rule added later never blocks an unrelated save.
+    storedDisplayName: String? = null,
+): ProfileUpdate {
+    // SEC-5 review #11: LRM/RLM/ALM are removed, not refused, before anything else, and the name is stored without them.
+    val trimmedName = displayName?.let(::stripDisplayNameDirectionMarks)?.trim()?.takeIf { it.isNotEmpty() }
     if (trimmedName != null && trimmedName.length !in 2..32) {
         throw ProfileException("INVALID_DISPLAY_NAME")
     }
-    if (trimmedName != null && trimmedName.isReservedDisplayName()) {
+    val nameChanged = trimmedName != null && trimmedName != storedDisplayName?.let(::stripDisplayNameDirectionMarks)?.trim()
+    if (trimmedName != null && nameChanged && trimmedName.hasDisplayNameControlCharacters()) {
+        throw ProfileException(DISPLAY_NAME_INVALID_CHARACTERS)
+    }
+    if (trimmedName != null && nameChanged && trimmedName.isReservedDisplayName()) {
         throw ProfileException("DISPLAY_NAME_RESERVED")
     }
 
@@ -168,3 +178,6 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(clock: Clock): ProfileUpdat
         lookingFor = lookingFor.cleanMemberKinds("INVALID_LOOKING_FOR"),
     )
 }
+
+/** SEC-5 review #15: a display name holding control, separator or invisible format characters. */
+internal const val DISPLAY_NAME_INVALID_CHARACTERS = "DISPLAY_NAME_INVALID_CHARACTERS"

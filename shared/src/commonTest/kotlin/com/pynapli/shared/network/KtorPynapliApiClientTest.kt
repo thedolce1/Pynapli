@@ -128,6 +128,33 @@ class KtorPynapliApiClientTest {
             assertEquals("app-check-token", appCheckHeader)
         }
 
+    /** SEC-5 (#25): a shell without an App Check provider declares its platform and sends no token. */
+    @Test
+    fun aPlatformOnlyProviderDeclaresThePlatformAndSendsNoToken() =
+        runTest {
+            var platformHeader: String? = null
+            var appCheckHeader: String? = "unset"
+            val httpClient =
+                createPynapliHttpClient(
+                    engine =
+                        MockEngine { request ->
+                            platformHeader = request.headers[CLIENT_PLATFORM_HEADER]
+                            appCheckHeader = request.headers[APP_CHECK_HEADER]
+                            respond(
+                                content = """{"items": [], "nextCursor": null}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                            )
+                        },
+                    appCheckTokenProvider = PlatformOnlyAppCheckTokenProvider("web"),
+                )
+            val api = KtorPynapliApiClient(testConfig(), StaticAccessTokenProvider("test-token"), httpClient)
+
+            assertIs<AppResult.Success<*>>(api.queryGrid(GridQueryRequestDto(limit = 1)))
+            assertEquals("web", platformHeader)
+            assertEquals(null, appCheckHeader)
+        }
+
     @Test
     fun queryGridRequiresAccessToken() =
         runTest {

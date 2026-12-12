@@ -59,6 +59,42 @@ class TonightFeedServiceIntegrationTest :
             )
         }
 
+        "SEC-5: radius steps can't bracket a hidden-distance owner finer than their 0.05-degree block" {
+            runBlocking {
+                // Two places ~3.6 km apart in different cells of one 0.05-degree block (centre 2.35, 48.85).
+                val placeA = 2.337 to 48.841
+                val placeB = 2.368 to 48.866
+                val viewer = UUID.randomUUID()
+                val owner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                dataSource.seedDiscoverableUser(owner, "Private", placeA.first, placeA.second, showDistance = false)
+                dataSource.insertActiveSoloSession(owner, intent = "solo")
+                var seenIn = 0
+                (0..5).forEach { i ->
+                    (0..5).forEach { j ->
+                        val lon = 2.30 + i * 0.02
+                        val lat = 48.81 + j * 0.016
+                        dataSource.moveUser(viewer, longitude = lon, latitude = lat)
+                        listOf(2_000, 5_000, 10_000).forEach { radius ->
+                            fun shown() =
+                                runBlocking {
+                                    service().feed(viewer, radiusMeters = radius, intent = null, limit = 100, showEveryone = true).items.any {
+                                        it.person.userId == owner.toString()
+                                    }
+                                }
+                            dataSource.moveUser(owner, longitude = placeA.first, latitude = placeA.second)
+                            val atA = shown()
+                            dataSource.moveUser(owner, longitude = placeB.first, latitude = placeB.second)
+                            val atB = shown()
+                            assertEquals(atA, atB, "Tonight membership told the cells apart at $lon,$lat r=$radius")
+                            if (atA) seenIn++
+                        }
+                    }
+                }
+                assertTrue(seenIn > 0)
+            }
+        }
+
         "returns a nearby live solo session anchored on the owner" {
             runBlocking {
                 val viewer = UUID.randomUUID()

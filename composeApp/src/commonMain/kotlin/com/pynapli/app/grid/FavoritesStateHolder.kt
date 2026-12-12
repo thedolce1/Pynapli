@@ -125,6 +125,8 @@ class FavoritesStateHolder(
 
     /** Someone came online or went offline: flip their dot in place (order waits for the next load). */
     fun applyPresenceDelta(delta: PresenceDeltaDto) {
+        // SEC-5: an "unknown" answer keeps the card's HTTP state.
+        if (!delta.known) return
         _state.update { current ->
             val index = current.cards.indexOfFirst { it.id == delta.userId }
             if (index < 0 || current.cards[index].online == delta.online) return@update current

@@ -917,6 +917,8 @@ class GridStateHolder(
     }
 
     fun applyPresenceDelta(delta: PresenceDeltaDto) {
+        // SEC-5: an "unknown" answer (outside what the viewer may follow) keeps the card's HTTP state.
+        if (!delta.known) return
         _state.update { current ->
             val targetIndex = current.cards.indexOfFirst { it.id == delta.userId }
             if (targetIndex < 0) return@update current
