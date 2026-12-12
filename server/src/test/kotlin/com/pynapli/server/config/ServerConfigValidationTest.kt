@@ -1,5 +1,6 @@
 package com.pynapli.server.config
 
+import com.pynapli.server.testsupport.TestRedisCa
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -490,7 +491,7 @@ class ServerConfigValidationTest {
             listOf("REDIS_TLS_CA_CERT_INVALID"),
             config.copy(redisTlsCaCertPem = "not a certificate").startupValidationIssues().map { it.code },
         )
-        assertEquals(emptyList(), config.copy(redisTlsCaCertPem = TEST_REDIS_CA_PEM).startupValidationIssues())
+        assertEquals(emptyList(), config.copy(redisTlsCaCertPem = TestRedisCa.PEM).startupValidationIssues())
         // Local keeps plain redis:// with no password.
         assertEquals(emptyList(), localConfig().startupValidationIssues())
     }
@@ -570,21 +571,5 @@ class ServerConfigValidationTest {
     private companion object {
         const val FOUNDER_TOTP_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         const val HELPER_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
-
-        // A throwaway self-signed test CA (public certificate only; its key was discarded).
-        val TEST_REDIS_CA_PEM =
-            """
-                -----BEGIN CERTIFICATE-----
-                MIIBlzCCAT2gAwIBAgIUR5Aeuq2nA/1G0IgT96HpVOxxfnkwCgYIKoZIzj0EAwIw
-                IDEeMBwGA1UEAwwVcHluYXBsaS10ZXN0LXJlZGlzLWNhMCAXDTI2MTIxMjE3MjAy
-                NloYDzIxMjYxMTE4MTcyMDI2WjAgMR4wHAYDVQQDDBVweW5hcGxpLXRlc3QtcmVk
-                aXMtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARC3fX/oH4A+mQ7dAnz8MCC
-                IMchUYRXWbPbrptBV5xh8vftRlcafhFRnH3C2taDozLRwi3+oDo27nGvEmUvHjSO
-                o1MwUTAdBgNVHQ4EFgQUK0JpKlci7pi1MW3kJyD6uJTppfEwHwYDVR0jBBgwFoAU
-                K0JpKlci7pi1MW3kJyD6uJTppfEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQD
-                AgNIADBFAiEAprQVCXURmku/05G93NvlkJJRbHhfyAKs3rsk651PX8ECIE2nQHww
-                Tc5TdDlpvHlbORggMBKRWgz37jxbdkRNEzML
-                -----END CERTIFICATE-----
-            """.trimIndent()
     }
 }

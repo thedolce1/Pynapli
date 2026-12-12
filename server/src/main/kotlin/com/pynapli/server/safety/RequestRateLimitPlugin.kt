@@ -129,8 +129,9 @@ fun Application.configureRequestLimits(
                                 rateLimitService.checkSubjectInProcess(subject, action)
                             } else {
                                 rateLimitService.checkSubject(subject, action, fallbackOnOutage = fallbackOnOutage).also {
-                                    // A fallback-backed check doesn't throw: it answered in-process.
-                                    if (rateLimitService.outageFallback.active) redisFailed = true
+                                    // A fallback-backed check doesn't throw: it answered in-process. Only such a
+                                    // check reads the flag, because only a fallback-enabled check clears it.
+                                    if (fallbackOnOutage && rateLimitService.outageFallback.active) redisFailed = true
                                 }
                             }
                         }.onFailure { error ->
