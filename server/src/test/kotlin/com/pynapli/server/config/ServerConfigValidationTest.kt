@@ -401,6 +401,53 @@ class ServerConfigValidationTest {
     }
 
     @Test
+    fun productionLikeRtdnNeedsAStrongTokenAndTheOidcServiceAccount() {
+        // SEC-4 (#14, #59, #18).
+        val rtdn = validStagingConfig().copy(playStoreRtdnEnabled = true)
+        assertEquals(
+            listOf("PLAY_STORE_RTDN_TOKEN_WEAK"),
+            rtdn.copy(playStoreRtdnWebhookToken = "replace-with-strong-random-token").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("PLAY_STORE_RTDN_TOKEN_WEAK"),
+            rtdn.copy(playStoreRtdnWebhookToken = "short").startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            listOf("PLAY_STORE_RTDN_TOKEN_WEAK"),
+            rtdn.copy(playStoreRtdnWebhookToken = rtdn.adminApiToken).startupValidationIssues().map { it.code },
+        )
+        assertEquals(
+            emptyList(),
+            rtdn.copy(playStoreRtdnWebhookToken = "rtdnstagingruntimevalueabcdefghijklmnop").startupValidationIssues().map { it.code },
+        )
+        // A token plus an audience without the push service account: the OIDC half would trust any
+        // Google-signed ID token for that audience.
+        assertEquals(
+            listOf("PLAY_STORE_RTDN_OIDC_EMAIL_REQUIRED"),
+            rtdn
+                .copy(
+                    playStoreRtdnWebhookToken = "rtdnstagingruntimevalueabcdefghijklmnop",
+                    playStoreRtdnOidcAudience = "https://api.example.com/v1/webhooks/play-store/rtdn",
+                ).startupValidationIssues()
+                .map { it.code },
+        )
+        assertEquals(
+            emptyList(),
+            rtdn
+                .copy(
+                    playStoreRtdnOidcAudience = "https://api.example.com/v1/webhooks/play-store/rtdn",
+                    playStoreRtdnOidcServiceAccountEmail = "pubsub-push@example.iam.gserviceaccount.com",
+                ).startupValidationIssues()
+                .map { it.code },
+        )
+        // Local keeps the developer defaults.
+        assertEquals(
+            emptyList(),
+            localConfig(playStoreRtdnEnabled = true).copy(playStoreRtdnWebhookToken = "short").startupValidationIssues(),
+        )
+    }
+
+    @Test
     fun validateForStartupThrowsAllIssueCodes() {
         val error = assertFailsWith<ServerConfigException> { stagingWithLocalDefaults().validateForStartup() }
 

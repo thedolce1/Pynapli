@@ -263,6 +263,27 @@ private fun MutableList<ServerConfigIssue>.validateProductionLikeSettings(config
                     "different from the admin token.",
         )
     }
+    if (config.playStoreRtdnEnabled) {
+        // SEC-4 (#14, #59): a static RTDN token must be strong and its own secret.
+        config.playStoreRtdnWebhookToken?.let { token ->
+            require(
+                condition = token.isStrongRuntimeSecret() && token != config.adminApiToken,
+                code = "PLAY_STORE_RTDN_TOKEN_WEAK",
+                message =
+                    "Production-like Play RTDN needs a strong PYNAPLI_PLAY_STORE_RTDN_WEBHOOK_TOKEN (different from " +
+                        "the admin token), or none (OIDC push).",
+            )
+        }
+        // SEC-4 (#18): an OIDC audience without the expected push service account would accept any
+        // Google-signed ID token minted for that audience.
+        if (!config.playStoreRtdnOidcAudience.isNullOrBlank()) {
+            requireNonBlank(
+                value = config.playStoreRtdnOidcServiceAccountEmail,
+                code = "PLAY_STORE_RTDN_OIDC_EMAIL_REQUIRED",
+                message = "Production-like Play RTDN OIDC needs PYNAPLI_PLAY_STORE_RTDN_OIDC_SERVICE_ACCOUNT_EMAIL.",
+            )
+        }
+    }
     require(
         condition = !config.devStorePurchasesEnabled,
         code = "DEV_STORE_PURCHASES_FORBIDDEN",
