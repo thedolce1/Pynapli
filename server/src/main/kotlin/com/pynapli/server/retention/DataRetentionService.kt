@@ -85,10 +85,10 @@ class DataRetentionService(
                 psyncDecisionSessions = repeatBatches { it.deleteBatch(PURGE_OLD_PSYNC_DECISIONS, psyncDecisionGrace.seconds) },
                 psyncSnapshotSessions = repeatBatches { it.deleteBatch(MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS, psyncCardSnapshotGrace.seconds) },
                 travelTrips = repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_TRIPS, travelGrace.toDays()) },
+                // Travel points: the Psync sessions' city first, while they still point at the Travel point.
                 travelPoints =
-                    // The Psync sessions' city first, while they still point at the Travel point.
                     repeatBatches { it.deleteBatch(CLEAR_OLD_TRAVEL_PSYNC_LABELS, travelGrace.seconds) } +
-                    repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_POINTS, travelGrace.seconds) } +
+                        repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_POINTS, travelGrace.seconds) } +
                         repeatBatches { it.deleteBatch(SCRUB_OLD_TRAVEL_POINTS, travelGrace.seconds) },
                 interestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_INTEREST_ACTIVITY, interestActivityGrace.seconds) },
                 notifications = repeatBatches { it.deleteBatch(DELETE_OLD_NOTIFICATIONS, notificationGrace.seconds) },
