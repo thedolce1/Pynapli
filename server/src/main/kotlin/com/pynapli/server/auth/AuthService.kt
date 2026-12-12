@@ -28,6 +28,8 @@ class AuthService(
     rateLimitService: RateLimitService? = null,
     deviceFarmRepository: DeviceFarmRepository? = null,
     deviceRiskSignalPublisher: DeviceRiskSignalPublisher? = null,
+    /** SEC-7 (#14): keys a device id for the farm ledger (ContactBlockTokens.deviceLedgerKey); null records nothing. */
+    deviceLedgerKey: ((String) -> String)? = null,
     private val productMetrics: ProductMetrics? = null,
     private val revocationRelay: RealtimeRelay = LocalOnlyRealtimeRelay,
     /** After a successful email sign-in, with the account and the normalised typed address. */
@@ -43,7 +45,7 @@ class AuthService(
 ) {
     private val validator = AuthRequestValidator(clock)
     private val rateLimitGuard = AuthRateLimitGuard(rateLimitService)
-    private val deviceFarmGuard = DeviceFarmGuard(deviceFarmRepository, deviceRiskSignalPublisher, clock)
+    private val deviceFarmGuard = DeviceFarmGuard(deviceFarmRepository, deviceLedgerKey, deviceRiskSignalPublisher, clock)
     private val sessionManager =
         AuthSessionManager(
             repository = repository,

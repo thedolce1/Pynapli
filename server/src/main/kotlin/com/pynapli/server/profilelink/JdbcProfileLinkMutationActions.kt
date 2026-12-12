@@ -140,6 +140,14 @@ internal class JdbcProfileLinkMutationActions(
                             return@withConnection ProfileLinkAcceptOutcome.NotFound
                         }
 
+                // SEC-7 (#8, #9): re-checked under the invite's row lock, so a block, an unmatch or the inviter
+                // hiding the acceptor that landed after the invite (or during this accept) ends it instead of
+                // activating it. Ended as a system decline; the caller answers with the neutral refusal.
+                if (connection.pairBarredFromLinking(invitation.requesterUserId, invitation.recipientUserId)) {
+                    connection.systemDeclineLockedInvite(linkId)
+                    return@inTransaction ProfileLinkAcceptOutcome.Unavailable
+                }
+
                 if (connection.hasActiveLinkInPair(invitation.requesterUserId, invitation.recipientUserId)) {
                     connection.rollback()
                     return@withConnection ProfileLinkAcceptOutcome.AlreadyLinked
@@ -225,98 +233,10 @@ internal class JdbcProfileLinkMutationActions(
                 }
         }
 
+    /** Ends [userId]'s active link and everything tied to it ([severActiveLink], SEC-7). */
     suspend fun unlinkCurrent(userId: UUID): Boolean =
         dataSource.withConnection { connection ->
-            connection
-                .prepareStatement(
-                    """
-                    WITH current_link AS (
-                        SELECT linked_user_id AS partner_user_id
-                        FROM user_profile_links
-                        WHERE user_id = ?
-                          AND status = 'active'
-                          AND unlinked_at IS NULL
-                        LIMIT 1
-                    ),
-                    unlinked AS (
-                        UPDATE user_profile_links
-                        SET status = 'unlinked',
-                            unlinked_at = now(),
-                            updated_at = now()
-                        WHERE status = 'active'
-                          AND unlinked_at IS NULL
-                          AND (
-                              (user_id = ? AND linked_user_id = (SELECT partner_user_id FROM current_link))
-                              OR (user_id = (SELECT partner_user_id FROM current_link) AND linked_user_id = ?)
-                          )
-                        RETURNING id
-                    ),
-                    -- Met in person (TRUST_AND_SAFETY_SPEC): unlinking voids couple credit for good. The
-                    -- link row id is reused on relink, so the end is recorded: couple confirmations
-                    -- given before it never count again, and the couple badge goes off now. Personal
-                    -- confirmations stay.
-                    ended_met_in_person_links AS (
-                        INSERT INTO vouch_link_ends (link_id, ended_at)
-                        SELECT id, now() FROM unlinked
-                        ON CONFLICT (link_id) DO UPDATE SET ended_at = EXCLUDED.ended_at
-                        RETURNING link_id
-                    ),
-                    cleared_met_in_person_badges AS (
-                        UPDATE vouch_badges
-                        SET couple_badge = false, couple_link_id = NULL
-                        WHERE couple_link_id IN (SELECT id FROM unlinked)
-                        RETURNING subject_user_id
-                    ),
-                    -- PSYNC_SPEC edge case: ending the partner link ends any live Psync session. One
-                    -- that never started is cancelled outright.
-                    cancelled_psync AS (
-                        UPDATE psync_sessions
-                        SET status = 'cancelled', ended_at = now()
-                        WHERE partner_link_id IN (SELECT id FROM unlinked)
-                          AND status IN ('invited', 'configuring', 'ready')
-                        RETURNING id
-                    ),
-                    -- A started one has decisions in it: put its deadline in the past so the Psync
-                    -- service refuses further swipes and resolves it (likes made so far are
-                    -- delivered, matches resolve) instead of discarding them. A minute back rather
-                    -- than now() so app/database clock skew can't leave it briefly swipeable.
-                    ended_psync AS (
-                        UPDATE psync_sessions
-                        SET expires_at = now() - interval '1 minute'
-                        WHERE partner_link_id IN (SELECT id FROM unlinked)
-                          AND status IN ('active', 'paused')
-                        RETURNING id
-                    ),
-                    -- PLAYING_TONIGHT_SPEC: "Session ends if partner link ends." Without this a
-                    -- couple who unlinked could stay live on the public Tonight feed as a pair.
-                    ended_tonight AS (
-                        UPDATE tonight_sessions ts
-                        SET status = 'ended', ended_at = now()
-                        WHERE EXISTS (SELECT 1 FROM unlinked)
-                          AND ts.mode = 'together'
-                          AND ts.status IN ('proposed', 'scheduled', 'active')
-                          AND EXISTS (
-                              SELECT 1 FROM tonight_session_participants p
-                              WHERE p.session_id = ts.id AND p.user_id = ?
-                          )
-                          AND EXISTS (
-                              SELECT 1 FROM tonight_session_participants p
-                              WHERE p.session_id = ts.id AND p.user_id = (SELECT partner_user_id FROM current_link)
-                          )
-                        RETURNING ts.id
-                    )
-                    SELECT count(*) AS unlinked_count FROM unlinked
-                    """.trimIndent(),
-                ).use { statement ->
-                    statement.setObject(1, userId)
-                    statement.setObject(2, userId)
-                    statement.setObject(3, userId)
-                    statement.setObject(4, userId)
-                    statement.executeQuery().use { rs ->
-                        rs.next()
-                        rs.getInt("unlinked_count") > 0
-                    }
-                }
+            connection.inTransaction { severActiveLink(userId) != null }
         }
 
     /** RT-3 (C2): flags both directed rows of the pair's active link as activated on a shared device. */
@@ -365,6 +285,59 @@ internal class JdbcProfileLinkMutationActions(
                 if (!rs.next()) null else rs.toJdbcPendingInvitationRecord()
             }
         }
+
+    /**
+     * SEC-7 (#8, #9): a block either way, an unmatch either way, or the inviter hiding the acceptor. The
+     * acceptor hiding the inviter does not count: accepting is their own choice.
+     */
+    private fun Connection.pairBarredFromLinking(
+        inviterUserId: UUID,
+        acceptorUserId: UUID,
+    ): Boolean =
+        prepareStatement(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM user_blocks
+                WHERE (blocker_user_id = ? AND blocked_user_id = ?) OR (blocker_user_id = ? AND blocked_user_id = ?)
+            ) OR EXISTS (
+                SELECT 1 FROM swipe_unmatches
+                WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?)
+            ) OR EXISTS (
+                SELECT 1 FROM user_hidden_profiles
+                WHERE hider_user_id = ? AND hidden_user_id = ?
+            )
+            """.trimIndent(),
+        ).use { statement ->
+            var index = 1
+            repeat(2) {
+                statement.setObject(index++, inviterUserId)
+                statement.setObject(index++, acceptorUserId)
+                statement.setObject(index++, acceptorUserId)
+                statement.setObject(index++, inviterUserId)
+            }
+            statement.setObject(index++, inviterUserId)
+            statement.setObject(index, acceptorUserId)
+            statement.executeQuery().use { rs ->
+                rs.next()
+                rs.getBoolean(1)
+            }
+        }
+
+    private fun Connection.systemDeclineLockedInvite(linkId: UUID) {
+        prepareStatement(
+            """
+            UPDATE user_profile_links
+            SET status = 'declined',
+                declined_by_user_id = NULL,
+                updated_at = now()
+            WHERE id = ?
+              AND status = 'pending'
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, linkId)
+            statement.executeUpdate()
+        }
+    }
 
     private fun Connection.hasActiveLinkInPair(
         userIdA: UUID,

@@ -145,6 +145,9 @@ class ContactBlockPsyncIntegrationTest :
                         metInPersonAccountData =
                             com.pynapli.server.metinperson.MetInPersonAccountData
                                 .localDevelopment(),
+                        incomingActivity =
+                            com.pynapli.server.activity
+                                .ActivityFeedExport(graph.activity),
                     ).buildArchive(X)
                 val matches = Json.parseToJsonElement(export.bytes.decodeToString()).jsonObject["matches"] as JsonArray
                 assertTrue(matches.none { it.jsonObject["other_user_id"]?.jsonPrimitive?.content == A.toString() }, "X's export shows no match with A")

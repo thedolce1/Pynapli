@@ -27,7 +27,10 @@ interface AccountDataExportArchiver {
 /**
  * Builds a GDPR-style JSON archive of a user's **own** data: account basics, profile,
  * discovery/privacy settings, the messages they sent, and the activity directed at them. Other
- * users' private content is not included. Rows are serialized generically (column -> string) so the
+ * users' private content is not included. SEC-7 (#15): incoming activity is exported only as the app
+ * shows it to the member ([IncomingActivityExport]): a row their plan keeps locked, or one from someone
+ * incognito, hidden, blocked either way or hiding from them, is not in it. (Founder: have a lawyer
+ * confirm this scope for GDPR access requests; PRIVACY_SPEC.) Rows are serialized generically (column -> string) so the
  * export stays correct as columns evolve; sensitive auth columns (password/email hashes, tokens)
  * live in other tables and are never queried here.
  */
@@ -38,9 +41,13 @@ class JdbcAccountDataExportArchiver(
     private val contactBlockTokens: ContactBlockTokens,
     // K3-dependent: required, so a dropped wiring fails the build instead of exporting nothing.
     private val metInPersonAccountData: MetInPersonAccountData,
+    // SEC-7 (#15): required, so incoming activity can never fall back to raw rows.
+    private val incomingActivity: IncomingActivityExport,
 ) : AccountDataExportArchiver {
-    override suspend fun buildArchive(userId: UUID): ExportArchive =
-        dataSource.withConnection { connection ->
+    override suspend fun buildArchive(userId: UUID): ExportArchive {
+        // Read before the archive's connection is taken: the feed opens its own.
+        val activity = incomingActivity.rowsFor(userId)
+        return dataSource.withConnection { connection ->
             val document =
                 buildJsonObject {
                     put("exportedAt", clock.instant().toString())
@@ -57,6 +64,9 @@ class JdbcAccountDataExportArchiver(
                     // know") stay out, exactly as they stay out of every other read of theirs.
                     val hiddenToken = contactBlockTokens.targetToken(userId)
                     VIEWER_FILTERED_SECTIONS.forEach { (name, sql) -> put(name, connection.queryRowsForViewer(sql, userId, hiddenToken)) }
+                    put("activity", activity.rows)
+                    // A locked row is never listed (no identity); this only says some exist.
+                    put("activityLockedOnYourPlan", activity.moreLockedOnPlan)
                     // Confirmations the person gave (by token); as a subject, only their badge state.
                     put("metInPerson", metInPersonAccountData.exportSection(connection, userId, hiddenToken))
                 }
@@ -66,6 +76,7 @@ class JdbcAccountDataExportArchiver(
                 bytes = PRETTY_JSON.encodeToString(JsonObject.serializer(), document).encodeToByteArray(),
             )
         }
+    }
 
     private fun Connection.queryRows(
         sql: String,
@@ -196,14 +207,6 @@ class JdbcAccountDataExportArchiver(
          */
         internal val VIEWER_FILTERED_SECTIONS: List<Pair<String, String>> =
             listOf(
-                "activity" to
-                    """
-                    WITH me AS (SELECT ?::uuid AS id, ?::text AS hidden_token)
-                    SELECT ae.* FROM activity_events ae, me
-                    WHERE ae.recipient_user_id = me.id
-                      AND NOT EXISTS (SELECT 1 FROM contact_blocks cb WHERE cb.target_token = me.hidden_token AND cb.blocker_user_id = ae.actor_user_id AND (cb.released_at IS NULL OR ae.first_occurred_at < cb.released_at))
-                    ORDER BY ae.occurred_at
-                    """.trimIndent(),
                 "albumAccessYouHave" to
                     """
                     WITH me AS (SELECT ?::uuid AS id, ?::text AS hidden_token)
@@ -218,6 +221,12 @@ class JdbcAccountDataExportArchiver(
                     SELECT r.id, r.requester_user_id, r.status, r.requested_at, r.decided_at FROM media_album_access_requests r, me
                     WHERE r.owner_user_id = me.id
                       AND NOT EXISTS (SELECT 1 FROM contact_blocks cb WHERE cb.target_token = me.hidden_token AND cb.blocker_user_id = r.requester_user_id AND (cb.released_at IS NULL OR r.requested_at < cb.released_at))
+                      -- SEC-7 (#15): as in Activity, never a request from someone blocked either way.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_user_id = me.id AND b.blocked_user_id = r.requester_user_id)
+                             OR (b.blocker_user_id = r.requester_user_id AND b.blocked_user_id = me.id)
+                      )
                     ORDER BY r.requested_at
                     """.trimIndent(),
                 "conversations" to

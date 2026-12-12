@@ -1,5 +1,6 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.moderation.JdbcMessageModerationRepository
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -772,6 +773,9 @@ class MessagingRepositoryIntegrationTest {
             dataSource.insertUserWithProfile(inviter, "Inviter")
             dataSource.insertUserWithProfile(target, "Target")
             dataSource.insertUserWithProfile(partner, "Partner")
+            // SEC-7 (#3): a partner invite only completes while the two are still linked.
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
             val repository =
                 JdbcMessagingRepository(
                     dataSource,
@@ -953,6 +957,62 @@ class MessagingRepositoryIntegrationTest {
                     .map { it.body }
                     .toSet(),
             )
+        }
+
+    /**
+     * SEC-7 (#11): a disappeared message never comes back: not when the person who set the timer leaves the
+     * thread (or unmatches, which leaves it), and not when they turn their timer off. The expiry is the
+     * conversation's and is stamped on each message.
+     */
+    @Test
+    fun aDisappearedMessageStaysGoneWhenTheSetterLeavesOrTurnsTheTimerOff() =
+        runBlocking<Unit> {
+            val setter = UUID.fromString("00000000-0000-0000-0000-0000000008d1")
+            val other = UUID.fromString("00000000-0000-0000-0000-0000000008d2")
+            val third = UUID.fromString("00000000-0000-0000-0000-0000000008d3")
+            listOf(setter to "Setter", other to "Other", third to "Third").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            val repository =
+                JdbcMessagingRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+
+            fun userBodies(
+                viewer: UUID,
+                conversationId: UUID,
+            ): Set<String> =
+                runBlocking {
+                    repository
+                        .getConversationDetail(viewer, conversationId, limit = 50)!!
+                        .messages
+                        .filter { it.messageType == "user" }
+                        .map { it.body }
+                        .toSet()
+                }
+
+            // Turning the timer off.
+            val offChat = repository.getOrCreateDirectConversation(setter, other, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(setter, offChat, 3_600, "set 1h")
+            repository.sendMessage(setter, offChat, "secret")
+            dataSource.ageStampedMessages(offChat, "2 hours")
+            assertEquals(emptySet(), userBodies(other, offChat))
+            repository.setConversationExpiry(setter, offChat, null, "off")
+            assertEquals(emptySet(), userBodies(other, offChat), "turning the timer off brings nothing back")
+            repository.sendMessage(setter, offChat, "after")
+            assertEquals(setOf("after"), userBodies(other, offChat), "only later messages are kept")
+
+            // The setter leaving.
+            val leftChat = repository.getOrCreateDirectConversation(setter, third, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(setter, leftChat, 3_600, "set 1h")
+            repository.sendMessage(setter, leftChat, "photo caption")
+            dataSource.ageStampedMessages(leftChat, "2 hours")
+            assertEquals(true, repository.leaveConversation(setter, leftChat))
+            assertEquals(emptySet(), userBodies(third, leftChat), "the setter leaving brings nothing back")
+            assertEquals(3_600, dataSource.conversationTimerOf(leftChat), "the conversation keeps its timer")
         }
 
     @Test
@@ -1222,6 +1282,35 @@ class MessagingRepositoryIntegrationTest {
         }
         return assetId
     }
+
+    /** Moves user messages and their stamped expiry back together (SEC-7, V190). */
+    private fun DataSource.ageStampedMessages(
+        conversationId: UUID,
+        interval: String,
+    ) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE messages SET created_at = created_at - ?::interval, expires_at = expires_at - ?::interval " +
+                        "WHERE conversation_id = ? AND message_type = 'user'",
+                ).use { statement ->
+                    statement.setString(1, interval)
+                    statement.setString(2, interval)
+                    statement.setObject(3, conversationId)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    private fun DataSource.conversationTimerOf(conversationId: UUID): Int? =
+        connection.use { connection ->
+            connection
+                .prepareStatement("SELECT message_expiry_seconds FROM conversations WHERE id = ?")
+                .use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1).takeUnless { rs.wasNull() } else null }
+                }
+        }
 
     private fun DataSource.ageUserMessages(
         conversationId: UUID,

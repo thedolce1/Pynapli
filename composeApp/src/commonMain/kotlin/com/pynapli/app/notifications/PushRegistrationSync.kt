@@ -32,9 +32,14 @@ class PushRegistrationSync(
     /** Re-registers whenever the signed-in user or the settings change. Runs until cancelled. */
     suspend fun followSessionAndSettings() {
         combine(authStateHolder.state, appSettingsStateHolder.state) { auth, settings ->
-            auth.session?.userId to settings.settings
+            Triple(auth.session?.userId, auth.isCheckingSession, settings.settings)
         }.distinctUntilChanged()
-            .collectLatest { (userId, settings) -> coordinator.syncAuthenticatedDevice(userId, settings) }
+            .collectLatest { (userId, checkingSession, settings) ->
+                // SEC-7 (#7): signed out for real (not the cold-start moment before the stored session is
+                // restored): the next sign-in must register again and rebind the device to its new session.
+                if (userId == null && !checkingSession) coordinator.forgetRegistration()
+                coordinator.syncAuthenticatedDevice(userId, settings)
+            }
     }
 
     /**

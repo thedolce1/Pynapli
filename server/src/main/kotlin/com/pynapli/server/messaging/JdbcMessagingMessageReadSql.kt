@@ -25,7 +25,6 @@ internal fun viewerHistoryWindowSql(message: String): String =
 internal fun Connection.loadLastMessage(
     userId: UUID,
     conversationId: UUID,
-    effectiveExpirySeconds: Int?,
     // "Hide from people you know": the viewer's token; never a message from anyone hiding from them.
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ): MessageRecord? =
@@ -89,10 +88,8 @@ internal fun Connection.loadLastMessage(
         statement.setObject(4, conversationId)
         statement.setObject(5, userId)
         statement.setObject(6, userId)
-        statement.setObject(7, effectiveExpirySeconds, java.sql.Types.INTEGER)
-        statement.setObject(8, effectiveExpirySeconds, java.sql.Types.INTEGER)
-        statement.setString(9, viewerContactToken) // hidden-from rule
-        statement.setObject(10, userId) // RT-1 history window (viewer)
+        statement.setString(7, viewerContactToken) // hidden-from rule
+        statement.setObject(8, userId) // RT-1 history window (viewer)
         statement.executeQuery().use { rs ->
             if (rs.next()) rs.enrichMessageMedia(rs.toMessageRecord(deliveryStatus = rs.getString("delivery_status"))) else null
         }
@@ -141,7 +138,6 @@ internal fun Connection.loadMessages(
     conversationId: UUID,
     limit: Int,
     before: MessagePageCursor?,
-    effectiveExpirySeconds: Int?,
     // "Hide from people you know": the viewer's token; messages from anyone hiding from them are left out.
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ): MessagePageRecord {
@@ -157,8 +153,6 @@ internal fun Connection.loadMessages(
             statement.setObject(index++, conversationId)
             statement.setObject(index++, userId)
             statement.setObject(index++, userId)
-            statement.setObject(index++, effectiveExpirySeconds, java.sql.Types.INTEGER)
-            statement.setObject(index++, effectiveExpirySeconds, java.sql.Types.INTEGER)
             statement.setString(index++, viewerContactToken) // hidden-from rule
             statement.setObject(index++, userId) // RT-1 history window (viewer)
             if (before != null) {

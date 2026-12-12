@@ -112,12 +112,19 @@ internal class JdbcSafetyCheckInRepository(
 
     override suspend fun findActivePartner(userId: UUID): UUID? =
         dataSource.withConnection { connection ->
-            connection.prepareStatement("SELECT $PARTNER_SUBQUERY AS partner_user_id").use { statement ->
-                statement.setObject(1, userId)
-                statement.setObject(2, userId)
-                statement.setObject(3, userId)
-                statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("partner_user_id", UUID::class.java) else null }
-            }
+            // SEC-7 (#4): a block between the partners unlinks them; the block filter is defence in depth.
+            connection
+                .prepareStatement(
+                    """
+                    SELECT p.partner_user_id
+                    FROM (SELECT $PARTNER_SUBQUERY AS partner_user_id) p
+                    WHERE p.partner_user_id IS NOT NULL
+                      AND $NOT_BLOCKED_WITH_PARTNER
+                    """.trimIndent(),
+                ).use { statement ->
+                    for (index in 1..5) statement.setObject(index, userId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("partner_user_id", UUID::class.java) else null }
+                }
         }
 
     override suspend fun findSharesWatchedBy(
@@ -131,12 +138,21 @@ internal class JdbcSafetyCheckInRepository(
                     SELECT $SHARE_COLUMNS FROM safety_shares s
                     WHERE s.status = 'active' AND s.ends_at > ?
                       AND s.user_id = $PARTNER_SUBQUERY
+                      -- SEC-7 (#4): never to someone the sharer blocked, or who blocked them (defence in depth:
+                      -- a block between linked partners also unlinks them).
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_user_id = s.user_id AND b.blocked_user_id = ?)
+                             OR (b.blocker_user_id = ? AND b.blocked_user_id = s.user_id)
+                      )
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setTimestamp(1, Timestamp.from(now))
                     statement.setObject(2, viewerUserId)
                     statement.setObject(3, viewerUserId)
                     statement.setObject(4, viewerUserId)
+                    statement.setObject(5, viewerUserId)
+                    statement.setObject(6, viewerUserId)
                     statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toShare()) } }
                 }
         }
@@ -426,5 +442,10 @@ internal class JdbcSafetyCheckInRepository(
             "(SELECT CASE WHEN l.user_id = ? THEN l.linked_user_id ELSE l.user_id END FROM user_profile_links l " +
                 "WHERE l.status = 'active' AND l.unlinked_at IS NULL AND (l.user_id = ? OR l.linked_user_id = ?) " +
                 "ORDER BY l.accepted_at DESC NULLS LAST, l.id ASC LIMIT 1)"
+
+        // No block either way between the member (two ? for their id) and p.partner_user_id.
+        const val NOT_BLOCKED_WITH_PARTNER =
+            "NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_user_id = ? AND b.blocked_user_id = p.partner_user_id) " +
+                "OR (b.blocker_user_id = p.partner_user_id AND b.blocked_user_id = ?))"
     }
 }

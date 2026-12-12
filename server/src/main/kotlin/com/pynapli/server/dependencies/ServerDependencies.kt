@@ -317,6 +317,7 @@ class ServerDependencies(
                     blockRepository = core.blockRepository,
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    presenceVisibility = core.presenceVisibility,
                 )
             // After the travel directory has loaded (commerceTravel): venue city labels come from it.
             val tonightVenues =
@@ -527,6 +528,7 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    presenceVisibility = core.presenceVisibility,
                     // T4a: closure report tokens older than 90 days go on the same tick; T4b: so do
                     // check-ins that must end (the sweep first, so a failing purge never skips it).
                     extraMaintenance = {
@@ -695,11 +697,21 @@ class ServerDependencies(
                 mediaCleanupWorker = mediaCleanupWorker,
                 mediaThumbnailWorker = media.thumbnailWorker,
                 mediaThumbnailScheduler = media.thumbnailScheduler,
-                accountDataExportWorker = core.accountDataExportWorker,
+                // SEC-7 (#15): incoming activity exported only as the Activity feed shows it.
+                accountDataExportWorker =
+                    core.accountDataExportWorkerFor(
+                        com.pynapli.server.activity
+                            .ActivityFeedExport(activityService),
+                    ),
                 notificationService = core.notificationService,
                 notificationDispatchWorker = core.notificationDispatchWorker,
                 productMetrics = core.productMetrics,
-                blockService = core.blockService,
+                // SEC-7 (#4): blocking a linked partner unlinks; the Travel follow-up is Unlink's.
+                blockService =
+                    BlockService(
+                        repository = core.blockRepository,
+                        onPartnerUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
+                    ),
                 // The unhide list shows small avatars (plan G2-4), so it needs the media resolvers.
                 hiddenProfileService =
                     HiddenProfileService(

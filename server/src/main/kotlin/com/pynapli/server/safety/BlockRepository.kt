@@ -46,6 +46,8 @@ data class BlockRecord(
     val blockedUserId: UUID,
     val reason: String?,
     val createdAt: Instant,
+    // SEC-7 (#4): the block ended the blocker's partner link with the blocked person.
+    val severedPartnerLink: Boolean = false,
 )
 
 data class BlockSummaryRecord(

@@ -76,6 +76,10 @@ internal suspend fun DataSource.acceptMessagingPartnerInvite(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 (#3): the couple links behind this thread's open invites are read FOR SHARE before the
+                // invite rows are locked, the same order an unlink takes them (link, then invites), so an
+                // accept and an unlink queue instead of deadlocking.
+                connection.lockPartnerLinksOfOpenInvites(conversationId)
                 when (val action = connection.resolvePartnerInviteAction(userId, conversationId, inviteId)) {
                     null -> {
                         connection.rollback()
@@ -95,7 +99,6 @@ internal suspend fun DataSource.acceptMessagingPartnerInvite(
                                 conversationId,
                                 JdbcMessagingRepositoryDefaults.MessagePageLimit,
                                 before = null,
-                                conversation.effectiveExpirySeconds,
                             )
                         ConversationDetailRecord(
                             conversation = conversation,

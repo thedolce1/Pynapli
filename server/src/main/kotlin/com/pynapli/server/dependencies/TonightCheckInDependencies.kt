@@ -30,6 +30,8 @@ internal fun buildTonightCheckInService(
     blockRepository: BlockRepository,
     hiddenProfileRepository: HiddenProfileRepository,
     contactBlockVisibility: ContactBlockVisibility,
+    // SEC-7 (#16): a together partner's dot on the roster passes the Grid's presence gate.
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility,
 ): TonightCheckInService =
     TonightCheckInService(
         repository = JdbcTonightCheckInRepository(dataSource),
@@ -42,6 +44,7 @@ internal fun buildTonightCheckInService(
                 blockRepository = blockRepository,
                 hiddenProfileRepository = hiddenProfileRepository,
                 contactBlockVisibility = contactBlockVisibility,
+                partnerPresenceVisibility = presenceVisibility,
             ),
         rateLimitService = rateLimitService,
         notificationPublisher = notificationPublisher,

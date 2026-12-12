@@ -75,7 +75,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 internal class CoreDependencies(
     val accountLifecycleService: AccountLifecycleService,
-    val accountDataExportWorker: AccountDataExportWorker?,
+    // SEC-7 (#15): the export worker takes the Activity feed's own read, built later (ServerDependencies).
+    val accountDataExportWorkerFor: (com.pynapli.server.account.IncomingActivityExport) -> AccountDataExportWorker?,
     val travelLocationRepository: TravelLocationRepository,
     val presenceService: PresenceService,
     val presenceBroadcaster: PresenceBroadcaster,
@@ -156,7 +157,7 @@ internal fun buildCoreDependencies(
         appleTokenClient?.let { client ->
             AppleGrantRevoker(client, socialTokenSeal, BoundedWorkLauncher(backgroundScope, label = "apple-revocation")::launch)
         }
-    val accountDataExportWorker =
+    val accountDataExportWorkerFor: (com.pynapli.server.account.IncomingActivityExport) -> AccountDataExportWorker? = { incomingActivity ->
         if (config.accountDataExportEnabled) {
             AccountDataExportWorker(
                 processor =
@@ -167,6 +168,7 @@ internal fun buildCoreDependencies(
                                 database.dataSource,
                                 contactBlockTokens = contactBlockTokens,
                                 metInPersonAccountData = metInPersonAccountData(config),
+                                incomingActivity = incomingActivity,
                             ),
                         storage = accountExportStorage,
                     ),
@@ -175,6 +177,7 @@ internal fun buildCoreDependencies(
         } else {
             null
         }
+    }
     val travelLocationRepository = JdbcTravelLocationRepository(database.dataSource)
     val presenceRepository = RedisPresenceRepository(redisCache)
     val presenceBroadcaster = PresenceBroadcaster(relay = redisCache.realtimeRelay)
@@ -264,6 +267,7 @@ internal fun buildCoreDependencies(
             repository = JdbcAuthRepository(database.dataSource),
             rateLimitService = rateLimitService,
             deviceFarmRepository = JdbcDeviceFarmRepository(database.dataSource),
+            deviceLedgerKey = contactBlockTokens::deviceLedgerKey,
             deviceRiskSignalPublisher = riskService,
             productMetrics = productMetrics,
             revocationRelay = redisCache.realtimeRelay,
@@ -366,7 +370,7 @@ internal fun buildCoreDependencies(
 
     return CoreDependencies(
         accountLifecycleService = accountLifecycleService,
-        accountDataExportWorker = accountDataExportWorker,
+        accountDataExportWorkerFor = accountDataExportWorkerFor,
         travelLocationRepository = travelLocationRepository,
         presenceService = presenceService,
         presenceBroadcaster = presenceBroadcaster,

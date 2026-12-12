@@ -642,6 +642,7 @@ class TonightVenueCheckInIntegrationTest :
                         dataSource,
                         contactBlockTokens = ContactBlockTokens.localDevelopment(),
                         metInPersonAccountData = MetInPersonAccountData.localDevelopment(),
+                        incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                     )
 
                 val during = archiver.buildArchive(owner).bytes.decodeToString()

@@ -9,6 +9,7 @@ import com.pynapli.server.messaging.MessagingService
 import com.pynapli.server.profile.JdbcProfileRepository
 import com.pynapli.server.profile.toDto
 import com.pynapli.server.profilelink.JdbcProfileLinkRepository
+import com.pynapli.server.testsupport.NoIncomingActivity
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.server.testsupport.raceTogether
 import com.pynapli.server.testsupport.testServerConfig
@@ -231,7 +232,14 @@ class MetInPersonIntegrationTest {
             val subject = fx.member("Sam")
             val stranger = fx.member("Stranger")
             fx.optIn(subject)
-            val archiver = JdbcAccountDataExportArchiver(dataSource, clock, ContactBlockTokens.localDevelopment(), MetInPersonAccountData(tokens))
+            val archiver =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    ContactBlockTokens.localDevelopment(),
+                    MetInPersonAccountData(tokens),
+                    NoIncomingActivity,
+                )
             confirmedBy(subject, 2)
             settle()
 
@@ -592,7 +600,14 @@ class MetInPersonIntegrationTest {
             fx.optIn(riley)
             coupleConfirmedBy(sam, riley, 3)
             settle()
-            val archiver = JdbcAccountDataExportArchiver(dataSource, clock, ContactBlockTokens.localDevelopment(), MetInPersonAccountData(tokens))
+            val archiver =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    ContactBlockTokens.localDevelopment(),
+                    MetInPersonAccountData(tokens),
+                    NoIncomingActivity,
+                )
 
             suspend fun exported(userId: UUID): Pair<Boolean, Boolean> {
                 val badge =
@@ -765,7 +780,13 @@ class MetInPersonIntegrationTest {
             assertEquals(1, fx.vouchRows(), "the deletion rolled back")
             assertEquals(0, fx.count("SELECT count(*) FROM users WHERE id = ? AND deleted_at IS NOT NULL", voucher))
             assertFailsWith<IllegalStateException> {
-                JdbcAccountDataExportArchiver(dataSource, clock, ContactBlockTokens.localDevelopment(), wrongData).buildArchive(voucher)
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    ContactBlockTokens.localDevelopment(),
+                    wrongData,
+                    NoIncomingActivity,
+                ).buildArchive(voucher)
             }
         }
     }
@@ -846,7 +867,14 @@ class MetInPersonIntegrationTest {
     @Test
     fun theExportListsWhatTheVoucherGaveAndOnlyTheSubjectsPublishedBadge() {
         runBlocking {
-            val archiver = JdbcAccountDataExportArchiver(dataSource, clock, ContactBlockTokens.localDevelopment(), MetInPersonAccountData(tokens))
+            val archiver =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    ContactBlockTokens.localDevelopment(),
+                    MetInPersonAccountData(tokens),
+                    NoIncomingActivity,
+                )
             val subject = fx.member("Sam")
             fx.optIn(subject)
             val vouchers = confirmedBy(subject, 3).map { it.first }

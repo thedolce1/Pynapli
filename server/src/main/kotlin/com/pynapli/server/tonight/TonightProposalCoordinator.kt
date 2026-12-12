@@ -51,6 +51,9 @@ internal class TonightProposalCoordinator(
                 TonightSessionRepository.InsertOutcome.AlreadyActive -> throw TonightSessionException("TONIGHT_ALREADY_ACTIVE")
                 TonightSessionRepository.InsertOutcome.WeeklyLimitReached ->
                     throw TonightSessionException("TONIGHT_WEEKLY_LIMIT_REACHED")
+                TonightSessionRepository.InsertOutcome.NoLinkedPartner -> throw TonightSessionException("TONIGHT_NO_LINKED_PARTNER")
+                TonightSessionRepository.InsertOutcome.PartnerAlreadyActive ->
+                    throw TonightSessionException("TONIGHT_PARTNER_ALREADY_ACTIVE")
             }
 
         session.partnerToNotify?.let { partnerId ->

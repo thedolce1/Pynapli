@@ -31,7 +31,7 @@ internal suspend fun DataSource.getMessagingConversationDetail(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             val conversation = connection.loadConversation(userId, conversationId, viewerContactToken) ?: return@withContext null
-            val page = connection.loadMessages(userId, conversationId, limit, before, conversation.effectiveExpirySeconds, viewerContactToken)
+            val page = connection.loadMessages(userId, conversationId, limit, before, viewerContactToken)
             ConversationDetailRecord(
                 conversation = conversation,
                 messages = page.messages,

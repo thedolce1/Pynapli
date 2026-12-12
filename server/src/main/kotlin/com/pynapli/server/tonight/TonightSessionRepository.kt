@@ -54,7 +54,10 @@ interface TonightSessionRepository {
      *   otherwise [InsertOutcome.AlreadyActive];
      * - when [weeklyCap] is given, the creator has created fewer than [WeeklyCap.limit]
      *   sessions since [WeeklyCap.since] ([countSessionsCreatedSince]) →
-     *   otherwise [InsertOutcome.WeeklyLimitReached].
+     *   otherwise [InsertOutcome.WeeklyLimitReached];
+     * - SEC-7 (#10), together only: the creator and the partner still hold an active link (read FOR SHARE,
+     *   so an unlink in flight is waited for) → otherwise [InsertOutcome.NoLinkedPartner]; and the partner
+     *   has no live session of their own → otherwise [InsertOutcome.PartnerAlreadyActive].
      * Nothing is written unless the outcome is [InsertOutcome.Inserted].
      */
     suspend fun insertSessionIfAllowed(
@@ -78,6 +81,12 @@ interface TonightSessionRepository {
         object AlreadyActive : InsertOutcome
 
         object WeeklyLimitReached : InsertOutcome
+
+        /** SEC-7 (#10): a together session whose creator and partner are no longer linked. */
+        object NoLinkedPartner : InsertOutcome
+
+        /** SEC-7 (#10): the together partner already has a live or proposed session of their own. */
+        object PartnerAlreadyActive : InsertOutcome
     }
 
     /**
@@ -231,5 +240,11 @@ interface TonightSessionRepository {
         object NotParticipant : ApproveOutcome
 
         object NotPending : ApproveOutcome
+
+        /** SEC-7 (#10): a together session whose pair is no longer linked can't be approved. */
+        object NoLinkedPartner : ApproveOutcome
+
+        /** SEC-7 (#10): the approver is already in another live or proposed session. */
+        object AlreadyActive : ApproveOutcome
     }
 }

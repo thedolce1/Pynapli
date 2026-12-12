@@ -103,6 +103,7 @@ class AccountLifecycleRepositoryIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 )
 
             repository.createDataExportRequest(userId)
@@ -223,7 +224,8 @@ class AccountLifecycleRepositoryIntegrationTest {
             assertEquals(false, dataSource.booleanValue("SELECT grid_visible FROM discovery_settings WHERE user_id = ?", userId))
             assertEquals(false, dataSource.booleanValue("SELECT swipe_visible FROM discovery_settings WHERE user_id = ?", userId))
             assertEquals(false, dataSource.booleanValue("SELECT events_visible FROM discovery_settings WHERE user_id = ?", userId))
-            assertEquals("cleared", dataSource.stringValue("SELECT status FROM travel_locations WHERE user_id = ?", userId))
+            // SEC-7 (#12): Travel points go at deletion (no like references this one).
+            assertNull(dataSource.stringValue("SELECT status FROM travel_locations WHERE user_id = ?", userId))
             assertNotNull(dataSource.timestampValue("SELECT revoked_at FROM user_sessions WHERE user_id = ?", userId))
 
             // GDPR/CCPA erasure: identity + profile PII scrubbed.
@@ -477,6 +479,59 @@ class AccountLifecycleRepositoryIntegrationTest {
         }
     }
 
+    /** SEC-7 (#12/#13): what the account did goes at deletion, not with the 90-day sweeps. */
+    @Test
+    fun deleteAccountErasesTheirSwipesActivityFiltersAndTravel() =
+        runBlocking<Unit> {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000941")
+            val friendId = UUID.fromString("00000000-0000-0000-0000-000000000942")
+            dataSource.insertUserWithProfile(userId, "Leaving")
+            dataSource.insertUserWithProfile(friendId, "Friend")
+            val swipe = "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action) VALUES (?, ?, ?, 'like')"
+            connectionExecute(swipe, UUID.randomUUID(), userId, friendId)
+            connectionExecute(swipe, UUID.randomUUID(), friendId, userId)
+            connectionExecute(
+                "INSERT INTO activity_events (id, recipient_user_id, actor_user_id, event_type) " +
+                    "VALUES (?, ?, ?, 'profile_view'), (?, ?, ?, 'flirt')",
+                UUID.randomUUID(),
+                friendId,
+                userId,
+                UUID.randomUUID(),
+                userId,
+                friendId,
+            )
+            connectionExecute(
+                "INSERT INTO saved_grid_filters (id, user_id, name, payload) VALUES (?, ?, 'Mine', '{}'::jsonb)",
+                UUID.randomUUID(),
+                userId,
+            )
+            connectionExecute(
+                "INSERT INTO travel_trips (id, user_id, city, latitude, longitude, starts_on, ends_on, timezone) " +
+                    "VALUES (?, ?, 'Lisbon', 38.72, -9.14, current_date + 3, current_date + 5, 'UTC')",
+                UUID.randomUUID(),
+                userId,
+            )
+            dataSource.insertActiveTravelLocation(userId)
+
+            JdbcAccountLifecycleRepository(
+                dataSource,
+                com.pynapli.server.contactblocks.ContactBlockTokens
+                    .localDevelopment(),
+                metInPersonAccountData =
+                    com.pynapli.server.metinperson.MetInPersonAccountData
+                        .localDevelopment(),
+            ).deleteAccount(userId)
+
+            assertEquals(0, dataSource.intValue("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ?", userId))
+            val friendSwipes = dataSource.intValue("SELECT COUNT(*) FROM swipe_actions WHERE actor_user_id = ?", friendId)
+            assertEquals(1, friendSwipes, "the friend's own swipe stays")
+            val activity = dataSource.intValue("SELECT COUNT(*) FROM activity_events WHERE ? IN (actor_user_id, recipient_user_id)", userId)
+            assertEquals(0, activity)
+            assertEquals(0, dataSource.intValue("SELECT COUNT(*) FROM saved_grid_filters WHERE user_id = ?", userId))
+            assertEquals(0, dataSource.intValue("SELECT COUNT(*) FROM travel_trips WHERE user_id = ?", userId))
+            assertEquals(0, dataSource.intValue("SELECT COUNT(*) FROM travel_locations WHERE user_id = ?", userId))
+        }
+
     @Test
     fun deleteAccountEndsTheirLiveTonightSessionAndDropsPushesAboutThem() =
         runBlocking {
@@ -513,7 +568,8 @@ class AccountLifecycleRepositoryIntegrationTest {
             ).deleteAccount(userId)
 
             assertEquals("ended", dataSource.stringValue("SELECT status FROM tonight_sessions WHERE id = ?", sessionId))
-            assertEquals("skipped", dataSource.stringValue("SELECT status FROM notification_outbox WHERE id = ?", aboutThem))
+            // SEC-7 (#13): a notification about them is deleted, not just skipped.
+            assertNull(dataSource.stringValue("SELECT status FROM notification_outbox WHERE id = ?", aboutThem))
             assertEquals("pending", dataSource.stringValue("SELECT status FROM notification_outbox WHERE id = ?", unrelated))
         }
 

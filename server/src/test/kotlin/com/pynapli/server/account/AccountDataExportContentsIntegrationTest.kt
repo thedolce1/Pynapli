@@ -69,6 +69,7 @@ class AccountDataExportContentsIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 ).buildArchive(myId)
             val text = archive.bytes.decodeToString()
             val document = Json.parseToJsonElement(text).jsonObject
@@ -116,6 +117,7 @@ class AccountDataExportContentsIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 ).buildArchive(myId).bytes.decodeToString()
             val document = Json.parseToJsonElement(text).jsonObject
 
