@@ -23,6 +23,14 @@ internal fun String.isReservedDisplayName(): Boolean {
     return BRAND in skeleton && STAFF_WORDS.any { it in skeleton }
 }
 
+/**
+ * SEC-5 (#27): a display name may not carry control characters (Cc: newlines, tabs, ...) or bidi
+ * controls. A right-to-left override (U+202E) before "nimda" stores letters the skeleton reads as
+ * "nimda" but every text layout renders as "admin", so these are refused outright, not ignored.
+ */
+internal fun String.hasDisplayNameControlCharacters(): Boolean =
+    any { char -> Character.getType(char) == Character.CONTROL.toInt() || char in BIDI_CONTROLS }
+
 internal fun displayNameSkeleton(name: String): String {
     val compatible = Normalizer.normalize(name, Normalizer.Form.NFKC)
     val visible =
@@ -30,7 +38,7 @@ internal fun displayNameSkeleton(name: String): String {
             compatible.forEach { char ->
                 when {
                     Character.getType(char) == Character.FORMAT.toInt() -> Unit
-                    char in ZERO_WIDTH -> Unit
+                    char in ZERO_WIDTH || char in BIDI_CONTROLS -> Unit
                     Character.isWhitespace(char) || Character.isSpaceChar(char) -> append(' ')
                     else -> append(char)
                 }
@@ -56,6 +64,10 @@ private val RESERVED_SKELETONS = setOf("newmember", BRAND, "pynapliuser")
 
 // Zero-width space/non-joiner/joiner, word joiner, BOM, Mongolian vowel separator.
 private val ZERO_WIDTH = setOf(0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E).map { Char(it) }.toSet()
+
+// Bidi controls: LRM/RLM, ALM, the embeddings/overrides U+202A-U+202E and the isolates U+2066-U+2069.
+private val BIDI_CONTROLS: Set<Char> =
+    (listOf(0x200E, 0x200F, 0x061C) + (0x202A..0x202E) + (0x2066..0x2069)).map { Char(it) }.toSet()
 
 // Lowercase look-alikes of Latin letters (Unicode confusables, the common subset).
 private val CONFUSABLES: Map<Char, Char> =

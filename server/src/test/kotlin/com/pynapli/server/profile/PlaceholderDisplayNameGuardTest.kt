@@ -78,8 +78,43 @@ class PlaceholderDisplayNameGuardTest {
         }
     }
 
+    @Test
+    fun bidiAndControlCharactersInADisplayNameAreRefused() {
+        // SEC-5 (#27): "RLO + nimda" renders as "admin"; refused outright, as are newlines and other bidi controls.
+        val refused =
+            listOf(
+                "${RLO}nimda",
+                "Pynapli ${RLO}troppus",
+                "Maya${LRM}",
+                "Ma${RLI}ya${PDI}",
+                "Maya${Char(0x202A)}x",
+                "Maya\nSupport",
+                "Maya\tx",
+            )
+        for (name in refused) {
+            assertTrue(name.hasDisplayNameControlCharacters(), "expected refused: ${name.map { it.code }}")
+            val error =
+                kotlin.test.assertFailsWith<ProfileException>(name) {
+                    com.pynapli.shared.network.dto
+                        .UpdateProfileRequestDto(displayName = name)
+                        .toProfileUpdate(java.time.Clock.systemUTC())
+                }
+            assertEquals("INVALID_DISPLAY_NAME", error.code)
+        }
+        // The skeleton ignores bidi controls too, so the letters still match where they are in order.
+        assertTrue("Ad${RLO}min".isReservedDisplayName())
+        // Emoji ZWJ sequences and ordinary names stay allowed.
+        for (name in listOf("Maya", "Alex & Sam", "Élodie", "Дмитрий", "Sam ${Char(0x2764)}${Char(0xFE0F)}")) {
+            assertTrue(!name.hasDisplayNameControlCharacters(), "expected allowed: $name")
+        }
+    }
+
     // Built from code points so no invisible or look-alike character sits in the source.
     private companion object {
+        val RLO = Char(0x202E)
+        val LRM = Char(0x200E)
+        val RLI = Char(0x2067)
+        val PDI = Char(0x2069)
         val NBSP = Char(0x00A0)
         val EM_SPACE = Char(0x2003)
         val ZWSP = Char(0x200B)
