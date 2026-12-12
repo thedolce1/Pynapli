@@ -40,11 +40,11 @@ interface ProfileLinkRepository {
     suspend fun createInvitation(
         requesterUserId: UUID,
         targetUserId: UUID,
-        linkIdFactory: () -> UUID = UUID::randomUUID,
         // SEC-5 (#43): refuse with PROFILE_LINK_PENDING_LIMIT when the requester already has this many pending
         // invites to other people sent in the last PENDING_INVITE_WINDOW_DAYS, checked in the insert's
-        // transaction.
+        // transaction. Declared before linkIdFactory so trailing-lambda callers keep binding the factory.
         maxPendingOutgoing: Int = Int.MAX_VALUE,
+        linkIdFactory: () -> UUID = UUID::randomUUID,
     ): ProfileLinkRecord
 
     suspend fun acceptInvitation(

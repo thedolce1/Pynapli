@@ -624,8 +624,8 @@ private class InMemoryProfileLinkRepository(
     override suspend fun createInvitation(
         requesterUserId: UUID,
         targetUserId: UUID,
-        linkIdFactory: () -> UUID,
         maxPendingOutgoing: Int,
+        linkIdFactory: () -> UUID,
     ): ProfileLinkRecord {
         val pending = rows.count { it.userId == requesterUserId && it.linkedUserId != targetUserId && it.status == ProfileLinkStatus.PENDING }
         if (pending >= maxPendingOutgoing) throw ProfileLinkException(PROFILE_LINK_PENDING_LIMIT)
