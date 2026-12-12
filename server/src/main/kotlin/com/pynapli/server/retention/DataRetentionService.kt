@@ -46,6 +46,12 @@ import javax.sql.DataSource
  *   delivered `swipe_actions` rows, which stay. A session holding a Pineapple Like still owed back
  *   (never delivered, not yet refunded) waits for the refund sweep. The session row, its participants
  *   and its `psync_session_matches` stay (recap, Activity, the together-match pairing).
+ * - **Travel** (SEC-7 #12): a Travel point [travelGrace] after it ended, and a planned trip [travelGrace]
+ *   after its last day. A point a Swipe like still references loses its place instead of its row
+ *   ([TravelRetentionSql]).
+ * - **Interest activity** (SEC-7 #13): profile views, flirts and likes ([interestActivityGrace] after they
+ *   last happened). The feed already hid them by age; now the rows go.
+ * - **Handled notifications** (sent, skipped or failed) [notificationGrace] after they were queued.
  *
  * Every step deletes in batches of [batchSize] so a backlog never holds long locks.
  */
@@ -58,6 +64,9 @@ class DataRetentionService(
     private val psyncCardSnapshotGrace: Duration = Duration.ofDays(7),
     private val psyncDecisionGrace: Duration = Duration.ofDays(90),
     private val consumedRefreshTokenGrace: Duration = AUTH_REFRESH_TOKEN_TTL,
+    private val travelGrace: Duration = Duration.ofDays(30),
+    private val interestActivityGrace: Duration = Duration.ofDays(90),
+    private val notificationGrace: Duration = Duration.ofDays(90),
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -72,6 +81,12 @@ class DataRetentionService(
                 // Decisions first: a session past both windows is purged whole, never minimised first.
                 psyncDecisionSessions = repeatBatches { it.deleteBatch(PURGE_OLD_PSYNC_DECISIONS, psyncDecisionGrace.seconds) },
                 psyncSnapshotSessions = repeatBatches { it.deleteBatch(MINIMISE_OLD_PSYNC_CARD_SNAPSHOTS, psyncCardSnapshotGrace.seconds) },
+                travelTrips = repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_TRIPS, travelGrace.toDays()) },
+                travelPoints =
+                    repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_POINTS, travelGrace.seconds) } +
+                        repeatBatches { it.deleteBatch(SCRUB_OLD_TRAVEL_POINTS, travelGrace.seconds) },
+                interestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_INTEREST_ACTIVITY, interestActivityGrace.seconds) },
+                notifications = repeatBatches { it.deleteBatch(DELETE_OLD_NOTIFICATIONS, notificationGrace.seconds) },
             )
         }
 
@@ -287,6 +302,45 @@ class DataRetentionService(
             WHERE s.id IN (SELECT id FROM batch)
             """.trimIndent()
 
+        // SEC-7 (#12): ends_on is a local date; a day of slack covers every timezone. Bind 1 is days.
+        val DELETE_OLD_TRAVEL_TRIPS =
+            """
+            DELETE FROM travel_trips
+            WHERE id IN (
+                SELECT id FROM travel_trips
+                WHERE ends_on < current_date - (?::int + 1)
+                LIMIT ?
+            )
+            """.trimIndent()
+
+        val DELETE_OLD_TRAVEL_POINTS = TravelRetentionSql.deleteUnreferencedPoints(TravelRetentionSql.ENDED_BEFORE_GRACE, batched = true)
+
+        val SCRUB_OLD_TRAVEL_POINTS = TravelRetentionSql.scrubReferencedPoints(TravelRetentionSql.ENDED_BEFORE_GRACE, batched = true)
+
+        // SEC-7 (#13): V191 idx_activity_events_interest_age has this type list: keep them in step.
+        val DELETE_OLD_INTEREST_ACTIVITY =
+            """
+            DELETE FROM activity_events
+            WHERE id IN (
+                SELECT id FROM activity_events
+                WHERE event_type IN ('profile_view', 'flirt', 'swipe_like', 'pineapple_like', 'intro_note')
+                  AND occurred_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
+        // Never a pending or in-flight row.
+        val DELETE_OLD_NOTIFICATIONS =
+            """
+            DELETE FROM notification_outbox
+            WHERE id IN (
+                SELECT id FROM notification_outbox
+                WHERE status IN ('sent', 'skipped', 'failed')
+                  AND created_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
         val CLEAR_OLD_RTDN_PAYLOADS =
             """
             UPDATE play_store_rtdn_events
@@ -314,10 +368,16 @@ data class DataRetentionSummary(
     val psyncDecisionSessions: Int = 0,
     // SEC-1 review: spent refresh tokens older than the refresh-token lifetime.
     val consumedRefreshTokens: Int = 0,
+    // SEC-7 (#12/#13).
+    val travelTrips: Int = 0,
+    val travelPoints: Int = 0,
+    val interestActivity: Int = 0,
+    val notifications: Int = 0,
 ) {
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
-            psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens
+            psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens + travelTrips + travelPoints +
+            interestActivity + notifications
 
     // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
     fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
@@ -343,7 +403,10 @@ class DataRetentionWorker(
                             if (summary.total > 0) {
                                 val resetCodes = summary.passwordResetCodes // a count, not a secret
                                 logger.info(
-                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} psyncDecisionSessions={} rotatedSessionKeys={}",
+                                    "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} " +
+                                        "pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} " +
+                                        "psyncDecisionSessions={} rotatedSessionKeys={} " +
+                                        "travelTrips={} travelPoints={} interestActivity={} notifications={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -353,6 +416,10 @@ class DataRetentionWorker(
                                     summary.psyncSnapshotSessions,
                                     summary.psyncDecisionSessions,
                                     summary.rotatedSessionKeyCount(),
+                                    summary.travelTrips,
+                                    summary.travelPoints,
+                                    summary.interestActivity,
+                                    summary.notifications,
                                 )
                             }
                         }

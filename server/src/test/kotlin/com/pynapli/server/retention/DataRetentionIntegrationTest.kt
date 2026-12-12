@@ -203,4 +203,130 @@ class DataRetentionIntegrationTest {
             assertFalse(exists("SELECT 1 FROM consumed_refresh_tokens WHERE token_hash LIKE 'old-%'"))
             assertTrue(exists("SELECT 1 FROM user_sessions WHERE id = ?", liveSession), "the live session itself stays")
         }
+
+    private fun travelPoint(
+        owner: UUID,
+        endedDaysAgo: Int?,
+    ): UUID {
+        val id = UUID.randomUUID()
+        execute(
+            "INSERT INTO travel_locations (id, user_id, city, region, country, geom, own_geom, status, active_from, active_until) " +
+                "VALUES (?, ?, 'Lisbon', 'Lisboa', 'PT', ST_SetSRID(ST_MakePoint(-9.14, 38.72), 4326), " +
+                "ST_SetSRID(ST_MakePoint(-9.15, 38.71), 4326), CASE WHEN ?::int IS NULL THEN 'active' ELSE 'cleared' END, " +
+                "now() - interval '60 days', CASE WHEN ?::int IS NULL THEN NULL ELSE now() - make_interval(days => ?::int) END)",
+            id,
+            owner,
+            endedDaysAgo,
+            endedDaysAgo,
+            endedDaysAgo,
+        )
+        return id
+    }
+
+    private fun count(
+        sql: String,
+        vararg args: Any?,
+    ): Int =
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                args.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
+            }
+        }
+
+    /** SEC-7 (#12): Travel points and trips go 30 days after they ended; a liked-from point keeps no place. */
+    @Test
+    fun travelPointsAndTripsArePrunedThirtyDaysAfterTheyEnd() =
+        runBlocking<Unit> {
+            val me = user("traveller@example.com")
+            val them = user("local@example.com")
+            val live = travelPoint(me, endedDaysAgo = null)
+            val recent = travelPoint(me, endedDaysAgo = 10)
+            val old = travelPoint(me, endedDaysAgo = 40)
+            val likedFrom = travelPoint(me, endedDaysAgo = 40)
+            execute(
+                "INSERT INTO swipe_actions (id, actor_user_id, target_user_id, action, travel_location_id, created_at) " +
+                    "VALUES (?, ?, ?, 'like', ?, now() - interval '45 days')",
+                UUID.randomUUID(),
+                me,
+                them,
+                likedFrom,
+            )
+            listOf(70 to "old", 5 to "recent").forEach { (endedDaysAgo, label) ->
+                execute(
+                    "INSERT INTO travel_trips (id, user_id, city, latitude, longitude, starts_on, ends_on, timezone, status) " +
+                        "VALUES (?, ?, ?, 38.72, -9.14, current_date - (?::int + 3), current_date - ?::int, 'UTC', 'done')",
+                    UUID.randomUUID(),
+                    me,
+                    label,
+                    endedDaysAgo,
+                    endedDaysAgo,
+                )
+            }
+
+            val summary = retention.runOnce()
+
+            assertEquals(1, summary.travelTrips)
+            assertEquals(0, count("SELECT COUNT(*) FROM travel_trips WHERE city = 'old'"))
+            assertEquals(1, count("SELECT COUNT(*) FROM travel_trips WHERE city = 'recent'"))
+            assertFalse(exists("SELECT 1 FROM travel_locations WHERE id = ?", old))
+            assertTrue(exists("SELECT 1 FROM travel_locations WHERE id = ?", live))
+            assertTrue(exists("SELECT 1 FROM travel_locations WHERE id = ?", recent))
+            // The liked-from point keeps its row (so that like stays dead) but no place.
+            assertTrue(
+                exists(
+                    "SELECT 1 FROM travel_locations WHERE id = ? AND city = 'Travel' AND region IS NULL AND country IS NULL " +
+                        "AND own_geom IS NULL AND location_scrubbed_at IS NOT NULL",
+                    likedFrom,
+                ),
+            )
+            assertEquals(1, count("SELECT COUNT(*) FROM swipe_actions WHERE travel_location_id = ?", likedFrom))
+            // Idempotent: a second run touches nothing.
+            assertEquals(0, retention.runOnce().travelPoints)
+        }
+
+    /** SEC-7 (#13): views, flirts and likes, and handled notifications, are deleted after 90 days. */
+    @Test
+    fun interestActivityAndHandledNotificationsArePrunedAfterNinetyDays() =
+        runBlocking<Unit> {
+            val me = user("seen@example.com")
+            val them = user("viewer@example.com")
+            val events = listOf("profile_view" to 100, "swipe_like" to 100, "flirt" to 95, "profile_view" to 10, "match" to 200)
+            events.forEachIndexed { index, (type, days) ->
+                execute(
+                    "INSERT INTO activity_events " +
+                        "(id, recipient_user_id, actor_user_id, event_type, target_user_id, first_occurred_at, occurred_at) " +
+                        "VALUES (?, ?, ?, ?, ?, now() - make_interval(days => ?), now() - make_interval(days => ?))",
+                    UUID.randomUUID(),
+                    me,
+                    them,
+                    type,
+                    if (index == 3) me else null,
+                    days,
+                    days,
+                )
+            }
+            listOf("sent" to 100, "failed" to 120, "pending" to 100, "sent" to 10).forEachIndexed { index, (status, days) ->
+                execute(
+                    "INSERT INTO notification_outbox (id, recipient_user_id, kind, idempotency_key, title, body, status, created_at) " +
+                        "VALUES (?, ?, 'match', ?, 'Pynapli', 'x', ?, now() - make_interval(days => ?))",
+                    UUID.randomUUID(),
+                    me,
+                    "retention-$index",
+                    status,
+                    days,
+                )
+            }
+
+            val summary = retention.runOnce()
+
+            assertEquals(3, summary.interestActivity)
+            val kept = count("SELECT COUNT(*) FROM activity_events WHERE recipient_user_id = ?", me)
+            assertEquals(2, kept, "the recent view and the match stay")
+            assertEquals(2, summary.notifications)
+            assertEquals(1, count("SELECT COUNT(*) FROM notification_outbox WHERE status = 'pending'"), "never a pending one")
+        }
 }
