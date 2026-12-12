@@ -88,15 +88,32 @@ class RateLimitService(
             withOutageFallback(fallbackOnOutage) { store ->
                 store.increment(key = policy.subjectKeyFor(subject), windowSeconds = policy.windowSeconds)
             }
-        return RateLimitDecision(
-            allowed = counter.count <= policy.limit,
-            action = policy.action,
-            count = counter.count,
-            limit = policy.limit,
-            ttlSeconds = counter.ttlSeconds,
-            windowSeconds = policy.windowSeconds,
-        )
+        return policy.decisionFor(counter)
     }
+
+    /**
+     * Counts one [action] for [subject] on the in-process [outageFallback] only, without trying Redis:
+     * for a caller that has already seen Redis fail while handling this request (SEC-6, #55), so one
+     * request never waits on a dead Redis more than once.
+     */
+    internal suspend fun checkSubjectInProcess(
+        subject: String,
+        action: String,
+    ): RateLimitDecision {
+        val policy = POLICIES[action] ?: throw SafetyException("INVALID_RATE_LIMIT_ACTION")
+        val counter = outageFallback.repository.increment(key = policy.subjectKeyFor(subject), windowSeconds = policy.windowSeconds)
+        return policy.decisionFor(counter)
+    }
+
+    private fun RateLimitPolicy.decisionFor(counter: RateLimitCounter): RateLimitDecision =
+        RateLimitDecision(
+            allowed = counter.count <= limit,
+            action = action,
+            count = counter.count,
+            limit = limit,
+            ttlSeconds = counter.ttlSeconds,
+            windowSeconds = windowSeconds,
+        )
 
     /**
      * Where [subject] stands against [action]'s limit without counting anything: allowed while the

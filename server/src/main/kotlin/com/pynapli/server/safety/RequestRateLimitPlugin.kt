@@ -14,7 +14,6 @@ import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.hooks.ReceiveRequestBytes
 import io.ktor.server.application.install
 import io.ktor.server.plugins.PayloadTooLargeException
-import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.response.header
@@ -40,7 +39,10 @@ import java.util.UUID
  *   token belongs to ([resolveUserId]), so signing in again doesn't reset a budget; sign-in-type
  *   rules that run before there is a session are keyed by client IP.
  * Over any limit the request is answered 429 RATE_LIMITED with Retry-After and never reaches its
- * handler. Redis trouble fails open: abuse limits must not take the API down.
+ * handler. Redis trouble must not take the API down: the global ceilings and per-user rules fail open,
+ * but the per-client-IP rules (sign-in, sign-up codes, password reset, appeals) fall back to the
+ * in-process [RateLimitOutageFallback] (SEC-6, #55), so an outage doesn't lift the guessing limits.
+ * After the first Redis failure in a request, only those fallback checks still run.
  *
  * Also caps request bodies at [maxBodyBytes] (413), both by Content-Length and on the bytes actually
  * read, so a chunked or header-less body can't slip past. The local media upload carries image
@@ -91,18 +93,19 @@ fun Application.configureRequestLimits(
                         else -> runCatching { resolveUserId(token) }.getOrNull()?.let { "user:$it" } ?: ip
                     }
 
+                // (subject, action, answered by the in-process fallback while Redis is down)
                 val checks =
                     buildList {
                         if (ceilingsApply) {
-                            add(ip to RateLimitedAction.GLOBAL_IP)
+                            add(Triple(ip, RateLimitedAction.GLOBAL_IP, false))
                             // A bearer that matches no session is anonymous traffic (SEC-1): a junk
                             // token must not lift the address to the signed-in ceiling. A genuine but
                             // expired one resolves to its member (resolveUserId). Refresh is never put on
                             // the anonymous ceiling (SEC-1 review): it carries no bearer, has its own
                             // AUTH_REFRESH budget, and a crowd resuming behind one NAT must still refresh.
                             when {
-                                caller != ip -> add(caller to RateLimitedAction.GLOBAL_USER)
-                                path != REFRESH_PATH -> add(ip to RateLimitedAction.GLOBAL_ANONYMOUS_IP)
+                                caller != ip -> add(Triple(caller, RateLimitedAction.GLOBAL_USER, false))
+                                path != REFRESH_PATH -> add(Triple(ip, RateLimitedAction.GLOBAL_ANONYMOUS_IP, false))
                             }
                         }
                         rules.forEach { rule ->
@@ -111,14 +114,29 @@ fun Application.configureRequestLimits(
                                     LimitKey.USER -> caller
                                     LimitKey.CLIENT_IP -> ip
                                 }
-                            add((rule.subjectSuffix(path)?.let { "$subject:$it" } ?: subject) to rule.action)
+                            val keyed = rule.subjectSuffix(path)?.let { "$subject:$it" } ?: subject
+                            add(Triple(keyed, rule.action, rule.keyBy == LimitKey.CLIENT_IP))
                         }
                     }
-                for ((subject, action) in checks) {
+                var redisFailed = false
+                for ((subject, action, fallbackOnOutage) in checks) {
+                    // One Redis wait per request at most: after a failure only the fallback-backed
+                    // checks run, and those go straight to the in-process limiter.
+                    if (redisFailed && !fallbackOnOutage) continue
                     val decision =
-                        runCatching { rateLimitService.checkSubject(subject, action) }
-                            .onFailure { error -> logger.warn("Request limit check failed for {}: {}", action, error.message) }
-                            .getOrNull() ?: return@onCall
+                        runCatching {
+                            if (redisFailed) {
+                                rateLimitService.checkSubjectInProcess(subject, action)
+                            } else {
+                                rateLimitService.checkSubject(subject, action, fallbackOnOutage = fallbackOnOutage).also {
+                                    // A fallback-backed check doesn't throw: it answered in-process.
+                                    if (rateLimitService.outageFallback.active) redisFailed = true
+                                }
+                            }
+                        }.onFailure { error ->
+                            redisFailed = true
+                            logger.warn("Request limit check failed for {}: {}", action, error.javaClass.simpleName)
+                        }.getOrNull() ?: continue
                     if (!decision.allowed) {
                         call.respondLimit(HttpStatusCode.TooManyRequests, "RATE_LIMITED", retryAfterSeconds = decision.ttlSeconds.coerceAtLeast(1))
                         return@onCall
@@ -157,7 +175,9 @@ private fun ApplicationCall.cappedAt(
 /**
  * The client's IP. Behind Cloud Run / a load balancer the platform appends the address it saw to
  * X-Forwarded-For, so with [trustedProxyHops] trusted proxies the client is that many entries from
- * the end; anything further left was written by the client and can be forged.
+ * the end; anything further left was written by the client and can be forged. Without enough
+ * entries (a direct connection, local dev, hops = 0) it is the socket peer's raw address
+ * ([socketPeerIp]), never a reverse-resolved host name (SEC-6).
  */
 internal fun ApplicationCall.clientIp(trustedProxyHops: Int): String {
     val forwarded =
@@ -167,7 +187,7 @@ internal fun ApplicationCall.clientIp(trustedProxyHops: Int): String {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
     if (trustedProxyHops > 0 && forwarded.size >= trustedProxyHops) return forwarded[forwarded.size - trustedProxyHops]
-    return request.origin.remoteHost
+    return socketPeerIp()
 }
 
 /**

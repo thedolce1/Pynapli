@@ -86,6 +86,50 @@ class RequestRateLimitPluginTest {
             assertNotNull(repository.counts.keys.singleOrNull { it.contains("auth_login_ip") }, "one IP counter, not one per forged entry")
         }
 
+    /** Redis is down: every call fails, and each one is counted so a test can see how often it is tried. */
+    private class DeadRepository : RateLimitRepository {
+        var calls = 0
+
+        override suspend fun increment(
+            key: String,
+            windowSeconds: Long,
+        ): RateLimitCounter {
+            calls += 1
+            error("redis down")
+        }
+
+        override suspend fun current(key: String): RateLimitCounter? {
+            calls += 1
+            error("redis down")
+        }
+    }
+
+    @Test
+    fun aRedisOutageKeepsThePerIpSignInLimitInProcessAndWaitsOnRedisOncePerRequest() =
+        testApplication {
+            // SEC-6 (#55): the per-IP sign-in rule used to fail open with the global ceilings.
+            val repository = DeadRepository()
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1)
+                routing {
+                    post("/v1/auth/email/login") { call.respond("ok") }
+                    get("/v1/grid") { call.respond("ok") }
+                }
+            }
+
+            repeat(100) {
+                val ok = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }
+                assertEquals(HttpStatusCode.OK, ok.status)
+            }
+            assertEquals(100, repository.calls, "one Redis attempt per request, then in-process only")
+            val limited = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            // Another address keeps its own budget; unlimited routes still fail open.
+            assertEquals(HttpStatusCode.OK, client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "198.51.100.9") }.status)
+            assertEquals(HttpStatusCode.OK, client.get("/v1/grid") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }.status)
+        }
+
     @Test
     fun loginRulesStillApplyThroughDoubledSlashesEncodedLettersAndTrailingSlashes() =
         testApplication {
