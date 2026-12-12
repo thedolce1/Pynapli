@@ -43,6 +43,7 @@ internal fun buildTonightDependencies(
     extraMaintenance: (suspend () -> Unit)? = null,
     // T4b venue check-in: the participant's own session shows it, quick exit drops it.
     checkInHooks: TonightCheckInHooks? = null,
+    rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -63,6 +64,7 @@ internal fun buildTonightDependencies(
             viewerTrustRepository = JdbcGridViewerTrustRepository(dataSource),
             subscriptionService = subscriptionService,
             contactBlockVisibility = contactBlockVisibility,
+            rateLimitService = rateLimitService,
         )
     // Hygiene sweep so elapsed sessions move to 'expired' (reads already filter on
     // expires_at, so this is not load-bearing for correctness). Default every 5 minutes.

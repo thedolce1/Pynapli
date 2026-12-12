@@ -44,6 +44,8 @@ class TonightFeedService(
     // "Hide from people you know": someone hiding from the viewer drops like a blocked owner (and
     // their partner mini like a blocked partner). Aggregate counts elsewhere are untouched.
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // SEC-5 (#41): each load is a ranking query of up to 200 rows, so it has its own budget.
+    private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
 ) {
     // Exclusions and DTO mapping, shared with the venue roster (T4b) so the two can't drift.
     private val rowVisibility =
@@ -83,6 +85,9 @@ class TonightFeedService(
                 boundaryItems = boundaryItems,
             ) { TonightSessionException("INVALID_TONIGHT_FILTER") }
         requireFilterAccess(viewerUserId, filters)
+        if (rateLimitService?.check(viewerUserId, com.pynapli.server.safety.RateLimitedAction.TONIGHT_FEED_QUERY)?.allowed == false) {
+            throw TonightSessionException("RATE_LIMITED")
+        }
 
         // L-09: snapped to the same fixed radius steps as the Grid.
         val boundedRadius = CoarseLocation.snapRadiusMeters(radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS))

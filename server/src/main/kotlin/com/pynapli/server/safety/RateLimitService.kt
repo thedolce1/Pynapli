@@ -184,6 +184,10 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.SWIPE_ACTION, limit = 500, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.FIRST_MESSAGE, limit = 30, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.GRID_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
+                // SEC-5 (#40/#41): Swipe deck deals and Tonight feed loads, each a full ranking query, get
+                // the Grid's budget: far above a real session (a deal is up to 60 cards), well under a scrape.
+                RateLimitPolicy(action = RateLimitedAction.SWIPE_DECK_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
+                RateLimitPolicy(action = RateLimitedAction.TONIGHT_FEED_QUERY, limit = 720, windowSeconds = ONE_HOUR_SECONDS),
                 // Grid pages reaching into the Section 3 locked window (paywall tiles past the tier depth),
                 // counted on top of GRID_QUERY. G3-D made the window endless, so every Free page after the
                 // first spends it, and a refresh or filter change starts the spend again. A page of 60 is 20
@@ -327,6 +331,8 @@ object RateLimitedAction {
     const val FIRST_MESSAGE = "first_message"
     const val GRID_QUERY = "grid_query"
     const val GRID_LOCKED_PAGE = "grid_locked_page"
+    const val SWIPE_DECK_QUERY = "swipe_deck_query"
+    const val TONIGHT_FEED_QUERY = "tonight_feed_query"
     const val MEDIA_UPLOAD = "media_upload"
     const val TRAVEL_SEARCH = "travel_search"
     const val TRAVEL_BROWSE = "travel_browse"

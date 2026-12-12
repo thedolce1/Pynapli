@@ -706,6 +706,32 @@ class SwipeServiceTest {
         }
 
     @Test
+    fun deckQuerySpendsItsOwnBudgetAndIsRefusedBeforeRankingOnceSpent() =
+        runBlocking {
+            // SEC-5 (#40): SWIPE_DECK_QUERY, 720 deals an hour per user, like the Grid's GRID_QUERY.
+            val viewer = UUID.fromString("00000000-0000-0000-0000-0000000005a1")
+            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val repository = InMemorySwipeRepository()
+            val service =
+                SwipeService(
+                    repository,
+                    rateLimitService =
+                        com.pynapli.server.safety
+                            .RateLimitService(counters),
+                )
+            val key = "pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.SWIPE_DECK_QUERY}:$viewer"
+            counters.counts[key] = 719
+
+            service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5))
+            val callsBefore = repository.queryDeckCallCount
+            val error = assertFailsWith<SwipeException> { service.queryDeck(viewer, SwipeDeckRequestDto(limit = 5)) }
+
+            assertEquals("RATE_LIMITED", error.code)
+            assertEquals(callsBefore, repository.queryDeckCallCount, "a refused deal does no ranking")
+            assertEquals(721L, counters.counts[key])
+        }
+
+    @Test
     fun deckQueryRelaxesNonDealbreakerFiltersWhenResultIsLow() =
         runBlocking {
             // First pass with intents=[dating] returns only 1 card (simulating few matches).
