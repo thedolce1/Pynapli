@@ -35,6 +35,8 @@ internal suspend fun DataSource.sendMessagingTextMessage(
                     }
                 }
 
+                // SEC-7 review: serialised with timer changes, so the message is stamped with the timer in force.
+                connection.lockConversationRow(conversationId)
                 val message =
                     try {
                         connection.insertMessage(
@@ -140,6 +142,8 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
             connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId)?.let { return@withContext it }
             try {
                 connection.inTransaction {
+                    // SEC-7 review: serialised with timer changes, as the text send is.
+                    lockConversationRow(conversationId)
                     val message =
                         insertMediaMessage(
                             messageId = messageIdFactory(),
@@ -310,6 +314,9 @@ internal suspend fun DataSource.setMessagingConversationExpiry(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 review: one timer change (or send) at a time per conversation, so the recompute below
+                // reads every other member's committed setting and a concurrent stricter timer is never lost.
+                connection.lockConversationRow(conversationId)
                 val updated = connection.setParticipantExpiry(userId, conversationId, expirySeconds)
                 if (updated == 0) {
                     connection.rollback()

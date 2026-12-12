@@ -52,6 +52,20 @@ internal fun Connection.markSenderReadAt(
     }
 }
 
+/**
+ * SEC-7 review: locks the conversation row for the rest of the transaction, so timer changes and user-message
+ * sends in one conversation run one at a time. A timer recompute then always sees the other members'
+ * committed settings, and a send stamps `expires_at` from the timer as it stands once the lock is held (the
+ * INSERT's own statement snapshot is taken after it). `NO KEY UPDATE` is the lock the later
+ * `touchConversation` UPDATE takes anyway, and it doesn't block the foreign-key checks of other inserts.
+ */
+internal fun Connection.lockConversationRow(conversationId: UUID) {
+    prepareStatement("SELECT 1 FROM conversations WHERE id = ? FOR NO KEY UPDATE").use { statement ->
+        statement.setObject(1, conversationId)
+        statement.executeQuery().use { }
+    }
+}
+
 /** Sets the caller's own disappearing-messages timer; returns rows updated (0 = not active). */
 internal fun Connection.setParticipantExpiry(
     userId: UUID,
@@ -75,7 +89,8 @@ internal fun Connection.setParticipantExpiry(
     }
 
 /**
- * SEC-7 (#11): the conversation's timer, recomputed only when someone changes their setting: the strictest
+ * SEC-7 (#11): the conversation's timer, recomputed only when someone changes their setting (under
+ * [lockConversationRow], taken before the setting is written): the strictest
  * setting among the people in the thread at that moment (so a member who turns it off isn't held to the
  * timer of someone who left). Leaving or unmatching runs no refresh, so it never relaxes the timer.
  * A timer that is on also applies to the history (as the read-time rule always did): every user message
