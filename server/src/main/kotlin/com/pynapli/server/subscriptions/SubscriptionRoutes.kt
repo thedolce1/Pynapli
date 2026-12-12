@@ -7,10 +7,12 @@ import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.auth.bearerTokenOrNull
+import com.pynapli.server.auth.isDirectLoopbackRequest
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.isConfiguredAdminActor
 import com.pynapli.shared.network.dto.SubmitDevStorePurchaseRequestDto
 import com.pynapli.shared.network.dto.SubmitPlayStoreSubscriptionPurchaseRequestDto
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -54,8 +56,16 @@ fun Application.configureSubscriptionRoutes(
             call.respond(subscriptionService.recordPlayStoreProductPurchase(user.id, request))
         }
 
+        // SEC-4 (#4, #12, #19): off by default even locally, and served only to a direct loopback
+        // request (no tunnel or proxy header), like the dev sign-up shortcuts. The order is the flag
+        // (403 DEV_STORE_PURCHASES_DISABLED), then loopback (404), then auth, so
+        // scripts/start-demo-tunnel.ps1 can tell on from off without credentials.
         post("/v1/subscriptions/dev/purchases") {
             if (!config.devStorePurchasesEnabled) throw SubscriptionException("DEV_STORE_PURCHASES_DISABLED")
+            if (!call.isDirectLoopbackRequest()) {
+                call.respond(HttpStatusCode.NotFound)
+                return@post
+            }
             val user = call.authenticatedUser(authService)
             val request = call.receive<SubmitDevStorePurchaseRequestDto>()
             call.respond(subscriptionService.recordDevStorePurchase(user.id, request))

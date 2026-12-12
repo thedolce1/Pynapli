@@ -10,7 +10,10 @@
 # This script is for LOCAL/DEMO servers only. Never point it at production.
 param(
     [string]$BaseUrl = "http://localhost:8080",
-    [string]$Password = "PynapliDevPass123!",
+    # SEC-4 (#12): the demo world is reachable through a public tunnel, so its accounts never use the
+    # committed dev password. Empty = a random password generated on the first run and kept in the
+    # gitignored .pynapli-demo/demo-password.txt, so re-runs (and -RefreshPresence) reuse it.
+    [string]$Password = "",
     [int]$PerCity = 50,
     # Presence lives in Redis with a short TTL, so online dots fade between demo sessions.
     # -RefreshPresence marks the online subset online again (plus viewers) without reseeding.
@@ -18,6 +21,23 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+$script:DemoPasswordFile = Join-Path (Split-Path $PSScriptRoot -Parent) ".pynapli-demo\demo-password.txt"
+if ([string]::IsNullOrWhiteSpace($Password)) {
+    if (Test-Path $script:DemoPasswordFile) {
+        $Password = (Get-Content -Path $script:DemoPasswordFile -Raw).Trim()
+    } else {
+        $bytes = [byte[]]::new(18)
+        [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+        # Base64url plus a fixed suffix that satisfies the password rules (upper, lower, digit, symbol).
+        $Password = ([Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')) + "Dm0!"
+        New-Item -ItemType Directory -Force -Path (Split-Path $script:DemoPasswordFile -Parent) | Out-Null
+        Set-Content -Path $script:DemoPasswordFile -Value $Password -NoNewline
+    }
+}
+if ($Password -eq "PynapliDevPass123!") {
+    throw "The demo world is published through a public tunnel: don't give its accounts the committed dev password. Omit -Password to use the generated one."
+}
 
 # Accounts come from the local-only dev sign-up route, which is off by default: fail fast with the
 # instruction if the server wasn't started with PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED=true.

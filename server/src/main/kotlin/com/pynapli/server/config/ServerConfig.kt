@@ -515,11 +515,13 @@ data class ServerConfig(
                         .getenv("PYNAPLI_PLAY_STORE_RTDN_OIDC_SERVICE_ACCOUNT_EMAIL")
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() },
+                // SEC-4 (#4, #19): off unless asked for, even locally (like the dev sign-up shortcuts):
+                // a local server is often behind a demo tunnel, and this route grants plans for free.
                 devStorePurchasesEnabled =
                     System
                         .getenv("PYNAPLI_DEV_STORE_PURCHASES_ENABLED")
                         ?.toBooleanStrictOrNull()
-                        ?: (environment == "local"),
+                        ?: false,
                 // Off unless asked for, even locally: a local server is often behind a demo tunnel.
                 devSignupShortcutsEnabled =
                     System
