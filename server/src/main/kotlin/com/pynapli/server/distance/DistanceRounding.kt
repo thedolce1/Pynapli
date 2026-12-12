@@ -64,8 +64,31 @@ object CoarseLocation {
      * The pad every radius pre-filter adds to the radius step, so the exact membership test that runs
      * after it never misses anyone: the cell slack for members who show distance, the coarse-block slack
      * for members who hide it (SEC-5), whichever is larger.
+     *
+     * Cost (SEC-5 review #7): the index pre-filters read only `user_locations` / `travel_locations`, which
+     * don't know who hides distance, so the larger pad applies to everyone: about 2.8x the candidate area
+     * at the 2 km step and 1.9x at 5 km (under 1.4x from 25 km). The extra ring is dropped by the exact
+     * membership test before any ranking; a geometry index that knew show_distance would need a
+     * denormalised column, not worth it at this cost.
      */
     const val PREFILTER_PAD_METERS: Double = HIDDEN_DISTANCE_PAD_METERS
+
+    /**
+     * SEC-5 review #7: SQL for radius membership from an already computed cell-to-cell [distance], so a rank
+     * pays the spheroid distance once per candidate: the hidden-distance block distance only for members who
+     * hide distance, else [distance] itself. Exactly `pynapli_membership_distance_m(show, viewer, target)`
+     * (V187) when [distance] is `pynapli_coarse_distance_m(viewer, target)`: `IS FALSE`, so NULL settings keep
+     * the cell distance.
+     */
+    fun membershipFromDistanceSql(
+        showDistance: String,
+        viewer: String,
+        target: String,
+        distance: String,
+    ): String =
+        "CASE WHEN $showDistance IS FALSE " +
+            "THEN ST_Distance(pynapli_location_cell($viewer), pynapli_hidden_distance_point($target)) " +
+            "ELSE $distance END"
 
     /**
      * SEC-5 (#33): the smallest order-bucket edge, in whole km, at or above [km]. Order buckets are the

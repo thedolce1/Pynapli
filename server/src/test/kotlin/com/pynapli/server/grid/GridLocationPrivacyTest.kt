@@ -379,6 +379,48 @@ class GridLocationPrivacyTest :
                 assertEquals(uncached, cachedSmallWindow, "cached paging must match uncached paging exactly")
             }
         }
+
+        // SEC-5 review #7: the ranks build membership from the distance they already computed; the SQL must
+        // equal pynapli_membership_distance_m (V187) for hidden, shown and settings-less members alike.
+        "membership built from the computed distance equals the membership function" {
+            val expression =
+                CoarseLocation.membershipFromDistanceSql(
+                    showDistance = "s.show",
+                    viewer = "s.viewer",
+                    target = "s.target",
+                    distance = "pynapli_coarse_distance_m(s.viewer, s.target)",
+                )
+            val points = listOf(0.0 to 0.0, 37.4213 to -122.0841, -33.86 to 151.2, 37.44 to -122.03, 59.91 to 10.75)
+            dataSource.connection.use { connection ->
+                for ((viewerLat, viewerLon) in points) {
+                    for ((targetLat, targetLon) in points) {
+                        for (show in listOf("true", "false", "NULL")) {
+                            connection
+                                .prepareStatement(
+                                    """
+                                    SELECT $expression AS built,
+                                           pynapli_membership_distance_m(s.show, s.viewer, s.target) AS reference
+                                    FROM (
+                                        SELECT $show::boolean AS show,
+                                               ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography AS viewer,
+                                               ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography AS target
+                                    ) s
+                                    """.trimIndent(),
+                                ).use { statement ->
+                                    statement.setDouble(1, viewerLon)
+                                    statement.setDouble(2, viewerLat)
+                                    statement.setDouble(3, targetLon + 0.0123)
+                                    statement.setDouble(4, targetLat + 0.0077)
+                                    statement.executeQuery().use { rs ->
+                                        rs.next()
+                                        assertEquals(rs.getDouble("reference"), rs.getDouble("built"), "show=$show")
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
     })
 
 internal fun DataSource.setShowDistance(

@@ -723,6 +723,18 @@ private fun Connection.hasTierOneCandidateOutsideCut(
  * the pre-cut); otherwise `nearby_ids` is the cut set from [selectPrecut] and everything after it is
  * the same SQL.
  */
+/**
+ * SEC-5 review #7: the Grid's radius membership over the `grid_cell` distance ([runGridRank]); equal to
+ * `pynapli_membership_distance_m(ds.show_distance, v.geom, effective point)` (V187).
+ */
+private val GRID_MEMBERSHIP_METERS_SQL: String =
+    CoarseLocation.membershipFromDistanceSql(
+        showDistance = "ds.show_distance",
+        viewer = "v.geom",
+        target = "COALESCE(target_travel.geom, ul.geom)",
+        distance = "grid_cell.distance_meters",
+    )
+
 private fun Connection.runGridRank(
     args: GridRankArgs,
     cutIds: List<UUID>?,
@@ -781,7 +793,7 @@ private fun Connection.runGridRank(
                    END AS boost_bucket,
                    -- Cell-to-cell distance from the target's EFFECTIVE location (travel point when
                    -- travelling, else home): never a raw GPS distance, never a traveller's home.
-                   pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters,
+                   grid_cell.distance_meters,
                    target_travel.id IS NOT NULL AS visiting
             FROM viewer_location v
             JOIN nearby_ids n ON true
@@ -798,6 +810,12 @@ private fun Connection.runGridRank(
             LEFT JOIN tier_boosted tier_boost ON tier_boost.user_id = u.id
             LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
             LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
+            -- Last in the join order, fenced: the spheroid distance runs once per candidate that passed every
+            -- per-table predicate, and the radius membership below reuses it (SEC-5 review #7).
+            CROSS JOIN LATERAL (
+                SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
+                OFFSET 0
+            ) grid_cell
             WHERE (?::uuid IS NULL OR u.id <> ?::uuid)
               AND u.status = 'active'
               AND u.deleted_at IS NULL
@@ -809,7 +827,7 @@ private fun Connection.runGridRank(
               -- Radius membership (L-09): cell-to-cell distance of the EFFECTIVE location within the
               -- snapped radius step. A traveller is matched only where they are travelling. SEC-5 (#31):
               -- a member hiding distance is matched from their coarse 0.05-degree block, never their cell.
-              AND pynapli_membership_distance_m(ds.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) <= ?
+              AND $GRID_MEMBERSHIP_METERS_SQL <= ?
               -- Every Grid filter (GridFilterSql), shared with "Visiting soon".
               ${GridFilterSql.predicates()}
               -- Per-viewer self/block exclusion ONLY when userSpecificViewerId is

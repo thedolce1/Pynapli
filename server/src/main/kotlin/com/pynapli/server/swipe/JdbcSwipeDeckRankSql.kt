@@ -420,6 +420,15 @@ internal class RelaxLevels(
  * account_risk_states, `target_travel` the candidate's active trip, `tier_photo` / `tier_ula` the tier
  * joins, `coarse.distance_meters` the cell-to-cell distance from the candidate's EFFECTIVE location. No binds.
  */
+/** SEC-5 review #7: the deck's radius membership over the `coarse_cell` distance ([deckCandidateJoinsSql]). */
+private val DECK_MEMBERSHIP_METERS_SQL: String =
+    CoarseLocation.membershipFromDistanceSql(
+        showDistance = "ds.show_distance",
+        viewer = "v.geom",
+        target = "COALESCE(target_travel.geom, ul.geom)",
+        distance = "coarse_cell.distance_meters",
+    )
+
 internal fun deckCandidateJoinsSql(): String =
     """
     FROM viewer_location v
@@ -437,9 +446,14 @@ internal fun deckCandidateJoinsSql(): String =
     LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
     LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
     CROSS JOIN LATERAL (
-        SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters,
-               -- SEC-5 (#31): radius membership; a member hiding distance is judged from their coarse block.
-               pynapli_membership_distance_m(ds.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) AS membership_meters
+        SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
+        OFFSET 0
+    ) coarse_cell
+    -- SEC-5 (#31): radius membership; a member hiding distance is judged from their coarse block. Built on the
+    -- distance above (review #7), so the spheroid distance runs once per candidate, twice only when hidden.
+    CROSS JOIN LATERAL (
+        SELECT coarse_cell.distance_meters,
+               $DECK_MEMBERSHIP_METERS_SQL AS membership_meters
         OFFSET 0
     ) coarse
     """.trimIndent()
