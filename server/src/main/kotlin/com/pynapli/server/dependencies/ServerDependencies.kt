@@ -160,6 +160,8 @@ class ServerDependencies(
     val presenceSnapshotService: com.pynapli.server.presence.PresenceSnapshotService? = null,
     // S2-7 review: a Swipe presence watch follows live only cards dealt to the viewer (null: none live).
     val swipePresenceWatchScope: com.pynapli.server.presence.SwipePresenceWatchScope? = null,
+    // SEC-5 (#36/#39): Grid presence follows only members within the viewer's reach or tied to them.
+    val gridPresenceWatchScope: com.pynapli.server.presence.GridPresenceWatchScope? = null,
     val presenceOfflineScanner: PresenceOfflineScanner,
     val blockRepository: BlockRepository,
     val hiddenProfileRepository: HiddenProfileRepository,
@@ -724,6 +726,9 @@ class ServerDependencies(
                                 if (rest.isEmpty()) solo else solo + psyncDeck.liveDeckAmong(viewerId, rest)
                             }
                         },
+                gridPresenceWatchScope =
+                    com.pynapli.server.presence
+                        .JdbcGridPresenceWatchScope(database.dataSource),
                 presenceOfflineScanner = core.presenceOfflineScanner,
                 blockRepository = core.blockRepository,
                 hiddenProfileRepository = core.hiddenProfileRepository,

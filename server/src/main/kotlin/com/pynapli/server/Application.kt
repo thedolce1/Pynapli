@@ -222,6 +222,8 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
         contactBlockVisibility = dependencies.contactBlockVisibility,
         snapshots = dependencies.presenceSnapshotService,
         swipeWatchScope = dependencies.swipePresenceWatchScope,
+        gridWatchScope = dependencies.gridPresenceWatchScope,
+        rateLimitService = dependencies.rateLimitService,
     )
     configurePresenceHeartbeatRoutes(dependencies.authService, dependencies.presenceService)
     configureGridRoutes(dependencies.authService, dependencies.gridService, dependencies.requestProfilerFactory)
