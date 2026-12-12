@@ -23,8 +23,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * SEC-4 (#10): a Play purchase is credited or activated only for the account whose server-issued
- * obfuscatedAccountId it carries, never for whoever submits the token first.
+ * SEC-4 (#10): a Play purchase that carries a server-issued obfuscatedAccountId is credited or activated
+ * only for that account, never for whoever submits the token first. One with no id (bought outside the
+ * app's billing flow) falls back to first claim wins.
  */
 class PlayStoreAccountBindingIntegrationTest {
     private val dataSource = PynapliTestDatabase.dataSource
@@ -32,12 +33,12 @@ class PlayStoreAccountBindingIntegrationTest {
     private val binding = PlayStoreAccountBinding("binding-test-key-abcdefghijklmnopqrstuvwxyz")
     private val verifier = AccountScriptedVerifier()
 
-    private fun service(requireIdentifier: Boolean = true) =
+    private fun service() =
         SubscriptionService(
             repository = JdbcSubscriptionRepository(dataSource),
             playStorePurchaseVerifier = verifier,
             entitlementCacheTtl = Duration.ZERO,
-            playStoreAccountBinding = PlayStoreAccountBinding("binding-test-key-abcdefghijklmnopqrstuvwxyz", requireIdentifier),
+            playStoreAccountBinding = binding,
         )
 
     @BeforeTest
@@ -111,18 +112,58 @@ class PlayStoreAccountBindingIntegrationTest {
         }
 
     @Test
-    fun aPurchaseWithoutAnAccountIdIsRefusedWhenStrictAndAcceptedInLegacyMode() =
+    fun aOneTimePurchaseWithoutAnAccountIdFallsBackToFirstClaimWins() =
         runBlocking<Unit> {
+            // A purchase started outside the app's billing flow (Play Store, promo) carries no id: it
+            // is credited to the first account that submits it, never to a second one.
+            val service = service()
             val buyer = user("buyer@example.com")
+            val other = user("other@example.com")
             verifier.product = PlayStoreProductVerificationResult.Verified(orderId = "GPA.p2", obfuscatedExternalAccountId = null)
 
-            val strict = service(requireIdentifier = true)
-            assertEquals("PURCHASE_ACCOUNT_MISMATCH", assertFailsWith<SubscriptionException> { strict.recordPlayStoreProductPurchase(buyer, productRequest("binding-product-token-2")) }.code)
-            assertEquals(0, boosts(strict, buyer))
+            assertEquals("inventory_granted", service.recordPlayStoreProductPurchase(buyer, productRequest("binding-product-token-2")).status)
+            assertEquals(1, boosts(service, buyer))
+            assertEquals(
+                "INVALID_PURCHASE_TOKEN",
+                assertFailsWith<SubscriptionException> { service.recordPlayStoreProductPurchase(other, productRequest("binding-product-token-2")) }.code,
+            )
+            assertEquals(0, boosts(service, other))
+        }
 
-            val legacy = service(requireIdentifier = false)
-            assertEquals("inventory_granted", legacy.recordPlayStoreProductPurchase(buyer, productRequest("binding-product-token-2")).status)
-            assertEquals(1, boosts(legacy, buyer))
+    @Test
+    fun aSubscriptionWithoutAnAccountIdFallsBackToFirstClaimWins() =
+        runBlocking<Unit> {
+            // A promo code redeemed in the Play Store, or a resubscribe from Play's subscription center.
+            val service = service()
+            val buyer = user("buyer@example.com")
+            val other = user("other@example.com")
+            verifier.subscription = verifiedSubscription("binding-sub-token-0004", accountId = null)
+
+            assertEquals(SubscriptionPurchaseSyncStatus.ACTIVE, service.recordPlayStoreSubscriptionPurchase(buyer, subscriptionRequest("binding-sub-token-0004")).status)
+            assertEquals(SubscriptionTier.SELECT, service.getEntitlement(buyer).tier)
+            assertEquals(
+                "PURCHASE_ALREADY_LINKED",
+                assertFailsWith<SubscriptionException> { service.recordPlayStoreSubscriptionPurchase(other, subscriptionRequest("binding-sub-token-0004")) }.code,
+            )
+            assertEquals(SubscriptionTier.FREE, service.getEntitlement(other).tier)
+        }
+
+    @Test
+    fun theSyncActivatesTheBuyersOwnParkedClaimThatCarriesNoAccountId() =
+        runBlocking<Unit> {
+            val service = service()
+            val buyer = user("buyer@example.com")
+            // Google unavailable at submit: the buyer's own claim is parked as pending.
+            assertEquals(
+                SubscriptionPurchaseSyncStatus.PENDING_VERIFICATION,
+                service.recordPlayStoreSubscriptionPurchase(buyer, subscriptionRequest("binding-sub-token-0005")).status,
+            )
+
+            // The sync verifies it without an id (promo code): it is activated, not released.
+            verifier.subscription = verifiedSubscription("binding-sub-token-0005", accountId = null)
+            val summary = service.syncDuePlayStoreSubscriptions()
+            assertEquals(0, summary.invalid)
+            assertEquals(SubscriptionTier.SELECT, service.getEntitlement(buyer).tier)
         }
 
     @Test

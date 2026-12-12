@@ -62,11 +62,7 @@ internal fun buildCommerceTravelDependencies(
             productMetrics = productMetrics,
             riskPolicyService = riskPolicyService,
             onPlanLost = { userIds -> travelPlanEnforcement.endUnheldFor(userIds) },
-            playStoreAccountBinding =
-                PlayStoreAccountBinding(
-                    key = config.playStoreAccountIdKey,
-                    requireIdentifier = config.playStoreRequireAccountId,
-                ),
+            playStoreAccountBinding = PlayStoreAccountBinding(key = config.playStoreAccountIdKey),
         )
     // Destination rules come from PYNAPLI_TRAVEL_REGION_POLICY (empty = none); a malformed value
     // fails startup instead of silently allowing a destination ops meant to restrict.

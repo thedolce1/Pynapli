@@ -204,9 +204,6 @@ data class ServerConfig(
     // SEC-4 (#10): keys each member's Play obfuscatedAccountId (PlayStoreAccountBinding). Never rotate it
     // once purchases exist. Production-like environments need a strong, distinct value.
     val playStoreAccountIdKey: String = "pynapli-local-dev-play-account-id-key",
-    // SEC-4 (#10): refuse a Play purchase that carries no obfuscatedAccountId. Strict by default; false
-    // only to accept purchases made before the app sent the id.
-    val playStoreRequireAccountId: Boolean = true,
 ) {
     companion object {
         fun fromEnvironment(): ServerConfig {
@@ -676,11 +673,6 @@ data class ServerConfig(
                         ?.takeIf { it.isNotEmpty() }
                         ?: "pynapli-local-dev-met-in-person-token-secret",
                 playStoreAccountIdKey = nonBlankEnv("PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY") ?: "pynapli-local-dev-play-account-id-key",
-                playStoreRequireAccountId =
-                    System
-                        .getenv("PYNAPLI_PLAY_STORE_REQUIRE_ACCOUNT_ID")
-                        ?.toBooleanStrictOrNull()
-                        ?: true,
             )
         }
     }

@@ -19,8 +19,9 @@ internal class PlayStoreSubscriptionPurchaseApplier(
      * SEC-4 (#10): the sync worker and RTDNs re-verify stored purchases by token and activate them for the
      * stored user. A purchase verified with another account's obfuscatedAccountId is not theirs: a
      * never-verified pending claim (parked while Google was unavailable, so never bound) is released so
-     * the real buyer can claim it, anything else is revoked. A stored purchase with no id passes unless
-     * it is that never-bound pending claim and ids are required. Returns true when it was rejected.
+     * the real buyer can claim it, anything else is revoked. A purchase with no id passes (first claim
+     * wins, as before): it is the buyer's own row as often as not (a promo code, a Play Store-initiated
+     * purchase), and deleting it would cost them the plan. Returns true when it was rejected.
      */
     suspend fun rejectIfBoundToAnotherAccount(
         stored: PlayStoreSubscriptionVerificationCandidate,
@@ -34,7 +35,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
                 userId = stored.userId,
                 presentedAccountId = purchase.obfuscatedExternalAccountId,
                 verifierReportsAccountIds = verifierReportsAccountIds,
-                identifierRequired = binding.requireIdentifier && neverBound,
+                context = "sync",
             )
         ) {
             return false

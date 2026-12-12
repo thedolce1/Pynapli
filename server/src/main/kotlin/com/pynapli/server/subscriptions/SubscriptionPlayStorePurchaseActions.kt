@@ -54,9 +54,11 @@ internal class SubscriptionPlayStorePurchaseActions(
                 pendingVerificationResponse(userId)
             }
             is PlayStorePurchaseVerificationResult.Verified -> {
-                // SEC-4 (#10): the purchase must carry this account's obfuscatedAccountId.
+                // SEC-4 (#10): a purchase carrying another account's obfuscatedAccountId is refused; one
+                // with none (promo code, Play Store-initiated) falls back to first claim wins.
                 val presentedAccountId = verification.purchase.obfuscatedExternalAccountId
-                if (!accountBinding.accepts(userId, presentedAccountId, playStorePurchaseVerifier.reportsAccountIdentifiers)) {
+                val reportsIds = playStorePurchaseVerifier.reportsAccountIdentifiers
+                if (!accountBinding.accepts(userId, presentedAccountId, reportsIds, context = "subscription")) {
                     throw SubscriptionException("PURCHASE_ACCOUNT_MISMATCH")
                 }
                 // The buyer proved it is theirs: a never-verified pending claim someone else parked on

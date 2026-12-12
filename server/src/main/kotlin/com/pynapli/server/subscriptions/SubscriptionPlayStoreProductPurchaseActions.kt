@@ -42,9 +42,12 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
                 is PlayStoreProductVerificationResult.Invalid -> throw SubscriptionException(verification.code)
                 PlayStoreProductVerificationResult.Pending -> STATUS_PENDING
                 is PlayStoreProductVerificationResult.Verified -> {
-                    // SEC-4 (#10): only the account that launched the purchase (its obfuscatedAccountId)
-                    // is credited, never whoever submits the token first.
-                    if (!accountBinding.accepts(userId, verification.obfuscatedExternalAccountId, playStorePurchaseVerifier.reportsAccountIdentifiers)) {
+                    // SEC-4 (#10): a purchase carrying another account's obfuscatedAccountId is never
+                    // credited. One with none (Play Store-initiated) falls back to first claim wins: the
+                    // token's first account keeps it (OwnedByAnotherAccount below).
+                    val presentedAccountId = verification.obfuscatedExternalAccountId
+                    val reportsIds = playStorePurchaseVerifier.reportsAccountIdentifiers
+                    if (!accountBinding.accepts(userId, presentedAccountId, reportsIds, context = "product")) {
                         throw SubscriptionException("PURCHASE_ACCOUNT_MISMATCH")
                     }
                     val credited =
