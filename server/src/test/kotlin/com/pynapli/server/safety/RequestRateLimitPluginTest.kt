@@ -20,12 +20,15 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.Serializable
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class RequestRateLimitPluginTest {
     /** Counts per key like Redis INCR; the window never ends during a test. */
@@ -109,9 +112,10 @@ class RequestRateLimitPluginTest {
         testApplication {
             // SEC-6 (#55): the per-IP sign-in rule used to fail open with the global ceilings.
             val repository = DeadRepository()
+            val service = RateLimitService(repository)
             application {
                 configureSerialization()
-                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1)
+                configureRequestLimits(service, trustedProxyHops = 1)
                 routing {
                     post("/v1/auth/email/login") { call.respond("ok") }
                     get("/v1/grid") { call.respond("ok") }
@@ -123,12 +127,106 @@ class RequestRateLimitPluginTest {
                 assertEquals(HttpStatusCode.OK, ok.status)
             }
             assertEquals(100, repository.calls, "one Redis attempt per request, then in-process only")
+            // SEC-6 review: the request-level fallback shows on /metrics like the service-level one.
+            assertTrue(service.outageFallback.active)
+            assertEquals(100, service.outageFallback.fallbackChecks)
             val limited = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }
             assertEquals(HttpStatusCode.TooManyRequests, limited.status)
             // Another address keeps its own budget; unlimited routes still fail open.
             val otherAddress = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "198.51.100.9") }
             assertEquals(HttpStatusCode.OK, otherAddress.status)
             assertEquals(HttpStatusCode.OK, client.get("/v1/grid") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }.status)
+        }
+
+    @Test
+    fun aRequestLevelOutageEndsAtTheNextRedisAnswerAndDropsItsInProcessCounters() =
+        testApplication {
+            // SEC-6 review: the ceiling check fails first, so no fallback-enabled check ever saw Redis fail.
+            val repository = FlakyRepository()
+            val service = RateLimitService(repository)
+            application {
+                configureSerialization()
+                configureRequestLimits(service, trustedProxyHops = 1)
+                routing {
+                    post("/v1/auth/email/login") { call.respond("ok") }
+                    get("/v1/grid") { call.respond("ok") }
+                }
+            }
+
+            repository.down = true
+            assertEquals(HttpStatusCode.OK, client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }.status)
+            assertTrue(service.outageFallback.active)
+            assertEquals(1, service.outageFallback.repository.size())
+
+            repository.down = false
+            assertEquals(HttpStatusCode.OK, client.get("/v1/grid") { header(HttpHeaders.XForwardedFor, "198.51.100.9") }.status)
+            assertFalse(service.outageFallback.active)
+            assertEquals(0, service.outageFallback.repository.size(), "in-process counters don't outlive the outage")
+        }
+
+    /** Redis that never answers: every call suspends until the service's timeout cancels it. */
+    private class HungRepository : RateLimitRepository {
+        var calls = 0
+
+        override suspend fun increment(
+            key: String,
+            windowSeconds: Long,
+        ): RateLimitCounter {
+            calls += 1
+            awaitCancellation()
+        }
+
+        override suspend fun current(key: String): RateLimitCounter? {
+            calls += 1
+            awaitCancellation()
+        }
+    }
+
+    @Test
+    fun aHungRedisIsWaitedOnOnceAndOnlyUntilTheTimeout() =
+        testApplication {
+            // SEC-6 review: a Redis that stops answering (failover) must not hold sign-in for Lettuce's 60 s.
+            val repository = HungRepository()
+            val service = RateLimitService(repository, subjectCallTimeout = 50.milliseconds)
+            application {
+                configureSerialization()
+                configureRequestLimits(service, trustedProxyHops = 1)
+                routing { post("/v1/auth/email/login") { call.respond("ok") } }
+            }
+
+            repeat(3) {
+                val ok = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }
+                assertEquals(HttpStatusCode.OK, ok.status)
+            }
+            assertEquals(3, repository.calls, "one bounded Redis wait per request, then in-process")
+            assertEquals(3, service.outageFallback.fallbackChecks)
+        }
+
+    @Test
+    fun everyForwardedForLineCountsSoAProxysSeparateLineIsTheOneTrusted() =
+        testApplication {
+            // SEC-6 review: reading only the first line let a client's own forged line pick its address.
+            val repository = CountingRepository()
+            application {
+                configureSerialization()
+                configureRequestLimits(RateLimitService(repository), trustedProxyHops = 1)
+                routing { post("/v1/auth/email/login") { call.respond("ok") } }
+            }
+
+            repeat(100) {
+                client.post("/v1/auth/email/login") {
+                    header(HttpHeaders.XForwardedFor, "1.1.1.$it")
+                    header(HttpHeaders.XForwardedFor, "203.0.113.7")
+                }
+            }
+            val limited =
+                client.post("/v1/auth/email/login") {
+                    header(HttpHeaders.XForwardedFor, "9.9.9.9")
+                    header(HttpHeaders.XForwardedFor, "203.0.113.7")
+                }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            val ipCounter = repository.counts.keys.singleOrNull { it.contains("auth_login_ip") }
+            assertNotNull(ipCounter, "keyed by the proxy's line, not the client's")
         }
 
     /** Redis that can go down and come back: counts like [CountingRepository] while up. */

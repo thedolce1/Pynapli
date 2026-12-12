@@ -2,36 +2,40 @@ package com.pynapli.server.safety
 
 import com.pynapli.server.dependencies.RedisCache
 import io.lettuce.core.ScriptOutputType
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.future.await
 
+/**
+ * Rate-limit counters in Redis. Async commands awaited cancellably, so a caller's timeout really ends
+ * the wait ([RateLimitService] bounds every subject check this way; SEC-6 review). A blocking call
+ * would hold its thread for Lettuce's 60 s default during an outage, whatever timeout wrapped it.
+ */
 class RedisRateLimitRepository(
     private val redisCache: RedisCache,
 ) : RateLimitRepository {
     override suspend fun increment(
         key: String,
         windowSeconds: Long,
-    ): RateLimitCounter =
-        withContext(Dispatchers.IO) {
-            val result =
-                redisCache.commands.eval<List<Any>>(
+    ): RateLimitCounter {
+        val result =
+            redisCache.asyncCommands
+                .eval<List<Any>>(
                     RATE_LIMIT_SCRIPT,
                     ScriptOutputType.MULTI,
                     arrayOf(key),
                     windowSeconds.toString(),
-                )
-            RateLimitCounter(
-                count = result[0].toLongValue(),
-                ttlSeconds = result[1].toLongValue().takeIf { it >= 0 } ?: windowSeconds,
-            )
-        }
+                ).await()
+        return RateLimitCounter(
+            count = result[0].toLongValue(),
+            ttlSeconds = result[1].toLongValue().takeIf { it >= 0 } ?: windowSeconds,
+        )
+    }
 
-    override suspend fun current(key: String): RateLimitCounter? =
-        withContext(Dispatchers.IO) {
-            val count = redisCache.commands.get(key)?.toLongOrNull() ?: return@withContext null
-            val ttl = redisCache.commands.ttl(key) ?: -1L
-            RateLimitCounter(count = count, ttlSeconds = ttl.coerceAtLeast(0))
-        }
+    override suspend fun current(key: String): RateLimitCounter? {
+        val commands = redisCache.asyncCommands
+        val count = commands.get(key).await()?.toLongOrNull() ?: return null
+        val ttl = commands.ttl(key).await() ?: -1L
+        return RateLimitCounter(count = count, ttlSeconds = ttl.coerceAtLeast(0))
+    }
 
     private fun Any.toLongValue(): Long =
         when (this) {

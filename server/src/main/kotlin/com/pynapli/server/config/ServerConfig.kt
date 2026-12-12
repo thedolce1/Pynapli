@@ -18,9 +18,13 @@ data class ServerConfig(
     val redisUrl: String,
     // SEC-6: Redis AUTH and TLS. The password is its own (secret) value, never part of PYNAPLI_REDIS_URL,
     // which is a plain env var and a workflow input. The CA is the PEM a private Redis (Memorystore)
-    // signs its server certificate with; unset, the JVM's default trust store is used.
+    // signs its server certificate with: required in staging/production (Memorystore's per-instance CA
+    // is not in the JVM trust store); local and test use the JVM's default trust store.
     val redisPassword: String? = null,
     val redisTlsCaCertPem: String? = null,
+    // SEC-6 review: how long a rate-limit check waits on Redis before it counts as an outage and the
+    // in-process fallback answers (PYNAPLI_REDIS_RATE_LIMIT_TIMEOUT_MS, 50..5000).
+    val redisRateLimitTimeoutMillis: Long = 500L,
     val mediaStorageProvider: String = "local",
     val mediaStorageBucket: String = "pynapli-local-media",
     val mediaUploadBaseUrl: String = "http://10.0.2.2:8080",
@@ -285,6 +289,12 @@ data class ServerConfig(
                 redisUrl = System.getenv("PYNAPLI_REDIS_URL") ?: "redis://localhost:6379",
                 redisPassword = System.getenv("PYNAPLI_REDIS_PASSWORD")?.takeIf { it.isNotBlank() },
                 redisTlsCaCertPem = System.getenv("PYNAPLI_REDIS_TLS_CA_CERT")?.takeIf { it.isNotBlank() },
+                redisRateLimitTimeoutMillis =
+                    System
+                        .getenv("PYNAPLI_REDIS_RATE_LIMIT_TIMEOUT_MS")
+                        ?.toLongOrNull()
+                        ?.coerceIn(50L, 5_000L)
+                        ?: 500L,
                 mediaStorageProvider = mediaStorageProvider,
                 mediaStorageBucket = System.getenv("PYNAPLI_MEDIA_STORAGE_BUCKET") ?: "pynapli-local-media",
                 mediaUploadBaseUrl = System.getenv("PYNAPLI_MEDIA_UPLOAD_BASE_URL") ?: defaultUploadBaseUrl,

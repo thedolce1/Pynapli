@@ -71,6 +71,7 @@ import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.safety.RiskService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class CoreDependencies(
     val accountLifecycleService: AccountLifecycleService,
@@ -255,6 +256,7 @@ internal fun buildCoreDependencies(
         RateLimitService(
             repository = RedisRateLimitRepository(redisCache),
             riskSignalPublisher = riskService,
+            subjectCallTimeout = config.redisRateLimitTimeoutMillis.milliseconds,
         )
     val productMetrics = ProductMetrics()
     val authService =

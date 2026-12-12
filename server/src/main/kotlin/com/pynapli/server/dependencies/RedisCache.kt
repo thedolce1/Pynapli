@@ -20,6 +20,13 @@ class RedisCache(
         get() = connection.sync()
 
     /**
+     * The same connection, async: for callers that must bound their own wait (rate limiting, SEC-6
+     * review). A sync call blocks its thread for Lettuce's 60 s default while Redis is unreachable.
+     */
+    val asyncCommands: RedisAsyncCommands<String, String>
+        get() = connection.async()
+
+    /**
      * S2-5: the Swipe candidate pool's own connection (opened on first use), so its large values never
      * queue presence, nonce or rate-limit commands behind them; callers bound every wait themselves.
      */

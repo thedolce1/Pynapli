@@ -23,6 +23,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import java.util.UUID
 
@@ -120,22 +121,26 @@ fun Application.configureRequestLimits(
                     }
                 var redisFailed = false
                 for ((subject, action, fallbackOnOutage) in checks) {
-                    // One Redis wait per request at most: after a failure only the fallback-backed
-                    // checks run, and those go straight to the in-process limiter.
+                    // One Redis wait per request at most (each bounded by the service's timeout): after a
+                    // failure only the fallback-backed checks run, and those go straight to the in-process
+                    // limiter. Whether THIS request failed over comes from its own checks, never from the
+                    // replica-wide outage flag, which other requests flip (SEC-6 review).
                     if (redisFailed && !fallbackOnOutage) continue
                     val decision =
                         runCatching {
                             if (redisFailed) {
                                 rateLimitService.checkSubjectInProcess(subject, action)
                             } else {
-                                rateLimitService.checkSubject(subject, action, fallbackOnOutage = fallbackOnOutage).also {
-                                    // A fallback-backed check doesn't throw: it answered in-process. Only such a
-                                    // check reads the flag, because only a fallback-enabled check clears it.
-                                    if (fallbackOnOutage && rateLimitService.outageFallback.active) redisFailed = true
-                                }
+                                val outcome = rateLimitService.checkSubjectReportingFallback(subject, action, fallbackOnOutage)
+                                if (outcome.answeredInProcess) redisFailed = true
+                                outcome.decision
                             }
                         }.onFailure { error ->
+                            if (error is CancellationException) throw error
                             redisFailed = true
+                            // A ceiling check has no fallback, but the outage still shows on /metrics and
+                            // the next Redis answer clears what this request counts in-process.
+                            rateLimitService.outageFallback.markUnavailable(error)
                             logger.warn("Request limit check failed for {}: {}", action, error.javaClass.simpleName)
                         }.getOrNull() ?: continue
                     if (!decision.allowed) {
@@ -179,14 +184,19 @@ private fun ApplicationCall.cappedAt(
  * the end; anything further left was written by the client and can be forged. Without enough
  * entries (a direct connection, local dev, hops = 0) it is the socket peer's raw address
  * ([socketPeerIp]), never a reverse-resolved host name (SEC-6).
+ *
+ * Every X-Forwarded-For line counts, joined in order (RFC 9110 reads repeated lines as one list): a
+ * proxy that adds its entry as a new line instead of appending to the client's must not leave the
+ * hop count indexing into the client's own forged line (SEC-6 review).
  */
 internal fun ApplicationCall.clientIp(trustedProxyHops: Int): String {
     val forwarded =
-        request.headers[HttpHeaders.XForwardedFor]
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
+        request.headers
+            .getAll(HttpHeaders.XForwardedFor)
             .orEmpty()
+            .flatMap { it.split(',') }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
     if (trustedProxyHops > 0 && forwarded.size >= trustedProxyHops) return forwarded[forwarded.size - trustedProxyHops]
     return socketPeerIp()
 }
