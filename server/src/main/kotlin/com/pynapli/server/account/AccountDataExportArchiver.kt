@@ -252,13 +252,15 @@ class JdbcAccountDataExportArchiver(
                     FROM conversation_participants cp
                     JOIN conversations c ON c.id = cp.conversation_id, me
                     WHERE cp.user_id = me.id
-                      -- SEC-7 review, the inbox rule: a block either way with anyone else in it closes it.
+                      -- SEC-7 review, the inbox rule: a block either way with anyone else still in it (active or
+                      -- invited, as the inbox's participant list) closes it. A former or declined seat doesn't.
                       AND NOT EXISTS (
                           SELECT 1 FROM conversation_participants other
                           JOIN user_blocks b
                             ON (b.blocker_user_id = me.id AND b.blocked_user_id = other.user_id)
                             OR (b.blocker_user_id = other.user_id AND b.blocked_user_id = me.id)
                           WHERE other.conversation_id = cp.conversation_id AND other.user_id <> me.id
+                            AND other.left_at IS NULL AND other.invitation_status IN ('active', 'invited')
                       )
                       -- The inbox rule: a conversation whose every other participant hides from this
                       -- person (or did, when it was created) isn't theirs, whoever created it.

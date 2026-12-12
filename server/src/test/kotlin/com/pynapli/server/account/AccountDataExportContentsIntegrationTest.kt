@@ -130,6 +130,31 @@ class AccountDataExportContentsIntegrationTest {
                 blockerId,
                 myId,
             )
+            // SEC-7 fix round 2: a group thread with the friend, where a former partner seat (declined, then
+            // blocked by this person) is no longer in it. The inbox keeps it, so the export does too.
+            val ex = auth.signUpVerified("rules-ex@example.com", "export-password-1")
+            val exId = UUID.fromString(ex.user.userId)
+            val groupChat = UUID.randomUUID()
+            sql("INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'group', 'grid', ?)", groupChat, myId)
+            sql(
+                "INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?), (?, ?)",
+                groupChat,
+                myId,
+                groupChat,
+                friendId,
+            )
+            sql(
+                "INSERT INTO conversation_participants (conversation_id, user_id, invitation_status, invited_at, left_at) " +
+                    "VALUES (?, ?, 'declined', now(), now())",
+                groupChat,
+                exId,
+            )
+            sql(
+                "INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason) VALUES (?, ?, ?, 'qa')",
+                UUID.randomUUID(),
+                myId,
+                exId,
+            )
             val insertMessage =
                 "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, deleted_at, expires_at) " +
                     "VALUES (?, ?, ?, ?, 'visible', CASE WHEN ? THEN now() END, CASE WHEN ? THEN now() - interval '1 hour' END)"
@@ -164,6 +189,7 @@ class AccountDataExportContentsIntegrationTest {
             val conversations = (document["conversations"] as JsonArray).toString()
             assertTrue(conversations.contains(friendChat.toString()))
             assertFalse(conversations.contains(blockedChat.toString()), "no conversation with someone blocked either way")
+            assertTrue(conversations.contains(groupChat.toString()), "a block with someone no longer in the thread doesn't hide it")
         }
 
     @Test
