@@ -126,7 +126,8 @@ class RequestRateLimitPluginTest {
             val limited = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }
             assertEquals(HttpStatusCode.TooManyRequests, limited.status)
             // Another address keeps its own budget; unlimited routes still fail open.
-            assertEquals(HttpStatusCode.OK, client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "198.51.100.9") }.status)
+            val otherAddress = client.post("/v1/auth/email/login") { header(HttpHeaders.XForwardedFor, "198.51.100.9") }
+            assertEquals(HttpStatusCode.OK, otherAddress.status)
             assertEquals(HttpStatusCode.OK, client.get("/v1/grid") { header(HttpHeaders.XForwardedFor, "203.0.113.7") }.status)
         }
 
