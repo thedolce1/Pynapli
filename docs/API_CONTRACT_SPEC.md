@@ -851,8 +851,12 @@ separately.
 
 - `POST /v1/profile-links/invitations` (SEC-5): the target must be someone the requester could start
   contact with (within reach or a visible tie; Select exempt), else the neutral `403 LINK_INVITE_NOT_AVAILABLE`.
-  `429 PROFILE_LINK_PENDING_LIMIT` at 3 pending outgoing invites sent in the last 7 days (incoming ones
-  never count); `429 RATE_LIMITED` past 10 invites sent a day. The invite push is unchanged.
+  `429 PROFILE_LINK_PENDING_LIMIT` at 3 pending outgoing invites (incoming ones never count);
+  `429 RATE_LIMITED` past 10 invites sent a day; both are checked before anything about the target. An
+  invite unanswered for 7 days has expired: gone from both summaries, can't be accepted or declined
+  (`PROFILE_LINK_INVITE_NOT_FOUND`), holds no slot, and either person may invite again. The invite push is unchanged.
+- Display names (SEC-5 review): LRM/RLM/ALM are stripped; other invisible or line-breaking characters are
+  `400 DISPLAY_NAME_INVALID_CHARACTERS`.
 
 ### Subscriptions
 
@@ -960,7 +964,13 @@ distinct valid ids. Each subscribe frame is answered with one `PresenceDeltaDto`
 answered on this socket since it last entered): `online = true` only for a member the stream would
 broadcast, not blocked either way, not hiding from the viewer and online now; the same `online = false`
 frame for everyone else. At most one such snapshot a second per socket (2026-12-01).
-`lastActiveAt` is the emission minute.
+`lastActiveAt` is the emission minute. SEC-5 review: on the Grid surface, an id the viewer may not
+follow (beyond their reach with no visible tie or favorite) or that is not showable to them is answered
+with `known = false` (`online = false`, the same frame whether that member is online or not; a field
+older clients ignore and read as offline). Clients keep the card's HTTP state for it. The same follow
+scope gates `online`/`lastActive` on `GET /v1/profiles/{id}`, the Favorites list and Activity rows
+(no dot, no last-active line outside it); Browse-a-city Grid pages keep their HTTP online flags.
+`PUT /v1/favorites/{userId}` refuses a target that isn't showable and followable with `PROFILE_NOT_FOUND`.
 
 ### Admin
 

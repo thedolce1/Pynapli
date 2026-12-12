@@ -543,9 +543,21 @@ What ships (plan G2/G4/G11, 2026-11-24):
 - **Who can be followed (SEC-5, 2026-12-11):** a Grid presence watch (`/v1/presence/stream`) answers
   live state, snapshot and transitions, only for members within the viewer's own Grid reach (the
   largest radius step from their own centre, hidden distance judged from the block) or tied to them
-  (inbox thread, match, profile link, announced trip): `JdbcGridPresenceWatchScope`. Anyone else reads
-  offline, exactly like an ineligible member; a Browse-a-city tile's dot reads offline unless tied.
-  Watch changes coalesce to one resolve a second per socket and spend `PRESENCE_SUBSCRIBE` (2,400/hour).
+  (inbox thread, match, profile link, announced trip) or one of their favorites: `JdbcGridPresenceWatchScope`.
+  Review decision (2026-12-11): outside that scope presence is UNKNOWN, not offline. The socket answers
+  such an id (and any id not showable to the viewer) with one identical `known: false` frame, which the
+  client ignores, keeping the dot its HTTP page showed; profile detail, Favorites and Activity rows show
+  no dot and no last-active line for it. Browse-a-city pages keep their HTTP online flag and the
+  `onlineOnly` filter (Grindr Explore parity, already budgeted by the browse limits). A new favorite
+  needs a target within reach or already tied (Grindr: you star people you saw), else the same not-found
+  answer as a missing account; existing stars are kept. Watch changes coalesce to one resolve a second
+  per socket and spend `PRESENCE_SUBSCRIBE` (2,400/hour); a change refused for budget is retried every
+  60 s until applied.
+- **Precut at the radius edge (SEC-5 review):** the cut may scan the whole radius (at most 100 km on a
+  wide step), so the 2 km step and cuts snapped onto the radius edge are answered by the cut in dense
+  areas. Radius membership reuses the computed cell distance (one spheroid distance per candidate; the
+  block distance only for hidden-distance members). The 4 km pre-filter pad applies to everyone (the
+  location indexes don't know who hides distance): ~2.8x the candidate area at 2 km, ~1.9x at 5 km.
 
 - **Online** (green dot): a Redis key `presence:user:{id}` with a **15-minute** TTL
   (`RedisPresenceRepository.ONLINE_TTL_SECONDS = 900`), refreshed only by real use: an authenticated
