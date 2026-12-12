@@ -5,7 +5,7 @@ description: Run Pynapli locally — infra, server, seed data, dev login, web/de
 
 # Local dev environment
 
-Docker infra, server start, seed script, dev login and health checks: `README.md` ("Local Prerequisites" onward). Dev login: `dev@pynapli.local` / `PynapliDevPass123!` (after `.\scripts\seed-dev-data.ps1`; add `-SetAndroidEmulatorLocation` to set emulator GPS). Seeding, load tests and QA scripts need the server started with `$env:PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED = 'true'` (dev sign-up routes, off by default, loopback only); restart without it before `scripts/start-demo-tunnel.ps1`.
+Docker infra, server start, seed script, dev login and health checks: `README.md` ("Local Prerequisites" onward). Dev login: `dev@pynapli.local` / `PynapliDevPass123!` (after `.\scripts\seed-dev-data.ps1`; add `-SetAndroidEmulatorLocation` to set emulator GPS). Seeding, load tests and QA scripts need the server started with `$env:PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED = 'true'` (dev sign-up routes, off by default, loopback only); restart without it before `scripts/start-demo-tunnel.ps1`. Dev Store purchases (the debug build's checkout, used by `scripts/android-store-qa.ps1`) are also off by default and loopback only: start the server with `$env:PYNAPLI_DEV_STORE_PURCHASES_ENABLED = 'true'` for Store QA; the tunnel script refuses while they are on.
 
 Dev shells not in the README:
 

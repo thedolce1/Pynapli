@@ -158,15 +158,134 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                         }
                     return@inTransaction if (owner == userId) ProductPurchaseCredit.AlreadyCredited else ProductPurchaseCredit.OwnedByAnotherAccount
                 }
-                grantPremiumInventoryRecord(
-                    userId = userId,
-                    inventoryType = inventoryType,
-                    quantity = quantity,
-                    source = "purchase",
-                    expiresAt = null,
-                    now = now,
-                )
+                val inventoryId =
+                    grantPremiumInventoryRecord(
+                        userId = userId,
+                        inventoryType = inventoryType,
+                        quantity = quantity,
+                        source = "purchase",
+                        expiresAt = null,
+                        now = now,
+                    )
+                // SEC-4 (#16): the row this purchase credited, so a refund can find and take it back.
+                prepareStatement("UPDATE play_store_product_purchases SET inventory_id = ? WHERE purchase_token = ?").use { statement ->
+                    statement.setObject(1, inventoryId)
+                    statement.setString(2, purchaseToken)
+                    statement.executeUpdate()
+                }
                 ProductPurchaseCredit.Credited
+            }
+        }
+
+    suspend fun hasCreditedPlayStoreProductPurchase(purchaseToken: String): Boolean =
+        dataSource.withConnection { connection ->
+            connection.prepareStatement("SELECT EXISTS (SELECT 1 FROM play_store_product_purchases WHERE purchase_token = ?)").use { statement ->
+                statement.setString(1, purchaseToken)
+                statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+            }
+        }
+
+    /**
+     * SEC-4 (#16): a one-time Play purchase was refunded or voided (confirmed with Google first). Takes
+     * back the units it credited, once per purchase token:
+     *  1. the unspent units of the row it credited (that row is then marked voided, so a rewind or Psync
+     *     refund can never put a unit back into it);
+     *  2. for a Boost, a Boost still running that was paid from that row is canceled (it counts as one
+     *     unit taken back);
+     *  3. what is still owed (units already spent) comes out of the member's other purchased units of
+     *     the type, newest first. Included plan units, promo, admin and dev grants are never touched;
+     *  4. anything still owed is recorded as the deficit; no balance ever goes below zero.
+     * A purchase credited before V182 has no row recorded: its row is found by the credit transaction
+     * (same user, type, `source = 'purchase'`, created with the purchase row, not claimed by another
+     * purchase) and handled as above. If none can be found, step 3 marks every row it drains to zero
+     * voided too, so no rewind or Psync refund can put a clawed-back unit back.
+     * A repeated notification changes nothing ([ProductPurchaseClawback.AlreadyVoided]).
+     */
+    suspend fun clawBackPlayStoreProductPurchase(
+        purchaseToken: String,
+        voidedOrderId: String?,
+        now: Instant,
+    ): ProductPurchaseClawback =
+        dataSource.withConnection { connection ->
+            connection.inTransaction {
+                val purchase =
+                    prepareStatement(
+                        """
+                        SELECT user_id, inventory_type, quantity, inventory_id, voided_at, credited_at
+                        FROM play_store_product_purchases
+                        WHERE purchase_token = ?
+                        FOR UPDATE
+                        """.trimIndent(),
+                    ).use { statement ->
+                        statement.setString(1, purchaseToken)
+                        statement.executeQuery().use { rs ->
+                            if (!rs.next()) {
+                                null
+                            } else {
+                                VoidedProductPurchaseRow(
+                                    userId = rs.getObject("user_id", UUID::class.java),
+                                    // V92 turned Intro Note units into Pineapple Likes one for one.
+                                    inventoryType = rs.getString("inventory_type").let { if (it == "intro_note") "pineapple_like" else it },
+                                    quantity = rs.getInt("quantity"),
+                                    inventoryId = rs.getObject("inventory_id", UUID::class.java),
+                                    alreadyVoided = rs.getTimestamp("voided_at") != null,
+                                    creditedAt = rs.getTimestamp("credited_at").toInstant(),
+                                )
+                            }
+                        }
+                    } ?: return@inTransaction ProductPurchaseClawback.NotLinked
+                if (purchase.alreadyVoided) return@inTransaction ProductPurchaseClawback.AlreadyVoided(purchase.userId)
+                // Same lock as Boost activation, so a Boost can't start from these units mid-clawback.
+                lockForTransaction(BOOST_ACTIVATION_LOCK_NAMESPACE, purchase.userId.toString())
+
+                var owed = purchase.quantity
+                var boostsEnded = 0
+                val grantId =
+                    purchase.inventoryId
+                        ?: findLegacyProductPurchaseGrant(purchase.userId, purchase.inventoryType, purchase.creditedAt)
+                grantId?.let { inventoryId ->
+                    owed -= takeFromVoidedGrant(inventoryId, owed, now)
+                    if (owed > 0 && purchase.inventoryType == com.pynapli.shared.network.dto.PremiumInventoryType.BOOST) {
+                        boostsEnded = cancelBoostsPaidFrom(purchase.userId, inventoryId, now)
+                        owed -= minOf(owed, boostsEnded)
+                    }
+                }
+                if (owed > 0) {
+                    owed -=
+                        takeFromOtherPurchasedUnits(
+                            userId = purchase.userId,
+                            inventoryType = purchase.inventoryType,
+                            owed = owed,
+                            now = now,
+                            voidDrainedRows = grantId == null,
+                        )
+                }
+
+                prepareStatement(
+                    """
+                    UPDATE play_store_product_purchases
+                    SET voided_at = ?,
+                        voided_order_id = ?,
+                        clawed_back_units = ?,
+                        clawback_deficit = ?,
+                        inventory_id = COALESCE(inventory_id, ?)
+                    WHERE purchase_token = ?
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setTimestamp(1, java.sql.Timestamp.from(now))
+                    statement.setString(2, voidedOrderId)
+                    statement.setInt(3, purchase.quantity - owed)
+                    statement.setInt(4, owed)
+                    if (grantId == null) statement.setNull(5, java.sql.Types.OTHER) else statement.setObject(5, grantId)
+                    statement.setString(6, purchaseToken)
+                    statement.executeUpdate()
+                }
+                ProductPurchaseClawback.ClawedBack(
+                    userId = purchase.userId,
+                    clawedBackUnits = purchase.quantity - owed,
+                    deficit = owed,
+                    boostsEnded = boostsEnded,
+                )
             }
         }
 

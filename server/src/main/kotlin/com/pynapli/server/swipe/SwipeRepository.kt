@@ -344,13 +344,8 @@ interface SwipeRepository {
     ): SwipeLikeAllowance = SwipeLikeAllowance(remaining = cap.limit)
 
     /**
-     * Reverses a previously-recorded swipe action. If the action consumed a
-     * Pineapple Like (`consumed_inventory_id IS NOT NULL`) the implementation
-     * MUST refund the matching `premium_inventory` row atomically inside the
-     * same transaction as the action's rewound_at update — `SwipeService.rewind`
-     * relies on this to keep inventory accounting consistent. RT-4 (R7): except a
-     * Pineapple Like that carried a note, which was delivered when recorded and is
-     * never refunded.
+     * Reverses a previously-recorded swipe action. A Pineapple Like's unit is never refunded
+     * (SEC-4 #20, extending RT-4 R7): it was delivered when recorded, with or without a note.
      */
     suspend fun rewindSwipeAction(
         actionId: UUID,
@@ -592,8 +587,8 @@ data class SwipeRewindCandidateRecord(
     val card: SwipeCardRecord,
     /**
      * `premium_inventory.id` decremented when this action was recorded, or null
-     * if no inventory was consumed (Likes/Passes never consume). When non-null,
-     * the rewind must refund this row atomically with the action rollback.
+     * if no inventory was consumed (Likes/Passes never consume). A rewind never
+     * refunds it (SEC-4 #20).
      */
     val consumedInventoryId: UUID? = null,
     // RT-4 review (R7): a Pineapple Like that carried a note; its rewind refunds nothing, and the

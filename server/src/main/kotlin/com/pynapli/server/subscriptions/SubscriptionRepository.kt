@@ -197,6 +197,16 @@ interface SubscriptionRepository {
         now: Instant,
     ): ProductPurchaseCredit = ProductPurchaseCredit.AlreadyCredited
 
+    /** SEC-4 (#16): true when a one-time Play purchase with this token was credited. Default: false (stubs). */
+    suspend fun hasCreditedPlayStoreProductPurchase(purchaseToken: String): Boolean = false
+
+    /** SEC-4 (#16): takes back a voided one-time purchase's units, once per token. Default: not linked (stubs). */
+    suspend fun clawBackPlayStoreProductPurchase(
+        purchaseToken: String,
+        voidedOrderId: String?,
+        now: Instant,
+    ): ProductPurchaseClawback = ProductPurchaseClawback.NotLinked
+
     /** The Boost running right now, if any (so the app can show its countdown after a restart). */
     suspend fun findActiveBoost(
         userId: UUID,
@@ -238,6 +248,13 @@ interface SubscriptionRepository {
         processingStatus: String,
         errorCode: String? = null,
     ) = Unit
+
+    /**
+     * SEC-4 (#10): deletes a Play subscription row for [purchaseToken] that is still 'pending' and was
+     * never verified with Google (`last_verified_at` null): an unbound claim parked while verification
+     * was unavailable, which granted nothing. True when a row went. Default: nothing (stubs).
+     */
+    suspend fun releaseUnverifiedPlayStoreSubscriptionClaim(purchaseToken: String): Boolean = false
 
     suspend fun upsertPendingPlayStoreSubscriptionPurchase(
         userId: UUID,

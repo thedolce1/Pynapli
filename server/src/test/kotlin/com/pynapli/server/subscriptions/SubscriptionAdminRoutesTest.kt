@@ -310,13 +310,52 @@ class SubscriptionAdminRoutesTest {
             }
 
             val response =
-                client.post("/v1/webhooks/play-store/rtdn?token=test-rtdn-token") {
+                client.post("/v1/webhooks/play-store/rtdn") {
+                    header(PLAY_STORE_RTDN_TOKEN_HEADER, "test-rtdn-token")
                     contentType(ContentType.Application.Json)
                     setBody(pubSubBody(testRtdnPayload()))
                 }
 
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals("processed", response.decodeBody<PlayStoreRtdnProcessingResultDto>().status)
+        }
+
+    @Test
+    fun rtdnWebhookRefusesTheTokenInTheQueryString() =
+        testApplication {
+            // SEC-4 (#14, #59): the right token in ?token= is not accepted (URLs land in platform logs).
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configurePlayStoreRtdnRoutes(testConfig(rtdnEnabled = true), SubscriptionService(RouteSubscriptionRepository()))
+            }
+
+            val response =
+                client.post("/v1/webhooks/play-store/rtdn?token=test-rtdn-token") {
+                    contentType(ContentType.Application.Json)
+                    setBody(pubSubBody(testRtdnPayload()))
+                }
+
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+        }
+
+    @Test
+    fun rtdnWebhookRefusesAWrongHeaderToken() =
+        testApplication {
+            application {
+                configureSerialization()
+                configureStatusPages()
+                configurePlayStoreRtdnRoutes(testConfig(rtdnEnabled = true), SubscriptionService(RouteSubscriptionRepository()))
+            }
+
+            val response =
+                client.post("/v1/webhooks/play-store/rtdn") {
+                    header(PLAY_STORE_RTDN_TOKEN_HEADER, "test-rtdn-token-wrong")
+                    contentType(ContentType.Application.Json)
+                    setBody(pubSubBody(testRtdnPayload()))
+                }
+
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
         }
 
     private fun gatedConfig(): ServerConfig =

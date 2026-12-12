@@ -114,6 +114,7 @@ class AndroidPlayBillingPurchaseGateway(
                 ?.firstOrNull()
                 ?.offerToken
                 ?: return billingFailure("BILLING_OFFER_UNAVAILABLE", "This subscription offer is not available yet.")
+        val accountId = obfuscatedAccountId() ?: return accountIdUnavailable()
 
         val params =
             BillingFlowParams
@@ -126,10 +127,26 @@ class AndroidPlayBillingPurchaseGateway(
                             .setOfferToken(offerToken)
                             .build(),
                     ),
-                ).build()
+                ).setObfuscatedAccountId(accountId)
+                .build()
 
         return launchCheckout(claim, activity, params)
     }
+
+    /**
+     * SEC-4 (#10): the opaque account id the server issued this member (an HMAC of their user id, no
+     * personal data, under Play's 64-character limit). Play returns it on the purchase and the server
+     * credits the purchase only to this account. Fetched fresh for every checkout, so a sign-in as
+     * someone else on this device can't reuse the previous member's id. Null when it can't be read:
+     * checkout must not open then, or Play would take the payment and the server refuse the token.
+     */
+    private suspend fun obfuscatedAccountId(): String? =
+        (apiClient.getSubscriptionInventory() as? AppResult.Success)
+            ?.value
+            ?.playStoreObfuscatedAccountId
+            ?.takeIf { it.isNotBlank() && it.length <= MAX_OBFUSCATED_ACCOUNT_ID_LENGTH }
+
+    private fun accountIdUnavailable(): AppResult.Failure = billingFailure("BILLING_ACCOUNT_UNAVAILABLE", "Purchases are not available right now. Try again in a moment.")
 
     /** Opens Play's sheet for [claim] and waits for its callback. */
     private suspend fun launchCheckout(
@@ -183,6 +200,7 @@ class AndroidPlayBillingPurchaseGateway(
         if (productDetails.oneTimePurchaseOfferDetails == null) {
             return billingFailure("BILLING_PRODUCT_UNAVAILABLE", "This item is not available in Google Play yet.")
         }
+        val accountId = obfuscatedAccountId() ?: return accountIdUnavailable()
 
         val params =
             BillingFlowParams
@@ -194,7 +212,8 @@ class AndroidPlayBillingPurchaseGateway(
                             .setProductDetails(productDetails)
                             .build(),
                     ),
-                ).build()
+                ).setObfuscatedAccountId(accountId)
+                .build()
         return launchCheckout(claim, activity, params)
     }
 
@@ -570,6 +589,9 @@ class AndroidPlayBillingPurchaseGateway(
     private companion object {
         private const val ONE_TIME_PURCHASE = "one_time"
         private const val RESTORE = "restore"
+
+        // Play's limit for BillingFlowParams.setObfuscatedAccountId (the server's id is 43 characters).
+        private const val MAX_OBFUSCATED_ACCOUNT_ID_LENGTH = 64
         private val ONE_TIME_PRODUCT_IDS =
             setOf(
                 SubscriptionProductId.BOOST_SINGLE,

@@ -162,9 +162,9 @@ internal class SwipeRewindAction(
             SwipeRewindResponseDto(
                 rewound = true,
                 deckSessionId = deckSession.deckSessionId,
-                // RT-4 review (R7): a noted Pineapple Like was delivered when recorded, so its unit stays
-                // spent; the app says so once. Null for anything that isn't a Pineapple Like.
-                pineappleRefunded = if (candidate.action == SwipeAction.PINEAPPLE_LIKE) !candidate.hadNote else null,
+                // SEC-4 (#20): every Pineapple Like was delivered when recorded, so its unit stays spent;
+                // the app says so once. Null for anything that isn't a Pineapple Like.
+                pineappleRefunded = if (candidate.action == SwipeAction.PINEAPPLE_LIKE) false else null,
                 card =
                     dtoMapper.cardToDto(
                         card = card,

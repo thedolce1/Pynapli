@@ -28,6 +28,9 @@
     # actor). Production-like servers refuse to boot without both (and PYNAPLI_ADMIN_MFA_ENFORCED=true).
     [string]$AdminRolesSecretName = "",
     [string]$AdminMfaSecretsSecretName = "",
+    # SEC-4: the HMAC key behind Play obfuscatedAccountIds. Production-like servers refuse to boot without
+    # it (PLAY_STORE_ACCOUNT_ID_KEY_REQUIRED). Never rotate: stored purchases are bound to ids derived from it.
+    [string]$PlayStoreAccountIdKeySecretName = "",
     [string]$RedisUrl = "",
     [string]$VpcConnector = "",
     [string]$ServiceAccount = "",
@@ -67,6 +70,7 @@ if ($productionLike) {
         MetInPersonTokenSecretName = $MetInPersonTokenSecretName
         AdminRolesSecretName = $AdminRolesSecretName
         AdminMfaSecretsSecretName = $AdminMfaSecretsSecretName
+        PlayStoreAccountIdKeySecretName = $PlayStoreAccountIdKeySecretName
         RedisUrl = $RedisUrl
     }
     $missing = @($requiredValues.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
@@ -149,6 +153,9 @@ if (-not [string]::IsNullOrWhiteSpace($AdminRolesSecretName)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($AdminMfaSecretsSecretName)) {
     $secretVars += "PYNAPLI_ADMIN_MFA_SECRETS=${AdminMfaSecretsSecretName}:latest"
+}
+if (-not [string]::IsNullOrWhiteSpace($PlayStoreAccountIdKeySecretName)) {
+    $secretVars += "PYNAPLI_PLAY_STORE_ACCOUNT_ID_KEY=${PlayStoreAccountIdKeySecretName}:latest"
 }
 
 $deployArgs = @(

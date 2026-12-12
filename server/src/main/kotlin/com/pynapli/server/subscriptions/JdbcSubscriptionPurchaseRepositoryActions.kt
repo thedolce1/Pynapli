@@ -51,6 +51,23 @@ internal class JdbcSubscriptionPurchaseRepositoryActions(
             connection.updatePlayStoreRtdnEventStatusRecord(messageId, processingStatus, errorCode)
         }
 
+    suspend fun releaseUnverifiedPlayStoreSubscriptionClaim(purchaseToken: String): Boolean =
+        dataSource.withConnection { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    DELETE FROM subscriptions
+                    WHERE platform = 'play_store'
+                      AND external_subscription_id = ?
+                      AND status = 'pending'
+                      AND last_verified_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setString(1, purchaseToken)
+                    statement.executeUpdate() > 0
+                }
+        }
+
     suspend fun upsertPendingPlayStoreSubscriptionPurchase(
         userId: UUID,
         productId: String,

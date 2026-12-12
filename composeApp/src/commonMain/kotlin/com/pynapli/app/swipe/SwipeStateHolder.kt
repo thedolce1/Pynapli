@@ -518,7 +518,8 @@ class SwipeStateHolder(
                         )
                     } else {
                         rememberDeckSession(listOf(rewind.card), rewind.deckSessionId, replace = true)
-                        // RT-4 (R7): a noted Pineapple Like comes back as a card, but its unit stays spent.
+                        // RT-4 (R7), SEC-4 (#20): a rewound Pineapple Like comes back as a card, but its unit
+                        // stays spent (it was delivered when recorded, with or without a note).
                         // Said once, as the deck's inline notice (cleared by the next action); never when
                         // anything refills, never a count.
                         val notRefunded = rewind.pineappleRefunded == false

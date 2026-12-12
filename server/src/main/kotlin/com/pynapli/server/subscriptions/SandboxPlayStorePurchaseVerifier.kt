@@ -4,6 +4,7 @@ import com.pynapli.shared.network.dto.SubscriptionProductId
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 
 /**
  * Environment-gated stand-in for [GooglePlayStorePurchaseVerifier] that lets the real
@@ -25,6 +26,10 @@ class SandboxPlayStorePurchaseVerifier(
 ) : PlayStorePurchaseVerifier {
     private val logger = LoggerFactory.getLogger(SandboxPlayStorePurchaseVerifier::class.java)
 
+    // Sandbox tokens never come from Play, so there is no account id to bind (SEC-4 #10). Never
+    // selected in production.
+    override val reportsAccountIdentifiers: Boolean = false
+
     override suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,
@@ -45,6 +50,19 @@ class SandboxPlayStorePurchaseVerifier(
             !purchaseToken.startsWith(SANDBOX_PREFIX) -> PlayStoreProductVerificationResult.VerificationUnavailable
             purchaseToken.startsWith(INVALID_PREFIX) -> PlayStoreProductVerificationResult.Invalid("INVALID_PURCHASE_TOKEN")
             else -> PlayStoreProductVerificationResult.Verified(orderId = "SANDBOX.${purchaseToken.takeLast(12)}")
+        }
+
+    /** Sandbox tokens are the only ones it knows; any sandbox token counts as voided when asked. */
+    override suspend fun findVoidedPurchase(
+        packageName: String,
+        purchaseToken: String,
+        orderId: String?,
+        voidedSince: Instant,
+    ): PlayStoreVoidedPurchaseLookup =
+        if (purchaseToken.startsWith(SANDBOX_PREFIX)) {
+            PlayStoreVoidedPurchaseLookup.Voided(orderId)
+        } else {
+            PlayStoreVoidedPurchaseLookup.Unavailable
         }
 
     private fun evaluate(

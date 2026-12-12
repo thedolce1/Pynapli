@@ -7,10 +7,12 @@ import com.pynapli.server.admin.requireSeniorAdmin
 import com.pynapli.server.auth.AuthService
 import com.pynapli.server.auth.authenticatedUser
 import com.pynapli.server.auth.bearerTokenOrNull
+import com.pynapli.server.auth.isDirectLoopbackRequest
 import com.pynapli.server.config.ServerConfig
 import com.pynapli.server.moderation.isConfiguredAdminActor
 import com.pynapli.shared.network.dto.SubmitDevStorePurchaseRequestDto
 import com.pynapli.shared.network.dto.SubmitPlayStoreSubscriptionPurchaseRequestDto
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -25,6 +27,10 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 private val rtdnJson = Json { ignoreUnknownKeys = true }
+
+private val devPurchaseLogger = org.slf4j.LoggerFactory.getLogger("com.pynapli.server.subscriptions.DevStorePurchases")
+
+internal const val PLAY_STORE_RTDN_TOKEN_HEADER = "X-Pynapli-Webhook-Token"
 
 fun Application.configureSubscriptionRoutes(
     config: ServerConfig,
@@ -54,8 +60,23 @@ fun Application.configureSubscriptionRoutes(
             call.respond(subscriptionService.recordPlayStoreProductPurchase(user.id, request))
         }
 
+        // SEC-4 (#4, #12, #19): off by default even locally, and served only to a direct loopback
+        // request (no tunnel or proxy header), like the dev sign-up shortcuts. The order is the flag
+        // (403 DEV_STORE_PURCHASES_DISABLED), then loopback (404), then auth, so
+        // scripts/start-demo-tunnel.ps1 can tell on from off without credentials.
         post("/v1/subscriptions/dev/purchases") {
             if (!config.devStorePurchasesEnabled) throw SubscriptionException("DEV_STORE_PURCHASES_DISABLED")
+            if (!call.isDirectLoopbackRequest()) {
+                // Header names only: never the peer address.
+                devPurchaseLogger.info(
+                    "Dev Store purchase refused: not a direct loopback request (headers={})",
+                    call.request.headers
+                        .names()
+                        .sorted(),
+                )
+                call.respond(HttpStatusCode.NotFound)
+                return@post
+            }
             val user = call.authenticatedUser(authService)
             val request = call.receive<SubmitDevStorePurchaseRequestDto>()
             call.respond(subscriptionService.recordDevStorePurchase(user.id, request))
@@ -225,11 +246,16 @@ private fun ApplicationCall.requiredSubscriptionAdminReason(): String =
         ?.takeIf { it.isNotEmpty() }
         ?: throw SubscriptionException("ADMIN_REASON_REQUIRED")
 
+/**
+ * SEC-4 (#14, #59, #18): the static token is read from the `X-Pynapli-Webhook-Token` header only, never
+ * from the query string (platform request logs and the Pub/Sub subscription config record full URLs).
+ * Pub/Sub push can't send custom headers, so production uses the OIDC path: a Google-signed ID token
+ * whose audience AND service-account email both match. With an audience but no email configured the
+ * OIDC path refuses (any GCP service account can mint a Google ID token for any audience).
+ */
 private fun ApplicationCall.requirePlayStoreRtdnAuth(config: ServerConfig) {
     val configuredToken = config.playStoreRtdnWebhookToken
-    val suppliedStaticToken =
-        request.headers["X-Pynapli-Webhook-Token"]
-            ?: request.queryParameters["token"]
+    val suppliedStaticToken = request.headers[PLAY_STORE_RTDN_TOKEN_HEADER]
     if (
         configuredToken != null &&
         suppliedStaticToken != null &&
@@ -260,7 +286,7 @@ private fun ApplicationCall.requirePlayStoreRtdnAuth(config: ServerConfig) {
             throw SubscriptionException("RTDN_FORBIDDEN")
         }
 
-    val expectedEmail = config.playStoreRtdnOidcServiceAccountEmail ?: return
+    val expectedEmail = config.playStoreRtdnOidcServiceAccountEmail ?: throw SubscriptionException("RTDN_FORBIDDEN")
     val actualEmail = payload["email"]?.toString()
     val emailVerified = payload["email_verified"] as? Boolean ?: false
     if (actualEmail != expectedEmail || !emailVerified) {

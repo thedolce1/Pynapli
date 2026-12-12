@@ -318,10 +318,20 @@ private val UPSERT_PENDING_PLAY_STORE_PURCHASE_QUERY =
         ?,
         ?
     )
+    -- SEC-4 (#17): an unverified resubmission never relabels a purchase Google already verified. An
+    -- active or grace row keeps its product, tier and status (only a fresh verification, the verified
+    -- upsert, may change them); any other row goes back to 'pending', which grants nothing until the
+    -- sync or an RTDN verifies it with Google.
     ON CONFLICT (platform, external_subscription_id)
     DO UPDATE SET
-        external_product_id = EXCLUDED.external_product_id,
-        tier = EXCLUDED.tier,
+        external_product_id = CASE
+            WHEN subscriptions.status IN ('active', 'grace') THEN subscriptions.external_product_id
+            ELSE EXCLUDED.external_product_id
+        END,
+        tier = CASE
+            WHEN subscriptions.status IN ('active', 'grace') THEN subscriptions.tier
+            ELSE EXCLUDED.tier
+        END,
         status = CASE
             WHEN subscriptions.status IN ('active', 'grace') THEN subscriptions.status
             ELSE 'pending'

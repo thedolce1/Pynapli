@@ -51,6 +51,10 @@ internal class SubscriptionPlayStoreSyncActions(
                 PlayStorePurchaseVerificationResult.VerificationUnavailable -> unavailable++
                 is PlayStorePurchaseVerificationResult.Verified -> {
                     verified++
+                    if (purchaseApplier.rejectIfBoundToAnotherAccount(candidate, verification.purchase, now)) {
+                        invalid++
+                        return@forEach
+                    }
                     val subscription =
                         purchaseApplier.applyVerifiedPurchase(
                             userId = candidate.userId,

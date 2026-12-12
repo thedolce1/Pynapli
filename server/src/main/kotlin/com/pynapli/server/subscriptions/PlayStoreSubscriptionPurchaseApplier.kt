@@ -12,7 +12,43 @@ internal class PlayStoreSubscriptionPurchaseApplier(
     // the period's unspent included units forfeited (irreversible). An Invalid verification (HTTP
     // 400/404, product mismatch) or a voided old renewal order revokes as before, without forfeiting.
     private val onRevoked: suspend (userId: UUID, clawBack: Boolean) -> Unit = { _, _ -> },
+    private val accountBinding: PlayStoreAccountBinding? = null,
+    private val verifierReportsAccountIds: Boolean = true,
 ) {
+    /**
+     * SEC-4 (#10): the sync worker and RTDNs re-verify stored purchases by token and activate them for the
+     * stored user. A purchase verified with another account's obfuscatedAccountId is not theirs: a
+     * never-verified pending claim (parked while Google was unavailable, so never bound) is released so
+     * the real buyer can claim it, anything else is revoked. A purchase with no id passes (first claim
+     * wins, as before): it is the buyer's own row as often as not (a promo code, a Play Store-initiated
+     * purchase), and deleting it would cost them the plan. Returns true when it was rejected.
+     */
+    suspend fun rejectIfBoundToAnotherAccount(
+        stored: PlayStoreSubscriptionVerificationCandidate,
+        purchase: VerifiedPlayStoreSubscriptionPurchase,
+        verifiedAt: Instant,
+    ): Boolean {
+        val binding = accountBinding ?: return false
+        val neverBound = stored.status == "pending"
+        if (
+            binding.accepts(
+                userId = stored.userId,
+                presentedAccountId = purchase.obfuscatedExternalAccountId,
+                verifierReportsAccountIds = verifierReportsAccountIds,
+                context = "sync",
+                countAbsent = false,
+            )
+        ) {
+            return false
+        }
+        if (neverBound && repository.releaseUnverifiedPlayStoreSubscriptionClaim(stored.purchaseToken)) {
+            invalidateEntitlement(stored.userId)
+            return true
+        }
+        revokeStoredPurchase(stored = stored, externalStatus = "PURCHASE_ACCOUNT_MISMATCH", verifiedAt = verifiedAt)
+        return true
+    }
+
     suspend fun applyVerifiedPurchase(
         userId: UUID,
         tier: String,

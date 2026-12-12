@@ -647,6 +647,8 @@ class SubscriptionServiceTest {
                     repository = repository,
                     clock = clock,
                     entitlementCacheTtl = Duration.ofSeconds(30),
+                    // SEC-4: the void is confirmed with Google before anything is revoked.
+                    playStorePurchaseVerifier = FakePlayStorePurchaseVerifier(PlayStorePurchaseVerificationResult.VerificationUnavailable),
                 )
 
             assertEquals(SubscriptionTier.SELECT, service.getEntitlement(user).tier)
@@ -973,7 +975,20 @@ private class CountingActiveEntitlementRepository(
 
 private class FakePlayStorePurchaseVerifier(
     private val result: PlayStorePurchaseVerificationResult,
+    // SEC-4: what Google's Voided Purchases API answers for a voided-purchase RTDN.
+    private val voided: PlayStoreVoidedPurchaseLookup = PlayStoreVoidedPurchaseLookup.Voided(orderId = null),
 ) : PlayStorePurchaseVerifier {
+    override suspend fun findVoidedPurchase(
+        packageName: String,
+        purchaseToken: String,
+        orderId: String?,
+        voidedSince: Instant,
+    ): PlayStoreVoidedPurchaseLookup = voided
+
+    // These tests are about verification and RTDN handling, not the SEC-4 account binding (that is
+    // PlayStoreAccountBindingIntegrationTest), so this fake behaves like the sandbox.
+    override val reportsAccountIdentifiers: Boolean = false
+
     override suspend fun verifySubscriptionPurchase(
         packageName: String,
         productId: String,

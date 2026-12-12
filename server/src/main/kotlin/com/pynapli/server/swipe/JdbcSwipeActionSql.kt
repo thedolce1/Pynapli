@@ -263,17 +263,16 @@ internal fun Connection.rewindSwipeActionTransaction(
         // being rewound, and a rewind can't deadlock against a paid swipe on the same person (which
         // locks the inventory row before the action row, the reverse of the order below).
         lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, actorUserId, targetUserId)
-        val rewoundAction =
-            markSwipeActionRewound(actionId, actorUserId, targetUserId, rewoundAt)
-                ?: run {
-                    rollback()
-                    return false
-                }
+        markSwipeActionRewound(actionId, actorUserId, targetUserId, rewoundAt)
+            ?: run {
+                rollback()
+                return false
+            }
 
-        // RT-4 (R7): a Pineapple Like that carried a note was delivered the moment it was recorded (the
-        // target's deck, Likes You and Activity show the note at once), so rewinding it undoes the swipe
-        // but never gives the unit back: otherwise one unit could deliver a note again and again.
-        if (!rewoundAction.hadNote) refundPremiumInventory(rewoundAction.consumedInventoryId, rewoundAt)
+        // SEC-4 (#20), extending RT-4 (R7): every Pineapple Like is delivered the moment it is recorded
+        // (the "someone Pineappled you" push, the target's deck, Likes You and Activity; a note with it),
+        // so rewinding one undoes the swipe but never gives the unit back. Otherwise one unit could
+        // deliver a Pineapple Like to person after person. As on Tinder, a rewound Super Like stays used.
         insertDeckSession(session)
         insertDeckCards(listOf(card))
         commit()
@@ -370,28 +369,10 @@ private fun Connection.markSwipeActionRewound(
         }
     }
 
-private fun Connection.refundPremiumInventory(
-    inventoryId: UUID?,
-    rewoundAt: Instant,
-) {
-    if (inventoryId == null) return
-    prepareStatement(
-        """
-        UPDATE premium_inventory
-        SET quantity = quantity + 1,
-            updated_at = ?
-        WHERE id = ?
-        """.trimIndent(),
-    ).use { statement ->
-        statement.setTimestamp(1, Timestamp.from(rewoundAt))
-        statement.setObject(2, inventoryId)
-        statement.executeUpdate()
-    }
-}
-
 private data class RewoundSwipeAction(
     val consumedInventoryId: UUID?,
-    // RT-4 (R7): the rewound action was a Pineapple Like with a note (already delivered: no refund).
+    // The rewound action was a Pineapple Like with a note. Not used for refunds since SEC-4 (#20): no
+    // Pineapple Like is refunded on rewind.
     val hadNote: Boolean,
 )
 

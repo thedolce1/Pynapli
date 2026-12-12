@@ -60,6 +60,10 @@ data class SubscriptionInventoryResponseDto(
     // D3 (RT-5): covered by a linked partner's plan, but its included Pineapple Likes and Boost
     // haven't started yet. A flag only: never a date or a countdown.
     val includedAllowancePending: Boolean = false,
+    // SEC-4: the caller's opaque Play account id (a server HMAC of their user id, no personal data).
+    // The Android checkout passes it to BillingFlowParams.setObfuscatedAccountId; the server credits a
+    // purchase only to the account whose id it carries.
+    val playStoreObfuscatedAccountId: String? = null,
 )
 
 @Serializable
