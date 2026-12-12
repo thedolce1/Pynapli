@@ -47,8 +47,9 @@ FROM (
 ) t
 WHERE c.id = t.conversation_id;
 
--- Each existing user message: the strictest timer among the people in the thread when it was sent (still
--- there, or left after it). A message sent after everyone with a timer had left keeps no expiry.
+-- Each existing user message: the strictest timer among the people in the thread when it was sent (still an
+-- active member, or left after it). A seat that is only invited (a re-invite clears left_at but keeps the old
+-- timer) or declined counts for nothing. A message sent after everyone with a timer had left keeps no expiry.
 UPDATE messages m
 SET expires_at = m.created_at + make_interval(secs => t.seconds)
 FROM (
@@ -57,7 +58,7 @@ FROM (
     JOIN conversation_participants cp
       ON cp.conversation_id = msg.conversation_id
      AND cp.message_expiry_seconds IS NOT NULL
-     AND (cp.left_at IS NULL OR cp.left_at > msg.created_at)
+     AND ((cp.left_at IS NULL AND cp.invitation_status = 'active') OR cp.left_at > msg.created_at)
     WHERE msg.message_type = 'user'
       AND msg.expires_at IS NULL
     GROUP BY msg.id

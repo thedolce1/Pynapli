@@ -1016,6 +1016,14 @@ class MessagingRepositoryIntegrationTest {
             assertEquals(true, repository.leaveConversation(setter, leftChat))
             assertEquals(emptySet(), userBodies(third, leftChat), "the setter leaving brings nothing back")
             assertEquals(3_600, dataSource.conversationTimerOf(leftChat), "the conversation keeps its timer")
+
+            // SEC-7 review (#6): the member left behind can turn the inherited timer off; the recompute counts
+            // only the people still in the thread. Nothing that already disappeared comes back.
+            repository.setConversationExpiry(third, leftChat, null, "off")
+            assertNull(dataSource.conversationTimerOf(leftChat), "the timer follows the members still in the thread")
+            repository.sendMessage(third, leftChat, "kept")
+            assertEquals(setOf("kept"), userBodies(third, leftChat))
+            assertNull(dataSource.lastUserMessageExpiry(leftChat), "a message sent after the timer is off never expires")
         }
 
     /** SEC-7 review: a disappeared chat photo can't be revealed (or have a reveal recorded) by its message id. */
@@ -1515,6 +1523,17 @@ class MessagingRepositoryIntegrationTest {
             ) { "V190 not on the classpath" }.readText()
         connection.use { connection -> connection.createStatement().use { it.execute(sql) } }
     }
+
+    private fun DataSource.lastUserMessageExpiry(conversationId: UUID): java.sql.Timestamp? =
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT expires_at FROM messages WHERE conversation_id = ? AND message_type = 'user' ORDER BY created_at DESC LIMIT 1",
+                ).use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp(1) else null }
+                }
+        }
 
     private fun DataSource.conversationTimerOf(conversationId: UUID): Int? =
         connection.use { connection ->

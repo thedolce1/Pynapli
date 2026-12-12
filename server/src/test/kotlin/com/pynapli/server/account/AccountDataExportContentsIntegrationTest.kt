@@ -78,7 +78,7 @@ class AccountDataExportContentsIntegrationTest {
                 assertTrue(document[name] is JsonArray, "section $name present")
             }
             assertEquals(1, (document["likesAndPasses"] as JsonArray).size)
-            assertTrue(text.contains(otherId.toString()), "the match names the other person")
+            assertTrue(text.contains(otherId.toString()), "the block names the other person")
             assertEquals(1, (document["blocks"] as JsonArray).size)
             assertEquals(1, (document["favorites"] as JsonArray).size)
             assertEquals(1, (document["signIns"] as JsonArray).size)
