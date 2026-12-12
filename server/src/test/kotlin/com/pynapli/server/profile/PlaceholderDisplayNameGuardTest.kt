@@ -116,6 +116,11 @@ class PlaceholderDisplayNameGuardTest {
         for (name in listOf("Maya", "Alex & Sam", "Élodie", "Дмитрий", "Sam ${Char(0x2764)}${Char(0xFE0F)}", "Sam $FAMILY_EMOJI", "Mi${ZWNJ}na")) {
             assertTrue(!name.hasDisplayNameControlCharacters(), "expected allowed: $name")
         }
+        // The England flag is the black flag followed by tag characters ("gbeng") and a cancel tag: allowed.
+        val englandFlag = String(intArrayOf(0x1F3F4, 0xE0067, 0xE0062, 0xE0065, 0xE006E, 0xE0067, 0xE007F), 0, 7)
+        assertTrue(!"Sam $englandFlag".hasDisplayNameControlCharacters())
+        // A tag run after the cancel tag, or tags with no flag before them, stay refused.
+        assertTrue("Sam $englandFlag${String(Character.toChars(0xE0041))}".hasDisplayNameControlCharacters())
     }
 
     @Test

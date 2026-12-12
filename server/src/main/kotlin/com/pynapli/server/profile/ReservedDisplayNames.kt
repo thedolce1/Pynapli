@@ -62,17 +62,30 @@ internal fun stripDisplayNameDirectionMarks(name: String): String = name.filterN
  * are stripped first ([stripDisplayNameDirectionMarks]); any left here are refused. Code points, not
  * chars, so a supplementary-plane format character (tags) can't slip through as two surrogates.
  */
-internal fun String.hasDisplayNameControlCharacters(): Boolean =
-    codePoints().anyMatch { codePoint ->
-        when (Character.getType(codePoint)) {
-            Character.CONTROL.toInt(),
-            Character.LINE_SEPARATOR.toInt(),
-            Character.PARAGRAPH_SEPARATOR.toInt(),
-            -> true
-            Character.FORMAT.toInt() -> codePoint !in ALLOWED_FORMAT_CODE_POINTS
-            else -> false
-        }
+internal fun String.hasDisplayNameControlCharacters(): Boolean {
+    // Tag characters are allowed only in a run that follows the black flag (U+1F3F4), which is how the
+    // England, Scotland and Wales flag emoji are spelled; a lone or misplaced tag stays refused.
+    var inFlagTagRun = false
+    for (codePoint in codePoints().toArray()) {
+        val isTag = codePoint in TAG_CODE_POINTS
+        val refused =
+            when (Character.getType(codePoint)) {
+                Character.CONTROL.toInt(),
+                Character.LINE_SEPARATOR.toInt(),
+                Character.PARAGRAPH_SEPARATOR.toInt(),
+                -> true
+                Character.FORMAT.toInt() -> codePoint !in ALLOWED_FORMAT_CODE_POINTS && !(isTag && inFlagTagRun)
+                else -> false
+            }
+        if (refused) return true
+        inFlagTagRun = codePoint == BLACK_FLAG_CODE_POINT || (isTag && inFlagTagRun && codePoint != CANCEL_TAG_CODE_POINT)
     }
+    return false
+}
+
+private const val BLACK_FLAG_CODE_POINT = 0x1F3F4
+private const val CANCEL_TAG_CODE_POINT = 0xE007F
+private val TAG_CODE_POINTS = 0xE0020..0xE007F
 
 internal fun displayNameSkeleton(
     name: String,
