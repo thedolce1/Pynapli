@@ -382,8 +382,7 @@ class CoupleSeveranceIntegrationTest {
         )
     }
 
-    private fun psyncInitiator() =
-        PsyncSessionParticipant(userId = alex, role = PSYNC_ROLE_INITIATOR, consentStatus = PSYNC_CONSENT_ACCEPTED, approved = true)
+    private fun psyncInitiator() = PsyncSessionParticipant(userId = alex, role = PSYNC_ROLE_INITIATOR, consentStatus = PSYNC_CONSENT_ACCEPTED, approved = true)
 
     private fun together(
         owner: UUID,

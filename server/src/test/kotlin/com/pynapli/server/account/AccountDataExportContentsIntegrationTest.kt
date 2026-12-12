@@ -102,6 +102,7 @@ class AccountDataExportContentsIntegrationTest {
             val myId = UUID.fromString(me.user.userId)
             val blockerId = UUID.fromString(blocker.user.userId)
             val friendId = UUID.fromString(friend.user.userId)
+
             fun conversationWith(otherId: UUID): UUID {
                 val conversationId = UUID.randomUUID()
                 sql(

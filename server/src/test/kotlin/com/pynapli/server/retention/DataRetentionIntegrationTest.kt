@@ -305,6 +305,7 @@ class DataRetentionIntegrationTest {
                 me,
                 partner,
             )
+
             fun session(point: UUID): UUID {
                 val sessionId = UUID.randomUUID()
                 execute(

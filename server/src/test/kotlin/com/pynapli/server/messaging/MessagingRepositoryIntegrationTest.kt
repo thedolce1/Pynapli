@@ -1147,7 +1147,9 @@ class MessagingRepositoryIntegrationTest {
                 repository.setConversationExpiry(first, chat, null, "off")
                 repository.setConversationExpiry(second, chat, null, "off")
                 val start = java.util.concurrent.CountDownLatch(1)
-                val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+                val pool =
+                    java.util.concurrent.Executors
+                        .newFixedThreadPool(2)
                 try {
                     val strictChange =
                         pool.submit<Unit> {
