@@ -8,6 +8,7 @@ import com.pynapli.app.location.IosLocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
 import com.pynapli.app.location.ProvideLocationSettingsAccess
 import com.pynapli.app.media.MediaAlbumKindUi
+import com.pynapli.app.security.ProvideScreenSecurity
 import com.pynapli.shared.core.config.PynapliConfig
 import platform.UIKit.UIViewController
 
@@ -25,6 +26,12 @@ import platform.UIKit.UIViewController
  * producing a framework requires macOS. See docs/IOS_BRINGUP_PLAN.md.
  */
 object IosPynapliEntry {
+    /**
+     * SEC-7 (#2): sensitive screens report here; the Swift shell sets
+     * [IosScreenSecurity.onSensitiveScreenChanged] to blur them while the screen is being captured.
+     */
+    val screenSecurity: IosScreenSecurity = IosScreenSecurity()
+
     /**
      * Builds the graph once. Hold the result for the app's lifetime — constructing it twice would
      * open a second SQLDelight connection and a second set of WebSocket clients.
@@ -79,7 +86,16 @@ object IosPynapliEntry {
             // LOC-1: a refused member gets "Open Settings" (this app's page in Settings).
             ProvideLocationSettingsAccess(IosLocationSettingsAccess) {
                 ProvideDestinationMapAccess(mapAccess) {
-                    IosPynapliApp(graph, onUseCurrentLocation, onPickMediaForAlbum, onPickConversationPhoto, storePurchasesAvailable, testerDiagnosticLabel)
+                    ProvideScreenSecurity(screenSecurity) {
+                        IosPynapliApp(
+                            graph,
+                            onUseCurrentLocation,
+                            onPickMediaForAlbum,
+                            onPickConversationPhoto,
+                            storePurchasesAvailable,
+                            testerDiagnosticLabel,
+                        )
+                    }
                 }
             }
         }
