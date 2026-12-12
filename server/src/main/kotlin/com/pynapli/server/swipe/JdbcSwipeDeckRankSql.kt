@@ -84,7 +84,7 @@ internal fun Connection.queryDeckRank(
 ): List<DeckRankRow> {
     val widestFilters = relaxation.lastOrNull()?.filters ?: filters
     val widestRadius = (relaxation.map { it.radiusMeters } + radiusMeters).max()
-    val paddedRadius = widestRadius + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = widestRadius + CoarseLocation.PREFILTER_PAD_METERS
     val partnerViewers = listOfNotNull(viewerUserId, coViewerUserId)
     val levels = RelaxLevels(filters, radiusMeters, relaxation)
     val candidateSource =
@@ -140,6 +140,7 @@ $candidateSource
                    -- Cell-to-cell distance from the target's EFFECTIVE location: never a raw GPS
                    -- distance, never a traveller's home.
                    coarse.distance_meters,
+                   coarse.membership_meters,
                    EXISTS (
                        SELECT 1
                        FROM boost_activations ba
@@ -401,7 +402,7 @@ internal class RelaxLevels(
                         )
                     if (bounds.isNotEmpty()) conditions += "COALESCE(${bounds.joinToString(" AND ")}, false)"
                 }
-                if (radius < widestRadius) conditions += "$c.distance_meters <= $radius"
+                if (radius < widestRadius) conditions += "$c.membership_meters <= $radius"
                 if (looking(f) != looking(widestFilters)) conditions += "$c.strict_looking"
                 if (lifestyle(f) != lifestyle(widestFilters)) conditions += "$c.strict_lifestyle"
                 if (verifiedAndWho(f) != verifiedAndWho(widestFilters)) conditions += "$c.strict_verified"
@@ -436,7 +437,9 @@ internal fun deckCandidateJoinsSql(): String =
     LEFT JOIN tier_photo_owners tier_photo ON tier_photo.user_id = u.id
     LEFT JOIN user_last_active tier_ula ON tier_ula.user_id = u.id
     CROSS JOIN LATERAL (
-        SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters
+        SELECT pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) AS distance_meters,
+               -- SEC-5 (#31): radius membership; a member hiding distance is judged from their coarse block.
+               pynapli_membership_distance_m(ds.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) AS membership_meters
         OFFSET 0
     ) coarse
     """.trimIndent()
@@ -457,8 +460,9 @@ internal fun deckCandidateEligibilitySql(): String =
     -- PROFILE_SETTINGS_SPEC "Visible while traveling".
     AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
     AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
-    -- Radius membership (L-09): the effective location's cell within the (widest) radius step.
-    AND coarse.distance_meters <= ?
+    -- Radius membership (L-09): the effective location's cell within the (widest) radius step (SEC-5:
+    -- the coarse block for a member hiding distance).
+    AND coarse.membership_meters <= ?
     -- Below, the soft filters are the WIDEST rung's (the viewer's own on a strict pass);
     -- relax_level (ranked) says which rung each candidate first passes.
     AND (?::integer IS NULL OR p.display_age >= ?::integer)

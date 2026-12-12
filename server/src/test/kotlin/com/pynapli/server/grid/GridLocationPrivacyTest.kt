@@ -1,6 +1,7 @@
 package com.pynapli.server.grid
 
 import com.pynapli.server.distance.CoarseLocation
+import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.GridCardDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
@@ -110,6 +111,102 @@ class GridLocationPrivacyTest :
                         }
                     }
                 }
+            }
+        }
+
+        "SEC-5: radius stepping from many positions can't bracket a hidden-distance member finer than their 0.05-degree block" {
+            runBlocking {
+                // Two places ~3.2 km apart, in different 0.01-degree cells but the same 0.05-degree block
+                // (centre -122.10, 37.45). With cell-based membership the 2 km step told them apart from
+                // many attacker positions; with block-based membership no position and step can.
+                val placeA = -122.087 to 37.441
+                val placeB = -122.117 to 37.468
+                dataSource.insertDiscoverableUser(attacker, "Attacker", age = 30, longitude = -122.0, latitude = 37.40)
+                dataSource.insertDiscoverableUser(hiddenOne, "Hidden One", age = 30, longitude = placeA.first, latitude = placeA.second)
+                dataSource.setShowDistance(hiddenOne, false)
+                val deck =
+                    com.pynapli.server.swipe
+                        .JdbcSwipeRepository(dataSource, rankCacheTtl = Duration.ZERO)
+                val positions =
+                    (0..6).flatMap { i -> (0..6).map { j -> (-122.16 + i * 0.02) to (37.40 + j * 0.016) } } +
+                        // Within 2 km of the block centre but over 2 km + the old 1.6 km cell pad from placeB's
+                        // cell: an exact block test behind a cell-padded pre-filter would still tell A from B here.
+                        listOf(-122.086 to 37.437)
+                val steps = listOf(2_000, 5_000, 10_000)
+                var seenIn = 0
+                positions.forEach { (lon, lat) ->
+                    dataSource.moveUser(attacker, longitude = lon, latitude = lat)
+                    steps.forEach { radius ->
+                        dataSource.moveUser(hiddenOne, longitude = placeA.first, latitude = placeA.second)
+                        val gridAtA = hiddenOne in ranked(attacker, radius)
+                        val deckAtA = deck.queryDeck(attacker, radius, 60).cards.any { it.userId == hiddenOne }
+                        dataSource.moveUser(hiddenOne, longitude = placeB.first, latitude = placeB.second)
+                        val gridAtB = hiddenOne in ranked(attacker, radius)
+                        val deckAtB = deck.queryDeck(attacker, radius, 60).cards.any { it.userId == hiddenOne }
+                        assertEquals(gridAtA, gridAtB, "Grid membership told the cells apart at $lon,$lat r=$radius")
+                        assertEquals(deckAtA, deckAtB, "Swipe membership told the cells apart at $lon,$lat r=$radius")
+                        if (gridAtA) seenIn++
+                    }
+                }
+                // Positive control: the member is still found, including at the trap position on the 2 km step.
+                assertTrue(seenIn > 0)
+                dataSource.moveUser(attacker, longitude = -122.086, latitude = 37.437)
+                assertTrue(hiddenOne in ranked(attacker, 2_000), "a member whose block centre is within the step is shown")
+            }
+        }
+
+        "SEC-5: a member who shows distance keeps cell-precise radius membership" {
+            runBlocking {
+                dataSource.insertDiscoverableUser(attacker, "Attacker", age = 30, longitude = -122.10, latitude = 37.45)
+                // ~3.3 km north of the attacker: outside the 2 km step, inside the 5 km step.
+                dataSource.insertDiscoverableUser(hiddenOne, "Shown", age = 30, longitude = -122.10, latitude = 37.48)
+                assertTrue(hiddenOne !in ranked(attacker, 2_000))
+                assertTrue(hiddenOne in ranked(attacker, 5_000))
+            }
+        }
+
+        "SEC-5: the order bucket of a member who shows distance is exactly their distance label's bucket" {
+            runBlocking {
+                dataSource.insertDiscoverableUser(attacker, "Attacker", age = 30, longitude = -122.08, latitude = 37.42)
+                // Same cell, the next cell, ~3 km, ~11 km and ~14 km (both "10 km"), ~40 km.
+                listOf(37.4201, 37.4301, 37.4471, 37.5191, 37.5461, 37.7801).forEachIndexed { i, lat ->
+                    dataSource.insertDiscoverableUser(
+                        UUID.fromString("00000000-0000-0000-0000-00000000d%03d".format(i)),
+                        "Shown $i",
+                        age = 30,
+                        longitude = -122.08,
+                        latitude = lat,
+                    )
+                }
+                val cards =
+                    JdbcGridRepository(dataSource, rankCacheTtl = Duration.ZERO)
+                        .queryNearby(attacker, 50_000, 120)
+                        .cards
+                assertEquals(6, cards.size)
+                cards.forEach { card ->
+                    assertEquals(
+                        card.distanceMeters.toPublicDistanceMeters(),
+                        card.orderBucket,
+                        "order bucket finer than the label for ${card.displayName}",
+                    )
+                }
+                // Same cell and next cell both read "1 km" and share one bucket; so do 11 km and 14 km.
+                assertEquals(1, cards.filter { it.distanceMeters < 2_000 }.map { it.orderBucket }.distinct().size)
+                assertEquals(1, cards.filter { it.distanceMeters in 10_000.0..14_999.0 }.map { it.orderBucket }.distinct().size)
+            }
+        }
+
+        "SEC-5: a precut edge is always a label-bucket edge" {
+            val edges = (1..120).map { CoarseLocation.orderBucketEdgeKmAtOrAbove(it) }
+            edges.forEachIndexed { index, edge ->
+                val km = index + 1
+                assertTrue(edge >= km && edge >= 2, "edge $edge below $km")
+                // At an edge E, every distance under E km has a bucket under E km and every distance at or
+                // over it a bucket at or over it.
+                val below = (edge * 1_000 - 1).toDouble()
+                val at = (edge * 1_000).toDouble()
+                assertTrue(below.toPublicDistanceMeters() < edge * 1_000, "edge $edge")
+                assertTrue(at.toPublicDistanceMeters() >= edge * 1_000, "edge $edge")
             }
         }
 

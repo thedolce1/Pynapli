@@ -57,7 +57,7 @@ internal fun Connection.isSwipeActionTargetEligible(
                   ST_DWithin(v.geom, target_location.geom, ?)
                   OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))
               )
-              AND pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, target_location.geom)) <= $radiusMeters
+              AND pynapli_membership_distance_m(target_settings.show_distance, v.geom, COALESCE(target_travel.geom, target_location.geom)) <= $radiusMeters
               AND NOT EXISTS (
                   SELECT 1 FROM swipe_actions sa
                   WHERE sa.actor_user_id = ?
@@ -87,8 +87,8 @@ internal fun Connection.isSwipeActionTargetEligible(
         statement.setObject(1, viewerUserId)
         statement.setObject(2, targetUserId)
         statement.setObject(3, targetUserId)
-        statement.setDouble(4, radiusMeters + CoarseLocation.CELL_PAD_METERS)
-        statement.setDouble(5, radiusMeters + CoarseLocation.CELL_PAD_METERS)
+        statement.setDouble(4, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
+        statement.setDouble(5, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
         statement.setObject(6, viewerUserId)
         statement.setObject(7, viewerUserId)
         statement.executeQuery().use { rs ->
@@ -179,7 +179,7 @@ internal fun Connection.checkSwipeActionPreconditions(
                       ST_DWithin(v.geom, target_location.geom, ?)
                       OR (target_travel.geom IS NOT NULL AND ST_DWithin(v.geom, target_travel.geom, ?))
                   )
-                  AND pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, target_location.geom)) <= $radiusMeters
+                  AND pynapli_membership_distance_m(target_settings.show_distance, v.geom, COALESCE(target_travel.geom, target_location.geom)) <= $radiusMeters
                   AND NOT EXISTS (
                       SELECT 1 FROM swipe_actions sa
                       WHERE sa.actor_user_id = ?
@@ -232,8 +232,8 @@ internal fun Connection.checkSwipeActionPreconditions(
         statement.setTimestamp(7, Timestamp.from(now.minus(SwipeDeckTokenCodec.ACTION_ACCEPTANCE_WINDOW)))
         statement.setObject(8, targetUserId)
         statement.setObject(9, targetUserId)
-        statement.setDouble(10, radiusMeters + CoarseLocation.CELL_PAD_METERS)
-        statement.setDouble(11, radiusMeters + CoarseLocation.CELL_PAD_METERS)
+        statement.setDouble(10, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
+        statement.setDouble(11, radiusMeters + CoarseLocation.PREFILTER_PAD_METERS)
         statement.setObject(12, viewerUserId)
         statement.setObject(13, viewerUserId)
         statement.setObject(14, viewerUserId)

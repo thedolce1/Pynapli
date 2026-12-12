@@ -250,6 +250,9 @@ private fun Connection.rankWithPrecut(
         var cutKm = nthNearestHomeKm(args, n) ?: return null
         // A deeper page needs the cursor's bucket inside the scan.
         if (cursor != null && cursor.boostBucket >= 1) cutKm = maxOf(cutKm, cursor.orderBucket / 1_000 + 1)
+        // SEC-5 (#33): order buckets are the distance label's buckets, so a key below (K km, 0) means a
+        // cell distance under K km only when K is a label edge: snap up to one (2 km at least).
+        cutKm = CoarseLocation.orderBucketEdgeKmAtOrAbove(cutKm)
         if (cutKm > maxCutKm) return null
         val scanned = selectPrecut(args, n, cutKm)
         // Read the global set only while it is smaller than the homes this radius holds (estimated from
@@ -433,7 +436,7 @@ private fun Connection.selectPrecut(
         """.trimIndent()
     val sql = "WITH " + viewerLocationCte(args.browseCenter) + ",\n" + widePoolCte + cutSql
     val cursor = args.cursor?.takeIf { it.boostBucket >= 1 }
-    val paddedRadius = args.radiusMeters + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = args.radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
     val cutPadded = cutKm * 1_000.0 + CoarseLocation.CELL_PAD_METERS
     return prepareStatement(sql).use { statement ->
         var index = 1
@@ -460,7 +463,7 @@ private fun Connection.selectPrecut(
         // Pre-filter membership of boosts: padded radius, or on a wide step the uncapped 100 km part (the
         // pools are tested by the IN above).
         val membership =
-            if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.CELL_PAD_METERS else paddedRadius
+            if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.PREFILTER_PAD_METERS else paddedRadius
         statement.setDouble(index++, membership)
         statement.setDouble(index, membership)
         statement.executeQuery().use { rs ->
@@ -519,7 +522,7 @@ private fun Connection.selectHiddenDistanceKeys(
     val globalDriver = fitsGlobalDriverCap(HIDDEN_DISTANCE_MEMBERS_SQL, globalDriverCap)
     profileCount(if (globalDriver) "grid.rank.precutHiddenGlobal" else "grid.rank.precutHiddenLocal")
     val wide = args.radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS
-    val paddedRadius = args.radiusMeters + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = args.radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
     val keyColumns =
         """
         SELECT hd.user_id,
@@ -578,7 +581,7 @@ private fun Connection.selectHiddenDistanceKeys(
         if (globalDriver) {
             // Home / Travel point membership: padded radius, or on a wide step the uncapped 100 km part.
             val membership =
-                if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.CELL_PAD_METERS else paddedRadius
+                if (wide) CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.PREFILTER_PAD_METERS else paddedRadius
             statement.setDouble(index++, membership)
             statement.setDouble(index, membership)
         }
@@ -623,7 +626,7 @@ private fun Connection.hasTierOneCandidateOutsideCut(
     val globalDriver = fitsGlobalDriverCap(VISIBLE_PROFILE_ALBUMS_SQL, globalDriverCap)
     profileCount(if (globalDriver) "grid.rank.precutProbeGlobal" else "grid.rank.precutProbeLocal")
     val wide = args.radiusMeters > CoarseLocation.WIDE_RADIUS_ABOVE_METERS
-    val paddedRadius = args.radiusMeters + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = args.radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
     val tierOne =
         """
         AND probe_u.status = 'active'
@@ -660,7 +663,7 @@ private fun Connection.hasTierOneCandidateOutsideCut(
         } else {
             // UNION ALL, not UNION: no dedup of the whole radius before the first hit. The wide pools are
             // parenthesised so their own UNION does not dedup the branches before them.
-            val homeRadius = if (wide) "${CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.CELL_PAD_METERS}" else "?"
+            val homeRadius = if (wide) "${CoarseLocation.WIDE_RADIUS_ABOVE_METERS + CoarseLocation.PREFILTER_PAD_METERS}" else "?"
             val widePool =
                 if (wide) {
                     "UNION ALL\nSELECT probe_pool.user_id\nFROM (\n" + CoarseLocation.widePoolIdsSql() + "\n) probe_pool"
@@ -723,7 +726,7 @@ private fun Connection.runGridRank(
     val radiusMeters = args.radiusMeters
     val cursor = args.cursor
     val userSpecificViewerId = args.userSpecificViewerId
-    val paddedRadius = radiusMeters + CoarseLocation.CELL_PAD_METERS
+    val paddedRadius = radiusMeters + CoarseLocation.PREFILTER_PAD_METERS
     val candidateIdsCtes =
         if (cutIds == null) {
             "nearby_ids AS (\n" + CoarseLocation.nearbyIdsSql(radiusMeters) + "\n)"
@@ -800,8 +803,9 @@ private fun Connection.runGridRank(
               AND (target_travel.id IS NULL OR ds.visible_while_traveling = true)
               AND COALESCE(ars.tier, 'clean') NOT IN ('quarantine', 'terminate')
               -- Radius membership (L-09): cell-to-cell distance of the EFFECTIVE location within the
-              -- snapped radius step. A traveller is matched only where they are travelling.
-              AND pynapli_coarse_distance_m(v.geom, COALESCE(target_travel.geom, ul.geom)) <= ?
+              -- snapped radius step. A traveller is matched only where they are travelling. SEC-5 (#31):
+              -- a member hiding distance is matched from their coarse 0.05-degree block, never their cell.
+              AND pynapli_membership_distance_m(ds.show_distance, v.geom, COALESCE(target_travel.geom, ul.geom)) <= ?
               -- Every Grid filter (GridFilterSql), shared with "Visiting soon".
               ${GridFilterSql.predicates()}
               -- Per-viewer self/block exclusion ONLY when userSpecificViewerId is
