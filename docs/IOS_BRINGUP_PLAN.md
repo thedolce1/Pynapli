@@ -174,8 +174,9 @@ store rather than custom cryptography.
 #### Kotlin side DONE 2026-07-29 — Swift side still open
 
 The seam is now written, compiled by `compileKotlinIosSimulatorArm64`, and unit-tested where it can
-execute. **The blocker is still open**: nothing calls the Keychain yet, so an unwired build stores
-tokens in plaintext.
+execute. **The blocker is still open**: nothing calls the Keychain yet. Since SEC-6 (2026-12-12) an
+unwired shell no longer runs with plaintext tokens: it does not compile, because `createGraph` requires
+the bridge. So step 2's first run needs a `KeychainStore` (even a first draft) before it can launch.
 
 - `KeychainSessionTokenCipher` (`:shared` iosMain) — takes `read`/`write`/`delete` from the shell.
   `encrypt` writes and returns the sentinel `kc1`; `decrypt` returns the payload for `kc1` and null

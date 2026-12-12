@@ -17,3 +17,7 @@ updates:
     directory: /infra
     schedule:
       interval: monthly
+    ignore:
+      # The JDK major (17) moves with the Gradle toolchain and CI's setup-java, never on its own.
+      - dependency-name: eclipse-temurin
+        update-types: ['version-update:semver-major']

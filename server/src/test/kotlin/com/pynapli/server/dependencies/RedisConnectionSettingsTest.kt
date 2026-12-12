@@ -31,7 +31,8 @@ class RedisConnectionSettingsTest {
 
     @Test
     fun aCaCertificateBuildsATlsContextThatTrustsIt() {
-        val client = RedisConnectionSettings("rediss://10.10.0.8:6378", password = "auth-string", tlsCaCertPem = TestRedisCa.PEM).createClient()
+        val settings = RedisConnectionSettings("rediss://10.10.0.8:6378", password = "auth-string", tlsCaCertPem = TestRedisCa.PEM)
+        val client = settings.createClient()
         try {
             // Parses the PEM the way a real handshake would, without a server.
             assertNotNull(client.options.sslOptions.createSslContextBuilder().build())
