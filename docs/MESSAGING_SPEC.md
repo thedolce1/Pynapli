@@ -391,11 +391,20 @@ Expiry rules:
   - A user message is stamped `expires_at` when it is sent. Turning a timer on or making it stricter also
     applies to earlier messages; nothing ever moves an expiry later, so turning the timer off never
     brings a message back.
-  - Reads hide a message once `expires_at` passes. The retention job deletes it, and its chat photo, for
-    everyone after the moderation grace (V190).
+  - Reads hide a message once `expires_at` passes, the photo-reveal path and the data export included.
+    The retention job deletes it, and its chat photo, for everyone after the moderation grace (V190).
+  - Only turning a timer on or making your own stricter needs Social/Select (`ENTITLEMENT_REQUIRED`).
+    Any member may turn their own timer off or loosen it, so nobody is stuck on a timer inherited from
+    someone who left; the recompute then follows the members still in the thread.
+  - Timer changes and sends lock the conversation row first, so a concurrent change never loses the
+    stricter timer and a send is stamped with the timer in force.
+  - V190's backfill followed the rule that was in effect: the conversation's timer from active members
+    only; each existing message from the strictest timer among the active members, or people who left
+    after it was sent. A leaver's timer never hides what was sent after they left.
 - SEC-7: unlinking, or blocking your linked partner, resolves every open partner chat invite between the
   two (either direction) and declines the invited seats. Accepting a partner chat invite re-checks the
-  active link under the link lock (`PARTNER_INVITE_NOT_FOUND` once it has ended).
+  active link under the link lock (`PARTNER_INVITE_NOT_FOUND` once it has ended). Sending one does too
+  (`LINKED_PARTNER_NOT_FOUND` once it has ended), so no invite or invited seat is written after an unlink.
 
 ## Blocking And Reporting
 
@@ -454,7 +463,7 @@ Current implementation note:
 - Typing deltas are lightweight UI hints only: `POST /v1/messages/threads/{threadId}/typing` is Select-only, emits only to active Select recipients, includes actor display metadata, and expires client-side after a short TTL.
 - Read receipt visibility is server-masked. Free viewers never see `read`; paid senders see `read` only when every active recipient participant is Social/Select eligible.
 - Connected Android Messages QA covers login -> Messages -> open thread -> send -> delete placeholder -> third-party partner approval -> invited-partner acceptance with structural screenshot/golden checks.
-- Message expiry (2026-06-13): each participant sets their own disappearing-messages timer (1h/24h/7d/30d or off) via `PUT /v1/messages/threads/{threadId}/expiry`, Social/Select-gated (`ENTITLEMENT_REQUIRED`); the effective timer is the strictest non-null across active participants (`message_expiry_seconds` on `conversation_participants`, V75), stored on the conversation when a setting changes and stamped on each message as `expires_at` (SEC-7, V190: see "Deletion And Expiry"). Every change records a centered `message_type='system'` notice both participants see. Expired `user` messages are filtered from delivery at once (the message-page + last-message SQL); the rows stay hidden for a moderation grace (`PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS`, default 30) and are then deleted with their chat photo by `DataRetentionService`, except while the message is in the open review queue or under an open report (report evidence is copied when filed). System notices never expire from view.
+- Message expiry (2026-06-13): each participant sets their own disappearing-messages timer (1h/24h/7d/30d or off) via `PUT /v1/messages/threads/{threadId}/expiry`, Social/Select-gated (`ENTITLEMENT_REQUIRED`) for turning a timer on or making it stricter (anyone may turn theirs off or loosen it, SEC-7); the effective timer is the strictest among the people in the thread when a setting last changed, and leaving never relaxes it (`message_expiry_seconds` on `conversation_participants`, V75), stored on the conversation when a setting changes and stamped on each message as `expires_at` (SEC-7, V190: see "Deletion And Expiry"). Every change records a centered `message_type='system'` notice both participants see. Expired `user` messages are filtered from delivery at once (the message-page + last-message SQL); the rows stay hidden for a moderation grace (`PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS`, default 30) and are then deleted with their chat photo by `DataRetentionService`, except while the message is in the open review queue or under an open report (report evidence is copied when filed). System notices never expire from view.
 - Per-recipient media reveal (2026-06-13): a chat photo is uploaded as a one-off image asset (`intended_album_kind='message'`, never an album asset — sending a photo is not album access) via `POST /v1/messages/media/uploads`, then sent with `POST /v1/messages/threads/{threadId}/media` (`messages.media_asset_id`, V76; moderation runs before send, SEVERE refuses). The sender always sees their own photo; each recipient sees a locked "tap to reveal" placeholder until `POST /v1/messages/{messageId}/reveal` records their row in the per-recipient `message_media_reveals` ledger — only then does the listing populate the (signed/local) `mediaUrl`. Image-only, one photo per message. Messaging stays decoupled from the media stack behind a `MessageMediaGateway` seam implemented in the media module.
 
 ## Implementation Checklist

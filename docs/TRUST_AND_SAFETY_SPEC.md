@@ -1480,9 +1480,12 @@ Written, not yet built or run.
 - **Couple actions take the link lock.**
   - Psync create checks the link under `FOR SHARE`, otherwise `PSYNC_NO_LINKED_PARTNER`.
   - Tonight together propose and approve check the link under `FOR SHARE`, otherwise
-    `TONIGHT_NO_LINKED_PARTNER`. They also refuse a partner already live with
-    `TONIGHT_PARTNER_ALREADY_ACTIVE`.
-  - Partner-chat accept checks the link under `FOR SHARE`.
+    `TONIGHT_NO_LINKED_PARTNER`. Propose refuses a partner already live with
+    `TONIGHT_PARTNER_ALREADY_ACTIVE`; approve answers `TONIGHT_ALREADY_ACTIVE` (the approver is the one
+    already live).
+  - Partner-chat invite and accept check the link under `FOR SHARE`.
+  - `CoupleSeveranceIntegrationTest` holds an unlink open and shows Psync create, Tonight propose and a
+    partner chat invite wait for it and then find no link.
   - All of these serialize with unlink, so nothing couple-only survives it.
 - **V188** declined pending link invites between already-blocked pairs, and resolved partner chat
   invites whose link was already gone.
