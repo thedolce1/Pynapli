@@ -70,6 +70,7 @@ internal class MessagingPartnerConversationActions(
             PartnerInviteResult.AlreadyInConversation -> throw MessagingException("PARTNER_ALREADY_IN_CONVERSATION")
             PartnerInviteResult.AlreadyInvited -> throw MessagingException("PARTNER_INVITE_ALREADY_SENT")
             PartnerInviteResult.CooldownActive -> throw MessagingException("PARTNER_INVITE_COOLDOWN")
+            PartnerInviteResult.NoLinkedPartner -> throw MessagingException("LINKED_PARTNER_NOT_FOUND")
         }
     }
 

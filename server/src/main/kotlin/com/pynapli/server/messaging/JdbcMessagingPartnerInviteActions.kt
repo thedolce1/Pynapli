@@ -1,6 +1,7 @@
 package com.pynapli.server.messaging
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.profilelink.lockActiveLinkBetween
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
@@ -15,6 +16,13 @@ internal suspend fun DataSource.inviteLinkedMessagingPartner(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 review: the partner was read before this transaction; re-check the link here, FOR SHARE,
+                // as accept, Psync create and Tonight do. An unlink in flight is waited for, and a link it ended
+                // writes no invite (its cleanup ran already and could never see one written after it).
+                if (!connection.lockActiveLinkBetween(inviterUserId, partnerUserId)) {
+                    connection.rollback()
+                    return@withContext PartnerInviteResult.NoLinkedPartner
+                }
                 if (!connection.isActiveParticipant(inviterUserId, conversationId)) {
                     connection.rollback()
                     return@withContext PartnerInviteResult.ConversationNotFound

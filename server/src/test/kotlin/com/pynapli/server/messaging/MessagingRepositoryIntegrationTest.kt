@@ -844,6 +844,9 @@ class MessagingRepositoryIntegrationTest {
             dataSource.insertUserWithProfile(inviter, "Inviter")
             dataSource.insertUserWithProfile(target, "Target")
             dataSource.insertUserWithProfile(partner, "Partner")
+            // SEC-7 review: an invite is only written while the two are still linked.
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
             val repository =
                 JdbcMessagingRepository(
                     dataSource,
