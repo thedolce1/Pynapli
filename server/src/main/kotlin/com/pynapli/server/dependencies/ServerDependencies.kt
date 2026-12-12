@@ -317,6 +317,7 @@ class ServerDependencies(
                     blockRepository = core.blockRepository,
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    presenceVisibility = core.presenceVisibility,
                 )
             // After the travel directory has loaded (commerceTravel): venue city labels come from it.
             val tonightVenues =
@@ -527,6 +528,7 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     riskPolicyService = core.riskPolicyService,
                     contactBlockVisibility = core.contactBlockVisibility,
+                    presenceVisibility = core.presenceVisibility,
                     // T4a: closure report tokens older than 90 days go on the same tick; T4b: so do
                     // check-ins that must end (the sweep first, so a failing purge never skips it).
                     extraMaintenance = {

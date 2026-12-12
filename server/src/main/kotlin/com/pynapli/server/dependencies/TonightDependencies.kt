@@ -44,6 +44,8 @@ internal fun buildTonightDependencies(
     // T4b venue check-in: the participant's own session shows it, quick exit drops it.
     checkInHooks: TonightCheckInHooks? = null,
     rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
+    // SEC-7 (#16): a together partner's dot passes the Grid's presence gate.
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -65,6 +67,7 @@ internal fun buildTonightDependencies(
             subscriptionService = subscriptionService,
             contactBlockVisibility = contactBlockVisibility,
             rateLimitService = rateLimitService,
+            presenceVisibility = presenceVisibility,
         )
     // Hygiene sweep so elapsed sessions move to 'expired' (reads already filter on
     // expires_at, so this is not load-bearing for correctness). Default every 5 minutes.
