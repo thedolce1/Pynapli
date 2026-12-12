@@ -244,6 +244,77 @@ class PlayStoreProductRefundClawbackIntegrationTest {
             assertEquals("PURCHASE_NOT_LINKED", result.errorCode)
         }
 
+    @Test
+    fun aPurchaseCreditedBeforeV182IsTiedToItsOwnRowSoAPsyncRefundCanNotRestoreAUnit() =
+        runBlocking<Unit> {
+            val member = user()
+            buy(member, "legacy-likes-token-0001")
+            val spentFrom = assertNotNull(service.consumePineappleLikeInventoryReturningId(member))
+            buy(member, "legacy-likes-token-0002")
+            // Credited before V182: no row recorded on the purchase.
+            forgetCreditedRow("legacy-likes-token-0001")
+            assertEquals(9, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+
+            void("legacy-likes-token-0001")
+
+            // Its own row (4 left) is found and emptied, the spent unit comes out of the other pack.
+            assertEquals(4, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(5 to 0, clawback("legacy-likes-token-0001"))
+            assertEquals(spentFrom, creditedRow("legacy-likes-token-0001"))
+            assertFalse(service.refundPineappleLikeInventory(spentFrom), "the voided row takes no refund")
+            assertEquals(4, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+        }
+
+    @Test
+    fun aBoostCreditedBeforeV182StillEndsWhenRefunded() =
+        runBlocking<Unit> {
+            val member = user()
+            buy(member, "legacy-boost-token-00001", SubscriptionProductId.BOOST_SINGLE)
+            service.activateBoost(member)
+            forgetCreditedRow("legacy-boost-token-00001")
+
+            void("legacy-boost-token-00001")
+
+            assertEquals(0, activeBoosts(member))
+            assertEquals(1 to 0, clawback("legacy-boost-token-00001"))
+        }
+
+    @Test
+    fun aPreV182PurchaseWhoseRowCanNotBeFoundVoidsEveryRowTheClawbackDrains() =
+        runBlocking<Unit> {
+            val member = user()
+            buy(member, "legacy-likes-token-0003")
+            buy(member, "legacy-likes-token-0004")
+            val ownRow = assertNotNull(creditedRow("legacy-likes-token-0003"))
+            val otherRow = assertNotNull(creditedRow("legacy-likes-token-0004"))
+            forgetCreditedRow("legacy-likes-token-0003")
+            // Its row no longer lines up with the purchase (it can't be identified).
+            execute("UPDATE premium_inventory SET created_at = created_at - interval '1 hour' WHERE id = '$ownRow'")
+
+            void("legacy-likes-token-0003")
+
+            // Newest first: the other pack is drained and voided, so no refund can refill it.
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertEquals(5 to 0, clawback("legacy-likes-token-0003"))
+            assertFalse(service.refundPineappleLikeInventory(otherRow))
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+        }
+
+    private fun forgetCreditedRow(token: String) =
+        execute("UPDATE play_store_product_purchases SET inventory_id = NULL WHERE purchase_token = '$token'")
+
+    private fun execute(sql: String) {
+        dataSource.connection.use { connection -> connection.createStatement().use { it.executeUpdate(sql) } }
+    }
+
+    private fun creditedRow(token: String): UUID? =
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("SELECT inventory_id FROM play_store_product_purchases WHERE purchase_token = ?").use { statement ->
+                statement.setString(1, token)
+                statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
+            }
+        }
+
     private fun clawback(token: String): Pair<Int, Int> =
         dataSource.connection.use { connection ->
             connection

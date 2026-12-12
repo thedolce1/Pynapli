@@ -214,14 +214,54 @@ internal fun Connection.cancelBoostsPaidFrom(
     }
 
 /**
+ * SEC-4 (#16): the premium_inventory row a one-time purchase credited before V182 recorded it. The
+ * purchase row and its grant were written in one transaction, so both carry the same `now()`; the row
+ * must be a purchased row of the type, not voided, and not already recorded by another purchase. The
+ * closest match within [LEGACY_GRANT_MATCH_WINDOW_SECONDS] wins; null when there is none.
+ */
+internal fun Connection.findLegacyProductPurchaseGrant(
+    userId: UUID,
+    inventoryType: String,
+    creditedAt: Instant,
+): UUID? =
+    prepareStatement(
+        """
+        SELECT pi.id
+        FROM premium_inventory pi
+        WHERE pi.user_id = ?
+          AND pi.inventory_type = ?
+          AND pi.source = 'purchase'
+          AND pi.voided_at IS NULL
+          AND pi.created_at BETWEEN CAST(? AS timestamptz) AND CAST(? AS timestamptz)
+          AND NOT EXISTS (SELECT 1 FROM play_store_product_purchases p WHERE p.inventory_id = pi.id)
+        ORDER BY abs(extract(epoch FROM (pi.created_at - CAST(? AS timestamptz)))) ASC, pi.id ASC
+        LIMIT 1
+        FOR UPDATE OF pi
+        """.trimIndent(),
+    ).use { statement ->
+        val window = Duration.ofSeconds(LEGACY_GRANT_MATCH_WINDOW_SECONDS)
+        statement.setObject(1, userId)
+        statement.setString(2, inventoryType)
+        statement.setTimestamp(3, Timestamp.from(creditedAt.minus(window)))
+        statement.setTimestamp(4, Timestamp.from(creditedAt.plus(window)))
+        statement.setTimestamp(5, Timestamp.from(creditedAt))
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("id", UUID::class.java) else null }
+    }
+
+private const val LEGACY_GRANT_MATCH_WINDOW_SECONDS = 60L
+
+/**
  * SEC-4 (#16): takes up to [owed] units of [inventoryType] from [userId]'s other purchased rows (source
- * 'purchase', never voided, unexpired), newest first. Returns how many were taken.
+ * 'purchase', never voided, unexpired), newest first. Returns how many were taken. With
+ * [voidDrainedRows] (a pre-V182 purchase whose own row could not be found) each row drained to zero is
+ * also marked voided, so a rewind or Psync refund can't restore a unit the clawback counted as taken.
  */
 internal fun Connection.takeFromOtherPurchasedUnits(
     userId: UUID,
     inventoryType: String,
     owed: Int,
     now: Instant,
+    voidDrainedRows: Boolean = false,
 ): Int {
     val rows =
         prepareStatement(
@@ -249,10 +289,21 @@ internal fun Connection.takeFromOtherPurchasedUnits(
     for ((id, quantity) in rows) {
         if (taken >= owed) break
         val take = minOf(quantity, owed - taken)
-        prepareStatement("UPDATE premium_inventory SET quantity = quantity - ?, updated_at = ? WHERE id = ?").use { statement ->
+        val voidRow = voidDrainedRows && take == quantity
+        prepareStatement(
+            """
+            UPDATE premium_inventory
+            SET quantity = quantity - ?,
+                voided_at = CASE WHEN ? THEN CAST(? AS timestamptz) ELSE voided_at END,
+                updated_at = ?
+            WHERE id = ?
+            """.trimIndent(),
+        ).use { statement ->
             statement.setInt(1, take)
-            statement.setTimestamp(2, Timestamp.from(now))
-            statement.setObject(3, id)
+            statement.setBoolean(2, voidRow)
+            statement.setTimestamp(3, Timestamp.from(now))
+            statement.setTimestamp(4, Timestamp.from(now))
+            statement.setObject(5, id)
             statement.executeUpdate()
         }
         taken += take

@@ -192,10 +192,13 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
      *     refund can never put a unit back into it);
      *  2. for a Boost, a Boost still running that was paid from that row is canceled (it counts as one
      *     unit taken back);
-     *  3. what is still owed (units already spent, or a purchase credited before V182 with no row
-     *     recorded) comes out of the member's other purchased units of the type, newest first. Included
-     *     plan units, promo, admin and dev grants are never touched;
+     *  3. what is still owed (units already spent) comes out of the member's other purchased units of
+     *     the type, newest first. Included plan units, promo, admin and dev grants are never touched;
      *  4. anything still owed is recorded as the deficit; no balance ever goes below zero.
+     * A purchase credited before V182 has no row recorded: its row is found by the credit transaction
+     * (same user, type, `source = 'purchase'`, created with the purchase row, not claimed by another
+     * purchase) and handled as above. If none can be found, step 3 marks every row it drains to zero
+     * voided too, so no rewind or Psync refund can put a clawed-back unit back.
      * A repeated notification changes nothing ([ProductPurchaseClawback.AlreadyVoided]).
      */
     suspend fun clawBackPlayStoreProductPurchase(
@@ -208,7 +211,7 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                 val purchase =
                     prepareStatement(
                         """
-                        SELECT user_id, inventory_type, quantity, inventory_id, voided_at
+                        SELECT user_id, inventory_type, quantity, inventory_id, voided_at, credited_at
                         FROM play_store_product_purchases
                         WHERE purchase_token = ?
                         FOR UPDATE
@@ -221,10 +224,12 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                             } else {
                                 VoidedProductPurchaseRow(
                                     userId = rs.getObject("user_id", UUID::class.java),
-                                    inventoryType = rs.getString("inventory_type"),
+                                    // V92 turned Intro Note units into Pineapple Likes one for one.
+                                    inventoryType = rs.getString("inventory_type").let { if (it == "intro_note") "pineapple_like" else it },
                                     quantity = rs.getInt("quantity"),
                                     inventoryId = rs.getObject("inventory_id", UUID::class.java),
                                     alreadyVoided = rs.getTimestamp("voided_at") != null,
+                                    creditedAt = rs.getTimestamp("credited_at").toInstant(),
                                 )
                             }
                         }
@@ -235,14 +240,26 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
 
                 var owed = purchase.quantity
                 var boostsEnded = 0
-                purchase.inventoryId?.let { inventoryId ->
+                val grantId =
+                    purchase.inventoryId
+                        ?: findLegacyProductPurchaseGrant(purchase.userId, purchase.inventoryType, purchase.creditedAt)
+                grantId?.let { inventoryId ->
                     owed -= takeFromVoidedGrant(inventoryId, owed, now)
                     if (owed > 0 && purchase.inventoryType == com.pynapli.shared.network.dto.PremiumInventoryType.BOOST) {
                         boostsEnded = cancelBoostsPaidFrom(purchase.userId, inventoryId, now)
                         owed -= minOf(owed, boostsEnded)
                     }
                 }
-                if (owed > 0) owed -= takeFromOtherPurchasedUnits(purchase.userId, purchase.inventoryType, owed, now)
+                if (owed > 0) {
+                    owed -=
+                        takeFromOtherPurchasedUnits(
+                            userId = purchase.userId,
+                            inventoryType = purchase.inventoryType,
+                            owed = owed,
+                            now = now,
+                            voidDrainedRows = grantId == null,
+                        )
+                }
 
                 prepareStatement(
                     """
@@ -250,7 +267,8 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                     SET voided_at = ?,
                         voided_order_id = ?,
                         clawed_back_units = ?,
-                        clawback_deficit = ?
+                        clawback_deficit = ?,
+                        inventory_id = COALESCE(inventory_id, ?)
                     WHERE purchase_token = ?
                     """.trimIndent(),
                 ).use { statement ->
@@ -258,7 +276,8 @@ internal class JdbcSubscriptionInventoryRepositoryActions(
                     statement.setString(2, voidedOrderId)
                     statement.setInt(3, purchase.quantity - owed)
                     statement.setInt(4, owed)
-                    statement.setString(5, purchaseToken)
+                    statement.setObject(5, grantId)
+                    statement.setString(6, purchaseToken)
                     statement.executeUpdate()
                 }
                 ProductPurchaseClawback.ClawedBack(

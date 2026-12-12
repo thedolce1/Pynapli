@@ -121,6 +121,7 @@ internal data class VoidedProductPurchaseRow(
     val quantity: Int,
     val inventoryId: UUID?,
     val alreadyVoided: Boolean,
+    val creditedAt: java.time.Instant,
 )
 
 sealed interface PlayStoreProductVerificationResult {
