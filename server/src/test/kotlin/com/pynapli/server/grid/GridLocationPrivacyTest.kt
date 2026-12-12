@@ -191,8 +191,22 @@ class GridLocationPrivacyTest :
                     )
                 }
                 // Same cell and next cell both read "1 km" and share one bucket; so do 11 km and 14 km.
-                assertEquals(1, cards.filter { it.distanceMeters < 2_000 }.map { it.orderBucket }.distinct().size)
-                assertEquals(1, cards.filter { it.distanceMeters in 10_000.0..14_999.0 }.map { it.orderBucket }.distinct().size)
+                assertEquals(
+                    1,
+                    cards
+                        .filter { it.distanceMeters < 2_000 }
+                        .map { it.orderBucket }
+                        .distinct()
+                        .size,
+                )
+                assertEquals(
+                    1,
+                    cards
+                        .filter { it.distanceMeters in 10_000.0..14_999.0 }
+                        .map { it.orderBucket }
+                        .distinct()
+                        .size,
+                )
             }
         }
 

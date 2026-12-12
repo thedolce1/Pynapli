@@ -85,8 +85,8 @@ class PlaceholderDisplayNameGuardTest {
             listOf(
                 "${RLO}nimda",
                 "Pynapli ${RLO}troppus",
-                "Maya${LRM}",
-                "Ma${RLI}ya${PDI}",
+                "Maya$LRM",
+                "Ma${RLI}ya$PDI",
                 "Maya${Char(0x202A)}x",
                 "Maya\nSupport",
                 "Maya\tx",

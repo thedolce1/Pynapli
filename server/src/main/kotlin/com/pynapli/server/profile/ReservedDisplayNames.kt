@@ -28,8 +28,7 @@ internal fun String.isReservedDisplayName(): Boolean {
  * controls. A right-to-left override (U+202E) before "nimda" stores letters the skeleton reads as
  * "nimda" but every text layout renders as "admin", so these are refused outright, not ignored.
  */
-internal fun String.hasDisplayNameControlCharacters(): Boolean =
-    any { char -> Character.getType(char) == Character.CONTROL.toInt() || char in BIDI_CONTROLS }
+internal fun String.hasDisplayNameControlCharacters(): Boolean = any { char -> Character.getType(char) == Character.CONTROL.toInt() || char in BIDI_CONTROLS }
 
 internal fun displayNameSkeleton(name: String): String {
     val compatible = Normalizer.normalize(name, Normalizer.Form.NFKC)

@@ -53,8 +53,7 @@ class JdbcHiddenProfileRepository(
                 }
         }
 
-    override suspend fun listHiddenProfiles(hiderUserId: UUID): List<HiddenProfileSummaryRecord> =
-        listHiddenProfilesPage(hiderUserId, after = null, limit = MAX_HIDDEN_PROFILES_LISTED)
+    override suspend fun listHiddenProfiles(hiderUserId: UUID): List<HiddenProfileSummaryRecord> = listHiddenProfilesPage(hiderUserId, after = null, limit = MAX_HIDDEN_PROFILES_LISTED)
 
     override suspend fun listHiddenProfilesPage(
         hiderUserId: UUID,

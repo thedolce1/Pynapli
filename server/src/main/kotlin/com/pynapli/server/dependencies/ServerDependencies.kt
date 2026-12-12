@@ -252,7 +252,10 @@ class ServerDependencies(
                 startupSummary.mediaModeration,
                 startupSummary.notificationPushProvider,
                 startupSummary.appCheckEnforced,
-                startupSummary.appCheckExemptPlatforms.sorted().joinToString(",").ifEmpty { "none" },
+                startupSummary.appCheckExemptPlatforms
+                    .sorted()
+                    .joinToString(",")
+                    .ifEmpty { "none" },
                 startupSummary.cloudSqlConfigured,
                 startupSummary.redisConfigured,
             )

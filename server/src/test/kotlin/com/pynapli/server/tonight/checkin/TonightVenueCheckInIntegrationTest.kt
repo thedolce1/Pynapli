@@ -273,7 +273,12 @@ class TonightVenueCheckInIntegrationTest :
 
                 fun encode(response: TonightFeedResponseDto) = world.json.encodeToString(TonightFeedResponseDto.serializer(), response)
                 val realEmpty = encode(TonightFeedResponseDto())
-                assertTrue(world.checkIns.roster(viewer, venue.toString()).items.any { it.person.userId == other.toString() })
+                assertTrue(
+                    world.checkIns
+                        .roster(viewer, venue.toString())
+                        .items
+                        .any { it.person.userId == other.toString() },
+                )
                 assertEquals(realEmpty, encode(world.checkIns.roster(nearby, venue.toString())), "near the venue without a check-in")
                 assertEquals(realEmpty, encode(world.checkIns.roster(late, venue.toString())), "checked in, still inside the delay")
             }

@@ -249,7 +249,11 @@ class ProfileHubStateHolderTest {
 
             stateHolder.loadMoreBlocks()
             // A row repeated across pages (unblocked and re-blocked meanwhile) is shown once.
-            assertEquals(listOf("a", "b", "c"), stateHolder.state.value.blockedUsers.map { it.blockedUserId })
+            assertEquals(
+                listOf("a", "b", "c"),
+                stateHolder.state.value.blockedUsers
+                    .map { it.blockedUserId },
+            )
             assertEquals(null, stateHolder.state.value.blocksNextCursor)
 
             // The last page: nothing more is requested.

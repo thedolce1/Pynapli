@@ -710,7 +710,9 @@ class SwipeServiceTest {
         runBlocking {
             // SEC-5 (#40): SWIPE_DECK_QUERY, 720 deals an hour per user, like the Grid's GRID_QUERY.
             val viewer = UUID.fromString("00000000-0000-0000-0000-0000000005a1")
-            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val counters =
+                com.pynapli.server.testsupport
+                    .CountingRateLimitRepository()
             val repository = InMemorySwipeRepository()
             val service =
                 SwipeService(

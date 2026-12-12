@@ -25,7 +25,12 @@ data class SafetyListCursor(
             if (text.isNullOrBlank()) return null
             if (text.length > MAX_CURSOR_LENGTH) throw SafetyException(INVALID_SAFETY_LIST_CURSOR)
             return runCatching {
-                val parts = Base64.getUrlDecoder().decode(text).decodeToString().split(':')
+                val parts =
+                    Base64
+                        .getUrlDecoder()
+                        .decode(text)
+                        .decodeToString()
+                        .split(':')
                 require(parts.size == 3)
                 SafetyListCursor(
                     createdAt = Instant.ofEpochSecond(parts[0].toLong(), parts[1].toLong()),

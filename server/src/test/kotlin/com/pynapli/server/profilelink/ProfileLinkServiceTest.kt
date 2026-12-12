@@ -214,7 +214,9 @@ class ProfileLinkServiceTest {
             val targets = (211..214).map { uuid(it) }
             val inviter = uuid(215)
             val repository = InMemoryProfileLinkRepository(linkableUsers = setOf(requester, inviter) + targets)
-            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val counters =
+                com.pynapli.server.testsupport
+                    .CountingRateLimitRepository()
             val service =
                 ProfileLinkService(
                     repository = repository,
@@ -238,7 +240,14 @@ class ProfileLinkServiceTest {
             // The refused fourth invite spent nothing from the day.
             assertEquals(3L, counters.counts["pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY}:$requester"])
             // The invite the requester received can still be accepted.
-            service.acceptInvitation(requester, service.getSummary(requester).incomingInvites.single().linkId)
+            service.acceptInvitation(
+                requester,
+                service
+                    .getSummary(requester)
+                    .incomingInvites
+                    .single()
+                    .linkId,
+            )
         }
 
     /** SEC-5 (#43): a daily budget of invites actually sent, spent only when the invite would go out. */
@@ -247,7 +256,9 @@ class ProfileLinkServiceTest {
         runBlocking {
             val requester = uuid(220)
             val target = uuid(221)
-            val counters = com.pynapli.server.testsupport.CountingRateLimitRepository()
+            val counters =
+                com.pynapli.server.testsupport
+                    .CountingRateLimitRepository()
             val key = "pynapli:rate:${com.pynapli.server.safety.RateLimitedAction.PROFILE_LINK_INVITE_DAILY}:$requester"
             counters.counts[key] = 10
             val notifications = RecordingNotificationPublisher()
@@ -866,6 +877,7 @@ private fun reachPolicy(
             },
         subscriptionService =
             com.pynapli.server.subscriptions.SubscriptionService(
-                com.pynapli.server.testsupport.StaticSubscriptionRepository(),
+                com.pynapli.server.testsupport
+                    .StaticSubscriptionRepository(),
             ),
     )

@@ -99,7 +99,9 @@ class AppCheckPluginTest {
     @Test
     fun onlyDeclaredExemptPlatformsPassWithoutATokenAndATokenIsAlwaysVerified() =
         testApplication {
-            val rejectAll = com.pynapli.server.safety.AppCheckVerifier { false }
+            val rejectAll =
+                com.pynapli.server.safety
+                    .AppCheckVerifier { false }
             application {
                 configureSerialization()
                 configureStatusPages()
@@ -124,8 +126,16 @@ class AppCheckPluginTest {
 
     @Test
     fun appCheckExemptionsParseAndAndroidCanNeverBeExemptInProduction() {
-        assertEquals(setOf("ios", "web"), com.pynapli.server.config.parseAppCheckExemptPlatforms(" iOS , web ,"))
-        assertEquals(emptySet(), com.pynapli.server.config.parseAppCheckExemptPlatforms("none"))
+        assertEquals(
+            setOf("ios", "web"),
+            com.pynapli.server.config
+                .parseAppCheckExemptPlatforms(" iOS , web ,"),
+        )
+        assertEquals(
+            emptySet(),
+            com.pynapli.server.config
+                .parseAppCheckExemptPlatforms("none"),
+        )
         runBlocking {
             assertFalse(appCheckPasses(null, "android", setOf("android"), DisabledAppCheckVerifier))
         }
