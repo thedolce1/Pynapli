@@ -6,6 +6,7 @@ import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.messaging.JdbcMessagingRepository
 import com.pynapli.server.messaging.MessagingException
 import com.pynapli.server.messaging.MessagingService
+import com.pynapli.server.messaging.PartnerInviteResult
 import com.pynapli.server.psync.JdbcPsyncSessionRepository
 import com.pynapli.server.psync.PSYNC_CONSENT_ACCEPTED
 import com.pynapli.server.psync.PSYNC_ROLE_INITIATOR
@@ -33,11 +34,14 @@ import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 /**
@@ -284,6 +288,102 @@ class CoupleSeveranceIntegrationTest {
 
             assertEquals(InsertOutcome.PartnerAlreadyActive, tonight.insertSessionIfAllowed(together(sam, riley), now, null))
         }
+
+    /**
+     * SEC-7 review (#12): the race itself, not just the re-check. An unlink is held open mid-transaction while a
+     * Psync create, a Tonight "together" proposal and a partner chat invite start on other connections: each
+     * waits for it (no deadlock), and once it commits each finds no link, so nothing couple-only is written
+     * after the unlink's cleanup ran.
+     */
+    @Test
+    fun anUnlinkInFlightIsWaitedForAndNothingCoupleOnlyIsWrittenAfterIt() =
+        runBlocking<Unit> {
+            val linkId = UUID.fromString(scalar("SELECT id FROM user_profile_links WHERE user_id = ?", alex))
+            val conversationId =
+                UUID.fromString(
+                    messaging()
+                        .createDirectConversation(alex, CreateDirectConversationRequestDto(targetUserId = sam.toString(), origin = "grid"))
+                        .conversation.conversationId,
+                )
+            val messagingRepository =
+                JdbcMessagingRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+            val pool = Executors.newFixedThreadPool(3)
+            val unlink = dataSource.connection
+            try {
+                unlink.autoCommit = false
+                assertEquals(jo, unlink.severActiveLink(alex), "the unlink holds its locks, uncommitted")
+
+                val psync =
+                    pool.submit<String> {
+                        runBlocking {
+                            try {
+                                JdbcPsyncSessionRepository(dataSource).insertSession(psyncSessionOn(linkId), listOf(psyncInitiator()))
+                                "created"
+                            } catch (error: PsyncException) {
+                                error.code
+                            }
+                        }
+                    }
+                val tonight =
+                    pool.submit<InsertOutcome> {
+                        runBlocking {
+                            JdbcTonightSessionRepository(dataSource).insertSessionIfAllowed(together(alex, jo), Instant.now(), null)
+                        }
+                    }
+                val invite =
+                    pool.submit<PartnerInviteResult> {
+                        runBlocking { messagingRepository.inviteLinkedPartner(alex, conversationId, jo) }
+                    }
+                Thread.sleep(750)
+                assertFalse(psync.isDone, "Psync create waits for the unlink")
+                assertFalse(tonight.isDone, "the together proposal waits for the unlink")
+                assertFalse(invite.isDone, "the partner chat invite waits for the unlink")
+
+                unlink.commit()
+
+                assertEquals("PSYNC_NO_LINKED_PARTNER", psync.get(30, TimeUnit.SECONDS))
+                assertEquals(InsertOutcome.NoLinkedPartner, tonight.get(30, TimeUnit.SECONDS))
+                assertEquals(PartnerInviteResult.NoLinkedPartner, invite.get(30, TimeUnit.SECONDS))
+            } finally {
+                if (!unlink.autoCommit) unlink.rollback()
+                unlink.close()
+                pool.shutdownNow()
+            }
+            assertEquals("0", scalar("SELECT count(*) FROM psync_sessions WHERE partner_link_id = ?", linkId))
+            assertEquals(
+                "0",
+                scalar("SELECT count(*) FROM tonight_session_participants WHERE user_id IN (?, ?)", alex, jo),
+                "no Tonight session for either of them",
+            )
+            assertEquals("0", scalar("SELECT count(*) FROM partner_chat_invites WHERE invited_partner_user_id = ?", jo))
+            assertNull(seatStatus(conversationId.toString(), jo), "Jo never gets a seat in the thread")
+        }
+
+    private fun psyncSessionOn(linkId: UUID): PsyncSession {
+        val now = Instant.now()
+        return PsyncSession(
+            id = UUID.randomUUID(),
+            partnerLinkId = linkId,
+            initiatorUserId = alex,
+            status = PSYNC_STATUS_INVITED,
+            filters = SwipeDeckRequestDto(radiusMeters = 25_000, limit = 20),
+            deckSize = 10,
+            deckSessionId = null,
+            createdAt = now,
+            startedAt = null,
+            expiresAt = now.plus(Duration.ofHours(1)),
+            endedAt = null,
+            participants = emptyList(),
+        )
+    }
+
+    private fun psyncInitiator() =
+        PsyncSessionParticipant(userId = alex, role = PSYNC_ROLE_INITIATOR, consentStatus = PSYNC_CONSENT_ACCEPTED, approved = true)
 
     private fun together(
         owner: UUID,
