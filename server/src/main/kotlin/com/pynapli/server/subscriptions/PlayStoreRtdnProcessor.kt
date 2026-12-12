@@ -223,6 +223,9 @@ internal class PlayStoreRtdnProcessor(
                 errorCode = "INVALID_PURCHASE_TOKEN",
             )
         }
+        if (notification.productType == PLAY_STORE_PRODUCT_TYPE_ONE_TIME) {
+            return processVoidedProductPurchase(envelope, notification, purchaseToken)
+        }
         val stored = repository.findPlayStoreSubscriptionByPurchaseToken(purchaseToken)
         if (stored == null || notification.productType != PLAY_STORE_PRODUCT_TYPE_SUBSCRIPTION) {
             repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "PURCHASE_NOT_LINKED")
@@ -232,6 +235,9 @@ internal class PlayStoreRtdnProcessor(
                 errorCode = "PURCHASE_NOT_LINKED",
             )
         }
+        // SEC-4 (#14, #18): never revoke on the notification's word alone. Google's Voided Purchases API
+        // must list this token and order (renewals share a token, so the order is matched too).
+        confirmVoidWithGoogle(envelope, purchaseToken, notification.orderId)?.let { return it }
         // M2 (RT-2): forfeit included units only when the voided order is the current period's (the
         // latest order we verified). A refund of an old renewal order keeps the revoke but does not
         // claw back this period's units, and its order id is not stored over the latest one (so a
@@ -254,6 +260,77 @@ internal class PlayStoreRtdnProcessor(
         )
     }
 
+    /**
+     * SEC-4 (#16): a refunded or voided one-time product (Boost, Pineapple Likes). A purchase we never
+     * credited is ignored before asking Google (no quota spent on noise). Otherwise the void is
+     * confirmed with Google, then the units it credited are taken back once per token
+     * ([SubscriptionRepository.clawBackPlayStoreProductPurchase]).
+     */
+    private suspend fun processVoidedProductPurchase(
+        envelope: PlayStoreRtdnEnvelope,
+        notification: PlayStoreVoidedPurchaseNotificationDto,
+        purchaseToken: String,
+    ): PlayStoreRtdnProcessingResult {
+        if (!repository.hasCreditedPlayStoreProductPurchase(purchaseToken)) {
+            repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "PURCHASE_NOT_LINKED")
+            return envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "PURCHASE_NOT_LINKED")
+        }
+        confirmVoidWithGoogle(envelope, purchaseToken, notification.orderId)?.let { return it }
+        return when (val clawback = repository.clawBackPlayStoreProductPurchase(purchaseToken, notification.orderId, clock.instant())) {
+            ProductPurchaseClawback.NotLinked -> {
+                repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "PURCHASE_NOT_LINKED")
+                envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "PURCHASE_NOT_LINKED")
+            }
+            is ProductPurchaseClawback.AlreadyVoided -> {
+                repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "processed", "PURCHASE_ALREADY_VOIDED")
+                envelope.result(status = "processed", purchaseToken = purchaseToken, errorCode = "PURCHASE_ALREADY_VOIDED")
+            }
+            is ProductPurchaseClawback.ClawedBack -> {
+                repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "processed")
+                envelope.result(status = "processed", purchaseToken = purchaseToken)
+            }
+        }
+    }
+
+    /**
+     * Asks Google whether the purchase was really voided. Null when confirmed (go on); otherwise the
+     * result to return: Google unavailable marks the event for retry and throws (Pub/Sub redelivers),
+     * and a void Google doesn't know is ignored, never acted on.
+     */
+    private suspend fun confirmVoidWithGoogle(
+        envelope: PlayStoreRtdnEnvelope,
+        purchaseToken: String,
+        orderId: String?,
+    ): PlayStoreRtdnProcessingResult? {
+        val now = clock.instant()
+        // The API filters on when Google recorded the void; a day before the event time covers the
+        // notification's own delay. Never later than now (a forged future time can't hide a void).
+        val eventTime = envelope.eventTime?.takeIf { it <= now } ?: now
+        val voidedSince = eventTime.minus(java.time.Duration.ofDays(1))
+        return when (
+            playStorePurchaseVerifier.findVoidedPurchase(
+                packageName = playStorePackageName,
+                purchaseToken = purchaseToken,
+                orderId = orderId?.trim()?.takeIf { it.isNotEmpty() },
+                voidedSince = voidedSince,
+            )
+        ) {
+            is PlayStoreVoidedPurchaseLookup.Voided -> null
+            PlayStoreVoidedPurchaseLookup.NotVoided -> {
+                repository.updatePlayStoreRtdnEventStatus(envelope.messageId, "ignored", "VOIDED_PURCHASE_NOT_CONFIRMED")
+                envelope.result(status = "ignored", purchaseToken = purchaseToken, errorCode = "VOIDED_PURCHASE_NOT_CONFIRMED")
+            }
+            PlayStoreVoidedPurchaseLookup.Unavailable -> {
+                repository.updatePlayStoreRtdnEventStatus(
+                    messageId = envelope.messageId,
+                    processingStatus = "retry",
+                    errorCode = "RTDN_VERIFICATION_UNAVAILABLE",
+                )
+                throw SubscriptionException("RTDN_VERIFICATION_UNAVAILABLE")
+            }
+        }
+    }
+
     private fun PlayStoreRtdnEnvelope.result(
         status: String,
         errorCode: String? = null,
@@ -273,6 +350,7 @@ internal class PlayStoreRtdnProcessor(
 
     private companion object {
         const val PLAY_STORE_PRODUCT_TYPE_SUBSCRIPTION = 1
+        const val PLAY_STORE_PRODUCT_TYPE_ONE_TIME = 2
 
         fun isLatestOrder(
             voidedOrderId: String?,

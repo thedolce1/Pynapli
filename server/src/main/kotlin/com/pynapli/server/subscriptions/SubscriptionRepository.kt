@@ -197,6 +197,16 @@ interface SubscriptionRepository {
         now: Instant,
     ): ProductPurchaseCredit = ProductPurchaseCredit.AlreadyCredited
 
+    /** SEC-4 (#16): true when a one-time Play purchase with this token was credited. Default: false (stubs). */
+    suspend fun hasCreditedPlayStoreProductPurchase(purchaseToken: String): Boolean = false
+
+    /** SEC-4 (#16): takes back a voided one-time purchase's units, once per token. Default: not linked (stubs). */
+    suspend fun clawBackPlayStoreProductPurchase(
+        purchaseToken: String,
+        voidedOrderId: String?,
+        now: Instant,
+    ): ProductPurchaseClawback = ProductPurchaseClawback.NotLinked
+
     /** The Boost running right now, if any (so the app can show its countdown after a restart). */
     suspend fun findActiveBoost(
         userId: UUID,

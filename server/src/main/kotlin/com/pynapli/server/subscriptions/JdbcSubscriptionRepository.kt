@@ -130,6 +130,14 @@ class JdbcSubscriptionRepository(
 
     override suspend fun listLinkedPartnerUserIds(subscriberUserId: UUID): List<UUID> = inventory.listLinkedPartnerUserIds(subscriberUserId)
 
+    override suspend fun hasCreditedPlayStoreProductPurchase(purchaseToken: String): Boolean = inventory.hasCreditedPlayStoreProductPurchase(purchaseToken)
+
+    override suspend fun clawBackPlayStoreProductPurchase(
+        purchaseToken: String,
+        voidedOrderId: String?,
+        now: Instant,
+    ): ProductPurchaseClawback = inventory.clawBackPlayStoreProductPurchase(purchaseToken, voidedOrderId, now)
+
     override suspend fun creditPlayStoreProductPurchase(
         purchaseToken: String,
         userId: UUID,

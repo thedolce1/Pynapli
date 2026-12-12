@@ -93,6 +93,33 @@ internal class SubscriptionPlayStoreProductPurchaseActions(
 
 enum class ProductPurchaseCredit { Credited, AlreadyCredited, OwnedByAnotherAccount }
 
+/** SEC-4 (#16): what a confirmed void of a one-time purchase did. */
+sealed interface ProductPurchaseClawback {
+    /** No credited purchase has this token (never submitted, or not a Pynapli purchase). */
+    data object NotLinked : ProductPurchaseClawback
+
+    /** Handled before: nothing changes. */
+    data class AlreadyVoided(
+        val userId: UUID,
+    ) : ProductPurchaseClawback
+
+    data class ClawedBack(
+        val userId: UUID,
+        val clawedBackUnits: Int,
+        // Units already spent that could not be taken back (recorded on the purchase row).
+        val deficit: Int,
+        val boostsEnded: Int,
+    ) : ProductPurchaseClawback
+}
+
+internal data class VoidedProductPurchaseRow(
+    val userId: UUID,
+    val inventoryType: String,
+    val quantity: Int,
+    val inventoryId: UUID?,
+    val alreadyVoided: Boolean,
+)
+
 sealed interface PlayStoreProductVerificationResult {
     data class Verified(
         val orderId: String?,

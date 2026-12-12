@@ -53,6 +53,7 @@ internal fun Connection.listPremiumInventoryBalances(
         }
     }
 
+/** Inserts one premium_inventory row and returns its id. */
 internal fun Connection.grantPremiumInventoryRecord(
     userId: UUID,
     inventoryType: String,
@@ -60,9 +61,10 @@ internal fun Connection.grantPremiumInventoryRecord(
     source: String,
     expiresAt: Instant?,
     now: Instant,
-) {
+): UUID {
+    val id = UUID.randomUUID()
     prepareStatement(GRANT_PREMIUM_INVENTORY_QUERY).use { statement ->
-        statement.setObject(1, UUID.randomUUID())
+        statement.setObject(1, id)
         statement.setObject(2, userId)
         statement.setString(3, inventoryType)
         statement.setInt(4, quantity)
@@ -75,6 +77,7 @@ internal fun Connection.grantPremiumInventoryRecord(
         statement.setTimestamp(7, Timestamp.from(now))
         statement.executeUpdate()
     }
+    return id
 }
 
 internal fun Connection.listPremiumInventoryBalanceRecord(
@@ -149,6 +152,113 @@ internal fun Connection.insertBoostActivation(
             rs.toBoostActivationRecord()
         }
     }
+
+/**
+ * SEC-4 (#16): takes up to [owed] unspent units out of the voided purchase's own row and marks the row
+ * voided. Returns how many were taken.
+ */
+internal fun Connection.takeFromVoidedGrant(
+    inventoryId: UUID,
+    owed: Int,
+    now: Instant,
+): Int =
+    prepareStatement(
+        """
+        WITH target AS (
+            SELECT id, quantity
+            FROM premium_inventory
+            WHERE id = ?
+            FOR UPDATE
+        )
+        UPDATE premium_inventory pi
+        SET quantity = pi.quantity - LEAST(target.quantity, ?),
+            voided_at = ?,
+            updated_at = ?
+        FROM target
+        WHERE pi.id = target.id
+        RETURNING LEAST(target.quantity, ?) AS taken
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, inventoryId)
+        statement.setInt(2, owed)
+        statement.setTimestamp(3, Timestamp.from(now))
+        statement.setTimestamp(4, Timestamp.from(now))
+        statement.setInt(5, owed)
+        statement.executeQuery().use { rs -> if (rs.next()) rs.getInt("taken") else 0 }
+    }
+
+/** SEC-4 (#16): cancels [userId]'s running Boosts paid from [inventoryId]. Returns how many. */
+internal fun Connection.cancelBoostsPaidFrom(
+    userId: UUID,
+    inventoryId: UUID,
+    now: Instant,
+): Int =
+    prepareStatement(
+        """
+        UPDATE boost_activations
+        SET status = 'canceled',
+            ends_at = GREATEST(starts_at + interval '1 millisecond', ?),
+            updated_at = ?
+        WHERE user_id = ?
+          AND consumed_inventory_id = ?
+          AND status = 'active'
+          AND ends_at > ?
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setTimestamp(1, Timestamp.from(now))
+        statement.setTimestamp(2, Timestamp.from(now))
+        statement.setObject(3, userId)
+        statement.setObject(4, inventoryId)
+        statement.setTimestamp(5, Timestamp.from(now))
+        statement.executeUpdate()
+    }
+
+/**
+ * SEC-4 (#16): takes up to [owed] units of [inventoryType] from [userId]'s other purchased rows (source
+ * 'purchase', never voided, unexpired), newest first. Returns how many were taken.
+ */
+internal fun Connection.takeFromOtherPurchasedUnits(
+    userId: UUID,
+    inventoryType: String,
+    owed: Int,
+    now: Instant,
+): Int {
+    val rows =
+        prepareStatement(
+            """
+            SELECT id, quantity
+            FROM premium_inventory
+            WHERE user_id = ?
+              AND inventory_type = ?
+              AND source = 'purchase'
+              AND voided_at IS NULL
+              AND quantity > 0
+              AND (expires_at IS NULL OR expires_at > ?)
+            ORDER BY created_at DESC, id DESC
+            FOR UPDATE
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, userId)
+            statement.setString(2, inventoryType)
+            statement.setTimestamp(3, Timestamp.from(now))
+            statement.executeQuery().use { rs ->
+                buildList { while (rs.next()) add(rs.getObject("id", UUID::class.java) to rs.getInt("quantity")) }
+            }
+        }
+    var taken = 0
+    for ((id, quantity) in rows) {
+        if (taken >= owed) break
+        val take = minOf(quantity, owed - taken)
+        prepareStatement("UPDATE premium_inventory SET quantity = quantity - ?, updated_at = ? WHERE id = ?").use { statement ->
+            statement.setInt(1, take)
+            statement.setTimestamp(2, Timestamp.from(now))
+            statement.setObject(3, id)
+            statement.executeUpdate()
+        }
+        taken += take
+    }
+    return taken
+}
 
 /**
  * M2 (RT-2): this period's withheld included units of [inventoryType] are forfeited (counted as spent),
@@ -398,6 +508,8 @@ private val REFUND_PREMIUM_INVENTORY_QUERY =
     SET quantity = quantity + 1,
         updated_at = ?
     WHERE id = ?
+      -- SEC-4 (#16): never back into a row whose purchase was refunded and clawed back.
+      AND voided_at IS NULL
     """.trimIndent()
 
 private val LIST_PREMIUM_INVENTORY_BALANCES_QUERY =

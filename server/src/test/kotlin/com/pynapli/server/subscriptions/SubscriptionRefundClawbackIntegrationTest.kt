@@ -44,6 +44,7 @@ class SubscriptionRefundClawbackIntegrationTest {
         PynapliTestDatabase.reset()
         planLost.clear()
         verifier.result = PlayStorePurchaseVerificationResult.VerificationUnavailable
+        verifier.voided = PlayStoreVoidedPurchaseLookup.Voided(orderId = null)
     }
 
     @Test
@@ -85,6 +86,23 @@ class SubscriptionRefundClawbackIntegrationTest {
             assertEquals(3, balance(subscriber, PremiumInventoryType.PINEAPPLE_LIKE))
             assertEquals(1, balance(subscriber, PremiumInventoryType.BOOST))
             assertEquals(3, purchasedLeft(subscriber, PremiumInventoryType.PINEAPPLE_LIKE))
+        }
+
+    @Test
+    fun aVoidedPurchaseNotificationGoogleDoesNotConfirmRevokesNothing() =
+        runBlocking<Unit> {
+            // SEC-4 (#14, #18): a forged (or mistaken) voided-purchase RTDN is checked against Google's
+            // Voided Purchases API first; without a matching void nothing is revoked or clawed back.
+            val member = user()
+            val token = playSubscription(member, SubscriptionTier.SELECT)
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            verifier.voided = PlayStoreVoidedPurchaseLookup.NotVoided
+
+            refund(token, "forged-void")
+
+            assertEquals("active", subscriptionStatus(token))
+            assertEquals(5, balance(member, PremiumInventoryType.PINEAPPLE_LIKE))
+            assertTrue(planLost.isEmpty())
         }
 
     @Test
@@ -429,6 +447,20 @@ private const val OLD_ORDER = "GPA.0000-0000-0000-0002..0"
 private class ScriptedPlayStoreVerifier : PlayStorePurchaseVerifier {
     @Volatile
     var result: PlayStorePurchaseVerificationResult = PlayStorePurchaseVerificationResult.VerificationUnavailable
+
+    // SEC-4: Google confirms the void (the voided-purchase RTDN is re-verified before anything is revoked).
+    @Volatile
+    var voided: PlayStoreVoidedPurchaseLookup = PlayStoreVoidedPurchaseLookup.Voided(orderId = null)
+
+    // Not about the SEC-4 account binding (PlayStoreAccountBindingIntegrationTest).
+    override val reportsAccountIdentifiers: Boolean = false
+
+    override suspend fun findVoidedPurchase(
+        packageName: String,
+        purchaseToken: String,
+        orderId: String?,
+        voidedSince: Instant,
+    ): PlayStoreVoidedPurchaseLookup = voided
 
     override suspend fun verifySubscriptionPurchase(
         packageName: String,
