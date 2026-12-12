@@ -74,6 +74,42 @@ internal fun Connection.setParticipantExpiry(
         statement.executeUpdate()
     }
 
+/**
+ * SEC-7 (#11): the conversation's timer is the strictest setting any participant has made, whether or not
+ * they are still in the thread, so leaving or unmatching never relaxes it. Called after a setting changes.
+ * A timer that is on also applies to the history (as the read-time rule always did): every user message
+ * gets the earlier of its stamped expiry and created_at + the timer. Nothing ever moves an expiry later,
+ * so relaxing or turning the timer off never brings a hidden message back.
+ */
+internal fun Connection.refreshConversationExpiry(conversationId: UUID) {
+    prepareStatement(
+        """
+        WITH timer AS (
+            UPDATE conversations
+            SET message_expiry_seconds = (
+                SELECT MIN(message_expiry_seconds)
+                FROM conversation_participants
+                WHERE conversation_id = ?
+            )
+            WHERE id = ?
+            RETURNING message_expiry_seconds AS seconds
+        )
+        UPDATE messages m
+        SET expires_at = LEAST(COALESCE(m.expires_at, 'infinity'::timestamptz), m.created_at + make_interval(secs => t.seconds))
+        FROM timer t
+        WHERE t.seconds IS NOT NULL
+          AND m.conversation_id = ?
+          AND m.message_type = 'user'
+          AND (m.expires_at IS NULL OR m.expires_at > m.created_at + make_interval(secs => t.seconds))
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, conversationId)
+        statement.setObject(3, conversationId)
+        statement.executeUpdate()
+    }
+}
+
 internal fun Connection.leaveConversationParticipant(
     userId: UUID,
     conversationId: UUID,

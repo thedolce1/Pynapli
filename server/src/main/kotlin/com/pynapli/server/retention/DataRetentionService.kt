@@ -126,24 +126,17 @@ class DataRetentionService(
         }
 
     private companion object {
-        // The conversation's effective timer is the strictest one among active participants, the
-        // same rule the read path uses to hide messages (effectiveExpirySeconds).
+        // SEC-7 (#11): the expiry stamped on the message when it was sent (V190), the same value the read
+        // path hides it by, so the purge reaches every expired message, for everyone, whatever happened to
+        // the conversation's timer or its members since.
         val PURGE_EXPIRED_MESSAGES =
             """
-            WITH timers AS (
-                SELECT conversation_id, MIN(message_expiry_seconds) AS seconds
-                FROM conversation_participants
-                WHERE left_at IS NULL
-                  AND invitation_status = 'active'
-                  AND message_expiry_seconds IS NOT NULL
-                GROUP BY conversation_id
-            ),
-            doomed AS (
+            WITH doomed AS (
                 SELECT m.id
                 FROM messages m
-                JOIN timers t ON t.conversation_id = m.conversation_id
                 WHERE m.message_type = 'user'
-                  AND m.created_at < now() - make_interval(secs => t.seconds) - make_interval(secs => ?)
+                  AND m.expires_at IS NOT NULL
+                  AND m.expires_at < now() - make_interval(secs => ?)
                   AND NOT EXISTS (
                       SELECT 1 FROM message_review_queue q
                       WHERE q.message_id = m.id AND q.status = 'open'

@@ -699,7 +699,12 @@ class ServerDependencies(
                 notificationService = core.notificationService,
                 notificationDispatchWorker = core.notificationDispatchWorker,
                 productMetrics = core.productMetrics,
-                blockService = core.blockService,
+                // SEC-7 (#4): blocking a linked partner unlinks; the Travel follow-up is Unlink's.
+                blockService =
+                    BlockService(
+                        repository = core.blockRepository,
+                        onPartnerUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
+                    ),
                 // The unhide list shows small avatars (plan G2-4), so it needs the media resolvers.
                 hiddenProfileService =
                     HiddenProfileService(

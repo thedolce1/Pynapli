@@ -99,7 +99,6 @@ internal suspend fun DataSource.acceptMessagingPartnerInvite(
                                 conversationId,
                                 JdbcMessagingRepositoryDefaults.MessagePageLimit,
                                 before = null,
-                                conversation.effectiveExpirySeconds,
                             )
                         ConversationDetailRecord(
                             conversation = conversation,

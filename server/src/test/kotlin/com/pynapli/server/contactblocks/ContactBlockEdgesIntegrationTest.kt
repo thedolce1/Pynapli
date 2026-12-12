@@ -191,7 +191,13 @@ class ContactBlockEdgesIntegrationTest :
                 var conversationId = openByA(graph)
                 graph.messaging.sendMessage(X, conversationId, SendMessageRequestDto(body = "Hi back"))
                 graph.execute("UPDATE conversation_participants SET message_expiry_seconds = 3600 WHERE conversation_id = ?::uuid", conversationId)
-                graph.execute("UPDATE messages SET created_at = now() - interval '40 days' WHERE conversation_id = ?::uuid", conversationId)
+                // SEC-7 (#11): the expiry is stamped on the message (V190).
+                graph.execute(
+                    "UPDATE messages SET created_at = now() - interval '40 days', " +
+                        "expires_at = now() - interval '40 days' + interval '1 hour' " +
+                        "WHERE conversation_id = ?::uuid AND message_type = 'user'",
+                    conversationId,
+                )
                 DataRetentionService(dataSource).runOnce()
                 assertEquals(0, graph.count("SELECT COUNT(*) FROM messages WHERE sender_user_id = ?", X), "purged")
                 assertEquals(1, graph.count("SELECT COUNT(*) FROM conversation_participants WHERE user_id = ? AND first_written_at IS NOT NULL", X), "the trigger marked it")

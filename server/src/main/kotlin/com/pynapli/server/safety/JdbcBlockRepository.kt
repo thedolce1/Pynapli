@@ -28,8 +28,8 @@ class JdbcBlockRepository(
                 // Invites first: an accept in flight holds the invite row, so this waits for it; if the accept
                 // won, the sever below (a later statement) sees the fresh link and ends it too.
                 endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
-                severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId)
-                insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory)
+                val severed = severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId) != null
+                insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory).copy(severedPartnerLink = severed)
             }
         }
 

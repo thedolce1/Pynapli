@@ -57,7 +57,12 @@ class DataRetentionIntegrationTest {
         timerSeconds: Int?,
     ): UUID {
         val id = UUID.randomUUID()
-        execute("INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'direct', 'grid', ?)", id, a)
+        execute(
+            "INSERT INTO conversations (id, kind, origin, created_by_user_id, message_expiry_seconds) VALUES (?, 'direct', 'grid', ?, ?)",
+            id,
+            a,
+            timerSeconds,
+        )
         listOf(a, b).forEach { member ->
             execute("INSERT INTO conversation_participants (conversation_id, user_id, message_expiry_seconds) VALUES (?, ?, ?)", id, member, timerSeconds)
         }
@@ -73,14 +78,20 @@ class DataRetentionIntegrationTest {
     ): UUID {
         val id = UUID.randomUUID()
         execute(
-            "INSERT INTO messages (id, conversation_id, sender_user_id, body, message_type, media_asset_id, created_at) " +
-                "VALUES (?, ?, ?, 'hello', ?, ?, now() - make_interval(days => ?))",
+            // SEC-7 (#11): a user message carries its expiry from the conversation's timer when it was sent (V190).
+            "INSERT INTO messages (id, conversation_id, sender_user_id, body, message_type, media_asset_id, created_at, expires_at) " +
+                "VALUES (?, ?, ?, 'hello', ?, ?, now() - make_interval(days => ?), " +
+                "CASE WHEN ? = 'user' THEN now() - make_interval(days => ?) + " +
+                "(SELECT make_interval(secs => c.message_expiry_seconds) FROM conversations c WHERE c.id = ?) END)",
             id,
             chat,
             sender,
             type,
             photo,
             ageDays.toInt(),
+            type,
+            ageDays.toInt(),
+            chat,
         )
         return id
     }

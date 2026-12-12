@@ -2,11 +2,20 @@ package com.pynapli.server.messaging
 
 /**
  * Hides expired `user` messages from delivery while leaving the rows intact for moderation/legal
- * retention (MESSAGING_SPEC). The two bind params are the same effective expiry-seconds value (null
- * = no timer). System messages never expire from view, so the timer-change history stays legible.
+ * retention (MESSAGING_SPEC). SEC-7 (#11): the expiry is stamped on the message when it is sent
+ * (`expires_at`, V190), so nothing that happens later (the setter leaving, an unmatch, a timer turned
+ * off) brings a disappeared message back. No bind params. System messages never expire from view, so
+ * the timer-change history stays legible.
  */
 internal const val MESSAGE_EXPIRY_FILTER =
-    "(? IS NULL OR message_type <> 'user' OR created_at > now() - make_interval(secs => ?))"
+    "(message_type <> 'user' OR expires_at IS NULL OR expires_at > now())"
+
+/**
+ * SEC-7 (#11): the `expires_at` value for a user message sent now in the conversation bound to the
+ * single `?`: now plus the conversation's timer, or NULL when it has none.
+ */
+internal const val MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE =
+    "(SELECT now() + make_interval(secs => c.message_expiry_seconds) FROM conversations c WHERE c.id = ?)"
 
 /**
  * SELECT columns for per-recipient media reveal. Correlated subqueries avoid `media_assets` vs

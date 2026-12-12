@@ -23,9 +23,10 @@ internal fun Connection.insertMessage(
             moderation_status,
             body_fingerprint,
             safety_reason,
-            client_idempotency_key
+            client_idempotency_key,
+            expires_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, $MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE)
         RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
         """.trimIndent(),
     ).use { statement ->
@@ -37,6 +38,7 @@ internal fun Connection.insertMessage(
         statement.setString(6, bodyFingerprint)
         statement.setString(7, safetyReason)
         statement.setString(8, clientIdempotencyKey)
+        statement.setObject(9, conversationId) // SEC-7 (#11): expires_at from the conversation's timer
         statement.executeQuery().use { rs ->
             rs.next()
             rs.toMessageRecord(
@@ -166,9 +168,9 @@ internal fun Connection.insertMediaMessage(
         """
         INSERT INTO messages (
             id, conversation_id, sender_user_id, body, moderation_status, body_fingerprint, safety_reason,
-            media_asset_id, client_idempotency_key
+            media_asset_id, client_idempotency_key, expires_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, $MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE)
         RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
         """.trimIndent(),
     ).use { statement ->
@@ -181,6 +183,7 @@ internal fun Connection.insertMediaMessage(
         statement.setString(7, safetyReason)
         statement.setObject(8, mediaAssetId)
         statement.setString(9, clientIdempotencyKey)
+        statement.setObject(10, conversationId) // SEC-7 (#11): expires_at from the conversation's timer
         statement.executeQuery().use { rs ->
             rs.next()
             val deliveryStatus =

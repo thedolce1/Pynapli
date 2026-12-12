@@ -315,6 +315,7 @@ internal suspend fun DataSource.setMessagingConversationExpiry(
                     connection.rollback()
                     return@withContext null
                 }
+                connection.refreshConversationExpiry(conversationId)
                 val systemMessage = connection.insertSystemMessage(messageIdFactory(), userId, conversationId, systemMessageBody)
                 // A system notice is a visible message too: it ends a match's rail item for both.
                 connection.consumeMatchInInbox(conversationId, senderUserId = userId)
