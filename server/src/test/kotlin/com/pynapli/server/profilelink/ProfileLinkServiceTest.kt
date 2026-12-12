@@ -209,7 +209,7 @@ class ProfileLinkServiceTest {
     /** SEC-5 (#43): at most three pending outgoing invites; incoming ones never count. */
     @Test
     fun pendingOutgoingInvitesAreCappedAtThree() =
-        runBlocking {
+        runBlocking<Unit> {
             val requester = uuid(210)
             val targets = (211..214).map { uuid(it) }
             val inviter = uuid(215)
@@ -293,7 +293,7 @@ class ProfileLinkServiceTest {
     /** SEC-5 (#43): a target who hid the requester gets the neutral refusal and no push. */
     @Test
     fun aTargetWhoHidTheRequesterCantBeInvited() =
-        runBlocking {
+        runBlocking<Unit> {
             val requester = uuid(230)
             val hider = uuid(231)
             val notifications = RecordingNotificationPublisher()

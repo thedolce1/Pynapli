@@ -206,11 +206,13 @@ private class GridPrecutKey(
 
 /**
  * Dense pre-cut. The keyset order is (tier, order bucket, tiebreak, id), where the order bucket is the
- * whole-km cell-to-cell distance for people who show distance and a location-independent pseudo-random
- * km for people who hide it (V95), and the tiebreak is md5 of the viewer-cell seed and the id. None of
+ * distance label's bucket of the cell-to-cell distance for people who show distance (V187: 1 km under
+ * 2 km, whole km to 10 km, then coarser steps) and a location-independent pseudo-random km for people who
+ * hide it (V95), and the tiebreak is md5 of the viewer-cell seed and the id. None of
  * these depends on who else is ranked, so they can be computed for a member without the rank's joins.
  *
- * A pass picks K, the km bucket of the n-th nearest home (a GiST nearest-first walk of n entries), and a
+ * A pass picks K, the km bucket of the n-th nearest home (a GiST nearest-first walk of n entries) snapped up
+ * to an order-bucket edge and at most the radius (100 km on a wide step), and a
  * key bound B = the n-th smallest (bucket, tiebreak) among homes and Travel points within K km + cell
  * slack (computed with no joins: [selectPrecut]), never above (K km, 0). The cut set C is everyone in
  * that scan with key below B, every boosted member in the radius, and every hidden-distance member in
@@ -232,9 +234,11 @@ private fun Connection.rankWithPrecut(
     seam: GridPrecutSeam,
 ): GridRankResult? {
     if (args.limit <= 0) return null
-    // The largest scan strictly inside the radius; on a 250/500 km step at most 100 km, which keeps the
-    // scan inside the uncapped 100 km part of the wide pre-filter.
-    val maxCutKm = (minOf(args.radiusMeters, CoarseLocation.WIDE_RADIUS_ABOVE_METERS + 1) - 1) / 1_000
+    // The largest scan: the radius edge itself (SEC-5 review #6: cuts are snapped up to order-bucket edges, so
+    // "strictly inside" never let the 2 km step or a cut snapped onto the radius run; a scan of the whole radius
+    // is still bounded by the key bound, and cutKm km + cell slack stays inside the padded pre-filter). On a
+    // 250/500 km step at most 100 km, which keeps the scan inside the uncapped 100 km part of the wide pre-filter.
+    val maxCutKm = minOf(args.radiusMeters, CoarseLocation.WIDE_RADIUS_ABOVE_METERS) / 1_000
     if (maxCutKm < 1) return null
     val cursor = args.cursor
     // Outsiders are never boosted; after a tier-2 cursor every outsider still to come is tier 2.
@@ -822,7 +826,7 @@ private fun Connection.runGridRank(
               )
         ),
         ranked_candidates AS (
-            -- L-08 order key: whole-km coarse bucket (or a distance-independent bucket when the
+            -- L-08 order key: the distance label's bucket (V187; or a distance-independent bucket when the
             -- candidate hides distance) + a stable pseudo-random tiebreak seeded by the viewer cell.
             SELECT bc.*,
                    pynapli_order_bucket_m(bc.show_distance, bc.distance_meters, ?, ?, bc.user_id) AS distance_bucket_meters,

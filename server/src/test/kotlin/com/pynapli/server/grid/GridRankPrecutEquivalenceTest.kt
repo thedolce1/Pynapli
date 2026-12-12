@@ -385,7 +385,8 @@ class GridRankPrecutEquivalenceTest :
             val window = assertCertified(who = travelViewer, limit = 128)
             val both = assertNotNull(window.rows.firstOrNull { it.userId == travelBoth }, "ranked at the travel point in the viewer's cell")
             assertTrue(both.visiting)
-            assertEquals(0, both.orderBucket)
+            // V187: a same-cell member who shows distance sorts in the "1 km" label bucket.
+            assertEquals(1_000, both.orderBucket)
             assertCertified(who = travelViewer, limit = 129, perViewer = true)
             val all = everyone(travelViewer).map { it.userId }
             assertFalse(travelInvisible in all, "not visible while travelling")
@@ -405,6 +406,15 @@ class GridRankPrecutEquivalenceTest :
             assertCertified(who = packedViewer, limit = 129, perViewer = true)
             val all = everyone(packedViewer)
             assertSameAsFull(who = packedViewer, limit = 129, perViewer = true, cursor = all[700].anchor())
+        }
+
+        // SEC-5 review #6: the cut snaps up to an order-bucket edge (2 km at least), so a cap strictly inside
+        // the radius sent every 2 km request to the full rank, in exactly the dense metros the cut is for.
+        "the 2 km step in a dense cluster is answered by the cut" {
+            val window = assertCertified(who = packedViewer, limit = 128, radiusMeters = 2_000)
+            assertEquals(2, window.cutKm)
+            assertTrue(assertNotNull(window.cutSize) < 1_000, "cut size ${window.cutSize}")
+            assertCertified(who = packedViewer, limit = 129, perViewer = true, radiusMeters = 2_000)
         }
 
         "a move or a boost committed between the cut and the rank leaves no holes (one snapshot)" {
