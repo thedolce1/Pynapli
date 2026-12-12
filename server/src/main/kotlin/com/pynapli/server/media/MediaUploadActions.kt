@@ -16,6 +16,8 @@ internal class MediaUploadActions(
     private val moderationEscalationPublisher: MediaModerationEscalationPublisher,
     private val rateLimitService: RateLimitService?,
     private val scanScope: MediaScanScope = MediaScanScope(),
+    // SEC-3: checks and re-encodes the uploaded bytes before anything is attached or moderated.
+    private val contentVerifier: MediaContentVerifier = MediaContentVerifier.NO_STORE,
     // Grid thumbnails (G2-2): told about each profile photo approved on upload. Best effort.
     private val profilePhotoApproved: ProfilePhotoApprovedListener? = null,
 ) {
@@ -54,10 +56,16 @@ internal class MediaUploadActions(
         val mediaAssetId = UUID.randomUUID()
         val destination =
             uploadSigner.createUploadDestination(
-                ownerUserId = ownerUserId,
-                mediaAssetId = mediaAssetId,
-                albumKind = albumKind,
-                contentType = contentType,
+                MediaUploadSpec(
+                    ownerUserId = ownerUserId,
+                    mediaAssetId = mediaAssetId,
+                    albumKind = albumKind,
+                    contentType = contentType,
+                    maxBytes = mediaType.maxMediaBytes(),
+                    // Images are re-encoded server-side from a private staging key; videos go to the
+                    // served key and are held for review (SEC-3).
+                    staged = mediaType == "image",
+                ),
             )
         val asset =
             repository.createAsset(
@@ -73,6 +81,7 @@ internal class MediaUploadActions(
                         pixelWidth = request.pixelWidth,
                         pixelHeight = request.pixelHeight,
                         intendedAlbumKind = albumKind,
+                        uploadObjectKey = destination.uploadObjectKey,
                     ),
                 assetIdFactory = { mediaAssetId },
             )
@@ -114,6 +123,11 @@ internal class MediaUploadActions(
         if (activeCount >= album.kind.mediaAlbumPhotoCap()) {
             throw MediaException("MEDIA_ALBUM_PHOTO_CAP_EXCEEDED")
         }
+        // SEC-3: the bytes are checked (signature, decode under the 24 MP guard) and re-encoded to a
+        // metadata-free JPEG at the served key BEFORE the item is attached or moderated, so Vision and
+        // every viewer only ever see the clean copy. A refused upload throws here and is never attached.
+        // Idempotent, so the retried-complete path below re-enters safely.
+        val contentOutcome = contentVerifier.verify(ownerUserId, mediaAssetId)
         // Once per asset, atomically, and only into the album kind the slot was opened for: a held
         // profile photo can't be re-completed into the (unscanned) private album to get approved.
         val item =
@@ -140,6 +154,12 @@ internal class MediaUploadActions(
 
                 is AlbumUploadCompletion.Attached -> completion.item
             }
+
+        // A video passed its container check but is never auto-approved: it stays held for a person.
+        if (contentOutcome == MediaContentOutcome.VIDEO_HELD) {
+            repository.markModerationScanned(ownerUserId, mediaAssetId)
+            return item.toDto(mediaAssetUrlResolver)
+        }
 
         // Moderation hook: a profile photo is approved or held for a person before discovery (never
         // auto-removed); private albums remain consent-gated, are scanned only when the scan scope

@@ -37,6 +37,7 @@ internal fun MediaAssetRecord.toDto(mediaAssetUrlResolver: MediaAssetUrlResolver
         createdAt = createdAt.toString(),
         updatedAt = updatedAt.toString(),
         // Authorized callers only: album items are returned after grant checks, so attaching a
-        // signed content URL here does not leak access. Null for local-dev (client builds it).
+        // signed content URL here does not leak access. Clients use only this URL (SEC-3: they never
+        // build one; local storage signs its route too).
         contentUrl = mediaAssetUrlResolver?.publicContentUrl(mediaAssetId),
     )

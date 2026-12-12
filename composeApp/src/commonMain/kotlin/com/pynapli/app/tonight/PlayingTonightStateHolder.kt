@@ -839,7 +839,7 @@ class ApiTonightRepository(
                         .map { asset ->
                             TonightPhotoOptionUi(
                                 assetId = asset.mediaAssetId,
-                                thumbnailUrl = asset.contentUrl ?: apiClient.mediaAssetContentUrl(asset.mediaAssetId),
+                                thumbnailUrl = asset.contentUrl,
                             )
                         },
                 )

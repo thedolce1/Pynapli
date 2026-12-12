@@ -39,7 +39,7 @@ class MediaRepositoryIntegrationTest {
         runBlocking {
             val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000301")
             val repository = JdbcMediaRepository(dataSource)
-            val cleanup = JdbcMediaCleanupRepository(dataSource)
+            val cleanup = JdbcMediaCleanupRepository(dataSource, RecordingPurgeDeleter())
             dataSource.insertUser(ownerId)
 
             val abandoned =
@@ -75,7 +75,7 @@ class MediaRepositoryIntegrationTest {
             // purge must not delete the row until the reconciler retired that object.
             val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000302")
             val repository = JdbcMediaRepository(dataSource)
-            val cleanup = JdbcMediaCleanupRepository(dataSource)
+            val cleanup = JdbcMediaCleanupRepository(dataSource, RecordingPurgeDeleter())
             dataSource.insertUser(ownerId)
             val rejected =
                 repository.createAsset(ownerId, sampleAssetCreate(ownerId, "rejected-card"), { UUID.fromString("20000000-0000-0000-0000-000000000311") })
@@ -113,6 +113,230 @@ class MediaRepositoryIntegrationTest {
             assertFalse(assetExists(rejected.mediaAssetId))
             assertFalse(assetExists(softDeleted.mediaAssetId))
         }
+
+    @Test
+    fun sec3PurgeDeletesEveryStorageObjectBeforeTheRowAndRetriesAFailedDelete() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000303")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val abandonedId = UUID.fromString("20000000-0000-0000-0000-000000000321")
+            val deletedId = UUID.fromString("20000000-0000-0000-0000-000000000322")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "staged-abandoned").copy(storageObjectKey = "media/$abandonedId", uploadObjectKey = "uploads/$abandonedId"),
+                { abandonedId },
+            )
+            repository.createAsset(ownerId, sampleAssetCreate(ownerId, "deleted").copy(storageObjectKey = "media/$deletedId"), { deletedId })
+            dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", deletedId)
+            val cutoff = Instant.now().plus(Duration.ofHours(1))
+
+            // Storage is down: nothing is removed, nothing is orphaned.
+            val failing = RecordingPurgeDeleter(succeed = false)
+            val held = JdbcMediaCleanupRepository(dataSource, failing).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertEquals(0, held.total)
+            assertTrue(assetExists(abandonedId))
+            assertTrue(assetExists(deletedId))
+
+            // Storage is back: every object goes, then the rows.
+            val deleter = RecordingPurgeDeleter()
+            val purged = JdbcMediaCleanupRepository(dataSource, deleter).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertEquals(1, purged.abandonedUploads)
+            assertEquals(1, purged.softDeletedAssets)
+            assertFalse(assetExists(abandonedId))
+            assertFalse(assetExists(deletedId))
+            assertEquals(
+                setOf("media/$abandonedId", "uploads/$abandonedId", "media/$deletedId"),
+                deleter.deletedKeys.toSet(),
+            )
+        }
+
+    @Test
+    fun sec3PurgeAlwaysDeletesTheStagingKeyOfAStagedRowEvenAfterItWasCleared() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000306")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000351")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "staged-verified").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+            // Verified and the staged original deleted: upload_object_key is cleared. A re-PUT through the
+            // still-valid signed URL could recreate uploads/{id} with nothing pointing at it.
+            assertTrue(repository.recordContentVerified(ownerId, id, "image/jpeg", 2_000, 640, 480))
+            assertTrue(repository.clearUploadObjectKey(id))
+            dataSource.execute("UPDATE media_assets SET deleted_at = now() WHERE id = ?", id)
+
+            val deleter = RecordingPurgeDeleter()
+            val cutoff = Instant.now().plus(Duration.ofHours(1))
+            val purged = JdbcMediaCleanupRepository(dataSource, deleter).purgeStaleAssets(cutoff, cutoff, cutoff)
+
+            assertEquals(1, purged.softDeletedAssets)
+            assertEquals(setOf("media/$id", "uploads/$id"), deleter.deletedKeys.toSet())
+        }
+
+    @Test
+    fun sec3PurgeKeepsAChatPhotoWhileItsMessageIsUnderAnOpenReportOrReview() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000307")
+            val reporterId = UUID.fromString("00000000-0000-0000-0000-000000000308")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            dataSource.insertUser(reporterId)
+            val reportedPhoto = UUID.fromString("20000000-0000-0000-0000-000000000361")
+            val reviewedPhoto = UUID.fromString("20000000-0000-0000-0000-000000000362")
+            repository.createAsset(ownerId, sampleAssetCreate(ownerId, "reported").copy(storageObjectKey = "media/$reportedPhoto"), { reportedPhoto })
+            repository.createAsset(ownerId, sampleAssetCreate(ownerId, "reviewed").copy(storageObjectKey = "media/$reviewedPhoto"), { reviewedPhoto })
+            val chat = UUID.randomUUID()
+            dataSource.update("INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'direct', 'grid', ?)", chat, ownerId)
+            val reportedMessage = UUID.randomUUID()
+            val reviewedMessage = UUID.randomUUID()
+            listOf(reportedMessage to reportedPhoto, reviewedMessage to reviewedPhoto).forEach { (message, photo) ->
+                dataSource.update(
+                    "INSERT INTO messages (id, conversation_id, sender_user_id, body, message_type, media_asset_id) VALUES (?, ?, ?, 'hi', 'user', ?)",
+                    message,
+                    chat,
+                    ownerId,
+                    photo,
+                )
+            }
+            val report = UUID.randomUUID()
+            dataSource.update(
+                "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, target_id, category, status) " +
+                    "VALUES (?, ?, ?, 'message', ?, 'harassment_or_threats', 'open')",
+                report,
+                reporterId,
+                ownerId,
+                reportedMessage.toString(),
+            )
+            dataSource.update(
+                "INSERT INTO message_review_queue (id, message_id, sender_user_id, conversation_id, reason, status) " +
+                    "VALUES (?, ?, ?, ?, 'link_first_message', 'open')",
+                UUID.randomUUID(),
+                reviewedMessage,
+                ownerId,
+                chat,
+            )
+            // The sender deletes the photos (or the account): both rows are soft-deleted past retention.
+            dataSource.update("UPDATE media_assets SET deleted_at = now() WHERE id IN (?, ?)", reportedPhoto, reviewedPhoto)
+            val cutoff = Instant.now().plus(Duration.ofHours(1))
+
+            val held = RecordingPurgeDeleter()
+            JdbcMediaCleanupRepository(dataSource, held).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertTrue(held.deletedKeys.isEmpty(), "evidence under an open report or review must keep its bytes")
+
+            // The holds end: now the bytes go (the rows stay for their messages).
+            dataSource.update("UPDATE safety_reports SET status = 'resolved' WHERE id = ?", report)
+            dataSource.update("UPDATE message_review_queue SET status = 'released' WHERE message_id = ?", reviewedMessage)
+            val released = RecordingPurgeDeleter()
+            JdbcMediaCleanupRepository(dataSource, released).purgeStaleAssets(cutoff, cutoff, cutoff)
+            assertEquals(setOf("media/$reportedPhoto", "media/$reviewedPhoto"), released.deletedKeys.toSet())
+            assertTrue(assetExists(reportedPhoto))
+        }
+
+    @Test
+    fun sec3AStagedImageCanOnlyBeApprovedOnceItsCleanCopyIsRecorded() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000304")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000331")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "staged").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+            repository.markAssetUploaded(ownerId, id)
+
+            assertNull(repository.markAssetReadyApproved(ownerId, id), "an unverified staged image must never be approved")
+
+            assertTrue(repository.recordContentVerified(ownerId, id, "image/jpeg", 2_000, 640, 480))
+            val approved = assertNotNull(repository.markAssetReadyApproved(ownerId, id))
+            assertEquals("approved", approved.moderationStatus)
+            assertEquals("image/jpeg", approved.contentType)
+            assertEquals(2_000L, approved.byteSize)
+            // A retried record changes nothing.
+            assertFalse(repository.recordContentVerified(ownerId, id, "image/png", 9, 1, 1))
+        }
+
+    @Test
+    fun sec3OnlyOneContentCheckHoldsARowAndAStaleClaimCanBeTakenOver() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000309")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000371")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "claimed").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+
+            assertTrue(repository.claimContentCheck(ownerId, id))
+            assertFalse(repository.claimContentCheck(ownerId, id), "a second concurrent check must not run")
+            assertFalse(repository.claimContentCheck(UUID.randomUUID(), id), "only the owner's check claims")
+
+            assertTrue(repository.releaseContentCheck(id))
+            assertTrue(repository.claimContentCheck(ownerId, id), "a released claim can be taken again")
+
+            // A crashed check: its claim goes stale after five minutes.
+            dataSource.execute("UPDATE media_assets SET content_check_started_at = now() - interval '6 minutes' WHERE id = ?", id)
+            assertTrue(repository.claimContentCheck(ownerId, id))
+
+            assertTrue(repository.recordContentVerified(ownerId, id, "image/jpeg", 2_000, 640, 480))
+            assertTrue(repository.releaseContentCheck(id))
+            assertFalse(repository.claimContentCheck(ownerId, id), "a verified row is never checked again")
+        }
+
+    @Test
+    fun sec3ARefusedUploadIsRemovedAndNeverApprovable() =
+        runBlocking {
+            val ownerId = UUID.fromString("00000000-0000-0000-0000-000000000305")
+            val repository = JdbcMediaRepository(dataSource)
+            dataSource.insertUser(ownerId)
+            val id = UUID.fromString("20000000-0000-0000-0000-000000000341")
+            repository.createAsset(
+                ownerId,
+                sampleAssetCreate(ownerId, "refused").copy(storageObjectKey = "media/$id", uploadObjectKey = "uploads/$id"),
+                { id },
+            )
+
+            assertTrue(repository.markContentRejected(ownerId, id))
+            val row = assertNotNull(repository.findContentCheck(ownerId, id))
+            assertEquals("failed", row.processingStatus)
+            assertEquals("removed", row.moderationStatus)
+            assertNull(repository.markAssetReadyApproved(ownerId, id))
+        }
+
+    private class RecordingPurgeDeleter(
+        private val succeed: Boolean = true,
+    ) : MediaObjectDeleter {
+        val deletedKeys = mutableListOf<String>()
+
+        override suspend fun delete(
+            storageProvider: String,
+            storageBucket: String,
+            storageObjectKey: String,
+            mediaAssetId: UUID,
+        ): Boolean {
+            if (succeed) deletedKeys += storageObjectKey
+            return succeed
+        }
+    }
+
+    private fun DataSource.update(
+        sql: String,
+        vararg params: Any,
+    ) {
+        connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
 
     private fun DataSource.execute(
         sql: String,

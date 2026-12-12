@@ -11,10 +11,14 @@ import java.time.Duration
 import java.util.UUID
 
 /**
- * Deletes one stored media object. Album media is expired by bucket lifecycle rules; this exists for
- * objects the app must remove on its own schedule (verification selfies, see PhotoVerificationService).
+ * Deletes one stored media object: verification selfies on their retention schedule
+ * (PhotoVerificationService), and since SEC-3 every object of a purged media row (original, staged
+ * upload) in [JdbcMediaCleanupRepository] plus the staged upload once its clean copy exists.
  */
 interface MediaObjectDeleter {
+    /** False for a provider this deleter can't reach (its objects are left to bucket lifecycle rules). */
+    fun supports(storageProvider: String): Boolean = true
+
     /** True when the object is gone afterwards (including when it was already missing). */
     suspend fun delete(
         storageProvider: String,
@@ -34,13 +38,15 @@ class GcsMediaObjectDeleter(
     private val httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
     private val requestTimeout: Duration = Duration.ofSeconds(10),
 ) : MediaObjectDeleter {
+    override fun supports(storageProvider: String): Boolean = storageProvider.equals("gcs", ignoreCase = true)
+
     override suspend fun delete(
         storageProvider: String,
         storageBucket: String,
         storageObjectKey: String,
         mediaAssetId: UUID,
     ): Boolean {
-        if (!storageProvider.equals("gcs", ignoreCase = true)) return false
+        if (!supports(storageProvider)) return false
         return withContext(Dispatchers.IO) {
             runCatching {
                 val signed =
@@ -74,7 +80,10 @@ class GcsMediaObjectDeleter(
     }
 }
 
-/** Local/test storage: removes the stored file. */
+/**
+ * Local/test storage: the staged-upload key removes only the staged file (the clean copy stays);
+ * any other key removes every file of the asset.
+ */
 class LocalMediaObjectDeleter(
     private val storage: LocalMediaUploadStorage,
 ) : MediaObjectDeleter {
@@ -85,7 +94,11 @@ class LocalMediaObjectDeleter(
         mediaAssetId: UUID,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            storage.deleteUpload(mediaAssetId)
+            if (storageObjectKey == mediaUploadObjectKey(mediaAssetId)) {
+                storage.deleteStaged(mediaAssetId)
+            } else {
+                storage.deleteUpload(mediaAssetId)
+            }
             true
         }
 }

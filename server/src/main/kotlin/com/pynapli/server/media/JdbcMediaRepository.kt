@@ -5,7 +5,36 @@ import javax.sql.DataSource
 
 class JdbcMediaRepository(
     private val dataSource: DataSource,
-) : MediaRepository {
+) : MediaRepository,
+    MediaContentCheckRepository {
+    override suspend fun findContentCheck(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): MediaContentCheckRow? = dataSource.findMediaContentCheck(ownerUserId, mediaAssetId)
+
+    override suspend fun recordContentVerified(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+        contentType: String,
+        byteSize: Long,
+        pixelWidth: Int?,
+        pixelHeight: Int?,
+    ): Boolean = dataSource.recordMediaContentVerified(ownerUserId, mediaAssetId, contentType, byteSize, pixelWidth, pixelHeight)
+
+    override suspend fun markContentRejected(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): Boolean = dataSource.markMediaContentRejected(ownerUserId, mediaAssetId)
+
+    override suspend fun clearUploadObjectKey(mediaAssetId: UUID): Boolean = dataSource.clearMediaUploadObjectKey(mediaAssetId)
+
+    override suspend fun claimContentCheck(
+        ownerUserId: UUID,
+        mediaAssetId: UUID,
+    ): Boolean = dataSource.claimMediaContentCheck(ownerUserId, mediaAssetId)
+
+    override suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean = dataSource.releaseMediaContentCheck(mediaAssetId)
+
     override suspend fun ensureAlbum(
         ownerUserId: UUID,
         kind: String,

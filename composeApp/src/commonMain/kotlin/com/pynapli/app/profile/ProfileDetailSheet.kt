@@ -101,6 +101,9 @@ fun ProfileDetailSheet(
         // Wide windows show the peek as a right-anchored inspector so the grid or
         // conversation behind stays visible (WEB_PWA_GAMEPLAN.md W2.2).
         widePresentation = PynapliWideSheetPresentation.SidePanel,
+        // SEC-3 finding 47: profile photos and the private-album preview stay out of screenshots,
+        // recordings and the recents thumbnail (Android FLAG_SECURE; a deterrent elsewhere).
+        secure = true,
     ) {
         ProfileDetailContent(
             state = state,

@@ -43,6 +43,4 @@ interface MediaApi {
     suspend fun listOwnPrivateAlbumGrants(): AppResult<MediaAlbumGrantsResponseDto>
 
     suspend fun revokePrivateAlbumAccess(granteeUserId: String): AppResult<MediaAlbumGrantDto>
-
-    fun mediaAssetContentUrl(mediaAssetId: String): String
 }

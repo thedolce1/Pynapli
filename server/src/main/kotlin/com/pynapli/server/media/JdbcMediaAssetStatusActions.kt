@@ -36,6 +36,8 @@ internal suspend fun DataSource.markMediaAssetReadyApproved(
                 moderationStatus = "approved",
                 allowedProcessingStatuses = listOf("uploaded", "processing", "ready"),
                 allowedModerationStatuses = listOf("pending", "approved"),
+                // SEC-3: a staged image is never approved (so never served) before its clean copy exists.
+                requireVerifiedContent = true,
             )
         }
     }
@@ -64,6 +66,7 @@ private fun Connection.updateMediaAssetStatus(
     moderationStatus: String?,
     allowedProcessingStatuses: List<String>,
     allowedModerationStatuses: List<String>,
+    requireVerifiedContent: Boolean = false,
 ): MediaAssetRecord? {
     val moderationSetClause = moderationStatus?.let { "moderation_status = ?," }.orEmpty()
     val moderationFilter =
@@ -84,6 +87,7 @@ private fun Connection.updateMediaAssetStatus(
           AND deleted_at IS NULL
           AND processing_status = ANY(?::text[])
           $moderationFilter
+          ${if (requireVerifiedContent) "AND (NOT content_check_required OR content_verified_at IS NOT NULL)" else ""}
         RETURNING id,
                   owner_user_id,
                   media_type,

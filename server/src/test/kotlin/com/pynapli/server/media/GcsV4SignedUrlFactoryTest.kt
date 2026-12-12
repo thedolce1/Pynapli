@@ -127,15 +127,71 @@ class GcsV4SignedUrlFactoryTest {
                     contentType = "image/jpeg",
                 )
 
-        assertTrue(destination.uploadUrl.contains("X-Goog-SignedHeaders=host%3Bx-goog-if-generation-match"), destination.uploadUrl)
+        assertTrue(
+            destination.uploadUrl.contains("X-Goog-SignedHeaders=content-type%3Bhost%3Bx-goog-content-length-range%3Bx-goog-if-generation-match"),
+            destination.uploadUrl,
+        )
         assertEquals("0", destination.uploadHeaders["x-goog-if-generation-match"])
         assertEquals("image/jpeg", destination.uploadHeaders["Content-Type"])
         assertTrue(
-            verifies(destination.uploadUrl, canonicalHeaders = "host:storage.googleapis.com\nx-goog-if-generation-match:0\n", signedHeaders = "host;x-goog-if-generation-match"),
-            "the signature must cover the precondition header",
+            verifies(
+                destination.uploadUrl,
+                canonicalHeaders =
+                    "content-type:image/jpeg\nhost:storage.googleapis.com\n" +
+                        "x-goog-content-length-range:1,${com.pynapli.shared.network.dto.MEDIA_IMAGE_MAX_BYTES}\nx-goog-if-generation-match:0\n",
+                signedHeaders = "content-type;host;x-goog-content-length-range;x-goog-if-generation-match",
+            ),
+            "the signature must cover the precondition, content type and size range",
         )
-        // A client that drops the header no longer matches the signature.
+        // A client that drops the headers no longer matches the signature.
         assertTrue(!verifies(destination.uploadUrl, canonicalHeaders = "host:storage.googleapis.com\n", signedHeaders = "host"))
+    }
+
+    @Test
+    fun sec3UploadUrlBindsContentTypeAndSizeRangeAndStagesImagesOffTheServedKey() {
+        val assetId = java.util.UUID.fromString("30000000-0000-0000-0000-000000000002")
+        val destination =
+            GcsV4MediaUploadSigner(storageBucket = "pynapli-prod-media", signedUrlFactory = factory())
+                .createUploadDestination(
+                    MediaUploadSpec(
+                        ownerUserId = java.util.UUID.randomUUID(),
+                        mediaAssetId = assetId,
+                        albumKind = "private",
+                        contentType = "image/png",
+                        maxBytes = 1_000,
+                        staged = true,
+                    ),
+                )
+
+        assertEquals("image/png", destination.uploadHeaders["Content-Type"])
+        assertEquals("1,1000", destination.uploadHeaders["x-goog-content-length-range"])
+        // The PUT goes to the private staging key; the row keeps the served key.
+        assertTrue(destination.uploadUrl.contains("/pynapli-prod-media/uploads/$assetId?"), destination.uploadUrl)
+        assertEquals("uploads/$assetId", destination.uploadObjectKey)
+        assertEquals("media/$assetId", destination.storageObjectKey)
+        val signed = "content-type;host;x-goog-content-length-range;x-goog-if-generation-match"
+        assertTrue(
+            verifies(
+                destination.uploadUrl,
+                canonicalHeaders = "content-type:image/png\nhost:storage.googleapis.com\nx-goog-content-length-range:1,1000\nx-goog-if-generation-match:0\n",
+                signedHeaders = signed,
+            ),
+        )
+        // Another Content-Type (text/html) or a wider size range no longer matches the signature.
+        assertTrue(
+            !verifies(
+                destination.uploadUrl,
+                canonicalHeaders = "content-type:text/html\nhost:storage.googleapis.com\nx-goog-content-length-range:1,1000\nx-goog-if-generation-match:0\n",
+                signedHeaders = signed,
+            ),
+        )
+        assertTrue(
+            !verifies(
+                destination.uploadUrl,
+                canonicalHeaders = "content-type:image/png\nhost:storage.googleapis.com\nx-goog-content-length-range:1,999999999\nx-goog-if-generation-match:0\n",
+                signedHeaders = signed,
+            ),
+        )
     }
 
     @Test

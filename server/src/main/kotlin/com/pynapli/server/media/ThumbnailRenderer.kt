@@ -78,6 +78,21 @@ class ThumbnailRenderer(
             )
         }
 
+    /**
+     * SEC-3: the clean copy that replaces an uploaded album or chat photo. Same decode rules as the
+     * renditions (JPEG/PNG by signature only, header-checked against [maxSourcePixels] before any pixel
+     * is decoded), at most [CLEAN_MAX_EDGE_PX] on the long side, orientation applied, and written with
+     * NO metadata: EXIF (GPS, camera, time), XMP, ICC and anything appended after the image (a
+     * polyglot's payload) never reach the output. Subsampled down to the target edge (headroom 1) so a
+     * 24 MP original costs ~1/4 of its pixels on the request path.
+     */
+    fun renderClean(original: ByteArray): RenderedThumbnail =
+        guarded(original) {
+            val orientation = ExifOrientation.read(original)
+            val decoded = decodeSubsampled(original, CLEAN_MAX_EDGE_PX, headroom = CLEAN_DECODE_HEADROOM)
+            sized(decoded, orientation, CLEAN_MAX_EDGE_PX, CLEAN_JPEG_QUALITY)
+        }
+
     private inline fun <T> guarded(
         original: ByteArray,
         block: () -> T,
@@ -178,6 +193,12 @@ class ThumbnailRenderer(
         // (subsampling factor = floor(longSide / (headroom * targetEdge)), at least 1).
         internal const val THUMBNAIL_DECODE_HEADROOM: Double = 2.0
         internal const val CARD_DECODE_HEADROOM: Double = 1.5
+
+        // SEC-3 clean copy: above the app's own uploads (crop 1080 px, picker decode 2048 px), so a
+        // normal photo is never scaled, only re-encoded.
+        const val CLEAN_MAX_EDGE_PX: Int = 2048
+        const val CLEAN_JPEG_QUALITY: Float = 0.9f
+        internal const val CLEAN_DECODE_HEADROOM: Double = 1.0
 
         /** "jpeg" or "png" from the leading signature bytes, else null (refused). */
         internal fun sourceFormat(bytes: ByteArray): String? {

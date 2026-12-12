@@ -76,6 +76,27 @@ class AccountLifecycleServiceTest {
         }
 
     @Test
+    fun sec3DeletingTheAccountDeletesItsExportArchives() =
+        runBlocking {
+            val userId = UUID.fromString("00000000-0000-0000-0000-000000000905")
+            val requestId = UUID.fromString("00000000-0000-0000-0000-000000000906")
+            // Another deleted account's archive is still queued (its storage delete keeps failing).
+            val otherUser = UUID.fromString("00000000-0000-0000-0000-000000000907")
+            val otherRequest = UUID.fromString("00000000-0000-0000-0000-000000000908")
+            val repository =
+                FakeAccountLifecycleRepository(
+                    archivesToPurge = mutableListOf(ExportArchiveRef(otherRequest, otherUser), ExportArchiveRef(requestId, userId)),
+                )
+            val storage = InMemoryExportStorage()
+
+            AccountLifecycleService(repository, exportStorage = storage).deleteAccount(userId, "DELETE")
+
+            // Only this account's archive is deleted inline; the backlog is the export worker's.
+            assertEquals(listOf(userId to requestId), storage.deleted)
+            assertEquals(listOf(requestId), repository.archiveDeleted)
+        }
+
+    @Test
     fun downloadExportReturnsReadyArchiveForTheLinkKey() =
         runBlocking {
             val archive = downloadService().downloadExport(READY_EXPORT_ID.toString(), LINK_KEY)
@@ -288,6 +309,16 @@ private class DeletionTestPresence(
 }
 
 private class InMemoryExportStorage : AccountExportStorage {
+    val deleted = mutableListOf<Pair<UUID, UUID>>()
+
+    override suspend fun delete(
+        userId: UUID,
+        requestId: UUID,
+    ): Boolean {
+        deleted += userId to requestId
+        return true
+    }
+
     override suspend fun store(
         userId: UUID,
         requestId: UUID,
@@ -310,7 +341,20 @@ private class FakeAccountLifecycleRepository(
     private val latestExport: AccountDataExportRecord? = null,
     // Runs inside deleteAccount (the presence test drops the member's surfaces here, as the deletion does).
     private val onDelete: () -> Unit = {},
+    private val archivesToPurge: MutableList<ExportArchiveRef> = mutableListOf(),
 ) : AccountLifecycleRepository {
+    val archiveDeleted = mutableListOf<UUID>()
+
+    override suspend fun exportArchivesToPurge(
+        limit: Int,
+        userId: UUID?,
+    ): List<ExportArchiveRef> = archivesToPurge.filter { userId == null || it.userId == userId }.take(limit)
+
+    override suspend fun markExportArchiveDeleted(requestId: UUID): Boolean {
+        archiveDeleted += requestId
+        return archivesToPurge.removeIf { it.requestId == requestId }
+    }
+
     var lastExportUserId: UUID? = null
         private set
     var lastDeletedUserId: UUID? = null
