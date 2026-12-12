@@ -329,4 +329,21 @@ class DataRetentionIntegrationTest {
             assertEquals(2, summary.notifications)
             assertEquals(1, count("SELECT COUNT(*) FROM notification_outbox WHERE status = 'pending'"), "never a pending one")
         }
+
+    /** SEC-7 (#14): device ledger rows go 12 months after they were written. */
+    @Test
+    fun deviceLedgerRowsArePrunedAfterTwelveMonths() =
+        runBlocking<Unit> {
+            val me = user("device@example.com")
+            execute(
+                "INSERT INTO account_device_links (device_hash, user_id, created_at) " +
+                    "VALUES ('old-key', ?, now() - interval '400 days'), ('new-key', ?, now() - interval '30 days')",
+                me,
+                me,
+            )
+
+            assertEquals(1, retention.runOnce().deviceLinks)
+            assertFalse(exists("SELECT 1 FROM account_device_links WHERE device_hash = 'old-key'"))
+            assertTrue(exists("SELECT 1 FROM account_device_links WHERE device_hash = 'new-key'"))
+        }
 }

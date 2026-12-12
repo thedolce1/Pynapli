@@ -52,6 +52,8 @@ import javax.sql.DataSource
  * - **Interest activity** (SEC-7 #13): profile views, flirts and likes ([interestActivityGrace] after they
  *   last happened). The feed already hid them by age; now the rows go.
  * - **Handled notifications** (sent, skipped or failed) [notificationGrace] after they were queued.
+ * - **Device ledger** (`account_device_links`, SEC-7 #14) rows [deviceLedgerGrace] (12 months, the RT-5 D4
+ *   deletion-fingerprint window) after they were written, deleted accounts' included.
  *
  * Every step deletes in batches of [batchSize] so a backlog never holds long locks.
  */
@@ -67,6 +69,7 @@ class DataRetentionService(
     private val travelGrace: Duration = Duration.ofDays(30),
     private val interestActivityGrace: Duration = Duration.ofDays(90),
     private val notificationGrace: Duration = Duration.ofDays(90),
+    private val deviceLedgerGrace: Duration = Duration.ofDays(365),
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -87,6 +90,7 @@ class DataRetentionService(
                         repeatBatches { it.deleteBatch(SCRUB_OLD_TRAVEL_POINTS, travelGrace.seconds) },
                 interestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_INTEREST_ACTIVITY, interestActivityGrace.seconds) },
                 notifications = repeatBatches { it.deleteBatch(DELETE_OLD_NOTIFICATIONS, notificationGrace.seconds) },
+                deviceLinks = repeatBatches { it.deleteBatch(DELETE_OLD_DEVICE_LINKS, deviceLedgerGrace.seconds) },
             )
         }
 
@@ -341,6 +345,16 @@ class DataRetentionService(
             )
             """.trimIndent()
 
+        val DELETE_OLD_DEVICE_LINKS =
+            """
+            DELETE FROM account_device_links
+            WHERE (device_hash, user_id) IN (
+                SELECT device_hash, user_id FROM account_device_links
+                WHERE created_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
         val CLEAR_OLD_RTDN_PAYLOADS =
             """
             UPDATE play_store_rtdn_events
@@ -373,11 +387,12 @@ data class DataRetentionSummary(
     val travelPoints: Int = 0,
     val interestActivity: Int = 0,
     val notifications: Int = 0,
+    val deviceLinks: Int = 0,
 ) {
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
             psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens + travelTrips + travelPoints +
-            interestActivity + notifications
+            interestActivity + notifications + deviceLinks
 
     // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
     fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
@@ -406,7 +421,7 @@ class DataRetentionWorker(
                                     "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} " +
                                         "pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} " +
                                         "psyncDecisionSessions={} rotatedSessionKeys={} " +
-                                        "travelTrips={} travelPoints={} interestActivity={} notifications={}",
+                                        "travelTrips={} travelPoints={} interestActivity={} notifications={} deviceLinks={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -420,6 +435,7 @@ class DataRetentionWorker(
                                     summary.travelPoints,
                                     summary.interestActivity,
                                     summary.notifications,
+                                    summary.deviceLinks, // a count, never a device key
                                 )
                             }
                         }

@@ -68,6 +68,14 @@ class ContactBlockTokens(
         value: String,
     ): ByteArray = hmacBytes(targetKeySpec, "deletion-seal:$kind:$value")
 
+    /**
+     * SEC-7 (#14): what the account-farm ledger (`account_device_links.device_hash`) stores for a sign-up's
+     * device id: HMAC-SHA256(K2, "device-ledger:" + [deviceId]). Before, a bare SHA-256 of a predictable
+     * device id, which anyone holding the raw id could link. Its own prefix, so it never equals any other
+     * K2 token. Never returned by an API, never logged.
+     */
+    fun deviceLedgerKey(deviceId: String): String = hmac(targetKeySpec, "device-ledger:$deviceId")
+
     private fun hmacBytes(
         key: SecretKeySpec,
         value: String,

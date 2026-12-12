@@ -350,6 +350,7 @@ class AuthServiceTest {
                     repository,
                     deviceFarmRepository = ledger,
                     deviceRiskSignalPublisher = publisher,
+                    deviceLedgerKey = LEDGER_TOKENS::deviceLedgerKey,
                 )
 
             // First three accounts on the same device stay under the threshold (4).
@@ -363,6 +364,38 @@ class AuthServiceTest {
             assertEquals(1, publisher.signals.size)
             assertEquals(4, publisher.signals.single().distinctAccountCount)
             assertEquals(24L, publisher.signals.single().windowHours)
+        }
+
+    /** SEC-7 (#14): the ledger holds a K2-keyed code, never the raw id or its bare SHA-256. */
+    @Test
+    fun theDeviceLedgerStoresAKeyedCodeNotABareHash() =
+        runBlocking<Unit> {
+            val ledger = InMemoryDeviceFarmRepository()
+            val repository = InMemoryAuthRepository()
+            val service =
+                AuthService(
+                    repository,
+                    deviceFarmRepository = ledger,
+                    deviceLedgerKey = LEDGER_TOKENS::deviceLedgerKey,
+                )
+
+            signup(service, repository, email = "keyed@example.com", deviceId = "device-123")
+
+            val stored = ledger.storedHashes().single()
+            assertEquals(LEDGER_TOKENS.deviceLedgerKey("device-123"), stored)
+            assertTrue(stored != "device-123" && stored != com.pynapli.server.auth.security.Sha256.hash("device-123"))
+        }
+
+    @Test
+    fun withoutALedgerKeyNothingIsRecorded() =
+        runBlocking<Unit> {
+            val ledger = InMemoryDeviceFarmRepository()
+            val repository = InMemoryAuthRepository()
+            val service = AuthService(repository, deviceFarmRepository = ledger)
+
+            signup(service, repository, email = "unkeyed@example.com", deviceId = "device-123")
+
+            assertTrue(ledger.storedHashes().isEmpty())
         }
 
     @Test
@@ -392,6 +425,7 @@ class AuthServiceTest {
                     repository,
                     deviceFarmRepository = ledger,
                     deviceRiskSignalPublisher = publisher,
+                    deviceLedgerKey = LEDGER_TOKENS::deviceLedgerKey,
                 )
 
             repeat(6) { index -> signup(service, repository, email = "nodevice$index@example.com", deviceId = null) }
@@ -573,6 +607,10 @@ private data class SignupProfile(
     val privacyAccepted: Boolean,
 )
 
+private val LEDGER_TOKENS =
+    com.pynapli.server.contactblocks.ContactBlockTokens
+        .localDevelopment()
+
 private class InMemoryDeviceFarmRepository : DeviceFarmRepository {
     private data class Link(
         val deviceHash: String,
@@ -581,6 +619,8 @@ private class InMemoryDeviceFarmRepository : DeviceFarmRepository {
     )
 
     private val links = mutableListOf<Link>()
+
+    fun storedHashes(): List<String> = links.map { it.deviceHash }
 
     override suspend fun linkDeviceToAccount(
         deviceHash: String,

@@ -262,6 +262,7 @@ internal fun buildCoreDependencies(
             repository = JdbcAuthRepository(database.dataSource),
             rateLimitService = rateLimitService,
             deviceFarmRepository = JdbcDeviceFarmRepository(database.dataSource),
+            deviceLedgerKey = contactBlockTokens::deviceLedgerKey,
             deviceRiskSignalPublisher = riskService,
             productMetrics = productMetrics,
             revocationRelay = redisCache.realtimeRelay,
