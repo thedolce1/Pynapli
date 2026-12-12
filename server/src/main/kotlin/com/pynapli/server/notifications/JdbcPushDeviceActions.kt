@@ -111,14 +111,13 @@ internal class JdbcPushDeviceActions(
                     WHERE user_id = ?
                       AND disabled_at IS NULL
                       AND notifications_enabled = true
-                      AND (
-                          session_id IS NULL
-                          OR EXISTS (
-                              SELECT 1 FROM user_sessions s
-                              WHERE s.id = push_devices.session_id
-                                AND s.revoked_at IS NULL
-                                AND s.refresh_expires_at > now()
-                          )
+                      -- SEC-7 (#6): only a device bound to a live session. No NULL branch: a device without
+                      -- a session (legacy, or one whose session was purged) never receives (V189).
+                      AND EXISTS (
+                          SELECT 1 FROM user_sessions s
+                          WHERE s.id = push_devices.session_id
+                            AND s.revoked_at IS NULL
+                            AND s.refresh_expires_at > now()
                       )
                     ORDER BY last_seen_at DESC, id ASC
                     """.trimIndent(),

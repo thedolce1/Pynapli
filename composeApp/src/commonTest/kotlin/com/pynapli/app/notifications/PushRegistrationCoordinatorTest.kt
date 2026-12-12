@@ -133,6 +133,23 @@ class PushRegistrationCoordinatorTest {
             assertEquals(null, store.currentSnapshot())
         }
 
+    /** SEC-7 (#7): signing out and back in as the same person registers again, rebinding the server's session. */
+    @Test
+    fun signingOutAndBackInRegistersAgainEvenWhenNothingElseChanged() =
+        runTest {
+            val repository = FakePushDeviceRegistrationRepository()
+            val store = InMemoryPushRegistrationStore()
+            val coordinator = coordinator(repository = repository, store = store)
+
+            coordinator.syncAuthenticatedDevice("user-1", AppSettings())
+            // Signed out without a successful unregister (iOS, or Android offline).
+            coordinator.syncAuthenticatedDevice(null, AppSettings())
+            assertEquals(null, store.currentSnapshot())
+            coordinator.syncAuthenticatedDevice("user-1", AppSettings())
+
+            assertEquals(2, repository.registered.size)
+        }
+
     private fun coordinator(
         tokenProvider: PushTokenProvider = StaticPushTokenProvider("local-dev-token-1234567890"),
         repository: FakePushDeviceRegistrationRepository,

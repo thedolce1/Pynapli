@@ -46,14 +46,12 @@ internal class JdbcNotificationPreferencesActions(
                            COUNT(pd.id) FILTER (
                                WHERE pd.disabled_at IS NULL
                                  AND pd.notifications_enabled = true
-                                 AND (
-                                     pd.session_id IS NULL
-                                     OR EXISTS (
-                                         SELECT 1 FROM user_sessions s
-                                         WHERE s.id = pd.session_id
-                                           AND s.revoked_at IS NULL
-                                           AND s.refresh_expires_at > now()
-                                     )
+                                 -- SEC-7 (#6): the same live-session rule as delivery, no NULL branch.
+                                 AND EXISTS (
+                                     SELECT 1 FROM user_sessions s
+                                     WHERE s.id = pd.session_id
+                                       AND s.revoked_at IS NULL
+                                       AND s.refresh_expires_at > now()
                                  )
                            ) AS active_device_count
                     FROM notification_preferences np

@@ -14,6 +14,7 @@ import com.pynapli.server.notifications.NotificationPublisher
 import com.pynapli.server.notifications.NotificationRepository
 import com.pynapli.server.notifications.NotificationService
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.insertLiveSession
 import com.pynapli.shared.network.dto.LikeBackRequestDto
 import com.pynapli.shared.network.dto.RegisterPushDeviceRequestDto
 import com.pynapli.shared.network.dto.SwipeAction
@@ -184,7 +185,11 @@ class MatchSideEffectOutboxIntegrationTest :
                 val notifications = OutboxWriteFailingNotificationRepository(JdbcNotificationRepository(dataSource))
                 val notificationService = NotificationService(notifications)
                 // b needs a push device, or the enqueue skips before ever writing.
-                notificationService.registerPushDevice(b, RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-test-token-for-b"))
+                notificationService.registerPushDevice(
+                    b,
+                    RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-test-token-for-b"),
+                    dataSource.insertLiveSession(b),
+                )
                 val activity =
                     ActivityService(
                         JdbcActivityRepository(
