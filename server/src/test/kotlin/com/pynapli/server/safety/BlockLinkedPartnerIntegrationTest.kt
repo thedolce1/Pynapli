@@ -210,7 +210,14 @@ class BlockLinkedPartnerIntegrationTest {
                 alexBlocks.await()
 
                 assertEquals(setOf(alex, jo), blockedByTom())
-                assertEquals(setOf(tom, kim), service().listBlocks(alex).blocks.map { UUID.fromString(it.blockedUserId) }.toSet())
+                assertEquals(
+                    setOf(tom, kim),
+                    service()
+                        .listBlocks(alex)
+                        .blocks
+                        .map { UUID.fromString(it.blockedUserId) }
+                        .toSet(),
+                )
             }
             assertEquals(jo, links.getSummary(alex).current?.otherUserId, "neither couple's own link is touched")
             assertEquals(kim, links.getSummary(tom).current?.otherUserId)
