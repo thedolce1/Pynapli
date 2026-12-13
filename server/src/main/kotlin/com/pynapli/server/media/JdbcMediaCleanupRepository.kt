@@ -258,7 +258,9 @@ class JdbcMediaCleanupRepository(
               AND NOT EXISTS (
                     SELECT 1 FROM safety_reports r
                     WHERE r.target_type = 'media'
-                      AND r.target_id = a.id::text
+                      AND lower(r.target_id) = a.id::text
+                      -- Only a report naming the photo's owner holds it: an arbitrary report can't pin a stranger's bytes.
+                      AND r.reported_user_id = a.owner_user_id
                       AND r.status IN ('open', 'under_review')
                   )
             ORDER BY a.storage_purge_attempted_at NULLS FIRST, a.id

@@ -1479,6 +1479,8 @@ class MessagingRepositoryIntegrationTest {
             fun fileReport(
                 targetType: String,
                 targetId: UUID,
+                reportedUser: UUID = sender,
+                targetText: String = targetId.toString(),
             ): UUID {
                 val reportId = UUID.randomUUID()
                 dataSource.exec(
@@ -1486,9 +1488,9 @@ class MessagingRepositoryIntegrationTest {
                         "VALUES (?, ?, ?, ?, ?, 'harassment_or_threats', 'open')",
                     reportId,
                     recipient,
-                    sender,
+                    reportedUser,
                     targetType,
-                    targetId.toString(),
+                    targetText,
                 )
                 return reportId
             }
@@ -1512,12 +1514,18 @@ class MessagingRepositoryIntegrationTest {
             val inAlbum = sendPhoto(albumAsset)
             val plain = sendPhoto(plainAsset)
             val mediaReported = sendPhoto(mediaReportedAsset)
+            val spoofedAsset = UUID.fromString("00000000-0000-0000-0000-0000000008bb")
+            val spoofed = sendPhoto(spoofedAsset)
+            val bystander = UUID.fromString("00000000-0000-0000-0000-0000000008bc")
+            dataSource.insertUserWithProfile(bystander, "Bystander")
             val messageReport = fileReport("message", reported)
             dataSource.placeInPrivateAlbum(sender, albumAsset)
 
-            listOf(reported, inAlbum, plain, mediaReported).forEach { assertNotNull(repository.deleteOwnMessage(sender, it)) }
-            // Filed after the delete (a client that cached the asset id): the sweep still holds it.
-            val mediaReport = fileReport("media", mediaReportedAsset)
+            listOf(reported, inAlbum, plain, mediaReported, spoofed).forEach { assertNotNull(repository.deleteOwnMessage(sender, it)) }
+            // Filed after the delete (a client that cached the asset id), id in upper case: the sweep still holds it.
+            val mediaReport = fileReport("media", mediaReportedAsset, targetText = mediaReportedAsset.toString().uppercase())
+            // A media report naming someone other than the owner can't pin a stranger's bytes.
+            fileReport("media", spoofedAsset, reportedUser = bystander)
 
             assertNotNull(dataSource.mediaAssetDeletedAt(reportedAsset), "a reported photo is soft-deleted with its message")
             assertNull(dataSource.mediaAssetDeletedAt(albumAsset), "an album placement holds the asset")
@@ -1528,6 +1536,7 @@ class MessagingRepositoryIntegrationTest {
             assertEquals(false, dataSource.mediaAssetStoragePurged(reportedAsset), "an open message report keeps the bytes")
             assertEquals(false, dataSource.mediaAssetStoragePurged(mediaReportedAsset), "an open media report keeps the bytes")
             assertEquals(true, dataSource.mediaAssetStoragePurged(plainAsset), "nothing held it: purged")
+            assertEquals(true, dataSource.mediaAssetStoragePurged(spoofedAsset), "a report naming another user holds nothing")
             assertEquals(false, dataSource.mediaAssetStoragePurged(albumAsset), "a live album photo is never purged")
 
             dataSource.exec("UPDATE safety_reports SET status = 'resolved' WHERE id = ?", messageReport)
