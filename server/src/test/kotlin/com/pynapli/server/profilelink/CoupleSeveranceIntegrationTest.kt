@@ -1,5 +1,6 @@
 package com.pynapli.server.profilelink
 
+import com.pynapli.server.activity.ActivityRequestFixtures.seedOpenPartnerChatInvite
 import com.pynapli.server.activity.ActivityRequestFixtures.seedPsyncInvite
 import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.activity.JdbcActivityRepository
@@ -192,8 +193,8 @@ class CoupleSeveranceIntegrationTest {
             val psyncInvite = dataSource.seedPsyncInvite(initiator = alex, invitee = jo)
             activity.recordPsyncSessionEvent(recipientUserId = jo, actorUserId = alex, eventType = "psync_invite", sessionId = psyncInvite)
             activity.recordPsyncSessionEvent(jo, alex, "psync_recap", UUID.randomUUID())
-            val conversationId = messaging().alexSamThreadWithJoInvited()
-            activity.recordPartnerChatInvite(inviterUserId = alex, inviteeUserId = jo, conversationId = UUID.fromString(conversationId))
+            val conversationId = dataSource.seedOpenPartnerChatInvite(inviter = alex, invitee = jo)
+            activity.recordPartnerChatInvite(inviterUserId = alex, inviteeUserId = jo, conversationId = conversationId)
             val before = activity.listActivity(jo, tabText = "requests").items.map { it.type }.toSet()
             assertEquals(setOf("tonight_invite", "psync_invite", "psync_recap", "partner_chat_invite"), before)
 

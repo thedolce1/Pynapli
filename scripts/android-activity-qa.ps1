@@ -216,7 +216,7 @@ BEGIN
     -- or proposed session at a time, so close anything the viewer or Noa already had open first.
     UPDATE tonight_sessions
     SET status = 'ended', ended_at = now()
-    WHERE status IN ('proposed', 'active')
+    WHERE status IN ('proposed', 'scheduled', 'active')
       AND id IN (SELECT session_id FROM tonight_session_participants WHERE user_id IN (viewer_id, noa_id));
     DELETE FROM tonight_sessions WHERE id = '00000000-0000-0000-0000-000000009717'::uuid;
 
@@ -531,8 +531,9 @@ Tap-ActivityTabText "Requests"
 $tonightRowXml = (Wait-ForAnyText @("Open Tonight") 20).Xml
 Assert-TextPresent $tonightRowXml "asked you to play tonight together" "Requests (Tonight invite row)"
 Tap-Text "Open Tonight"
-$tonightXml = (Wait-ForAnyText @("invited you") 30).Xml
+$tonightXml = (Wait-ForAnyText @("Approve") 30).Xml
 Assert-TextPresent $tonightXml "Decline" "Tonight (pending proposal)"
+Assert-TextPresent $tonightXml "invited you" "Tonight (pending proposal)"
 $script:Screenshots.tonightFromRequests = Save-Screen "06c_tonight_from_requests"
 Tap-Text "Decline"
 Wait-ForAnyText @("Start a session") 20 | Out-Null
