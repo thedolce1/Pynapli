@@ -46,6 +46,9 @@ class JdbcBlockRepository(
                 // UPDATE), in one id-ordered statement with the blocker's rows: two couples blocking each other with
                 // the flag at once otherwise each hold their own link and wait on the other's (40P01). The lock is
                 // held to commit, so an unlink in flight is waited for and none can start before the second row.
+                // Pending invites between the pair end first, as in block(): the same invites-then-links order as a
+                // plain block running against this one (blockAndSever repeats it as a no-op).
+                endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
                 val partnerStillLinked = partner != null && lockActiveLinksOfAndBetween(blockerUserId, blockedUserId, partner)
                 val record = blockAndSever(blockerUserId, blockedUserId, reason, UUID::randomUUID)
                 // BlockService already dropped a partner the blocker can't see; the same SEC-7 path as the main row,
