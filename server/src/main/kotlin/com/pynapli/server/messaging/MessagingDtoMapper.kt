@@ -141,9 +141,9 @@ internal class MessagingDtoMapper(
             deletedAt = record.deletedAt?.toString(),
             messageType = record.messageType,
             mediaAssetId = mediaAssetId?.toString(),
-            mediaContentType = record.mediaContentType,
-            mediaWidth = record.mediaWidth,
-            mediaHeight = record.mediaHeight,
+            mediaContentType = record.mediaContentType?.takeIf { mediaAssetId != null },
+            mediaWidth = record.mediaWidth?.takeIf { mediaAssetId != null },
+            mediaHeight = record.mediaHeight?.takeIf { mediaAssetId != null },
             // The sender always sees their own photo; recipients only after a consent-tap reveal.
             mediaRevealed = record.mediaRevealedByViewer || record.senderUserId == viewerUserId,
             mediaUrl =
