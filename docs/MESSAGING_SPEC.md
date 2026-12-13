@@ -248,6 +248,12 @@ answered on its own (`partner_chat_invites` already allowed one open invite per 
   24-hour cooldown for that partner in that thread; re-inviting is refused with
   `PARTNER_INVITE_COOLDOWN`. The read mark tells the inviter's client
   (`ConversationDto.ownPartnerInviteCoolingDown`) to hide the manual Invite button meanwhile.
+- **Leaving ends your invites (AC-6 fix).** When the invited partner leaves the thread from the invited
+  seat, or the inviter leaves (by hand or through an unmatch), every open invite between them in that
+  thread is resolved in the leave's transaction as the unlink does: `partner_status = 'declined'`,
+  `resolved_at = now()`, no third-party decline. When the inviter leaves, the invitee's `invited` seat is
+  declined too, so the thread leaves their inbox and their Activity Requests row and badge go at once.
+  As a decline by the invited partner it starts the 24-hour cooldown above for that partner in that thread.
 - Blocks, `RISK_RESTRICTED` and the switch to a group conversation work per invite exactly as for a
   single invite; declining one invite leaves any other open invite untouched. A person a block hides
   the thread from cannot accept, approve or decline in it.

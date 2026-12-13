@@ -440,7 +440,8 @@ badge never disagree:
 - `album_request`: listed while the request is pending, approved or denied (a canceled request or one whose
   private album was deleted is gone); badges only while pending.
 - `album_granted`: while the grant is unrevoked and the private album exists.
-- `partner_chat_invite`: while the invite is open (`resolved_at` null, partner status pending). A re-invite
+- `partner_chat_invite`: while the invite is open (`resolved_at` null, partner status pending). Answering,
+  an unlink, or the invitee or inviter leaving the thread resolves it (MESSAGING_SPEC). A re-invite
   brings the same row back unseen and recent.
 - `psync_invite`: while the invitee has not answered and the session has not lapsed (invited/configuring,
   unexpired).

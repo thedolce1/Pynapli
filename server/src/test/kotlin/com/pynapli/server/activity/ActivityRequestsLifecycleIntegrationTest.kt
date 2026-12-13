@@ -15,6 +15,8 @@ import com.pynapli.server.activity.ActivityRequestFixtures.seedPsyncInvite
 import com.pynapli.server.activity.ActivityRequestFixtures.sessionMetadata
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.grid.insertDiscoverableUser
+import com.pynapli.server.messaging.JdbcMessagingRepository
+import com.pynapli.server.messaging.PartnerInviteResult
 import com.pynapli.server.profilelink.JdbcProfileLinkRepository
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.subscriptions.EntitlementPolicy
@@ -285,6 +287,55 @@ class ActivityRequestsLifecycleIntegrationTest {
             assertTrue(links.unlinkCurrent(alex))
             assertTrue(requests(jo).isEmpty(), "the unlink resolves the invite (SEC-7)")
             assertEquals(0, activity.getActivitySummary(jo).badgeCount)
+        }
+
+    @Test
+    fun aPartnerChatInviteLeavesWhenTheInviteeOrTheInviterLeavesTheThread() =
+        runBlocking<Unit> {
+            val chats = JdbcMessagingRepository(dataSource, contactBlockTokens = ContactBlockTokens.localDevelopment())
+
+            suspend fun threadWithJoInvited(third: UUID): UUID {
+                val conversationId = chats.getOrCreateDirectConversation(alex, third, origin = "grid")!!.conversationId
+                assertTrue(chats.inviteLinkedPartner(alex, conversationId, jo) is PartnerInviteResult.Invited)
+                assertTrue(repository.recordPartnerChatInvite(alex, jo, conversationId))
+                assertEquals(conversationId.toString(), requests(jo).single().conversationId)
+                assertEquals(1, activity.getActivitySummary(jo).partnerInviteCount)
+                return conversationId
+            }
+
+            fun seat(
+                conversationId: UUID,
+                userId: UUID,
+            ): String? =
+                dataSource.fixtureScalar(
+                    "SELECT invitation_status FROM conversation_participants WHERE conversation_id = ? AND user_id = ?",
+                    conversationId,
+                    userId,
+                )
+
+            fun openInvites(conversationId: UUID): String? =
+                dataSource.fixtureScalar(
+                    "SELECT count(*) FROM partner_chat_invites WHERE thread_id = ? AND resolved_at IS NULL",
+                    conversationId,
+                )
+
+            // Jo walks out of the invited seat: the invite is resolved with it.
+            val inviteeLeft = threadWithJoInvited(sam)
+            assertTrue(chats.leaveConversation(jo, inviteeLeft))
+            assertTrue(requests(jo).isEmpty(), "the invitee left the thread")
+            assertEquals(0, activity.getActivitySummary(jo).partnerInviteCount)
+            assertEquals("0", openInvites(inviteeLeft))
+            assertEquals("left", seat(inviteeLeft, jo))
+
+            // Alex, who invited Jo, leaves: the invite ends and Jo's invited seat is declined.
+            val inviterLeft = threadWithJoInvited(kim)
+            assertEquals("invited", seat(inviterLeft, jo))
+            assertTrue(chats.leaveConversation(alex, inviterLeft))
+            assertTrue(requests(jo).isEmpty(), "the inviter left the thread")
+            assertEquals(0, activity.getActivitySummary(jo).badgeCount)
+            assertEquals("0", openInvites(inviterLeft))
+            assertEquals("declined", seat(inviterLeft, jo), "Jo is no longer invited into a thread Alex left")
+            assertEquals("active", seat(inviterLeft, kim), "Kim stays")
         }
 
     @Test
