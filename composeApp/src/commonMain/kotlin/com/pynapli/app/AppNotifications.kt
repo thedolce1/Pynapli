@@ -137,6 +137,7 @@ private fun ActivityEventDto.activityNotificationBody(): String =
         "album_granted" -> "shared their private album"
         "partner_chat_invite" -> "sent a chat invite"
         "psync_invite" -> "invited you to Psync"
+        "tonight_invite" -> "asked you to play tonight together"
         else -> "new activity"
     }
 
@@ -169,6 +170,7 @@ private fun anonymousActivityBody(type: String?): String =
         "album_granted" -> "Someone shared their private album"
         "partner_chat_invite" -> "You have a chat invite"
         "psync_invite" -> "You're invited to Psync"
+        "tonight_invite" -> "You have a Playing Tonight invite"
         else -> "Open Activity"
     }
 
@@ -182,10 +184,8 @@ private fun activityTabFor(type: String): ActivityTabUi =
         "album_granted",
         "partner_chat_invite",
         "psync_invite",
-        "psync_started",
         "psync_recap",
-        "psync_expired",
-        "playing_tonight",
+        "tonight_invite",
         -> ActivityTabUi.Requests
         else -> ActivityTabUi.Flirts
     }

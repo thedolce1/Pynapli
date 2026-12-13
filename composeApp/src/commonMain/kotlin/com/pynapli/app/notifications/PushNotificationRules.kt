@@ -33,8 +33,8 @@ object PushNotificationRules {
      * (ActivityStateHolder.banners fires only when the newest badge time rises; push kind `like` is event
      * type `swipe_like`). Their OS notification is skipped in the foreground, so one flirt is one alert
      * (A24), as on Tinder and Grindr. Everything else still posts: `match` and `profile_view` are not
-     * badge types so they never banner, and safety, Playing Tonight, Psync session and partner-link pushes
-     * have no banner; an unknown kind fails open. Keep in step with BADGE_EVENT_TYPES.
+     * badge types so they never banner, and safety, other Playing Tonight, Psync session and partner-link
+     * pushes have no banner; an unknown kind fails open. Keep in step with BADGE_EVENT_TYPES.
      */
     private val bannerCoveredKinds =
         setOf(
@@ -46,6 +46,8 @@ object PushNotificationRules {
             "album_granted",
             "partner_chat_invite",
             "psync_invite",
+            // AC-6 (plan AC-9): a partner's Tonight proposal is a Requests badge row now, so its banner covers it.
+            "tonight_invite",
         )
 
     private val safetyKinds =

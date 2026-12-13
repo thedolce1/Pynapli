@@ -48,6 +48,8 @@ fun ActivityScreen(
     onOpenPartnerChatInvite: (String) -> Unit = {},
     onOpenPsync: (String) -> Unit = {},
     onOpenProfile: (ActivityEventDto) -> Unit = {},
+    // AC-6 (plan AC-9): a partner's Tonight proposal row opens the Tonight surface (Approve / Decline there).
+    onOpenTonight: () -> Unit = {},
     // AC-7 (A20): a Requests row's X. The shell passes its long-lived scope's launch so the delayed dismiss
     // outlives this screen; the default uses this screen's scope (the holder still commits when it is cancelled).
     onRemoveFromActivity: ((String) -> Unit)? = null,
@@ -88,6 +90,7 @@ fun ActivityScreen(
         onOpenMatch = onOpenMatch,
         onOpenPartnerChatInvite = onOpenPartnerChatInvite,
         onOpenPsync = onOpenPsync,
+        onOpenTonight = onOpenTonight,
         onLikeBack = { item -> scope.launch { stateHolder.likeBack(item) } },
         likedBackEventIds = state.likedBackEventIds,
         onLoadMore = { scope.launch { stateHolder.loadMore() } },
@@ -111,6 +114,7 @@ private fun ActivityScreenContent(
     onOpenMatch: (ActivityEventDto) -> Unit,
     onOpenPartnerChatInvite: (String) -> Unit,
     onOpenPsync: (String) -> Unit,
+    onOpenTonight: () -> Unit,
     onLikeBack: (ActivityEventDto) -> Unit,
     likedBackEventIds: Set<String>,
     onLoadMore: () -> Unit,
@@ -228,6 +232,7 @@ private fun ActivityScreenContent(
                                     onOpenMatch = onOpenMatch,
                                     onOpenPartnerChatInvite = onOpenPartnerChatInvite,
                                     onOpenPsync = onOpenPsync,
+                                    onOpenTonight = onOpenTonight,
                                     onLikeBack = onLikeBack,
                                     likedBackEventIds = likedBackEventIds,
                                     onRemoveEvent = onRemoveEvent,

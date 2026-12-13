@@ -106,6 +106,7 @@ internal fun ActivityPrimaryAction(
     onLikeBack: (ActivityEventDto) -> Unit,
     likedBackEventIds: Set<String>,
     onOpenProfile: (ActivityEventDto) -> Unit,
+    onOpenTonight: () -> Unit,
 ) {
     when (item.type) {
         "album_granted" -> {
@@ -187,7 +188,6 @@ internal fun ActivityPrimaryAction(
         }
 
         "psync_invite",
-        "psync_started",
         "psync_recap",
         -> {
             val sessionId = item.psyncSessionId
@@ -203,6 +203,21 @@ internal fun ActivityPrimaryAction(
                     modifier = Modifier.handCursor(enabled = sessionId != null),
                 ) {
                     Text(text = if (item.type == "psync_recap") "See recap" else "Open Psync", maxLines = 1)
+                }
+            }
+        }
+
+        "tonight_invite" -> {
+            // AC-6 (plan AC-9): the partner's proposal is answered on the Tonight surface (Approve / Decline there);
+            // the server lists the row only until it is answered.
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+            ) {
+                Button(onClick = onOpenTonight, modifier = Modifier.handCursor()) {
+                    Text(text = "Open Tonight", maxLines = 1)
                 }
             }
         }
