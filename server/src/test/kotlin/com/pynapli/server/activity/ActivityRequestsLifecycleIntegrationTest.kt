@@ -98,8 +98,7 @@ class ActivityRequestsLifecycleIntegrationTest {
 
     private suspend fun all(userId: UUID): List<ActivityEventDto> = activity.listActivity(userId, tabText = "all").items
 
-    private suspend fun proposeTogether(): UUID =
-        UUID.fromString(tonight().propose(alex, ProposeTonightSessionRequestDto(mode = "together", intent = "together")).id)
+    private suspend fun proposeTogether(): UUID = UUID.fromString(tonight().propose(alex, ProposeTonightSessionRequestDto(mode = "together", intent = "together")).id)
 
     private suspend fun assertNoTonightInvite(why: String) {
         assertTrue(requests(jo).none { it.type == "tonight_invite" }, "$why: the row is gone")
@@ -382,7 +381,12 @@ class ActivityRequestsLifecycleIntegrationTest {
             repository.recordPartnerChatInvite(alex, jo, openConversation)
 
             assertEquals(listOf("partner_chat_invite"), all(jo).map { it.type }, "tab=all lists only the open invite")
-            val exported = ActivityFeedExport(activity).rowsFor(jo).rows.map { it.jsonObject.getValue("type").jsonPrimitive.content }
+            val exported =
+                ActivityFeedExport(activity).rowsFor(jo).rows.map {
+                    it.jsonObject
+                        .getValue("type")
+                        .jsonPrimitive.content
+                }
             assertEquals(listOf("partner_chat_invite"), exported, "the export is what the app shows")
             assertEquals(1, activity.getActivitySummary(jo).badgeCount)
         }

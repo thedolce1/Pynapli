@@ -688,6 +688,7 @@ class ActivityRepositoryIntegrationTest {
                         com.pynapli.server.contactblocks.ContactBlockTokens
                             .localDevelopment(),
                 )
+
             suspend fun source(): String? = repository.listActivity(ActivityFeedQuery(recipient, setOf("flirt"), 10, null)).single().source
 
             repository.recordFlirt(sender, recipient, "playing_tonight")

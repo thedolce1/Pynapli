@@ -405,6 +405,7 @@ class DataRetentionIntegrationTest {
                     "psync_expired",
                     "tonight_invite",
                 )
+
             fun insert(
                 type: String,
                 actor: UUID,

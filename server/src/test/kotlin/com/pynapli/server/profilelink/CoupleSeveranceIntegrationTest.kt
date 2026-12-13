@@ -195,7 +195,12 @@ class CoupleSeveranceIntegrationTest {
             activity.recordPsyncSessionEvent(jo, alex, "psync_recap", UUID.randomUUID())
             val conversationId = dataSource.seedOpenPartnerChatInvite(inviter = alex, invitee = jo)
             activity.recordPartnerChatInvite(inviterUserId = alex, inviteeUserId = jo, conversationId = conversationId)
-            val before = activity.listActivity(jo, tabText = "requests").items.map { it.type }.toSet()
+            val before =
+                activity
+                    .listActivity(jo, tabText = "requests")
+                    .items
+                    .map { it.type }
+                    .toSet()
             assertEquals(setOf("tonight_invite", "psync_invite", "psync_recap", "partner_chat_invite"), before)
 
             assertEquals(true, links.unlinkCurrent(alex))
