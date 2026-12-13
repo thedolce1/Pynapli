@@ -4,6 +4,7 @@ import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.profilelink.endPendingLinkInvitesBetween
 import com.pynapli.server.profilelink.lockActiveLinksOfAndBetween
+import com.pynapli.server.profilelink.lockPendingLinkInvitesBetween
 import com.pynapli.server.profilelink.severActiveLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,6 +50,8 @@ class JdbcBlockRepository(
                 // Pending invites between the pair end first, as in block(): the same invites-then-links order as a
                 // plain block running against this one (blockAndSever repeats it as a no-op).
                 endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
+                // The blocker–partner invites too, locked but left pending: they end only if the second block happens.
+                if (partner != null) lockPendingLinkInvitesBetween(blockerUserId, partner)
                 val partnerStillLinked = partner != null && lockActiveLinksOfAndBetween(blockerUserId, blockedUserId, partner)
                 val record = blockAndSever(blockerUserId, blockedUserId, reason, UUID::randomUUID)
                 // BlockService already dropped a partner the blocker can't see; the same SEC-7 path as the main row,

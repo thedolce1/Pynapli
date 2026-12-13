@@ -151,6 +151,33 @@ internal fun Connection.endPendingLinkInvitesBetween(
     }
 }
 
+/**
+ * MC-2 (M14): locks, without changing them, the pending link invites between [userIdA] and [userIdB], in id
+ * order. A flagged block takes these before its link locks, so a plain block by the partner (which ends those
+ * invites first, then locks its own links) can't wait on it from the other side (40P01).
+ */
+internal fun Connection.lockPendingLinkInvitesBetween(
+    userIdA: UUID,
+    userIdB: UUID,
+) {
+    prepareStatement(
+        """
+        SELECT id FROM user_profile_links
+        WHERE status = 'pending'
+          AND unlinked_at IS NULL
+          AND ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?))
+        ORDER BY id
+        FOR UPDATE
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userIdA)
+        statement.setObject(2, userIdB)
+        statement.setObject(3, userIdB)
+        statement.setObject(4, userIdA)
+        statement.executeQuery().use { rows -> while (rows.next()) Unit }
+    }
+}
+
 private data class LockedLinkRow(
     val id: UUID,
     val userId: UUID,
