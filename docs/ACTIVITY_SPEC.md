@@ -589,8 +589,8 @@ Do not aggregate:
 - The album-request lookup has its own index (V194): the Requests tab on a 5k-view seed went from 95.8 ms to 1.8 ms.
 - The reveal window is planned with its bound values on every run (`prepareThreshold` 0 on that statement only):
   0.3 ms, against about 10 ms for Postgres's generic plan, which grows with the account's popularity.
-- Measured and not changed: an always-typed feed query with a row-comparison cursor was within about 1 ms of
-  today's SQL on every tab, and a partial copy of V174 cannot serve the reveal window.
+- Measured and not changed: an always-typed feed query with a row-comparison cursor was at most 1.6 ms from
+  today's SQL on any tab, and a partial copy of V174 cannot serve the reveal window.
 
 ## Retention Windows
 
