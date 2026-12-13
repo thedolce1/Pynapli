@@ -23,6 +23,7 @@ import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.safety.JdbcHiddenProfileRepository
 import com.pynapli.server.swipe.JdbcSwipeRepository
 import com.pynapli.server.swipe.SwipeService
+import com.pynapli.server.testsupport.insertLiveSession
 import com.pynapli.server.tonight.JdbcTonightFeedRepository
 import com.pynapli.server.tonight.TonightFeedService
 import kotlinx.coroutines.CoroutineScope
@@ -155,11 +156,13 @@ internal class ContactBlockTestGraph(
     fun registerPushDevice(userId: UUID) {
         dataSource.connection.use { connection ->
             connection
-                .prepareStatement("INSERT INTO push_devices (id, user_id, platform, device_token) VALUES (?, ?, 'android', ?)")
-                .use { statement ->
+                .prepareStatement(
+                    "INSERT INTO push_devices (id, user_id, platform, device_token, session_id) VALUES (?, ?, 'android', ?, ?)",
+                ).use { statement ->
                     statement.setObject(1, UUID.randomUUID())
                     statement.setObject(2, userId)
                     statement.setString(3, "test-device-$userId")
+                    statement.setObject(4, dataSource.insertLiveSession(userId))
                     statement.executeUpdate()
                 }
         }

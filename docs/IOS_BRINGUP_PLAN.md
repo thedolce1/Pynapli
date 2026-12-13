@@ -347,6 +347,33 @@ final class LocationBridge: NSObject, CLLocationManagerDelegate {
 The watch above and this bridge can share one `CLLocationManager`; keep the watch's fixes going to
 `foregroundLocationFix` and only the one-shot's to `locationFixDelivered`.
 
+### 4b. SEC-7 privacy steps (required before TestFlight)
+
+The Kotlin side is written (SEC-7, 2026-12-12, not yet compiled: there is no Mac). The Swift side is
+required, not optional:
+
+- **Privacy cover on app switch.** In the `SceneDelegate` (or the SwiftUI `scenePhase` handler), put an
+  opaque cover view (brand colour + logo, no app content) over the window on
+  `sceneWillResignActive` and remove it on `sceneDidBecomeActive`, so the app-switcher snapshot never
+  shows a profile, a chat or a photo.
+- **Screen capture blur.** `IosPynapliEntry.shared.screenSecurity` (`IosScreenSecurity`) reports whether
+  a sensitive screen (chat photo, private album, profile photos) is showing through
+  `onSensitiveScreenChanged` / `isSensitiveScreenShown`. Observe
+  `UIScreen.capturedDidChangeNotification` and blur or cover the window while
+  `UIScreen.main.isCaptured` (iOS 17+: the scene's `traitCollection.sceneCaptureState`) and a sensitive
+  screen is shown. iOS can't block screenshots; this covers recording and mirroring.
+- **Check the database location on a device.** `IosPynapliDatabaseFactory` opens `pynapli.db` in
+  `Application Support/pynapli-private`, excluded from iCloud/iTunes backup and protected
+  `NSFileProtectionCompleteUntilFirstUserAuthentication`. On the first device run, confirm with
+  `URLResourceValues.isExcludedFromBackup` and the file's protection attribute that both hold for the
+  DB and its `-wal`/`-shm` files.
+- **Pending sign-up is in memory on iOS** (`InMemoryPendingSignupStore`): the plaintext DB never holds the
+  sign-up token, so an app killed mid-sign-up restarts at the email step. Move it to the Keychain later
+  only if testers find that painful.
+- **Unregister push on sign-out** when APNs lands: give `IosAppGraph` a `beforeLogout` hook that calls the
+  unregister endpoint, as Android does. The server already ends a device's pushes when its session is
+  revoked (V189), so this is defence in depth.
+
 ### 5. StoreKit 2 (~2–3 days, can follow first release)
 Implement `StorePurchaseGateway` against StoreKit 2 and verify receipts server-side. The server
 already owns entitlement; this is the client half only. Shipping read-only first is legitimate — web

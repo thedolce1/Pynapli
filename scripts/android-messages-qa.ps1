@@ -109,6 +109,7 @@ function Reset-DevMessagesState {
         maya = Get-Sha256Base64Url "maya@pynapli.local"
         noa = Get-Sha256Base64Url "noa@pynapli.local"
         rae = Get-Sha256Base64Url "rae@pynapli.local"
+        jules = Get-Sha256Base64Url "jules@pynapli.local"
     }
 
     $sql = @"
@@ -120,6 +121,7 @@ DECLARE
     maya_id uuid;
     noa_id uuid;
     rae_id uuid;
+    jules_id uuid;
 BEGIN
     SELECT id INTO viewer_id FROM users WHERE email_hash = '$($hashes.viewer)';
     SELECT id INTO kai_id FROM users WHERE email_hash = '$($hashes.kai)';
@@ -127,8 +129,9 @@ BEGIN
     SELECT id INTO maya_id FROM users WHERE email_hash = '$($hashes.maya)';
     SELECT id INTO noa_id FROM users WHERE email_hash = '$($hashes.noa)';
     SELECT id INTO rae_id FROM users WHERE email_hash = '$($hashes.rae)';
+    SELECT id INTO jules_id FROM users WHERE email_hash = '$($hashes.jules)';
 
-    IF viewer_id IS NULL OR kai_id IS NULL OR alex_id IS NULL OR maya_id IS NULL OR noa_id IS NULL OR rae_id IS NULL THEN
+    IF viewer_id IS NULL OR kai_id IS NULL OR alex_id IS NULL OR maya_id IS NULL OR noa_id IS NULL OR rae_id IS NULL OR jules_id IS NULL THEN
         RAISE EXCEPTION 'Missing one or more dev users for Messages QA.';
     END IF;
 
@@ -154,12 +157,21 @@ BEGIN
         )
     );
 
+    -- SEC-7: a partner chat invite only counts between linked partners, so the invited-partner thread needs the
+    -- viewer linked to its inviter (Noa) for this run. Remove-DevMessagesLink drops it again when the run ends.
+    DELETE FROM user_profile_links
+    WHERE (user_id = viewer_id AND linked_user_id = noa_id) OR (user_id = noa_id AND linked_user_id = viewer_id);
+    INSERT INTO user_profile_links (id, user_id, linked_user_id, status, accepted_at)
+    VALUES
+        ('00000000-0000-0000-0000-000000009931'::uuid, viewer_id, noa_id, 'active', now() - interval '1 day'),
+        ('00000000-0000-0000-0000-000000009932'::uuid, noa_id, viewer_id, 'active', now() - interval '1 day');
+
     INSERT INTO conversations (id, kind, origin, created_by_user_id, created_at, updated_at)
     VALUES
         ('00000000-0000-0000-0000-000000009901'::uuid, 'direct', 'grid', kai_id, now() - interval '14 minutes', now() - interval '5 minutes'),
         ('00000000-0000-0000-0000-000000009902'::uuid, 'direct', 'swipe', viewer_id, now() - interval '13 minutes', now() - interval '8 minutes'),
-        ('00000000-0000-0000-0000-000000009903'::uuid, 'group', 'grid', noa_id, now() - interval '12 minutes', now() - interval '1 minutes'),
-        ('00000000-0000-0000-0000-000000009904'::uuid, 'group', 'grid', maya_id, now() - interval '11 minutes', now() - interval '2 minutes');
+        ('00000000-0000-0000-0000-000000009903'::uuid, 'group', 'grid', jules_id, now() - interval '12 minutes', now() - interval '1 minutes'),
+        ('00000000-0000-0000-0000-000000009904'::uuid, 'group', 'grid', noa_id, now() - interval '11 minutes', now() - interval '2 minutes');
 
     INSERT INTO direct_conversations (conversation_id, user_a_id, user_b_id, created_at)
     VALUES
@@ -184,18 +196,18 @@ BEGIN
         ('00000000-0000-0000-0000-000000009902'::uuid, viewer_id, 'member', now() - interval '13 minutes', NULL, now(), 'active', NULL, NULL, NULL),
         ('00000000-0000-0000-0000-000000009902'::uuid, alex_id, 'member', now() - interval '13 minutes', NULL, now(), 'active', NULL, NULL, NULL),
         ('00000000-0000-0000-0000-000000009903'::uuid, viewer_id, 'member', now() - interval '12 minutes', NULL, now(), 'active', NULL, NULL, NULL),
-        ('00000000-0000-0000-0000-000000009903'::uuid, noa_id, 'member', now() - interval '12 minutes', NULL, now(), 'active', NULL, NULL, NULL),
-        ('00000000-0000-0000-0000-000000009903'::uuid, rae_id, 'member', now() - interval '1 minutes', NULL, now(), 'invited', noa_id, now() - interval '1 minutes', now() - interval '1 minutes'),
-        ('00000000-0000-0000-0000-000000009904'::uuid, maya_id, 'member', now() - interval '11 minutes', NULL, now(), 'active', NULL, NULL, NULL),
+        ('00000000-0000-0000-0000-000000009903'::uuid, jules_id, 'member', now() - interval '12 minutes', NULL, now(), 'active', NULL, NULL, NULL),
+        ('00000000-0000-0000-0000-000000009903'::uuid, rae_id, 'member', now() - interval '1 minutes', NULL, now(), 'invited', jules_id, now() - interval '1 minutes', now() - interval '1 minutes'),
+        ('00000000-0000-0000-0000-000000009904'::uuid, noa_id, 'member', now() - interval '11 minutes', NULL, now(), 'active', NULL, NULL, NULL),
         ('00000000-0000-0000-0000-000000009904'::uuid, alex_id, 'member', now() - interval '10 minutes', NULL, now(), 'active', NULL, NULL, NULL),
-        ('00000000-0000-0000-0000-000000009904'::uuid, viewer_id, 'member', now() - interval '2 minutes', NULL, now(), 'invited', maya_id, now() - interval '2 minutes', NULL);
+        ('00000000-0000-0000-0000-000000009904'::uuid, viewer_id, 'member', now() - interval '2 minutes', NULL, now(), 'invited', noa_id, now() - interval '2 minutes', NULL);
 
     INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, created_at)
     VALUES
         ('00000000-0000-0000-0000-000000009911'::uuid, '00000000-0000-0000-0000-000000009901'::uuid, kai_id, 'See you tonight', 'visible', now() - interval '5 minutes'),
         ('00000000-0000-0000-0000-000000009912'::uuid, '00000000-0000-0000-0000-000000009902'::uuid, alex_id, 'Matched from swipe.', 'visible', now() - interval '8 minutes'),
-        ('00000000-0000-0000-0000-000000009913'::uuid, '00000000-0000-0000-0000-000000009903'::uuid, noa_id, 'Rae wants to join us.', 'visible', now() - interval '1 minutes'),
-        ('00000000-0000-0000-0000-000000009914'::uuid, '00000000-0000-0000-0000-000000009904'::uuid, maya_id, 'Join us when you are ready.', 'visible', now() - interval '2 minutes');
+        ('00000000-0000-0000-0000-000000009913'::uuid, '00000000-0000-0000-0000-000000009903'::uuid, jules_id, 'Rae wants to join us.', 'visible', now() - interval '1 minutes'),
+        ('00000000-0000-0000-0000-000000009914'::uuid, '00000000-0000-0000-0000-000000009904'::uuid, noa_id, 'Join us when you are ready.', 'visible', now() - interval '2 minutes');
 
     INSERT INTO partner_chat_invites (
         id,
@@ -208,14 +220,25 @@ BEGIN
         resolved_at
     )
     VALUES
-        ('00000000-0000-0000-0000-000000009921'::uuid, '00000000-0000-0000-0000-000000009903'::uuid, noa_id, rae_id, 'pending', 'accepted', now() - interval '1 minutes', NULL),
-        ('00000000-0000-0000-0000-000000009922'::uuid, '00000000-0000-0000-0000-000000009904'::uuid, maya_id, viewer_id, 'accepted', 'pending', now() - interval '2 minutes', NULL);
+        ('00000000-0000-0000-0000-000000009921'::uuid, '00000000-0000-0000-0000-000000009903'::uuid, jules_id, rae_id, 'pending', 'accepted', now() - interval '1 minutes', NULL),
+        ('00000000-0000-0000-0000-000000009922'::uuid, '00000000-0000-0000-0000-000000009904'::uuid, noa_id, viewer_id, 'accepted', 'pending', now() - interval '2 minutes', NULL);
 END
 `$`$;
 "@
 
     Invoke-DevSql $sql | Out-Null
     Write-Host "[ok] Seeded Messages QA conversations for dev@pynapli.local"
+}
+
+# The viewer is never linked in the shared dev seed (Activity QA reads its plan as its own), so the
+# temporary viewer-Noa link made by Reset-DevMessagesState is removed whether this run passes or fails.
+function Remove-DevMessagesLink {
+    if ($SkipSeed) { return }
+    try {
+        Invoke-DevSql "DELETE FROM user_profile_links WHERE id IN ('00000000-0000-0000-0000-000000009931'::uuid, '00000000-0000-0000-0000-000000009932'::uuid);" | Out-Null
+    } catch {
+        Write-Warning "Could not remove the Messages QA viewer link: $($_.Exception.Message)"
+    }
 }
 
 function Find-DebugApk {
@@ -389,6 +412,9 @@ if (-not $KeepAppData) {
     Invoke-Adb @("shell", "pm", "clear", $PackageName) | Out-Null
 }
 
+# Any failure past this point still drops the temporary viewer link (see Remove-DevMessagesLink).
+trap { Remove-DevMessagesLink; break }
+
 Start-App
 Complete-LoginIfNeeded
 
@@ -398,7 +424,7 @@ Assert-NoAppErrorText $gridXml "Grid after login"
 $script:Screenshots.gridAfterLogin = Save-Screen "02_grid_after_login"
 
 Tap-BottomNavText "Messages"
-Wait-ForAnyText @("Messages", "Noa, Rae", "Maya, Alex", "Kai") 45 | Out-Null
+Wait-ForAnyText @("Messages", "Jules, Rae", "Noa, Alex", "Kai") 45 | Out-Null
 $initialXml = Capture-MessagesStage "messagesInitial" "03_messages_initial"
 Assert-TextPresent $initialXml "Partner invite needs your approval" "Initial Messages"
 Assert-TextPresent $initialXml "You were invited to join this chat" "Initial Messages"
@@ -442,14 +468,14 @@ $messageDeletedXml = Capture-MessagesStage "messageDeleted" "06_messages_deleted
 Assert-TextPresent $messageDeletedXml "You deleted a message" "Message delete"
 
 Tap-Text "Back"
-Wait-ForAnyText @("Messages", "Noa, Rae") 30 | Out-Null
+Wait-ForAnyText @("Messages", "Jules, Rae") 30 | Out-Null
 
 Tap-Text "Accept"
 Wait-ForAnyText @("Rae wants to join us.") 30 | Out-Null
 $thirdPartyApprovedXml = Capture-MessagesStage "thirdPartyApproved" "07_messages_third_party_approved"
-Assert-TextPresent $thirdPartyApprovedXml "Maya, Alex" "Third-party approved Messages"
+Assert-TextPresent $thirdPartyApprovedXml "Noa, Alex" "Third-party approved Messages"
 
-Tap-Text "Maya, Alex"
+Tap-Text "Noa, Alex"
 # RT-1 (red team R1, decision D2): an invited partner reads none of the chat, so the prompt sits over
 # "No messages yet." and the seeded "Join us when you are ready." stays out of sight.
 Wait-ForAnyText @("You were invited to join this chat.") 30 | Out-Null
@@ -466,7 +492,9 @@ do {
     $acceptXml = Dump-Ui "wait_accept_applied"
 } while ($null -ne (Find-NodeByText $acceptXml "You were invited to join this chat.") -and (Get-Date) -lt $acceptDeadline)
 $invitedAcceptedXml = Capture-MessagesStage "invitedPartnerAccepted" "09_messages_invited_partner_accepted"
-Assert-TextPresent $invitedAcceptedXml "Maya" "Invited partner accepted"
+Assert-TextPresent $invitedAcceptedXml "Noa" "Invited partner accepted"
+
+Remove-DevMessagesLink
 
 Write-Summary @{
     passed = $true

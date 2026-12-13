@@ -169,4 +169,7 @@ enum class ProfileLinkAcceptOutcome {
     Accepted,
     NotFound,
     AlreadyLinked,
+
+    /** SEC-7: a block, unmatch or hide between the pair; the invite has been system-declined. */
+    Unavailable,
 }

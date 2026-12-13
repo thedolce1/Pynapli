@@ -345,6 +345,9 @@ private suspend fun exportActivityRowsFrom(
             metInPersonAccountData =
                 com.pynapli.server.metinperson.MetInPersonAccountData
                     .localDevelopment(),
+            incomingActivity =
+                com.pynapli.server.activity
+                    .ActivityFeedExport(graph.activity),
         ).buildArchive(exporter)
     val document = Json.parseToJsonElement(archive.bytes.decodeToString()).jsonObject
     return (document["activity"] as JsonArray).count { row -> row.jsonObject["actor_user_id"]?.jsonPrimitive?.content == actor.toString() }

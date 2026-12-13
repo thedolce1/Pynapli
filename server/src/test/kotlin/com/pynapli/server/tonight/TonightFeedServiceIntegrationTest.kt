@@ -44,7 +44,10 @@ class TonightFeedServiceIntegrationTest :
         val viewerLon = 2.3522
         val viewerLat = 48.8566
 
-        fun service(online: Set<UUID> = emptySet()): TonightFeedService {
+        fun service(
+            online: Set<UUID> = emptySet(),
+            presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+        ): TonightFeedService {
             val presence = mockk<PresenceService>()
             coEvery { presence.onlineUserIds(any()) } answers {
                 val ids = firstArg<Collection<UUID>>()
@@ -56,7 +59,49 @@ class TonightFeedServiceIntegrationTest :
                 mediaAssetUrlResolver = FakeMediaResolver,
                 blockRepository = JdbcBlockRepository(dataSource),
                 hiddenProfileRepository = JdbcHiddenProfileRepository(dataSource),
+                presenceVisibility = presenceVisibility,
             )
+        }
+
+        "SEC-7 (#16): a together partner's dot passes the Grid's presence gate; an incognito partner shows none" {
+            runBlocking {
+                val viewer = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(viewer, "Viewer", viewerLon, viewerLat)
+                val cleanOwner = UUID.randomUUID()
+                val cleanPartner = UUID.randomUUID()
+                val incognitoOwner = UUID.randomUUID()
+                val incognitoPartner = UUID.randomUUID()
+                dataSource.seedDiscoverableUser(cleanOwner, "Clean", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(cleanPartner, "Clean P", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(incognitoOwner, "Owner", viewerLon + 0.001, viewerLat)
+                dataSource.seedDiscoverableUser(incognitoPartner, "Incognito P", viewerLon + 0.001, viewerLat)
+                dataSource.setTonightTestIncognito(incognitoPartner)
+                dataSource.insertActiveTogetherSession(cleanOwner, cleanPartner, intent = "together")
+                dataSource.insertActiveTogetherSession(incognitoOwner, incognitoPartner, intent = "together")
+                val everyone = setOf(cleanOwner, cleanPartner, incognitoOwner, incognitoPartner)
+
+                val gated =
+                    service(
+                        online = everyone,
+                        presenceVisibility =
+                            com.pynapli.server.presence
+                                .JdbcPresenceVisibility(dataSource),
+                    ).feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                        .items
+                        .associateBy { it.person.userId }
+                assertEquals(true, gated.getValue(cleanOwner.toString()).linkedPartner?.online, "a visible partner keeps the dot")
+                assertEquals(true, gated.getValue(incognitoOwner.toString()).person.online, "the owner's dot is unchanged")
+                val incognitoMini = gated.getValue(incognitoOwner.toString()).linkedPartner
+                assertNotNull(incognitoMini, "the feed still shows an incognito partner's mini (age and gender withheld)")
+                assertEquals(false, incognitoMini.online, "an incognito partner who is online shows no dot")
+
+                // No gate wired: no partner dot at all (fails closed).
+                val ungated =
+                    service(online = everyone)
+                        .feed(viewer, radiusMeters = 50_000, intent = null, limit = 100)
+                        .items
+                assertTrue(ungated.mapNotNull { it.linkedPartner }.none { it.online })
+            }
         }
 
         "SEC-5: radius steps can't bracket a hidden-distance owner finer than their 0.05-degree block" {

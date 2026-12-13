@@ -46,6 +46,8 @@ class TonightFeedService(
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // SEC-5 (#41): each load is a ranking query of up to 200 rows, so it has its own budget.
     private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
+    // SEC-7 (#16): the Grid's presence gate for a together partner's dot (core.presenceVisibility). Null: no partner dot.
+    presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
 ) {
     // Exclusions and DTO mapping, shared with the venue roster (T4b) so the two can't drift.
     private val rowVisibility =
@@ -55,6 +57,7 @@ class TonightFeedService(
             blockRepository = blockRepository,
             hiddenProfileRepository = hiddenProfileRepository,
             contactBlockVisibility = contactBlockVisibility,
+            partnerPresenceVisibility = presenceVisibility,
         )
 
     suspend fun feed(

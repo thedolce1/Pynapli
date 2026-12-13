@@ -5,11 +5,13 @@ import com.pynapli.server.distance.toPublicDistanceLabel
 import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.media.MediaAssetUrlResolver
 import com.pynapli.server.presence.PresenceService
+import com.pynapli.server.presence.PresenceVisibility
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.HiddenProfileRepository
 import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
 import com.pynapli.shared.network.dto.TonightFeedItemDto
 import com.pynapli.shared.network.dto.TonightFeedPersonDto
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 /**
@@ -23,6 +25,9 @@ import java.util.UUID
  *   venue roster it drops the whole row.
  * - Location (distance, zone, bubble) is mapped only when the caller asks for it: the roster never
  *   carries any.
+ * - SEC-7 (#16): a PARTNER's online dot goes through the Grid's presence gate ([partnerPresenceVisibility]):
+ *   the partner's row is not SQL-gated like the owner's, so an incognito, profile-hidden, hidden-while-
+ *   travelling or quarantined partner shows no dot, as on every other surface. No gate: no partner dot.
  */
 internal class TonightRowVisibility(
     private val presenceService: PresenceService?,
@@ -30,6 +35,7 @@ internal class TonightRowVisibility(
     private val blockRepository: BlockRepository?,
     private val hiddenProfileRepository: HiddenProfileRepository?,
     private val contactBlockVisibility: ContactBlockVisibility?,
+    private val partnerPresenceVisibility: PresenceVisibility? = null,
 ) {
     /** The viewer's identity exclusions, resolved once per request. */
     suspend fun exclusionsFor(viewerUserId: UUID): TonightViewerExclusions {
@@ -90,6 +96,7 @@ internal class TonightRowVisibility(
                 }
             }
         val onlineIds = onlineUserIdsFor(presenceIds)
+        val partnerOnlineIds = broadcastablePartners(rows.mapNotNullTo(mutableSetOf()) { it.partnerUserId } intersect onlineIds)
 
         return rows.map { row ->
             val partnerVisible = row.partnerUserId != null && row.partnerUserId !in exclusions.excludedIds
@@ -125,7 +132,7 @@ internal class TonightRowVisibility(
                             thumbnailUrl =
                                 row.partnerThumbnailMediaAssetId
                                     ?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
-                            online = row.partnerUserId in onlineIds,
+                            online = row.partnerUserId in partnerOnlineIds,
                             // Only inside the shown mini: an excluded partner takes these with it.
                             age = row.partnerAge,
                             gender = row.partnerGender,
@@ -154,6 +161,19 @@ internal class TonightRowVisibility(
     }
 
     private suspend fun onlineUserIdsFor(userIds: Set<UUID>): Set<UUID> = runCatching { presenceService?.onlineUserIds(userIds).orEmpty() }.getOrDefault(emptySet())
+
+    /** SEC-7 (#16): the online partners the Grid's presence gate lets show. Fails closed (no gate, an error: nobody). */
+    private suspend fun broadcastablePartners(onlinePartners: Set<UUID>): Set<UUID> {
+        if (onlinePartners.isEmpty()) return emptySet()
+        val gate = partnerPresenceVisibility ?: return emptySet()
+        return try {
+            onlinePartners intersect gate.broadcastableAmong(onlinePartners)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
 }
 
 /** A viewer's identity exclusions for one Tonight request. */

@@ -140,7 +140,8 @@ class ContactBlockRequestPathTest {
             "NotificationService(notificationRepository, contactBlockVisibility = contactBlockVisibility)",
             // T4a: deletion also erases the member's venue closure reports with the venue token key.
             "JdbcAccountLifecycleRepository(database.dataSource, contactBlockTokens, metInPersonAccountData = metInPersonAccountData(config), tonightVenueReportTokens =",
-            "JdbcAccountDataExportArchiver(database.dataSource, contactBlockTokens = contactBlockTokens, metInPersonAccountData = metInPersonAccountData(config))",
+            "JdbcAccountDataExportArchiver(database.dataSource, contactBlockTokens = contactBlockTokens, " +
+                "metInPersonAccountData = metInPersonAccountData(config), incomingActivity = incomingActivity)",
         ).forEach { wiring -> assertTrue(wiring.compact() in core, "CoreDependencies must pass: $wiring") }
         listOf("GridDependencies.kt", "SwipeDependencies.kt", "TonightDependencies.kt", "MessagingDependencies.kt", "MediaDependencies.kt").forEach { file ->
             assertTrue("contactBlockVisibility=contactBlockVisibility" in root.resolve(file).readText().compact(), "$file must forward the rule")

@@ -689,6 +689,12 @@ Avoid:
 
 ## Implementation Checklist
 
+- [ ] SEC-7 (2026-12-12, written, not yet run):
+  - Creating a session takes the partner link `FOR SHARE` and refuses `PSYNC_NO_LINKED_PARTNER` once it
+    has ended.
+  - Unlink and blocking your partner lock the link, then the pair's live sessions, and cancel or end
+    them in the same statement. Nothing created or dealt in a race survives the unlink.
+
 - [x] Psync session model exists. (PS-1: `V63` `psync_sessions` + `psync_session_participants`; `com.pynapli.server.psync`.)
 - [x] Both partners must consent before start. (PS-1: invite → accept; both `approved` required to reach `ready`; deny/leave → `cancelled`. Ktor-owned status machine.)
 - [x] Filters can be suggested before start. (PS-1: `suggest-filters` replaces the agreed filters, resets both approvals except the suggester, status → `configuring`; both must re-approve to return to `ready`.)

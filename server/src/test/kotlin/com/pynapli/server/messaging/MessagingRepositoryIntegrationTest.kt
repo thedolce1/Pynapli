@@ -1,5 +1,6 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.moderation.JdbcMessageModerationRepository
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -772,6 +773,9 @@ class MessagingRepositoryIntegrationTest {
             dataSource.insertUserWithProfile(inviter, "Inviter")
             dataSource.insertUserWithProfile(target, "Target")
             dataSource.insertUserWithProfile(partner, "Partner")
+            // SEC-7 (#3): a partner invite only completes while the two are still linked.
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
             val repository =
                 JdbcMessagingRepository(
                     dataSource,
@@ -840,6 +844,9 @@ class MessagingRepositoryIntegrationTest {
             dataSource.insertUserWithProfile(inviter, "Inviter")
             dataSource.insertUserWithProfile(target, "Target")
             dataSource.insertUserWithProfile(partner, "Partner")
+            // SEC-7 review: an invite is only written while the two are still linked.
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
             val repository =
                 JdbcMessagingRepository(
                     dataSource,
@@ -953,6 +960,349 @@ class MessagingRepositoryIntegrationTest {
                     .map { it.body }
                     .toSet(),
             )
+        }
+
+    /**
+     * SEC-7 (#11): a disappeared message never comes back: not when the person who set the timer leaves the
+     * thread (or unmatches, which leaves it), and not when they turn their timer off. The expiry is the
+     * conversation's and is stamped on each message.
+     */
+    @Test
+    fun aDisappearedMessageStaysGoneWhenTheSetterLeavesOrTurnsTheTimerOff() =
+        runBlocking<Unit> {
+            val setter = UUID.fromString("00000000-0000-0000-0000-0000000008d1")
+            val other = UUID.fromString("00000000-0000-0000-0000-0000000008d2")
+            val third = UUID.fromString("00000000-0000-0000-0000-0000000008d3")
+            listOf(setter to "Setter", other to "Other", third to "Third").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            val repository =
+                JdbcMessagingRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+
+            fun userBodies(
+                viewer: UUID,
+                conversationId: UUID,
+            ): Set<String> =
+                runBlocking {
+                    repository
+                        .getConversationDetail(viewer, conversationId, limit = 50)!!
+                        .messages
+                        .filter { it.messageType == "user" }
+                        .map { it.body }
+                        .toSet()
+                }
+
+            // Turning the timer off.
+            val offChat = repository.getOrCreateDirectConversation(setter, other, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(setter, offChat, 3_600, "set 1h")
+            repository.sendMessage(setter, offChat, "secret")
+            dataSource.ageStampedMessages(offChat, "2 hours")
+            assertEquals(emptySet(), userBodies(other, offChat))
+            repository.setConversationExpiry(setter, offChat, null, "off")
+            assertEquals(emptySet(), userBodies(other, offChat), "turning the timer off brings nothing back")
+            repository.sendMessage(setter, offChat, "after")
+            assertEquals(setOf("after"), userBodies(other, offChat), "only later messages are kept")
+
+            // The setter leaving.
+            val leftChat = repository.getOrCreateDirectConversation(setter, third, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(setter, leftChat, 3_600, "set 1h")
+            repository.sendMessage(setter, leftChat, "photo caption")
+            dataSource.ageStampedMessages(leftChat, "2 hours")
+            assertEquals(true, repository.leaveConversation(setter, leftChat))
+            assertEquals(emptySet(), userBodies(third, leftChat), "the setter leaving brings nothing back")
+            assertEquals(3_600, dataSource.conversationTimerOf(leftChat), "the conversation keeps its timer")
+
+            // SEC-7 review (#6): the member left behind can turn the inherited timer off; the recompute counts
+            // only the people still in the thread. Nothing that already disappeared comes back.
+            repository.setConversationExpiry(third, leftChat, null, "off")
+            assertNull(dataSource.conversationTimerOf(leftChat), "the timer follows the members still in the thread")
+            repository.sendMessage(third, leftChat, "kept")
+            assertEquals(setOf("kept"), userBodies(third, leftChat))
+            assertNull(dataSource.lastUserMessageExpiry(leftChat), "a message sent after the timer is off never expires")
+        }
+
+    /** SEC-7 review: a disappeared chat photo can't be revealed (or have a reveal recorded) by its message id. */
+    @Test
+    fun aDisappearedPhotoCannotBeRevealed() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008e1")
+            val recipient = UUID.fromString("00000000-0000-0000-0000-0000000008e2")
+            dataSource.insertUserWithProfile(sender, "Sender")
+            dataSource.insertUserWithProfile(recipient, "Recipient")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(sender, recipient, origin = "grid")!!.conversationId
+            repository.setConversationExpiry(sender, chat, 3_600, "set 1h")
+            val assetId = UUID.fromString("00000000-0000-0000-0000-0000000008e9")
+            dataSource.insertMessageMediaAsset(sender, assetId)
+            val sent =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = chat,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "",
+                )!!
+            dataSource.ageStampedMessages(chat, "2 hours")
+
+            assertNull(repository.recordMediaReveal(recipient, sent.messageId))
+            assertEquals(
+                0,
+                dataSource.connection.use { connection ->
+                    connection.prepareStatement("SELECT count(*) FROM message_media_reveals WHERE message_id = ?").use { statement ->
+                        statement.setObject(1, sent.messageId)
+                        statement.executeQuery().use { rs ->
+                            rs.next()
+                            rs.getInt(1)
+                        }
+                    }
+                },
+                "no reveal is recorded for a disappeared photo",
+            )
+        }
+
+    /**
+     * SEC-7 review (#5/#10): V190's backfill follows the rule that was in effect. A leaver's timer covers only
+     * what was sent while they were in the thread; the conversation's timer comes from the people still in it.
+     */
+    @Test
+    fun theV190BackfillNeverAppliesALeaversTimerToMessagesSentAfterTheyLeft() =
+        runBlocking<Unit> {
+            val leaver = UUID.fromString("00000000-0000-0000-0000-0000000008f1")
+            val stayer = UUID.fromString("00000000-0000-0000-0000-0000000008f2")
+            val strict = UUID.fromString("00000000-0000-0000-0000-0000000008f3")
+            listOf(leaver to "Leaver", stayer to "Stayer", strict to "Strict").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            val repository = messagingRepository()
+            // A 1:1 thread whose only timer belonged to the person who left.
+            val untimed = repository.getOrCreateDirectConversation(leaver, stayer, origin = "grid")!!.conversationId
+            // A thread whose remaining member keeps a looser timer of their own.
+            val timed = repository.getOrCreateDirectConversation(leaver, strict, origin = "grid")!!.conversationId
+            listOf(untimed, timed).forEach { chat ->
+                dataSource.exec(
+                    "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'left', " +
+                        "left_at = now() - interval '5 hours' WHERE conversation_id = ? AND user_id = ?",
+                    chat,
+                    leaver,
+                )
+            }
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 604800 WHERE conversation_id = ? AND user_id = ?",
+                timed,
+                strict,
+            )
+            // Everyone joined well before the messages below were sent.
+            dataSource.exec(
+                "UPDATE conversation_participants SET joined_at = now() - interval '1 day' WHERE conversation_id IN (?, ?)",
+                untimed,
+                timed,
+            )
+            val beforeLeave = mutableMapOf<UUID, UUID>()
+            val afterLeave = mutableMapOf<UUID, UUID>()
+            listOf(untimed to stayer, timed to strict).forEach { (chat, member) ->
+                beforeLeave[chat] = dataSource.insertPreV190Message(chat, leaver, "before", "10 hours")
+                afterLeave[chat] = dataSource.insertPreV190Message(chat, member, "after", "3 hours")
+            }
+            // As the database stood before V190: no conversation timer, nothing stamped.
+            dataSource.exec("UPDATE conversations SET message_expiry_seconds = NULL WHERE id IN (?, ?)", untimed, timed)
+
+            dataSource.runV190()
+
+            assertNull(dataSource.conversationTimerOf(untimed), "a leaver's timer never becomes the thread's timer")
+            assertEquals(604_800, dataSource.conversationTimerOf(timed), "the remaining member's timer is the thread's")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(beforeLeave.getValue(untimed)), "sent while the leaver was there")
+            assertNull(dataSource.stampedExpirySeconds(afterLeave.getValue(untimed)), "sent after the leaver left")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(beforeLeave.getValue(timed)))
+            assertEquals(604_800L, dataSource.stampedExpirySeconds(afterLeave.getValue(timed)))
+
+            fun bodies(
+                viewer: UUID,
+                chat: UUID,
+            ) = runBlocking {
+                repository
+                    .getConversationDetail(viewer, chat, limit = 50)!!
+                    .messages
+                    .filter { it.messageType == "user" }
+                    .map { it.body }
+            }
+            assertEquals(listOf("after"), bodies(stayer, untimed), "the stayer's later messages are still there")
+            assertEquals(listOf("after"), bodies(strict, timed))
+        }
+
+    /**
+     * SEC-7 fix round 2: V190 counts only a seat's active stints. A re-invited seat carrying an old timer that is
+     * then declined (V188's cleanup sets left_at = now()), a seat that left while only invited, and a member's
+     * timer for messages sent before they joined never stamp a message.
+     */
+    @Test
+    fun theV190BackfillCountsOnlyActiveStints() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008f4")
+            val declined = UUID.fromString("00000000-0000-0000-0000-0000000008f5")
+            val leftInvited = UUID.fromString("00000000-0000-0000-0000-0000000008f6")
+            val lateJoiner = UUID.fromString("00000000-0000-0000-0000-0000000008f7")
+            listOf(sender to "Sender", declined to "Declined", leftInvited to "LeftInvited", lateJoiner to "LateJoiner")
+                .forEach { (id, name) -> dataSource.insertUserWithProfile(id, name) }
+            val repository = messagingRepository()
+            val declinedChat = repository.getOrCreateDirectConversation(sender, declined, origin = "grid")!!.conversationId
+            val leftInvitedChat = repository.getOrCreateDirectConversation(sender, leftInvited, origin = "grid")!!.conversationId
+            val lateChat = repository.getOrCreateDirectConversation(sender, lateJoiner, origin = "grid")!!.conversationId
+            dataSource.exec(
+                "UPDATE conversation_participants SET joined_at = now() - interval '1 day' WHERE conversation_id IN (?, ?, ?)",
+                declinedChat,
+                leftInvitedChat,
+                lateChat,
+            )
+            // Active a day ago with a 1h timer, left, re-invited 2 hours ago (the old timer kept), then declined
+            // by a V188-style cleanup at migration time.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'declined', " +
+                    "invited_at = now() - interval '2 hours', invitation_responded_at = now(), left_at = now() " +
+                    "WHERE conversation_id = ? AND user_id = ?",
+                declinedChat,
+                declined,
+            )
+            // The same, but left the thread an hour ago while only invited.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, invitation_status = 'left', " +
+                    "invited_at = now() - interval '2 hours', invitation_responded_at = now() - interval '1 hour', " +
+                    "left_at = now() - interval '1 hour' WHERE conversation_id = ? AND user_id = ?",
+                leftInvitedChat,
+                leftInvited,
+            )
+            // Joined an hour ago with a 1h timer.
+            dataSource.exec(
+                "UPDATE conversation_participants SET message_expiry_seconds = 3600, joined_at = now() - interval '1 hour' " +
+                    "WHERE conversation_id = ? AND user_id = ?",
+                lateChat,
+                lateJoiner,
+            )
+            val declinedEarly = dataSource.insertPreV190Message(declinedChat, sender, "early", "3 hours")
+            val declinedLate = dataSource.insertPreV190Message(declinedChat, sender, "late", "30 minutes")
+            val whileInvited = dataSource.insertPreV190Message(leftInvitedChat, sender, "while invited", "90 minutes")
+            val beforeJoin = dataSource.insertPreV190Message(lateChat, sender, "before join", "3 hours")
+            val afterJoin = dataSource.insertPreV190Message(lateChat, sender, "after join", "30 minutes")
+            dataSource.exec(
+                "UPDATE conversations SET message_expiry_seconds = NULL WHERE id IN (?, ?, ?)",
+                declinedChat,
+                leftInvitedChat,
+                lateChat,
+            )
+
+            dataSource.runV190()
+
+            assertNull(dataSource.conversationTimerOf(declinedChat))
+            assertNull(dataSource.stampedExpirySeconds(declinedEarly), "a declined seat counts for nothing")
+            assertNull(dataSource.stampedExpirySeconds(declinedLate), "a declined seat counts for nothing")
+            assertNull(dataSource.conversationTimerOf(leftInvitedChat))
+            assertNull(dataSource.stampedExpirySeconds(whileInvited), "a seat that left while only invited counts for nothing")
+            assertEquals(3_600, dataSource.conversationTimerOf(lateChat))
+            assertNull(dataSource.stampedExpirySeconds(beforeJoin), "sent before the member joined")
+            assertEquals(3_600L, dataSource.stampedExpirySeconds(afterJoin), "sent while the member was there")
+        }
+
+    /**
+     * SEC-7 fix round 2: a seat's timer is cleared when the member leaves, is re-invited, or becomes active again,
+     * so a value from an earlier stint never drives the conversation's timer when someone else changes theirs.
+     */
+    @Test
+    fun aReSeatedMembersOldTimerNeverDrivesTheConversationTimer() =
+        runBlocking<Unit> {
+            val inviter = UUID.fromString("00000000-0000-0000-0000-0000000008c4")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000008c5")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000008c6")
+            listOf(inviter to "Inviter", target to "Target", partner to "Partner").forEach { (id, name) ->
+                dataSource.insertUserWithProfile(id, name)
+            }
+            dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+            dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(inviter, target, origin = "grid")!!.conversationId
+
+            suspend fun seatPartner() {
+                assertEquals(
+                    true,
+                    repository.inviteLinkedPartner(inviter, chat, partner) is PartnerInviteResult.Invited,
+                    "the partner is invited",
+                )
+                repository.acceptPartnerInvite(partner, chat)
+                repository.acceptPartnerInvite(target, chat)
+            }
+
+            seatPartner()
+            assertEquals(true, dataSource.partnerSeat(chat, partner).first, "the partner is in")
+            repository.setConversationExpiry(partner, chat, 3_600, "set 1h")
+            assertEquals(true, repository.leaveConversation(partner, chat))
+            assertNull(dataSource.partnerSeat(chat, partner).second, "leaving clears the seat's timer")
+            // The others turn the inherited timer off.
+            repository.setConversationExpiry(target, chat, null, "off")
+            assertNull(dataSource.conversationTimerOf(chat))
+
+            // A value left on the seat by a stint from before this fix.
+            dataSource.setSeatTimer(chat, partner, 3_600)
+            assertEquals(
+                true,
+                repository.inviteLinkedPartner(inviter, chat, partner) is PartnerInviteResult.Invited,
+                "the partner is invited again",
+            )
+            assertNull(dataSource.partnerSeat(chat, partner).second, "a re-invite clears the seat's timer")
+            dataSource.setSeatTimer(chat, partner, 3_600)
+            repository.acceptPartnerInvite(partner, chat)
+            repository.acceptPartnerInvite(target, chat)
+            assertEquals(true, dataSource.partnerSeat(chat, partner).first, "the partner is in")
+            assertNull(dataSource.partnerSeat(chat, partner).second, "becoming active again clears the seat's timer")
+
+            // Someone else changing their timer: the recompute never picks up the partner's old 1h.
+            repository.setConversationExpiry(inviter, chat, 86_400, "set 24h")
+            assertEquals(86_400, dataSource.conversationTimerOf(chat))
+        }
+
+    /**
+     * SEC-7 review (#8/#9): two members changing their timers at the same moment never leave the thread on the
+     * looser one: the recompute runs under the conversation's row lock, so it always sees the other's setting.
+     */
+    @Test
+    fun concurrentTimerChangesNeverLoseTheStricterTimer() =
+        runBlocking<Unit> {
+            val first = UUID.fromString("00000000-0000-0000-0000-0000000008a7")
+            val second = UUID.fromString("00000000-0000-0000-0000-0000000008a8")
+            dataSource.insertUserWithProfile(first, "First")
+            dataSource.insertUserWithProfile(second, "Second")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(first, second, origin = "grid")!!.conversationId
+            repeat(10) { round ->
+                repository.setConversationExpiry(first, chat, null, "off")
+                repository.setConversationExpiry(second, chat, null, "off")
+                val start = java.util.concurrent.CountDownLatch(1)
+                val pool =
+                    java.util.concurrent.Executors
+                        .newFixedThreadPool(2)
+                try {
+                    val strictChange =
+                        pool.submit<Unit> {
+                            start.await()
+                            runBlocking<Unit> { repository.setConversationExpiry(first, chat, 3_600, "set 1h") }
+                        }
+                    val looseChange =
+                        pool.submit<Unit> {
+                            start.await()
+                            runBlocking<Unit> { repository.setConversationExpiry(second, chat, 86_400, "set 24h") }
+                        }
+                    start.countDown()
+                    strictChange.get(30, java.util.concurrent.TimeUnit.SECONDS)
+                    looseChange.get(30, java.util.concurrent.TimeUnit.SECONDS)
+                } finally {
+                    pool.shutdownNow()
+                }
+                assertEquals(3_600, dataSource.conversationTimerOf(chat), "round $round: the stricter timer wins")
+            }
         }
 
     @Test
@@ -1222,6 +1572,146 @@ class MessagingRepositoryIntegrationTest {
         }
         return assetId
     }
+
+    /** Moves user messages and their stamped expiry back together (SEC-7, V190). */
+    private fun DataSource.ageStampedMessages(
+        conversationId: UUID,
+        interval: String,
+    ) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE messages SET created_at = created_at - ?::interval, expires_at = expires_at - ?::interval " +
+                        "WHERE conversation_id = ? AND message_type = 'user'",
+                ).use { statement ->
+                    statement.setString(1, interval)
+                    statement.setString(2, interval)
+                    statement.setObject(3, conversationId)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    private fun messagingRepository() =
+        JdbcMessagingRepository(
+            dataSource,
+            contactBlockTokens =
+                com.pynapli.server.contactblocks.ContactBlockTokens
+                    .localDevelopment(),
+        )
+
+    private fun DataSource.exec(
+        sql: String,
+        vararg params: Any,
+    ) {
+        connection.use { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                params.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    /** A user message as it stood before V190: no stamped expiry, sent [ago] (a Postgres interval) ago. */
+    private fun DataSource.insertPreV190Message(
+        conversationId: UUID,
+        senderUserId: UUID,
+        body: String,
+        ago: String,
+    ): UUID {
+        val messageId = UUID.randomUUID()
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, created_at) " +
+                        "VALUES (?, ?, ?, ?, 'visible', now() - ?::interval)",
+                ).use { statement ->
+                    statement.setObject(1, messageId)
+                    statement.setObject(2, conversationId)
+                    statement.setObject(3, senderUserId)
+                    statement.setString(4, body)
+                    statement.setString(5, ago)
+                    statement.executeUpdate()
+                }
+        }
+        return messageId
+    }
+
+    /** The stamped expiry as seconds after the message was sent, or null when it has none. */
+    private fun DataSource.stampedExpirySeconds(messageId: UUID): Long? =
+        connection.use { connection ->
+            connection
+                .prepareStatement("SELECT EXTRACT(EPOCH FROM expires_at - created_at)::bigint FROM messages WHERE id = ?")
+                .use { statement ->
+                    statement.setObject(1, messageId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        rs.getLong(1).takeUnless { rs.wasNull() }
+                    }
+                }
+        }
+
+    /** Re-runs V190 (it is re-runnable: every DDL step is IF [NOT] EXISTS, the backfill only fills NULLs). */
+    private fun DataSource.runV190() {
+        val sql =
+            requireNotNull(
+                javaClass.classLoader.getResource("db/migration/V190__conversation_owned_message_expiry.sql"),
+            ) { "V190 not on the classpath" }.readText()
+        connection.use { connection -> connection.createStatement().use { it.execute(sql) } }
+    }
+
+    private fun DataSource.lastUserMessageExpiry(conversationId: UUID): java.sql.Timestamp? =
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT expires_at FROM messages WHERE conversation_id = ? AND message_type = 'user' ORDER BY created_at DESC LIMIT 1",
+                ).use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp(1) else null }
+                }
+        }
+
+    private fun DataSource.setSeatTimer(
+        conversationId: UUID,
+        userId: UUID,
+        seconds: Int,
+    ) = exec(
+        "UPDATE conversation_participants SET message_expiry_seconds = ? WHERE conversation_id = ? AND user_id = ?",
+        seconds,
+        conversationId,
+        userId,
+    )
+
+    /** Whether [userId]'s seat in [conversationId] is active, and its own timer. */
+    private fun DataSource.partnerSeat(
+        conversationId: UUID,
+        userId: UUID,
+    ): Pair<Boolean, Int?> =
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "SELECT invitation_status = 'active' AND left_at IS NULL, message_expiry_seconds " +
+                        "FROM conversation_participants WHERE conversation_id = ? AND user_id = ?",
+                ).use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.setObject(2, userId)
+                    statement.executeQuery().use { rs ->
+                        rs.next()
+                        val active = rs.getBoolean(1)
+                        active to rs.getInt(2).takeUnless { rs.wasNull() }
+                    }
+                }
+        }
+
+    private fun DataSource.conversationTimerOf(conversationId: UUID): Int? =
+        connection.use { connection ->
+            connection
+                .prepareStatement("SELECT message_expiry_seconds FROM conversations WHERE id = ?")
+                .use { statement ->
+                    statement.setObject(1, conversationId)
+                    statement.executeQuery().use { rs -> if (rs.next()) rs.getInt(1).takeUnless { rs.wasNull() } else null }
+                }
+        }
 
     private fun DataSource.ageUserMessages(
         conversationId: UUID,

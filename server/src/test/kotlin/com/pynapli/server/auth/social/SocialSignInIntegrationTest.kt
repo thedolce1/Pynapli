@@ -683,6 +683,7 @@ class SocialSignInIntegrationTest {
                         metInPersonAccountData =
                             com.pynapli.server.metinperson.MetInPersonAccountData
                                 .localDevelopment(),
+                        incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                     ).buildArchive(userId)
                 }.bytes.decodeToString()
             val methods = JSON.parseToJsonElement(text).jsonObject["signInMethods"].toString()

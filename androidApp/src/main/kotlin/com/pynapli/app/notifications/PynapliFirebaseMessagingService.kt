@@ -24,6 +24,10 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         if (!canShowNotifications()) return
+        // SEC-7 (#6, defence in depth): only while this install holds a registration made by a signed-in
+        // session. Signing out forgets it (PushRegistrationCoordinator), so a push that still reaches a
+        // signed-out phone (a lost unregister, a server bug) is never drawn for whoever holds it.
+        if (AndroidPushRegistrationStore(applicationContext).currentSnapshot() == null) return
 
         val kind = message.data["kind"]
         // A24: the in-app banner already announces social and Activity pushes while the app is in front

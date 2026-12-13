@@ -9,6 +9,7 @@ import com.pynapli.server.metinperson.MetInPersonAccountData
 import com.pynapli.server.profile.GenderLockFingerprints
 import com.pynapli.server.psync.cancelLivePsyncSessionsOf
 import com.pynapli.server.psync.erasePsyncDataOf
+import com.pynapli.server.retention.TravelRetentionSql
 import com.pynapli.server.safetycheckin.deleteSafetyCheckInDataOf
 import com.pynapli.server.tonight.checkin.deleteTonightCheckInsOf
 import com.pynapli.server.tonight.venues.TonightVenueReportTokens
@@ -86,6 +87,8 @@ internal class JdbcAccountDeletionActions(
                 // pushes still queued to or about them are dropped.
                 endLiveSessions(connection, userId)
                 dropPendingNotifications(connection, userId)
+                // SEC-7 (#12/#13): the rest of what the account did goes now, not with the 90-day sweeps.
+                eraseAccountActivityData(connection, userId)
                 // SEC-3 finding 53: no export link outlives the account; the archives are deleted after
                 // the commit (AccountExportArchivePurger), retried by the export worker until done.
                 expireDataExports(connection, userId)
@@ -183,6 +186,37 @@ internal class JdbcAccountDeletionActions(
                 statement.setObject(2, userId)
                 statement.executeUpdate()
             }
+    }
+
+    /**
+     * SEC-7 (#12/#13): the member's own swipes, their activity (sent and received), every notification to or
+     * about them, their saved filters, and their Travel trips and points. A Travel point someone else's like
+     * still references (a Psync session's) loses its place instead of its row ([TravelRetentionSql]).
+     */
+    private fun eraseAccountActivityData(
+        connection: Connection,
+        userId: UUID,
+    ) {
+        val byUser =
+            listOf(
+                // Their own swipes first: then only another member's like can still reference their Travel points.
+                "DELETE FROM swipe_actions WHERE actor_user_id = ?" to 1,
+                "DELETE FROM activity_events WHERE actor_user_id = ? OR recipient_user_id = ? OR target_user_id = ?" to 3,
+                "DELETE FROM notification_outbox WHERE recipient_user_id = ? OR actor_user_id = ?" to 2,
+                "DELETE FROM saved_grid_filters WHERE user_id = ?" to 1,
+                "DELETE FROM saved_swipe_filters WHERE user_id = ?" to 1,
+                "DELETE FROM travel_trips WHERE user_id = ?" to 1,
+                // SEC-7 review: a Psync session's city goes with the Travel point it came from.
+                TravelRetentionSql.clearPsyncLocationLabels("tl.user_id = ?") to 1,
+                TravelRetentionSql.scrubReferencedPoints("tl.user_id = ?") to 1,
+                TravelRetentionSql.deleteUnreferencedPoints("tl.user_id = ?") to 1,
+            )
+        byUser.forEach { (sql, binds) ->
+            connection.prepareStatement(sql).use { statement ->
+                for (index in 1..binds) statement.setObject(index, userId)
+                statement.executeUpdate()
+            }
+        }
     }
 
     private fun markUserDeleted(

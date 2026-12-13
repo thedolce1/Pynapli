@@ -516,6 +516,16 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
 
 ## Implementation Checklist
 
+- [ ] SEC-7 (2026-12-12, written, not yet run):
+  - Proposing or approving a together session takes the partner link `FOR SHARE`, link first, then the
+    session row. It refuses `TONIGHT_NO_LINKED_PARTNER` once the link has ended.
+  - A partner who already has a live or proposed session refuses `TONIGHT_PARTNER_ALREADY_ACTIVE` (409,
+    "Your partner already has a Playing Tonight session."). The approver's own one is
+    `TONIGHT_ALREADY_ACTIVE`.
+  - Unlink and blocking your partner end together sessions in the severance statement.
+  - A together partner's online dot (feed and venue roster) passes the Grid's presence gate: none when
+    incognito, profile-hidden, hidden while travelling or quarantined, and none if no gate is wired.
+
 - [x] Solo and linked-together Tonight modes are distinct. (PT-1: `tonight_sessions.mode` solo|together; solo goes live immediately, together starts `proposed`.)
 - [x] Linked-together session requires both approvals. (T2: approved before a planned start it waits as `scheduled`.) (PT-1: `tonight_session_participants` owner auto-approved + partner pending; session flips to `active` only when all approved. Either participant can end; decline sets `declined` with no public signal.)
 - [x] Session duration and expiry. (PT-1: default 2h window 1..24, `expires_at` reset from activation; `expireStale()` sweep + reads filter `expires_at > now`.)

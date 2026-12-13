@@ -34,9 +34,9 @@ import com.pynapli.shared.network.KtorPynapliApiClient
 import com.pynapli.shared.network.PlatformOnlyAppCheckTokenProvider
 import com.pynapli.shared.network.SessionRefresherHolder
 import com.pynapli.shared.network.iosRealtimeStreams
+import com.pynapli.shared.settings.InMemoryPendingSignupStore
 import com.pynapli.shared.settings.SqlDelightAppSettingsStore
 import com.pynapli.shared.settings.SqlDelightOnboardingProgressStore
-import com.pynapli.shared.settings.SqlDelightPendingSignupStore
 import com.pynapli.shared.settings.SqlDelightUnderageStopStore
 import com.pynapli.shared.storage.IosPynapliDatabaseFactory
 import kotlinx.coroutines.CoroutineScope
@@ -161,9 +161,11 @@ class IosAppGraph(
             authStateHolder = authStateHolder,
             profileRepository = ApiOnboardingProfileRepository(apiClient),
             progressStore = SqlDelightOnboardingProgressStore(database),
-            // The platform default cipher (pass-through on iOS until the Keychain phase, like the
-            // session default); never the shell's Keychain cipher, whose single slot is the session's.
-            pendingSignupStore = SqlDelightPendingSignupStore(database),
+            // SEC-7 (#1): process memory only. The iOS platform cipher is a pass-through and the
+            // shell's Keychain slot is the session's, so a stored sign-up token would sit in plaintext
+            // in the database. An app killed mid-sign-up restarts at the email step (the web shell
+            // already does the same per tab).
+            pendingSignupStore = InMemoryPendingSignupStore(),
             // The 18+ stop sticks for a day on this device (a time only, nothing personal).
             underageStopStore = SqlDelightUnderageStopStore(database),
         )

@@ -7,6 +7,7 @@ import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationService
 import com.pynapli.server.swipe.JdbcMatchSideEffectLiveness
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.insertLiveSession
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.PsyncActionResponseDto
 import com.pynapli.shared.network.dto.RegisterPushDeviceRequestDto
@@ -84,7 +85,11 @@ class PsyncResolutionP3IntegrationTest :
         suspend fun seedUser(name: String): UUID =
             UUID.randomUUID().also { id ->
                 dataSource.p3InsertUser(id, name)
-                notifications.registerPushDevice(id, RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-p3-$id"))
+                notifications.registerPushDevice(
+                    id,
+                    RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-p3-$id"),
+                    dataSource.insertLiveSession(id),
+                )
             }
 
         suspend fun seedLinkedPair(): Pair<UUID, UUID> {

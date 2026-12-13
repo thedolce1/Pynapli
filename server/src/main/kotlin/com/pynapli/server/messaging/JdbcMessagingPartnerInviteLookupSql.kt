@@ -59,7 +59,8 @@ internal fun Connection.upsertInvitedParticipant(
             invited_at = now(),
             invitation_responded_at = NULL,
             left_at = NULL,
-            last_read_at = now()
+            last_read_at = now(),
+            message_expiry_seconds = NULL
         WHERE conversation_participants.invitation_status IN ('declined', 'left')
            OR conversation_participants.left_at IS NOT NULL
         """.trimIndent(),

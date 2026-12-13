@@ -8,6 +8,9 @@ import java.util.UUID
 
 class BlockService(
     private val repository: BlockRepository,
+    // SEC-7 (#4): a block that ended a partner link runs the same follow-up as Unlink (both people's plans
+    // re-read, a Travel row neither plan still holds ended). Best effort, as for Unlink.
+    private val onPartnerUnlinked: suspend (Collection<UUID>) -> Unit = {},
 ) {
     suspend fun blockUser(
         blockerUserId: UUID,
@@ -24,6 +27,7 @@ class BlockService(
             }
 
         val record = repository.block(blockerUserId, targetUserId, cleanedReason)
+        if (record.severedPartnerLink) runCatching { onPartnerUnlinked(listOf(blockerUserId, targetUserId)) }
         return BlockSummaryDto(
             blockedUserId = record.blockedUserId.toString(),
             blockedDisplayName = null,

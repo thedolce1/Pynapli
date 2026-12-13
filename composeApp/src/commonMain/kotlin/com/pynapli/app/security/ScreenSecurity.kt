@@ -14,8 +14,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * Per platform:
  * - Android: `AndroidScreenSecurity` in `:androidApp` sets `WindowManager.LayoutParams.FLAG_SECURE` on
  *   the Activity window (blocks screenshots and recordings, blanks the recents thumbnail).
- * - iOS: no-op. iOS has no screenshot block; the usual answer is to blur while
- *   `UIScreen.isCaptured` (recording/mirroring) is true, which needs a Mac to build and test.
+ * - iOS: `IosScreenSecurity` reports the held state to the Swift shell, which blurs while
+ *   `UIScreen.isCaptured` (recording/mirroring) is true (SEC-7; docs/IOS_BRINGUP_PLAN.md).
  * - Web: no-op; a browser page cannot stop screenshots.
  * - Desktop dev shell: no-op (never shipped).
  *
@@ -28,14 +28,14 @@ interface ScreenSecurity {
     fun release()
 }
 
-/** Platforms that can't protect the screen (iOS for now, web, the desktop dev shell). */
+/** Platforms that can't protect the screen (web, the desktop dev shell). */
 object NoOpScreenSecurity : ScreenSecurity {
     override fun acquire() = Unit
 
     override fun release() = Unit
 }
 
-/** Provided once by a shell that can protect the screen (only Android today); the default does nothing. */
+/** Provided once by a shell that can protect the screen (Android, iOS); the default does nothing. */
 val LocalScreenSecurity = staticCompositionLocalOf<ScreenSecurity> { NoOpScreenSecurity }
 
 /** Wraps a shell's `PynapliApp` with its [ScreenSecurity]. */

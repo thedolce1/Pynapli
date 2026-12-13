@@ -1,6 +1,7 @@
 package com.pynapli.server.messaging
 
 import com.pynapli.server.db.inTransaction
+import com.pynapli.server.profilelink.lockActiveLinkBetween
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.sql.Connection
@@ -15,6 +16,13 @@ internal suspend fun DataSource.inviteLinkedMessagingPartner(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 review: the partner was read before this transaction; re-check the link here, FOR SHARE,
+                // as accept, Psync create and Tonight do. An unlink in flight is waited for, and a link it ended
+                // writes no invite (its cleanup ran already and could never see one written after it).
+                if (!connection.lockActiveLinkBetween(inviterUserId, partnerUserId)) {
+                    connection.rollback()
+                    return@withContext PartnerInviteResult.NoLinkedPartner
+                }
                 if (!connection.isActiveParticipant(inviterUserId, conversationId)) {
                     connection.rollback()
                     return@withContext PartnerInviteResult.ConversationNotFound
@@ -76,6 +84,10 @@ internal suspend fun DataSource.acceptMessagingPartnerInvite(
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
+                // SEC-7 (#3): the couple links behind this thread's open invites are read FOR SHARE before the
+                // invite rows are locked, the same order an unlink takes them (link, then invites), so an
+                // accept and an unlink queue instead of deadlocking.
+                connection.lockPartnerLinksOfOpenInvites(conversationId)
                 when (val action = connection.resolvePartnerInviteAction(userId, conversationId, inviteId)) {
                     null -> {
                         connection.rollback()
@@ -95,7 +107,6 @@ internal suspend fun DataSource.acceptMessagingPartnerInvite(
                                 conversationId,
                                 JdbcMessagingRepositoryDefaults.MessagePageLimit,
                                 before = null,
-                                conversation.effectiveExpirySeconds,
                             )
                         ConversationDetailRecord(
                             conversation = conversation,
@@ -152,6 +163,8 @@ internal fun Connection.leaveConversationInTransaction(
 ): Boolean {
     // Lock the open invites first, in the same order accept/decline do.
     loadOpenPartnerInvites(conversationId, forUpdate = true)
+    // SEC-7 fix round 2: the conversation row before the seat, in the order a timer change takes them.
+    lockConversationRow(conversationId)
     val wasActive = participantStatus(conversationId, userId) == ParticipantStatus.Active
     val updated = leaveConversationParticipant(userId, conversationId)
     if (updated > 0) {

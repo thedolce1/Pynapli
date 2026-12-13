@@ -115,7 +115,16 @@ class ProfileLinkService(
             throw ProfileLinkException("RISK_RESTRICTED")
         }
         requireOwnLinkReadiness(viewerUserId)
-        validatePairCanLink(inviterUserId, viewerUserId)
+        // SEC-7 (#8): a block either way gets the same neutral refusal as every inviter-side cause, never a
+        // block-specific code (the acceptor would learn they were blocked). A block also declines the
+        // invite when it is made; this catches one that raced it. Re-checked under the row lock below.
+        if (blockRepository?.isBlockedEitherWay(inviterUserId, viewerUserId) == true) {
+            repository.systemDeclineInvitation(viewerUserId, linkId)
+            throw ProfileLinkException(LINK_ACCEPT_NOT_AVAILABLE)
+        }
+        if (repository.hasActiveLink(inviterUserId) || repository.hasActiveLink(viewerUserId)) {
+            throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
+        }
         if (inLinkCooldown(viewerUserId)) throw ProfileLinkException("PROFILE_LINK_COOLDOWN")
 
         // RT-3 (R3, C1, C4): then the inviter's, re-checked now rather than trusted from invite time. Any
@@ -133,6 +142,7 @@ class ProfileLinkService(
             ProfileLinkAcceptOutcome.Accepted -> Unit
             ProfileLinkAcceptOutcome.NotFound -> throw ProfileLinkException("PROFILE_LINK_INVITE_NOT_FOUND")
             ProfileLinkAcceptOutcome.AlreadyLinked -> throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
+            ProfileLinkAcceptOutcome.Unavailable -> throw ProfileLinkException(LINK_ACCEPT_NOT_AVAILABLE)
         }
         // Signal-only, never undoing the link: a failure here must not fail the accept.
         runCatching { raiseActivationSignals(inviterUserId, viewerUserId) }
@@ -220,18 +230,6 @@ class ProfileLinkService(
             !repository.hasActiveLink(targetUserId) &&
             !inLinkCooldown(targetUserId) &&
             !repository.hasRecentDeclinedInvite(requesterUserId, targetUserId, clock.instant().minus(LINK_DECLINE_COOLDOWN))
-
-    private suspend fun validatePairCanLink(
-        userIdA: UUID,
-        userIdB: UUID,
-    ) {
-        if (blockRepository?.isBlockedEitherWay(userIdA, userIdB) == true) {
-            throw ProfileLinkException("PROFILE_LINK_BLOCKED")
-        }
-        if (repository.hasActiveLink(userIdA) || repository.hasActiveLink(userIdB)) {
-            throw ProfileLinkException("PROFILE_LINK_ALREADY_LINKED")
-        }
-    }
 
     /**
      * RT-3 (C4, partner hopping): [userId] is still cooling down from their latest unlink. Only links that
@@ -342,7 +340,8 @@ const val MAX_PENDING_OUTGOING_INVITES = 3
  * SEC-5 (#43, review #10): an invite unanswered this long (since it was sent or re-sent) has expired, everywhere:
  * the target no longer sees it or can accept it, it leaves the sender's outgoing list and pending cap, and
  * the pair can invite each other again at once (the expired row is ended as a system decline). There is no
- * withdraw action, so expiry is what frees a mistaken invite.
+ * withdraw action, so expiry is what frees a mistaken invite (SEC-7 kept it that way: a block, an unmatch or
+ * hiding the target also ends it at accept time, and a block ends it at once).
  */
 const val PENDING_INVITE_WINDOW_DAYS = 7
 

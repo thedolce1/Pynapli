@@ -69,6 +69,7 @@ class AccountDataExportContentsIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 ).buildArchive(myId)
             val text = archive.bytes.decodeToString()
             val document = Json.parseToJsonElement(text).jsonObject
@@ -77,7 +78,7 @@ class AccountDataExportContentsIntegrationTest {
                 assertTrue(document[name] is JsonArray, "section $name present")
             }
             assertEquals(1, (document["likesAndPasses"] as JsonArray).size)
-            assertTrue(text.contains(otherId.toString()), "the match names the other person")
+            assertTrue(text.contains(otherId.toString()), "the block names the other person")
             assertEquals(1, (document["blocks"] as JsonArray).size)
             assertEquals(1, (document["favorites"] as JsonArray).size)
             assertEquals(1, (document["signIns"] as JsonArray).size)
@@ -85,6 +86,110 @@ class AccountDataExportContentsIntegrationTest {
 
             listOf("secret-push-token-123", "access_token_hash", "refresh_token_hash", "password_hash", "device_token", "storage_object_key")
                 .forEach { secret -> assertFalse(text.contains(secret), "export must not contain $secret") }
+        }
+
+    /**
+     * SEC-7 review: the export follows the app's read rules. Unsent messages keep their row without their text,
+     * disappeared ones are gone, and a match or conversation with someone blocked either way is left out, so a
+     * blocked person can't tell a block from an unmatch.
+     */
+    @Test
+    fun theExportAppliesTheReadRulesToMessagesMatchesAndConversations() =
+        runBlocking<Unit> {
+            val me = auth.signUpVerified("rules-export@example.com", "export-password-1")
+            val blocker = auth.signUpVerified("rules-blocker@example.com", "export-password-1")
+            val friend = auth.signUpVerified("rules-friend@example.com", "export-password-1")
+            val myId = UUID.fromString(me.user.userId)
+            val blockerId = UUID.fromString(blocker.user.userId)
+            val friendId = UUID.fromString(friend.user.userId)
+
+            fun conversationWith(otherId: UUID): UUID {
+                val conversationId = UUID.randomUUID()
+                sql(
+                    "INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'direct', 'grid', ?)",
+                    conversationId,
+                    myId,
+                )
+                sql(
+                    "INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?), (?, ?)",
+                    conversationId,
+                    myId,
+                    conversationId,
+                    otherId,
+                )
+                val (first, second) = listOf(myId, otherId).sortedBy { it.toString() }
+                sql("INSERT INTO matches (id, user_a, user_b) VALUES (?, ?, ?)", UUID.randomUUID(), first, second)
+                return conversationId
+            }
+            val blockedChat = conversationWith(blockerId)
+            val friendChat = conversationWith(friendId)
+            // The other person blocked this one.
+            sql(
+                "INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason) VALUES (?, ?, ?, 'qa')",
+                UUID.randomUUID(),
+                blockerId,
+                myId,
+            )
+            // SEC-7 fix round 2: a group thread with the friend, where a former partner seat (declined, then
+            // blocked by this person) is no longer in it. The inbox keeps it, so the export does too.
+            val ex = auth.signUpVerified("rules-ex@example.com", "export-password-1")
+            val exId = UUID.fromString(ex.user.userId)
+            val groupChat = UUID.randomUUID()
+            sql("INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'group', 'grid', ?)", groupChat, myId)
+            sql(
+                "INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?), (?, ?)",
+                groupChat,
+                myId,
+                groupChat,
+                friendId,
+            )
+            sql(
+                "INSERT INTO conversation_participants (conversation_id, user_id, invitation_status, invited_at, left_at) " +
+                    "VALUES (?, ?, 'declined', now(), now())",
+                groupChat,
+                exId,
+            )
+            sql(
+                "INSERT INTO user_blocks (id, blocker_user_id, blocked_user_id, reason) VALUES (?, ?, ?, 'qa')",
+                UUID.randomUUID(),
+                myId,
+                exId,
+            )
+            val insertMessage =
+                "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, deleted_at, expires_at) " +
+                    "VALUES (?, ?, ?, ?, 'visible', CASE WHEN ? THEN now() END, CASE WHEN ? THEN now() - interval '1 hour' END)"
+            sql(insertMessage, UUID.randomUUID(), friendChat, myId, "kept-message-text", false, false)
+            sql(insertMessage, UUID.randomUUID(), friendChat, myId, "unsent-message-text", true, false)
+            sql(insertMessage, UUID.randomUUID(), friendChat, myId, "disappeared-message-text", false, true)
+
+            val document =
+                Json
+                    .parseToJsonElement(
+                        JdbcAccountDataExportArchiver(
+                            dataSource,
+                            contactBlockTokens =
+                                com.pynapli.server.contactblocks.ContactBlockTokens
+                                    .localDevelopment(),
+                            metInPersonAccountData =
+                                com.pynapli.server.metinperson.MetInPersonAccountData
+                                    .localDevelopment(),
+                            incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
+                        ).buildArchive(myId).bytes.decodeToString(),
+                    ).jsonObject
+
+            val sent = (document["sentMessages"] as JsonArray).toString()
+            assertEquals(2, (document["sentMessages"] as JsonArray).size, "the disappeared message is left out")
+            assertTrue(sent.contains("kept-message-text"))
+            assertFalse(sent.contains("unsent-message-text"), "an unsent message keeps no text")
+            assertFalse(sent.contains("disappeared-message-text"), "a disappeared message is gone")
+            assertFalse(sent.contains("body_fingerprint"))
+            val matches = (document["matches"] as JsonArray).toString()
+            assertTrue(matches.contains(friendId.toString()))
+            assertFalse(matches.contains(blockerId.toString()), "no match with someone blocked either way")
+            val conversations = (document["conversations"] as JsonArray).toString()
+            assertTrue(conversations.contains(friendChat.toString()))
+            assertFalse(conversations.contains(blockedChat.toString()), "no conversation with someone blocked either way")
+            assertTrue(conversations.contains(groupChat.toString()), "a block with someone no longer in the thread doesn't hide it")
         }
 
     @Test
@@ -116,6 +221,7 @@ class AccountDataExportContentsIntegrationTest {
                     metInPersonAccountData =
                         com.pynapli.server.metinperson.MetInPersonAccountData
                             .localDevelopment(),
+                    incomingActivity = com.pynapli.server.testsupport.NoIncomingActivity,
                 ).buildArchive(myId).bytes.decodeToString()
             val document = Json.parseToJsonElement(text).jsonObject
 

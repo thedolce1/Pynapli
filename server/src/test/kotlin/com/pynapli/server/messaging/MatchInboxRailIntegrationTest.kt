@@ -176,7 +176,12 @@ class MatchInboxRailIntegrationTest {
     private suspend fun purgeAllMessages(conversationId: String) {
         val id = UUID.fromString(conversationId)
         dataSource.execute("UPDATE conversation_participants SET message_expiry_seconds = 3600 WHERE conversation_id = ?", id)
-        dataSource.execute("UPDATE messages SET created_at = now() - interval '2 days' WHERE conversation_id = ?", id)
+        // SEC-7 (#11): the expiry is stamped on the message (V190).
+        dataSource.execute(
+            "UPDATE messages SET created_at = now() - interval '2 days', expires_at = now() - interval '2 days' + interval '1 hour' " +
+                "WHERE conversation_id = ? AND message_type = 'user'",
+            id,
+        )
         DataRetentionService(dataSource, expiredMessageGrace = Duration.ZERO).runOnce()
         assertEquals(0, dataSource.messageCount(id), "the purge must leave the thread empty")
     }

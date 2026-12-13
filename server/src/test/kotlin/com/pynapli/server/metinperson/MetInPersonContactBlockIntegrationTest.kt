@@ -5,6 +5,7 @@ import com.pynapli.server.contactblocks.ContactBlockTestGraph
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.contactblocks.JdbcContactBlockVisibility
 import com.pynapli.server.messaging.MessagingException
+import com.pynapli.server.testsupport.NoIncomingActivity
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.ConfirmMetInPersonRequestDto
 import com.pynapli.shared.network.dto.WithdrawMetInPersonRequestDto
@@ -222,7 +223,14 @@ class MetInPersonContactBlockIntegrationTest {
             val other = fx.member("Quillon Seenmore")
             service.confirm(viewer, fx.talked(viewer, hider).toString(), ConfirmMetInPersonRequestDto(hider.toString(), false))
             service.confirm(viewer, fx.talked(viewer, other).toString(), ConfirmMetInPersonRequestDto(other.toString(), false))
-            val archiver = JdbcAccountDataExportArchiver(dataSource, clock, contactTokens, MetInPersonAccountData(tokens))
+            val archiver =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    contactTokens,
+                    MetInPersonAccountData(tokens),
+                    NoIncomingActivity,
+                )
 
             val before = archiver.buildArchive(viewer).bytes.decodeToString()
             assertTrue("Zephyrine Hidewell" in before && "Quillon Seenmore" in before)
@@ -246,7 +254,14 @@ class MetInPersonContactBlockIntegrationTest {
             fx.link(viewer, hider)
             fx.inviteToLink(viewer, other)
             fx.link(third, fourth)
-            val archiver = JdbcAccountDataExportArchiver(dataSource, clock, contactTokens, MetInPersonAccountData(tokens))
+            val archiver =
+                JdbcAccountDataExportArchiver(
+                    dataSource,
+                    clock,
+                    contactTokens,
+                    MetInPersonAccountData(tokens),
+                    NoIncomingActivity,
+                )
 
             suspend fun historyPartners(): List<String> =
                 kotlinx.serialization.json.Json

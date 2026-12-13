@@ -335,4 +335,7 @@ sealed class PartnerInviteResult {
     data object AlreadyInvited : PartnerInviteResult()
 
     data object CooldownActive : PartnerInviteResult()
+
+    /** SEC-7 review: the link to the partner ended before the invite could be written. */
+    data object NoLinkedPartner : PartnerInviteResult()
 }

@@ -23,6 +23,7 @@ import com.pynapli.server.swipe.SwipeService
 import com.pynapli.server.swipe.dealtRequest
 import com.pynapli.server.swipe.likeWindow
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.insertLiveSession
 import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.CreatePsyncSessionRequestDto
 import com.pynapli.shared.network.dto.LikeBackRequestDto
@@ -88,7 +89,11 @@ class PsyncCloseOutP7PrivacyIntegrationTest :
             names.mapIndexed { index, name ->
                 UUID.randomUUID().also { id ->
                     dataSource.insertDiscoverableUser(id, name, 30 + index, -79.38 + index * 0.001, 43.65)
-                    notifications.registerPushDevice(id, RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-p7p-$id"))
+                    notifications.registerPushDevice(
+                        id,
+                        RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-p7p-$id"),
+                        dataSource.insertLiveSession(id),
+                    )
                 }
             }
 

@@ -6,6 +6,7 @@ import com.pynapli.server.grid.insertDiscoverableUser
 import com.pynapli.server.notifications.JdbcNotificationRepository
 import com.pynapli.server.notifications.NotificationService
 import com.pynapli.server.testsupport.PynapliTestDatabase
+import com.pynapli.server.testsupport.insertLiveSession
 import com.pynapli.shared.network.dto.RegisterPushDeviceRequestDto
 import com.pynapli.shared.network.dto.SwipeAction
 import com.pynapli.shared.network.dto.UpdateNotificationPreferencesRequestDto
@@ -57,7 +58,7 @@ class SwipeLikePushIntegrationTest :
                     dataSource.insertDiscoverableUser(id, name, 30 + index, -79.38 - index * 0.001, 43.65)
                     // A push row is only written for someone with a device.
                     val device = RegisterPushDeviceRequestDto(platform = "android", deviceToken = "fcm-test-token-$id")
-                    notifications.registerPushDevice(id, device)
+                    notifications.registerPushDevice(id, device, dataSource.insertLiveSession(id))
                 }
             }
 

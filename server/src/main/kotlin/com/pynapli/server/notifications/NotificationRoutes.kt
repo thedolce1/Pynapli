@@ -38,10 +38,11 @@ fun Application.configureNotificationRoutes(
             // Not activity (privacy review F3): a push token can be registered from the background
             // (token refresh), and unregistering is the first step of logout.
             post("/devices") {
-                val token = call.requiredBearerToken()
-                val user = authService.authenticateWithoutActivity(token)
+                // SEC-7 review: never a row without its session (it could never receive a push); a token whose
+                // session can't be resolved answers 401, so the client refreshes and registers again.
+                val (user, sessionId) = authService.authenticateWithSessionWithoutActivity(call.requiredBearerToken())
                 val request = call.receive<RegisterPushDeviceRequestDto>()
-                call.respond(notificationService.registerPushDevice(user.id, request, authService.sessionIdFor(token)))
+                call.respond(notificationService.registerPushDevice(user.id, request, sessionId))
             }
 
             post("/devices/unregister") {

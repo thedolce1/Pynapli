@@ -27,7 +27,10 @@ interface AccountDataExportArchiver {
 /**
  * Builds a GDPR-style JSON archive of a user's **own** data: account basics, profile,
  * discovery/privacy settings, the messages they sent, and the activity directed at them. Other
- * users' private content is not included. Rows are serialized generically (column -> string) so the
+ * users' private content is not included. SEC-7 (#15): incoming activity is exported only as the app
+ * shows it to the member ([IncomingActivityExport]): a row their plan keeps locked, or one from someone
+ * incognito, hidden, blocked either way or hiding from them, is not in it. (Founder: have a lawyer
+ * confirm this scope for GDPR access requests; PRIVACY_SPEC.) Rows are serialized generically (column -> string) so the
  * export stays correct as columns evolve; sensitive auth columns (password/email hashes, tokens)
  * live in other tables and are never queried here.
  */
@@ -38,9 +41,13 @@ class JdbcAccountDataExportArchiver(
     private val contactBlockTokens: ContactBlockTokens,
     // K3-dependent: required, so a dropped wiring fails the build instead of exporting nothing.
     private val metInPersonAccountData: MetInPersonAccountData,
+    // SEC-7 (#15): required, so incoming activity can never fall back to raw rows.
+    private val incomingActivity: IncomingActivityExport,
 ) : AccountDataExportArchiver {
-    override suspend fun buildArchive(userId: UUID): ExportArchive =
-        dataSource.withConnection { connection ->
+    override suspend fun buildArchive(userId: UUID): ExportArchive {
+        // Read before the archive's connection is taken: the feed opens its own.
+        val activity = incomingActivity.rowsFor(userId)
+        return dataSource.withConnection { connection ->
             val document =
                 buildJsonObject {
                     put("exportedAt", clock.instant().toString())
@@ -50,13 +57,16 @@ class JdbcAccountDataExportArchiver(
                     put("discoverySettings", connection.queryRows("SELECT * FROM discovery_settings WHERE user_id = ?", userId))
                     put(
                         "sentMessages",
-                        connection.queryRows("SELECT * FROM messages WHERE sender_user_id = ? ORDER BY created_at", userId),
+                        connection.queryRows(SENT_MESSAGES_SQL, userId),
                     )
                     EXPORT_SECTIONS.forEach { (name, sql) -> put(name, connection.queryRows(sql, userId)) }
                     // Rows other people caused that this person was never shown ("Hide from people you
                     // know") stay out, exactly as they stay out of every other read of theirs.
                     val hiddenToken = contactBlockTokens.targetToken(userId)
                     VIEWER_FILTERED_SECTIONS.forEach { (name, sql) -> put(name, connection.queryRowsForViewer(sql, userId, hiddenToken)) }
+                    put("activity", activity.rows)
+                    // A locked row is never listed (no identity); this only says some exist.
+                    put("activityLockedOnYourPlan", activity.moreLockedOnPlan)
                     // Confirmations the person gave (by token); as a subject, only their badge state.
                     put("metInPerson", metInPersonAccountData.exportSection(connection, userId, hiddenToken))
                 }
@@ -66,6 +76,7 @@ class JdbcAccountDataExportArchiver(
                 bytes = PRETTY_JSON.encodeToString(JsonObject.serializer(), document).encodeToByteArray(),
             )
         }
+    }
 
     private fun Connection.queryRows(
         sql: String,
@@ -106,6 +117,22 @@ class JdbcAccountDataExportArchiver(
 
     companion object {
         private val PRETTY_JSON = kotlinx.serialization.json.Json { prettyPrint = true }
+
+        /**
+         * SEC-7 review: the person's sent messages by the app's own read rules. An unsent (deleted) message keeps
+         * its row but not its text, and a disappeared one is gone, as it is from every thread. Internal fields
+         * (body fingerprint, safety reason, idempotency key) stay out.
+         */
+        internal val SENT_MESSAGES_SQL =
+            """
+            SELECT id, conversation_id,
+                   CASE WHEN deleted_at IS NULL THEN body ELSE '' END AS body,
+                   created_at, deleted_at, moderation_status, message_type, media_asset_id
+            FROM messages
+            WHERE sender_user_id = ?
+              AND (message_type <> 'user' OR expires_at IS NULL OR expires_at > now())
+            ORDER BY created_at
+            """.trimIndent()
 
         /**
          * Everything else the person did or set up, column by column. Left out on purpose: secrets
@@ -196,14 +223,6 @@ class JdbcAccountDataExportArchiver(
          */
         internal val VIEWER_FILTERED_SECTIONS: List<Pair<String, String>> =
             listOf(
-                "activity" to
-                    """
-                    WITH me AS (SELECT ?::uuid AS id, ?::text AS hidden_token)
-                    SELECT ae.* FROM activity_events ae, me
-                    WHERE ae.recipient_user_id = me.id
-                      AND NOT EXISTS (SELECT 1 FROM contact_blocks cb WHERE cb.target_token = me.hidden_token AND cb.blocker_user_id = ae.actor_user_id AND (cb.released_at IS NULL OR ae.first_occurred_at < cb.released_at))
-                    ORDER BY ae.occurred_at
-                    """.trimIndent(),
                 "albumAccessYouHave" to
                     """
                     WITH me AS (SELECT ?::uuid AS id, ?::text AS hidden_token)
@@ -218,6 +237,12 @@ class JdbcAccountDataExportArchiver(
                     SELECT r.id, r.requester_user_id, r.status, r.requested_at, r.decided_at FROM media_album_access_requests r, me
                     WHERE r.owner_user_id = me.id
                       AND NOT EXISTS (SELECT 1 FROM contact_blocks cb WHERE cb.target_token = me.hidden_token AND cb.blocker_user_id = r.requester_user_id AND (cb.released_at IS NULL OR r.requested_at < cb.released_at))
+                      -- SEC-7 (#15): as in Activity, never a request from someone blocked either way.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_user_id = me.id AND b.blocked_user_id = r.requester_user_id)
+                             OR (b.blocker_user_id = r.requester_user_id AND b.blocked_user_id = me.id)
+                      )
                     ORDER BY r.requested_at
                     """.trimIndent(),
                 "conversations" to
@@ -227,6 +252,18 @@ class JdbcAccountDataExportArchiver(
                     FROM conversation_participants cp
                     JOIN conversations c ON c.id = cp.conversation_id, me
                     WHERE cp.user_id = me.id
+                      -- SEC-7 review, the inbox rule: a block either way with anyone else still in it closes it:
+                      -- active or invited seats, as the inbox's participant list (an invited person sees only the
+                      -- active ones). A former or declined seat doesn't.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM conversation_participants other
+                          JOIN user_blocks b
+                            ON (b.blocker_user_id = me.id AND b.blocked_user_id = other.user_id)
+                            OR (b.blocker_user_id = other.user_id AND b.blocked_user_id = me.id)
+                          WHERE other.conversation_id = cp.conversation_id AND other.user_id <> me.id
+                            AND other.left_at IS NULL AND other.invitation_status IN ('active', 'invited')
+                            AND (other.invitation_status = 'active' OR cp.invitation_status = 'active')
+                      )
                       -- The inbox rule: a conversation whose every other participant hides from this
                       -- person (or did, when it was created) isn't theirs, whoever created it.
                       AND (
@@ -295,6 +332,13 @@ class JdbcAccountDataExportArchiver(
                           WHERE cb.target_token = me.hidden_token
                             AND cb.blocker_user_id = CASE WHEN m.user_a = me.id THEN m.user_b ELSE m.user_a END
                             AND (cb.released_at IS NULL OR m.created_at < cb.released_at)
+                      )
+                      -- SEC-7 review: a block either way ends the match in the app; the export can't tell a
+                      -- blocked person it was a block rather than an unmatch.
+                      AND NOT EXISTS (
+                          SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_user_id = me.id OR b.blocked_user_id = me.id)
+                            AND CASE WHEN m.user_a = me.id THEN m.user_b ELSE m.user_a END IN (b.blocker_user_id, b.blocked_user_id)
                       )
                     ORDER BY m.created_at
                     """.trimIndent(),

@@ -28,6 +28,8 @@ class AuthService(
     rateLimitService: RateLimitService? = null,
     deviceFarmRepository: DeviceFarmRepository? = null,
     deviceRiskSignalPublisher: DeviceRiskSignalPublisher? = null,
+    /** SEC-7 (#14): keys a device id for the farm ledger (ContactBlockTokens.deviceLedgerKey); null records nothing. */
+    deviceLedgerKey: ((String) -> String)? = null,
     private val productMetrics: ProductMetrics? = null,
     private val revocationRelay: RealtimeRelay = LocalOnlyRealtimeRelay,
     /** After a successful email sign-in, with the account and the normalised typed address. */
@@ -43,7 +45,7 @@ class AuthService(
 ) {
     private val validator = AuthRequestValidator(clock)
     private val rateLimitGuard = AuthRateLimitGuard(rateLimitService)
-    private val deviceFarmGuard = DeviceFarmGuard(deviceFarmRepository, deviceRiskSignalPublisher, clock)
+    private val deviceFarmGuard = DeviceFarmGuard(deviceFarmRepository, deviceLedgerKey, deviceRiskSignalPublisher, clock)
     private val sessionManager =
         AuthSessionManager(
             repository = repository,
@@ -232,6 +234,20 @@ class AuthService(
 
     /** The session behind an access token (one lookup; used where a row must follow the session, e.g. push devices). */
     suspend fun sessionIdFor(accessToken: String): UUID? = repository.findSessionByAccessTokenHash(Sha256.hash(accessToken))?.id
+
+    /**
+     * SEC-7 review: authenticates a push-device registration together with the session it must follow. The
+     * session is read first: its id survives a token rotation, so a refresh landing between the two lookups
+     * can't leave a registration without one. A token whose session can't be found (already rotated or
+     * ended) answers UNAUTHENTICATED (401), so the client refreshes and registers again rather than
+     * storing a device row that could never receive a push. Not activity (privacy review F3).
+     */
+    suspend fun authenticateWithSessionWithoutActivity(accessToken: String): Pair<UserRecord, UUID> {
+        val session = repository.findSessionByAccessTokenHash(Sha256.hash(accessToken)) ?: throw AuthException("UNAUTHENTICATED")
+        val user = authenticateWithoutActivity(accessToken)
+        if (session.userId != user.id) throw AuthException("UNAUTHENTICATED")
+        return user to session.id
+    }
 
     suspend fun logout(accessToken: String): Boolean {
         revocationRelay.publish(REVOCATION_CHANNEL, REVOKED_TOKEN_PREFIX + Sha256.hash(accessToken))
