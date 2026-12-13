@@ -1,5 +1,7 @@
 package com.pynapli.server.activity
 
+import com.pynapli.server.activity.ActivityRequestFixtures.seedAlbumGrant
+import com.pynapli.server.activity.ActivityRequestFixtures.seedAlbumRequest
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
@@ -85,7 +87,10 @@ class ActivitySeenWatermarkIntegrationTest {
         runBlocking {
             val member = person("member")
             event(member, person("liker"), "swipe_like", minutesAgo = 10)
-            event(member, person("requester"), "album_request", minutesAgo = 11)
+            // AC-6 (plan AC-9): served (and badged) only with its pending request behind it.
+            val requester = person("requester")
+            dataSource.seedAlbumRequest(owner = member, requester = requester, status = "pending")
+            event(member, requester, "album_request", minutesAgo = 11)
             // A pre-V92 Intro Note lists under All only but badges as a like: opening Flirts clears it too.
             event(member, person("noter"), "intro_note", minutesAgo = 12)
             val through = assertNotNull(activity.listActivity(member, tabText = "flirts").seenThrough)
@@ -157,13 +162,16 @@ class ActivitySeenWatermarkIntegrationTest {
             val partner = person("partner")
             val open = psyncSession(initiator = partner, invitee = member, status = "invited", inviteeConsent = "pending")
             event(member, partner, "psync_invite", minutesAgo = 1, metadata = """{"sessionId":"$open"}""")
-            event(member, person("owner"), "album_granted", minutesAgo = 2)
+            val owner = person("owner")
+            dataSource.seedAlbumGrant(owner = owner, grantee = member)
+            event(member, owner, "album_granted", minutesAgo = 2)
             assertEquals(2, activity.getActivitySummary(member).badgeCount)
 
             setPsyncAnswered(open)
 
             assertEquals(1, activity.getActivitySummary(member).badgeCount, "an answered invite no longer badges")
             val requests = activity.listActivity(member, tabText = "requests")
+            assertEquals(listOf("album_granted"), requests.items.map { it.type }, "AC-6: nor is it listed")
             activity.markActivityTabSeen(member, "requests", assertNotNull(requests.seenThrough))
             assertEquals(0, activity.getActivitySummary(member).badgeCount, "opening Requests clears the grant")
         }

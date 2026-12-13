@@ -384,6 +384,63 @@ class DataRetentionIntegrationTest {
             assertEquals(1, count("SELECT COUNT(*) FROM notification_outbox WHERE status = 'pending'"), "never a pending one")
         }
 
+    /**
+     * AC-6 (plan AC-9): Requests rows (album, partner chat, Psync and Tonight invites, recaps, the retired Psync rows) are
+     * deleted 90 days after they last happened, hidden ones too; younger ones and interest deletion are untouched.
+     */
+    @Test
+    fun requestActivityIsDeletedAfterNinetyDays() =
+        runBlocking<Unit> {
+            val me = user("requests@example.com")
+            val oldActor = user("old-requester@example.com")
+            val youngActor = user("young-requester@example.com")
+            val types =
+                listOf(
+                    "album_request",
+                    "album_granted",
+                    "partner_chat_invite",
+                    "psync_invite",
+                    "psync_started",
+                    "psync_recap",
+                    "psync_expired",
+                    "tonight_invite",
+                )
+            fun insert(
+                type: String,
+                actor: UUID,
+                days: Int,
+                hidden: Boolean = false,
+            ) = execute(
+                "INSERT INTO activity_events " +
+                    "(id, recipient_user_id, actor_user_id, event_type, first_occurred_at, occurred_at, visibility_status, deleted_at) " +
+                    "VALUES (?, ?, ?, ?, now() - make_interval(days => ?), now() - make_interval(days => ?), ?, " +
+                    "CASE WHEN ? THEN now() ELSE NULL END)",
+                UUID.randomUUID(),
+                me,
+                actor,
+                type,
+                days,
+                days,
+                if (hidden) "hidden" else "visible",
+                hidden,
+            )
+            types.forEach { type ->
+                insert(type, oldActor, days = 100)
+                insert(type, youngActor, days = 10)
+            }
+            // Soft-hidden by the opt-in worker long ago: deleted all the same.
+            insert("album_request", oldActor, days = 200, hidden = true)
+            insert("flirt", oldActor, days = 100)
+
+            val summary = retention.runOnce()
+
+            assertEquals(types.size + 1, summary.requestActivity)
+            assertEquals(1, summary.interestActivity, "interest deletion is unchanged")
+            assertEquals(0, count("SELECT COUNT(*) FROM activity_events WHERE actor_user_id = ?", oldActor))
+            assertEquals(types.size, count("SELECT COUNT(*) FROM activity_events WHERE actor_user_id = ?", youngActor), "younger rows stay")
+            assertEquals(0, retention.runOnce().requestActivity, "idempotent")
+        }
+
     /** SEC-7 (#14): device ledger rows go 12 months after they were written. */
     @Test
     fun deviceLedgerRowsArePrunedAfterTwelveMonths() =

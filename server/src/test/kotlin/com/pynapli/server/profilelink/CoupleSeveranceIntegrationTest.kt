@@ -1,5 +1,8 @@
 package com.pynapli.server.profilelink
 
+import com.pynapli.server.activity.ActivityRequestFixtures.seedPsyncInvite
+import com.pynapli.server.activity.ActivityService
+import com.pynapli.server.activity.JdbcActivityRepository
 import com.pynapli.server.grid.insertActiveProfileLink
 import com.pynapli.server.grid.insertBlock
 import com.pynapli.server.grid.insertDiscoverableUser
@@ -165,6 +168,40 @@ class CoupleSeveranceIntegrationTest {
             val code = assertFailsWith<MessagingException> { service.acceptPartnerInvite(jo, conversationId) }.code
             assertEquals("PARTNER_INVITE_NOT_FOUND", code)
             assertEquals("invited", seatStatus(conversationId, jo), "Jo never became a member")
+        }
+
+    // --- AC-6 (plan AC-9, A17): an ex-partner's Requests rows leave with the link ---
+
+    @Test
+    fun afterAnUnlinkTheExsRequestsServeNothingFromTheOtherPartner() =
+        runBlocking<Unit> {
+            val activity =
+                ActivityService(
+                    repository =
+                        JdbcActivityRepository(
+                            dataSource,
+                            contactBlockTokens =
+                                com.pynapli.server.contactblocks.ContactBlockTokens
+                                    .localDevelopment(),
+                        ),
+                )
+            val proposal = together(alex, jo)
+            val inserted = JdbcTonightSessionRepository(dataSource).insertSessionIfAllowed(proposal, Instant.now(), null)
+            assertEquals(InsertOutcome.Inserted::class, inserted::class)
+            activity.recordTonightInvite(proposerUserId = alex, partnerUserId = jo, sessionId = proposal.id)
+            val psyncInvite = dataSource.seedPsyncInvite(initiator = alex, invitee = jo)
+            activity.recordPsyncSessionEvent(recipientUserId = jo, actorUserId = alex, eventType = "psync_invite", sessionId = psyncInvite)
+            activity.recordPsyncSessionEvent(jo, alex, "psync_recap", UUID.randomUUID())
+            val conversationId = messaging().alexSamThreadWithJoInvited()
+            activity.recordPartnerChatInvite(inviterUserId = alex, inviteeUserId = jo, conversationId = UUID.fromString(conversationId))
+            val before = activity.listActivity(jo, tabText = "requests").items.map { it.type }.toSet()
+            assertEquals(setOf("tonight_invite", "psync_invite", "psync_recap", "partner_chat_invite"), before)
+
+            assertEquals(true, links.unlinkCurrent(alex))
+
+            val after = activity.listActivity(jo, tabText = "requests").items.filter { it.actorUserId == alex.toString() }
+            assertEquals(emptyList(), after.map { it.type }, "nothing couple-only from the ex is served")
+            assertEquals(0, activity.getActivitySummary(jo).badgeCount)
         }
 
     // --- #4: blocking a linked partner ---

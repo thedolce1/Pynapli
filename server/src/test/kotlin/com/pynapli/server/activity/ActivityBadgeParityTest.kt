@@ -55,6 +55,20 @@ class ActivityBadgeParityTest {
     }
 
     @Test
+    fun aTonightInviteIsARequestsRowCountedWithPartnerInvites() {
+        // AC-6 (plan AC-9, founder Q2): folded into the existing column, so there is no new DTO field.
+        assertTrue(ActivityBadgeRules.TONIGHT_INVITE in ActivityFeedTab.REQUESTS.eventTypes)
+        assertTrue(ActivityBadgeRules.TONIGHT_INVITE in JdbcActivitySummarySql.BADGE_COUNT_COLUMNS.getValue("partner_invite_count"))
+        assertTrue(ActivityBadgeRules.TONIGHT_INVITE in JdbcActivitySummarySql.REQUESTS_BADGE_TYPES)
+        assertEquals(ActivityFeedTab.REQUESTS, ActivityFeedTab.fromEventType(ActivityBadgeRules.TONIGHT_INVITE))
+        assertTrue(ActivityFeedTab.REQUESTS.interestEventTypes.isEmpty(), "Requests are never gated")
+        for (retired in listOf("playing_tonight", "psync_started", "psync_expired")) {
+            assertTrue(retired !in ActivityFeedTab.REQUESTS.eventTypes, "$retired is retired")
+        }
+        assertEquals(6, JdbcActivitySummarySql.BADGE_COUNT_COLUMNS.size)
+    }
+
+    @Test
     fun matchesAndViewsNeverBadge() {
         assertTrue("match" !in ActivityBadgeRules.BADGE_EVENT_TYPES)
         assertTrue("profile_view" !in ActivityBadgeRules.BADGE_EVENT_TYPES)

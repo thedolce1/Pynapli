@@ -508,6 +508,49 @@ class ActivityServiceTest {
         }
 
     @Test
+    fun recordTonightInvitePublishesARequestsDeltaToThePartner() =
+        runBlocking<Unit> {
+            // AC-6 (plan AC-9, founder Q2): a partner's together proposal is a Requests row.
+            val proposer = UUID.randomUUID()
+            val partner = UUID.randomUUID()
+            val sessionId = UUID.randomUUID()
+            val repository = InMemoryActivityRepository()
+            val broadcaster = ActivityBroadcaster()
+            val service = ActivityService(repository, activityBroadcaster = broadcaster)
+
+            val received =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(1_000) { broadcaster.deltas.first() }
+                }
+
+            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = sessionId)
+
+            val delta = received.await()
+            assertEquals(partner, delta.recipientUserId)
+            assertEquals("tonight_invite", delta.type)
+            assertEquals("requests", delta.tab)
+            assertEquals(listOf(Triple(partner, proposer, sessionId)), repository.tonightInvites)
+        }
+
+    @Test
+    fun recordTonightInviteSkipsSelfAndABlockEitherWay() =
+        runBlocking<Unit> {
+            val proposer = UUID.randomUUID()
+            val partner = UUID.randomUUID()
+            val repository = InMemoryActivityRepository()
+            val service =
+                ActivityService(
+                    repository = repository,
+                    blockRepository = StaticBlockRepository(mapOf(partner to setOf(proposer))),
+                )
+
+            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = UUID.randomUUID())
+            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = proposer, sessionId = UUID.randomUUID())
+
+            assertEquals(emptyList(), repository.tonightInvites)
+        }
+
+    @Test
     fun listActivityFiltersOutEventsFromBlockedRelatedUsers() =
         runBlocking {
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000501")
@@ -1089,6 +1132,7 @@ private class InMemoryActivityRepository(
     val swipeInterests = mutableListOf<Triple<UUID, UUID, String>>()
     val matches = mutableListOf<Triple<UUID, UUID, UUID>>()
     val partnerChatInvites = mutableListOf<Triple<UUID, UUID, UUID>>()
+    val tonightInvites = mutableListOf<Triple<UUID, UUID, UUID>>()
     val seenEventIds = mutableSetOf<UUID>()
 
     override suspend fun recordProfileView(
@@ -1145,6 +1189,15 @@ private class InMemoryActivityRepository(
         conversationId: UUID,
     ): Boolean {
         partnerChatInvites += Triple(inviterUserId, inviteeUserId, conversationId)
+        return true
+    }
+
+    override suspend fun recordTonightInvite(
+        recipientUserId: UUID,
+        actorUserId: UUID,
+        sessionId: UUID,
+    ): Boolean {
+        tonightInvites += Triple(recipientUserId, actorUserId, sessionId)
         return true
     }
 
