@@ -2005,11 +2005,16 @@ class PsyncSessionServiceIntegrationTest :
         // AC-6 (plan AC-9): no psync_expired card; the lapsed invite's row simply stops being served.
         "expiry records no card and the lapsed invite is no longer served" {
             runBlocking {
-                val now = Instant.parse("2026-06-01T20:00:00Z")
+                // Near the real now: the served-row rule compares expires_at with the database's now(), so a clock months
+                // off would hide the row before the sweep and the last assertion would prove nothing.
+                val now = Instant.now()
                 val (initiator, partner) = seedLinkedPair()
                 deckServiceWithActivity(emptyList(), Clock.fixed(now, ZoneOffset.UTC))
                     .create(initiator, CreatePsyncSessionRequestDto())
+                assertEquals(1, dataSource.countLiveRequestRows(partner, "psync_invite"), "the open invite is served")
 
+                // The sweep runs as if 25 hours later; the database's now() is still before expires_at, so only the
+                // session's status (expired) can hide the row.
                 val swept =
                     deckServiceWithActivity(emptyList(), Clock.fixed(now.plus(Duration.ofHours(25)), ZoneOffset.UTC))
                         .expireStale()
