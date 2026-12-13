@@ -106,6 +106,9 @@ internal suspend fun DataSource.deleteOwnMessagingMessage(
                     return@withContext null
                 }
 
+                // MC-1 (M2): the deleted photo's asset is soft-deleted with the message, so the media cleanup
+                // sweep removes its objects once the retention window passes (unless something still holds it).
+                message.mediaAssetId?.let { connection.softDeleteDeletedMessageMediaAsset(it) }
                 connection.touchConversation(message.conversationId, causedByUserId = userId)
                 connection.commit()
                 message

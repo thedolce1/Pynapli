@@ -1392,6 +1392,107 @@ class MessagingRepositoryIntegrationTest {
             assertEquals(false, senderView.mediaRevealedByViewer)
         }
 
+    /**
+     * MC-1 (M2): a photo deleted for everyone reads with no media for anyone, a recipient who revealed it
+     * included (thread page, inbox preview, and the delete's own record), and its asset is soft-deleted so the
+     * media cleanup sweep removes the objects.
+     */
+    @Test
+    fun deletedPhotoReturnsNoMediaUrlToRevealedRecipient() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008a1")
+            val recipient = UUID.fromString("00000000-0000-0000-0000-0000000008a2")
+            dataSource.insertUserWithProfile(sender, "Sender")
+            dataSource.insertUserWithProfile(recipient, "Recipient")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(sender, recipient, origin = "grid")!!.conversationId
+            val assetId = UUID.fromString("00000000-0000-0000-0000-0000000008a9")
+            dataSource.insertMessageMediaAsset(sender, assetId)
+            val sent =
+                repository.sendMediaMessage(
+                    userId = sender,
+                    conversationId = chat,
+                    mediaAssetId = assetId,
+                    contentType = "image/jpeg",
+                    pixelWidth = 800,
+                    pixelHeight = 600,
+                    body = "",
+                )!!
+            assertEquals(true, repository.recordMediaReveal(recipient, sent.messageId)?.mediaRevealedByViewer)
+
+            assertNotNull(repository.deleteOwnMessage(sender, sent.messageId))
+
+            listOf(recipient, sender).forEach { viewer ->
+                val detail = repository.getConversationDetail(viewer, chat, limit = 10)!!
+                val message = detail.messages.single { it.messageId == sent.messageId }
+                assertNull(message.mediaAssetId, "no asset id in the thread")
+                assertNull(message.mediaContentType, "no media facts in the thread")
+                assertNull(detail.conversation.lastMessage?.mediaAssetId, "no asset id in the preview")
+            }
+            assertNotNull(dataSource.mediaAssetDeletedAt(assetId), "the asset is soft-deleted with the message")
+
+            // The existing sweep then takes it (soft-deleted branch): the objects go, the row stays for the message.
+            com.pynapli.server.media
+                .JdbcMediaCleanupRepository(dataSource, objectDeleter = null)
+                .purgeStaleAssets(
+                    abandonedBefore = java.time.Instant.EPOCH,
+                    rejectedBefore = java.time.Instant.EPOCH,
+                    softDeletedBefore = java.time.Instant.now().plusSeconds(60),
+                )
+            assertEquals(true, dataSource.mediaAssetStoragePurged(assetId), "the cleanup sweep purged its objects")
+        }
+
+    /**
+     * MC-1 (M2): deleting a photo leaves its asset alone while something still holds it as evidence (an open
+     * report on the message) or still shows it (an album placement); otherwise it is soft-deleted.
+     */
+    @Test
+    fun deletingPhotoSoftDeletesAssetUnlessUnderReport() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-0000000008b1")
+            val recipient = UUID.fromString("00000000-0000-0000-0000-0000000008b2")
+            dataSource.insertUserWithProfile(sender, "Sender")
+            dataSource.insertUserWithProfile(recipient, "Recipient")
+            val repository = messagingRepository()
+            val chat = repository.getOrCreateDirectConversation(sender, recipient, origin = "grid")!!.conversationId
+
+            suspend fun sendPhoto(assetId: UUID): UUID {
+                dataSource.insertMessageMediaAsset(sender, assetId)
+                return repository
+                    .sendMediaMessage(
+                        userId = sender,
+                        conversationId = chat,
+                        mediaAssetId = assetId,
+                        contentType = "image/jpeg",
+                        pixelWidth = 800,
+                        pixelHeight = 600,
+                        body = "",
+                    )!!
+                    .messageId
+            }
+            val reportedAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b7")
+            val albumAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b8")
+            val plainAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b9")
+            val reported = sendPhoto(reportedAsset)
+            val inAlbum = sendPhoto(albumAsset)
+            val plain = sendPhoto(plainAsset)
+            dataSource.exec(
+                "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, target_id, category, status) " +
+                    "VALUES (?, ?, ?, 'message', ?, 'harassment_or_threats', 'open')",
+                UUID.randomUUID(),
+                recipient,
+                sender,
+                reported.toString(),
+            )
+            dataSource.placeInPrivateAlbum(sender, albumAsset)
+
+            listOf(reported, inAlbum, plain).forEach { assertNotNull(repository.deleteOwnMessage(sender, it)) }
+
+            assertNull(dataSource.mediaAssetDeletedAt(reportedAsset), "an open report holds the asset")
+            assertNull(dataSource.mediaAssetDeletedAt(albumAsset), "an album placement holds the asset")
+            assertNotNull(dataSource.mediaAssetDeletedAt(plainAsset), "nothing holds it: soft-deleted")
+        }
+
     @Test
     fun chatPhotoIsBoundToOneMessageAndHeldCaptionIsQueued() =
         runBlocking {
@@ -1505,6 +1606,40 @@ class MessagingRepositoryIntegrationTest {
                 }
             }
         }
+
+    private fun DataSource.mediaAssetDeletedAt(assetId: UUID): java.sql.Timestamp? =
+        connection.use { connection ->
+            connection.prepareStatement("SELECT deleted_at FROM media_assets WHERE id = ?").use { statement ->
+                statement.setObject(1, assetId)
+                statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp(1) else null }
+            }
+        }
+
+    private fun DataSource.mediaAssetStoragePurged(assetId: UUID): Boolean =
+        connection.use { connection ->
+            connection.prepareStatement("SELECT storage_purged_at IS NOT NULL FROM media_assets WHERE id = ?").use { statement ->
+                statement.setObject(1, assetId)
+                statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+            }
+        }
+
+    private fun DataSource.placeInPrivateAlbum(
+        ownerUserId: UUID,
+        assetId: UUID,
+    ) {
+        val albumId = UUID.randomUUID()
+        exec(
+            "INSERT INTO media_albums (id, owner_user_id, kind, title, visibility_status) VALUES (?, ?, 'private', 'Private', 'visible')",
+            albumId,
+            ownerUserId,
+        )
+        exec(
+            "INSERT INTO media_album_items (album_id, media_asset_id, owner_user_id, sort_order) VALUES (?, ?, ?, 0)",
+            albumId,
+            assetId,
+            ownerUserId,
+        )
+    }
 
     private fun DataSource.insertMessageMediaAsset(
         ownerUserId: UUID,

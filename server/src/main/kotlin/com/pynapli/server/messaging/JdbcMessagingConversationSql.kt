@@ -20,14 +20,18 @@ internal const val MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE =
 /**
  * SELECT columns for per-recipient media reveal. Correlated subqueries avoid `media_assets` vs
  * `messages` column-name clashes. The single bind param is the viewer; sender-sees-own is applied
- * in the DTO mapper. Place after the message columns, before delivery_status.
+ * in the DTO mapper. Place after the message columns, before delivery_status. MC-1 (M2): a message
+ * deleted for everyone reads with no media at all (the mapper drops it too).
  */
 internal const val MESSAGE_MEDIA_SELECT_COLUMNS =
     """
-    media_asset_id,
-    (SELECT ma.content_type FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS media_content_type,
-    (SELECT ma.pixel_width FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS media_width,
-    (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS media_height,
+    CASE WHEN messages.deleted_at IS NULL THEN messages.media_asset_id END AS media_asset_id,
+    (SELECT ma.content_type FROM media_assets ma WHERE ma.id = messages.media_asset_id AND messages.deleted_at IS NULL)
+        AS media_content_type,
+    (SELECT ma.pixel_width FROM media_assets ma WHERE ma.id = messages.media_asset_id AND messages.deleted_at IS NULL)
+        AS media_width,
+    (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id AND messages.deleted_at IS NULL)
+        AS media_height,
     EXISTS (
         SELECT 1 FROM message_media_reveals mr
         WHERE mr.message_id = messages.id AND mr.user_id = ?

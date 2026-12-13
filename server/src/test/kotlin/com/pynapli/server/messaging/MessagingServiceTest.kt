@@ -1437,6 +1437,36 @@ class MessagingServiceTest {
             assertEquals("visible", first.status)
             assertEquals(emptyList(), repository.reviewQueue)
         }
+
+    /** MC-1 (M2): a photo deleted for everyone maps to no asset id and no URL, even for someone who revealed it. */
+    @Test
+    fun deletedPhotoMapsToNoMediaForARevealedRecipientOrTheSender() =
+        runBlocking<Unit> {
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000d7")
+            val recipientId = UUID.fromString("00000000-0000-0000-0000-0000000000d8")
+            val mapper = MessagingDtoMapper(MessagingFeatureAccess(null), FakeMessageMediaGateway())
+            val live =
+                MessageRecord(
+                    messageId = UUID.randomUUID(),
+                    conversationId = UUID.randomUUID(),
+                    senderUserId = senderId,
+                    body = "",
+                    createdAt = Instant.parse("2026-04-24T18:00:00Z"),
+                    status = "visible",
+                    deliveryStatus = "received",
+                    mediaAssetId = UUID.randomUUID(),
+                    mediaContentType = "image/jpeg",
+                    mediaRevealedByViewer = true,
+                )
+            assertNotNull(mapper.toDto(live, recipientId).mediaUrl, "a live revealed photo still has its URL")
+
+            val deleted = live.copy(deletedAt = Instant.parse("2026-04-24T18:01:00Z"), deliveryStatus = "deleted")
+            listOf(recipientId, senderId).forEach { viewer ->
+                val dto = mapper.toDto(deleted, viewer)
+                assertNull(dto.mediaAssetId)
+                assertNull(dto.mediaUrl)
+            }
+        }
 }
 
 private fun restrictedRiskPolicy(tier: String = "quarantine"): RiskPolicyService =
