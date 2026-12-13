@@ -1443,8 +1443,10 @@ class MessagingRepositoryIntegrationTest {
         }
 
     /**
-     * MC-1 (M2): deleting a photo leaves its asset alone while something still holds it as evidence (an open
-     * report on the message) or still shows it (an album placement); otherwise it is soft-deleted.
+     * MC-1 (M2): deleting a photo soft-deletes its asset unless something still shows it (an album placement).
+     * Evidence holds act at purge time instead: a photo under an open report (on the message, or on the media,
+     * filed after the delete) is soft-deleted at once, but the cleanup sweep keeps its bytes until the report
+     * closes, then purges them. A moderator can still take the reported media down after the owner deleted it.
      */
     @Test
     fun deletingPhotoSoftDeletesAssetUnlessUnderReport() =
@@ -1470,27 +1472,68 @@ class MessagingRepositoryIntegrationTest {
                     )!!
                     .messageId
             }
+
+            fun fileReport(
+                targetType: String,
+                targetId: UUID,
+            ): UUID {
+                val reportId = UUID.randomUUID()
+                dataSource.exec(
+                    "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, target_id, category, status) " +
+                        "VALUES (?, ?, ?, ?, ?, 'harassment_or_threats', 'open')",
+                    reportId,
+                    recipient,
+                    sender,
+                    targetType,
+                    targetId.toString(),
+                )
+                return reportId
+            }
+
+            suspend fun sweep() =
+                com.pynapli.server.media
+                    .JdbcMediaCleanupRepository(dataSource, objectDeleter = null)
+                    .purgeStaleAssets(
+                        abandonedBefore = java.time.Instant.EPOCH,
+                        rejectedBefore = java.time.Instant.EPOCH,
+                        softDeletedBefore = java.time.Instant.now().plusSeconds(60),
+                    )
             val reportedAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b7")
             val albumAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b8")
             val plainAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b9")
+            val mediaReportedAsset = UUID.fromString("00000000-0000-0000-0000-0000000008ba")
             val reported = sendPhoto(reportedAsset)
             val inAlbum = sendPhoto(albumAsset)
             val plain = sendPhoto(plainAsset)
-            dataSource.exec(
-                "INSERT INTO safety_reports (id, reporter_user_id, reported_user_id, target_type, target_id, category, status) " +
-                    "VALUES (?, ?, ?, 'message', ?, 'harassment_or_threats', 'open')",
-                UUID.randomUUID(),
-                recipient,
-                sender,
-                reported.toString(),
-            )
+            val mediaReported = sendPhoto(mediaReportedAsset)
+            val messageReport = fileReport("message", reported)
             dataSource.placeInPrivateAlbum(sender, albumAsset)
 
-            listOf(reported, inAlbum, plain).forEach { assertNotNull(repository.deleteOwnMessage(sender, it)) }
+            listOf(reported, inAlbum, plain, mediaReported).forEach { assertNotNull(repository.deleteOwnMessage(sender, it)) }
+            // Filed after the delete (a client that cached the asset id): the sweep still holds it.
+            val mediaReport = fileReport("media", mediaReportedAsset)
 
-            assertNull(dataSource.mediaAssetDeletedAt(reportedAsset), "an open report holds the asset")
+            assertNotNull(dataSource.mediaAssetDeletedAt(reportedAsset), "a reported photo is soft-deleted with its message")
             assertNull(dataSource.mediaAssetDeletedAt(albumAsset), "an album placement holds the asset")
             assertNotNull(dataSource.mediaAssetDeletedAt(plainAsset), "nothing holds it: soft-deleted")
+            assertNotNull(dataSource.mediaAssetDeletedAt(mediaReportedAsset), "soft-deleted before its report was filed")
+
+            sweep()
+            assertEquals(false, dataSource.mediaAssetStoragePurged(reportedAsset), "an open message report keeps the bytes")
+            assertEquals(false, dataSource.mediaAssetStoragePurged(mediaReportedAsset), "an open media report keeps the bytes")
+            assertEquals(true, dataSource.mediaAssetStoragePurged(plainAsset), "nothing held it: purged")
+            assertEquals(false, dataSource.mediaAssetStoragePurged(albumAsset), "a live album photo is never purged")
+
+            dataSource.exec("UPDATE safety_reports SET status = 'resolved' WHERE id = ?", messageReport)
+            val takedown =
+                com.pynapli.server.moderation
+                    .JdbcAdminReportRepository(dataSource)
+                    .resolveReportAndRemoveMedia(reportId = mediaReport, actorId = "moderator-1", reason = "policy")
+            assertEquals("resolved", takedown?.status, "a moderator can take down media its owner already deleted")
+
+            sweep()
+            assertEquals(true, dataSource.mediaAssetStoragePurged(reportedAsset), "purged once the message report closed")
+            assertEquals(true, dataSource.mediaAssetStoragePurged(mediaReportedAsset), "purged once the media report closed")
         }
 
     @Test
