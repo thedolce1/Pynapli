@@ -70,6 +70,8 @@ internal fun ActivityRow(
     // AC-7 (A20): removes the row with an Undo (ActivityStateHolder.removeFromActivity).
     onRemoveEvent: (String) -> Unit,
     onOpenProfile: (ActivityEventDto) -> Unit = {},
+    // AC-6 (plan AC-9): a partner's Tonight proposal row opens the Tonight surface to answer it.
+    onOpenTonight: () -> Unit = {},
     // The screen's ticking clock (rememberNowMillis), so "now" / "4m" move on while the list stays open.
     nowMillis: Long = currentTimeMillis(),
     modifier: Modifier = Modifier,
@@ -191,6 +193,7 @@ internal fun ActivityRow(
                     onLikeBack = onLikeBack,
                     likedBackEventIds = likedBackEventIds,
                     onOpenProfile = onOpenProfile,
+                    onOpenTonight = onOpenTonight,
                 )
             }
         }

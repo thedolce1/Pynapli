@@ -1,5 +1,6 @@
 package com.pynapli.server.tonight
 
+import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationPublisher
@@ -8,6 +9,8 @@ import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 import com.pynapli.shared.network.dto.TonightSessionDto
+import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -19,7 +22,11 @@ internal class TonightProposalCoordinator(
     private val notificationPublisher: NotificationPublisher?,
     private val riskPolicyService: RiskPolicyService?,
     private val clock: Clock,
+    // AC-6 (plan AC-9, founder Q2): the partner's Requests row for a together proposal.
+    private val activityService: ActivityService? = null,
 ) {
+    private val logger = LoggerFactory.getLogger(TonightProposalCoordinator::class.java)
+
     suspend fun propose(
         userId: UUID,
         request: ProposeTonightSessionRequestDto,
@@ -57,6 +64,7 @@ internal class TonightProposalCoordinator(
             }
 
         session.partnerToNotify?.let { partnerId ->
+            val rowWritten = recordInviteRow(proposerUserId = userId, partnerUserId = partnerId, sessionId = sessionId)
             notificationPublisher?.enqueue(
                 NotificationEventDraft(
                     recipientUserId = partnerId,
@@ -64,12 +72,35 @@ internal class TonightProposalCoordinator(
                     kind = NotificationKind.TONIGHT_INVITE,
                     subjectId = sessionId,
                     idempotencyKey = "tonight_invite:$sessionId:$partnerId",
-                    payload = mapOf("target" to "tonight", "sessionId" to sessionId.toString()),
+                    payload = tonightInvitePushPayload(sessionId = sessionId, requestsRowWritten = rowWritten),
                 ),
             )
         }
 
         return persisted.toDto()
+    }
+
+    /**
+     * AC-6 (plan AC-9, founder Q2): one Requests row for the partner, never paywalled, served only until answered.
+     * Best effort: the session already exists, so a failure here never fails the proposal (the push still goes, and
+     * the Tonight surface shows the proposal either way). An unlink racing this is harmless: the row is served only
+     * while the proposal is still open. True only when the row was written: the push is marked banner-covered
+     * ([TONIGHT_INVITE_REQUESTS_ROW_KEY]) only then, so a missing row never leaves a foreground partner unalerted.
+     */
+    private suspend fun recordInviteRow(
+        proposerUserId: UUID,
+        partnerUserId: UUID,
+        sessionId: UUID,
+    ): Boolean {
+        val activity = activityService ?: return false
+        return try {
+            activity.recordTonightInvite(proposerUserId = proposerUserId, partnerUserId = partnerUserId, sessionId = sessionId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("Tonight invite Activity row not written ({})", error.javaClass.simpleName)
+            false
+        }
     }
 
     suspend fun isSocialActionRestricted(userId: UUID): Boolean = riskPolicyService?.isSocialActionRestricted(userId) == true
@@ -257,6 +288,21 @@ internal class TonightProposalCoordinator(
         if (tier != SubscriptionTier.FREE) return null
         return TonightSessionRepository.WeeklyCap(since = now.minus(TONIGHT_WEEKLY_WINDOW), limit = TONIGHT_FREE_WEEKLY_LIMIT)
     }
+}
+
+/**
+ * Push payload key (AC-6, A24): present ("true") only when the partner's Requests row was written, so the app's
+ * in-app banner announces the proposal and the client may skip the foreground OS notification
+ * (PushNotificationRules.suppressWhileForeground). Keep the name in step with the client.
+ */
+internal const val TONIGHT_INVITE_REQUESTS_ROW_KEY = "requestsRow"
+
+internal fun tonightInvitePushPayload(
+    sessionId: UUID,
+    requestsRowWritten: Boolean,
+): Map<String, String> {
+    val base = mapOf("target" to "tonight", "sessionId" to sessionId.toString())
+    return if (requestsRowWritten) base + (TONIGHT_INVITE_REQUESTS_ROW_KEY to "true") else base
 }
 
 private data class BuiltTonightSession(

@@ -321,13 +321,19 @@ class ActivityScreenInteractionTest {
             val album = activityEvent(eventId = "album-1", type = "album_request", displayName = "Sam", albumRequestStatus = "pending")
             val invite = activityEvent(eventId = "invite-1", type = "partner_chat_invite", displayName = "Noa", conversationId = "conversation-1")
             val psync = activityEvent(eventId = "psync-1", type = "psync_invite", displayName = "Rae")
+            // AC-6 (plan AC-9): a partner's Tonight proposal too.
+            val tonight = activityEvent(eventId = "tonight-1", type = "tonight_invite", displayName = "Jo")
             val repository =
                 StaticActivityScreenRepository(
-                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album, invite, psync))),
+                    responses =
+                        mutableMapOf(
+                            ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(album, invite, psync, tonight)),
+                        ),
                 )
             val stateHolder = ActivityStateHolder(repository)
             val opened = mutableListOf<String>()
             val openedInvites = mutableListOf<String>()
+            var tonightOpens = 0
 
             setContent {
                 PynapliTheme(themeMode = "dark") {
@@ -336,25 +342,66 @@ class ActivityScreenInteractionTest {
                             stateHolder = stateHolder,
                             onOpenProfile = { opened += it.eventId },
                             onOpenPartnerChatInvite = { openedInvites += it },
+                            onOpenTonight = { tonightOpens += 1 },
                         )
                     }
                 }
             }
             waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
             onNodeWithText("Requests").performClick()
-            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 3 }
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 4 }
 
             onNodeWithTag(ActivityRowTags.openProfile("album-1")).performClick()
             onNodeWithTag(ActivityRowTags.openProfile("invite-1")).performClick()
             onNodeWithTag(ActivityRowTags.openProfile("psync-1")).performClick()
-            assertEquals(listOf("album-1", "invite-1", "psync-1"), opened)
+            onNodeWithTag(ActivityRowTags.openProfile("tonight-1")).performClick()
+            assertEquals(listOf("album-1", "invite-1", "psync-1", "tonight-1"), opened)
 
             // The row's own buttons take their own taps: Deny answers the request and opens no profile.
             onNodeWithText("Deny").performClick()
             onNodeWithText("Open invite").performClick()
+            onNodeWithText("Open Tonight").performClick()
             waitUntil(timeoutMillis = 5_000) { repository.respondCalls == listOf("album-1" to false) }
-            assertEquals(listOf("album-1", "invite-1", "psync-1"), opened)
+            assertEquals(listOf("album-1", "invite-1", "psync-1", "tonight-1"), opened)
             assertEquals(listOf("conversation-1"), openedInvites)
+            assertEquals(1, tonightOpens)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun tonightInviteRowOpensTonightNotTheProfile() =
+        runComposeUiTest {
+            // AC-6 (plan AC-9, founder Q2): a partner's Playing Tonight proposal is one Requests row, answered on Tonight.
+            val tonight = activityEvent(eventId = "tonight-1", type = "tonight_invite", displayName = "Jo")
+            val repository =
+                StaticActivityScreenRepository(
+                    responses = mutableMapOf(ActivityRequest(ActivityTabUi.Requests, null) to ActivityFeedUi(items = listOf(tonight))),
+                )
+            val stateHolder = ActivityStateHolder(repository)
+            val opened = mutableListOf<String>()
+            var tonightOpens = 0
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ActivityScreen(
+                            stateHolder = stateHolder,
+                            onOpenProfile = { opened += it.eventId },
+                            onOpenTonight = { tonightOpens += 1 },
+                        )
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 5_000) { repository.loadCalls.contains(ActivityRequest(ActivityTabUi.Flirts, null)) }
+            onNodeWithText("Requests").performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
+
+            onNodeWithText("invited you to play tonight", substring = true).assertExists()
+            onNodeWithText("New").assertExists()
+            onNodeWithText("Open Tonight").performClick()
+
+            assertEquals(1, tonightOpens)
+            assertEquals(emptyList(), opened, "the CTA never opens the profile")
         }
 
     @OptIn(ExperimentalTestApi::class)

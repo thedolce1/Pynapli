@@ -540,6 +540,7 @@ class ServerDependencies(
                     },
                     checkInHooks = tonightCheckIns,
                     rateLimitService = core.rateLimitService,
+                    activityService = activityService,
                 )
             val safetyCheckIn =
                 buildSafetyCheckInDependencies(

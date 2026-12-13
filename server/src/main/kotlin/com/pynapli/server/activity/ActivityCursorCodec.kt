@@ -146,7 +146,8 @@ enum class ActivityFeedTab(
     MATCHES("matches", setOf("match")),
 
     // "Requests" folds album-access requests and partner/psync/tonight invites into one
-    // action-oriented tab (mobile Activity surface shows Flirts/Views/Requests).
+    // action-oriented tab (mobile Activity surface shows Flirts/Views/Requests). AC-6 (plan AC-9): each row is
+    // served only while still open (ActivityRequestStateSql); psync_started/psync_expired/playing_tonight retired.
     REQUESTS(
         "requests",
         setOf(
@@ -154,10 +155,8 @@ enum class ActivityFeedTab(
             "album_granted",
             "partner_chat_invite",
             "psync_invite",
-            "psync_started",
             "psync_recap",
-            "psync_expired",
-            "playing_tonight",
+            "tonight_invite",
         ),
     ),
     ;

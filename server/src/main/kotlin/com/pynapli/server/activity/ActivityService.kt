@@ -159,6 +159,18 @@ class ActivityService(
         )
     }
 
+    /** True only when the partner's Requests row was written (see ActivitySignalActions.recordTonightInvite). */
+    suspend fun recordTonightInvite(
+        proposerUserId: UUID,
+        partnerUserId: UUID,
+        sessionId: UUID,
+    ): Boolean =
+        signalActions.recordTonightInvite(
+            proposerUserId = proposerUserId,
+            partnerUserId = partnerUserId,
+            sessionId = sessionId,
+        )
+
     suspend fun recordPsyncSessionEvent(
         recipientUserId: UUID,
         actorUserId: UUID,

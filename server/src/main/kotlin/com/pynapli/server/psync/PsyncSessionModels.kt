@@ -102,7 +102,7 @@ data class PsyncSessionMatch(
 
 /**
  * PS-4c: a session the expiry sweep just flipped to 'expired', with its participants, so the
- * service can surface a "Psync session expired" Activity card to each partner.
+ * service can tell each partner's open Psync screen (a realtime delta; no Activity card since AC-6/plan AC-9).
  */
 data class PsyncExpiredSession(
     val sessionId: UUID,

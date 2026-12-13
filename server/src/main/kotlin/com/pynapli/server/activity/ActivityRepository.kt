@@ -56,7 +56,17 @@ interface ActivityRepository {
     ): Boolean = false
 
     /**
-     * Record a Psync session-lifecycle card (psync_invite/started/recap/expired) for [recipientUserId].
+     * AC-6 (plan AC-9, founder Q2): a linked partner's Playing Tonight proposal, one Requests row for the partner
+     * [recipientUserId] (actor = the proposer). Idempotent per (recipient, sessionId). True if a row was written.
+     */
+    suspend fun recordTonightInvite(
+        recipientUserId: UUID,
+        actorUserId: UUID,
+        sessionId: UUID,
+    ): Boolean = false
+
+    /**
+     * Record a Psync session card (psync_invite/psync_recap) for [recipientUserId].
      * Idempotent per (recipient, eventType, sessionId). Returns true if a new row was inserted.
      */
     suspend fun recordPsyncSessionEvent(

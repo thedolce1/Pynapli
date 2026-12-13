@@ -33,8 +33,8 @@ object PushNotificationRules {
      * (ActivityStateHolder.banners fires only when the newest badge time rises; push kind `like` is event
      * type `swipe_like`). Their OS notification is skipped in the foreground, so one flirt is one alert
      * (A24), as on Tinder and Grindr. Everything else still posts: `match` and `profile_view` are not
-     * badge types so they never banner, and safety, Playing Tonight, Psync session and partner-link pushes
-     * have no banner; an unknown kind fails open. Keep in step with BADGE_EVENT_TYPES.
+     * badge types so they never banner, and safety, other Playing Tonight, Psync session and partner-link
+     * pushes have no banner; an unknown kind fails open. Keep in step with BADGE_EVENT_TYPES.
      */
     private val bannerCoveredKinds =
         setOf(
@@ -46,7 +46,20 @@ object PushNotificationRules {
             "album_granted",
             "partner_chat_invite",
             "psync_invite",
+            // AC-6 (plan AC-9): a partner's Tonight proposal is a Requests badge row now, so its banner covers it,
+            // but only when the server says the row was written (rowFlaggedKinds).
+            "tonight_invite",
         )
+
+    /**
+     * Banner-covered kinds whose Requests row the server writes best effort: their push is skipped in the
+     * foreground only when its payload carries [REQUESTS_ROW_KEY] = "true" (the row, and so the banner, exist).
+     * Without the flag the OS notification draws, so a failed row write never leaves the member unalerted.
+     */
+    private val rowFlaggedKinds = setOf("tonight_invite")
+
+    /** Payload key the server sets ("true") when the push's Requests row was written (TonightProposalCoordinator). */
+    const val REQUESTS_ROW_KEY = "requestsRow"
 
     private val safetyKinds =
         setOf(
@@ -73,16 +86,19 @@ object PushNotificationRules {
      * True when a push of [kind] should not be drawn because the app is in front and its banner announces it
      * (A24). [foregroundSinceMillis] is when the app last came to the front (null while it is stopped) and
      * [nowMillis] is the same monotonic clock now (Android: SystemClock.elapsedRealtime). Within
-     * [FOREGROUND_GRACE_MILLIS] of that resume the push still draws.
+     * [FOREGROUND_GRACE_MILLIS] of that resume the push still draws. [data] is the push's raw data map; it
+     * matters only for [rowFlaggedKinds], which are skipped only when its `payload` JSON carries [REQUESTS_ROW_KEY].
      */
     fun suppressWhileForeground(
         kind: String?,
         foregroundSinceMillis: Long?,
         nowMillis: Long,
+        data: Map<String, String> = emptyMap(),
     ): Boolean =
         foregroundSinceMillis != null &&
             nowMillis - foregroundSinceMillis >= FOREGROUND_GRACE_MILLIS &&
-            kind in bannerCoveredKinds
+            kind in bannerCoveredKinds &&
+            (kind !in rowFlaggedKinds || data["payload"].orEmpty().toJsonMap()[REQUESTS_ROW_KEY] == "true")
 
     fun isSafetyKind(kind: String?): Boolean = kind in safetyKinds
 

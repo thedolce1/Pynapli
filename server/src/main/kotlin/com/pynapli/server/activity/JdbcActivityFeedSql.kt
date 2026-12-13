@@ -43,6 +43,9 @@ internal object JdbcActivityFeedSql {
                             AND hidden.hidden_user_id = ae.actor_user_id
                       )
                   )
+                  -- AC-6 (plan AC-9): a Requests row is listed only while still open (the summary reads the same rule).
+                  AND ${ActivityRequestStateSql.requestRowLive()}
+                  AND ${ActivityRequestStateSql.albumRequestShowable()}
                 """
             }
         val recipientBlockedActor =

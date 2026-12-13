@@ -29,7 +29,7 @@ internal class PsyncSessionEvents(
         }
     }
 
-    /** Record a Psync session card (started/recap/expired) for both partners, actor = the other. */
+    /** Record a Psync session card (the recap, AC-6/plan AC-9) for both partners, actor = the other. */
     suspend fun recordForBoth(
         session: PsyncSession,
         eventType: String,
@@ -39,16 +39,6 @@ internal class PsyncSessionEvents(
         for (recipient in ids) {
             val other = ids.firstOrNull { it != recipient } ?: continue
             activity.recordPsyncSessionEvent(recipient, other, eventType, session.id)
-        }
-    }
-
-    suspend fun recordExpired(expired: List<PsyncExpiredSession>) {
-        val activity = activityService ?: return
-        for (session in expired) {
-            for (recipient in session.participantUserIds) {
-                val other = session.participantUserIds.firstOrNull { it != recipient } ?: continue
-                activity.recordPsyncSessionEvent(recipient, other, "psync_expired", session.sessionId)
-            }
         }
     }
 

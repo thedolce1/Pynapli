@@ -121,7 +121,8 @@ internal object JdbcActivityEngagementSql {
             END,
             occurred_at = now(),
             updated_at = now(),
-            metadata = activity_events.metadata || COALESCE(?::jsonb, '{}'::jsonb),
+            -- A18: a later flirt replaces the source (an untagged one drops the Playing Tonight tag), never keeps it.
+            metadata = (activity_events.metadata - 'source') || COALESCE(?::jsonb, '{}'::jsonb),
             seen_at = CASE
                 WHEN activity_events.last_counted_at <= now() - (?::interval)
                 THEN NULL

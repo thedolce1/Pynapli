@@ -25,6 +25,7 @@ data class ActivitySummaryDto(
     val likeCount: Int = 0,
     val matchCount: Int = 0,
     val albumRequestCount: Int = 0,
+    // AC-6 (plan AC-9): open partner chat invites and open Playing Tonight proposals from the linked partner.
     val partnerInviteCount: Int = 0,
     val latestBadgeOccurredAt: String? = null,
     // AC-2 badges (capped counts): the plan caps Likes You / Viewed Me. The counts are clamped (revealed rows count,
@@ -124,7 +125,7 @@ data class ActivityEventDto(
     val matchId: String? = null,
     val conversationId: String? = null,
     val source: String? = null,
-    // psync_invite / psync_started / psync_recap / psync_expired: the session it is about.
+    // psync_invite / psync_recap: the session it is about.
     val psyncSessionId: String? = null,
     // A like made together in Psync: the actor's linked partner also liked you ("Maya & Alex").
     // Liking back answers both; each partner's match is still its own conversation.

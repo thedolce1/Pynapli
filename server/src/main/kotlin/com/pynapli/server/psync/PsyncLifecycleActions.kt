@@ -171,7 +171,8 @@ internal class PsyncLifecycleActions(
         sessionId: UUID,
         userId: UUID,
     ): PsyncSessionDto {
-        // P-6: a lapsed invite closes out as expired (with its Activity card), never as a decline.
+        // P-6: a lapsed invite closes out as expired (its Activity invite row simply stops being served), never as
+        // a decline.
         expireStaleFor(userId)
         return repository.deny(sessionId, userId, clock.instant()).toDtoOrThrow().also {
             pineappleRefunds.sweep()
@@ -296,9 +297,11 @@ internal class PsyncLifecycleActions(
         return resolved + expired.size
     }
 
-    /** psync_expired Activity cards for both partners (idempotent per recipient and session) and the delta. */
+    /**
+     * The delta for both partners. AC-6 (plan AC-9): no Activity card; the lapsed invite's row simply stops being
+     * served (ActivityRequestStateSql).
+     */
     private suspend fun announceExpired(expired: List<PsyncExpiredSession>) {
-        events.recordExpired(expired)
         expired.forEach { events.emitDelta(it.sessionId, PsyncBroadcaster.SESSION_UPDATED, it.participantUserIds) }
     }
 }

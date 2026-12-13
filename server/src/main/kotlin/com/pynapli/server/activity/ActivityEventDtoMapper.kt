@@ -28,7 +28,8 @@ internal fun ActivityEventRecord.toDto(
         matchId = matchId,
         conversationId = conversationId,
         source = source,
-        psyncSessionId = psyncSessionId,
+        // Only a Psync row names its session: a tonight_invite never carries an internal session id.
+        psyncSessionId = psyncSessionId?.takeIf { type.startsWith("psync_") },
         pairUserId = pairUserId?.toString(),
         pairDisplayName = pairDisplayName,
         noteText = noteText,

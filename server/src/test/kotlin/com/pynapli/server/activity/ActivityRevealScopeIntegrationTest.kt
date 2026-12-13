@@ -1,5 +1,11 @@
 package com.pynapli.server.activity
 
+import com.pynapli.server.activity.ActivityRequestFixtures.linkPartners
+import com.pynapli.server.activity.ActivityRequestFixtures.partnerChatInviteMetadata
+import com.pynapli.server.activity.ActivityRequestFixtures.seedAlbumRequest
+import com.pynapli.server.activity.ActivityRequestFixtures.seedOpenPartnerChatInvite
+import com.pynapli.server.activity.ActivityRequestFixtures.seedPsyncInvite
+import com.pynapli.server.activity.ActivityRequestFixtures.sessionMetadata
 import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
@@ -256,9 +262,9 @@ class ActivityRevealScopeIntegrationTest {
             """
             INSERT INTO activity_events (
                 id, recipient_user_id, actor_user_id, event_type, target_user_id, aggregate_count,
-                first_occurred_at, last_counted_at, occurred_at, updated_at
+                first_occurred_at, last_counted_at, occurred_at, updated_at, metadata
             )
-            VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?::jsonb)
             """.trimIndent(),
             id,
             recipient,
@@ -269,9 +275,26 @@ class ActivityRevealScopeIntegrationTest {
             at,
             at,
             at,
+            openRequestMetadata(recipient, actor, type),
         )
         return id
     }
+
+    /** AC-6 (plan AC-9): a Requests row is served only while what it asks about is open, so seed that. */
+    private fun openRequestMetadata(
+        recipient: UUID,
+        actor: UUID,
+        type: String,
+    ): String =
+        when (type) {
+            "album_request" -> "{}".also { dataSource.seedAlbumRequest(owner = recipient, requester = actor, status = "pending") }
+            "partner_chat_invite" -> partnerChatInviteMetadata(dataSource.seedOpenPartnerChatInvite(inviter = actor, invitee = recipient))
+            "psync_invite" -> {
+                dataSource.linkPartners(actor, recipient)
+                sessionMetadata(dataSource.seedPsyncInvite(initiator = actor, invitee = recipient))
+            }
+            else -> "{}"
+        }
 
     private fun exec(
         sql: String,

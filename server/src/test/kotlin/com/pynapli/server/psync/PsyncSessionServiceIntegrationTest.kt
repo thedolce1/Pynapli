@@ -1972,7 +1972,8 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "starting records a psync_started card for both partners" {
+        // AC-6 (plan AC-9): a session in progress has no Activity row; it is reached from Swipe/Psync.
+        "starting records no Activity card (psync_started is retired)" {
             runBlocking {
                 val (initiator, partner) = seedLinkedPair()
                 val target = UUID.randomUUID()
@@ -1980,8 +1981,8 @@ class PsyncSessionServiceIntegrationTest :
                 val svc = deckServiceWithActivity(listOf(target))
                 svc.activeSessionOver(initiator, partner, target)
 
-                assertEquals(1, dataSource.countActivityEvents(initiator, "psync_started"))
-                assertEquals(1, dataSource.countActivityEvents(partner, "psync_started"))
+                assertEquals(0, dataSource.countActivityEvents(initiator, "psync_started"))
+                assertEquals(0, dataSource.countActivityEvents(partner, "psync_started"))
             }
         }
 
@@ -2001,20 +2002,29 @@ class PsyncSessionServiceIntegrationTest :
             }
         }
 
-        "expiry records a psync_expired card for both partners" {
+        // AC-6 (plan AC-9): no psync_expired card; the lapsed invite's row simply stops being served.
+        "expiry records no card and the lapsed invite is no longer served" {
             runBlocking {
-                val now = Instant.parse("2026-06-01T20:00:00Z")
+                // Near the real now: the served-row rule compares expires_at with the database's now(), so a clock months
+                // off would hide the row before the sweep and the last assertion would prove nothing.
+                val now = Instant.now()
                 val (initiator, partner) = seedLinkedPair()
                 deckServiceWithActivity(emptyList(), Clock.fixed(now, ZoneOffset.UTC))
                     .create(initiator, CreatePsyncSessionRequestDto())
+                assertEquals(1, dataSource.countLiveRequestRows(partner, "psync_invite"), "the open invite is served")
 
+                // The sweep runs as if 25 hours later; the database's now() is still before expires_at, so only the
+                // session's status (expired) can hide the row.
                 val swept =
                     deckServiceWithActivity(emptyList(), Clock.fixed(now.plus(Duration.ofHours(25)), ZoneOffset.UTC))
                         .expireStale()
 
                 assertEquals(1, swept)
-                assertEquals(1, dataSource.countActivityEvents(initiator, "psync_expired"))
-                assertEquals(1, dataSource.countActivityEvents(partner, "psync_expired"))
+                assertEquals(0, dataSource.countActivityEvents(initiator, "psync_expired"))
+                assertEquals(0, dataSource.countActivityEvents(partner, "psync_expired"))
+                assertEquals(listOf("expired"), dataSource.psyncStatusesInitiatedBy(initiator))
+                assertEquals(1, dataSource.countActivityEvents(partner, "psync_invite"), "the invite row is still stored")
+                assertEquals(0, dataSource.countLiveRequestRows(partner, "psync_invite"), "but no longer served")
             }
         }
     })
@@ -2421,6 +2431,37 @@ private fun DataSource.countActivityEvents(
         connection
             .prepareStatement(
                 "SELECT COUNT(*) FROM activity_events WHERE recipient_user_id = ? AND event_type = ? AND deleted_at IS NULL",
+            ).use { statement ->
+                statement.setObject(1, recipientUserId)
+                statement.setString(2, eventType)
+                statement.executeQuery().use { rs ->
+                    rs.next()
+                    rs.getInt(1)
+                }
+            }
+    }
+
+private fun DataSource.psyncStatusesInitiatedBy(initiator: UUID): List<String> =
+    connection.use { connection ->
+        connection.prepareStatement("SELECT status FROM psync_sessions WHERE initiator_user_id = ?").use { statement ->
+            statement.setObject(1, initiator)
+            statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+        }
+    }
+
+/** AC-6 (plan AC-9): the rows of [eventType] the feed and badge would still serve (ActivityRequestStateSql). */
+private fun DataSource.countLiveRequestRows(
+    recipientUserId: UUID,
+    eventType: String,
+): Int =
+    connection.use { connection ->
+        connection
+            .prepareStatement(
+                """
+                SELECT COUNT(*) FROM activity_events ae
+                WHERE ae.recipient_user_id = ? AND ae.event_type = ? AND ae.deleted_at IS NULL
+                  AND ${com.pynapli.server.activity.ActivityRequestStateSql.requestRowLive()}
+                """.trimIndent(),
             ).use { statement ->
                 statement.setObject(1, recipientUserId)
                 statement.setString(2, eventType)

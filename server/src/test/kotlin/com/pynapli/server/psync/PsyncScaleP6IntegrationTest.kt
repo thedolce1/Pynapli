@@ -136,21 +136,24 @@ class PsyncScaleP6IntegrationTest :
                 val bInvite = early.invited(b1)
                 val cStarted = early.dealt(c1, c2)
 
-                val late = service(emptyList(), clock = at(lapsed))
+                val broadcaster = PsyncBroadcaster(replay = 64)
+                val late = service(emptyList(), clock = at(lapsed), broadcaster = broadcaster)
                 assertNull(late.current(a1).session, "the caller's lapsed invite never reads as current")
 
                 assertEquals("expired", statusOf(aInvite))
                 assertEquals("invited", statusOf(bInvite), "another couple's lapsed invite is left to the worker")
                 assertEquals("active", statusOf(cStarted), "another couple's overdue session is left to the worker")
-                assertEquals(1, dataSource.p6ActivityCount(a2, "psync_expired"))
-                assertEquals(0, dataSource.p6ActivityCount(b1, "psync_expired"))
+                // AC-6 (plan AC-9): an expiry writes no Activity card; both partners hear it once, as a delta.
+                assertEquals(2, broadcaster.count(aInvite, PsyncBroadcaster.SESSION_UPDATED))
+                assertEquals(0, broadcaster.count(bInvite, PsyncBroadcaster.SESSION_UPDATED))
 
                 val closed = PsyncSessionExpiryWorker(late, intervalMillis = 60_000).runOnce()
 
                 assertEquals(2, closed)
                 assertEquals("expired", statusOf(bInvite))
                 assertEquals("completed", statusOf(cStarted))
-                assertEquals(1, dataSource.p6ActivityCount(b1, "psync_expired"))
+                assertEquals(2, broadcaster.count(bInvite, PsyncBroadcaster.SESSION_UPDATED))
+                assertEquals(0, dataSource.p6ActivityCount(b1, "psync_expired"))
                 assertEquals(1, dataSource.p6ActivityCount(c1, "psync_recap"))
             }
         }
@@ -222,8 +225,8 @@ class PsyncScaleP6IntegrationTest :
                     assertEquals("completed", statusOf(started), order)
                     assertEquals(2, broadcaster.count(invite, PsyncBroadcaster.SESSION_UPDATED), "$order: one expiry delta per partner")
                     assertEquals(2, broadcaster.count(started, PsyncBroadcaster.SESSION_COMPLETED), "$order: one completion delta per partner")
-                    assertEquals(1, dataSource.p6ActivityCount(i1, "psync_expired"), order)
-                    assertEquals(1, dataSource.p6ActivityCount(i2, "psync_expired"), order)
+                    assertEquals(0, dataSource.p6ActivityCount(i1, "psync_expired"), order)
+                    assertEquals(0, dataSource.p6ActivityCount(i2, "psync_expired"), order)
                     assertEquals(1, dataSource.p6ActivityCount(s1, "psync_recap"), order)
                     assertEquals(1, dataSource.p6ActivityCount(s2, "psync_recap"), order)
                     assertEquals(2, dataSource.p6Count("SELECT COUNT(*) FROM swipe_actions WHERE psync_session_id = ?", started), "$order: the shared like delivered once each")
@@ -260,7 +263,8 @@ class PsyncScaleP6IntegrationTest :
                     val (initiator, partner) = linkedCouple()
                     val target = person("Tess")
                     val sessionId = service(listOf(target), clock = at(invitedAt)).invited(initiator)
-                    val late = service(listOf(target), clock = at(lapsed))
+                    val broadcaster = PsyncBroadcaster(replay = 64)
+                    val late = service(listOf(target), clock = at(lapsed), broadcaster = broadcaster)
 
                     assertFailsWith<PsyncException>(answer) {
                         when (answer) {
@@ -270,7 +274,9 @@ class PsyncScaleP6IntegrationTest :
                         }
                     }
                     assertEquals("expired", statusOf(sessionId), answer)
-                    assertEquals(1, dataSource.p6ActivityCount(partner, "psync_expired"), answer)
+                    // AC-6 (plan AC-9): closed out once (one delta per partner), with no Activity card.
+                    assertEquals(2, broadcaster.count(sessionId, PsyncBroadcaster.SESSION_UPDATED), answer)
+                    assertEquals(0, dataSource.p6ActivityCount(partner, "psync_expired"), answer)
                 }
             }
         }

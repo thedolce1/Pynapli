@@ -83,7 +83,6 @@ internal class PsyncActiveSessionActions(
         return when (activated) {
             is PsyncSessionRepository.MutateOutcome.Updated -> {
                 events.emitDelta(sessionId, PsyncBroadcaster.SESSION_ACTIVE, activated.session.allParticipantIds())
-                events.recordForBoth(activated.session, "psync_started")
                 // P-3 (M5): the partner who tapped Start first may have left the app while waiting. The caller
                 // tapped second and is looking at the deck already.
                 activated.session.otherParticipantIds(userId).forEach { waiting ->

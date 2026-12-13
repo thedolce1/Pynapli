@@ -76,6 +76,8 @@ internal object JdbcActivitySignalSql {
         RETURNING id
         """.trimIndent()
 
+    // AC-6 (plan AC-9): a re-invite into the same thread (only possible once the earlier invite resolved) resurfaces
+    // the one row as new, at the new time, as a re-grant does.
     val UPSERT_PARTNER_CHAT_INVITE_QUERY =
         """
         INSERT INTO activity_events (
@@ -108,7 +110,7 @@ internal object JdbcActivitySignalSql {
         )
         ON CONFLICT (recipient_user_id, actor_user_id, event_type, ((metadata->>'conversationId')))
         WHERE event_type = 'partner_chat_invite' AND deleted_at IS NULL
-        DO NOTHING
+        DO UPDATE SET occurred_at = now(), updated_at = now(), seen_at = NULL, visibility_status = 'visible'
         RETURNING id
         """.trimIndent()
 
@@ -177,7 +179,46 @@ internal object JdbcActivitySignalSql {
         RETURNING id
         """.trimIndent()
 
-    val PSYNC_SESSION_EVENT_TYPES = setOf("psync_invite", "psync_started", "psync_recap", "psync_expired")
+    // AC-6 (plan AC-9): one Requests row per recipient per together proposal, actor = the proposer. The conflict
+    // target is V193 idx_activity_tonight_invite_unique: keep the two in step.
+    val UPSERT_TONIGHT_INVITE_QUERY =
+        """
+        INSERT INTO activity_events (
+            id,
+            recipient_user_id,
+            actor_user_id,
+            event_type,
+            target_user_id,
+            aggregate_count,
+            first_occurred_at,
+            last_counted_at,
+            occurred_at,
+            updated_at,
+            metadata
+        )
+        SELECT ?, ?, ?, 'tonight_invite', ?, 1, now(), now(), now(), now(), ?::jsonb
+        WHERE EXISTS (
+            SELECT 1
+            FROM users actor
+            WHERE actor.id = ?
+              AND actor.status = 'active'
+              AND actor.deleted_at IS NULL
+        )
+        AND EXISTS (
+            SELECT 1
+            FROM users recipient
+            WHERE recipient.id = ?
+              AND recipient.status = 'active'
+              AND recipient.deleted_at IS NULL
+        )
+        ON CONFLICT (recipient_user_id, ((metadata->>'sessionId')))
+        WHERE event_type = 'tonight_invite' AND deleted_at IS NULL
+        DO NOTHING
+        RETURNING id
+        """.trimIndent()
+
+    // AC-6 (plan AC-9): only the invite and the recap are written; psync_started/psync_expired are retired.
+    val PSYNC_SESSION_EVENT_TYPES = setOf("psync_invite", "psync_recap")
 
     val SWIPE_INTEREST_EVENT_TYPES = setOf("swipe_like", "pineapple_like")
 }

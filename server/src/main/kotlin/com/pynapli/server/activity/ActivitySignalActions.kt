@@ -267,6 +267,25 @@ internal class ActivitySignalActions(
         )
     }
 
+    /**
+     * AC-6 (plan AC-9, founder Q2): the partner's one Requests row for a together proposal (never paywalled; served
+     * only until answered). The push is sent separately by the Tonight proposal, as before. True only when the row was
+     * written (and its delta published): the proposal marks its push banner-covered only then.
+     */
+    suspend fun recordTonightInvite(
+        proposerUserId: UUID,
+        partnerUserId: UUID,
+        sessionId: UUID,
+    ): Boolean {
+        if (proposerUserId == partnerUserId) return false
+        if (blockRepository?.isBlockedEitherWay(proposerUserId, partnerUserId) == true) return false
+        val written = repository.recordTonightInvite(recipientUserId = partnerUserId, actorUserId = proposerUserId, sessionId = sessionId)
+        if (written) {
+            publishDelta(recipientUserId = partnerUserId, actorUserId = proposerUserId, eventType = "tonight_invite")
+        }
+        return written
+    }
+
     suspend fun recordPsyncSessionEvent(
         recipientUserId: UUID,
         actorUserId: UUID,

@@ -234,6 +234,7 @@ internal fun ColumnScope.PynapliMainContent(
                         // Likes You / Viewed You reveal is a plan perk.
                         onOpenStore = { onOpenStore(StorePaywallFocus.Plans) },
                         onOpenPsyncSession = onOpenPsyncSession,
+                        onOpenTonight = onOpenTonight,
                         appVisible = gridStateHolder.appVisible,
                         covered = activityCovered,
                     )
@@ -628,6 +629,7 @@ private fun ColumnScope.ActivityTabContent(
     scope: CoroutineScope,
     onOpenStore: () -> Unit,
     onOpenPsyncSession: ((String) -> Unit)?,
+    onOpenTonight: () -> Unit,
     appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>,
     covered: Boolean,
 ) {
@@ -693,6 +695,9 @@ private fun ColumnScope.ActivityTabContent(
         // AC-7 (A20): the app's scope, so the delayed dismiss outlives a tab switch.
         onRemoveFromActivity = { eventId -> scope.launch { activityStateHolder.removeFromActivity(eventId) } },
         onOpenPsync = { sessionId -> onOpenPsyncSession?.invoke(sessionId) },
+        // AC-6 (plan AC-9): the Tonight surface shows the partner's proposal with Approve / Decline. Closing it
+        // uncovers Activity, whose reload (ActivityScreen's appVisible effect) drops the answered row and its dot.
+        onOpenTonight = onOpenTonight,
     )
 }
 

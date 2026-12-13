@@ -11,7 +11,17 @@ import kotlin.test.assertTrue
 
 /** AC-6 (A4, A24): what an Android push draws, whether it draws, and where a tap lands. */
 class PushNotificationRulesTest {
-    private val bannerKinds = listOf("message", "like", "pineapple_like", "flirt", "album_request", "album_granted", "partner_chat_invite", "psync_invite")
+    private val bannerKinds =
+        listOf(
+            "message",
+            "like",
+            "pineapple_like",
+            "flirt",
+            "album_request",
+            "album_granted",
+            "partner_chat_invite",
+            "psync_invite",
+        )
 
     // Settled in front: well past the resume grace.
     private val settledSince = 1_000L
@@ -47,6 +57,28 @@ class PushNotificationRulesTest {
     }
 
     @Test
+    fun aTonightInviteIsSkippedInFrontOnlyWhenTheServerWroteItsRequestsRow() {
+        // AC-6 (plan AC-9): the row, and so the banner, exist only when the server flags it on the payload.
+        val written = mapOf("kind" to "tonight_invite", "payload" to """{"target":"tonight","requestsRow":"true"}""")
+        val notWritten = mapOf("kind" to "tonight_invite", "payload" to """{"target":"tonight"}""")
+        val since = settledSince
+        val now = settledNow
+        assertTrue(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now, data = written))
+        assertFalse(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now, data = notWritten))
+        assertFalse(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now))
+        assertFalse(
+            PushNotificationRules.suppressWhileForeground("tonight_invite", foregroundSinceMillis = null, nowMillis = now, data = written),
+            "backgrounded always draws",
+        )
+        assertFalse(
+            PushNotificationRules.suppressWhileForeground("tonight_invite", since, since, data = written),
+            "inside the resume window it still draws",
+        )
+        // The flag only ever narrows: other banner kinds don't need it.
+        assertTrue(PushNotificationRules.suppressWhileForeground("psync_invite", since, now, data = notWritten))
+    }
+
+    @Test
     fun kindsWithoutAnInAppBannerStillPostInTheForeground() {
         val kinds =
             listOf(
@@ -57,7 +89,6 @@ class PushNotificationRulesTest {
                 "safety_check_in_due",
                 "safety_overdue_self",
                 "safety_partner_overdue",
-                "tonight_invite",
                 "tonight_check_in_proposed",
                 "psync_deck_ready",
                 "psync_results",
@@ -168,6 +199,8 @@ class PushNotificationRulesTest {
         assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_PSYNC, activityTab = ActivityTabUi.Requests.apiValue), PushNotificationRules.deepLinkFromRawExtras(extras))
         val tonight = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "tonight_invite"))
         assertEquals(AppDeepLinkStateHolder.TARGET_TONIGHT, tonight?.target)
+        // AC-6 (plan AC-9): a tap on the (background) push still opens Tonight, where the proposal is answered.
+        assertEquals(AppDeepLinkStateHolder.TARGET_TONIGHT, PushNotificationRules.targetForKind("tonight_invite"))
     }
 
     @Test

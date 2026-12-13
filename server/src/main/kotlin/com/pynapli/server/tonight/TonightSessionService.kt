@@ -27,6 +27,8 @@ class TonightSessionService(
     private val clock: Clock = Clock.systemUTC(),
     // T4b venue check-in: shown on the participant's own session, dropped on quick exit.
     private val checkInHooks: TonightCheckInHooks? = null,
+    // AC-6 (plan AC-9, founder Q2): a together proposal is also one Requests row for the partner.
+    activityService: com.pynapli.server.activity.ActivityService? = null,
 ) {
     private val proposalCoordinator =
         TonightProposalCoordinator(
@@ -35,6 +37,7 @@ class TonightSessionService(
             notificationPublisher = notificationPublisher,
             riskPolicyService = riskPolicyService,
             clock = clock,
+            activityService = activityService,
         )
     private val reminderSender = TonightReminderSender(repository, notificationPublisher, clock)
     private val presenceReconciler = TonightPresenceReconciler(repository, presenceService, clock)

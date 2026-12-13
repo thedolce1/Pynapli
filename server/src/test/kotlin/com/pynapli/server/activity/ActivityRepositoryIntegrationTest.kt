@@ -1,5 +1,7 @@
 package com.pynapli.server.activity
 
+import com.pynapli.server.activity.ActivityRequestFixtures.seedAlbumGrant
+import com.pynapli.server.activity.ActivityRequestFixtures.seedOpenPartnerChatInvite
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import kotlinx.coroutines.runBlocking
 import java.sql.Timestamp
@@ -290,6 +292,8 @@ class ActivityRepositoryIntegrationTest {
             dataSource.setRiskState(quarantinedActor, score = 75, tier = "quarantine")
             dataSource.insertPrivateAlbumAccessRequest(recipient, pendingAlbumActor, "pending")
             dataSource.insertPrivateAlbumAccessRequest(recipient, approvedAlbumActor, "approved")
+            // AC-6 (plan AC-9): an invite row is served (and badges) only while its invite is open.
+            val inviteConversation = dataSource.seedOpenPartnerChatInvite(inviter = inviteActor, invitee = recipient)
             val eventRows =
                 listOf(
                     // Viewed Me shows the last 7 days only (plan G2-4), so the view is recent.
@@ -311,6 +315,7 @@ class ActivityRepositoryIntegrationTest {
                     actorUserId = row.first,
                     eventType = row.second,
                     occurredAt = row.third,
+                    metadata = if (row.second == "partner_chat_invite") """{"conversationId":"$inviteConversation"}""" else null,
                 )
             }
             val repository =
@@ -534,7 +539,15 @@ class ActivityRepositoryIntegrationTest {
             dataSource.insertActivityEvent(flirtId, recipient, flirtActor, "flirt", Instant.parse("2026-05-18T17:00:00Z"))
             dataSource.insertActivityEvent(likeId, recipient, likeActor, "swipe_like", Instant.parse("2026-05-18T17:01:00Z"))
             dataSource.insertActivityEvent(albumId, recipient, albumActor, "album_request", Instant.parse("2026-05-18T17:02:00Z"))
-            dataSource.insertActivityEvent(inviteId, recipient, inviteActor, "partner_chat_invite", Instant.parse("2026-05-18T17:03:00Z"))
+            val inviteConversation = dataSource.seedOpenPartnerChatInvite(inviter = inviteActor, invitee = recipient)
+            dataSource.insertActivityEvent(
+                inviteId,
+                recipient,
+                inviteActor,
+                "partner_chat_invite",
+                Instant.parse("2026-05-18T17:03:00Z"),
+                metadata = """{"conversationId":"$inviteConversation"}""",
+            )
             // Viewed Me counts the last 7 days (G2-4), so the view is recent.
             dataSource.insertActivityEvent(viewId, recipient, viewActor, "profile_view", Instant.now().minusSeconds(3_600))
             dataSource.insertActivityEvent(matchId, recipient, matchActor, "match", Instant.parse("2026-05-18T17:05:00Z"))
@@ -584,8 +597,10 @@ class ActivityRepositoryIntegrationTest {
             assertTrue(repository.recordSwipeInterest(viewer, target, "pineapple_like"))
             assertTrue(repository.recordMatch(recipientUserId = viewer, actorUserId = target, matchId = matchId))
             assertFalse(repository.recordMatch(recipientUserId = viewer, actorUserId = target, matchId = matchId))
+            dataSource.seedOpenPartnerChatInvite(inviter = viewer, invitee = target, conversationId = conversationId)
             assertTrue(repository.recordPartnerChatInvite(viewer, target, conversationId))
-            assertFalse(repository.recordPartnerChatInvite(viewer, target, conversationId))
+            // AC-6 (plan AC-9): a re-invite into the thread refreshes the one row (served unseen again), never a second.
+            assertTrue(repository.recordPartnerChatInvite(viewer, target, conversationId))
 
             assertEquals(1, dataSource.eventCount("swipe_like"))
             assertEquals(1, dataSource.eventCount("pineapple_like"))
@@ -595,6 +610,7 @@ class ActivityRepositoryIntegrationTest {
             val inviteEvent = repository.listActivity(ActivityFeedQuery(target, setOf("partner_chat_invite"), 10, null)).single()
             assertEquals(matchId.toString(), matchEvent.matchId)
             assertEquals(conversationId.toString(), inviteEvent.conversationId)
+            assertFalse(inviteEvent.seen)
         }
 
     @Test
@@ -612,6 +628,8 @@ class ActivityRepositoryIntegrationTest {
                             .localDevelopment(),
                 )
 
+            // AC-6 (plan AC-9): the card is served only while the album is still shared.
+            dataSource.seedAlbumGrant(owner, requester)
             assertTrue(repository.recordAlbumGranted(owner, requester))
             val first = repository.listActivity(ActivityFeedQuery(requester, setOf("album_granted"), 10, null)).single()
             repository.markActivityEventsSeen(requester, setOf(first.eventId))
@@ -655,6 +673,54 @@ class ActivityRepositoryIntegrationTest {
             assertEquals("playing_tonight", bySender.getValue(taggedSender).source)
             assertEquals(null, bySender.getValue(untaggedSender).source)
             assertEquals(null, bySender.getValue(unknownSourceSender).source)
+        }
+
+    @Test
+    fun aLaterUntaggedFlirtDropsThePlayingTonightSourceAndATaggedOneSetsItAgain() =
+        runBlocking<Unit> {
+            val sender = UUID.fromString("00000000-0000-0000-0000-000000002111")
+            val recipient = UUID.fromString("00000000-0000-0000-0000-000000002112")
+            listOf(sender, recipient).forEach { userId -> dataSource.insertUserWithDiscovery(userId) }
+            val repository =
+                JdbcActivityRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+
+            suspend fun source(): String? = repository.listActivity(ActivityFeedQuery(recipient, setOf("flirt"), 10, null)).single().source
+
+            repository.recordFlirt(sender, recipient, "playing_tonight")
+            assertEquals("playing_tonight", source())
+            // A18: the same pair's next flirt, sent outside Tonight, is no longer labelled "via Playing Tonight".
+            repository.recordFlirt(sender, recipient, null)
+            assertEquals(null, source())
+            repository.recordFlirt(sender, recipient, "playing_tonight")
+            assertEquals("playing_tonight", source())
+        }
+
+    @Test
+    fun recordTonightInviteWritesOneRowPerSessionAndNeverForSelf() =
+        runBlocking<Unit> {
+            val proposer = UUID.fromString("00000000-0000-0000-0000-000000002121")
+            val partner = UUID.fromString("00000000-0000-0000-0000-000000002122")
+            listOf(proposer, partner).forEach { userId -> dataSource.insertUserWithDiscovery(userId) }
+            val repository =
+                JdbcActivityRepository(
+                    dataSource,
+                    contactBlockTokens =
+                        com.pynapli.server.contactblocks.ContactBlockTokens
+                            .localDevelopment(),
+                )
+            val sessionId = UUID.randomUUID()
+
+            assertTrue(repository.recordTonightInvite(recipientUserId = partner, actorUserId = proposer, sessionId = sessionId))
+            assertFalse(repository.recordTonightInvite(recipientUserId = partner, actorUserId = proposer, sessionId = sessionId))
+            assertTrue(repository.recordTonightInvite(recipientUserId = partner, actorUserId = proposer, sessionId = UUID.randomUUID()))
+            assertFalse(repository.recordTonightInvite(recipientUserId = proposer, actorUserId = proposer, sessionId = sessionId))
+
+            assertEquals(2, dataSource.eventCount("tonight_invite"))
         }
 
     @Test
@@ -757,6 +823,7 @@ class ActivityRepositoryIntegrationTest {
         actorUserId: UUID,
         eventType: String,
         occurredAt: Instant,
+        metadata: String? = null,
     ) {
         connection.use { connection ->
             connection
@@ -772,9 +839,10 @@ class ActivityRepositoryIntegrationTest {
                         first_occurred_at,
                         last_counted_at,
                         occurred_at,
-                        updated_at
+                        updated_at,
+                        metadata
                     )
-                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, COALESCE(?::jsonb, '{}'::jsonb))
                     """.trimIndent(),
                 ).use { statement ->
                     val occurredAtTimestamp = Timestamp.from(occurredAt)
@@ -787,6 +855,7 @@ class ActivityRepositoryIntegrationTest {
                     statement.setTimestamp(7, occurredAtTimestamp)
                     statement.setTimestamp(8, occurredAtTimestamp)
                     statement.setTimestamp(9, occurredAtTimestamp)
+                    statement.setString(10, metadata)
                     statement.executeUpdate()
                 }
         }

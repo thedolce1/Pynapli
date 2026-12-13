@@ -23,9 +23,8 @@ internal fun ActivityEventDto.activityText(): String =
         "album_granted" -> "shared their private album with you"
         "partner_chat_invite" -> "sent a chat invite"
         "psync_invite" -> "invited you to Psync"
-        "psync_started" -> "started Psync with you"
         "psync_recap" -> "finished Psync with you. Your recap is ready"
-        "psync_expired" -> "Psync session expired"
+        "tonight_invite" -> "invited you to play tonight"
         else -> "interacted with you"
     }
 
@@ -81,8 +80,8 @@ internal fun ActivityEventDto.likeBackOffered(): Boolean = !matched && likeBackA
 
 /**
  * AC-2 badges (A16): a row renders as new exactly when it lights the badge: an unseen row of the shared badge list
- * (ActivityBadgeRules, which the server's summary reads too); an album request only while pending. A Psync invite
- * carries no session state yet (AC-9), so an unseen one renders as new until the tab is opened.
+ * (ActivityBadgeRules, which the server's summary reads too); an album request only while pending. AC-6 (plan AC-9):
+ * the server lists a Psync, partner chat or Tonight invite only while it is still open, so an unseen one is new.
  */
 internal fun ActivityEventDto.isUnreadBadgeActivity(): Boolean =
     !seen &&

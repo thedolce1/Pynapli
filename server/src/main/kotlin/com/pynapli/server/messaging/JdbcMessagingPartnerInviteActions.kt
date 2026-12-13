@@ -162,15 +162,69 @@ internal fun Connection.leaveConversationInTransaction(
     conversationId: UUID,
 ): Boolean {
     // Lock the open invites first, in the same order accept/decline do.
-    loadOpenPartnerInvites(conversationId, forUpdate = true)
+    val openInvites = loadOpenPartnerInvites(conversationId, forUpdate = true)
     // SEC-7 fix round 2: the conversation row before the seat, in the order a timer change takes them.
     lockConversationRow(conversationId)
     val wasActive = participantStatus(conversationId, userId) == ParticipantStatus.Active
     val updated = leaveConversationParticipant(userId, conversationId)
     if (updated > 0) {
         touchConversation(conversationId, causedByUserId = userId)
+        resolvePartnerInvitesOfLeaver(conversationId, userId, openInvites)
         // The people a waiting invitee agreed to join changed: they must say yes again.
         if (wasActive) resetWaitingPartnerAcceptances(conversationId)
     }
     return updated > 0
+}
+
+/**
+ * AC-6 fix: an open "invite my partner" ends when the invitee or the inviter leaves the thread, so it never stays a
+ * Requests row (and a badge) for a chat its people walked out of. Resolved as unlink severance does
+ * (ProfileLinkSeveranceSql): partner_status 'declined', resolved_at now(), no third-party decline. When the inviter
+ * leaves, the invitee's 'invited' seat is declined too, so the thread leaves their inbox. The invitee leaving has
+ * already left their own seat.
+ */
+private fun Connection.resolvePartnerInvitesOfLeaver(
+    conversationId: UUID,
+    leaverUserId: UUID,
+    openInvites: List<PartnerChatInviteRecord>,
+) {
+    val mine = openInvites.filter { it.invitedPartnerUserId == leaverUserId || it.inviterUserId == leaverUserId }
+    for (invite in mine) {
+        prepareStatement(
+            """
+            UPDATE partner_chat_invites
+            SET partner_status = ?,
+                resolved_at = now()
+            WHERE id = ?
+              AND resolved_at IS NULL
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setString(1, PARTNER_INVITE_DECLINED)
+            statement.setObject(2, invite.inviteId)
+            statement.executeUpdate()
+        }
+        if (invite.inviterUserId == leaverUserId) declineInvitedSeat(conversationId, invite.invitedPartnerUserId)
+    }
+}
+
+private fun Connection.declineInvitedSeat(
+    conversationId: UUID,
+    inviteeUserId: UUID,
+) {
+    prepareStatement(
+        """
+        UPDATE conversation_participants
+        SET invitation_status = 'declined',
+            invitation_responded_at = now(),
+            left_at = now()
+        WHERE conversation_id = ?
+          AND user_id = ?
+          AND invitation_status = 'invited'
+          AND left_at IS NULL
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, inviteeUserId)
+        statement.executeUpdate()
+    }
 }

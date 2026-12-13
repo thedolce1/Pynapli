@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$BaseUrl = "http://127.0.0.1:8080",
     [string]$PackageName = "com.pynapli.app",
     [string]$LaunchActivity = ".DefaultLauncherAlias",
@@ -195,6 +195,39 @@ BEGIN
         decided_at = NULL,
         decided_by_user_id = NULL;
 
+    -- AC-6 (plan AC-9): a Requests row is served only while what it asks about is still open, so each one the
+    -- seed writes gets its backing state. Noa's partner chat invite needs a real thread with an open invite.
+    INSERT INTO conversations (id, kind, origin, created_by_user_id, created_at, updated_at)
+    VALUES ('00000000-0000-0000-0000-000000009716'::uuid, 'group', 'grid', noa_id, now() - interval '3 minutes', now() - interval '3 minutes')
+    ON CONFLICT (id) DO NOTHING;
+
+    INSERT INTO partner_chat_invites (id, thread_id, inviter_user_id, invited_partner_user_id, third_party_status, partner_status, created_at, resolved_at)
+    VALUES ('00000000-0000-0000-0000-000000009726'::uuid, '00000000-0000-0000-0000-000000009716'::uuid, noa_id, viewer_id, 'accepted', 'pending', now() - interval '3 minutes', NULL)
+    ON CONFLICT (id) DO UPDATE
+    SET thread_id = EXCLUDED.thread_id,
+        inviter_user_id = EXCLUDED.inviter_user_id,
+        invited_partner_user_id = EXCLUDED.invited_partner_user_id,
+        third_party_status = EXCLUDED.third_party_status,
+        partner_status = 'pending',
+        created_at = EXCLUDED.created_at,
+        resolved_at = NULL;
+
+    -- AC-6 (plan AC-9, founder Q2): Noa proposed Playing Tonight together with the viewer. A member holds one live
+    -- or proposed session at a time, so close anything the viewer or Noa already had open first.
+    UPDATE tonight_sessions
+    SET status = 'ended', ended_at = now()
+    WHERE status IN ('proposed', 'scheduled', 'active')
+      AND id IN (SELECT session_id FROM tonight_session_participants WHERE user_id IN (viewer_id, noa_id));
+    DELETE FROM tonight_sessions WHERE id = '00000000-0000-0000-0000-000000009717'::uuid;
+
+    INSERT INTO tonight_sessions (id, created_by_user_id, mode, intent, host_mode, status, created_at, expires_at)
+    VALUES ('00000000-0000-0000-0000-000000009717'::uuid, noa_id, 'together', 'together', 'public_meet_first', 'proposed', now() - interval '1 minute', now() + interval '3 hours');
+
+    INSERT INTO tonight_session_participants (session_id, user_id, role, approval_status, approved_at)
+    VALUES
+        ('00000000-0000-0000-0000-000000009717'::uuid, noa_id, 'owner', 'approved', now() - interval '1 minute'),
+        ('00000000-0000-0000-0000-000000009717'::uuid, viewer_id, 'partner', 'pending', NULL);
+
     INSERT INTO activity_events (
         id,
         recipient_user_id,
@@ -215,7 +248,8 @@ BEGIN
         ('00000000-0000-0000-0000-000000009713'::uuid, viewer_id, nico_id, 'swipe_like', viewer_id, 1, now() - interval '20 minutes', now() - interval '20 minutes', now() - interval '20 minutes', now(), NULL, '{}'::jsonb),
         ('00000000-0000-0000-0000-000000009714'::uuid, viewer_id, jules_id, 'match', viewer_id, 1, now() - interval '12 minutes', now() - interval '12 minutes', now() - interval '12 minutes', now(), NULL, '{"matchId":"00000000-0000-0000-0000-000000009714"}'::jsonb),
         ('00000000-0000-0000-0000-000000009715'::uuid, viewer_id, rae_id, 'album_request', viewer_id, 1, now() - interval '7 minutes', now() - interval '7 minutes', now() - interval '7 minutes', now(), NULL, '{}'::jsonb),
-        ('00000000-0000-0000-0000-000000009716'::uuid, viewer_id, noa_id, 'partner_chat_invite', viewer_id, 1, now() - interval '3 minutes', now() - interval '3 minutes', now() - interval '3 minutes', now(), NULL, '{"conversationId":"00000000-0000-0000-0000-000000009716"}'::jsonb)
+        ('00000000-0000-0000-0000-000000009716'::uuid, viewer_id, noa_id, 'partner_chat_invite', viewer_id, 1, now() - interval '3 minutes', now() - interval '3 minutes', now() - interval '3 minutes', now(), NULL, '{"conversationId":"00000000-0000-0000-0000-000000009716"}'::jsonb),
+        ('00000000-0000-0000-0000-000000009717'::uuid, viewer_id, noa_id, 'tonight_invite', noa_id, 1, now() - interval '1 minute', now() - interval '1 minute', now() - interval '1 minute', now(), NULL, '{"sessionId":"00000000-0000-0000-0000-000000009717"}'::jsonb)
     ON CONFLICT (id) DO UPDATE
     SET recipient_user_id = EXCLUDED.recipient_user_id,
         actor_user_id = EXCLUDED.actor_user_id,
@@ -236,6 +270,18 @@ END
 
     Invoke-DevSql $sql | Out-Null
     Write-Host "[ok] Seeded Activity QA rows for dev@pynapli.local"
+}
+
+# Reset-DevActivityState seeds Noa's together proposal (session ...9717) with the viewer as the pending partner. Only
+# the in-app Decline closes it, so a run that fails earlier would leave it open for 3 hours and a later
+# android-tonight-qa run would find "Noa invited you" instead of "Start a session". Ended here whether this run passes
+# or fails (a no-op after the Decline).
+function Stop-DevActivityTonightProposal {
+    try {
+        Invoke-DevSql "UPDATE tonight_sessions SET status = 'ended', ended_at = now() WHERE id = '00000000-0000-0000-0000-000000009717'::uuid AND status IN ('proposed', 'scheduled', 'active');" | Out-Null
+    } catch {
+        Write-Warning "Could not end the Activity QA Tonight proposal: $($_.Exception.Message)"
+    }
 }
 
 function Get-ActivitySeenCount {
@@ -397,6 +443,8 @@ if (-not $SkipSeed) {
 
 Write-Host "[step] Resetting and seeding Activity QA rows"
 Reset-DevActivityState
+# Any failure past this point still ends the seeded Tonight proposal (see Stop-DevActivityTonightProposal).
+trap { Stop-DevActivityTonightProposal; break }
 
 if (-not $SkipBuild) {
     Write-Host "[step] Building androidApp debug APK"
@@ -432,7 +480,7 @@ $script:Screenshots.gridAfterLogin = Save-Screen "02_grid_after_login"
 Tap-BottomNavText "Activity"
 Wait-ForAnyText @("Activity", "Flirts", "Views") 45 | Out-Null
 # AC-8 (A15): entered from the nav with no deep link, Activity opens on the tab holding the newest unseen item. The
-# seed's newest is Noa's partner invite (3 minutes ago), so Requests. Recorded, and a warning only: a summary read
+# seed's newest is Noa's Playing Tonight invite (1 minute ago), so Requests. Recorded, and a warning only: a summary read
 # before the seed landed would still say Flirts.
 $openedXml = (Wait-ForAnyText @("Open invite", "Alex") 20).Xml
 $openedOnTab = if ($null -ne (Find-NodeByText $openedXml "Open invite")) { "requests" } else { "flirts" }
@@ -478,7 +526,7 @@ Invoke-Adb @("shell", "input", "keyevent", "KEYCODE_BACK") | Out-Null
 Wait-ForAnyText @("Grant", "Open invite") 20 | Out-Null
 
 # After visiting every tab the app should have marked the loaded rows seen in the backend.
-# Flirts(flirt+swipe_like=2) + Views(1) + Requests(album+invite=2) = 5.
+# Flirts(flirt+swipe_like=2) + Views(1) + Requests(album+invite+tonight=3) = 6; 4 is the floor this waits for.
 $seenDeadline = (Get-Date).AddSeconds(20)
 do {
     Start-Sleep -Milliseconds 800
@@ -489,6 +537,40 @@ if ($seenCount -lt 4) {
     throw "Activity screen did not mark loaded rows seen. Seen rows=$seenCount"
 }
 Write-Host "[ok] Activity loaded rows marked seen in backend: $seenCount"
+
+# AC-6 (plan AC-9, founder Q2): a partner's Playing Tonight proposal is one Requests row. "Open Tonight" opens the
+# Tonight surface, where it is answered; once declined the row is gone from Requests (served only while open).
+Write-Host "[step] Requests: Open Tonight, decline the proposal, the row leaves Requests"
+Tap-ActivityTabText "Requests"
+$tonightRowXml = (Wait-ForAnyText @("Open Tonight") 20).Xml
+Assert-TextPresent $tonightRowXml "invited you to play tonight" "Requests (Tonight invite row)"
+Tap-Text "Open Tonight"
+$tonightXml = (Wait-ForAnyText @("Approve") 30).Xml
+Assert-TextPresent $tonightXml "Decline" "Tonight (pending proposal)"
+Assert-TextPresent $tonightXml "invited you" "Tonight (pending proposal)"
+$script:Screenshots.tonightFromRequests = Save-Screen "06c_tonight_from_requests"
+Tap-Text "Decline"
+Wait-ForAnyText @("Start a session") 20 | Out-Null
+# Back closes the Tonight overlay; uncovering Activity reloads the tab.
+Invoke-Adb @("shell", "input", "keyevent", "KEYCODE_BACK") | Out-Null
+try {
+    Wait-ForAnyText @("Open invite", "Grant", "Deny") 10 | Out-Null
+} catch {
+    Tap-BottomNavText "Activity"
+    Tap-ActivityTabText "Requests"
+    Wait-ForAnyText @("Open invite", "Grant", "Deny") 20 | Out-Null
+}
+$tonightGone = $false
+$tonightDeadline = (Get-Date).AddSeconds(15)
+do {
+    Start-Sleep -Milliseconds 800
+    $afterTonightXml = Dump-Ui "06d_requests_after_tonight"
+    $tonightGone = $null -eq (Find-NodeByText $afterTonightXml "Open Tonight")
+} while (-not $tonightGone -and (Get-Date) -lt $tonightDeadline)
+if (-not $tonightGone) {
+    throw "Requests: the Tonight invite row is still listed after the proposal was declined."
+}
+Write-Host "[ok] Declined Tonight proposal left Requests"
 
 # AC-2 badges (A5): a Free member who opens Flirts with gated likes gets badgeCount 0 for Flirts. The tab
 # watermark marks every row up to the newest one served, gated rows included (before AC-2 the client could
@@ -550,6 +632,8 @@ Assert-NoAppErrorText $pushXml "Push fallback deep link"
 $script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
 Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"
 
+Stop-DevActivityTonightProposal
+
 Write-Summary @{
     passed = $true
     baseUrl = $BaseUrl
@@ -557,6 +641,7 @@ Write-Summary @{
     packageName = $PackageName
     apk = $apk.FullName
     seenCount = $seenCount
+    tonightInviteLeftRequestsAfterDecline = $tonightGone
     openedOnTab = $openedOnTab
     freePlanFlirtsUnseenAfterOpen = $freeUnseenAfter
     freePlanNamedLikers = $freeGatedVisible
