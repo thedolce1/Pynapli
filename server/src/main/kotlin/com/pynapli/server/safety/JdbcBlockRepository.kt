@@ -185,6 +185,35 @@ class JdbcBlockRepository(
                 }
         }
 
+    override suspend fun listUsersBlockedAmong(userIds: Collection<UUID>): Set<UUID> {
+        val ids = userIds.distinct()
+        if (ids.size < 2) return emptySet()
+        return dataSource.withConnection { connection ->
+            val members = connection.createArrayOf("uuid", ids.toTypedArray())
+            connection
+                .prepareStatement(
+                    """
+                    SELECT blocker_user_id, blocked_user_id
+                    FROM user_blocks
+                    WHERE blocker_user_id = ANY(?)
+                      AND blocked_user_id = ANY(?)
+                      AND blocker_user_id <> blocked_user_id
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setArray(1, members)
+                    statement.setArray(2, members)
+                    statement.executeQuery().use { rs ->
+                        buildSet {
+                            while (rs.next()) {
+                                add(rs.getObject("blocker_user_id", UUID::class.java))
+                                add(rs.getObject("blocked_user_id", UUID::class.java))
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     private fun ResultSet.toBlockRecord(): BlockRecord =
         BlockRecord(
             id = getObject("id", UUID::class.java),

@@ -184,20 +184,15 @@ internal class MessagingMessageActions(
         val deleted =
             repository.deleteOwnMessage(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
-        val participants =
-            repository
-                .getConversationDetail(userId, deleted.conversationId, limit = 1)
-                ?.conversation
-                ?.participants
-                .orEmpty()
-        realtimePublisher.publishDelta(
-            type = MessageDeltaType.MESSAGE_DELETED,
-            conversationId = deleted.conversationId,
-            participants = participants,
-            messageId = deleted.messageId,
-            statuses = MessagingParticipantStatuses.active,
-            actorUserId = userId,
-        )
+        repository.getConversationDetail(userId, deleted.conversationId, limit = 1)?.conversation?.let { conversation ->
+            realtimePublisher.publishDelta(
+                type = MessageDeltaType.MESSAGE_DELETED,
+                conversation = conversation,
+                messageId = deleted.messageId,
+                statuses = MessagingParticipantStatuses.active,
+                actorUserId = userId,
+            )
+        }
         return dtoMapper.toDto(deleted, userId)
     }
 
@@ -220,33 +215,29 @@ internal class MessagingMessageActions(
         message: MessageDto,
         conversation: ConversationRecord?,
     ) {
-        val everyone = conversation?.participants.orEmpty()
+        if (conversation == null) return
         // A message in a one-to-one conversation is an act the other person sees: if they hide from the
         // sender (a bind that raced it), the pair is exempt from now on. In a group the other people's
-        // view of the sender doesn't depend on the block, so nothing changes there.
-        val others = everyone.filter { it.userId != userId }.map { it.userId }.distinct()
+        // view of the sender doesn't depend on the block, so nothing changes there. Before the recipients
+        // are worked out, so an exemption made here counts.
+        val others = conversation.participants.filter { it.userId != userId }.map { it.userId }.distinct()
         if (others.size == 1) conversationGuard.noteActToward(userId, others.single())
-        // MC-1 (M6): no delta and no push to anyone the conversation is closed for (the inbox rule): in a
-        // group where two members blocked each other, a third member's message reaches neither of them.
-        val participants =
-            if (conversation == null) {
-                everyone
-            } else {
-                everyone.filterNot { it.userId != userId && conversationGuard.isClosedFor(conversation, it.userId) }
-            }
-        realtimePublisher.publishDelta(
-            type = MessageDeltaType.MESSAGE_CREATED,
-            conversationId = conversationId,
-            participants = participants,
-            messageId = UUID.fromString(message.messageId),
-            statuses = MessagingParticipantStatuses.active,
-            actorUserId = userId,
-        )
+        // MC-1 (M6): the push goes to exactly the delta's recipients, so nobody the conversation is closed for
+        // (the inbox rule: in a group where two members blocked each other, neither hears of a third member's
+        // message) and nobody the sender hides from (they are never shown the message) gets either.
+        val recipients =
+            realtimePublisher.publishDelta(
+                type = MessageDeltaType.MESSAGE_CREATED,
+                conversation = conversation,
+                messageId = UUID.fromString(message.messageId),
+                statuses = MessagingParticipantStatuses.active,
+                actorUserId = userId,
+            )
         notificationDispatcher.enqueueMessageNotifications(
             actorUserId = userId,
             conversationId = conversationId,
             messageId = message.messageId,
-            participants = participants,
+            participants = recipients,
         )
     }
 

@@ -48,8 +48,7 @@ internal class MessagingPartnerConversationActions(
             is PartnerInviteResult.Invited -> {
                 realtimePublisher.publishDelta(
                     type = MessageDeltaType.CONVERSATION_UPDATED,
-                    conversationId = conversationId,
-                    participants = result.conversation.participants,
+                    conversation = result.conversation,
                     statuses = MessagingParticipantStatuses.visible,
                     // The change is about the invited partner: no hint to anyone that partner hides from.
                     actorUserId = partnerUserId,
@@ -105,8 +104,7 @@ internal class MessagingPartnerConversationActions(
                 ?: throw MessagingException("PARTNER_INVITE_NOT_FOUND")
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = accepted.conversation.participants,
+            conversation = accepted.conversation,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
         )
@@ -126,10 +124,10 @@ internal class MessagingPartnerConversationActions(
         if (!repository.declinePartnerInvite(userId, conversationId, inviteId)) {
             throw MessagingException("PARTNER_INVITE_NOT_FOUND")
         }
+        // The membership before the decline: a recipient the inbox rule closed it for still hears nothing.
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = detailBeforeDecline.conversation.participants,
+            conversation = detailBeforeDecline.conversation,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
         )
@@ -150,12 +148,14 @@ internal class MessagingPartnerConversationActions(
         if (!repository.leaveConversation(userId, conversationId)) {
             throw MessagingException("CONVERSATION_NOT_FOUND")
         }
+        // Everyone who was in it may hear of the leave, but the inbox rule (MC-1, M6) is judged on who is left.
+        val before = detailBeforeLeave.conversation
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = detailBeforeLeave.conversation.participants,
+            conversation = before,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
+            closureConversation = before.copy(participants = before.participants.filterNot { it.userId == userId }),
         )
         return ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT)
     }

@@ -123,16 +123,18 @@ internal class MessagingConversationActions(
         if (featureAccess.readReceiptsAllowed(userId, readReceiptCache)) {
             // SEC-5 (#34): the socket hint is a read receipt too, so a participant whose plan has no read
             // receipts (Free) never gets it, exactly as the HTTP DTO masks `read` for them.
-            val recipients =
-                conversation.participants.filter { participant ->
-                    participant.userId == userId || featureAccess.readReceiptsAllowed(participant.userId, readReceiptCache)
-                }
+            val audience =
+                conversation.participants
+                    .filter { participant ->
+                        participant.userId == userId || featureAccess.readReceiptsAllowed(participant.userId, readReceiptCache)
+                    }.map { it.userId }
+                    .toSet()
             realtimePublisher.publishDelta(
                 type = MessageDeltaType.MESSAGE_READ,
-                conversationId = conversationId,
-                participants = recipients,
+                conversation = conversation,
                 statuses = MessagingParticipantStatuses.active,
                 actorUserId = userId,
+                audience = audience,
             )
         }
         // Every client open and refresh of a thread ends with this read mark, whose conversation replaces
@@ -172,7 +174,7 @@ internal class MessagingConversationActions(
         if (recipientIds.isEmpty()) return
 
         realtimePublisher.publishTyping(
-            conversationId = conversationId,
+            conversation = detail.conversation,
             actor = actor,
             recipientIds = recipientIds,
             isTyping = request.isTyping,
@@ -204,18 +206,17 @@ internal class MessagingConversationActions(
                 systemMessageBody = expirySystemMessageBody(normalized),
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
+        // MC-1 (M6): the timer notice is a message like any other: nobody the conversation is closed for hears of it.
         realtimePublisher.publishDelta(
             type = MessageDeltaType.MESSAGE_CREATED,
-            conversationId = conversationId,
-            participants = result.conversation.participants,
+            conversation = result.conversation,
             messageId = result.systemMessage.messageId,
             statuses = MessagingParticipantStatuses.active,
             actorUserId = userId,
         )
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = result.conversation.participants,
+            conversation = result.conversation,
             statuses = MessagingParticipantStatuses.active,
             actorUserId = userId,
         )
