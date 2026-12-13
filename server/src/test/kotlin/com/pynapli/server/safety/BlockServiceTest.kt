@@ -143,7 +143,14 @@ class BlockServiceTest {
             val none = service.blockUser(blocker, single.toString(), reason = "Spam", alsoBlockLinkedPartner = true)
 
             assertEquals(none.copy(blockedUserId = target.toString()), hidden)
-            assertEquals(setOf(target, single), service.listBlocks(blocker).blocks.map { UUID.fromString(it.blockedUserId) }.toSet())
+            assertEquals(
+                setOf(target, single),
+                service
+                    .listBlocks(blocker)
+                    .blocks
+                    .map { UUID.fromString(it.blockedUserId) }
+                    .toSet(),
+            )
         }
 
     @Test

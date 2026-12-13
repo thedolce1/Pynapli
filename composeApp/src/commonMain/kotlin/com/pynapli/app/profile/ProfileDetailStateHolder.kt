@@ -334,7 +334,10 @@ class ProfileDetailStateHolder(
     ) {
         val targetUserId = _state.value.profile?.userId ?: _state.value.selectedCard?.id ?: return
         if (_state.value.isBlocking) return
-        val alsoBlockedPartnerId = _state.value.blockPartnerOffer?.userId?.takeIf { alsoBlockLinkedPartner }
+        val alsoBlockedPartnerId =
+            _state.value.blockPartnerOffer
+                ?.userId
+                ?.takeIf { alsoBlockLinkedPartner }
 
         _state.update { current ->
             current.copy(

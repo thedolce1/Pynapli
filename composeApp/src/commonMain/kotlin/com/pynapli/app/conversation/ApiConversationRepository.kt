@@ -146,7 +146,14 @@ class ApiConversationRepository(
         )
 
     override suspend fun blockUser(targetUserId: String): AppResult<Unit> =
-        when (val result = apiClient.blockUser(targetUserId, com.pynapli.shared.network.dto.BlockUserRequestDto())) {
+        when (
+            val result =
+                apiClient.blockUser(
+                    targetUserId,
+                    com.pynapli.shared.network.dto
+                        .BlockUserRequestDto(),
+                )
+        ) {
             is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Failure -> result
         }

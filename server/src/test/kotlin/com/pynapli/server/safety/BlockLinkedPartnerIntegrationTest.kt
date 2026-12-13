@@ -138,7 +138,12 @@ class BlockLinkedPartnerIntegrationTest {
             assertEquals(setOf(alex, jo), blockedByTom())
             assertEquals(1, count("SELECT count(*) FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?", tom, jo))
             assertEquals(1, count("SELECT count(*) FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?", tom, alex))
-            val reason = service().listBlocks(tom).blocks.first { it.blockedUserId == jo.toString() }.reason
+            val reason =
+                service()
+                    .listBlocks(tom)
+                    .blocks
+                    .first { it.blockedUserId == jo.toString() }
+                    .reason
             assertEquals("First", reason, "the earlier block keeps its reason")
         }
 

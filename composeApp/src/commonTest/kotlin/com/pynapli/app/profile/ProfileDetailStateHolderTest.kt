@@ -71,7 +71,11 @@ class ProfileDetailStateHolderTest {
             val repository = RecordingPublicProfileRepository(linkedPartner = jo)
             val stateHolder = ProfileDetailStateHolder(repository)
             stateHolder.open(sampleCard("user-a"))
-            assertEquals("Jo", stateHolder.state.value.blockPartnerOffer?.displayName)
+            assertEquals(
+                "Jo",
+                stateHolder.state.value.blockPartnerOffer
+                    ?.displayName,
+            )
 
             stateHolder.blockUser()
             assertEquals(listOf("user-a" to false), repository.blockCalls, "the default leaves the partner alone")
