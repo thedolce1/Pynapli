@@ -326,6 +326,8 @@ class ActivityRequestsLifecycleIntegrationTest {
             assertEquals(0, activity.getActivitySummary(jo).partnerInviteCount)
             assertEquals("0", openInvites(inviteeLeft))
             assertEquals("left", seat(inviteeLeft, jo))
+            // Resolved as the invitee's decline (as the unlink does), so the usual 24-hour re-invite cooldown applies.
+            assertEquals(PartnerInviteResult.CooldownActive, chats.inviteLinkedPartner(alex, inviteeLeft, jo))
 
             // Alex, who invited Jo, leaves: the invite ends and Jo's invited seat is declined.
             val inviterLeft = threadWithJoInvited(kim)
