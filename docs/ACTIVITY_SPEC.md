@@ -335,6 +335,11 @@ Events:
 Rules:
 
 - Linked-together sessions require both linked partners to approve.
+- Built (AC-6, plan AC-9, founder Q2): a partner's together proposal is **one Requests row**,
+  `tonight_invite` ("asked you to play tonight together", CTA "Open Tonight"), written by
+  `TonightProposalCoordinator` once per session (unique on recipient + `sessionId`, V193). It is never
+  paywalled, badges as a partner invite (`partnerInviteCount`) and leaves Requests once the proposal is
+  answered, ended, lapsed, unlinked or blocked. The old `playing_tonight` Activity type is gone (V193).
 - Solo Tonight sessions belong only to the individual user.
 - Activity should label relevant interactions as "via Playing Tonight."
 - Do not expose precise location.
@@ -422,6 +427,25 @@ Bad gating:
 - Blocking partner invites.
 - Blocking safety actions.
 - Making Activity unusable.
+
+### Requests lifecycle (AC-6, plan AC-9, built 2026-12-12)
+
+A Requests row is **served only while what it asks about is still open**, resolved on read by one SQL
+fragment (`ActivityRequestStateSql.requestRowLive`) used by both the feed and the summary, so a row and its
+badge never disagree:
+
+- `album_request`: listed while the request is pending, approved or denied (a canceled request or one whose
+  private album was deleted is gone); badges only while pending.
+- `album_granted`: while the grant is unrevoked and the private album exists.
+- `partner_chat_invite`: while the invite is open (`resolved_at` null, partner status pending). A re-invite
+  brings the same row back unseen and recent.
+- `psync_invite`: while the invitee has not answered and the session has not lapsed (invited/configuring,
+  unexpired).
+- `psync_recap`: only while the two are still linked to each other (never for a new partner).
+- `tonight_invite`: while the proposal is still proposed, unexpired and the viewer's approval is pending.
+- `psync_started` and `psync_expired` are retired (no longer written; V193 deleted the old rows). Blocks and
+  unlinks remove rows through the same rules (A17). Data export reads the same feed, so it carries what the
+  app shows.
 
 ### What the reveal cap applies to (AC-2, 2026-12-09)
 
@@ -550,10 +574,13 @@ Do not aggregate:
 
 ## Retention Windows
 
-Implemented by the Activity retention worker (`ActivityRetentionService`): views and flirts leave
-product-visible Activity after 30 days; likes, notes, album and invite rows after 90 days; matches
+Two layers. The opt-in Activity retention worker (`ActivityRetentionService`) hides: views and flirts
+leave product-visible Activity after 30 days; likes, notes, album and invite rows after 90 days; matches
 persist unless product state removes them. Staging/prod must set
-`PYNAPLI_ACTIVITY_RETENTION_ENABLED=true` (off by default outside local). Internal safety/audit
+`PYNAPLI_ACTIVITY_RETENTION_ENABLED=true` (off by default outside local). The on-by-default
+`DataRetentionService` hard-deletes: interest rows per SEC-7 and, since AC-6 (plan AC-9), **every Requests row
+90 days after it last happened** (`DELETE_OLD_REQUEST_ACTIVITY`: album request/grant, partner chat, Psync,
+Tonight invite), answered or not. Internal safety/audit
 retention is separate and subject to legal/privacy review.
 
 ## Realtime Updates
@@ -592,10 +619,12 @@ the client's "new" marker alike):
 - New Likes You (`swipe_like`, `pineapple_like`, pre-V92 `intro_note`)
 - New flirts (`flirt`)
 - Album requests (`album_request`), only while pending
-- Partner chat invites (`partner_chat_invite`)
+- Partner chat invites (`partner_chat_invite`), only while open
+- Playing Tonight invites (`tonight_invite`), only while the proposal waits on the viewer; counted in
+  `partnerInviteCount` with chat invites (AC-6, plan AC-9)
 - Psync invites (`psync_invite`), only while still open: the invitee has not answered and the session
   has not lapsed (`psync_sessions.status` invited/configuring, not expired, invitee consent pending)
-- Album grants (`album_granted`)
+- Album grants (`album_granted`), only while the grant is live
 
 New matches are **not** in the Activity badge. Activity has no Matches tab (matches live in the
 Messages new-matches rail), so no client ever loads a match row to mark it seen; counting it would
@@ -835,7 +864,7 @@ Avoid:
   `ActivityRowPolishTest`.
 - [x] Unread dots on the tab pills (AC-8, A15): a plain dot, never a number, from the summary and the AC-2 badge
   rules. Flirts when unseen flirts or likes wait (a capped plan's gated ones count as one, so still just a dot),
-  Requests when album requests, partner invites, open Psync invites or album grants wait. Views never: Viewed Me
+  Requests when album requests, partner or Tonight invites, open Psync invites or album grants wait. Views never: Viewed Me
   is listed, never badged. The tab on screen shows no dot. The summary adds `psyncInviteCount`,
   `albumGrantedCount` and `latestBadgeTab`. Proof: `ActivityRowPolishTest`,
   `ActivityScreenInteractionTest.pillsCarryAnUnreadDotFromTheSummaryAndNeverANumber`.
@@ -913,3 +942,13 @@ Avoid:
 - Do not show blocked users in Activity.
 - Do not let incognito users appear in Viewed lists.
 - Do not make Activity feel like surveillance.
+- [x] Requests lifecycle (AC-6, plan AC-9; A17, A18, A28, founder Q2): Requests rows are served and badged only
+  while what they ask about is open (one shared SQL fragment for feed and summary); a partner's Playing Tonight
+  proposal is one never-paywalled `tonight_invite` row with "Open Tonight", gone once answered; `psync_started`
+  and `psync_expired` retired; an untagged flirt clears a stale "via Playing Tonight" source (A18); a partner chat
+  re-invite resurfaces unseen; Requests rows hard-deleted at 90 days (V193). Proof:
+  `ActivityRequestsLifecycleIntegrationTest`, `ActivityRepositoryIntegrationTest`, `ActivityBadgeParityTest`,
+  `DataRetentionIntegrationTest.requestActivityIsDeletedAfterNinetyDays`,
+  `CoupleSeveranceIntegrationTest.afterAnUnlinkTheExsRequestsServeNothingFromTheOtherPartner`,
+  `ActivityScreenInteractionTest.tonightInviteRowOpensTonightNotTheProfile`, `AppNotificationsTest`,
+  `scripts/android-activity-qa.ps1` (decline from Requests). Emulator QA not yet run.

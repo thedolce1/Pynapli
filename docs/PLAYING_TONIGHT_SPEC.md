@@ -516,7 +516,7 @@ state in `PlayingTonightStateHolder` (`TonightVenueState`); the server decides e
 
 ## Implementation Checklist
 
-- [ ] SEC-7 (2026-12-12, written, not yet run):
+- [x] SEC-7 (2026-12-12, merged in #300):
   - Proposing or approving a together session takes the partner link `FOR SHARE`, link first, then the
     session row. It refuses `TONIGHT_NO_LINKED_PARTNER` once the link has ended.
   - A partner who already has a live or proposed session refuses `TONIGHT_PARTNER_ALREADY_ACTIVE` (409,
@@ -553,6 +553,13 @@ ending/declining stay ungated). Server tier caps were already enforced in PT-1.
 minutes before expiry. The reminder uses a `tonight_sessions.reminder_sent_at` latch claimed
 atomically (`FOR UPDATE SKIP LOCKED`) so it fires at most once per session across worker ticks/
 instances; the existing `TonightSessionExpiryWorker` runs the scan each tick. (V61 migration.)
+
+**Proposal is one Requests row (AC-6, plan AC-9, founder Q2, 2026-12-12):** besides the push, a together
+proposal writes one Activity row for the partner, `tonight_invite` ("asked you to play tonight together", CTA
+"Open Tonight"), once per session (unique on recipient + `sessionId`, V193). It is never paywalled, badges as a
+partner invite, and is served only while the proposal waits on the partner: approving, declining, ending, quick
+exit, lapsing, an unlink or a block removes it. A failed Activity write never blocks the proposal (logged by
+exception class only). The in-app banner covers the push while the app is in front.
 
 **Link ends -> together session ends (2026-11-11):** `JdbcProfileLinkRepository.unlinkCurrent` ends any proposed or live together session between the two in the same statement, so an unlinked pair never stays on the public feed. Solo sessions are untouched.
 
