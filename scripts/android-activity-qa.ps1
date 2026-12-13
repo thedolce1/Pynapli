@@ -272,6 +272,18 @@ END
     Write-Host "[ok] Seeded Activity QA rows for dev@pynapli.local"
 }
 
+# Reset-DevActivityState seeds Noa's together proposal (session ...9717) with the viewer as the pending partner. Only
+# the in-app Decline closes it, so a run that fails earlier would leave it open for 3 hours and a later
+# android-tonight-qa run would find "Noa invited you" instead of "Start a session". Ended here whether this run passes
+# or fails (a no-op after the Decline).
+function Stop-DevActivityTonightProposal {
+    try {
+        Invoke-DevSql "UPDATE tonight_sessions SET status = 'ended', ended_at = now() WHERE id = '00000000-0000-0000-0000-000000009717'::uuid AND status IN ('proposed', 'scheduled', 'active');" | Out-Null
+    } catch {
+        Write-Warning "Could not end the Activity QA Tonight proposal: $($_.Exception.Message)"
+    }
+}
+
 function Get-ActivitySeenCount {
     $viewerHash = Get-Sha256Base64Url "dev@pynapli.local"
     $sql = "SELECT COUNT(*) FROM activity_events ae JOIN users u ON u.id = ae.recipient_user_id WHERE u.email_hash = '$viewerHash' AND ae.seen_at IS NOT NULL AND ae.deleted_at IS NULL;"
@@ -431,6 +443,8 @@ if (-not $SkipSeed) {
 
 Write-Host "[step] Resetting and seeding Activity QA rows"
 Reset-DevActivityState
+# Any failure past this point still ends the seeded Tonight proposal (see Stop-DevActivityTonightProposal).
+trap { Stop-DevActivityTonightProposal; break }
 
 if (-not $SkipBuild) {
     Write-Host "[step] Building androidApp debug APK"
@@ -617,6 +631,8 @@ $pushXml = (Wait-ForAnyText @("Open invite", "Deny", "Grant") 20).Xml
 Assert-NoAppErrorText $pushXml "Push fallback deep link"
 $script:Screenshots.pushFallbackRequests = Save-Screen "08_push_fallback_requests"
 Write-Host "[ok] Push fallback: raw kind extra opened Activity > Requests"
+
+Stop-DevActivityTonightProposal
 
 Write-Summary @{
     passed = $true
