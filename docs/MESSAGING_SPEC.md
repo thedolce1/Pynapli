@@ -379,6 +379,16 @@ Default:
 - Users can delete their own sent messages.
 - Deletion removes the message for everyone.
 - A placeholder appears: `[Name] deleted a message`.
+- MC-1 (M2, 2026-12-13): a photo deleted for everyone is never served again, to anyone (a recipient who
+  revealed it and the sender included): the thread page, inbox preview and reveal reads return no media
+  for a deleted message (`MESSAGE_MEDIA_SELECT_COLUMNS`), and `MessagingDtoMapper` drops `mediaAssetId`
+  and `mediaUrl` whenever `deletedAt` is set. Deleting it soft-deletes its `media_assets` row in the same
+  transaction, unless something still holds it: a live album placement, another message still showing it,
+  or a message showing it under an open review (`message_review_queue`) or an open report (on the message
+  or the media). The media cleanup sweep (`JdbcMediaCleanupRepository`, soft-deleted branch) then deletes
+  its storage objects after the soft-delete retention (30 days) and keeps the row, stamped
+  `storage_purged_at`, for the message. Open residual: an asset held at delete time is not
+  soft-deleted when the hold ends later (its URL is still never served: the mapper rule above).
 
 Premium privacy options:
 
@@ -427,6 +437,11 @@ Blocking:
 - Immediate.
 - Bidirectional visibility removal where possible.
 - Archives or disables the thread.
+- MC-1 (M6, 2026-12-13): message fan-out follows the inbox rule. A group member for whom the conversation
+  is closed (a block either way with anyone else still in it, or nobody left in it for them but people
+  hiding from them or unmatched with them: `MessagingConversationGuard.isClosedFor`) gets no
+  `message_created` delta and no push when someone else posts there, so a member who blocked another
+  member never hears of a group the app shows as gone.
 - Does not auto-block linked partners.
 - No notification sent to blocked user.
 
