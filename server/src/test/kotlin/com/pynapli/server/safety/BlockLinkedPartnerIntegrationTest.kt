@@ -156,6 +156,16 @@ class BlockLinkedPartnerIntegrationTest {
         }
 
     @Test
+    fun theSecondRowNeedsTheLinkStillActiveInTheTransaction() =
+        runBlocking<Unit> {
+            // Kim is not linked with Alex (as after an unlink that raced the visibility read): no second row.
+            blocks.blockWithLinkedPartner(tom, alex, null, linkedPartnerUserId = kim)
+
+            assertEquals(setOf(alex), blockedByTom())
+            assertFalse(blocks.isBlockedEitherWay(tom, kim))
+        }
+
+    @Test
     fun blockingYourOwnPartnerWithTheFlagNeverBlocksYourself() =
         runBlocking<Unit> {
             val summary = service().blockUser(alex, jo.toString(), reason = null, alsoBlockLinkedPartner = true)

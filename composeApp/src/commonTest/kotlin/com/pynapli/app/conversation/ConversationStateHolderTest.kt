@@ -467,6 +467,28 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun overflowBlockNeverPicksFromADirectChatWithAnInvitedThirdSeat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation =
+                repository.conversation.copy(
+                    participants =
+                        listOf(
+                            ConversationParticipantDto("partner", "My partner", status = ConversationParticipantStatus.INVITED),
+                            ConversationParticipantDto("viewer", "You"),
+                            ConversationParticipantDto("target", "Maya"),
+                        ),
+                )
+            repository.detailConversation = repository.conversation
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertEquals(null, stateHolder.state.value.directCounterpart)
+            assertFalse(stateHolder.blockParticipant())
+            assertEquals(emptyList(), repository.blockedTargets)
+        }
+
+    @Test
     fun unmatchDoesNothingWithoutAServerNamedMatch() =
         runTest {
             val repository = FakeConversationRepository()

@@ -105,12 +105,16 @@ data class ConversationUiState(
 
     /**
      * MC-2 (M7): the other person in a 1:1 chat, whom the overflow menu offers to block or report. Null for a group
-     * (its members are reached from their profiles), for an invited viewer, and while nothing is loaded.
+     * (its members are reached from their profiles), for an invited viewer, while nothing is loaded, without a known
+     * viewer, and unless exactly one other seat is in the chat at all (an invited partner never makes it ambiguous,
+     * so Block can't land on the viewer's own partner).
      */
     val directCounterpart: ConversationParticipantDto?
         get() {
             val conversation = detail?.conversation ?: return null
+            val viewer = viewerUserId ?: return null
             if (conversation.kind == "group" || isViewerInvited) return null
-            return conversation.primaryOtherParticipant(viewerUserId)
+            val others = conversation.participants.filter { it.userId != viewer && it.status in visibleConversationParticipantStatuses }
+            return others.singleOrNull()?.takeIf { it.status == ConversationParticipantStatus.ACTIVE }
         }
 }
