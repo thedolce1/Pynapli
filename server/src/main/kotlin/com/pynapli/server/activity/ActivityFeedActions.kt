@@ -4,8 +4,6 @@ import com.pynapli.server.media.MediaAssetUrlResolver
 import com.pynapli.server.media.forAssetsOrOriginals
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.presence.PresenceVisibility
-import com.pynapli.server.safety.BlockRepository
-import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.EntitlementPolicy
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.shared.network.dto.ActivityFeedResponseDto
@@ -15,11 +13,8 @@ import java.util.UUID
 internal class ActivityFeedActions(
     private val repository: ActivityRepository,
     private val mediaAssetUrlResolver: MediaAssetUrlResolver?,
-    private val blockRepository: BlockRepository?,
-    private val riskPolicyService: RiskPolicyService?,
     private val subscriptionService: SubscriptionService?,
     private val cursorCodec: ActivityCursorCodec,
-    private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     private val mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
     // AC-8 (A21): the online dot on rows and tiles, through the Grid's presence gate. Both or nobody shows online.
     private val presenceService: PresenceService? = null,
@@ -68,8 +63,6 @@ internal class ActivityFeedActions(
             } else {
                 planPolicy
             }
-        val blockedRelatedIds = blockRepository?.listBlockedRelatedUserIds(recipientUserId).orEmpty()
-        val hiddenFromRecipient = contactBlockVisibility?.hiddenFrom(recipientUserId).orEmpty()
         // AC-2 (A2): on a capped plan the revealed rows are the newest N interest rows of the tab COUNTING every
         // row the recipient themself removed (dismissed, unmatched, an actor they blocked or hid), so no action of
         // theirs ever reveals the next liker or viewer. Recomputed on every page (it never depends on the
@@ -109,29 +102,13 @@ internal class ActivityFeedActions(
                 ),
             )
         // A couple card's folded partner already shown on an earlier page never comes back as its own row.
-        val unconsumed = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
-        val blockVisible =
-            if (blockedRelatedIds.isEmpty() && hiddenFromRecipient.isEmpty()) {
-                unconsumed
-            } else {
-                // Backstop: the SQL already leaves out anyone hiding from the recipient.
-                unconsumed.filterNot { it.actorUserId in blockedRelatedIds || it.actorUserId in hiddenFromRecipient }
-            }
-        val visible =
-            if (riskPolicyService == null) {
-                blockVisible
-            } else {
-                buildList {
-                    for (event in blockVisible) {
-                        if (!riskPolicyService.shouldSuppressPassiveActivity(event.actorUserId)) {
-                            add(event)
-                        }
-                    }
-                }
-            }
-        // Fold first, then reveal rows (P-3b R3): a revealed couple card always carries both partners, and
-        // the pair name never names someone blocked or hiding from the recipient.
-        val folded = visible.foldPairLikeRows(blockedRelatedIds + hiddenFromRecipient)
+        // AC-7 (A26): blocks both ways, "hide from people you know" and risk suppression are all in the feed SQL
+        // (JdbcActivityFeedSql), so nothing is re-checked here per row or per page.
+        val visible = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
+        // Fold first, then reveal rows (P-3b R3): a revealed couple card always carries both partners. The pair name
+        // never names a blocked or hiding partner: a card folds only when the partner's own like is in the read,
+        // which SQL already filtered (blocks both ways, hides, risk).
+        val folded = visible.foldPairLikeRows()
         // AC-2: an interest row (like, flirt, view) is shown only inside the reveal window, every event it
         // stands for included (a couple card never names a partner past the window). Other rows always show.
         // The read already holds only window rows; this is the backstop.
@@ -182,7 +159,7 @@ internal class ActivityFeedActions(
         val hasGated = revealWindow?.hasMore == true && gatedPage
         val rows = revealedRows.map { it.record }
         val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, rows.map { it.actorProfilePhotoMediaAssetId })
-        // A21: only for the rows served, which are already past blocks, "hide from people you know", risk and the reveal.
+        // A21: only for the rows served, which are already past blocks, hides, risk and the reveal (all in SQL).
         val onlineActorIds = onlineActorIdsFor(recipientUserId, rows.map { it.actorUserId })
         return ActivityFeedResponseDto(
             items = rows.map { it.toDto(mediaAssetUrlResolver, images).copy(actorOnline = it.actorUserId in onlineActorIds) },
@@ -241,9 +218,9 @@ internal class ActivityFeedActions(
      * (ActivityFeedTab.interestEventTypes), read by JdbcActivityFeedSql.REVEAL_WINDOW_QUERY, so a row the
      * recipient themself removed (dismissed, unmatched, an actor they blocked or hid) keeps its slot and is
      * simply never shown. Only what the recipient doesn't control leaves the window: an actor who blocked them
-     * or hides from them, risk suppression (checked here as on the feed), a deleted actor, retention. Folded
-     * as a couple card with no block set, so the recipient's own blocks never change it. [RevealWindow.hasMore]:
-     * interest rows past the window exist (the gate).
+     * or hides from them, risk suppression (in REVEAL_WINDOW_QUERY, as on the feed), a deleted actor, retention.
+     * Folded as a couple card from this read alone, so the recipient's own blocks never change it.
+     * [RevealWindow.hasMore]: interest rows past the window exist (the gate).
      */
     private suspend fun readRevealWindow(
         recipientUserId: UUID,
@@ -251,7 +228,7 @@ internal class ActivityFeedActions(
         revealLimit: Int,
     ): RevealWindow {
         val limit = revealLimit.coerceAtLeast(0)
-        val read =
+        val events =
             repository.listActivity(
                 ActivityFeedQuery(
                     recipientUserId = recipientUserId,
@@ -261,17 +238,7 @@ internal class ActivityFeedActions(
                     revealWindow = true,
                 ),
             )
-        val events =
-            if (riskPolicyService == null) {
-                read
-            } else {
-                buildList {
-                    for (event in read) {
-                        if (!riskPolicyService.shouldSuppressPassiveActivity(event.actorUserId)) add(event)
-                    }
-                }
-            }
-        val rows = events.foldPairLikeRows(emptySet())
+        val rows = events.foldPairLikeRows()
         val eventIds = rows.take(limit).flatMapTo(HashSet()) { row -> listOf(events[row.firstIndex].eventId, events[row.lastIndex].eventId) }
         return RevealWindow(eventIds = eventIds, hasMore = rows.size > limit)
     }
@@ -292,11 +259,12 @@ private data class RevealWindow(
 /**
  * A Psync couple who both liked the recipient produce two like events (each is a real like the
  * recipient can answer). Shown once: "Maya & Alex liked you together" on the first, the second
- * dropped. If the partner is blocked, gone, or their own like isn't in this read, the row stays an
- * ordinary single like. P-3b: the card stays one row whatever each like's state (so a capped reveal never
- * splits the couple), with the couple's Like back state (withCoupleLikeState).
+ * dropped. If the partner's own like isn't in this read (blocked either way, hiding, suppressed or gone: the
+ * feed SQL left it out), the row stays an ordinary single like. P-3b: the card stays one row whatever each
+ * like's state (so a capped reveal never splits the couple), with the couple's Like back state
+ * (withCoupleLikeState).
  */
-internal fun List<ActivityEventRecord>.foldPairLikes(blockedRelatedIds: Set<java.util.UUID>): List<ActivityEventRecord> = foldPairLikeRows(blockedRelatedIds).map { it.record }
+internal fun List<ActivityEventRecord>.foldPairLikes(): List<ActivityEventRecord> = foldPairLikeRows().map { it.record }
 
 /** One feed row and the positions of the events it stands for ([firstIndex] the row's own, [lastIndex] a folded partner's). */
 internal data class FoldedActivityRow(
@@ -305,15 +273,19 @@ internal data class FoldedActivityRow(
     val lastIndex: Int,
 )
 
-/** [foldPairLikes], keeping which events each row consumed (for the reveal count and the cursor). */
-internal fun List<ActivityEventRecord>.foldPairLikeRows(blockedRelatedIds: Set<java.util.UUID>): List<FoldedActivityRow> {
+/**
+ * [foldPairLikes], keeping which events each row consumed (for the reveal count and the cursor). Never fold without the
+ * partner's own event in the read: that event having passed the feed SQL is the only guard on the pair name (pinned by
+ * ActivityFeedPrivacyParityIntegrationTest).
+ */
+internal fun List<ActivityEventRecord>.foldPairLikeRows(): List<FoldedActivityRow> {
     val consumed = BooleanArray(size)
     val rows = mutableListOf<FoldedActivityRow>()
     for (index in indices) {
         if (consumed[index]) continue
         consumed[index] = true
         val event = this[index]
-        val partner = event.pairUserId?.takeIf { it !in blockedRelatedIds && event.pairDisplayName != null }
+        val partner = event.pairUserId?.takeIf { event.pairDisplayName != null }
         val session = event.pairSessionId
         val partnerIndex =
             if (partner == null || session == null) {

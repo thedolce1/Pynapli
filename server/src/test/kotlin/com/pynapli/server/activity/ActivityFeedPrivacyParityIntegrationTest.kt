@@ -2,16 +2,21 @@ package com.pynapli.server.activity
 
 import com.pynapli.server.activity.ActivityRequestFixtures.seedAlbumRequest
 import com.pynapli.server.contactblocks.ContactBlockTokens
+import com.pynapli.server.contactblocks.JdbcContactBlockVisibility
+import com.pynapli.server.safety.JdbcBlockRepository
+import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.server.subscriptions.JdbcSubscriptionRepository
 import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.ActivityEventDto
 import kotlinx.coroutines.runBlocking
+import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -24,7 +29,8 @@ import kotlin.test.assertTrue
  * AC-7 (plan AC-10, A26): the feed's privacy filters live in SQL alone. Every service here is built with no risk,
  * block or contact-hide service, so what each test sees is what JdbcActivityFeedSql (and the summary SQL) leave
  * out on their own: risk-suppressed actors, blocks either way, contact hides (active and tombstoned) on every tab;
- * a couple card that never names a blocked or hiding partner; and lossless paging past all of them.
+ * a couple card that never names a blocked or hiding partner; and lossless paging past all of them. Only
+ * connectionCheckoutsDoNotGrowWithRows wires those services, to prove the feed no longer calls them per row.
  */
 class ActivityFeedPrivacyParityIntegrationTest {
     private val dataSource: DataSource = PynapliTestDatabase.dataSource
@@ -194,6 +200,49 @@ class ActivityFeedPrivacyParityIntegrationTest {
             assertNull(cursor, "paging ends")
             assertEquals(whole.items.map { it.eventId }, paged, "no duplicates and no gaps")
         }
+
+    @Test
+    fun connectionCheckoutsDoNotGrowWithRows() =
+        runBlocking<Unit> {
+            // AC-7 (A26): everything that once ran per row or per page is wired, on a pool that counts checkouts;
+            // a page of 60 rows and its summary take exactly as many connections as a page of 5.
+            val counting = CountingDataSource(dataSource)
+            val service =
+                ActivityService(
+                    repository = JdbcActivityRepository(counting, contactBlockTokens = tokens),
+                    blockRepository = JdbcBlockRepository(counting),
+                    contactBlockVisibility = JdbcContactBlockVisibility(counting, tokens),
+                    riskPolicyService =
+                        RiskPolicyService { _ ->
+                            counting.connection.close()
+                            null
+                        },
+                )
+            val few = person("few")
+            val many = person("many")
+            (1..5).forEach { index -> event(few, person("f$index"), "flirt", minutesAgo = index.toLong()) }
+            (1..60).forEach { index -> event(many, person("m$index"), "flirt", minutesAgo = index.toLong()) }
+
+            val checkouts =
+                listOf(few, many).map { recipient ->
+                    counting.checkouts.set(0)
+                    val page = service.listActivity(recipient, limit = 100, tabText = "flirts")
+                    service.getActivitySummary(recipient)
+                    assertTrue(page.items.isNotEmpty(), "positive control: the page lists its flirts")
+                    counting.checkouts.get()
+                }
+
+            assertEquals(checkouts[0], checkouts[1], "checkouts for 5 rows vs 60 rows")
+        }
+
+    /** Counts every pooled connection checkout. */
+    private class CountingDataSource(
+        private val delegate: DataSource,
+    ) : DataSource by delegate {
+        val checkouts = AtomicInteger()
+
+        override fun getConnection(): Connection = delegate.connection.also { checkouts.incrementAndGet() }
+    }
 
     private data class Couple(
         val recipient: UUID,

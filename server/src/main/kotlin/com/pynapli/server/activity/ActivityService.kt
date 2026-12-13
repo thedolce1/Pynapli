@@ -64,11 +64,8 @@ class ActivityService(
         ActivityFeedActions(
             repository = repository,
             mediaAssetUrlResolver = mediaAssetUrlResolver,
-            blockRepository = blockRepository,
-            riskPolicyService = riskPolicyService,
             subscriptionService = subscriptionService,
             cursorCodec = cursorCodec,
-            contactBlockVisibility = contactBlockVisibility,
             mediaImages = mediaImages,
             presenceService = presenceService,
             presenceVisibility = presenceVisibility,
