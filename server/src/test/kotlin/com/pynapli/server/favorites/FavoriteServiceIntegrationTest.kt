@@ -321,7 +321,11 @@ class FavoriteServiceIntegrationTest {
             assertEquals(seen.size, seen.toSet().size)
 
             assertEquals("INVALID_GRID_CURSOR", assertFailsWith<GridException> { service.list(other, cursor, 12) }.code)
-            assertEquals("INVALID_GRID_CURSOR", assertFailsWith<GridException> { service.list(viewer, cursor.dropLast(2) + "AA", 12) }.code)
+            // Tamper mid-token: the last base64url chars can carry ignored padding bits (Java's decoder drops them),
+            // so swapping only the tail decoded to the same bytes about 1 run in 256 and the "tampered" cursor passed.
+            val middle = cursor.length / 2
+            val tampered = cursor.replaceRange(middle, middle + 1, if (cursor[middle] == 'A') "B" else "A")
+            assertEquals("INVALID_GRID_CURSOR", assertFailsWith<GridException> { service.list(viewer, tampered, 12) }.code)
         }
 
     private fun DataSource.exec(

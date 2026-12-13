@@ -67,7 +67,10 @@ class ActivityCursorCodecTest {
     private fun tamperPayloadSegment(token: String): String {
         val parts = token.split(".")
         val payload = parts[1]
-        val flipped = payload.dropLast(1) + if (payload.last() == 'A') 'B' else 'A'
+        // Flip a mid-segment char: the last base64url char can carry only ignored padding bits ('A' vs 'B' differ in
+        // the lowest bit), so a tail flip may decode to the same bytes and the tamper would go unnoticed.
+        val middle = payload.length / 2
+        val flipped = payload.replaceRange(middle, middle + 1, if (payload[middle] == 'A') "B" else "A")
         return "${parts[0]}.$flipped.${parts[2]}"
     }
 }

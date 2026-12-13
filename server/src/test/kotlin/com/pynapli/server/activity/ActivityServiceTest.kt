@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -553,51 +554,38 @@ class ActivityServiceTest {
         }
 
     @Test
-    fun listActivityFiltersOutEventsFromBlockedRelatedUsers() =
-        runBlocking {
-            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000501")
-            val blockedActor = UUID.fromString("00000000-0000-0000-0000-000000000502")
-            val blockerOfViewer = UUID.fromString("00000000-0000-0000-0000-000000000503")
-            val visibleActor = UUID.fromString("00000000-0000-0000-0000-000000000504")
-
+    fun feedAndSummaryNeverLoadRiskOrBlockSets() =
+        runBlocking<Unit> {
+            // AC-7 (A26): risk, blocks and hides are filtered in SQL alone, so neither the feed (any tab, the capped
+            // reveal window included) nor the capped summary reads a risk state or a block set, however many rows.
+            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000521")
+            val types = listOf("flirt", "swipe_like", "profile_view", "album_request", "match")
             val seededEvents =
-                listOf(
-                    sampleEvent(blockedActor, "viewed_profile", "Alex"),
-                    sampleEvent(blockerOfViewer, "flirt", "Sam"),
-                    sampleEvent(visibleActor, "viewed_profile", "Maya"),
-                )
+                (1..30).map { index ->
+                    sampleEvent(UUID.randomUUID(), types[index % types.size], "Actor $index")
+                        .copy(occurredAt = Instant.parse("2026-04-28T12:00:00Z").minusSeconds(index.toLong()))
+                }
+            val riskCalls = AtomicInteger()
+            val blockSetCalls = AtomicInteger()
             val service =
                 ActivityService(
                     repository = InMemoryActivityRepository(seededEvents = seededEvents),
-                    blockRepository =
-                        StaticBlockRepository(
-                            relatedByUser = mapOf(viewer to setOf(blockedActor, blockerOfViewer)),
-                        ),
+                    riskPolicyService =
+                        RiskPolicyService { _ ->
+                            riskCalls.incrementAndGet()
+                            null
+                        },
+                    blockRepository = StaticBlockRepository(emptyMap(), onListBlockedRelated = { blockSetCalls.incrementAndGet() }),
+                    subscriptionService = SubscriptionService(StaticSubscriptionRepository()),
                 )
 
-            val response = service.listActivity(viewer)
+            for (tab in listOf("all", "flirts", "views", "requests")) {
+                service.listActivity(viewer, limit = 100, tabText = tab)
+            }
+            service.getActivitySummary(viewer)
 
-            assertEquals(1, response.items.size)
-            assertEquals(visibleActor.toString(), response.items.single().actorUserId)
-        }
-
-    @Test
-    fun listActivitySuppressesRiskRestrictedActors() =
-        runBlocking {
-            val viewer = UUID.fromString("00000000-0000-0000-0000-000000000511")
-            val quarantinedActor = UUID.fromString("00000000-0000-0000-0000-000000000512")
-            val service =
-                ActivityService(
-                    repository =
-                        InMemoryActivityRepository(
-                            seededEvents = listOf(sampleEvent(quarantinedActor, "flirt", "Spam")),
-                        ),
-                    riskPolicyService = restrictedRiskPolicy(),
-                )
-
-            val response = service.listActivity(viewer)
-
-            assertEquals(emptyList(), response.items)
+            assertEquals(0, riskCalls.get(), "no per-row risk read")
+            assertEquals(0, blockSetCalls.get(), "no per-page block set")
         }
 
     @Test
@@ -1087,6 +1075,7 @@ private fun restrictedRiskPolicy(tier: String = "quarantine"): RiskPolicyService
 
 private class StaticBlockRepository(
     private val relatedByUser: Map<UUID, Set<UUID>>,
+    private val onListBlockedRelated: () -> Unit = {},
 ) : BlockRepository {
     override suspend fun block(
         blockerUserId: UUID,
@@ -1109,7 +1098,10 @@ private class StaticBlockRepository(
         relatedByUser[userIdA]?.contains(userIdB) == true ||
             relatedByUser[userIdB]?.contains(userIdA) == true
 
-    override suspend fun listBlockedRelatedUserIds(userId: UUID): Set<UUID> = relatedByUser[userId].orEmpty()
+    override suspend fun listBlockedRelatedUserIds(userId: UUID): Set<UUID> {
+        onListBlockedRelated()
+        return relatedByUser[userId].orEmpty()
+    }
 }
 
 private class InMemoryActivityRepository(

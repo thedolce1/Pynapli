@@ -5,6 +5,8 @@ import com.pynapli.server.contactblocks.viewerTokenIfTargeted
 import com.pynapli.server.db.withConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.postgresql.PGStatement
+import java.sql.PreparedStatement
 import java.sql.Timestamp
 import java.time.Duration
 import java.util.UUID
@@ -284,6 +286,7 @@ class JdbcActivityRepository(
         dataSource.withConnection { connection ->
             val sql = if (query.revealWindow) JdbcActivityFeedSql.REVEAL_WINDOW_QUERY else JdbcActivitySql.ACTIVITY_FEED_QUERY
             connection.prepareStatement(sql).use { statement ->
+                if (query.revealWindow) statement.planWithBoundValues()
                 val eventTypeArray = connection.createArrayOf("text", query.eventTypes.toTypedArray())
                 statement.setObject(1, query.recipientUserId)
                 statement.setObject(2, query.recipientUserId)
@@ -411,4 +414,15 @@ class JdbcActivityRepository(
                 }
             }
         }
+}
+
+/**
+ * AC-7 (A27): plan this statement with its bound values on every execution (pgjdbc's unnamed statement), never with
+ * Postgres's generic plan. Used for REVEAL_WINDOW_QUERY, which runs on every capped feed page and every capped
+ * /summary: pgjdbc server-prepares a statement after prepareThreshold (5) executions, and the window's generic plan
+ * reads every row of the recipient and sorts them. EXPLAIN ANALYZE on a 5k-view seed: 0.3 ms custom vs ~10 ms
+ * generic, growing with how popular the account is. No extra round trip; unwraps through Hikari's statement proxy.
+ */
+private fun PreparedStatement.planWithBoundValues() {
+    unwrap(PGStatement::class.java).prepareThreshold = 0
 }

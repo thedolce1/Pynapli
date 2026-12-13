@@ -45,7 +45,7 @@ class PairLikeFoldTest {
                 like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1"),
             )
 
-        val folded = events.foldPairLikes(blockedRelatedIds = emptySet())
+        val folded = events.foldPairLikes()
 
         assertEquals(listOf("Maya", "Kai"), folded.map { it.actorDisplayName })
         assertEquals("Alex", folded.first().pairDisplayName)
@@ -57,8 +57,8 @@ class PairLikeFoldTest {
         val alexWaiting = like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1").copy(likeLive = true, likeMatched = false)
         val alexMatched = alexWaiting.copy(likeMatched = true)
 
-        val waiting = listOf(mayaMatched, alexWaiting).foldPairLikeRows(blockedRelatedIds = emptySet())
-        val done = listOf(mayaMatched, alexMatched).foldPairLikeRows(blockedRelatedIds = emptySet())
+        val waiting = listOf(mayaMatched, alexWaiting).foldPairLikeRows()
+        val done = listOf(mayaMatched, alexMatched).foldPairLikeRows()
 
         // One row either way (P-3b R3: the reveal counts the couple once), spanning both events.
         assertEquals(1, waiting.size)
@@ -70,14 +70,12 @@ class PairLikeFoldTest {
     }
 
     @Test
-    fun aBlockedOrMissingPartnerLeavesAnOrdinaryLike() {
-        val blocked = listOf(like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1"), like(alex, "Alex", pair = maya, pairName = "Maya", session = "s1"))
+    fun aMissingPartnerLeavesAnOrdinaryLike() {
         val onlyOneListed = listOf(like(maya, "Maya", pair = alex, pairName = "Alex", session = "s1"))
 
-        // The recipient blocked Alex: Maya's like stays, unnamed as a pair (Alex's own row is
-        // already filtered out before this by the block filter).
-        assertNull(blocked.foldPairLikes(blockedRelatedIds = setOf(alex)).first().pairDisplayName)
-        assertNull(onlyOneListed.foldPairLikes(blockedRelatedIds = emptySet()).single().pairDisplayName)
+        // Alex's own like isn't in the read (blocked either way, hiding or gone: the feed SQL left it out), so
+        // Maya's like stays, unnamed as a pair. The SQL side is pinned by ActivityFeedPrivacyParityIntegrationTest.
+        assertNull(onlyOneListed.foldPairLikes().single().pairDisplayName)
     }
 
     @Test
@@ -90,7 +88,7 @@ class PairLikeFoldTest {
         val otherSession = like(alex, "Alex", pair = maya, pairName = "Maya", session = "s2")
         val stranger = like(kai, "Kai", session = "s1")
 
-        val row = listOf(lead, stranger, otherSession, partner).foldPairLikeRows(blockedRelatedIds = emptySet()).first()
+        val row = listOf(lead, stranger, otherSession, partner).foldPairLikeRows().first()
 
         assertEquals(true, partner.isFoldedPartnerOf(lead))
         assertEquals(false, otherSession.isFoldedPartnerOf(lead), "another session's like is its own row")
