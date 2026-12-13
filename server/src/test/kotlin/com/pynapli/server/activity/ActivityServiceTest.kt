@@ -25,6 +25,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -523,7 +524,7 @@ class ActivityServiceTest {
                     withTimeout(1_000) { broadcaster.deltas.first() }
                 }
 
-            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = sessionId)
+            assertTrue(service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = sessionId))
 
             val delta = received.await()
             assertEquals(partner, delta.recipientUserId)
@@ -544,8 +545,9 @@ class ActivityServiceTest {
                     blockRepository = StaticBlockRepository(mapOf(partner to setOf(proposer))),
                 )
 
-            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = UUID.randomUUID())
-            service.recordTonightInvite(proposerUserId = proposer, partnerUserId = proposer, sessionId = UUID.randomUUID())
+            // Not written, so the proposal's push is not marked banner-covered.
+            assertFalse(service.recordTonightInvite(proposerUserId = proposer, partnerUserId = partner, sessionId = UUID.randomUUID()))
+            assertFalse(service.recordTonightInvite(proposerUserId = proposer, partnerUserId = proposer, sessionId = UUID.randomUUID()))
 
             assertEquals(emptyList(), repository.tonightInvites)
         }

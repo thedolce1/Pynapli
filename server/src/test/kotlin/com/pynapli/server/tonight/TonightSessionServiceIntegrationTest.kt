@@ -1,5 +1,6 @@
 package com.pynapli.server.tonight
 
+import com.pynapli.server.activity.ActivityService
 import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationOutboxRecord
@@ -40,6 +41,7 @@ class TonightSessionServiceIntegrationTest :
             clock: Clock = Clock.systemUTC(),
             notificationPublisher: NotificationPublisher? = null,
             presenceService: PresenceService? = null,
+            activityService: ActivityService? = null,
         ): TonightSessionService {
             val subscriptions = mockk<SubscriptionService>()
             coEvery { subscriptions.getPolicy(any()) } returns policy(SubscriptionTier.SELECT)
@@ -49,6 +51,7 @@ class TonightSessionServiceIntegrationTest :
                 notificationPublisher = notificationPublisher,
                 presenceService = presenceService,
                 clock = clock,
+                activityService = activityService,
             )
         }
 
@@ -461,6 +464,39 @@ class TonightSessionServiceIntegrationTest :
                 assertEquals(UUID.fromString(proposed.id), draft.subjectId)
                 assertEquals("tonight_invite:${proposed.id}:$partner", draft.idempotencyKey)
                 assertEquals(proposed.id, draft.payload["sessionId"])
+                // No Requests row was written (no Activity service), so the push is not banner-covered.
+                assertNull(draft.payload["requestsRow"])
+            }
+        }
+
+        "the TONIGHT_INVITE push is marked banner-covered only when the partner's Requests row was written" {
+            runBlocking {
+                val user = UUID.randomUUID()
+                val partner = UUID.randomUUID()
+                dataSource.insertUserWithProfile(user, "Row Rita")
+                dataSource.insertUserWithProfile(partner, "Row Ravi")
+                dataSource.insertActiveLink(user, partner)
+
+                val written = mockk<ActivityService>()
+                coEvery { written.recordTonightInvite(any(), any(), any()) } returns true
+                val writtenPublisher = RecordingPublisher()
+                val first = paidService(notificationPublisher = writtenPublisher, activityService = written)
+                val proposed = first.propose(user, ProposeTonightSessionRequestDto(mode = "together", intent = "together"))
+                assertEquals("true", writtenPublisher.drafts.single().payload["requestsRow"])
+                first.decline(UUID.fromString(proposed.id), partner)
+
+                // A failed row write never fails the proposal, and its push still draws in the foreground.
+                val failing = mockk<ActivityService>()
+                coEvery { failing.recordTonightInvite(any(), any(), any()) } throws IllegalStateException("insert failed")
+                val failedPublisher = RecordingPublisher()
+                val second = paidService(notificationPublisher = failedPublisher, activityService = failing)
+                second.propose(user, ProposeTonightSessionRequestDto(mode = "together", intent = "together"))
+                val draft = failedPublisher.drafts.single()
+                assertEquals(NotificationKind.TONIGHT_INVITE, draft.kind)
+                assertNull(draft.payload["requestsRow"])
+
+                // Not written (e.g. a block between them): also not banner-covered.
+                assertNull(tonightInvitePushPayload(UUID.randomUUID(), requestsRowWritten = false)["requestsRow"])
             }
         }
 

@@ -11,7 +11,6 @@ import kotlin.test.assertTrue
 
 /** AC-6 (A4, A24): what an Android push draws, whether it draws, and where a tap lands. */
 class PushNotificationRulesTest {
-    // AC-6 (plan AC-9): a partner's Tonight proposal is a Requests badge row, so its in-app banner covers it.
     private val bannerKinds =
         listOf(
             "message",
@@ -22,7 +21,6 @@ class PushNotificationRulesTest {
             "album_granted",
             "partner_chat_invite",
             "psync_invite",
-            "tonight_invite",
         )
 
     // Settled in front: well past the resume grace.
@@ -56,6 +54,28 @@ class PushNotificationRulesTest {
                 "$kind once the window has passed",
             )
         }
+    }
+
+    @Test
+    fun aTonightInviteIsSkippedInFrontOnlyWhenTheServerWroteItsRequestsRow() {
+        // AC-6 (plan AC-9): the row, and so the banner, exist only when the server flags it on the payload.
+        val written = mapOf("kind" to "tonight_invite", "payload" to """{"target":"tonight","requestsRow":"true"}""")
+        val notWritten = mapOf("kind" to "tonight_invite", "payload" to """{"target":"tonight"}""")
+        val since = settledSince
+        val now = settledNow
+        assertTrue(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now, data = written))
+        assertFalse(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now, data = notWritten))
+        assertFalse(PushNotificationRules.suppressWhileForeground("tonight_invite", since, now))
+        assertFalse(
+            PushNotificationRules.suppressWhileForeground("tonight_invite", foregroundSinceMillis = null, nowMillis = now, data = written),
+            "backgrounded always draws",
+        )
+        assertFalse(
+            PushNotificationRules.suppressWhileForeground("tonight_invite", since, since, data = written),
+            "inside the resume window it still draws",
+        )
+        // The flag only ever narrows: other banner kinds don't need it.
+        assertTrue(PushNotificationRules.suppressWhileForeground("psync_invite", since, now, data = notWritten))
     }
 
     @Test

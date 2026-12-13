@@ -340,6 +340,9 @@ Rules:
   `TonightProposalCoordinator` once per session (unique on recipient + `sessionId`, V193). It is never
   paywalled, badges as a partner invite (`partnerInviteCount`) and leaves Requests once the proposal is
   answered, ended, lapsed, unlinked or blocked. The old `playing_tonight` Activity type is gone (V193).
+  The row write is best effort; the `tonight_invite` push carries `requestsRow: "true"` only when it was
+  written, and Android skips that push in the foreground (A24) only with the flag, so the partner always
+  gets the banner or the OS notification.
 - Solo Tonight sessions belong only to the individual user.
 - Activity should label relevant interactions as "via Playing Tonight."
 - Do not expose precise location.
@@ -437,7 +440,8 @@ badge never disagree:
 - `album_request`: listed while the request is pending, approved or denied (a canceled request or one whose
   private album was deleted is gone); badges only while pending.
 - `album_granted`: while the grant is unrevoked and the private album exists.
-- `partner_chat_invite`: while the invite is open (`resolved_at` null, partner status pending). A re-invite
+- `partner_chat_invite`: while the invite is open (`resolved_at` null, partner status pending). Answering,
+  an unlink, or the invitee or inviter leaving the thread resolves it (MESSAGING_SPEC). A re-invite
   brings the same row back unseen and recent.
 - `psync_invite`: while the invitee has not answered and the session has not lapsed (invited/configuring,
   unexpired).

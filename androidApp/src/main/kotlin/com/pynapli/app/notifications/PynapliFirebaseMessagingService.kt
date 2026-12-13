@@ -37,6 +37,7 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
                 kind = kind,
                 foregroundSinceMillis = AppForegroundSignal.foregroundSinceElapsedMillis,
                 nowMillis = SystemClock.elapsedRealtime(),
+                data = message.data,
             )
         if (suppress) return
 
