@@ -555,7 +555,7 @@ atomically (`FOR UPDATE SKIP LOCKED`) so it fires at most once per session acros
 instances; the existing `TonightSessionExpiryWorker` runs the scan each tick. (V61 migration.)
 
 **Proposal is one Requests row (AC-6, plan AC-9, founder Q2, 2026-12-12):** besides the push, a together
-proposal writes one Activity row for the partner, `tonight_invite` ("asked you to play tonight together", CTA
+proposal writes one Activity row for the partner, `tonight_invite` ("invited you to play tonight", CTA
 "Open Tonight"), once per session (unique on recipient + `sessionId`, V193). It is never paywalled, badges as a
 partner invite, and is served only while the proposal waits on the partner: approving, declining, ending, quick
 exit, lapsing, an unlink or a block removes it. A failed Activity write never blocks the proposal (logged by

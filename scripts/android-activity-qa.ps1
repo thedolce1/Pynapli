@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$BaseUrl = "http://127.0.0.1:8080",
     [string]$PackageName = "com.pynapli.app",
     [string]$LaunchActivity = ".DefaultLauncherAlias",
@@ -543,7 +543,7 @@ Write-Host "[ok] Activity loaded rows marked seen in backend: $seenCount"
 Write-Host "[step] Requests: Open Tonight, decline the proposal, the row leaves Requests"
 Tap-ActivityTabText "Requests"
 $tonightRowXml = (Wait-ForAnyText @("Open Tonight") 20).Xml
-Assert-TextPresent $tonightRowXml "asked you to play tonight together" "Requests (Tonight invite row)"
+Assert-TextPresent $tonightRowXml "invited you to play tonight" "Requests (Tonight invite row)"
 Tap-Text "Open Tonight"
 $tonightXml = (Wait-ForAnyText @("Approve") 30).Xml
 Assert-TextPresent $tonightXml "Decline" "Tonight (pending proposal)"

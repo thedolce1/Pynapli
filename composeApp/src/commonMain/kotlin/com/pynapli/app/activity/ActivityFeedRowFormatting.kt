@@ -24,7 +24,7 @@ internal fun ActivityEventDto.activityText(): String =
         "partner_chat_invite" -> "sent a chat invite"
         "psync_invite" -> "invited you to Psync"
         "psync_recap" -> "finished Psync with you. Your recap is ready"
-        "tonight_invite" -> "asked you to play tonight together"
+        "tonight_invite" -> "invited you to play tonight"
         else -> "interacted with you"
     }
 

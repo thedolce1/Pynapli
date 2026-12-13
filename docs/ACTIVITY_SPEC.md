@@ -336,7 +336,7 @@ Rules:
 
 - Linked-together sessions require both linked partners to approve.
 - Built (AC-6, plan AC-9, founder Q2): a partner's together proposal is **one Requests row**,
-  `tonight_invite` ("asked you to play tonight together", CTA "Open Tonight"), written by
+  `tonight_invite` ("invited you to play tonight", CTA "Open Tonight"), written by
   `TonightProposalCoordinator` once per session (unique on recipient + `sessionId`, V193). It is never
   paywalled, badges as a partner invite (`partnerInviteCount`) and leaves Requests once the proposal is
   answered, ended, lapsed, unlinked or blocked. The old `playing_tonight` Activity type is gone (V193).

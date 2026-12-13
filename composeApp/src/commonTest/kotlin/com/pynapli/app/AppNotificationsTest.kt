@@ -28,7 +28,7 @@ class AppNotificationsTest {
         assertEquals(PynapliTab.Activity, banner.targetTab)
         assertEquals(ActivityTabUi.Requests, banner.activityTab)
         assertEquals("Jo", banner.title)
-        assertEquals("asked you to play tonight together", banner.body)
+        assertEquals("invited you to play tonight", banner.body)
     }
 
     @Test

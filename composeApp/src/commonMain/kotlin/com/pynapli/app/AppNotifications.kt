@@ -137,7 +137,7 @@ private fun ActivityEventDto.activityNotificationBody(): String =
         "album_granted" -> "shared their private album"
         "partner_chat_invite" -> "sent a chat invite"
         "psync_invite" -> "invited you to Psync"
-        "tonight_invite" -> "asked you to play tonight together"
+        "tonight_invite" -> "invited you to play tonight"
         else -> "new activity"
     }
 

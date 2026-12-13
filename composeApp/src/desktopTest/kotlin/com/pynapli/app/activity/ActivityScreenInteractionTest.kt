@@ -396,7 +396,7 @@ class ActivityScreenInteractionTest {
             onNodeWithText("Requests").performClick()
             waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.items.size == 1 }
 
-            onNodeWithText("asked you to play tonight together", substring = true).assertExists()
+            onNodeWithText("invited you to play tonight", substring = true).assertExists()
             onNodeWithText("New").assertExists()
             onNodeWithText("Open Tonight").performClick()
 
