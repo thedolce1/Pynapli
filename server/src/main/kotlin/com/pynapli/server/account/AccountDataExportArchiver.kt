@@ -121,13 +121,15 @@ class JdbcAccountDataExportArchiver(
         /**
          * SEC-7 review: the person's sent messages by the app's own read rules. An unsent (deleted) message keeps
          * its row but not its text, and a disappeared one is gone, as it is from every thread. Internal fields
-         * (body fingerprint, safety reason, idempotency key) stay out.
+         * (body fingerprint, safety reason, idempotency key) stay out. MC-1 (M2): an unsent photo keeps no asset
+         * id either, as no read path returns one.
          */
         internal val SENT_MESSAGES_SQL =
             """
             SELECT id, conversation_id,
                    CASE WHEN deleted_at IS NULL THEN body ELSE '' END AS body,
-                   created_at, deleted_at, moderation_status, message_type, media_asset_id
+                   created_at, deleted_at, moderation_status, message_type,
+                   CASE WHEN deleted_at IS NULL THEN media_asset_id END AS media_asset_id
             FROM messages
             WHERE sender_user_id = ?
               AND (message_type <> 'user' OR expires_at IS NULL OR expires_at > now())

@@ -48,10 +48,11 @@ internal fun Connection.deleteOwnVisibleMessage(
  * MC-1 (M2): soft-deletes the media asset of a photo message its sender just deleted for everyone, so the
  * media cleanup sweep (JdbcMediaCleanupRepository, soft-deleted branch) deletes its storage objects after the
  * soft-delete retention and stamps `storage_purged_at` (the row stays while the message references it).
- * Nothing happens while anything still holds the asset: a live album placement, another message that still
- * shows it (pre-V171 rows could share an asset), or a message showing it under an open review (the
- * `message_review_queue`) or an open report (`safety_reports` on the message or the media). Those are the
- * evidence holds the sweep itself applies. Returns rows updated.
+ * Nothing happens while the asset is still shown somewhere: a live album placement, or another message that
+ * still shows it (pre-V171 rows could share an asset). Evidence holds (an open review in
+ * `message_review_queue`, an open report on the message or the media) are not checked here: the sweep checks
+ * them at purge time, so a reported photo is soft-deleted now and its bytes are kept until the hold ends, then
+ * purged. Returns rows updated.
  */
 internal fun Connection.softDeleteDeletedMessageMediaAsset(mediaAssetId: UUID): Int =
     prepareStatement(
@@ -70,28 +71,6 @@ internal fun Connection.softDeleteDeletedMessageMediaAsset(mediaAssetId: UUID): 
               SELECT 1 FROM messages live
               WHERE live.media_asset_id = a.id
                 AND live.deleted_at IS NULL
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM messages m
-              WHERE m.media_asset_id = a.id
-                AND (
-                      EXISTS (
-                          SELECT 1 FROM message_review_queue q
-                          WHERE q.message_id = m.id AND q.status = 'open'
-                      )
-                   OR EXISTS (
-                          SELECT 1 FROM safety_reports r
-                          WHERE r.target_type = 'message'
-                            AND r.target_id = m.id::text
-                            AND r.status IN ('open', 'under_review')
-                      )
-                    )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM safety_reports r
-              WHERE r.target_type = 'media'
-                AND r.target_id = a.id::text
-                AND r.status IN ('open', 'under_review')
           )
         """.trimIndent(),
     ).use { statement ->

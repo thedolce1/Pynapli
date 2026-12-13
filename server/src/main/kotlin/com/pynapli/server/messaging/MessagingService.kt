@@ -45,7 +45,7 @@ class MessagingService(
     private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility)
     private val conversationGuard = MessagingConversationGuard(blockRepository, contactBlockVisibility, unmatchLookup)
     private val realtimePublisher =
-        MessagingRealtimePublisher(messageBroadcaster, clock, contactBlockVisibility, blockRepository, unmatchLookup)
+        MessagingRealtimePublisher(messageBroadcaster, clock, conversationGuard, contactBlockVisibility, blockRepository, unmatchLookup)
     private val notificationDispatcher = MessagingNotificationDispatcher(notificationPublisher)
     private val conversationActions =
         MessagingConversationActions(
@@ -105,8 +105,7 @@ class MessagingService(
             ) ?: return
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversation.conversationId,
-            participants = conversation.participants,
+            conversation = conversation,
             statuses = MessagingParticipantStatuses.visible,
             // Nobody made this change: no hint to either person if the other hides from them (a Psync
             // together match can pair someone with a person hiding from them).
@@ -141,8 +140,7 @@ class MessagingService(
             if (conversation != null) {
                 realtimePublisher.publishDelta(
                     type = MessageDeltaType.CONVERSATION_UPDATED,
-                    conversationId = conversation.conversationId,
-                    participants = conversation.participants,
+                    conversation = conversation,
                     statuses = MessagingParticipantStatuses.visible,
                     subjectUserIds = opening.participantUserIds,
                 )

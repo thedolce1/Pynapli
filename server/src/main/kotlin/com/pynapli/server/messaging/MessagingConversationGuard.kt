@@ -79,12 +79,23 @@ internal class MessagingConversationGuard(
      * The inbox rule: [conversation] is closed for [userId] when a block (either way) stands between them and
      * anyone else in it, or when nobody is left in it for them but people hiding from them or unmatched with
      * them. A closed conversation is never listed for them and answers CONVERSATION_NOT_FOUND; MC-1 (M6): it
-     * also gets no message delta and no push.
+     * also gets no realtime delta and no push (MessagingRealtimePublisher.recipientsOf applies this rule to
+     * every recipient, batched through [blockClosedParticipants] and [isClosedByAbsence]).
      */
     suspend fun isClosedFor(
         conversation: ConversationRecord,
         userId: UUID,
-    ): Boolean = conversation.hasBlockedParticipantFor(userId) || conversation.isHiddenConversationFor(userId, closedFor(userId))
+    ): Boolean = conversation.hasBlockedParticipantFor(userId) || isClosedByAbsence(conversation, userId)
+
+    /** MC-1 (M6): the block half of [isClosedFor] for every member of [conversation] at once (one query). */
+    suspend fun blockClosedParticipants(conversation: ConversationRecord): Set<UUID> =
+        blockRepository?.listUsersBlockedAmong(conversation.participants.map { it.userId }).orEmpty()
+
+    /** The other half of [isClosedFor]: nobody left in [conversation] for [userId] but people hiding from or unmatched with them. */
+    suspend fun isClosedByAbsence(
+        conversation: ConversationRecord,
+        userId: UUID,
+    ): Boolean = conversation.isHiddenConversationFor(userId, closedFor(userId))
 
     suspend fun requireMessagingAllowed(
         conversation: ConversationRecord,

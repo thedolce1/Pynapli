@@ -38,6 +38,17 @@ interface BlockRepository {
     ): Boolean
 
     suspend fun listBlockedRelatedUserIds(userId: UUID): Set<UUID>
+
+    /**
+     * MC-1 (M6): which of [userIds] have a block, either way, with another of [userIds] (a conversation's members:
+     * the inbox rule closes it for each of them). The default asks per user (fakes); the JDBC repository answers
+     * in one query.
+     */
+    suspend fun listUsersBlockedAmong(userIds: Collection<UUID>): Set<UUID> {
+        val ids = userIds.toSet()
+        if (ids.size < 2) return emptySet()
+        return ids.filterTo(mutableSetOf()) { userId -> listBlockedRelatedUserIds(userId).any { it != userId && it in ids } }
+    }
 }
 
 data class BlockRecord(
