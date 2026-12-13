@@ -88,8 +88,7 @@ internal class MessagingConversationGuard(
     ): Boolean = conversation.hasBlockedParticipantFor(userId) || isClosedByAbsence(conversation, userId)
 
     /** MC-1 (M6): the block half of [isClosedFor] for every member of [conversation] at once (one query). */
-    suspend fun blockClosedParticipants(conversation: ConversationRecord): Set<UUID> =
-        blockRepository?.listUsersBlockedAmong(conversation.participants.map { it.userId }).orEmpty()
+    suspend fun blockClosedParticipants(conversation: ConversationRecord): Set<UUID> = blockRepository?.listUsersBlockedAmong(conversation.participants.map { it.userId }).orEmpty()
 
     /** The other half of [isClosedFor]: nobody left in [conversation] for [userId] but people hiding from or unmatched with them. */
     suspend fun isClosedByAbsence(

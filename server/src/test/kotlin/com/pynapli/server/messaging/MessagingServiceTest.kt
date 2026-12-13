@@ -2267,8 +2267,7 @@ private class HidingFrom(
     private val hiderUserId: UUID,
     private val viewerUserId: UUID,
 ) : com.pynapli.server.contactblocks.ContactBlockVisibility {
-    override suspend fun hiddenFrom(viewerUserId: UUID): Set<UUID> =
-        if (viewerUserId == this.viewerUserId) setOf(hiderUserId) else emptySet()
+    override suspend fun hiddenFrom(viewerUserId: UUID): Set<UUID> = if (viewerUserId == this.viewerUserId) setOf(hiderUserId) else emptySet()
 
     override suspend fun isHiddenFrom(
         viewerUserId: UUID,

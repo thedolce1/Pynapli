@@ -220,7 +220,11 @@ internal class MessagingMessageActions(
         // sender (a bind that raced it), the pair is exempt from now on. In a group the other people's
         // view of the sender doesn't depend on the block, so nothing changes there. Before the recipients
         // are worked out, so an exemption made here counts.
-        val others = conversation.participants.filter { it.userId != userId }.map { it.userId }.distinct()
+        val others =
+            conversation.participants
+                .filter { it.userId != userId }
+                .map { it.userId }
+                .distinct()
         if (others.size == 1) conversationGuard.noteActToward(userId, others.single())
         // MC-1 (M6): the push goes to exactly the delta's recipients, so nobody the conversation is closed for
         // (the inbox rule: in a group where two members blocked each other, neither hears of a third member's

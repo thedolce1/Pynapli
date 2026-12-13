@@ -117,12 +117,15 @@ class GroupFanOutIntegrationTest {
                 delay(300)
                 collector.cancel()
                 val deltaRecipients = deltas.filter { it.type == type }.map { it.recipientUserId }.toSet()
-                val pushRecipients = pushes.events.filter { it.kind == NotificationKind.MESSAGE }.map { it.recipientUserId }.toSet()
+                val pushRecipients =
+                    pushes.events
+                        .filter { it.kind == NotificationKind.MESSAGE }
+                        .map { it.recipientUserId }
+                        .toSet()
                 return deltaRecipients to pushRecipients
             }
 
-            suspend fun send(body: String): UUID =
-                UUID.fromString(service.sendMessage(alex, conversationId, SendMessageRequestDto(body = body)).messageId)
+            suspend fun send(body: String): UUID = UUID.fromString(service.sendMessage(alex, conversationId, SendMessageRequestDto(body = body)).messageId)
 
             val everyone = setOf(alex, jo, sam)
             blocks.pairLookups = 0

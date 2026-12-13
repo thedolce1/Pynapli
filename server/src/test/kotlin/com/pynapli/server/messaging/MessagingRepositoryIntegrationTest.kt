@@ -1499,7 +1499,10 @@ class MessagingRepositoryIntegrationTest {
                     .purgeStaleAssets(
                         abandonedBefore = java.time.Instant.EPOCH,
                         rejectedBefore = java.time.Instant.EPOCH,
-                        softDeletedBefore = java.time.Instant.now().plusSeconds(60),
+                        softDeletedBefore =
+                            java.time.Instant
+                                .now()
+                                .plusSeconds(60),
                     )
             val reportedAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b7")
             val albumAsset = UUID.fromString("00000000-0000-0000-0000-0000000008b8")
