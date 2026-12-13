@@ -72,13 +72,19 @@ internal class MessagingConversationGuard(
         viewerUserId: UUID,
         failureCode: String = "CONVERSATION_NOT_FOUND",
     ) {
-        if (conversation.hasBlockedParticipantFor(viewerUserId)) {
-            throw MessagingException(failureCode)
-        }
-        if (conversation.isHiddenConversationFor(viewerUserId, closedFor(viewerUserId))) {
-            throw MessagingException(failureCode)
-        }
+        if (isClosedFor(conversation, viewerUserId)) throw MessagingException(failureCode)
     }
+
+    /**
+     * The inbox rule: [conversation] is closed for [userId] when a block (either way) stands between them and
+     * anyone else in it, or when nobody is left in it for them but people hiding from them or unmatched with
+     * them. A closed conversation is never listed for them and answers CONVERSATION_NOT_FOUND; MC-1 (M6): it
+     * also gets no message delta and no push.
+     */
+    suspend fun isClosedFor(
+        conversation: ConversationRecord,
+        userId: UUID,
+    ): Boolean = conversation.hasBlockedParticipantFor(userId) || conversation.isHiddenConversationFor(userId, closedFor(userId))
 
     suspend fun requireMessagingAllowed(
         conversation: ConversationRecord,
