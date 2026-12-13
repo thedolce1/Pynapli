@@ -3,7 +3,7 @@ package com.pynapli.server.safety
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.profilelink.endPendingLinkInvitesBetween
-import com.pynapli.server.profilelink.lockActiveLinkBetween
+import com.pynapli.server.profilelink.lockActiveLinksOfAndBetween
 import com.pynapli.server.profilelink.severActiveLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,12 +40,17 @@ class JdbcBlockRepository(
     ): BlockRecord =
         dataSource.withConnection { connection ->
             connection.inTransaction {
-                val record = blockAndSever(blockerUserId, blockedUserId, reason, UUID::randomUUID)
                 val partner = linkedPartnerUserId?.takeIf { it != blockerUserId && it != blockedUserId }
-                // MC-2 (M14): the second block only while the target and that partner are still linked (read FOR
-                // SHARE, so an unlink in flight is waited for). BlockService already dropped a partner the blocker
-                // can't see; the same SEC-7 path as the main row, so it ends a link only if it is the blocker's own.
-                if (partner != null && lockActiveLinkBetween(blockedUserId, partner)) {
+                // MC-2 (M14): the second block only while the target and that partner are still linked. That link is
+                // locked BEFORE the first blockAndSever (whose severActiveLink locks the blocker's own link rows FOR
+                // UPDATE), in one id-ordered statement with the blocker's rows: two couples blocking each other with
+                // the flag at once otherwise each hold their own link and wait on the other's (40P01). The lock is
+                // held to commit, so an unlink in flight is waited for and none can start before the second row.
+                val partnerStillLinked = partner != null && lockActiveLinksOfAndBetween(blockerUserId, blockedUserId, partner)
+                val record = blockAndSever(blockerUserId, blockedUserId, reason, UUID::randomUUID)
+                // BlockService already dropped a partner the blocker can't see; the same SEC-7 path as the main row,
+                // so it ends a link only if it is the blocker's own.
+                if (partner != null && partnerStillLinked) {
                     val second = blockAndSever(blockerUserId, partner, reason, UUID::randomUUID)
                     record.copy(severedPartnerLink = record.severedPartnerLink || second.severedPartnerLink)
                 } else {
