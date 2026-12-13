@@ -11,7 +11,19 @@ import kotlin.test.assertTrue
 
 /** AC-6 (A4, A24): what an Android push draws, whether it draws, and where a tap lands. */
 class PushNotificationRulesTest {
-    private val bannerKinds = listOf("message", "like", "pineapple_like", "flirt", "album_request", "album_granted", "partner_chat_invite", "psync_invite")
+    // AC-6 (plan AC-9): a partner's Tonight proposal is a Requests badge row, so its in-app banner covers it.
+    private val bannerKinds =
+        listOf(
+            "message",
+            "like",
+            "pineapple_like",
+            "flirt",
+            "album_request",
+            "album_granted",
+            "partner_chat_invite",
+            "psync_invite",
+            "tonight_invite",
+        )
 
     // Settled in front: well past the resume grace.
     private val settledSince = 1_000L
@@ -57,7 +69,6 @@ class PushNotificationRulesTest {
                 "safety_check_in_due",
                 "safety_overdue_self",
                 "safety_partner_overdue",
-                "tonight_invite",
                 "tonight_check_in_proposed",
                 "psync_deck_ready",
                 "psync_results",
@@ -168,6 +179,8 @@ class PushNotificationRulesTest {
         assertEquals(PushDeepLink(target = AppDeepLinkStateHolder.TARGET_PSYNC, activityTab = ActivityTabUi.Requests.apiValue), PushNotificationRules.deepLinkFromRawExtras(extras))
         val tonight = PushNotificationRules.deepLinkFromRawExtras(mapOf("kind" to "tonight_invite"))
         assertEquals(AppDeepLinkStateHolder.TARGET_TONIGHT, tonight?.target)
+        // AC-6 (plan AC-9): a tap on the (background) push still opens Tonight, where the proposal is answered.
+        assertEquals(AppDeepLinkStateHolder.TARGET_TONIGHT, PushNotificationRules.targetForKind("tonight_invite"))
     }
 
     @Test
