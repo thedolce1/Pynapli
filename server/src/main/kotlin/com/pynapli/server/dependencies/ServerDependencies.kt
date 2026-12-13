@@ -712,6 +712,8 @@ class ServerDependencies(
                     BlockService(
                         repository = core.blockRepository,
                         onPartnerUnlinked = { userIds -> commerceTravel.travelPlanEnforcement.endUnheldFor(userIds) },
+                        // MC-2 (M14): "Also block {partner}" uses the profile's own partner-visibility rule.
+                        visibleLinkedPartner = profileService::visibleLinkedPartnerUserId,
                     ),
                 // The unhide list shows small avatars (plan G2-4), so it needs the media resolvers.
                 hiddenProfileService =

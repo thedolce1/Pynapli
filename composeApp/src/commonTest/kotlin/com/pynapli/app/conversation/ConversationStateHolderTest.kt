@@ -424,6 +424,49 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun overflowBlockBlocksTheOtherPersonOfADirectChatAndClosesIt() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertTrue(stateHolder.blockParticipant())
+
+            assertEquals(listOf("target"), repository.blockedTargets)
+            assertFalse(stateHolder.state.value.visible)
+        }
+
+    @Test
+    fun overflowReportFilesAProfileReportAndKeepsTheChatOpen() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.reportParticipant("spam_or_fake_profile")
+
+            assertEquals(listOf("target" to "spam_or_fake_profile"), repository.reportedProfiles)
+            assertTrue(stateHolder.state.value.visible)
+            assertTrue(stateHolder.state.value.reportFeedback != null)
+        }
+
+    @Test
+    fun overflowBlockAndReportDoNothingInAGroup() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(kind = "group")
+            repository.detailConversation = repository.conversation
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.blockParticipant())
+            stateHolder.reportParticipant("spam_or_fake_profile")
+
+            assertEquals(emptyList(), repository.blockedTargets)
+            assertEquals(emptyList(), repository.reportedProfiles)
+        }
+
+    @Test
     fun unmatchDoesNothingWithoutAServerNamedMatch() =
         runTest {
             val repository = FakeConversationRepository()
@@ -538,6 +581,12 @@ private class FakeConversationRepository(
     var unmatchResult: AppResult<Unit> = AppResult.Success(Unit)
     val reportedProfiles = mutableListOf<Pair<String, String>>()
     var reportProfileResult: AppResult<Unit> = AppResult.Success(Unit)
+    val blockedTargets = mutableListOf<String>()
+
+    override suspend fun blockUser(targetUserId: String): AppResult<Unit> {
+        blockedTargets += targetUserId
+        return AppResult.Success(Unit)
+    }
 
     override suspend fun reportProfile(
         reportedUserId: String,

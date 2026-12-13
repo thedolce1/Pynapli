@@ -27,6 +27,7 @@ import com.pynapli.app.design.PynapliConfirmDialog
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.handCursor
+import com.pynapli.app.profile.BlockConfirmDialog
 import com.pynapli.app.profile.ReportCategoryDialog
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 
@@ -54,11 +55,15 @@ fun ConversationSheet(
     onUnmatch: (() -> Unit)? = null,
     // "Unmatch and report" (S2-1): the same confirmation offers reporting them first.
     onUnmatchAndReport: ((category: String) -> Unit)? = null,
+    // MC-2 (M7): Block and Report the other person of a 1:1 chat from the overflow menu, after a confirmation.
+    onBlockParticipant: (() -> Unit)? = null,
+    onReportParticipant: ((category: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!state.visible) return
     MetInPersonSheetHost(state, metInPersonCallbacks)
     val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
+    val safetyMenu = rememberSafetyMenu(state, onBlockParticipant, onReportParticipant)
 
     val title = state.conversationTitle()
 
@@ -84,6 +89,7 @@ fun ConversationSheet(
                 onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
                 onMetInPerson = metInPersonCallbacks.onOpen,
                 onUnmatch = unmatchAction,
+                safetyMenu = safetyMenu,
             )
 
             ConversationContent(
@@ -135,10 +141,14 @@ fun ConversationScreen(
     onUnmatch: (() -> Unit)? = null,
     // "Unmatch and report" (S2-1): the same confirmation offers reporting them first.
     onUnmatchAndReport: ((category: String) -> Unit)? = null,
+    // MC-2 (M7): Block and Report the other person of a 1:1 chat from the overflow menu, after a confirmation.
+    onBlockParticipant: (() -> Unit)? = null,
+    onReportParticipant: ((category: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     MetInPersonSheetHost(state, metInPersonCallbacks)
     val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
+    val safetyMenu = rememberSafetyMenu(state, onBlockParticipant, onReportParticipant)
     PynapliMaxWidthColumn(
         maxWidth = PynapliContentWidth.Conversation,
         modifier = modifier,
@@ -151,6 +161,7 @@ fun ConversationScreen(
             onMetInPerson = metInPersonCallbacks.onOpen,
             onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
             onUnmatch = unmatchAction,
+            safetyMenu = safetyMenu,
         )
         ConversationContextStrip(conversation = state.detail?.conversation)
         ConversationContent(
@@ -493,6 +504,53 @@ private fun UnmatchNamedConfirmDialog(
 
 private enum class UnmatchStep { Closed, Confirm, Report }
 
+/**
+ * MC-2 (M7): the 1:1 overflow menu's Block and Report ([ConversationUiState.directCounterpart]), each behind the
+ * same dialog the profile uses. Null (no items) for a group, an invited viewer, or a caller that doesn't offer them.
+ * No "Also block {partner}" tick here: the chat has no profile loaded, so it can't know whether a partner is
+ * visible to the viewer (the profile peek offers it).
+ */
+@Composable
+private fun rememberSafetyMenu(
+    state: ConversationUiState,
+    onBlock: (() -> Unit)?,
+    onReport: ((category: String) -> Unit)?,
+): ConversationSafetyMenu? {
+    val counterpart = state.directCounterpart
+    var dialog by remember(state.detail?.conversation?.conversationId) { mutableStateOf(SafetyDialog.Closed) }
+    if (onBlock == null || onReport == null || counterpart == null) return null
+    val name = counterpart.displayName.takeIf { it.isNotBlank() } ?: "this person"
+    when (dialog) {
+        SafetyDialog.Closed -> Unit
+        SafetyDialog.Block ->
+            BlockConfirmDialog(
+                displayName = name,
+                isBlocking = state.isBlocking,
+                onConfirm = {
+                    dialog = SafetyDialog.Closed
+                    onBlock()
+                },
+                onDismiss = { dialog = SafetyDialog.Closed },
+            )
+        SafetyDialog.Report ->
+            ReportCategoryDialog(
+                isSubmitting = false,
+                title = "Report $name",
+                onSubmit = { category, _ ->
+                    dialog = SafetyDialog.Closed
+                    onReport(category)
+                },
+                onDismiss = { dialog = SafetyDialog.Closed },
+            )
+    }
+    return ConversationSafetyMenu(
+        onBlock = { dialog = SafetyDialog.Block },
+        onReport = { dialog = SafetyDialog.Report },
+    )
+}
+
+private enum class SafetyDialog { Closed, Block, Report }
+
 object ConversationTestTags {
     fun deleteMessage(messageId: String): String = "conversation-delete-message-$messageId"
 
@@ -500,4 +558,6 @@ object ConversationTestTags {
     const val fullScreen: String = "conversation-full-screen"
     const val fullScreenHeader: String = "conversation-full-screen-header"
     const val unmatchMenuItem: String = "conversation-unmatch"
+    const val blockMenuItem: String = "conversation-block"
+    const val reportMenuItem: String = "conversation-report"
 }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.pynapli.app.grid.GridProfileCardUi
 import com.pynapli.app.media.MediaAlbumItemUi
 import com.pynapli.app.media.OwnPreviewPhoto
+import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
 import com.pynapli.shared.network.dto.PublicProfileDto
 import com.pynapli.shared.profile.ProfileTagSet
 
@@ -53,6 +54,9 @@ data class ProfileDetailUiState(
     // The viewer's own saved tags when this profile opened (G3-A "in common"); null for the own
     // preview and until the viewer's profile has loaded, which then flags nothing.
     val viewerTags: ProfileTagSet? = null,
+    // MC-2: the signed-in viewer, so the Block dialog never offers to "also block" the viewer themselves
+    // (their own partner's profile names them as the partner). Null until the viewer's profile has loaded.
+    val viewerUserId: String? = null,
 ) {
     val visible: Boolean
         get() = selectedCard != null
@@ -68,4 +72,16 @@ data class ProfileDetailUiState(
             } else {
                 null
             }
+
+    /**
+     * MC-2 (M14): the linked partner the Block dialog may offer to block too ("Also block {name}"). Only the
+     * partner the server put on this profile for this viewer (PublicProfileDto.linkedPartner, which is null for
+     * a hidden link), never the viewer, never on the viewer's own preview. Null: no offer.
+     */
+    val blockPartnerOffer: LinkedPartnerMiniDto?
+        get() {
+            val shown = profile ?: return null
+            if (isOwnProfile) return null
+            return shown.linkedPartner?.takeIf { it.userId != viewerUserId && it.userId != shown.userId }
+        }
 }

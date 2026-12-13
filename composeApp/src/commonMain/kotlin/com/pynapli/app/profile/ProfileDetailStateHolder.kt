@@ -28,6 +28,8 @@ class ProfileDetailStateHolder(
      * when a profile opens so the peek can show the tags they share first. Null when not loaded.
      */
     private val viewerTags: () -> ProfileTagSet? = { null },
+    // MC-2: the signed-in viewer's id (the Hub's loaded profile), so Block never offers to block the viewer.
+    private val viewerUserId: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(ProfileDetailUiState())
     val state: StateFlow<ProfileDetailUiState> = _state.asStateFlow()
@@ -63,6 +65,7 @@ class ProfileDetailStateHolder(
                 ownPreviewPhotos = if (isOwnProfile) ownPreviewPhotos else emptyList(),
                 // Previewing yourself, everything would be "in common".
                 viewerTags = if (isOwnProfile) null else viewerTags(),
+                viewerUserId = viewerUserId(),
             )
         }
         reportedBefore?.let { _removedProfiles.tryEmit(it) }
@@ -320,9 +323,18 @@ class ProfileDetailStateHolder(
         }
     }
 
-    suspend fun blockUser(reason: String? = null) {
+    /**
+     * Blocks the person on this sheet. MC-2 (M14): with [alsoBlockLinkedPartner], also their linked partner, but
+     * only when the sheet offered it ([ProfileDetailUiState.blockPartnerOffer]); the server applies its own
+     * visibility rule again and ignores the flag for a partner the viewer can't see.
+     */
+    suspend fun blockUser(
+        reason: String? = null,
+        alsoBlockLinkedPartner: Boolean = false,
+    ) {
         val targetUserId = _state.value.profile?.userId ?: _state.value.selectedCard?.id ?: return
         if (_state.value.isBlocking) return
+        val alsoBlockedPartnerId = _state.value.blockPartnerOffer?.userId?.takeIf { alsoBlockLinkedPartner }
 
         _state.update { current ->
             current.copy(
@@ -334,7 +346,7 @@ class ProfileDetailStateHolder(
             )
         }
 
-        when (val result = repository.blockUser(targetUserId, reason)) {
+        when (val result = repository.blockUser(targetUserId, reason, alsoBlockLinkedPartner = alsoBlockedPartnerId != null)) {
             is AppResult.Success -> {
                 _state.update { current ->
                     current.copy(
@@ -343,6 +355,8 @@ class ProfileDetailStateHolder(
                     )
                 }
                 _removedProfiles.tryEmit(targetUserId)
+                // The partner's tile leaves Grid/Swipe too; the server's own lists drop them on the next fetch.
+                alsoBlockedPartnerId?.let { _removedProfiles.tryEmit(it) }
             }
 
             is AppResult.Failure -> {

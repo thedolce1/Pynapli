@@ -318,6 +318,41 @@ class ConversationStateHolder(
         return finishUnmatch(targetUserId)
     }
 
+    /**
+     * MC-2 (M7): Block from the 1:1 overflow menu ([ConversationUiState.directCounterpart]). On success the chat
+     * closes (a block hides it for both; the caller refetches the inbox) and true comes back. The chat has no
+     * profile loaded, so it never offers "Also block {partner}": that stays on the profile, where the server says
+     * whether a partner is visible. A failure stays on the chat as an error.
+     */
+    suspend fun blockParticipant(): Boolean {
+        val current = _state.value
+        if (current.isBlocking || current.isOpening) return false
+        val targetUserId = current.directCounterpart?.userId ?: return false
+        _state.update { it.copy(isBlocking = true, errorMessage = null) }
+        return when (val result = repository.blockUser(targetUserId)) {
+            is AppResult.Success -> {
+                dismiss()
+                true
+            }
+            is AppResult.Failure -> {
+                _state.update { it.copy(isBlocking = false, errorMessage = result.error.message) }
+                false
+            }
+        }
+    }
+
+    /** MC-2 (M7): Report from the 1:1 overflow menu: a profile report on the other person; the chat stays open. */
+    suspend fun reportParticipant(category: String) {
+        val targetUserId = _state.value.directCounterpart?.userId ?: return
+        when (val result = repository.reportProfile(targetUserId, category)) {
+            is AppResult.Success ->
+                _state.update {
+                    it.copy(reportFeedback = "Thanks, we'll review this. You can also block them from this menu.", errorMessage = null)
+                }
+            is AppResult.Failure -> _state.update { it.copy(errorMessage = result.error.message) }
+        }
+    }
+
     suspend fun setExpiry(expirySeconds: Int?) = partnerActions.setExpiry(expirySeconds)
 
     /**

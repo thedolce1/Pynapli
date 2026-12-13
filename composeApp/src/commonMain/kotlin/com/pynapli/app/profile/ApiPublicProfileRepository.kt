@@ -44,7 +44,9 @@ class ApiPublicProfileRepository(
     override suspend fun blockUser(
         userId: String,
         reason: String?,
-    ): AppResult<BlockSummaryDto> = apiClient.blockUser(userId, BlockUserRequestDto(reason = reason))
+        alsoBlockLinkedPartner: Boolean,
+    ): AppResult<BlockSummaryDto> =
+        apiClient.blockUser(userId, BlockUserRequestDto(reason = reason, alsoBlockLinkedPartner = alsoBlockLinkedPartner))
 
     override suspend fun hideProfile(userId: String): AppResult<HiddenProfileSummaryDto> = apiClient.hideProfile(userId)
 

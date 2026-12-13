@@ -11,6 +11,24 @@ interface BlockRepository {
         blockIdFactory: () -> UUID = UUID::randomUUID,
     ): BlockRecord
 
+    /**
+     * MC-2 (M14): blocks [blockedUserId] and, when [linkedPartnerUserId] is given (a partner the blocker can see, as
+     * BlockService resolved it), that partner too, as a second ordinary block, but only while the two are still
+     * linked. Returns the main block. The default runs two plain blocks (fakes); the JDBC repository does it in one
+     * transaction.
+     */
+    suspend fun blockWithLinkedPartner(
+        blockerUserId: UUID,
+        blockedUserId: UUID,
+        reason: String?,
+        linkedPartnerUserId: UUID?,
+    ): BlockRecord {
+        val record = block(blockerUserId, blockedUserId, reason)
+        if (linkedPartnerUserId == null || linkedPartnerUserId == blockerUserId || linkedPartnerUserId == blockedUserId) return record
+        val second = block(blockerUserId, linkedPartnerUserId, reason)
+        return record.copy(severedPartnerLink = record.severedPartnerLink || second.severedPartnerLink)
+    }
+
     suspend fun unblock(
         blockerUserId: UUID,
         blockedUserId: UUID,

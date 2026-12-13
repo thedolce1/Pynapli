@@ -184,6 +184,11 @@ class PynapliCommonGraph(
                     ?.profile
                     ?.toProfileTagSet()
             },
+            viewerUserId = {
+                profileHubStateHolder.state.value.me
+                    ?.user
+                    ?.userId
+            },
         )
 
     val conversationStateHolder =

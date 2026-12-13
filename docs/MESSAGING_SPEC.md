@@ -447,7 +447,20 @@ Blocking:
   group the app shows as gone. Whoever acted always gets their own delta. `MessagingRealtimePublisher`
   applies the rule to every recipient set (callers hand it the conversation, not a participant list) and
   message pushes reuse the delta's recipients, so nobody the sender hides from gets a push either.
-- Does not auto-block linked partners.
+- Offers to also block a visible linked partner (opt-in; never reveals a hidden link). MC-2 (M14,
+  2026-12-13, founder decision): the profile's Block confirmation shows an "Also block {partner}" tick,
+  unticked every time, only when the profile carries a `linkedPartner` for this viewer (never the viewer
+  themselves). `BlockUserRequestDto.alsoBlockLinkedPartner` asks the server, which re-resolves the partner
+  with the same rule that fills the profile's `linkedPartner` (`ProfileService.visibleLinkedPartnerUserId`:
+  block, risk, contact-hide and own-hide gates, the profile's discovery gates, the partner-visibility
+  SQL), read before the main block. A partner it would not show is ignored silently: same response, same
+  Blocked list. A shown partner gets a second ordinary block in the main block's transaction, only while
+  the target and partner are still linked (read FOR SHARE), with the SEC-7 sever path; each row is
+  undone on its own from the Blocked list. One request, so one rate-limit hit. Never automatic: it would
+  reveal hidden links and punish a partner who did nothing.
+- MC-2 (M7): a 1:1 chat's overflow menu offers Block and Report (the profile's dialogs; a profile report).
+  No "Also block" tick there: the chat has no profile loaded, and fetching one would record a profile
+  view. Groups reach each member through their profile.
 - No notification sent to blocked user.
 
 Reporting:

@@ -35,6 +35,10 @@ internal data class ConversationActions(
     val onUnmatch: () -> Unit = {},
     // "Unmatch and report" (S2-1): a profile report with this category, then the unmatch.
     val onUnmatchAndReport: (category: String) -> Unit = {},
+    // MC-2 (M7): Block from the 1:1 overflow menu: blocks, closes the chat, refetches the inbox.
+    val onBlockParticipant: () -> Unit = {},
+    // MC-2 (M7): Report from the 1:1 overflow menu: a profile report on the other person.
+    val onReportParticipant: (category: String) -> Unit = {},
 )
 
 @Composable
@@ -115,6 +119,14 @@ internal fun rememberConversationActions(
                 scope.launch {
                     if (conversationStateHolder.unmatchAndReport(category)) messagesStateHolder.refreshSilently()
                 }
+            },
+            onBlockParticipant = {
+                scope.launch {
+                    if (conversationStateHolder.blockParticipant()) messagesStateHolder.refreshSilently()
+                }
+            },
+            onReportParticipant = { category ->
+                scope.launch { conversationStateHolder.reportParticipant(category) }
             },
             metInPerson =
                 MetInPersonCallbacks(

@@ -343,8 +343,8 @@ fun SwipeScreen(
             onViewPrivateAlbum = {
                 scope.launch { profileDetailStateHolder.loadPrivateAlbum() }
             },
-            onBlock = { reason ->
-                scope.launch { profileDetailStateHolder.blockUser(reason) }
+            onBlock = { choice ->
+                scope.launch { profileDetailStateHolder.blockUser(choice.reason, choice.alsoBlockLinkedPartner) }
             },
             onHide = {
                 scope.launch { profileDetailStateHolder.hideProfile() }

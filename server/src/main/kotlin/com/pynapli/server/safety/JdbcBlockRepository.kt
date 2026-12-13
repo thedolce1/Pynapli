@@ -3,6 +3,7 @@ package com.pynapli.server.safety
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.withConnection
 import com.pynapli.server.profilelink.endPendingLinkInvitesBetween
+import com.pynapli.server.profilelink.lockActiveLinkBetween
 import com.pynapli.server.profilelink.severActiveLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,11 +28,42 @@ class JdbcBlockRepository(
                 // the pair ends. Nothing about either is told to the blocked person.
                 // Invites first: an accept in flight holds the invite row, so this waits for it; if the accept
                 // won, the sever below (a later statement) sees the fresh link and ends it too.
-                endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
-                val severed = severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId) != null
-                insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory).copy(severedPartnerLink = severed)
+                blockAndSever(blockerUserId, blockedUserId, reason, blockIdFactory)
             }
         }
+
+    override suspend fun blockWithLinkedPartner(
+        blockerUserId: UUID,
+        blockedUserId: UUID,
+        reason: String?,
+        linkedPartnerUserId: UUID?,
+    ): BlockRecord =
+        dataSource.withConnection { connection ->
+            connection.inTransaction {
+                val record = blockAndSever(blockerUserId, blockedUserId, reason, UUID::randomUUID)
+                val partner = linkedPartnerUserId?.takeIf { it != blockerUserId && it != blockedUserId }
+                // MC-2 (M14): the second block only while the target and that partner are still linked (read FOR
+                // SHARE, so an unlink in flight is waited for). BlockService already dropped a partner the blocker
+                // can't see; the same SEC-7 path as the main row, so it ends a link only if it is the blocker's own.
+                if (partner != null && lockActiveLinkBetween(blockedUserId, partner)) {
+                    val second = blockAndSever(blockerUserId, partner, reason, UUID::randomUUID)
+                    record.copy(severedPartnerLink = record.severedPartnerLink || second.severedPartnerLink)
+                } else {
+                    record
+                }
+            }
+        }
+
+    private fun java.sql.Connection.blockAndSever(
+        blockerUserId: UUID,
+        blockedUserId: UUID,
+        reason: String?,
+        blockIdFactory: () -> UUID,
+    ): BlockRecord {
+        endPendingLinkInvitesBetween(blockerUserId, blockedUserId)
+        val severed = severActiveLink(blockerUserId, onlyWithPartnerUserId = blockedUserId) != null
+        return insertBlock(blockerUserId, blockedUserId, reason, blockIdFactory).copy(severedPartnerLink = severed)
+    }
 
     private fun java.sql.Connection.insertBlock(
         blockerUserId: UUID,

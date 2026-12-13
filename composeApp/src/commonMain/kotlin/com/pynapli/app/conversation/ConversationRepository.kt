@@ -77,6 +77,13 @@ interface ConversationRepository {
                 .AppError(code = "NOT_SUPPORTED", message = "Not available."),
         )
 
+    /** MC-2 (M7): blocks the other person in a 1:1 chat (from its overflow menu). Default for test fakes. */
+    suspend fun blockUser(targetUserId: String): AppResult<Unit> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "NOT_SUPPORTED", message = "Not available."),
+        )
+
     /** Reports the person (a profile report; "Unmatch and report", S2-1). Reports never need a match. */
     suspend fun reportProfile(
         reportedUserId: String,

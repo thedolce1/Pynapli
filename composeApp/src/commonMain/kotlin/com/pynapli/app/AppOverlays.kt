@@ -270,8 +270,8 @@ internal fun PynapliOverlays(
             onHide = {
                 scope.launch { profileDetailStateHolder.hideProfile() }
             },
-            onBlock = { reason ->
-                scope.launch { profileDetailStateHolder.blockUser(reason) }
+            onBlock = { choice ->
+                scope.launch { profileDetailStateHolder.blockUser(choice.reason, choice.alsoBlockLinkedPartner) }
             },
             onReportAlbum = { albumId, category -> scope.launch { profileDetailStateHolder.submitAlbumReport(albumId, category) } },
             onReport = { category, note ->
@@ -339,6 +339,8 @@ internal fun PynapliOverlays(
             metInPersonCallbacks = conversationActions.metInPerson,
             onUnmatch = conversationActions.onUnmatch,
             onUnmatchAndReport = conversationActions.onUnmatchAndReport,
+            onBlockParticipant = conversationActions.onBlockParticipant,
+            onReportParticipant = conversationActions.onReportParticipant,
             // A chat opened from Grid, Activity, Swipe or Psync is the place someone may need to
             // block or report. The tab underneath hosts the profile peek (Grid/Swipe) or this
             // overlay does (Activity), so close the chat and open their profile there; its

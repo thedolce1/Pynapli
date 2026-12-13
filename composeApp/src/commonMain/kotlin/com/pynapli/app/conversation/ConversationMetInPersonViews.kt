@@ -45,6 +45,8 @@ internal fun ConversationOverflowButton(
     // Unmatch (S2-1): shown only for a chat the server says is a match (ConversationDto.matchedUserId).
     // The caller confirms before acting.
     onUnmatch: (() -> Unit)? = null,
+    // MC-2 (M7): Block and Report for the other person in a 1:1 chat; the caller confirms before acting.
+    safetyMenu: ConversationSafetyMenu? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val items = menu.items
@@ -64,7 +66,7 @@ internal fun ConversationOverflowButton(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (items.isEmpty() && onUnmatch == null) {
+            if (items.isEmpty() && onUnmatch == null && safetyMenu == null) {
                 DropdownMenuItem(
                     text = { Text(if (menu.isLoading) "Loading…" else "Nothing here right now") },
                     onClick = {},
@@ -92,9 +94,33 @@ internal fun ConversationOverflowButton(
                     modifier = Modifier.handCursor().testTag(ConversationTestTags.unmatchMenuItem),
                 )
             }
+            if (safetyMenu != null) {
+                DropdownMenuItem(
+                    text = { Text("Block") },
+                    onClick = {
+                        open = false
+                        safetyMenu.onBlock()
+                    },
+                    modifier = Modifier.handCursor().testTag(ConversationTestTags.blockMenuItem),
+                )
+                DropdownMenuItem(
+                    text = { Text("Report") },
+                    onClick = {
+                        open = false
+                        safetyMenu.onReport()
+                    },
+                    modifier = Modifier.handCursor().testTag(ConversationTestTags.reportMenuItem),
+                )
+            }
         }
     }
 }
+
+/** MC-2 (M7): the 1:1 overflow menu's Block and Report items; each opens its confirmation. */
+class ConversationSafetyMenu(
+    val onBlock: () -> Unit,
+    val onReport: () -> Unit,
+)
 
 @Composable
 internal fun MetInPersonSheet(

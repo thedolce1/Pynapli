@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliConfirmDialog
 import com.pynapli.app.design.handCursor
@@ -27,13 +29,25 @@ import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Check
 import com.pynapli.shared.network.dto.ReportCategory
 
+/** What the Block confirmation asked for: an optional reason and, MC-2, whether to also block the linked partner. */
+data class BlockChoice(
+    val reason: String? = null,
+    val alsoBlockLinkedPartner: Boolean = false,
+)
+
+/**
+ * The Block confirmation. MC-2 (M14): [linkedPartnerName] non-null (only for a partner the server showed on this
+ * profile, [ProfileDetailUiState.blockPartnerOffer]) adds an "Also block {name}" tick, unticked every time it opens.
+ */
 @Composable
 internal fun BlockConfirmDialog(
     displayName: String,
     isBlocking: Boolean,
-    onConfirm: (reason: String?) -> Unit,
+    onConfirm: (BlockChoice) -> Unit,
     onDismiss: () -> Unit,
+    linkedPartnerName: String? = null,
 ) {
+    var alsoBlockPartner by remember { mutableStateOf(false) }
     PynapliConfirmDialog(
         title = "Block $displayName?",
         body =
@@ -42,9 +56,31 @@ internal fun BlockConfirmDialog(
         confirmLabel = "Block",
         destructive = true,
         isBusy = isBlocking,
-        onConfirm = { onConfirm(null) },
+        onConfirm = { onConfirm(BlockChoice(alsoBlockLinkedPartner = linkedPartnerName != null && alsoBlockPartner)) },
         onDismiss = onDismiss,
+        extraContent =
+            linkedPartnerName?.let { partnerName ->
+                @Composable {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = alsoBlockPartner,
+                            onCheckedChange = { alsoBlockPartner = it },
+                            enabled = !isBlocking,
+                            modifier = Modifier.handCursor(enabled = !isBlocking).testTag(BlockDialogTestTags.alsoBlockPartner),
+                        )
+                        Text(
+                            text = "Also block $partnerName",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            },
     )
+}
+
+object BlockDialogTestTags {
+    const val alsoBlockPartner: String = "block-also-partner"
 }
 
 @Composable

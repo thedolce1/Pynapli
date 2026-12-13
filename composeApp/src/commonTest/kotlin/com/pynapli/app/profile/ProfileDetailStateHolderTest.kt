@@ -6,13 +6,19 @@ import com.pynapli.app.media.OwnPreviewPhoto
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.BlockSummaryDto
 import com.pynapli.shared.network.dto.HiddenProfileSummaryDto
+import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
 import com.pynapli.shared.network.dto.PublicProfileDto
 import com.pynapli.shared.network.dto.ReportDto
 import com.pynapli.shared.network.dto.RequestAlbumAccessResponseDto
 import com.pynapli.shared.network.dto.SendFlirtResponseDto
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ProfileDetailStateHolderTest {
     @Test
@@ -42,6 +48,51 @@ class ProfileDetailStateHolderTest {
             stateHolder.open(sampleCard("user-n"))
 
             assertEquals(null, stateHolder.state.value.profileLikeBackOffer)
+        }
+
+    @Test
+    fun blockOffersNoPartnerWhenTheProfileShowsNone() =
+        runTest {
+            val repository = RecordingPublicProfileRepository()
+            val stateHolder = ProfileDetailStateHolder(repository)
+            stateHolder.open(sampleCard("user-s"))
+
+            assertNull(stateHolder.state.value.blockPartnerOffer)
+            // A flag without an offer is never sent.
+            stateHolder.blockUser(alsoBlockLinkedPartner = true)
+
+            assertEquals(listOf("user-s" to false), repository.blockCalls)
+        }
+
+    @Test
+    fun blockOffersTheVisiblePartnerUntickedAndSendsTheFlagOnlyWhenTicked() =
+        runTest {
+            val jo = LinkedPartnerMiniDto(userId = "partner-1", displayName = "Jo")
+            val repository = RecordingPublicProfileRepository(linkedPartner = jo)
+            val stateHolder = ProfileDetailStateHolder(repository)
+            stateHolder.open(sampleCard("user-a"))
+            assertEquals("Jo", stateHolder.state.value.blockPartnerOffer?.displayName)
+
+            stateHolder.blockUser()
+            assertEquals(listOf("user-a" to false), repository.blockCalls, "the default leaves the partner alone")
+
+            stateHolder.open(sampleCard("user-a"))
+            val removed = async { stateHolder.removedProfiles.take(2).toList() }
+            runCurrent()
+            stateHolder.blockUser(alsoBlockLinkedPartner = true)
+
+            assertEquals(listOf("user-a" to false, "user-a" to true), repository.blockCalls)
+            assertEquals(listOf("user-a", "partner-1"), removed.await(), "both tiles leave the lists")
+        }
+
+    @Test
+    fun blockNeverOffersToBlockTheViewerThemselves() =
+        runTest {
+            val repository = RecordingPublicProfileRepository(linkedPartner = LinkedPartnerMiniDto(userId = "me", displayName = "Me"))
+            val stateHolder = ProfileDetailStateHolder(repository, viewerUserId = { "me" })
+            stateHolder.open(sampleCard("my-partner"))
+
+            assertNull(stateHolder.state.value.blockPartnerOffer)
         }
 
     @Test
@@ -186,7 +237,9 @@ private fun sampleCard(userId: String): GridProfileCardUi =
 
 private class RecordingPublicProfileRepository(
     private val likeBackAvailable: Boolean = false,
+    private val linkedPartner: LinkedPartnerMiniDto? = null,
 ) : PublicProfileRepository {
+    val blockCalls = mutableListOf<Pair<String, Boolean>>()
     val flirtCalls = mutableListOf<Pair<String, String?>>()
     val reportCalls = mutableListOf<Triple<String, String, String?>>()
     val likeBackCalls = mutableListOf<String>()
@@ -220,6 +273,7 @@ private class RecordingPublicProfileRepository(
                 allowFlirts = true,
                 allowAlbumRequests = true,
                 likeBackAvailable = likeBackAvailable,
+                linkedPartner = linkedPartner,
             ),
         )
 
@@ -238,7 +292,11 @@ private class RecordingPublicProfileRepository(
     override suspend fun blockUser(
         userId: String,
         reason: String?,
-    ): AppResult<BlockSummaryDto> = AppResult.Success(BlockSummaryDto(blockedUserId = userId, reason = reason, createdAt = "2026-06-03T00:00:00Z"))
+        alsoBlockLinkedPartner: Boolean,
+    ): AppResult<BlockSummaryDto> {
+        blockCalls += userId to alsoBlockLinkedPartner
+        return AppResult.Success(BlockSummaryDto(blockedUserId = userId, reason = reason, createdAt = "2026-06-03T00:00:00Z"))
+    }
 
     override suspend fun hideProfile(userId: String): AppResult<HiddenProfileSummaryDto> = AppResult.Success(HiddenProfileSummaryDto(hiddenUserId = userId, createdAt = "2026-06-03T00:00:00Z"))
 
