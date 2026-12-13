@@ -455,12 +455,15 @@ Blocking:
   block, risk, contact-hide and own-hide gates, the profile's discovery gates, the partner-visibility
   SQL), read before the main block. A partner it would not show is ignored silently: same response, same
   Blocked list. A shown partner gets a second ordinary block in the main block's transaction, only while
-  the target and partner are still linked (read FOR SHARE), with the SEC-7 sever path; each row is
-  undone on its own from the Blocked list. One request, so one rate-limit hit. Never automatic: it would
+  the target and partner are still linked (that link and the blocker's own link rows are locked FOR UPDATE
+  first, in one id-ordered statement, so two couples blocking each other at once can't deadlock), with the
+  SEC-7 sever path; each row is undone on its own from the Blocked list. The client keeps "the viewer"
+  from the auth session, not the Profile Hub's `me` (absent on a cold start or offline). One request, so one rate-limit hit. Never automatic: it would
   reveal hidden links and punish a partner who did nothing.
 - MC-2 (M7): a 1:1 chat's overflow menu offers Block and Report (the profile's dialogs; a profile report).
   No "Also block" tick there: the chat has no profile loaded, and fetching one would record a profile
-  view. Groups reach each member through their profile.
+  view. Groups reach each member through their profile. A block there removes the person's Grid and
+  Favorites tiles at once, through the same path a profile-sheet block takes.
 - No notification sent to blocked user.
 
 Reporting:

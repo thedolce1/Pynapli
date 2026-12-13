@@ -12,6 +12,7 @@ import com.pynapli.shared.network.dto.ReportDto
 import com.pynapli.shared.network.dto.RequestAlbumAccessResponseDto
 import com.pynapli.shared.network.dto.SendFlirtResponseDto
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runCurrent
@@ -89,10 +90,27 @@ class ProfileDetailStateHolderTest {
     fun blockNeverOffersToBlockTheViewerThemselves() =
         runTest {
             val repository = RecordingPublicProfileRepository(linkedPartner = LinkedPartnerMiniDto(userId = "me", displayName = "Me"))
-            val stateHolder = ProfileDetailStateHolder(repository, viewerUserId = { "me" })
+            val stateHolder = ProfileDetailStateHolder(repository)
+            stateHolder.bindViewer { "me" }
             stateHolder.open(sampleCard("my-partner"))
 
             assertNull(stateHolder.state.value.blockPartnerOffer)
+        }
+
+    @Test
+    fun withNoHubProfileTheSessionStillKeepsTheViewerOutOfTheOffer() =
+        runTest {
+            // Cold start or offline: the Hub's `me` (the viewer tags' source) never loaded, but the session is there.
+            val session = MutableStateFlow<String?>("me")
+            val repository = RecordingPublicProfileRepository(linkedPartner = LinkedPartnerMiniDto(userId = "me", displayName = "Me"))
+            val stateHolder = ProfileDetailStateHolder(repository, viewerTags = { null })
+            stateHolder.bindViewer { session.value }
+
+            stateHolder.open(sampleCard("my-partner"))
+            assertNull(stateHolder.state.value.blockPartnerOffer)
+            stateHolder.blockUser(alsoBlockLinkedPartner = true)
+
+            assertEquals(listOf("my-partner" to false), repository.blockCalls, "the viewer is never sent as a partner to block")
         }
 
     @Test
