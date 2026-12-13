@@ -45,6 +45,40 @@ internal fun Connection.deleteOwnVisibleMessage(
     }
 
 /**
+ * MC-1 (M2): soft-deletes the media asset of a photo message its sender just deleted for everyone, so the
+ * media cleanup sweep (JdbcMediaCleanupRepository, soft-deleted branch) deletes its storage objects after the
+ * soft-delete retention and stamps `storage_purged_at` (the row stays while the message references it).
+ * Nothing happens while the asset is still shown somewhere: a live album placement, or another message that
+ * still shows it (pre-V171 rows could share an asset). Evidence holds (an open review in
+ * `message_review_queue`, an open report on the message or the media) are not checked here: the sweep checks
+ * them at purge time, so a reported photo is soft-deleted now and its bytes are kept until the hold ends, then
+ * purged. Returns rows updated.
+ */
+internal fun Connection.softDeleteDeletedMessageMediaAsset(mediaAssetId: UUID): Int =
+    prepareStatement(
+        """
+        UPDATE media_assets a
+        SET deleted_at = now(),
+            updated_at = now()
+        WHERE a.id = ?
+          AND a.deleted_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM media_album_items i
+              WHERE i.media_asset_id = a.id
+                AND i.removed_at IS NULL
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM messages live
+              WHERE live.media_asset_id = a.id
+                AND live.deleted_at IS NULL
+          )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, mediaAssetId)
+        statement.executeUpdate()
+    }
+
+/**
  * Records [userId]'s reveal of a media message, but only when the message carries media and the
  * viewer is an active participant (the INSERT...SELECT no-ops otherwise). Idempotent.
  */

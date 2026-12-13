@@ -95,6 +95,11 @@ private fun Connection.lockActionableReportTarget(reportId: UUID): LockedReportT
         }
     }
 
+/**
+ * MC-1 (M2): a soft-deleted asset (a chat photo its sender deleted for everyone while it was reported) can still be
+ * taken down: the report's evidence hold keeps its bytes until the report is resolved, so the moderator's removal
+ * must not fail just because the owner deleted it first.
+ */
 private fun Connection.lockMediaAssetModerationStatus(
     ownerUserId: UUID,
     mediaAssetId: UUID,
@@ -106,7 +111,6 @@ private fun Connection.lockMediaAssetModerationStatus(
         FROM media_assets
         WHERE id = ?
           AND owner_user_id = ?
-          AND deleted_at IS NULL
         FOR UPDATE
         """.trimIndent(),
     ).use { statement ->
@@ -136,7 +140,6 @@ private fun Connection.removeMediaAsset(
             updated_at = now()
         WHERE id = ?
           AND owner_user_id = ?
-          AND deleted_at IS NULL
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, mediaAssetId)

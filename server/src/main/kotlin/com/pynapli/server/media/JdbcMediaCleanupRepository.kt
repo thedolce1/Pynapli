@@ -209,8 +209,10 @@ class JdbcMediaCleanupRepository(
         // G2-2 / S2-5b: a row keeps its rendition markers until the thumbnail reconciler deleted both
         // objects, so a purge never orphans one (card_variant also holds through a rolling deploy).
         // A row whose objects are already gone but that a message still references is skipped.
-        // Evidence hold: an asset shown by a message under an open review or report keeps its bytes
-        // (the same hold as DataRetentionService.PURGE_EXPIRED_MESSAGES); it is purged once the hold ends.
+        // Evidence hold: an asset shown by a message under an open review or report, or itself under an open
+        // report (target_type 'media'), keeps its bytes (the same hold as DataRetentionService.PURGE_EXPIRED_MESSAGES);
+        // it is purged once the hold ends. MC-1 (M2): every evidence hold is checked here, at purge time, so it
+        // never depends on whether the report came before or after the delete.
         private val SELECT_CANDIDATES =
             """
             SELECT a.id,
@@ -252,6 +254,14 @@ class JdbcMediaCleanupRepository(
                                   AND r.status IN ('open', 'under_review')
                             )
                           )
+                  )
+              AND NOT EXISTS (
+                    SELECT 1 FROM safety_reports r
+                    WHERE r.target_type = 'media'
+                      AND lower(r.target_id) = a.id::text
+                      -- Only a report naming the photo's owner holds it: an arbitrary report can't pin a stranger's bytes.
+                      AND r.reported_user_id = a.owner_user_id
+                      AND r.status IN ('open', 'under_review')
                   )
             ORDER BY a.storage_purge_attempted_at NULLS FIRST, a.id
             LIMIT ?

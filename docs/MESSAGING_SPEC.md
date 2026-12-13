@@ -379,6 +379,18 @@ Default:
 - Users can delete their own sent messages.
 - Deletion removes the message for everyone.
 - A placeholder appears: `[Name] deleted a message`.
+- MC-1 (M2, 2026-12-13): a photo deleted for everyone is never served again, to anyone (a recipient who
+  revealed it and the sender included): the thread page, inbox preview and reveal reads return no media
+  for a deleted message (`MESSAGE_MEDIA_SELECT_COLUMNS`), and `MessagingDtoMapper` drops `mediaAssetId`
+  and `mediaUrl` whenever `deletedAt` is set (nor do the account export's sent-message rows). Deleting
+  it soft-deletes its `media_assets` row in the same transaction, unless something still shows it: a live
+  album placement or another message still showing it. The media cleanup sweep (`JdbcMediaCleanupRepository`,
+  soft-deleted branch) then deletes its storage objects after the soft-delete retention (30 days) and keeps
+  the row, stamped `storage_purged_at`, for the message. Evidence holds are the sweep's, checked at purge
+  time: while a message showing it is under an open review (`message_review_queue`) or an open report, or
+  the media itself is under an open report (filed before or after the delete), the bytes are kept; they are
+  purged once the hold ends. A moderator can still take reported media down after its owner deleted it.
+  There is no moderator viewer for chat photos today: the kept bytes are reachable only from storage.
 
 Premium privacy options:
 
@@ -427,6 +439,14 @@ Blocking:
 - Immediate.
 - Bidirectional visibility removal where possible.
 - Archives or disables the thread.
+- MC-1 (M6, 2026-12-13): realtime fan-out follows the inbox rule. A member for whom the conversation is
+  closed (a block either way with anyone else still in it, or nobody left in it for them but people hiding
+  from them or unmatched with them: `MessagingConversationGuard.isClosedFor`) gets no delta of any kind
+  (`message_created` incl. the timer notice, `conversation_updated`, typing, read, `message_deleted`) and
+  no message push when someone else acts there, so a member who blocked another member never hears of a
+  group the app shows as gone. Whoever acted always gets their own delta. `MessagingRealtimePublisher`
+  applies the rule to every recipient set (callers hand it the conversation, not a participant list) and
+  message pushes reuse the delta's recipients, so nobody the sender hides from gets a push either.
 - Does not auto-block linked partners.
 - No notification sent to blocked user.
 

@@ -48,8 +48,7 @@ internal class MessagingPartnerConversationActions(
             is PartnerInviteResult.Invited -> {
                 realtimePublisher.publishDelta(
                     type = MessageDeltaType.CONVERSATION_UPDATED,
-                    conversationId = conversationId,
-                    participants = result.conversation.participants,
+                    conversation = result.conversation,
                     statuses = MessagingParticipantStatuses.visible,
                     // The change is about the invited partner: no hint to anyone that partner hides from.
                     actorUserId = partnerUserId,
@@ -105,8 +104,7 @@ internal class MessagingPartnerConversationActions(
                 ?: throw MessagingException("PARTNER_INVITE_NOT_FOUND")
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = accepted.conversation.participants,
+            conversation = accepted.conversation,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
         )
@@ -128,8 +126,7 @@ internal class MessagingPartnerConversationActions(
         }
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = detailBeforeDecline.conversation.participants,
+            conversation = detailBeforeDecline.conversation,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
         )
@@ -152,8 +149,7 @@ internal class MessagingPartnerConversationActions(
         }
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversationId = conversationId,
-            participants = detailBeforeLeave.conversation.participants,
+            conversation = detailBeforeLeave.conversation,
             statuses = MessagingParticipantStatuses.visible,
             actorUserId = userId,
         )

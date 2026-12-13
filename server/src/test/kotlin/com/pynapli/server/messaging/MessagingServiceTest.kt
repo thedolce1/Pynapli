@@ -23,11 +23,13 @@ import com.pynapli.shared.network.dto.MessageDeltaType
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
 import com.pynapli.shared.network.dto.SubscriptionTier
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1437,6 +1439,72 @@ class MessagingServiceTest {
             assertEquals("visible", first.status)
             assertEquals(emptyList(), repository.reviewQueue)
         }
+
+    /**
+     * MC-1 (M6): in a 1:1 the sender hides from ("Hide from people you know"), the conversation is closed for the
+     * recipient, so a message reaches them as neither a delta nor a push; the sender's own devices still get it.
+     */
+    @Test
+    fun messageFromSomeoneHidingFromTheRecipientSendsThemNoDeltaAndNoPush() =
+        runBlocking<Unit> {
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000e1")
+            val recipientId = UUID.fromString("00000000-0000-0000-0000-0000000000e2")
+            val repository = InMemoryMessagingRepository(setOf(recipientId))
+            val broadcaster = MessageBroadcaster()
+            val notifications = RecordingNotificationPublisher()
+            val service =
+                MessagingService(
+                    repository = repository,
+                    notificationPublisher = notifications,
+                    messageBroadcaster = broadcaster,
+                    contactBlockVisibility = HidingFrom(hiderUserId = senderId, viewerUserId = recipientId),
+                )
+            val conversationId =
+                service
+                    .createDirectConversation(senderId, CreateDirectConversationRequestDto(targetUserId = recipientId.toString()))
+                    .conversation
+                    .conversationId
+            val deltas = mutableListOf<MessageRealtimeDelta>()
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) { broadcaster.deltas.collect { deltas += it } }
+
+            service.sendMessage(senderId, conversationId, SendMessageRequestDto(body = "Hello"))
+            delay(200)
+            collector.cancel()
+
+            val created = deltas.filter { it.type == MessageDeltaType.MESSAGE_CREATED }.map { it.recipientUserId }.toSet()
+            assertEquals(setOf(senderId), created, "only the sender's own devices hear of it")
+            assertEquals(emptyList(), notifications.events.filter { it.kind == NotificationKind.MESSAGE }, "no push to the recipient")
+        }
+
+    /** MC-1 (M2): a photo deleted for everyone maps to no asset id and no URL, even for someone who revealed it. */
+    @Test
+    fun deletedPhotoMapsToNoMediaForARevealedRecipientOrTheSender() =
+        runBlocking<Unit> {
+            val senderId = UUID.fromString("00000000-0000-0000-0000-0000000000d7")
+            val recipientId = UUID.fromString("00000000-0000-0000-0000-0000000000d8")
+            val mapper = MessagingDtoMapper(MessagingFeatureAccess(null), FakeMessageMediaGateway())
+            val live =
+                MessageRecord(
+                    messageId = UUID.randomUUID(),
+                    conversationId = UUID.randomUUID(),
+                    senderUserId = senderId,
+                    body = "",
+                    createdAt = Instant.parse("2026-04-24T18:00:00Z"),
+                    status = "visible",
+                    deliveryStatus = "received",
+                    mediaAssetId = UUID.randomUUID(),
+                    mediaContentType = "image/jpeg",
+                    mediaRevealedByViewer = true,
+                )
+            assertNotNull(mapper.toDto(live, recipientId).mediaUrl, "a live revealed photo still has its URL")
+
+            val deleted = live.copy(deletedAt = Instant.parse("2026-04-24T18:01:00Z"), deliveryStatus = "deleted")
+            listOf(recipientId, senderId).forEach { viewer ->
+                val dto = mapper.toDto(deleted, viewer)
+                assertNull(dto.mediaAssetId)
+                assertNull(dto.mediaUrl)
+            }
+        }
 }
 
 private fun restrictedRiskPolicy(tier: String = "quarantine"): RiskPolicyService =
@@ -2193,6 +2261,21 @@ private fun subscriptionService(tiersByUserId: Map<UUID, String>): SubscriptionS
                 },
         ),
     )
+
+/** MC-1: [hiderUserId] hides from [viewerUserId] ("Hide from people you know"), one direction only. */
+private class HidingFrom(
+    private val hiderUserId: UUID,
+    private val viewerUserId: UUID,
+) : com.pynapli.server.contactblocks.ContactBlockVisibility {
+    override suspend fun hiddenFrom(viewerUserId: UUID): Set<UUID> = if (viewerUserId == this.viewerUserId) setOf(hiderUserId) else emptySet()
+
+    override suspend fun isHiddenFrom(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): Boolean = viewerUserId == this.viewerUserId && otherUserId == hiderUserId
+
+    override fun viewerToken(viewerUserId: UUID): String = viewerUserId.toString()
+}
 
 private class RecordingNotificationPublisher : NotificationPublisher {
     val events = mutableListOf<NotificationEventDraft>()

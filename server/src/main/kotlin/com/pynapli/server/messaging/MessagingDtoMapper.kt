@@ -120,8 +120,11 @@ internal class MessagingDtoMapper(
         viewerUserId: UUID,
         conversation: ConversationRecord?,
         readReceiptCache: MutableMap<UUID, Boolean> = mutableMapOf(),
-    ): MessageDto =
-        MessageDto(
+    ): MessageDto {
+        // MC-1 (M2): a message deleted for everyone carries no photo to anyone, the sender included: no asset id,
+        // no URL, so a client that revealed it before the delete can't fetch it again.
+        val mediaAssetId = record.mediaAssetId?.takeIf { record.deletedAt == null }
+        return MessageDto(
             messageId = record.messageId.toString(),
             conversationId = record.conversationId.toString(),
             senderUserId = record.senderUserId.toString(),
@@ -137,17 +140,18 @@ internal class MessagingDtoMapper(
                 ),
             deletedAt = record.deletedAt?.toString(),
             messageType = record.messageType,
-            mediaAssetId = record.mediaAssetId?.toString(),
-            mediaContentType = record.mediaContentType,
-            mediaWidth = record.mediaWidth,
-            mediaHeight = record.mediaHeight,
+            mediaAssetId = mediaAssetId?.toString(),
+            mediaContentType = record.mediaContentType?.takeIf { mediaAssetId != null },
+            mediaWidth = record.mediaWidth?.takeIf { mediaAssetId != null },
+            mediaHeight = record.mediaHeight?.takeIf { mediaAssetId != null },
             // The sender always sees their own photo; recipients only after a consent-tap reveal.
             mediaRevealed = record.mediaRevealedByViewer || record.senderUserId == viewerUserId,
             mediaUrl =
-                record.mediaAssetId
+                mediaAssetId
                     ?.takeIf { record.mediaRevealedByViewer || record.senderUserId == viewerUserId }
                     ?.let { messageMediaGateway?.contentUrl(it) },
         )
+    }
 
     suspend fun toDto(
         record: MessageRecord,

@@ -161,6 +161,24 @@ class AccountDataExportContentsIntegrationTest {
             sql(insertMessage, UUID.randomUUID(), friendChat, myId, "kept-message-text", false, false)
             sql(insertMessage, UUID.randomUUID(), friendChat, myId, "unsent-message-text", true, false)
             sql(insertMessage, UUID.randomUUID(), friendChat, myId, "disappeared-message-text", false, true)
+            // MC-1 (M2): a photo unsent for everyone keeps no asset id in the export's sent messages.
+            val unsentPhotoAsset = UUID.randomUUID()
+            sql(
+                "INSERT INTO media_assets (id, owner_user_id, media_type, storage_provider, storage_bucket, storage_object_key, " +
+                    "content_type, byte_size, intended_album_kind, processing_status, moderation_status, deleted_at) " +
+                    "VALUES (?, ?, 'image', 'local', 'pynapli-dev', ?, 'image/jpeg', 1024, 'message', 'ready', 'approved', now())",
+                unsentPhotoAsset,
+                myId,
+                "media/$unsentPhotoAsset",
+            )
+            sql(
+                "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, deleted_at, media_asset_id) " +
+                    "VALUES (?, ?, ?, '', 'visible', now(), ?)",
+                UUID.randomUUID(),
+                friendChat,
+                myId,
+                unsentPhotoAsset,
+            )
 
             val document =
                 Json
@@ -178,7 +196,8 @@ class AccountDataExportContentsIntegrationTest {
                     ).jsonObject
 
             val sent = (document["sentMessages"] as JsonArray).toString()
-            assertEquals(2, (document["sentMessages"] as JsonArray).size, "the disappeared message is left out")
+            assertEquals(3, (document["sentMessages"] as JsonArray).size, "the disappeared message is left out")
+            assertFalse(sent.contains(unsentPhotoAsset.toString()), "an unsent photo keeps no asset id")
             assertTrue(sent.contains("kept-message-text"))
             assertFalse(sent.contains("unsent-message-text"), "an unsent message keeps no text")
             assertFalse(sent.contains("disappeared-message-text"), "a disappeared message is gone")
