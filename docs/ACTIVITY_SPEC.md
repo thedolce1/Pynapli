@@ -576,6 +576,22 @@ Do not aggregate:
 - Blocks/reports
 - Matches, unless shown in a separate summary
 
+### Feed performance (AC-7, plan AC-10, built 2026-12-13)
+
+- Privacy filters are SQL only. Blocks both ways, "hide from people you know" (active rows and tombstones) and
+  risk suppression (quarantine, terminate) live in the feed, reveal-window and summary SQL. The server no longer
+  re-checks risk per row in Kotlin or reloads block and hide sets per page; there is no Kotlin backstop.
+- A couple card names its partner only when the partner's own like is in the same SQL-filtered read, so it never
+  names a blocked, hiding or suppressed partner.
+- Connection checkouts per request are constant. An uncapped first page is about 6 (clock, plan, page read,
+  renditions, presence), where it was about 9 plus up to 2 x limit + 1 risk reads. A capped page adds 1 for the
+  window read, and a capped `/summary` is 3.
+- The album-request lookup has its own index (V194): the Requests tab on a 5k-view seed went from 95.8 ms to 1.8 ms.
+- The reveal window is planned with its bound values on every run (`prepareThreshold` 0 on that statement only):
+  0.3 ms, against about 10 ms for Postgres's generic plan, which grows with the account's popularity.
+- Measured and not changed: an always-typed feed query with a row-comparison cursor was within about 1 ms of
+  today's SQL on every tab, and a partial copy of V174 cannot serve the reveal window.
+
 ## Retention Windows
 
 Two layers. The opt-in Activity retention worker (`ActivityRetentionService`) hides: views and flirts
@@ -932,6 +948,10 @@ Avoid:
   carries no event id and there is no row focus (AC-7, A25: the row-focus path was never fed by the server
   and was removed from every client).
 - [x] Activity row distances follow location privacy: the public bucket of the cell-to-cell distance between both people's effective locations (a traveller's travel point, never their home), and none when the actor hides their distance (`SwipeLocationPrivacyTest`).
+- [x] Feed performance (AC-7, plan AC-10; A26, A27): privacy filters are SQL only, with no per-row risk read or
+  per-page block and hide load, so connection checkouts stay constant; V194 album-request lookup index; the reveal
+  window is planned with its bound values every run. Proof: `ActivityFeedPrivacyParityIntegrationTest`,
+  `ActivityServiceTest.feedAndSummaryNeverLoadRiskOrBlockSets`, `PairLikeFoldTest`.
 
 ## Do Not Implement
 
