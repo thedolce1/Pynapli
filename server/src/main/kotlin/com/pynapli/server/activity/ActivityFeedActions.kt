@@ -101,9 +101,9 @@ internal class ActivityFeedActions(
                     revealedEventIds = revealWindow?.eventIds.orEmpty(),
                 ),
             )
-        // A couple card's folded partner already shown on an earlier page never comes back as its own row.
         // AC-7 (A26): blocks both ways, "hide from people you know" and risk suppression are all in the feed SQL
         // (JdbcActivityFeedSql), so nothing is re-checked here per row or per page.
+        // A couple card's folded partner already shown on an earlier page never comes back as its own row.
         val visible = if (carriedConsumed.isEmpty()) events else events.filterNot { it.eventId in carriedConsumed }
         // Fold first, then reveal rows (P-3b R3): a revealed couple card always carries both partners. The pair name
         // never names a blocked or hiding partner: a card folds only when the partner's own like is in the read,
