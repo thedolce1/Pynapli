@@ -7,6 +7,9 @@ import com.pynapli.server.profile.ProfileService
 import com.pynapli.server.profilelink.JdbcProfileLinkRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.BlockSummaryDto
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.util.UUID
 import javax.sql.DataSource
@@ -180,6 +183,37 @@ class BlockLinkedPartnerIntegrationTest {
             assertEquals(0, count("SELECT count(*) FROM user_blocks WHERE blocker_user_id = blocked_user_id"))
             assertNull(links.getSummary(alex).current, "SEC-7: blocking your own partner still ends the link")
             assertNull(links.getSummary(jo).current)
+        }
+
+    @Test
+    fun twoCouplesBlockingEachOtherWithTheFlagAtOnceBothSucceed() =
+        runBlocking<Unit> {
+            // Tom and Kim are a couple too. Before the id-ordered lock each transaction held its own couple's link
+            // FOR UPDATE and then waited FOR SHARE on the other's: a deadlock (40P01) and a 500 for one of them.
+            dataSource.insertActiveProfileLink(userId = tom, linkedUserId = kim)
+            dataSource.insertActiveProfileLink(userId = kim, linkedUserId = tom)
+            repeat(25) {
+                execute("DELETE FROM user_blocks WHERE blocker_user_id IN (?, ?)", tom, alex)
+                val start = CompletableDeferred<Unit>()
+                val tomBlocks =
+                    async(Dispatchers.IO) {
+                        start.await()
+                        blocks.blockWithLinkedPartner(tom, alex, null, linkedPartnerUserId = jo)
+                    }
+                val alexBlocks =
+                    async(Dispatchers.IO) {
+                        start.await()
+                        blocks.blockWithLinkedPartner(alex, tom, null, linkedPartnerUserId = kim)
+                    }
+                start.complete(Unit)
+                tomBlocks.await()
+                alexBlocks.await()
+
+                assertEquals(setOf(alex, jo), blockedByTom())
+                assertEquals(setOf(tom, kim), service().listBlocks(alex).blocks.map { UUID.fromString(it.blockedUserId) }.toSet())
+            }
+            assertEquals(jo, links.getSummary(alex).current?.otherUserId, "neither couple's own link is touched")
+            assertEquals(kim, links.getSummary(tom).current?.otherUserId)
         }
 
     private fun execute(

@@ -184,15 +184,13 @@ class PynapliCommonGraph(
                     ?.profile
                     ?.toProfileTagSet()
             },
-            viewerUserId = {
-                profileHubStateHolder.state.value.me
-                    ?.user
-                    ?.userId
-            },
         )
 
     val conversationStateHolder =
-        ConversationStateHolder(ApiConversationRepository(apiClient, KtorMediaByteUploader()))
+        ConversationStateHolder(
+            repository = ApiConversationRepository(apiClient, KtorMediaByteUploader()),
+            onParticipantBlocked = profileDetailStateHolder::notifyRemoved,
+        )
 
     val messagesStateHolder = MessagesStateHolder(ApiMessagesRepository(apiClient))
 
@@ -352,6 +350,11 @@ class PynapliCommonGraph(
             )
         // LOC-1: every fix is tied to the account signed in when it started (LocationStateHolder.beginFix).
         locationStateHolder.bindAccount {
+            authStateHolder.state.value.session
+                ?.userId
+        }
+        // MC-2: Block's "Also block {partner}" never names the viewer; the session is there before the Hub loads `me`.
+        profileDetailStateHolder.bindViewer {
             authStateHolder.state.value.session
                 ?.userId
         }

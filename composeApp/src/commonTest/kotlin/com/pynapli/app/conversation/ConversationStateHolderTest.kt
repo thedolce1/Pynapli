@@ -1,5 +1,7 @@
 package com.pynapli.app.conversation
 
+import com.pynapli.app.profile.ProfileDetailStateHolder
+import com.pynapli.app.profile.SamplePublicProfileRepository
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ConversationDetailDto
@@ -11,6 +13,9 @@ import com.pynapli.shared.network.dto.MatchDto
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -437,6 +442,35 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun overflowBlockSendsTheCounterpartDownTheAppWideRemovalPath() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val profileDetail = ProfileDetailStateHolder(SamplePublicProfileRepository())
+            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = profileDetail::notifyRemoved)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val removed = async { profileDetail.removedProfiles.first() }
+            runCurrent()
+
+            assertTrue(stateHolder.blockParticipant())
+
+            assertEquals("target", removed.await(), "the Grid and Favorites drop the blocked person's tile")
+        }
+
+    @Test
+    fun aFailedOverflowBlockRemovesNobody() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.blockResult = AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection."))
+            val removed = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = { removed += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.blockParticipant())
+
+            assertEquals(emptyList(), removed)
+        }
+
+    @Test
     fun overflowReportFilesAProfileReportAndKeepsTheChatOpen() =
         runTest {
             val repository = FakeConversationRepository()
@@ -604,10 +638,11 @@ private class FakeConversationRepository(
     val reportedProfiles = mutableListOf<Pair<String, String>>()
     var reportProfileResult: AppResult<Unit> = AppResult.Success(Unit)
     val blockedTargets = mutableListOf<String>()
+    var blockResult: AppResult<Unit> = AppResult.Success(Unit)
 
     override suspend fun blockUser(targetUserId: String): AppResult<Unit> {
         blockedTargets += targetUserId
-        return AppResult.Success(Unit)
+        return blockResult
     }
 
     override suspend fun reportProfile(

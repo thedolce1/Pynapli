@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.update
 class ConversationStateHolder(
     private val repository: ConversationRepository,
     private val idempotencyKeyFactory: () -> String = ::newMessageIdempotencyKey,
+    // MC-2 (M7): the person a chat-overflow block removed, handed to the app-wide removal path
+    // (ProfileDetailStateHolder.notifyRemoved) so their Grid and Favorites tiles leave without a refetch.
+    private val onParticipantBlocked: (userId: String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ConversationUiState())
     val state: StateFlow<ConversationUiState> = _state.asStateFlow()
@@ -332,6 +335,7 @@ class ConversationStateHolder(
         return when (val result = repository.blockUser(targetUserId)) {
             is AppResult.Success -> {
                 dismiss()
+                onParticipantBlocked(targetUserId)
                 true
             }
             is AppResult.Failure -> {

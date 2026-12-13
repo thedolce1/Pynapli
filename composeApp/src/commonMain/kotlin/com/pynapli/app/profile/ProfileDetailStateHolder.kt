@@ -28,11 +28,20 @@ class ProfileDetailStateHolder(
      * when a profile opens so the peek can show the tags they share first. Null when not loaded.
      */
     private val viewerTags: () -> ProfileTagSet? = { null },
-    // MC-2: the signed-in viewer's id (the Hub's loaded profile), so Block never offers to block the viewer.
-    private val viewerUserId: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(ProfileDetailUiState())
     val state: StateFlow<ProfileDetailUiState> = _state.asStateFlow()
+
+    // MC-2: the signed-in viewer's id, so Block never offers "Also block {partner}" when that partner is the viewer.
+    private var viewerUserId: () -> String? = { null }
+
+    /**
+     * Wires [viewerUserId] to the auth session, called once by the app graph. The session, not the Profile Hub's
+     * loaded `me`: that is null on a cold start or offline, which would let the dialog offer to block yourself.
+     */
+    fun bindViewer(source: () -> String?) {
+        viewerUserId = source
+    }
 
     suspend fun open(
         card: GridProfileCardUi,
@@ -251,6 +260,14 @@ class ProfileDetailStateHolder(
      * lists kept across tabs (the Grid, Favorites) drop them even when the sheet wasn't theirs.
      */
     val removedProfiles: SharedFlow<String> = _removedProfiles.asSharedFlow()
+
+    /**
+     * MC-2 (M7): someone blocked outside a profile sheet (the 1:1 chat overflow) leaves the same lists a sheet
+     * block clears, through [removedProfiles].
+     */
+    fun notifyRemoved(userId: String) {
+        _removedProfiles.tryEmit(userId)
+    }
 
     /** Confirmed star/un-star events, so the Favorites view can add or drop a card without a refetch. */
     val favoriteChanges: SharedFlow<FavoriteChange> = _favoriteChanges.asSharedFlow()
