@@ -10,6 +10,8 @@ import com.pynapli.server.subscriptions.SubscriptionService
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.ActivityEventDto
 import kotlinx.coroutines.runBlocking
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Duration
@@ -89,6 +91,8 @@ class ActivityFeedPrivacyParityIntegrationTest {
                     event(recipient, actor, "flirt", minutesAgo = 10L + index)
                     event(recipient, actor, "profile_view", minutesAgo = 20L + index)
                     event(recipient, actor, "swipe_like", minutesAgo = 30L + index)
+                    event(recipient, actor, "album_request", minutesAgo = 40L + index)
+                    dataSource.seedAlbumRequest(owner = recipient, requester = actor, status = "pending")
                 }
             }
             event(blockedRecipient, visible, "flirt", minutesAgo = 5)
@@ -102,6 +106,7 @@ class ActivityFeedPrivacyParityIntegrationTest {
             }
             assertEquals(listOf(visible.toString()), actorsOn(activity, blockedRecipient, "flirts"), "positive control")
             assertEquals(hidden.toSet(), actorsOn(activity, control, "flirts").toSet(), "unblocked, both list")
+            assertEquals(hidden.toSet(), actorsOn(activity, control, "requests").toSet(), "unblocked, both album requests list")
 
             val blockedSummary = activity.getActivitySummary(blockedRecipient)
             val controlSummary = activity.getActivitySummary(control)
@@ -115,7 +120,12 @@ class ActivityFeedPrivacyParityIntegrationTest {
             val recipient = person("recipient")
             val hiding = person("hiding")
             val released = person("released")
+            val asking = person("asking")
             event(recipient, hiding, "flirt", minutesAgo = 5)
+            event(recipient, hiding, "album_request", minutesAgo = 6)
+            dataSource.seedAlbumRequest(owner = recipient, requester = hiding, status = "pending")
+            event(recipient, asking, "album_request", minutesAgo = 7)
+            dataSource.seedAlbumRequest(owner = recipient, requester = asking, status = "pending")
             contactBlock(blocker = hiding, viewer = recipient)
             // Released an hour ago: the flirt before the release never shows, the view after it does.
             event(recipient, released, "flirt", minutesAgo = 120)
@@ -127,6 +137,7 @@ class ActivityFeedPrivacyParityIntegrationTest {
             assertEquals(listOf(newView.toString()), all.filter { it.actorUserId == released.toString() }.map { it.eventId })
             assertTrue(actorsOn(activity, recipient, "flirts").isEmpty(), "neither flirt lists")
             assertEquals(listOf(released.toString()), actorsOn(activity, recipient, "views"))
+            assertEquals(listOf(asking.toString()), actorsOn(activity, recipient, "requests"), "a hide removes the album request too")
         }
 
     @Test
@@ -236,10 +247,34 @@ class ActivityFeedPrivacyParityIntegrationTest {
         }
 
     @Test
+    fun revealWindowIsNeverServerPrepared() =
+        runBlocking<Unit> {
+            // AC-7 (A27): the window statement is planned with its bound values on every run (prepareThreshold 0).
+            // pgjdbc server-prepares a statement after 5 runs on one connection (then Postgres may switch to a
+            // generic plan, ~10 ms vs 0.3 ms at 5k rows). On a single connection, after 9 capped reads, the feed
+            // statement is in pg_prepared_statements (positive control) and the window statement is not.
+            val single = SingleConnectionDataSource(dataSource.connection)
+            single.use {
+                val service =
+                    ActivityService(
+                        repository = JdbcActivityRepository(single, contactBlockTokens = tokens),
+                        subscriptionService = SubscriptionService(JdbcSubscriptionRepository(dataSource)),
+                    )
+                val recipient = person("recipient")
+                event(recipient, person("newest"), "flirt", minutesAgo = 1)
+                event(recipient, person("older"), "flirt", minutesAgo = 2)
+                repeat(9) { service.listActivity(recipient, limit = 100, tabText = "flirts") }
+
+                val prepared = single.preparedStatements().filter { it.contains("recipient_location") }
+                assertTrue(prepared.any { it.contains("user_hidden_profiles") }, "the feed statement is server-prepared")
+                assertTrue(prepared.none { it.contains("interval '30 days'") }, "the window statement never is")
+            }
+        }
+
+    @Test
     fun revealWindowIsStableAcrossRepeatedReads() =
         runBlocking<Unit> {
-            // AC-7 (A27): the window statement is planned with its bound values on every run (prepareThreshold 0),
-            // past pgjdbc's switch to a server-prepared statement after 5 runs. Behaviour only: every read agrees.
+            // AC-7 (A27): behaviour across pgjdbc's switch to a server-prepared statement after 5 runs: every read agrees.
             val recipient = person("recipient")
             val newest = person("newest")
             event(recipient, newest, "flirt", minutesAgo = 1)
@@ -258,6 +293,36 @@ class ActivityFeedPrivacyParityIntegrationTest {
                 assertEquals(firstSummary, capped.getActivitySummary(recipient), "summary ${run + 2}")
             }
         }
+
+    /** Hands out one real connection (close is a no-op) so pg_prepared_statements shows that session's statements. */
+    private class SingleConnectionDataSource(
+        private val connection: Connection,
+    ) : DataSource by PynapliTestDatabase.dataSource,
+        AutoCloseable {
+        private val shared: Connection =
+            Proxy.newProxyInstance(Connection::class.java.classLoader, arrayOf(Connection::class.java)) { _, method, args ->
+                if (method.name == "close") {
+                    null
+                } else {
+                    try {
+                        method.invoke(connection, *(args ?: emptyArray()))
+                    } catch (error: InvocationTargetException) {
+                        throw error.targetException
+                    }
+                }
+            } as Connection
+
+        override fun getConnection(): Connection = shared
+
+        fun preparedStatements(): List<String> =
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT statement FROM pg_prepared_statements").use { rows ->
+                    buildList { while (rows.next()) add(rows.getString(1)) }
+                }
+            }
+
+        override fun close() = connection.close()
+    }
 
     /** Counts every pooled connection checkout. */
     private class CountingDataSource(
