@@ -88,7 +88,11 @@ class GroupFanOutIntegrationTest {
                 delay(300)
                 collector.cancel()
                 val deltaRecipients = deltas.filter { it.type == MessageDeltaType.MESSAGE_CREATED }.map { it.recipientUserId }.toSet()
-                val pushRecipients = pushes.events.filter { it.kind == NotificationKind.MESSAGE }.map { it.recipientUserId }.toSet()
+                val pushRecipients =
+                    pushes.events
+                        .filter { it.kind == NotificationKind.MESSAGE }
+                        .map { it.recipientUserId }
+                        .toSet()
                 return deltaRecipients to pushRecipients
             }
 

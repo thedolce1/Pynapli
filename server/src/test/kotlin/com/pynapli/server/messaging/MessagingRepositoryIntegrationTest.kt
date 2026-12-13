@@ -1437,7 +1437,10 @@ class MessagingRepositoryIntegrationTest {
                 .purgeStaleAssets(
                     abandonedBefore = java.time.Instant.EPOCH,
                     rejectedBefore = java.time.Instant.EPOCH,
-                    softDeletedBefore = java.time.Instant.now().plusSeconds(60),
+                    softDeletedBefore =
+                        java.time.Instant
+                            .now()
+                            .plusSeconds(60),
                 )
             assertEquals(true, dataSource.mediaAssetStoragePurged(assetId), "the cleanup sweep purged its objects")
         }
