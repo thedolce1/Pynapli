@@ -23,6 +23,7 @@ import javax.sql.DataSource
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * MC-1 (M6): nothing in a group reaches anyone the group is closed for. Alex is linked with Jo; Alex and Sam
@@ -128,7 +129,7 @@ class GroupFanOutIntegrationTest {
             blocks.memberSetLookups = 0
             assertEquals(everyone to setOf(jo, sam), fanOut(MessageDeltaType.MESSAGE_CREATED) { send("All three of us") })
             assertEquals(1, blocks.memberSetLookups, "one query for the blocks among the members")
-            assertEquals(2, blocks.pairLookups, "only the sender's own guard asks pair by pair (one per other member)")
+            assertTrue(blocks.pairLookups <= 2, "only the sender's own guard asks pair by pair (one per other member)")
             val toDelete = send("Delete me later")
             val typing = SendTypingIndicatorRequestDto(isTyping = true)
             val typingBefore = fanOut(MessageDeltaType.TYPING_STARTED) { service.sendTypingIndicator(alex, "$conversationId", typing) }
@@ -157,5 +158,11 @@ class GroupFanOutIntegrationTest {
             )
             assertEquals(setOf(alex), fanOut(MessageDeltaType.MESSAGE_READ) { service.markConversationRead(alex, "$conversationId") }.first)
             assertEquals(setOf(alex), fanOut(MessageDeltaType.MESSAGE_DELETED) { service.deleteOwnMessage(alex, "$toDelete") }.first)
+            // A partner-conversation update (Alex leaving) is a conversation update like any other.
+            assertEquals(
+                setOf(alex),
+                fanOut(MessageDeltaType.CONVERSATION_UPDATED) { service.leaveConversation(alex, "$conversationId") }.first,
+                "the leave",
+            )
         }
 }

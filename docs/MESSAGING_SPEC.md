@@ -382,7 +382,7 @@ Default:
 - MC-1 (M2, 2026-12-13): a photo deleted for everyone is never served again, to anyone (a recipient who
   revealed it and the sender included): the thread page, inbox preview and reveal reads return no media
   for a deleted message (`MESSAGE_MEDIA_SELECT_COLUMNS`), and `MessagingDtoMapper` drops `mediaAssetId`
-  and `mediaUrl` whenever `deletedAt` is set (the account export keeps no asset id for it either). Deleting
+  and `mediaUrl` whenever `deletedAt` is set (nor do the account export's sent-message rows). Deleting
   it soft-deletes its `media_assets` row in the same transaction, unless something still shows it: a live
   album placement or another message still showing it. The media cleanup sweep (`JdbcMediaCleanupRepository`,
   soft-deleted branch) then deletes its storage objects after the soft-delete retention (30 days) and keeps

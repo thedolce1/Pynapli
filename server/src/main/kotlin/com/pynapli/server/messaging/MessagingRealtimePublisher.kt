@@ -38,8 +38,6 @@ internal class MessagingRealtimePublisher(
         subjectUserIds: Collection<UUID> = emptyList(),
         // Narrows the recipients further (read receipts: only people whose plan shows them), actor included.
         audience: Set<UUID>? = null,
-        // The membership the inbox rule is judged on, when the change alters it (a leave): default [conversation].
-        closureConversation: ConversationRecord = conversation,
     ): List<ConversationParticipantRecord> {
         val recipients =
             recipientsOf(
@@ -48,7 +46,6 @@ internal class MessagingRealtimePublisher(
                 actorUserId = actorUserId,
                 subjectUserIds = subjectUserIds,
                 audience = audience,
-                closureConversation = closureConversation,
             )
         val activeBroadcaster = broadcaster ?: return recipients
         recipients.forEach { participant ->
@@ -109,7 +106,7 @@ internal class MessagingRealtimePublisher(
     /**
      * Who hears about a change in [conversation]: its members in [statuses] (and in [audience], when given), minus
      * anyone blocked or unmatched with a cause (the actor or a subject), anyone a cause hides from, and (MC-1, M6)
-     * anyone the conversation is closed for by the inbox rule, judged on [closureConversation]. The actor is never
+     * anyone the conversation is closed for by the inbox rule. The actor is never
      * dropped by the inbox rule: they caused the change and already passed their own guard.
      *
      * Bounded queries: one per cause for the cut-off, one hide check per recipient, one query for the blocks among
@@ -121,7 +118,6 @@ internal class MessagingRealtimePublisher(
         actorUserId: UUID?,
         subjectUserIds: Collection<UUID> = emptyList(),
         audience: Set<UUID>? = null,
-        closureConversation: ConversationRecord = conversation,
     ): List<ConversationParticipantRecord> {
         val causes = (listOfNotNull(actorUserId) + subjectUserIds).distinct()
         val cutOff = causes.flatMap { cause -> cutOffFrom(cause) }.toSet()
@@ -136,7 +132,7 @@ internal class MessagingRealtimePublisher(
                 }
         val judged = candidates.map { it.userId }.filter { it != actorUserId }
         if (judged.isEmpty()) return candidates
-        val closed = closedAmong(closureConversation, judged, causes)
+        val closed = closedAmong(conversation, judged, causes)
         return candidates.filterNot { participant -> participant.userId in closed }
     }
 
