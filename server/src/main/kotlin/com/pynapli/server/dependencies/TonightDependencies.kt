@@ -46,6 +46,8 @@ internal fun buildTonightDependencies(
     rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
     // SEC-7 (#16): a together partner's dot passes the Grid's presence gate.
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // AC-6 (plan AC-9, founder Q2): a together proposal's Requests row.
+    activityService: com.pynapli.server.activity.ActivityService? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -55,6 +57,7 @@ internal fun buildTonightDependencies(
             presenceService = presenceService,
             riskPolicyService = riskPolicyService,
             checkInHooks = checkInHooks,
+            activityService = activityService,
         )
     val tonightFeedService =
         TonightFeedService(

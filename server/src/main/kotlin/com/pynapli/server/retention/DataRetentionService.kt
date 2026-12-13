@@ -51,6 +51,10 @@ import javax.sql.DataSource
  *   ([TravelRetentionSql]). A Psync session dealt around the point loses its city label first.
  * - **Interest activity** (SEC-7 #13): profile views, flirts and likes ([interestActivityGrace] after they
  *   last happened). The feed already hid them by age; now the rows go.
+ * - **Requests activity** (AC-6, plan AC-9): album requests and grants, partner chat, Psync and Tonight invites,
+ *   Psync recaps and the retired started/expired rows, [requestActivityGrace] after they last happened, whatever
+ *   their visibility. The feed lists them only while still open; this deletes the stored rows. (The opt-in
+ *   soft-hide worker, ActivityRetentionService, is unchanged and nothing depends on it for Requests.)
  * - **Handled notifications** (sent, skipped or failed) [notificationGrace] after they were queued.
  * - **Device ledger** (`account_device_links`, SEC-7 #14) rows [deviceLedgerGrace] (12 months, the RT-5 D4
  *   deletion-fingerprint window) after they were written, deleted accounts' included.
@@ -70,6 +74,7 @@ class DataRetentionService(
     private val interestActivityGrace: Duration = Duration.ofDays(90),
     private val notificationGrace: Duration = Duration.ofDays(90),
     private val deviceLedgerGrace: Duration = Duration.ofDays(365),
+    private val requestActivityGrace: Duration = Duration.ofDays(90),
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -91,6 +96,7 @@ class DataRetentionService(
                         repeatBatches { it.deleteBatch(DELETE_OLD_TRAVEL_POINTS, travelGrace.seconds) } +
                         repeatBatches { it.deleteBatch(SCRUB_OLD_TRAVEL_POINTS, travelGrace.seconds) },
                 interestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_INTEREST_ACTIVITY, interestActivityGrace.seconds) },
+                requestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_REQUEST_ACTIVITY, requestActivityGrace.seconds) },
                 notifications = repeatBatches { it.deleteBatch(DELETE_OLD_NOTIFICATIONS, notificationGrace.seconds) },
                 deviceLinks = repeatBatches { it.deleteBatch(DELETE_OLD_DEVICE_LINKS, deviceLedgerGrace.seconds) },
             )
@@ -338,6 +344,21 @@ class DataRetentionService(
             )
             """.trimIndent()
 
+        // AC-6 (plan AC-9): keep in step with V193 idx_activity_events_request_age. Any visibility: soft-hidden rows go too.
+        val DELETE_OLD_REQUEST_ACTIVITY =
+            """
+            DELETE FROM activity_events
+            WHERE id IN (
+                SELECT id FROM activity_events
+                WHERE event_type IN (
+                    'album_request', 'album_granted', 'partner_chat_invite', 'psync_invite',
+                    'psync_started', 'psync_recap', 'psync_expired', 'tonight_invite'
+                )
+                  AND occurred_at < now() - make_interval(secs => ?)
+                LIMIT ?
+            )
+            """.trimIndent()
+
         // Never a pending or in-flight row.
         val DELETE_OLD_NOTIFICATIONS =
             """
@@ -393,11 +414,13 @@ data class DataRetentionSummary(
     val interestActivity: Int = 0,
     val notifications: Int = 0,
     val deviceLinks: Int = 0,
+    // AC-6 (plan AC-9): Requests activity rows past their 90 days.
+    val requestActivity: Int = 0,
 ) {
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
             psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens + travelTrips + travelPoints +
-            interestActivity + notifications + deviceLinks
+            interestActivity + notifications + deviceLinks + requestActivity
 
     // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
     fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
@@ -426,7 +449,8 @@ class DataRetentionWorker(
                                     "Data retention removed expiredMessages={} deadSessions={} resetCodes={} rtdnPayloads={} " +
                                         "pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} " +
                                         "psyncDecisionSessions={} rotatedSessionKeys={} " +
-                                        "travelTrips={} travelPoints={} interestActivity={} notifications={} deviceLinks={}",
+                                        "travelTrips={} travelPoints={} interestActivity={} notifications={} deviceLinks={} " +
+                                        "requestActivity={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -441,6 +465,7 @@ class DataRetentionWorker(
                                     summary.interestActivity,
                                     summary.notifications,
                                     summary.deviceLinks, // a count, never a device key
+                                    summary.requestActivity,
                                 )
                             }
                         }

@@ -267,6 +267,22 @@ internal class ActivitySignalActions(
         )
     }
 
+    /**
+     * AC-6 (plan AC-9, founder Q2): the partner's one Requests row for a together proposal (never paywalled; served
+     * only until answered). The push is sent separately by the Tonight proposal, as before.
+     */
+    suspend fun recordTonightInvite(
+        proposerUserId: UUID,
+        partnerUserId: UUID,
+        sessionId: UUID,
+    ) {
+        if (proposerUserId == partnerUserId) return
+        if (blockRepository?.isBlockedEitherWay(proposerUserId, partnerUserId) == true) return
+        if (repository.recordTonightInvite(recipientUserId = partnerUserId, actorUserId = proposerUserId, sessionId = sessionId)) {
+            publishDelta(recipientUserId = partnerUserId, actorUserId = proposerUserId, eventType = "tonight_invite")
+        }
+    }
+
     suspend fun recordPsyncSessionEvent(
         recipientUserId: UUID,
         actorUserId: UUID,

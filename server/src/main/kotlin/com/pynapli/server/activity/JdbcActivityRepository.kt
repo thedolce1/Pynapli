@@ -258,6 +258,28 @@ class JdbcActivityRepository(
             }
         }
 
+    override suspend fun recordTonightInvite(
+        recipientUserId: UUID,
+        actorUserId: UUID,
+        sessionId: UUID,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            if (recipientUserId == actorUserId) return@withContext false
+
+            dataSource.connection.use { connection ->
+                connection.prepareStatement(JdbcActivitySql.UPSERT_TONIGHT_INVITE_QUERY).use { statement ->
+                    statement.setObject(1, UUID.randomUUID())
+                    statement.setObject(2, recipientUserId)
+                    statement.setObject(3, actorUserId)
+                    statement.setObject(4, actorUserId)
+                    statement.setString(5, """{"sessionId":"$sessionId"}""")
+                    statement.setObject(6, actorUserId)
+                    statement.setObject(7, recipientUserId)
+                    statement.executeQuery().use { rs -> rs.next() }
+                }
+            }
+        }
+
     override suspend fun listActivity(query: ActivityFeedQuery): List<ActivityEventRecord> =
         dataSource.withConnection { connection ->
             val sql = if (query.revealWindow) JdbcActivityFeedSql.REVEAL_WINDOW_QUERY else JdbcActivitySql.ACTIVITY_FEED_QUERY

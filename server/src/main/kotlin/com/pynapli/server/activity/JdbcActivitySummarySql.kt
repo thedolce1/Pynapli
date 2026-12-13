@@ -13,14 +13,15 @@ internal object JdbcActivitySummarySql {
             "flirt_count" to setOf(ActivityBadgeRules.FLIRT),
             "like_count" to setOf(ActivityBadgeRules.SWIPE_LIKE, ActivityBadgeRules.PINEAPPLE_LIKE, ActivityBadgeRules.INTRO_NOTE),
             "album_request_count" to setOf(ActivityBadgeRules.ALBUM_REQUEST),
-            "partner_invite_count" to setOf(ActivityBadgeRules.PARTNER_CHAT_INVITE),
+            // AC-6 (plan AC-9): a partner's Tonight proposal folds into the invite column (no new DTO field).
+            "partner_invite_count" to setOf(ActivityBadgeRules.PARTNER_CHAT_INVITE, ActivityBadgeRules.TONIGHT_INVITE),
             "psync_invite_count" to setOf(ActivityBadgeRules.PSYNC_INVITE),
             "album_granted_count" to setOf(ActivityBadgeRules.ALBUM_GRANTED),
         )
 
     private fun sqlList(types: Set<String>): String = types.sorted().joinToString(", ") { "'$it'" }
 
-    // An unseen badge row; the pending-only types (album request, Psync invite) only while still actionable.
+    // An unseen badge row; an album request only while pending (other Requests rows are served only while open).
     private const val BADGE_ROW = "seen_at IS NULL AND actionable"
 
     private val countColumns: String =
@@ -50,10 +51,10 @@ internal object JdbcActivitySummarySql {
                    ae.event_type,
                    ae.occurred_at,
                    ae.seen_at,
-                   -- AC-2 badges (A16): pending-only badge types count only while still actionable.
+                   -- AC-2 badges (A16): an album request badges only while pending. Every other Requests row is
+                   -- only served while still open (ActivityRequestStateSql, in the WHERE below).
                    CASE
-                       WHEN ae.event_type = 'album_request' THEN COALESCE(album_request.status, 'pending') = 'pending'
-                       WHEN ae.event_type = 'psync_invite' THEN psync_invite.pending IS NOT NULL
+                       WHEN ae.event_type = 'album_request' THEN album_request.status = 'pending'
                        ELSE true
                    END AS actionable
             FROM activity_events ae
@@ -84,24 +85,12 @@ internal object JdbcActivitySummarySql {
                 ORDER BY r.requested_at DESC, r.id DESC
                 LIMIT 1
             ) album_request ON true
-            -- A Psync invite badges while the invitee has not answered and the invite has not lapsed. Guarded by
-            -- the event type (only psync rows carry a sessionId, always a uuid the server wrote).
-            LEFT JOIN LATERAL (
-                SELECT true AS pending
-                FROM psync_sessions ps
-                JOIN psync_session_participants invitee
-                  ON invitee.session_id = ps.id
-                 AND invitee.user_id = ae.recipient_user_id
-                 AND invitee.consent_status = 'pending'
-                WHERE ae.event_type = 'psync_invite'
-                  AND ps.id = (ae.metadata->>'sessionId')::uuid
-                  AND ps.status IN ('invited', 'configuring')
-                  AND ps.expires_at > now()
-                LIMIT 1
-            ) psync_invite ON true
             WHERE ae.recipient_user_id = ?
               AND ae.visibility_status = 'visible'
               AND ae.deleted_at IS NULL
+              -- AC-6 (plan AC-9): the feed's rule, so a Requests row badges exactly while it is listed (still open).
+              AND ${ActivityRequestStateSql.requestRowLive()}
+              AND ${ActivityRequestStateSql.albumRequestShowable()}
               AND COALESCE(actor_risk.tier, 'clean') NOT IN ('quarantine', 'terminate')
               -- "Hide from people you know": counts and the badge leave out anyone hiding from them.
               AND ${ContactBlockSql.actNotHiddenFromViewer("ae.actor_user_id", "ae.first_occurred_at")}

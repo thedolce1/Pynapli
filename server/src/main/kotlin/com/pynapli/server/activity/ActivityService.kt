@@ -159,6 +159,18 @@ class ActivityService(
         )
     }
 
+    suspend fun recordTonightInvite(
+        proposerUserId: UUID,
+        partnerUserId: UUID,
+        sessionId: UUID,
+    ) {
+        signalActions.recordTonightInvite(
+            proposerUserId = proposerUserId,
+            partnerUserId = partnerUserId,
+            sessionId = sessionId,
+        )
+    }
+
     suspend fun recordPsyncSessionEvent(
         recipientUserId: UUID,
         actorUserId: UUID,
