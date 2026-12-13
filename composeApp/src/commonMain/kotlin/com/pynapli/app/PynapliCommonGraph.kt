@@ -192,7 +192,10 @@ class PynapliCommonGraph(
         )
 
     val conversationStateHolder =
-        ConversationStateHolder(ApiConversationRepository(apiClient, KtorMediaByteUploader()))
+        ConversationStateHolder(
+            repository = ApiConversationRepository(apiClient, KtorMediaByteUploader()),
+            onParticipantBlocked = profileDetailStateHolder::notifyRemoved,
+        )
 
     val messagesStateHolder = MessagesStateHolder(ApiMessagesRepository(apiClient))
 

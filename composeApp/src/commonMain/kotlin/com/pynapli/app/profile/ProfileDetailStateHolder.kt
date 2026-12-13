@@ -252,6 +252,14 @@ class ProfileDetailStateHolder(
      */
     val removedProfiles: SharedFlow<String> = _removedProfiles.asSharedFlow()
 
+    /**
+     * MC-2 (M7): someone blocked outside a profile sheet (the 1:1 chat overflow) leaves the same lists a sheet
+     * block clears, through [removedProfiles].
+     */
+    fun notifyRemoved(userId: String) {
+        _removedProfiles.tryEmit(userId)
+    }
+
     /** Confirmed star/un-star events, so the Favorites view can add or drop a card without a refetch. */
     val favoriteChanges: SharedFlow<FavoriteChange> = _favoriteChanges.asSharedFlow()
 
