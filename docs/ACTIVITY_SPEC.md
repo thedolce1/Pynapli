@@ -340,6 +340,9 @@ Rules:
   `TonightProposalCoordinator` once per session (unique on recipient + `sessionId`, V193). It is never
   paywalled, badges as a partner invite (`partnerInviteCount`) and leaves Requests once the proposal is
   answered, ended, lapsed, unlinked or blocked. The old `playing_tonight` Activity type is gone (V193).
+  The row write is best effort; the `tonight_invite` push carries `requestsRow: "true"` only when it was
+  written, and Android skips that push in the foreground (A24) only with the flag, so the partner always
+  gets the banner or the OS notification.
 - Solo Tonight sessions belong only to the individual user.
 - Activity should label relevant interactions as "via Playing Tonight."
 - Do not expose precise location.
