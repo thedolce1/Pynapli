@@ -235,6 +235,30 @@ class ActivityFeedPrivacyParityIntegrationTest {
             assertEquals(checkouts[0], checkouts[1], "checkouts for 5 rows vs 60 rows")
         }
 
+    @Test
+    fun revealWindowIsStableAcrossRepeatedReads() =
+        runBlocking<Unit> {
+            // AC-7 (A27): the window statement is planned with its bound values on every run (prepareThreshold 0),
+            // past pgjdbc's switch to a server-prepared statement after 5 runs. Behaviour only: every read agrees.
+            val recipient = person("recipient")
+            val newest = person("newest")
+            event(recipient, newest, "flirt", minutesAgo = 1)
+            event(recipient, person("older"), "flirt", minutesAgo = 2)
+            event(recipient, person("oldest"), "swipe_like", minutesAgo = 3)
+
+            val first = capped.listActivity(recipient, limit = 100, tabText = "flirts")
+            val firstSummary = capped.getActivitySummary(recipient)
+            assertEquals(listOf(newest.toString()), first.items.map { it.actorUserId }, "Free reveals the newest liker")
+            assertTrue(first.hasGated, "the rest wait behind the gate")
+
+            repeat(8) { run ->
+                val page = capped.listActivity(recipient, limit = 100, tabText = "flirts")
+                assertEquals(first.items.map { it.eventId }, page.items.map { it.eventId }, "read ${run + 2}")
+                assertEquals(first.hasGated, page.hasGated, "read ${run + 2}")
+                assertEquals(firstSummary, capped.getActivitySummary(recipient), "summary ${run + 2}")
+            }
+        }
+
     /** Counts every pooled connection checkout. */
     private class CountingDataSource(
         private val delegate: DataSource,
