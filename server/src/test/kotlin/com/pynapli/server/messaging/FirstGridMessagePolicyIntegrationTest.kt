@@ -136,4 +136,71 @@ class FirstGridMessagePolicyIntegrationTest {
 
             service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "We matched"))
         }
+
+    private fun samTurnsGridMessagesToNoOne() {
+        dataSource.connection.use { connection ->
+            connection
+                .prepareStatement(
+                    "UPDATE discovery_settings SET allow_grid_messages = false, grid_message_policy = 'no_one' WHERE user_id = ?",
+                )
+                .use { statement ->
+                    statement.setObject(1, sam)
+                    statement.executeUpdate()
+                }
+        }
+    }
+
+    private suspend fun samsProfileOffersMessage(): Boolean =
+        requireNotNull(
+            com.pynapli.server.profile
+                .JdbcProfileRepository(dataSource)
+                .getPublicProfile(alex, sam),
+        ).allowGridMessages
+
+    @Test
+    fun existingThreadReopensAfterTargetGoesNoOne() =
+        runBlocking<Unit> {
+            // MC-4 (M19): the profile's Message button reaches a chat under way, as the inbox does.
+            val service = service()
+            val conversationId = service.openGridThread()
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            samTurnsGridMessagesToNoOne()
+
+            assertEquals(conversationId, service.openGridThread())
+            assertEquals(true, samsProfileOffersMessage(), "the profile's Message button stays live")
+        }
+
+    @Test
+    fun anEmptyThreadStaysClosedAfterTargetGoesNoOne() =
+        runBlocking<Unit> {
+            val service = service()
+            service.openGridThread()
+            samTurnsGridMessagesToNoOne()
+
+            val refused = assertFailsWith<MessagingException> { service.openGridThread() }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+            assertEquals(false, samsProfileOffersMessage())
+        }
+
+    @Test
+    fun aMatchedPairsThreadReopensAfterTargetGoesNoOne() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            dataSource.insertMatch(alex, sam)
+            samTurnsGridMessagesToNoOne()
+
+            assertEquals(conversationId, service.openGridThread())
+            assertEquals(true, samsProfileOffersMessage())
+        }
+
+    @Test
+    fun noThreadYetStaysClosedAfterTargetGoesNoOne() =
+        runBlocking<Unit> {
+            samTurnsGridMessagesToNoOne()
+
+            val refused = assertFailsWith<MessagingException> { service().openGridThread() }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+            assertEquals(false, samsProfileOffersMessage())
+        }
 }

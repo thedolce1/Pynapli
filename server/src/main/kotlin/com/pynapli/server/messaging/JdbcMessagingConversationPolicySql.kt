@@ -15,6 +15,42 @@ internal fun Connection.targetAllowsConversation(
     }
 
 /**
+ * MC-4 (M19): [conversationId], the direct thread of [viewerUserId] and [targetUserId], is under way: it holds a
+ * visible user message (from either of them), or the pair has matched. Such a thread reopens past the Grid
+ * "who can message me" gate. The profile's Message button mirrors this (JdbcProfileSql allow_grid_messages).
+ */
+internal fun Connection.directThreadAlreadyStarted(
+    conversationId: UUID,
+    viewerUserId: UUID,
+    targetUserId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.conversation_id = ?
+                     AND m.message_type = 'user'
+                     AND m.moderation_status = 'visible'
+               )
+            OR EXISTS (
+                   SELECT 1 FROM matches mt
+                   WHERE LEAST(mt.user_a, mt.user_b) = LEAST(?::uuid, ?::uuid)
+                     AND GREATEST(mt.user_a, mt.user_b) = GREATEST(?::uuid, ?::uuid)
+               )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, viewerUserId)
+        statement.setObject(3, targetUserId)
+        statement.setObject(4, viewerUserId)
+        statement.setObject(5, targetUserId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
+
+/**
  * RT-1 (red team R10): opening a Grid thread checks the recipient's "who can message me" once, and an
  * empty thread is invisible to them until the first message. So the first user message re-reads it: in a
  * direct Grid thread with no user message yet, [userId] may post only if the other person still allows a
