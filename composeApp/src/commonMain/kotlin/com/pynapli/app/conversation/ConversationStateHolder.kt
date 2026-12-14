@@ -440,6 +440,8 @@ class ConversationStateHolder(
         val generation = openGeneration
         when (val result = resultProvider()) {
             is AppResult.Success -> {
+                // A superseded open neither marks its never-shown thread read nor writes it.
+                if (generation != openGeneration) return
                 val detail = result.value.withReadConversation(repository)
                 // MC-VO review: a slow fetch from a superseded open never overwrites the newer conversation.
                 if (generation != openGeneration) return

@@ -444,8 +444,10 @@ class ViewOncePhotoIntegrationTest {
             seatPartner(chat)
             val request = SendMediaMessageRequestDto(mediaAssetId = "${storedAsset()}", clientIdempotencyKey = "vo-hidden", viewOnce = true)
             val sent = service.sendMediaMessage(sender, chat, request).messageId
-            hide(blocker = sender, target = partner)
             service.openViewOncePhoto(recipient, sent)
+            // Hidden after the open: the asset stays live (the replay can still prepare it) and the SQL flag still
+            // waits on the partner, so only the hide-aware re-check reads "Opened".
+            hide(blocker = sender, target = partner)
 
             val thread = service.getConversationDetail(sender, chat)
             assertTrue(thread.messages.single { it.messageId == sent }.viewOnceOpened, "thread")
