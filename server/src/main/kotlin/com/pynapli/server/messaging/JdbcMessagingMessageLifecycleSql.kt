@@ -271,33 +271,41 @@ internal fun Connection.spentViewOnceAssetId(
  * eligibility shrinks without an open (a participant leaves: the thread's Leave, or the unmatch transaction making
  * one of the pair leave), in that transaction and under its [lockConversationRow], so a photo whose last
  * outstanding recipient walked out is never left "Opened" with its bytes kept. DataRetentionService's sweep runs
- * it too, under the same lock, for every other shrink (the sender later hiding from the last one outstanding).
+ * the same check for every other shrink (the sender later hiding from the last one outstanding), but checks each
+ * candidate before taking the lock and locks only to re-check and spend the ones that came out spent.
  * Returns assets soft-deleted.
  */
 internal fun Connection.softDeleteSpentViewOnceAssetsIn(
     conversationId: UUID,
     tokens: ContactBlockTokens?,
-): Int {
-    val candidates =
-        prepareStatement(
-            """
-            SELECT m.id
-            FROM messages m
-            JOIN media_assets a ON a.id = m.media_asset_id
-            WHERE m.conversation_id = ?
-              AND m.view_once
-              AND m.deleted_at IS NULL
-              AND a.deleted_at IS NULL
-              AND EXISTS (SELECT 1 FROM message_media_reveals r WHERE r.message_id = m.id)
-            """.trimIndent(),
-        ).use { statement ->
-            statement.setObject(1, conversationId)
-            statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
-        }
-    return candidates.sumOf { messageId ->
-        spentViewOnceAssetId(messageId, tokens)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) } ?: 0
+): Int = openedLiveViewOncePhotosIn(conversationId).sumOf { messageId -> softDeleteViewOnceAssetIfSpent(messageId, tokens) }
+
+/** MC-VO: the live view-once photos in [conversationId] with a live asset that someone has opened (spend candidates). */
+internal fun Connection.openedLiveViewOncePhotosIn(conversationId: UUID): List<UUID> =
+    prepareStatement(
+        """
+        SELECT m.id
+        FROM messages m
+        JOIN media_assets a ON a.id = m.media_asset_id
+        WHERE m.conversation_id = ?
+          AND m.view_once
+          AND m.deleted_at IS NULL
+          AND a.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM message_media_reveals r WHERE r.message_id = m.id)
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
     }
-}
+
+/**
+ * MC-VO: soft-deletes view-once photo [messageId]'s asset when it is spent ([spentViewOnceAssetId]); 0 when not.
+ * Callers hold [lockConversationRow] for its conversation, so the check and the delete can't race an open's claim.
+ */
+internal fun Connection.softDeleteViewOnceAssetIfSpent(
+    messageId: UUID,
+    tokens: ContactBlockTokens?,
+): Int = spentViewOnceAssetId(messageId, tokens)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) } ?: 0
 
 private class ViewOnceSpendFacts(
     val senderUserId: UUID,
