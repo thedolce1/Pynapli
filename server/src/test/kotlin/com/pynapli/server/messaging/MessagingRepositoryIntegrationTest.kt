@@ -16,6 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MessagingRepositoryIntegrationTest {
     private val dataSource: DataSource = PynapliTestDatabase.dataSource
@@ -1533,6 +1534,72 @@ class MessagingRepositoryIntegrationTest {
         }
         return assetId
     }
+
+    /** A Grid 1:1 between [inviter] and [target] that grew into a group when [partner] joined; returns its id. */
+    private suspend fun grownGroup(
+        repository: JdbcMessagingRepository,
+        inviter: UUID,
+        target: UUID,
+        partner: UUID,
+    ): UUID {
+        dataSource.insertUserWithProfile(inviter, "Inviter")
+        dataSource.insertUserWithProfile(target, "Target")
+        dataSource.insertUserWithProfile(partner, "Partner")
+        dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
+        dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
+        val conversationId = assertNotNull(repository.getOrCreateDirectConversation(inviter, target, "grid")).conversationId
+        assertNotNull(repository.sendMessage(userId = inviter, conversationId = conversationId, body = "Hi"))
+        repository.inviteLinkedPartner(inviterUserId = inviter, conversationId = conversationId, partnerUserId = partner)
+        assertNotNull(repository.acceptPartnerInvite(partner, conversationId))
+        assertNotNull(repository.acceptPartnerInvite(target, conversationId))
+        val grown = assertNotNull(repository.getConversationDetail(target, conversationId, limit = 10))
+        assertEquals("group", grown.conversation.kind)
+        assertNotNull(repository.sendMessage(userId = partner, conversationId = conversationId, body = "Joining"))
+        return conversationId
+    }
+
+    // MC-3 (M8): one of the pair leaving a grown group drops the pair's direct mapping, so either side's next open
+    // makes a fresh 1:1 instead of MESSAGING_NOT_ALLOWED; the old history stays sealed for the leaver.
+    @Test
+    fun leftGrownGroupDoesNotBlockNewDirectThread() =
+        runBlocking<Unit> {
+            val inviter = UUID.fromString("00000000-0000-0000-0000-0000000009c1")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000009c2")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000009c3")
+            val repository = messagingRepository()
+            val groupId = grownGroup(repository, inviter, target, partner)
+
+            assertEquals(true, repository.leaveConversation(target, groupId))
+
+            val fresh = assertNotNull(repository.getOrCreateDirectConversation(target, inviter, "grid"))
+            assertNotEquals(groupId, fresh.conversationId)
+            assertEquals("direct", fresh.kind)
+            assertEquals(setOf(target, inviter), fresh.participants.map { it.userId }.toSet())
+            // The other side reaches the same fresh thread, never the old group.
+            val fromInviter = assertNotNull(repository.getOrCreateDirectConversation(inviter, target, "grid"))
+            assertEquals(fresh.conversationId, fromInviter.conversationId)
+            // Sealed for the leaver; the members who stayed keep the group and its history.
+            assertNull(repository.getConversationDetail(target, groupId, limit = 10))
+            val kept = assertNotNull(repository.getConversationDetail(inviter, groupId, limit = 10))
+            assertTrue(kept.messages.map { it.body }.containsAll(listOf("Hi", "Joining")))
+        }
+
+    // MC-3 (M8): a third person (the invited partner) leaving keeps the pair's mapping: the pair still share the
+    // group, so reopening resolves to it rather than splitting them into a second 1:1.
+    @Test
+    fun invitedPartnerLeavingKeepsThePairOnTheGroup() =
+        runBlocking<Unit> {
+            val inviter = UUID.fromString("00000000-0000-0000-0000-0000000009d1")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000009d2")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000009d3")
+            val repository = messagingRepository()
+            val groupId = grownGroup(repository, inviter, target, partner)
+
+            assertEquals(true, repository.leaveConversation(partner, groupId))
+
+            val reopened = assertNotNull(repository.getOrCreateDirectConversation(target, inviter, "grid"))
+            assertEquals(groupId, reopened.conversationId)
+        }
 
     private fun messagingRepository() =
         JdbcMessagingRepository(

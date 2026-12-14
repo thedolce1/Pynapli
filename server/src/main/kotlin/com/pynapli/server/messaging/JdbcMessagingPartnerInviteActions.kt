@@ -161,6 +161,9 @@ internal suspend fun DataSource.leaveMessagingConversation(
  * MC-VO: an active member leaving shrinks who a view-once photo is waiting on, so every photo now spent has its
  * asset soft-deleted here, under the conversation lock ([softDeleteSpentViewOnceAssetsIn]; [tokens] decide who
  * the sender hides from, as at an open).
+ * MC-3 (M8): when the leaver is one of the pair a `direct_conversations` row maps to this thread (a 1:1 that grew
+ * into a group), the mapping is deleted too, so the pair's next open creates a fresh 1:1 instead of resolving to a
+ * thread the leaver can no longer load. The old history stays sealed for the leaver.
  */
 internal fun Connection.leaveConversationInTransaction(
     userId: UUID,
@@ -179,8 +182,31 @@ internal fun Connection.leaveConversationInTransaction(
         // The people a waiting invitee agreed to join changed: they must say yes again.
         if (wasActive) resetWaitingPartnerAcceptances(conversationId)
         if (wasActive) softDeleteSpentViewOnceAssetsIn(conversationId, tokens)
+        deleteDirectMappingOfLeaver(conversationId, userId)
     }
     return updated > 0
+}
+
+/**
+ * MC-3 (M8): drops this thread's `direct_conversations` row when [leaverUserId] is one of its pair. A third person
+ * (an invited partner) leaving keeps it: the pair still share the thread, and a second 1:1 beside it would split
+ * them. An unmatched pair stays refused upstream (MessagingConversationGuard.requireNoDirectBlock).
+ */
+private fun Connection.deleteDirectMappingOfLeaver(
+    conversationId: UUID,
+    leaverUserId: UUID,
+) {
+    prepareStatement(
+        """
+        DELETE FROM direct_conversations
+        WHERE conversation_id = ?
+          AND ?::uuid IN (user_a_id, user_b_id)
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, leaverUserId)
+        statement.executeUpdate()
+    }
 }
 
 /**
