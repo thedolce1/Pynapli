@@ -434,14 +434,20 @@ for everyone: no plan gate, no counter, no upsell.
   - After that, `VIEW_ONCE_ALREADY_OPENED` (410): "This photo was view once and has been opened."
 - **"Opened".** For a recipient, they have opened it. For the sender, every eligible recipient (an active
   participant other than the sender who joined at or before the message, and whom the sender does not hide
-  from: the thread never shows them the photo) has opened it, and at least one has. No "1 of 2" count. A
-  winning open publishes `conversation_updated` (ids only) so the sender's thread
+  from: the thread never shows them the photo) has opened it, and at least one has. No "1 of 2" count. Every
+  read path the sender gets the photo on (thread, the thread's own conversation row, inbox `lastMessage`, read
+  mark, send replay, single-message read) applies this hide-aware rule in one place (`JdbcMessagingRepository`),
+  so they all agree. A winning open publishes `conversation_updated` (ids only) so the sender's thread
   refetches and flips to "Opened".
 - **Spent.** When the open makes the photo opened by every eligible recipient, the same transaction
   soft-deletes its asset. Eligibility can also shrink without an open: when an active member leaves (the
   thread's Leave, or an unmatch making one of the pair leave a group), the leave transaction soft-deletes the
-  asset of every photo in the conversation that is now spent. (A "Hide from people you know" rule bound after
-  the last open is not re-checked until the next open or leave in that conversation.) MC-1's media cleanup
+  asset of every photo in the conversation that is now spent. Any other shrink (a "Hide from people you know"
+  rule bound after the last open, from the last member who had not opened it) is caught by
+  `DataRetentionService`'s spent view-once sweep on its usual cadence: every opened view-once photo with a live
+  asset is re-checked, one conversation at a time under the same conversation lock as the open, and a spent
+  one's asset soft-deleted (V196 indexes the candidates). Until that run the sender may read "Opened" while the
+  asset is still live; nobody can open it meanwhile. MC-1's media cleanup
   sweep then purges the bytes after the 30-day soft-delete
   retention, unless an evidence hold applies (an open review or report on the message, or a media report
   naming the owner), so a recipient can still report after opening. Those 30 days are not a serving window:
@@ -459,7 +465,10 @@ for everyone: no plan gate, no counter, no upsell.
   Activity window is held secure too) shows a spinner, then the image with a 10-second countdown. It closes at
   zero, on dismiss, on any trip to the background or loss of focus (closed synchronously by the shells, not by
   a Compose effect), when another conversation opens, and on sign-out; the view is spent at the server claim,
-  not at close, and a load or countdown still running never shows the photo again. The image is decoded by
+  not at close, and a load or countdown still running never shows the photo again. It fails closed: a load or
+  countdown that still owns the viewer but finds the open conversation changed, or is cancelled, closes it
+  rather than leaving the photo up without its countdown, and a slow thread fetch from an earlier open never
+  replaces the conversation opened after it. The image is decoded by
   Coil from the `ByteArray` with memory and disk caches off, and the bytes are released on close.
 
 | Platform | Screen capture | Notes |
