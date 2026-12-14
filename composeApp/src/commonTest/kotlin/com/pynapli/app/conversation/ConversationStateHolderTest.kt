@@ -656,12 +656,13 @@ class ConversationStateHolderTest {
             val repository = FakeConversationRepository()
             var visible = true
             val stateHolder = ConversationStateHolder(repository, appVisible = { visible })
+            val inbox = MessagesStateHolder(EmptyInbox())
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             repository.readMarks.clear()
             assertFalse(stateHolder.catchUpAfterHidden(), "nothing was skipped")
 
             visible = false
-            stateHolder.refreshOpenConversation()
+            applyMessageDelta(delta(MessageDeltaType.MESSAGE_CREATED), inbox, stateHolder)
             assertFalse(stateHolder.catchUpAfterHidden(), "still hidden: nothing to catch up yet")
             assertEquals(emptyList(), repository.readMarks)
 
@@ -832,7 +833,11 @@ class ConversationStateHolderTest {
                     ?.conversation
                     ?.conversationId,
             )
-            assertEquals(listOf("conversation-2"), inbox.state.value.conversations.map { it.conversationId })
+            assertEquals(
+                listOf("conversation-2"),
+                inbox.state.value.conversations
+                    .map { it.conversationId },
+            )
         }
 
     @Test

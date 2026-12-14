@@ -27,7 +27,7 @@ matches only, or no one. Blocks and risk gates apply first. Every refusal is the
 `MESSAGING_NOT_ALLOWED`, so it never reveals which option refused. The setting gates opening, and (RT-1,
 red team R10) the first user message of an empty direct Grid thread re-reads it (text and photo), so an
 empty thread opened earlier never pre-authorises a message the recipient no longer allows; a match since
-the open lets the pair talk. Once a thread has a user message it keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
+the open lets the pair talk. Once a thread has a user message (not unsent) it keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
 it. The public profile's `allowGridMessages` applies the same rule for the viewer, so the Message
 button matches what the server allows.
 
