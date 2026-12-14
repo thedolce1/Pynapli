@@ -5,7 +5,8 @@ import com.pynapli.shared.core.result.AppResult
 internal class ConversationPartnerActionCoordinator(
     private val repository: ConversationRepository,
     private val state: ConversationStateAccess,
-    private val dismissConversation: () -> Unit,
+    // MC-4: the conversation that ended, read before the request (it may no longer be the open one when it returns).
+    private val dismissConversation: (conversationId: String) -> Unit,
 ) {
     suspend fun inviteLinkedPartner() {
         val current = state.current
@@ -103,7 +104,7 @@ internal class ConversationPartnerActionCoordinator(
         when (val result = repository.declinePartnerInvite(conversationId, inviteId)) {
             is AppResult.Success -> {
                 if (current.isViewerInvited) {
-                    dismissConversation()
+                    dismissConversation(conversationId)
                 } else {
                     refreshOpenConversationAfterInviteDecline(conversationId)
                 }
@@ -134,14 +135,19 @@ internal class ConversationPartnerActionCoordinator(
         }
 
         when (val result = repository.leaveConversation(conversationId)) {
-            is AppResult.Success -> dismissConversation()
+            is AppResult.Success -> dismissConversation(conversationId)
             is AppResult.Failure -> {
                 state.update { existing ->
-                    existing.copy(
-                        isLeaving = false,
-                        partnerInviteFeedback = null,
-                        errorMessage = result.error.message,
-                    )
+                    // The leave never blocks navigation: its error never lands on a chat opened since.
+                    if (existing.detail?.conversation?.conversationId != conversationId) {
+                        existing
+                    } else {
+                        existing.copy(
+                            isLeaving = false,
+                            partnerInviteFeedback = null,
+                            errorMessage = result.error.message,
+                        )
+                    }
                 }
             }
         }

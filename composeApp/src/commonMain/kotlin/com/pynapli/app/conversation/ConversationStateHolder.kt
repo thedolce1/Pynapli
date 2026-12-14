@@ -16,7 +16,7 @@ class ConversationStateHolder(
     private val repository: ConversationRepository,
     private val idempotencyKeyFactory: () -> String = ::newMessageIdempotencyKey,
     // MC-2 (M7): the person a chat-overflow block removed, handed to the app-wide removal path
-    // (ProfileDetailStateHolder.notifyRemoved) so their Grid and Favorites tiles leave without a refetch.
+    // (ProfileDetailStateHolder.notifyBlocked) so their Grid and Favorites tiles and other chats leave without a refetch.
     private val onParticipantBlocked: (userId: String) -> Unit = {},
     // MC-4 (M9): whether the app (web: the browser tab) is visible. Hidden, a delta never refetches (and so never marks
     // read) the open chat: nobody is looking at it. The resume refresh marks it read on return.
@@ -57,7 +57,7 @@ class ConversationStateHolder(
         ConversationPartnerActionCoordinator(
             repository = repository,
             state = stateAccess,
-            dismissConversation = { endOpenConversation() },
+            dismissConversation = ::endConversation,
         )
     private val viewOnceActions =
         ConversationViewOnceActions(
@@ -180,8 +180,12 @@ class ConversationStateHolder(
     ) {
         val current = state.value
         if (!current.visible || current.isOpening || current.isSending || current.isLoadingOlder) return
-        if (!appVisible()) return
         val conversationId = current.detail?.conversation?.conversationId ?: return
+        if (!appVisible()) {
+            refetchSkippedWhileHidden = true
+            return
+        }
+        refetchSkippedWhileHidden = false
 
         when (val result = repository.getConversationDetail(conversationId)) {
             is AppResult.Success -> {
@@ -208,12 +212,26 @@ class ConversationStateHolder(
 
             is AppResult.Failure -> {
                 if (result.error.code == CONVERSATION_NOT_FOUND) {
-                    endOpenConversation(onlyIf = conversationId)
+                    endConversation(conversationId)
                 } else if (!silent) {
                     stateAccess.update { existing -> existing.copy(errorMessage = result.error.message) }
                 }
             }
         }
+    }
+
+    // MC-4 (M9): a refetch was skipped because the app was hidden; [catchUpAfterHidden] owes it on return.
+    private var refetchSkippedWhileHidden = false
+
+    /**
+     * MC-4 (M9): the app is visible again. When a refetch was skipped while it was hidden, the open chat refetches and
+     * marks read now, whatever the resume throttle decides (a quick web tab switch never gets a resume refresh).
+     * True when it caught up, so the caller refreshes the inbox quietly too.
+     */
+    suspend fun catchUpAfterHidden(): Boolean {
+        if (!refetchSkippedWhileHidden || !appVisible()) return false
+        refreshOpenConversation()
+        return true
     }
 
     suspend fun refreshOpenConversationIfConversationId(
@@ -238,7 +256,7 @@ class ConversationStateHolder(
         error: AppError,
     ) {
         when (error.code) {
-            CONVERSATION_NOT_FOUND -> endOpenConversation(onlyIf = conversationId)
+            CONVERSATION_NOT_FOUND -> endConversation(conversationId)
             MESSAGING_NOT_ALLOWED -> {
                 refreshOpenConversationIfConversationId(conversationId)
                 // Still open: the refresh cleared the error, but the refusal is what the person needs to read.
@@ -253,17 +271,26 @@ class ConversationStateHolder(
     }
 
     /**
-     * Closes the open chat because it ended for the viewer, and tells the inbox to drop its row (MC-4, M11/M20).
-     * [onlyIf]: only when that conversation is still the open one (a late answer never closes a newer chat).
+     * [endedId] ended for the viewer (MC-4, M11/M20): the inbox always drops its row, and the chat closes only if it is
+     * still the open one. Callers read the id before their request, so a late answer never closes a newer chat.
      */
-    private fun endOpenConversation(onlyIf: String? = null) {
-        val conversationId =
-            _state.value.detail
+    private fun endConversation(endedId: String) {
+        if (_state.value.detail
                 ?.conversation
-                ?.conversationId
-        if (onlyIf != null && conversationId != onlyIf) return
-        dismiss()
-        conversationId?.let(onConversationEnded)
+                ?.conversationId == endedId
+        ) {
+            dismiss()
+        }
+        onConversationEnded(endedId)
+    }
+
+    /**
+     * MC-4 (M20): [userId] was blocked from somewhere else (a profile sheet over this chat): a block closes every chat
+     * they are in for the viewer, so the open one closes now instead of at the next poll's "gone".
+     */
+    fun endConversationWith(userId: String) {
+        val conversation = _state.value.detail?.conversation ?: return
+        if (conversation.participants.any { it.userId == userId }) endConversation(conversation.conversationId)
     }
 
     suspend fun loadOlderMessages() {
@@ -340,26 +367,21 @@ class ConversationStateHolder(
     suspend fun unmatch(): Boolean {
         val current = _state.value
         if (current.isUnmatching || current.isOpening) return false
-        val targetUserId = current.detail?.conversation?.matchedUserId ?: return false
+        val conversation = current.detail?.conversation ?: return false
+        val targetUserId = conversation.matchedUserId ?: return false
         _state.update { it.copy(isUnmatching = true, errorMessage = null) }
-        return finishUnmatch(targetUserId)
+        return finishUnmatch(targetUserId, conversation.conversationId)
     }
 
     /** The unmatch request itself, with [ConversationUiState.isUnmatching] already set. */
-    private suspend fun finishUnmatch(targetUserId: String): Boolean =
+    private suspend fun finishUnmatch(
+        targetUserId: String,
+        conversationId: String,
+    ): Boolean =
         // P-8: the open conversation goes with it, so in a Psync couple group the target ends both matches.
-        when (
-            val result =
-                repository.unmatch(
-                    targetUserId,
-                    conversationId =
-                        _state.value.detail
-                            ?.conversation
-                            ?.conversationId,
-                )
-        ) {
+        when (val result = repository.unmatch(targetUserId, conversationId = conversationId)) {
             is AppResult.Success -> {
-                endOpenConversation()
+                endConversation(conversationId)
                 true
             }
             is AppResult.Failure -> {
@@ -390,7 +412,7 @@ class ConversationStateHolder(
             }
         }
         // Still busy: the dialog shows one continuous request.
-        return finishUnmatch(targetUserId)
+        return finishUnmatch(targetUserId, conversation.conversationId)
     }
 
     /**
@@ -403,10 +425,11 @@ class ConversationStateHolder(
         val current = _state.value
         if (current.isBlocking || current.isOpening) return false
         val targetUserId = current.directCounterpart?.userId ?: return false
+        val conversationId = current.detail?.conversation?.conversationId ?: return false
         _state.update { it.copy(isBlocking = true, errorMessage = null) }
         return when (val result = repository.blockUser(targetUserId)) {
             is AppResult.Success -> {
-                endOpenConversation()
+                endConversation(conversationId)
                 onParticipantBlocked(targetUserId)
                 true
             }
@@ -485,6 +508,7 @@ class ConversationStateHolder(
      */
     private fun startConversation(fresh: ConversationUiState) {
         openGeneration++
+        refetchSkippedWhileHidden = false
         viewOnceActions.close()
         stateAccess.set(fresh)
     }
@@ -530,12 +554,13 @@ class ConversationStateHolder(
             }
 
             is AppResult.Failure -> {
-                if (generation != openGeneration) return
                 if (openedConversationId != null && result.error.code == CONVERSATION_NOT_FOUND) {
-                    dismiss()
+                    // Its row leaves even when a newer open superseded this one; only a current open closes.
+                    if (generation == openGeneration) dismiss()
                     onConversationEnded(openedConversationId)
                     return
                 }
+                if (generation != openGeneration) return
                 stateAccess.update { current ->
                     current.copy(
                         isOpening = false,

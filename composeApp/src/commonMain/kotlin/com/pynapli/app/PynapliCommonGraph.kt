@@ -193,7 +193,7 @@ class PynapliCommonGraph(
     val conversationStateHolder =
         ConversationStateHolder(
             repository = ApiConversationRepository(apiClient, KtorMediaByteUploader()),
-            onParticipantBlocked = profileDetailStateHolder::notifyRemoved,
+            onParticipantBlocked = profileDetailStateHolder::notifyBlocked,
             appVisible = { gridStateHolder.appVisible.value },
             onConversationRead = messagesStateHolder::markConversationReadLocal,
             onConversationEnded = messagesStateHolder::removeConversationLocal,
@@ -302,6 +302,11 @@ class PynapliCommonGraph(
                     // swipes are kept and replayed (S2-1). Only marks it stale: the screen reloads.
                     swipeStateHolder.markStaleIfDeckExpired()
                 }
+            },
+            // MC-4 (M9): a quick tab switch inside the throttle still refetches (and marks read) the open chat whose
+            // refetch was skipped while hidden, and the inbox, quietly. A full refresh above covers it otherwise.
+            catchUp = {
+                if (conversationStateHolder.catchUpAfterHidden()) messagesStateHolder.refreshSilently(announce = false)
             },
         )
 

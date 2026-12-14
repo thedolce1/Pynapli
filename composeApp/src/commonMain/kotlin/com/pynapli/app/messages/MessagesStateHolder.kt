@@ -175,6 +175,21 @@ class MessagesStateHolder(
         }
     }
 
+    /**
+     * MC-4 (M20): [userId] was blocked (from a profile sheet, or with "Also block" as the partner). A block closes every
+     * conversation they are in for the viewer, a group included, so each of those rows leaves, older pages too.
+     */
+    fun removeConversationsWith(userId: String) {
+        _state.update { current ->
+            current.copy(
+                conversations =
+                    current.conversations.filterNot { conversation ->
+                        conversation.participants.any { participant -> participant.userId == userId }
+                    },
+            )
+        }
+    }
+
     suspend fun acceptPartnerInvite(
         conversationId: String,
         viewerUserId: String? = null,

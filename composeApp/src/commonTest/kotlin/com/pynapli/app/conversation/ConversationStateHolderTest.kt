@@ -650,6 +650,29 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun aRefetchSkippedWhileHiddenCatchesUpOnReturn() =
+        runTest {
+            // MC-4 (M9): a quick web tab switch inside the resume throttle still refetches and marks read on return.
+            val repository = FakeConversationRepository()
+            var visible = true
+            val stateHolder = ConversationStateHolder(repository, appVisible = { visible })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.readMarks.clear()
+            assertFalse(stateHolder.catchUpAfterHidden(), "nothing was skipped")
+
+            visible = false
+            stateHolder.refreshOpenConversation()
+            assertFalse(stateHolder.catchUpAfterHidden(), "still hidden: nothing to catch up yet")
+            assertEquals(emptyList(), repository.readMarks)
+
+            visible = true
+            assertTrue(stateHolder.catchUpAfterHidden())
+            assertEquals(listOf("conversation-1"), repository.readMarks)
+            assertFalse(stateHolder.catchUpAfterHidden(), "caught up once")
+            assertEquals(listOf("conversation-1"), repository.readMarks)
+        }
+
+    @Test
     fun successfulReadClearsInboxRowLocally() =
         runTest {
             // MC-4 (M10): a background read mark clears the inbox row at once, not at the next poll.
@@ -773,7 +796,81 @@ class ConversationStateHolderTest {
             refresh.await()
 
             assertTrue(stateHolder.state.value.visible)
-            assertEquals(emptyList(), ended)
+            assertEquals(
+                "conversation-2",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+            assertEquals(listOf("conversation-1"), ended, "the gone chat's own row still leaves")
+        }
+
+    @Test
+    fun aLeaveFinishingWhileAnotherChatIsOpenKeepsThatChatAndDropsTheLeftRow() =
+        runTest {
+            // MC-4 review: the leave names the chat it ended, read before the request, not whatever is open when it returns.
+            val repository = FakeConversationRepository()
+            val chatB = repository.conversation.copy(conversationId = "conversation-2")
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation, chatB)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.leaveHold = hold
+            val leave = async { stateHolder.leaveConversation() }
+            runCurrent()
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
+
+            hold.complete(Unit)
+            leave.await()
+
+            assertTrue(stateHolder.state.value.visible)
+            assertEquals(
+                "conversation-2",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+            assertEquals(listOf("conversation-2"), inbox.state.value.conversations.map { it.conversationId })
+        }
+
+    @Test
+    fun aLeaveFinishingAfterTheChatClosedStillDropsItsRow() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.leaveHold = hold
+            val leave = async { stateHolder.leaveConversation() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            leave.await()
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(emptyList(), inbox.state.value.conversations)
+        }
+
+    @Test
+    fun aBlockFromAProfileClosesTheOpenChatWithThem() =
+        runTest {
+            // MC-4 (M20): a block from the profile sheet over the chat closes it now, not at the next poll.
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.endConversationWith("someone-else")
+            assertTrue(stateHolder.state.value.visible, "a block of someone not in it leaves the chat alone")
+
+            stateHolder.endConversationWith("target")
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(listOf("conversation-1"), ended)
         }
 
     @Test
@@ -973,7 +1070,7 @@ class ConversationStateHolderTest {
         runTest {
             val repository = FakeConversationRepository()
             val profileDetail = ProfileDetailStateHolder(SamplePublicProfileRepository())
-            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = profileDetail::notifyRemoved)
+            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = profileDetail::notifyBlocked)
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             val removed = async { profileDetail.removedProfiles.first() }
             runCurrent()
@@ -1340,7 +1437,13 @@ private class FakeConversationRepository(
         inviteId: String?,
     ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
 
-    override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT))
+    // MC-4 review: when set, a leave waits for it (a slow leave the user navigates away from).
+    var leaveHold: CompletableDeferred<Unit>? = null
+
+    override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> {
+        leaveHold?.await()
+        return AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT))
+    }
 }
 
 private fun pickedPhoto(): com.pynapli.app.media.PickedMediaForUpload =
