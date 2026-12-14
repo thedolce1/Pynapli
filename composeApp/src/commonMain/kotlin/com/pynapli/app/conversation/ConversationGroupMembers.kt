@@ -45,10 +45,12 @@ internal fun rememberGroupMembersAction(
     state: ConversationUiState,
     onOpenParticipantProfile: ((ConversationParticipantDto) -> Unit)?,
 ): (() -> Unit)? {
-    // Keyed on the conversation, so a sheet left open never reappears over the next chat.
-    var open by remember(state.detail?.conversation?.conversationId) { mutableStateOf(false) }
     val members = state.groupMembers
-    if (onOpenParticipantProfile == null || members.isEmpty()) return null
+    val listable = onOpenParticipantProfile != null && members.isNotEmpty()
+    // Keyed on the conversation, so a sheet left open never reappears over the next chat, and on whether anyone is
+    // listable: a sheet closed because the list emptied starts closed when someone joins, never popping up unasked.
+    var open by remember(state.detail?.conversation?.conversationId, listable) { mutableStateOf(false) }
+    if (onOpenParticipantProfile == null || !listable) return null
     if (open) {
         GroupMembersSheet(
             members = members,
