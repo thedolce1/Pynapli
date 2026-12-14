@@ -23,7 +23,7 @@ internal class ConversationPartnerActionCoordinator(
 
         when (val result = repository.inviteLinkedPartner(conversationId)) {
             is AppResult.Success -> {
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     val existingDetail = existing.detail
                     existing.copy(
                         detail = existingDetail?.copy(conversation = result.value),
@@ -36,7 +36,7 @@ internal class ConversationPartnerActionCoordinator(
             }
 
             is AppResult.Failure -> {
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         isInvitingPartner = false,
                         partnerInviteFeedback = null,
@@ -64,7 +64,7 @@ internal class ConversationPartnerActionCoordinator(
         when (val result = repository.acceptPartnerInvite(conversationId, inviteId)) {
             is AppResult.Success -> {
                 val detail = result.value.withReadConversation(repository)
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         detail = detail,
                         titleOverride = detail.conversation.titleFor(existing.viewerUserId),
@@ -76,7 +76,7 @@ internal class ConversationPartnerActionCoordinator(
             }
 
             is AppResult.Failure -> {
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         isRespondingToInvite = false,
                         partnerInviteFeedback = null,
@@ -110,7 +110,7 @@ internal class ConversationPartnerActionCoordinator(
                 }
             }
             is AppResult.Failure -> {
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         isRespondingToInvite = false,
                         partnerInviteFeedback = null,
@@ -153,11 +153,22 @@ internal class ConversationPartnerActionCoordinator(
         }
     }
 
+    // MC-4: a late answer lands only on the chat it was asked for: never on another chat opened since, and it never
+    // reopens one that was dismissed (an empty state has no conversation id).
+    private fun updateIfStillOpen(
+        conversationId: String,
+        transform: (ConversationUiState) -> ConversationUiState,
+    ) {
+        state.update { existing ->
+            if (existing.detail?.conversation?.conversationId != conversationId) existing else transform(existing)
+        }
+    }
+
     private suspend fun refreshOpenConversationAfterInviteDecline(conversationId: String) {
         when (val detailResult = repository.getConversationDetail(conversationId)) {
             is AppResult.Success -> {
                 val detail = detailResult.value.withReadConversation(repository)
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         detail = detail,
                         titleOverride = detail.conversation.titleFor(existing.viewerUserId),
@@ -169,7 +180,7 @@ internal class ConversationPartnerActionCoordinator(
             }
 
             is AppResult.Failure -> {
-                state.update { existing ->
+                updateIfStillOpen(conversationId) { existing ->
                     existing.copy(
                         isRespondingToInvite = false,
                         partnerInviteFeedback = null,

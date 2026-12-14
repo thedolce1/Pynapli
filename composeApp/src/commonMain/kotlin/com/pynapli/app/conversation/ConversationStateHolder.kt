@@ -385,7 +385,7 @@ class ConversationStateHolder(
                 true
             }
             is AppResult.Failure -> {
-                _state.update { it.copy(isUnmatching = false, errorMessage = result.error.message) }
+                updateIfStillOpen(conversationId) { it.copy(isUnmatching = false, errorMessage = result.error.message) }
                 false
             }
         }
@@ -407,7 +407,9 @@ class ConversationStateHolder(
         when (val report = repository.reportProfile(targetUserId, category)) {
             is AppResult.Success -> Unit
             is AppResult.Failure -> {
-                _state.update { it.copy(isUnmatching = false, errorMessage = report.error.message) }
+                updateIfStillOpen(conversation.conversationId) {
+                    it.copy(isUnmatching = false, errorMessage = report.error.message)
+                }
                 return false
             }
         }
@@ -434,9 +436,19 @@ class ConversationStateHolder(
                 true
             }
             is AppResult.Failure -> {
-                _state.update { it.copy(isBlocking = false, errorMessage = result.error.message) }
+                updateIfStillOpen(conversationId) { it.copy(isBlocking = false, errorMessage = result.error.message) }
                 false
             }
+        }
+    }
+
+    // MC-4: a failure that comes back after the chat closed or another one opened leaves that state alone.
+    private fun updateIfStillOpen(
+        conversationId: String,
+        transform: (ConversationUiState) -> ConversationUiState,
+    ) {
+        _state.update { existing ->
+            if (existing.detail?.conversation?.conversationId != conversationId) existing else transform(existing)
         }
     }
 

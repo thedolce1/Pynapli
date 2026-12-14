@@ -1240,6 +1240,213 @@ class ConversationStateHolderTest {
             assertFalse(state.isUnmatching)
             assertEquals("Slow down.", state.errorMessage)
         }
+
+    private suspend fun ConversationStateHolder.openSecondChat(repository: FakeConversationRepository) {
+        repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+        openConversationById("conversation-2", viewerUserId = "viewer")
+    }
+
+    private fun ConversationStateHolder.assertSecondChatUntouched() {
+        val current = state.value
+        assertTrue(current.visible)
+        assertEquals("conversation-2", current.detail?.conversation?.conversationId)
+        assertNull(current.errorMessage)
+        assertNull(current.partnerInviteFeedback)
+        assertFalse(current.isRespondingToInvite)
+        assertFalse(current.isUnmatching)
+        assertFalse(current.isBlocking)
+    }
+
+    private fun ConversationStateHolder.assertStillClosed() {
+        assertFalse(state.value.visible)
+        assertNull(state.value.detail)
+        assertNull(state.value.errorMessage)
+        assertNull(state.value.partnerInviteFeedback)
+    }
+
+    private suspend fun invitedChat(
+        repository: FakeConversationRepository,
+        viewerStatus: String = ConversationParticipantStatus.INVITED,
+        partnerInvite: PartnerChatInviteDto? = null,
+    ): ConversationStateHolder {
+        val invited =
+            if (partnerInvite == null) {
+                partnerInviteConversation(viewerStatus = viewerStatus)
+            } else {
+                partnerInviteConversation(viewerStatus = viewerStatus, partnerInvite = partnerInvite)
+            }
+        repository.conversation = invited
+        repository.detailConversation = invited
+        val stateHolder = ConversationStateHolder(repository)
+        stateHolder.openConversation(invited, viewerUserId = "viewer")
+        assertTrue(stateHolder.state.value.canRespondToPartnerInvite)
+        return stateHolder
+    }
+
+    private fun joinedAccept(): AppResult<ConversationDetailDto> =
+        AppResult.Success(
+            ConversationDetailDto(
+                conversation = partnerInviteConversation(viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = null),
+                messages = listOf(message(senderUserId = "maya")),
+            ),
+        )
+
+    @Test
+    fun aLateInviteAcceptNeverLandsOnAnotherChat() =
+        runTest {
+            // MC-4 review: every partner-invite answer lands only on the chat it was asked for.
+            val repository = FakeConversationRepository().apply { acceptResult = joinedAccept() }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateInviteAcceptFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository().apply { acceptResult = AppResult.Failure(AppError("GONE", "Gone.")) }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateInviteAcceptNeverReopensADismissedChat() =
+        runTest {
+            val repository = FakeConversationRepository().apply { acceptResult = joinedAccept() }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertStillClosed()
+        }
+
+    @Test
+    fun aLateInviteDeclineFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository =
+                FakeConversationRepository().apply { declineResult = AppResult.Failure(AppError("GONE", "Gone.")) }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.declineHold = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    // The viewer is the active third party asked to let Maya's partner in: a decline refreshes the chat.
+    private val partnerOfMayaInvite =
+        PartnerChatInviteDto(
+            inviteId = "invite-2",
+            inviterUserId = "maya",
+            invitedPartnerUserId = "maya-partner",
+            thirdPartyStatus = PartnerChatInviteStatus.PENDING,
+            partnerStatus = PartnerChatInviteStatus.PENDING,
+            createdAt = "2026-05-22T18:00:00Z",
+        )
+
+    @Test
+    fun aLateDeclineRefreshNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder =
+                invitedChat(repository, viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = partnerOfMayaInvite)
+            val hold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateDeclineRefreshNeverReopensADismissedChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder =
+                invitedChat(repository, viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = partnerOfMayaInvite)
+            val hold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertStillClosed()
+        }
+
+    @Test
+    fun aLateUnmatchFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            repository.unmatchResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.unmatchHold = hold
+            val unmatch = async { stateHolder.unmatch() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            assertFalse(unmatch.await())
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateBlockFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.blockResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.blockHold = hold
+            val block = async { stateHolder.blockParticipant() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            assertFalse(block.await())
+
+            stateHolder.assertSecondChatUntouched()
+        }
 }
 
 private class FakeConversationRepository(
@@ -1269,8 +1476,17 @@ private class FakeConversationRepository(
     val blockedTargets = mutableListOf<String>()
     var blockResult: AppResult<Unit> = AppResult.Success(Unit)
 
+    // MC-4 review: when set, the request waits for it (a slow answer the user navigates away from).
+    var blockHold: CompletableDeferred<Unit>? = null
+    var unmatchHold: CompletableDeferred<Unit>? = null
+    var acceptHold: CompletableDeferred<Unit>? = null
+    var declineHold: CompletableDeferred<Unit>? = null
+    var declineResult: AppResult<ConversationPartnerInviteResponseDto> =
+        AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
+
     override suspend fun blockUser(targetUserId: String): AppResult<Unit> {
         blockedTargets += targetUserId
+        blockHold?.await()
         return blockResult
     }
 
@@ -1288,6 +1504,7 @@ private class FakeConversationRepository(
     ): AppResult<Unit> {
         unmatchedConversationIds += conversationId
         unmatchedTargets += targetUserId
+        unmatchHold?.await()
         return unmatchResult
     }
 
@@ -1431,6 +1648,7 @@ private class FakeConversationRepository(
         conversationId: String,
         inviteId: String?,
     ): AppResult<ConversationDetailDto> {
+        acceptHold?.await()
         if (acceptResult is AppResult.Success) {
             detailConversation = (acceptResult as AppResult.Success<ConversationDetailDto>).value.conversation
         }
@@ -1440,7 +1658,10 @@ private class FakeConversationRepository(
     override suspend fun declinePartnerInvite(
         conversationId: String,
         inviteId: String?,
-    ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
+    ): AppResult<ConversationPartnerInviteResponseDto> {
+        declineHold?.await()
+        return declineResult
+    }
 
     // MC-4 review: when set, a leave waits for it (a slow leave the user navigates away from).
     var leaveHold: CompletableDeferred<Unit>? = null
