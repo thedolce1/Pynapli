@@ -48,6 +48,8 @@ internal fun FullScreenConversationHeader(
     onMetInPersonMenuOpened: () -> Unit = {},
     // Unmatch (S2-1) in the overflow menu; null hides it (no match, or the caller doesn't offer it).
     onUnmatch: (() -> Unit)? = null,
+    // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
+    safetyMenu: ConversationSafetyMenu? = null,
 ) {
     val participant = state.detail?.conversation?.primaryOtherParticipant(state.viewerUserId)
     val title = state.conversationTitle()
@@ -123,7 +125,13 @@ internal fun FullScreenConversationHeader(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            ConversationOverflowButton(menu = state.metInPersonMenuUi(), onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson, onUnmatch = onUnmatch)
+            ConversationOverflowButton(
+                menu = state.metInPersonMenuUi(),
+                onMenuOpened = onMetInPersonMenuOpened,
+                onMetInPerson = onMetInPerson,
+                onUnmatch = onUnmatch,
+                safetyMenu = safetyMenu,
+            )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
     }
@@ -234,6 +242,8 @@ internal fun ConversationHeader(
     onMetInPerson: (String) -> Unit = {},
     // Unmatch (S2-1) in the overflow menu; null hides it.
     onUnmatch: (() -> Unit)? = null,
+    // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
+    safetyMenu: ConversationSafetyMenu? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -269,7 +279,13 @@ internal fun ConversationHeader(
             }
         }
         metInPersonMenu?.let { menu ->
-            ConversationOverflowButton(menu = menu, onMenuOpened = onMetInPersonMenuOpened, onMetInPerson = onMetInPerson, onUnmatch = onUnmatch)
+            ConversationOverflowButton(
+                menu = menu,
+                onMenuOpened = onMetInPersonMenuOpened,
+                onMetInPerson = onMetInPerson,
+                onUnmatch = onUnmatch,
+                safetyMenu = safetyMenu,
+            )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
             Icon(

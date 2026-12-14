@@ -79,6 +79,49 @@ class ProfileService(
         // only for someone the server dealt to the viewer recently, solo or on their Psync deck (RecentlyDealtLookup).
         fromSwipe: Boolean = false,
     ): PublicProfileDto {
+        val profile = visiblePublicProfile(viewerUserId, targetUserId)
+        // Viewed Me (founder decision 2026-12-01): Grid, Activity and chat opens count; an open from
+        // Swipe does not, but only when the server confirms the person was dealt to the viewer
+        // (otherwise the claim is ignored and the view is recorded as before).
+        val skipView =
+            fromSwipe &&
+                profile("profile.swipeSource") {
+                    runCatching { recentlyDealtLookup?.wasRecentlyDealt(viewerUserId, targetUserId) }.getOrNull() == true
+                }
+        if (!skipView) {
+            profile("profile.activityRecord") {
+                profileViewRecorder.record(viewerUserId, targetUserId)
+            }
+        }
+        return withViewerSignals(viewerUserId, targetUserId, profile)
+    }
+
+    /**
+     * MC-2 (M14): the target's linked partner exactly as [getPublicProfile] would show it to [viewerUserId] (the
+     * same [visiblePublicProfile] call fills `linkedPartner`), or null when the profile or its partner is hidden
+     * from the viewer. No side effects: no Viewed Me, no presence. Used by "Also block {partner}".
+     */
+    suspend fun visibleLinkedPartnerUserId(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+    ): UUID? {
+        val profile =
+            try {
+                visiblePublicProfile(viewerUserId, targetUserId)
+            } catch (_: ProfileException) {
+                return null
+            }
+        return profile.linkedPartner?.userId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    }
+
+    /**
+     * Every visibility gate of the public profile and its partner mini (blocks, risk, "hide from people you know",
+     * the viewer's own hides, the partner-visibility SQL): PROFILE_NOT_FOUND, or the profile as this viewer may see it.
+     */
+    private suspend fun visiblePublicProfile(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+    ): PublicProfileDto {
         if (profile("profile.blockCheck") { blockRepository?.isBlockedEitherWay(viewerUserId, targetUserId) } == true) {
             throw ProfileException("PROFILE_NOT_FOUND")
         }
@@ -111,26 +154,20 @@ class ProfileService(
                             hiddenProfileRepository?.listHiddenProfileIds(viewerUserId).orEmpty()
                         }.contains(partnerId)
                 )
-        val profile =
-            if (partnerStripped) {
-                // Every couple signal goes with the partner: the couple badges would name the hidden link.
-                fetched.copy(linkedPartner = null, coupleVerified = false, metInPersonAsCouple = false)
-            } else {
-                fetched
-            }
-        // Viewed Me (founder decision 2026-12-01): Grid, Activity and chat opens count; an open from
-        // Swipe does not, but only when the server confirms the person was dealt to the viewer
-        // (otherwise the claim is ignored and the view is recorded as before).
-        val skipView =
-            fromSwipe &&
-                profile("profile.swipeSource") {
-                    runCatching { recentlyDealtLookup?.wasRecentlyDealt(viewerUserId, targetUserId) }.getOrNull() == true
-                }
-        if (!skipView) {
-            profile("profile.activityRecord") {
-                profileViewRecorder.record(viewerUserId, targetUserId)
-            }
+        return if (partnerStripped) {
+            // Every couple signal goes with the partner: the couple badges would name the hidden link.
+            fetched.copy(linkedPartner = null, coupleVerified = false, metInPersonAsCouple = false)
+        } else {
+            fetched
         }
+    }
+
+    // The per-viewer signals on an already visible profile: unmatch, presence, favorite, Like back.
+    private suspend fun withViewerSignals(
+        viewerUserId: UUID,
+        targetUserId: UUID,
+        profile: PublicProfileDto,
+    ): PublicProfileDto {
         val unmatched =
             profile("profile.unmatch") {
                 runCatching { unmatchLookup?.isUnmatched(viewerUserId, targetUserId) }.getOrNull() == true

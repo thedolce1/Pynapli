@@ -32,6 +32,17 @@ class ProfileDetailStateHolder(
     private val _state = MutableStateFlow(ProfileDetailUiState())
     val state: StateFlow<ProfileDetailUiState> = _state.asStateFlow()
 
+    // MC-2: the signed-in viewer's id, so Block never offers "Also block {partner}" when that partner is the viewer.
+    private var viewerUserId: () -> String? = { null }
+
+    /**
+     * Wires [viewerUserId] to the auth session, called once by the app graph. The session, not the Profile Hub's
+     * loaded `me`: that is null on a cold start or offline, which would let the dialog offer to block yourself.
+     */
+    fun bindViewer(source: () -> String?) {
+        viewerUserId = source
+    }
+
     suspend fun open(
         card: GridProfileCardUi,
         flirtSource: String? = null,
@@ -63,6 +74,7 @@ class ProfileDetailStateHolder(
                 ownPreviewPhotos = if (isOwnProfile) ownPreviewPhotos else emptyList(),
                 // Previewing yourself, everything would be "in common".
                 viewerTags = if (isOwnProfile) null else viewerTags(),
+                viewerUserId = viewerUserId(),
             )
         }
         reportedBefore?.let { _removedProfiles.tryEmit(it) }
@@ -249,6 +261,14 @@ class ProfileDetailStateHolder(
      */
     val removedProfiles: SharedFlow<String> = _removedProfiles.asSharedFlow()
 
+    /**
+     * MC-2 (M7): someone blocked outside a profile sheet (the 1:1 chat overflow) leaves the same lists a sheet
+     * block clears, through [removedProfiles].
+     */
+    fun notifyRemoved(userId: String) {
+        _removedProfiles.tryEmit(userId)
+    }
+
     /** Confirmed star/un-star events, so the Favorites view can add or drop a card without a refetch. */
     val favoriteChanges: SharedFlow<FavoriteChange> = _favoriteChanges.asSharedFlow()
 
@@ -320,9 +340,21 @@ class ProfileDetailStateHolder(
         }
     }
 
-    suspend fun blockUser(reason: String? = null) {
+    /**
+     * Blocks the person on this sheet. MC-2 (M14): with [alsoBlockLinkedPartner], also their linked partner, but
+     * only when the sheet offered it ([ProfileDetailUiState.blockPartnerOffer]); the server applies its own
+     * visibility rule again and ignores the flag for a partner the viewer can't see.
+     */
+    suspend fun blockUser(
+        reason: String? = null,
+        alsoBlockLinkedPartner: Boolean = false,
+    ) {
         val targetUserId = _state.value.profile?.userId ?: _state.value.selectedCard?.id ?: return
         if (_state.value.isBlocking) return
+        val alsoBlockedPartnerId =
+            _state.value.blockPartnerOffer
+                ?.userId
+                ?.takeIf { alsoBlockLinkedPartner }
 
         _state.update { current ->
             current.copy(
@@ -334,7 +366,7 @@ class ProfileDetailStateHolder(
             )
         }
 
-        when (val result = repository.blockUser(targetUserId, reason)) {
+        when (val result = repository.blockUser(targetUserId, reason, alsoBlockLinkedPartner = alsoBlockedPartnerId != null)) {
             is AppResult.Success -> {
                 _state.update { current ->
                     current.copy(
@@ -343,6 +375,8 @@ class ProfileDetailStateHolder(
                     )
                 }
                 _removedProfiles.tryEmit(targetUserId)
+                // The partner's tile leaves Grid/Swipe too; the server's own lists drop them on the next fetch.
+                alsoBlockedPartnerId?.let { _removedProfiles.tryEmit(it) }
             }
 
             is AppResult.Failure -> {

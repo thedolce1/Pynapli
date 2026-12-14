@@ -108,6 +108,69 @@ class BlockServiceTest {
         }
 
     @Test
+    fun alsoBlockPartnerBlocksVisibleLinkedPartnerOnly() =
+        runBlocking {
+            val blocker = UUID.fromString("00000000-0000-0000-0000-0000000000b1")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000000b2")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000000b3")
+            val repository = InMemoryBlockRepository()
+            val asked = mutableListOf<Pair<UUID, UUID>>()
+            val service =
+                BlockService(repository, visibleLinkedPartner = { viewer, of -> partner.also { asked += viewer to of } })
+
+            service.blockUser(blocker, target.toString(), reason = null)
+            assertEquals(emptyList(), asked, "no flag: the partner rule is never read")
+            assertFalse(repository.isBlockedEitherWay(blocker, partner))
+
+            val summary = service.blockUser(blocker, target.toString(), reason = null, alsoBlockLinkedPartner = true)
+
+            assertEquals(target.toString(), summary.blockedUserId)
+            assertEquals(listOf(blocker to target), asked)
+            assertTrue(repository.isBlockedEitherWay(blocker, partner))
+        }
+
+    @Test
+    fun hiddenLinkIgnoresFlag() =
+        runBlocking {
+            val blocker = UUID.fromString("00000000-0000-0000-0000-0000000000c1")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000000c2")
+            val single = UUID.fromString("00000000-0000-0000-0000-0000000000c3")
+            val repository = InMemoryBlockRepository()
+            // The rule answers null for a hidden partner and for no partner alike.
+            val service = BlockService(repository, visibleLinkedPartner = { _, _ -> null })
+
+            val hidden = service.blockUser(blocker, target.toString(), reason = "Spam", alsoBlockLinkedPartner = true)
+            val none = service.blockUser(blocker, single.toString(), reason = "Spam", alsoBlockLinkedPartner = true)
+
+            assertEquals(none.copy(blockedUserId = target.toString()), hidden)
+            assertEquals(
+                setOf(target, single),
+                service
+                    .listBlocks(blocker)
+                    .blocks
+                    .map { UUID.fromString(it.blockedUserId) }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun alsoBlockNeverBlocksTheBlockerAndFailsClosed() =
+        runBlocking {
+            val blocker = UUID.fromString("00000000-0000-0000-0000-0000000000d1")
+            val ownPartner = UUID.fromString("00000000-0000-0000-0000-0000000000d2")
+            val repository = InMemoryBlockRepository()
+            // Your own partner's profile names you as the partner.
+            BlockService(repository, visibleLinkedPartner = { viewer, _ -> viewer })
+                .blockUser(blocker, ownPartner.toString(), reason = null, alsoBlockLinkedPartner = true)
+            assertEquals(listOf(ownPartner.toString()), repository.listBlocks(blocker).map { it.blockedUserId.toString() })
+
+            val other = UUID.fromString("00000000-0000-0000-0000-0000000000d3")
+            BlockService(repository, visibleLinkedPartner = { _, _ -> error("down") })
+                .blockUser(blocker, other.toString(), reason = null, alsoBlockLinkedPartner = true)
+            assertEquals(setOf(ownPartner, other), repository.listBlockedRelatedUserIds(blocker))
+        }
+
+    @Test
     fun isBlockedEitherWayDetectsBothDirections() =
         runBlocking {
             val a = UUID.fromString("00000000-0000-0000-0000-0000000000a1")

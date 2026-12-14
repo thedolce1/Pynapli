@@ -70,7 +70,7 @@ fun ProfileDetailSheet(
     onRequestAlbum: () -> Unit,
     onViewPrivateAlbum: () -> Unit,
     onHide: () -> Unit,
-    onBlock: (reason: String?) -> Unit,
+    onBlock: (BlockChoice) -> Unit,
     onReport: (category: String, note: String?) -> Unit,
     actionMode: ProfileDetailActionMode = ProfileDetailActionMode.Grid,
     isSwipeSubmitting: Boolean = false,
@@ -150,7 +150,7 @@ internal fun ProfileDetailContent(
     onRequestAlbum: () -> Unit,
     onViewPrivateAlbum: () -> Unit,
     onHide: () -> Unit,
-    onBlock: (reason: String?) -> Unit,
+    onBlock: (BlockChoice) -> Unit,
     onReport: (category: String, note: String?) -> Unit,
     actionMode: ProfileDetailActionMode = ProfileDetailActionMode.Grid,
     isSwipeSubmitting: Boolean = false,
@@ -348,11 +348,12 @@ internal fun ProfileDetailContent(
         BlockConfirmDialog(
             displayName = displayName,
             isBlocking = state.isBlocking,
-            onConfirm = { reason ->
+            onConfirm = { choice ->
                 showBlockConfirm = false
-                onBlock(reason)
+                onBlock(choice)
             },
             onDismiss = { showBlockConfirm = false },
+            linkedPartnerName = state.blockPartnerOffer?.let { it.displayName?.takeIf(String::isNotBlank) ?: "their partner" },
         )
     }
 

@@ -579,6 +579,8 @@ private fun ColumnScope.MessagesTabContent(
             metInPersonCallbacks = conversationActions.metInPerson,
             onUnmatch = conversationActions.onUnmatch,
             onUnmatchAndReport = conversationActions.onUnmatchAndReport,
+            onBlockParticipant = conversationActions.onBlockParticipant,
+            onReportParticipant = conversationActions.onReportParticipant,
         )
     }
 

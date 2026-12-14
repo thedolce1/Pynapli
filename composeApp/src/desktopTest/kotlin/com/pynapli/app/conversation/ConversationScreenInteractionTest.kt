@@ -15,10 +15,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
+import com.pynapli.app.profile.BlockDialogTestTags
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.MessageDto
+import com.pynapli.shared.network.dto.ReportCategory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -166,6 +168,89 @@ class ConversationScreenInteractionTest {
             onNodeWithText("Delete").performClick()
             assertEquals(listOf("mine-1"), deleted)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun directOverflowOffersBlockAndReport() =
+        runComposeUiTest {
+            var blocks = 0
+            val reports = mutableListOf<String>()
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = safetyState(kind = "direct"),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onBlockParticipant = { blocks += 1 },
+                            onReportParticipant = { reports += it },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.blockMenuItem).performClick()
+            onNodeWithText("Block Mira?").assertExists()
+            // The chat has no profile loaded, so it never offers to block a partner.
+            onNodeWithTag(BlockDialogTestTags.alsoBlockPartner).assertDoesNotExist()
+            assertEquals(0, blocks, "nothing is blocked before confirming")
+            onNodeWithText("Block").performClick()
+            assertEquals(1, blocks)
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.reportMenuItem).performClick()
+            onNodeWithText("Report Mira").assertExists()
+            onNodeWithText("Spam or fake profile").performClick()
+            onNodeWithText("Submit").performClick()
+            assertEquals(listOf(ReportCategory.SPAM_OR_FAKE_PROFILE), reports)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun groupOverflowHasNoBlockOrReport() =
+        runComposeUiTest {
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = safetyState(kind = "group"),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onBlockParticipant = {},
+                            onReportParticipant = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.blockMenuItem).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.reportMenuItem).assertDoesNotExist()
+        }
+
+    private fun safetyState(kind: String) =
+        ConversationUiState(
+            viewerUserId = "viewer",
+            detail =
+                ConversationDetailDto(
+                    conversation =
+                        ConversationDto(
+                            conversationId = "conversation-1",
+                            kind = kind,
+                            origin = "grid",
+                            participants = listOf(ConversationParticipantDto("viewer", "You"), ConversationParticipantDto("mira", "Mira")),
+                            unreadCount = 0,
+                            updatedAt = "2026-04-24T18:10:00Z",
+                        ),
+                    messages = emptyList(),
+                ),
+            metInPersonOffers = emptyList(),
+        )
 }
 
 private fun ImageBitmap.assertConversationVisualSignature() {

@@ -3,6 +3,7 @@ package com.pynapli.app.conversation
 import androidx.compose.runtime.Immutable
 import com.pynapli.app.grid.GridProfileCardUi
 import com.pynapli.shared.network.dto.ConversationDetailDto
+import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.MESSAGE_BODY_MAX_LENGTH
 import com.pynapli.shared.network.dto.MetInPersonOfferDto
@@ -29,6 +30,8 @@ data class ConversationUiState(
     val isLeaving: Boolean = false,
     // Unmatch in flight (S2-1).
     val isUnmatching: Boolean = false,
+    // MC-2 (M7): Block from the 1:1 overflow menu in flight.
+    val isBlocking: Boolean = false,
     val isSettingExpiry: Boolean = false,
     val isSendingPhoto: Boolean = false,
     val isLoadingOlder: Boolean = false,
@@ -99,4 +102,19 @@ data class ConversationUiState(
                 !isRespondingToInvite &&
                 !isLeaving &&
                 isDeletingMessageIds.isEmpty()
+
+    /**
+     * MC-2 (M7): the other person in a 1:1 chat, whom the overflow menu offers to block or report. Null for a group
+     * (its members are reached from their profiles), for an invited viewer, while nothing is loaded, without a known
+     * viewer, and unless exactly one other seat is in the chat at all (an invited partner never makes it ambiguous,
+     * so Block can't land on the viewer's own partner).
+     */
+    val directCounterpart: ConversationParticipantDto?
+        get() {
+            val conversation = detail?.conversation ?: return null
+            val viewer = viewerUserId ?: return null
+            if (conversation.kind == "group" || isViewerInvited) return null
+            val others = conversation.participants.filter { it.userId != viewer && it.status in visibleConversationParticipantStatuses }
+            return others.singleOrNull()?.takeIf { it.status == ConversationParticipantStatus.ACTIVE }
+        }
 }

@@ -117,7 +117,7 @@ The options as they were put:
 - **The private 1:1 beside the couple group stays allowed.** Each person keeps their own chats, as the product spec says. Documented.
 - **Psync-group approvals: every active participant must approve a fourth person,** not just any one of them. This is a consent fix, made under the "no silent adds" rule. **Built in RT-1** (V165).
 - **An invite refused because the partner and the target are unmatched** is documented as an inference (as the block case already is). A redesign isn't worth it.
-- **"Block both partners"** is a feature for the Messages comb, not this pass.
+- **"Block both partners"** is a feature for the Messages comb, not this pass. **Done in MC-2 (M14, 2026-12-13):** an opt-in "Also block {partner}" tick, off by default, shown only for a partner the blocker can see; the server re-checks with the profile's own partner-visibility rule and ignores the flag silently otherwise (MESSAGING_SPEC "Blocking").
 
 ## Proposed slices
 

@@ -189,7 +189,7 @@ fun GridProfileBrowser(
                     scope.launch { conversationStateHolder.openDirect(card = card, viewerUserId = viewerUserId) }
                 }
             },
-            onBlock = { reason -> scope.launch { profileDetailStateHolder.blockUser(reason) } },
+            onBlock = { choice -> scope.launch { profileDetailStateHolder.blockUser(choice.reason, choice.alsoBlockLinkedPartner) } },
             onHide = { scope.launch { profileDetailStateHolder.hideProfile() } },
             onReportAlbum = { albumId, category -> scope.launch { profileDetailStateHolder.submitAlbumReport(albumId, category) } },
             onReport = { category, note -> scope.launch { profileDetailStateHolder.submitReport(category, note) } },

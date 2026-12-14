@@ -46,6 +46,7 @@ class SamplePublicProfileRepository : PublicProfileRepository {
     override suspend fun blockUser(
         userId: String,
         reason: String?,
+        alsoBlockLinkedPartner: Boolean,
     ): AppResult<BlockSummaryDto> =
         AppResult.Success(
             BlockSummaryDto(

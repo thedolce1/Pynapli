@@ -1,5 +1,7 @@
 package com.pynapli.app.design
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -32,11 +34,22 @@ fun PynapliConfirmDialog(
     // An optional second action next to Cancel (e.g. "Unmatch and report"); disabled while busy.
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    // Optional controls under the body (e.g. Block's "Also block {partner}" tick).
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(body) },
+        text = {
+            if (extraContent == null) {
+                Text(body)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(body)
+                    extraContent()
+                }
+            }
+        },
         confirmButton = {
             Button(
                 onClick = onConfirm,

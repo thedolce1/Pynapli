@@ -62,6 +62,51 @@ internal fun Connection.lockActiveLinkBetween(
         statement.executeQuery().use { rs -> rs.next() }
     }
 
+/**
+ * MC-2 (M14): one statement locks, FOR UPDATE and in id order, every active link row of [userId] (what
+ * [severActiveLink] would lock) together with the active link between [userIdA] and [userIdB]; returns whether
+ * that second link exists. Two transactions that each need both sets (two couples blocking each other with
+ * "Also block {partner}") take them in the same order, so neither waits on a row the other already holds while
+ * holding one it wants. Later [severActiveLink] / [lockActiveLinkBetween] calls in the same transaction find the
+ * rows already held. Must run inside a transaction.
+ */
+internal fun Connection.lockActiveLinksOfAndBetween(
+    userId: UUID,
+    userIdA: UUID,
+    userIdB: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT id, user_id, linked_user_id
+        FROM user_profile_links
+        WHERE status = 'active'
+          AND unlinked_at IS NULL
+          AND (
+              user_id = ? OR linked_user_id = ?
+              OR (user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?)
+          )
+        ORDER BY id
+        FOR UPDATE
+        """.trimIndent(),
+    ).use { statement ->
+        check(!autoCommit) { "lockActiveLinksOfAndBetween needs an open transaction" }
+        statement.setObject(1, userId)
+        statement.setObject(2, userId)
+        statement.setObject(3, userIdA)
+        statement.setObject(4, userIdB)
+        statement.setObject(5, userIdB)
+        statement.setObject(6, userIdA)
+        statement.executeQuery().use { rs ->
+            var linked = false
+            while (rs.next()) {
+                val rowUser = rs.getObject("user_id", UUID::class.java)
+                val rowLinked = rs.getObject("linked_user_id", UUID::class.java)
+                if ((rowUser == userIdA && rowLinked == userIdB) || (rowUser == userIdB && rowLinked == userIdA)) linked = true
+            }
+            linked
+        }
+    }
+
 /** SEC-7 (#5): the link row [linkId] is still active, read FOR SHARE (see [lockActiveLinkBetween]). */
 internal fun Connection.lockActiveLinkById(linkId: UUID): Boolean =
     prepareStatement(
@@ -103,6 +148,33 @@ internal fun Connection.endPendingLinkInvitesBetween(
         statement.setObject(3, userIdB)
         statement.setObject(4, userIdA)
         statement.executeUpdate()
+    }
+}
+
+/**
+ * MC-2 (M14): locks, without changing them, the pending link invites between [userIdA] and [userIdB], in id
+ * order. A flagged block takes these before its link locks, so a plain block by the partner (which ends those
+ * invites first, then locks its own links) can't wait on it from the other side (40P01).
+ */
+internal fun Connection.lockPendingLinkInvitesBetween(
+    userIdA: UUID,
+    userIdB: UUID,
+) {
+    prepareStatement(
+        """
+        SELECT id FROM user_profile_links
+        WHERE status = 'pending'
+          AND unlinked_at IS NULL
+          AND ((user_id = ? AND linked_user_id = ?) OR (user_id = ? AND linked_user_id = ?))
+        ORDER BY id
+        FOR UPDATE
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, userIdA)
+        statement.setObject(2, userIdB)
+        statement.setObject(3, userIdB)
+        statement.setObject(4, userIdA)
+        statement.executeQuery().use { rows -> while (rows.next()) Unit }
     }
 }
 

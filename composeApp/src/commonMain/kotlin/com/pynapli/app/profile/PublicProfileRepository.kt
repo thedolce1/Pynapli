@@ -26,9 +26,11 @@ interface PublicProfileRepository {
 
     suspend fun loadPrivateAlbum(userId: String): AppResult<List<MediaAlbumItemUi>>
 
+    // MC-2: [alsoBlockLinkedPartner] asks the server to block the visible linked partner too (it decides).
     suspend fun blockUser(
         userId: String,
         reason: String?,
+        alsoBlockLinkedPartner: Boolean = false,
     ): AppResult<BlockSummaryDto>
 
     suspend fun hideProfile(userId: String): AppResult<HiddenProfileSummaryDto>

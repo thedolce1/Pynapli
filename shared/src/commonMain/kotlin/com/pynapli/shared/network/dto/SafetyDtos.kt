@@ -38,6 +38,9 @@ object ReportCategory {
 @Serializable
 data class BlockUserRequestDto(
     val reason: String? = null,
+    // MC-2: also block the target's linked partner, only when the server would show that partner to the
+    // blocker on the target's profile; otherwise ignored with the same answer (never reveals a hidden link).
+    val alsoBlockLinkedPartner: Boolean = false,
 )
 
 @Serializable

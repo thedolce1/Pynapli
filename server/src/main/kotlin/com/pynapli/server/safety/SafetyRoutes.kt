@@ -37,7 +37,7 @@ fun Application.configureSafetyRoutes(
             val user = call.authenticatedUser(authService)
             val targetUserId = call.parameters["userId"] ?: throw SafetyException("INVALID_BLOCK_TARGET")
             val request = call.receiveNullable<BlockUserRequestDto>() ?: BlockUserRequestDto()
-            call.respond(blockService.blockUser(user.id, targetUserId, request.reason))
+            call.respond(blockService.blockUser(user.id, targetUserId, request.reason, request.alsoBlockLinkedPartner))
         }
 
         delete("/v1/blocks/{userId}") {
