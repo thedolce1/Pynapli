@@ -128,8 +128,7 @@ internal fun java.sql.Connection.spentOwnViewOncePhotoIds(
 }
 
 /** MC-VO: this record with the sender's "Opened" set when [spent] ([spentOwnViewOncePhotoIds]) holds it. */
-internal fun MessageRecord.withOwnViewOnceSpendFrom(spent: Set<UUID>): MessageRecord =
-    if (messageId in spent) copy(viewOnceAllOpened = true) else this
+internal fun MessageRecord.withOwnViewOnceSpendFrom(spent: Set<UUID>): MessageRecord = if (messageId in spent) copy(viewOnceAllOpened = true) else this
 
 /** MC-VO: [viewerUserId]'s own live view-once photo that the SQL flag still reads as not opened by everyone. */
 internal fun MessageRecord.needsOwnViewOnceRecheck(viewerUserId: UUID): Boolean = viewOnce && !viewOnceAllOpened && senderUserId == viewerUserId && deletedAt == null
