@@ -2,10 +2,13 @@ package com.pynapli.app.conversation
 
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
+import com.pynapli.shared.network.dto.ConversationParticipantDto
+import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.MessageType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class ConversationThreadRowsTest {
     @Test
@@ -70,6 +73,24 @@ class ConversationThreadRowsTest {
 
         assertEquals(listOf("m1", "m3", "m5", "m7", "m8"), labelled(messages.toThreadRows("viewer", isGroup = true)))
         assertEquals(emptyList<String>(), labelled(messages.toThreadRows("viewer", isGroup = false)))
+    }
+
+    // MC-3 (M7): a 1:1 header opens the single active other person, even beside a pending partner invite; a
+    // group header opens nobody directly (it lists its members).
+    @Test
+    fun primaryOtherParticipantIsTheActiveOtherOfADirectChatAndNullForAGroup() {
+        val participants =
+            listOf(
+                ConversationParticipantDto("viewer", "You"),
+                ConversationParticipantDto("mira", "Mira"),
+                ConversationParticipantDto("partner", "Partner", status = ConversationParticipantStatus.INVITED),
+            )
+        val direct = conversation().copy(participants = participants)
+
+        assertEquals("mira", direct.primaryOtherParticipant("viewer")?.userId)
+        assertEquals("viewer", direct.primaryOtherParticipant("mira")?.userId)
+        assertNull(direct.primaryOtherParticipant("partner"))
+        assertNull(direct.copy(kind = "group").primaryOtherParticipant("viewer"))
     }
 }
 
