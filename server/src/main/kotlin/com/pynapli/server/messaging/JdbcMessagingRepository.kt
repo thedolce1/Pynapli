@@ -19,7 +19,8 @@ class JdbcMessagingRepository(
         userId: UUID,
         limit: Int,
         after: ConversationPageCursor?,
-    ): List<ConversationRecord> = dataSource.listMessagingConversations(userId, limit, after, tokenFor(userId))
+    ): List<ConversationRecord> =
+        dataSource.listMessagingConversations(userId, limit, after, tokenFor(userId)).map { it.withOwnViewOnceSpendOfLast(userId) }
 
     override suspend fun getOrCreateDirectConversation(
         viewerUserId: UUID,
@@ -32,7 +33,7 @@ class JdbcMessagingRepository(
             targetUserId = targetUserId,
             origin = origin,
             conversationIdFactory = conversationIdFactory,
-        )
+        )?.withOwnViewOnceSpendOfLast(viewerUserId)
 
     override suspend fun openPsyncGroupConversation(
         userA: UUID,
@@ -68,13 +69,13 @@ class JdbcMessagingRepository(
             limit = limit,
             before = before,
             viewerContactToken = tokenFor(userId),
-            tokens = contactBlockTokens,
-        )
+        )?.withOwnViewOnceSpend(userId)
 
     override suspend fun markConversationRead(
         userId: UUID,
         conversationId: UUID,
-    ): ConversationRecord? = dataSource.markMessagingConversationRead(userId, conversationId, tokenFor(userId))
+    ): ConversationRecord? =
+        dataSource.markMessagingConversationRead(userId, conversationId, tokenFor(userId))?.withOwnViewOnceSpendOfLast(userId)
 
     override suspend fun sendMessage(
         userId: UUID,
@@ -95,7 +96,7 @@ class JdbcMessagingRepository(
             safetyReason = safetyReason,
             clientIdempotencyKey = clientIdempotencyKey,
             messageIdFactory = messageIdFactory,
-        )
+        ).withOwnViewOnceSpend(userId)
 
     override suspend fun deleteOwnMessage(
         userId: UUID,
@@ -125,17 +126,23 @@ class JdbcMessagingRepository(
         conversationId: UUID,
         partnerUserId: UUID,
     ): PartnerInviteResult =
-        dataSource.inviteLinkedMessagingPartner(
-            inviterUserId = inviterUserId,
-            conversationId = conversationId,
-            partnerUserId = partnerUserId,
-        )
+        when (
+            val result =
+                dataSource.inviteLinkedMessagingPartner(
+                    inviterUserId = inviterUserId,
+                    conversationId = conversationId,
+                    partnerUserId = partnerUserId,
+                )
+        ) {
+            is PartnerInviteResult.Invited -> result.copy(conversation = result.conversation.withOwnViewOnceSpendOfLast(inviterUserId))
+            else -> result
+        }
 
     override suspend fun acceptPartnerInvite(
         userId: UUID,
         conversationId: UUID,
         inviteId: UUID?,
-    ): ConversationDetailRecord? = dataSource.acceptMessagingPartnerInvite(userId, conversationId, inviteId)
+    ): ConversationDetailRecord? = dataSource.acceptMessagingPartnerInvite(userId, conversationId, inviteId)?.withOwnViewOnceSpend(userId)
 
     override suspend fun declinePartnerInvite(
         userId: UUID,
@@ -187,7 +194,7 @@ class JdbcMessagingRepository(
             clientIdempotencyKey = clientIdempotencyKey,
             messageIdFactory = messageIdFactory,
             viewOnce = viewOnce,
-        )
+        ).withOwnViewOnceSpend(userId)
 
     override suspend fun isMediaAssetAlreadySent(
         userId: UUID,
@@ -199,7 +206,7 @@ class JdbcMessagingRepository(
     override suspend fun recordMediaReveal(
         userId: UUID,
         messageId: UUID,
-    ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId)
+    ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId).withOwnViewOnceSpend(userId)
 
     override suspend fun findViewOnceOpenTarget(
         userId: UUID,
@@ -234,4 +241,32 @@ class JdbcMessagingRepository(
                     statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
                 }
         }
+
+    // MC-VO: the one place the sender's hide-aware "Opened" ([withViewOnceSpendOfOwnPhotos]) is applied: every
+    // record this repository returns goes through these, so the thread, the inbox's last message, single-message
+    // reads and replayed sends agree. A record that is not the viewer's own outstanding view-once photo costs nothing.
+    private suspend fun MessageRecord?.withOwnViewOnceSpend(viewerUserId: UUID): MessageRecord? {
+        val message = this ?: return null
+        if (!message.needsOwnViewOnceRecheck(viewerUserId)) return message
+        return dataSource.withConnection { connection ->
+            connection.withViewOnceSpendOfOwnPhotos(viewerUserId, listOf(message), contactBlockTokens).single()
+        }
+    }
+
+    private suspend fun ConversationRecord.withOwnViewOnceSpendOfLast(viewerUserId: UUID): ConversationRecord =
+        if (lastMessage?.needsOwnViewOnceRecheck(viewerUserId) == true) {
+            copy(lastMessage = lastMessage.withOwnViewOnceSpend(viewerUserId))
+        } else {
+            this
+        }
+
+    private suspend fun ConversationDetailRecord.withOwnViewOnceSpend(viewerUserId: UUID): ConversationDetailRecord {
+        val checkedConversation = conversation.withOwnViewOnceSpendOfLast(viewerUserId)
+        if (messages.none { it.needsOwnViewOnceRecheck(viewerUserId) }) return copy(conversation = checkedConversation)
+        val checkedMessages =
+            dataSource.withConnection { connection ->
+                connection.withViewOnceSpendOfOwnPhotos(viewerUserId, messages, contactBlockTokens)
+            }
+        return copy(conversation = checkedConversation, messages = checkedMessages)
+    }
 }

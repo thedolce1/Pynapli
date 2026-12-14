@@ -270,7 +270,9 @@ internal fun Connection.spentViewOnceAssetId(
  * MC-VO: soft-deletes the asset of every live view-once photo in [conversationId] that is now spent. Run when
  * eligibility shrinks without an open (a participant leaves: the thread's Leave, or the unmatch transaction making
  * one of the pair leave), in that transaction and under its [lockConversationRow], so a photo whose last
- * outstanding recipient walked out is never left "Opened" with its bytes kept. Returns assets soft-deleted.
+ * outstanding recipient walked out is never left "Opened" with its bytes kept. DataRetentionService's sweep runs
+ * it too, under the same lock, for every other shrink (the sender later hiding from the last one outstanding).
+ * Returns assets soft-deleted.
  */
 internal fun Connection.softDeleteSpentViewOnceAssetsIn(
     conversationId: UUID,

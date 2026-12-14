@@ -28,8 +28,6 @@ internal suspend fun DataSource.getMessagingConversationDetail(
     limit: Int,
     before: MessagePageCursor?,
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
-    // MC-VO: who a sender hides from, for the sender's "Opened" (see [withViewOnceSpendOfOwnPhotos]).
-    tokens: ContactBlockTokens? = null,
 ): ConversationDetailRecord? =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -37,7 +35,7 @@ internal suspend fun DataSource.getMessagingConversationDetail(
             val page = connection.loadMessages(userId, conversationId, limit, before, viewerContactToken)
             ConversationDetailRecord(
                 conversation = conversation,
-                messages = connection.withViewOnceSpendOfOwnPhotos(userId, page.messages, tokens),
+                messages = page.messages,
                 nextCursor = page.nextCursor,
             )
         }
@@ -108,8 +106,9 @@ internal suspend fun DataSource.getActiveLinkedPartnerUserId(userId: UUID): UUID
  * MC-VO: the sender's "Opened" on their own view-once photos in [messages]. The SQL flag ([VIEW_ONCE_ALL_OPENED])
  * counts everyone who could read the photo; one the sender hides from ("Hide from people you know") is never shown
  * it, so they never open it and the photo would read "Sent" for good. Only the sender's own photos the SQL still
- * reads as outstanding are re-checked with [spentViewOnceAssetId]'s hide-aware rule, so a thread with none costs
- * nothing extra. Without [tokens] the SQL flag stands.
+ * reads as outstanding ([needsOwnViewOnceRecheck]) are re-checked with [spentViewOnceAssetId]'s hide-aware rule,
+ * so a page with none costs nothing extra. Without [tokens] the SQL flag stands. JdbcMessagingRepository applies
+ * it to every record it returns (thread, inbox last message, single-message reads, replays), so all paths agree.
  */
 internal fun java.sql.Connection.withViewOnceSpendOfOwnPhotos(
     viewerUserId: UUID,
@@ -118,15 +117,14 @@ internal fun java.sql.Connection.withViewOnceSpendOfOwnPhotos(
 ): List<MessageRecord> {
     if (tokens == null) return messages
     return messages.map { message ->
-        val recheck =
-            message.viewOnce &&
-                !message.viewOnceAllOpened &&
-                message.senderUserId == viewerUserId &&
-                message.deletedAt == null
-        if (recheck && spentViewOnceAssetId(message.messageId, tokens) != null) {
+        if (message.needsOwnViewOnceRecheck(viewerUserId) && spentViewOnceAssetId(message.messageId, tokens) != null) {
             message.copy(viewOnceAllOpened = true)
         } else {
             message
         }
     }
 }
+
+/** MC-VO: [viewerUserId]'s own live view-once photo that the SQL flag still reads as not opened by everyone. */
+internal fun MessageRecord.needsOwnViewOnceRecheck(viewerUserId: UUID): Boolean =
+    viewOnce && !viewOnceAllOpened && senderUserId == viewerUserId && deletedAt == null

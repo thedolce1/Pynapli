@@ -9,6 +9,7 @@ import com.pynapli.server.media.MediaObjectMissingException
 import com.pynapli.server.media.MediaObjectStore
 import com.pynapli.server.media.MediaServiceMessageMediaGateway
 import com.pynapli.server.media.StaticMediaUploadSigner
+import com.pynapli.server.retention.DataRetentionService
 import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.swipe.UnmatchLookup
 import com.pynapli.server.testsupport.PynapliTestDatabase
@@ -58,11 +59,12 @@ class ViewOncePhotoIntegrationTest {
     private val sender = UUID.fromString("00000000-0000-0000-0000-00000000f0a1")
     private val recipient = UUID.fromString("00000000-0000-0000-0000-00000000f0a2")
     private val partner = UUID.fromString("00000000-0000-0000-0000-00000000f0a3")
+    private val other = UUID.fromString("00000000-0000-0000-0000-00000000f0a4")
 
     @BeforeTest
     fun reset() {
         PynapliTestDatabase.reset()
-        listOf(sender to "Sender", recipient to "Recipient", partner to "Partner").forEach { (id, name) ->
+        listOf(sender to "Sender", recipient to "Recipient", partner to "Partner", other to "Other").forEach { (id, name) ->
             dataSource.insertUserWithProfile(id, name)
         }
     }
@@ -386,6 +388,85 @@ class ViewOncePhotoIntegrationTest {
         }
 
     @Test
+    fun aLaterHideFromTheLastOutstandingMemberIsSpentByTheRetentionSweep() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            seatPartner(chat)
+            val asset = storedAsset()
+            val sent = sendViewOnce(service, chat, asset)
+            service.openViewOncePhoto(recipient, sent)
+            assertNull(dataSource.assetDeletedAt(asset), "the partner has not opened it yet")
+
+            // The sender hides from the partner afterwards: the partner can never open it now.
+            hide(blocker = sender, target = partner)
+            assertTrue(service.getConversationDetail(sender, chat).messages.single { it.messageId == sent }.viewOnceOpened)
+            assertNull(dataSource.assetDeletedAt(asset), "no open or leave ran, so nothing spent it yet")
+
+            assertEquals(1, retention().runOnce().spentViewOncePhotos)
+            assertNotNull(dataSource.assetDeletedAt(asset), "the sweep spends it: \"Opened\" never keeps the bytes")
+            assertEquals(0, retention().runOnce().spentViewOncePhotos, "idempotent")
+        }
+
+    @Test
+    fun theRetentionSweepPagesPastPhotosStillWaitedOnAndSkipsUnopenedOnes() =
+        runBlocking<Unit> {
+            val service = service()
+            // Waited on: the recipient opened it, the partner has not (and is not hidden).
+            val waitedChat = chat()
+            seatPartner(waitedChat)
+            val waitedAsset = storedAsset()
+            service.openViewOncePhoto(recipient, sendViewOnce(service, waitedChat, waitedAsset))
+            // Nobody opened it.
+            val unopenedAsset = storedAsset()
+            sendViewOnce(service, waitedChat, unopenedAsset)
+            // Spent with its asset still live (as a photo spent before the sweep existed would be).
+            val spentChat = assertNotNull(repository().getOrCreateDirectConversation(sender, other, origin = "grid")).conversationId
+            val spentAsset = storedAsset()
+            val spent = sendViewOnce(service, "$spentChat", spentAsset)
+            service.openViewOncePhoto(other, spent)
+            dataSource.exec("UPDATE media_assets SET deleted_at = NULL WHERE id = ?", spentAsset)
+
+            // One conversation per page, whichever id sorts first: the sweep pages past the waited-on one.
+            val swept = retention(batchSize = 1).runOnce().spentViewOncePhotos
+
+            assertEquals(1, swept)
+            assertNotNull(dataSource.assetDeletedAt(spentAsset))
+            assertNull(dataSource.assetDeletedAt(waitedAsset), "the partner can still open it")
+            assertNull(dataSource.assetDeletedAt(unopenedAsset), "nobody opened it")
+        }
+
+    @Test
+    fun everyReadPathAgreesOnOpenedWhenTheSenderHidesFromAMember() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            seatPartner(chat)
+            val request = SendMediaMessageRequestDto(mediaAssetId = "${storedAsset()}", clientIdempotencyKey = "vo-hidden", viewOnce = true)
+            val sent = service.sendMediaMessage(sender, chat, request).messageId
+            hide(blocker = sender, target = partner)
+            service.openViewOncePhoto(recipient, sent)
+
+            val thread = service.getConversationDetail(sender, chat)
+            assertTrue(thread.messages.single { it.messageId == sent }.viewOnceOpened, "thread")
+            assertEquals(true, thread.conversation.lastMessage?.viewOnceOpened, "the thread's own conversation row")
+            val inbox =
+                service
+                    .listConversations(sender)
+                    .items
+                    .single { it.conversationId == chat }
+            assertEquals(sent, inbox.lastMessage?.messageId)
+            assertEquals(true, inbox.lastMessage?.viewOnceOpened, "inbox last message")
+            val replay = service.sendMediaMessage(sender, chat, request)
+            assertEquals(sent, replay.messageId)
+            assertTrue(replay.viewOnceOpened, "a replayed send")
+            val single = assertNotNull(repository().recordMediaReveal(sender, UUID.fromString(sent)))
+            assertTrue(single.viewOnceAllOpened, "a single-message read")
+            val read = assertNotNull(repository().markConversationRead(sender, UUID.fromString(chat)))
+            assertEquals(true, read.lastMessage?.viewOnceAllOpened, "the read mark's conversation")
+        }
+
+    @Test
     fun aLeaveBeforeAnyOpenSpendsNothing() =
         runBlocking<Unit> {
             val service = service()
@@ -507,6 +588,15 @@ class ViewOncePhotoIntegrationTest {
     private fun repository(): JdbcMessagingRepository =
         JdbcMessagingRepository(
             dataSource,
+            contactBlockTokens =
+                com.pynapli.server.contactblocks.ContactBlockTokens
+                    .localDevelopment(),
+        )
+
+    private fun retention(batchSize: Int = 500): DataRetentionService =
+        DataRetentionService(
+            dataSource,
+            batchSize = batchSize,
             contactBlockTokens =
                 com.pynapli.server.contactblocks.ContactBlockTokens
                     .localDevelopment(),
