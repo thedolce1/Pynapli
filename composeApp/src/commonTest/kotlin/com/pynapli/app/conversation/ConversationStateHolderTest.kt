@@ -1440,15 +1440,13 @@ private fun partnerInviteConversation(
         partnerInvite = partnerInvite,
     )
 
-private fun delta(type: String): MessageDeltaDto =
-    MessageDeltaDto(type = type, conversationId = "conversation-1", occurredAt = "2026-05-22T18:01:00Z")
+private fun delta(type: String): MessageDeltaDto = MessageDeltaDto(type = type, conversationId = "conversation-1", occurredAt = "2026-05-22T18:01:00Z")
 
 /** The inbox side of a realtime delta: [conversations] on every fetch. */
 private class EmptyInbox(
     private val conversations: List<ConversationDto> = emptyList(),
 ) : MessagesRepository {
-    override suspend fun listConversations(): AppResult<ConversationListResponseDto> =
-        AppResult.Success(ConversationListResponseDto(items = conversations))
+    override suspend fun listConversations(): AppResult<ConversationListResponseDto> = AppResult.Success(ConversationListResponseDto(items = conversations))
 
     override suspend fun acceptPartnerInvite(
         conversationId: String,

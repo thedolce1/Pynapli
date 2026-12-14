@@ -142,8 +142,7 @@ class FirstGridMessagePolicyIntegrationTest {
             connection
                 .prepareStatement(
                     "UPDATE discovery_settings SET allow_grid_messages = false, grid_message_policy = 'no_one' WHERE user_id = ?",
-                )
-                .use { statement ->
+                ).use { statement ->
                     statement.setObject(1, sam)
                     statement.executeUpdate()
                 }
