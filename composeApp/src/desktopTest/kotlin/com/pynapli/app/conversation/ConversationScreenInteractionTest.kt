@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +20,7 @@ import com.pynapli.app.profile.BlockDialogTestTags
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
+import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.ReportCategory
 import kotlin.test.Test
@@ -232,6 +234,180 @@ class ConversationScreenInteractionTest {
             onNodeWithTag(ConversationTestTags.blockMenuItem).assertDoesNotExist()
             onNodeWithTag(ConversationTestTags.reportMenuItem).assertDoesNotExist()
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun groupShowsSenderNames() =
+        runComposeUiTest {
+            val messages =
+                listOf(
+                    groupMessage("g1", "mira", "Hey both"),
+                    groupMessage("g2", "mira", "Still on for Friday?"),
+                    groupMessage("g3", "viewer", "Yes!"),
+                    groupMessage("g4", "alex", "Count us in"),
+                )
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = groupState(messages = messages),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(ConversationTestTags.senderLabel("g1")).assertTextEquals("Mira")
+            onNodeWithTag(ConversationTestTags.senderLabel("g2")).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.senderLabel("g3")).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.senderLabel("g4")).assertTextEquals("Alex")
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun groupOverflowOffersLeaveOnFullScreen() =
+        runComposeUiTest {
+            var leaves = 0
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = groupState(),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onLeaveConversation = { leaves += 1 },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.leaveMenuItem).performClick()
+            onNodeWithText("Leave this chat?").assertExists()
+            assertEquals(0, leaves, "nothing happens before confirming")
+            onNodeWithText("Cancel").performClick()
+            assertEquals(0, leaves)
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.leaveMenuItem).performClick()
+            onNodeWithText("Leave").performClick()
+            assertEquals(1, leaves)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun leaveIsNotOfferedForADirectChat() = assertNoLeaveItem(safetyState(kind = "direct"))
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun leaveIsNotOfferedToAnInvitedViewer() = assertNoLeaveItem(groupState(viewerStatus = ConversationParticipantStatus.INVITED))
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun assertNoLeaveItem(state: ConversationUiState) =
+        runComposeUiTest {
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = state,
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onLeaveConversation = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.leaveMenuItem).assertDoesNotExist()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun groupHeaderOpensMemberListEachWithProfile() =
+        runComposeUiTest {
+            val opened = mutableListOf<String>()
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = groupState(),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onOpenParticipantProfile = { opened += it.userId },
+                        )
+                    }
+                }
+            }
+
+            // A group has no single presence line, and its header never opens one member's profile directly.
+            onNodeWithText("Active recently").assertDoesNotExist()
+            onNodeWithText("Online").assertDoesNotExist()
+            onNodeWithContentDescription("People in this chat").performClick()
+            assertTrue(opened.isEmpty())
+            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertExists()
+            onNodeWithTag(ConversationTestTags.groupMember("mira")).assertExists()
+            onNodeWithTag(ConversationTestTags.groupMember("alex")).assertExists()
+            // Never the viewer, a member who left, or one only invited.
+            onNodeWithTag(ConversationTestTags.groupMember("viewer")).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.groupMember("sam")).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.groupMember("jo")).assertDoesNotExist()
+
+            onNodeWithTag(ConversationTestTags.groupMember("alex")).performClick()
+            assertEquals(listOf("alex"), opened)
+            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+        }
+
+    private fun groupMessage(
+        messageId: String,
+        sender: String,
+        body: String,
+    ) = MessageDto(
+        messageId = messageId,
+        conversationId = "group-1",
+        senderUserId = sender,
+        body = body,
+        createdAt = "2026-04-24T18:02:00Z",
+        status = "visible",
+        deliveryStatus = "sent",
+    )
+
+    private fun groupState(
+        messages: List<MessageDto> = emptyList(),
+        viewerStatus: String = ConversationParticipantStatus.ACTIVE,
+    ) = ConversationUiState(
+        viewerUserId = "viewer",
+        detail =
+            ConversationDetailDto(
+                conversation =
+                    ConversationDto(
+                        conversationId = "group-1",
+                        kind = "group",
+                        origin = "grid",
+                        participants =
+                            listOf(
+                                ConversationParticipantDto("viewer", "You", status = viewerStatus),
+                                ConversationParticipantDto("mira", "Mira"),
+                                ConversationParticipantDto("alex", "Alex"),
+                                ConversationParticipantDto("sam", "Sam", status = ConversationParticipantStatus.LEFT),
+                                ConversationParticipantDto("jo", "Jo", status = ConversationParticipantStatus.INVITED),
+                            ),
+                        unreadCount = 0,
+                        updatedAt = "2026-04-24T18:10:00Z",
+                    ),
+                messages = messages,
+            ),
+        metInPersonOffers = emptyList(),
+    )
 
     private fun safetyState(kind: String) =
         ConversationUiState(

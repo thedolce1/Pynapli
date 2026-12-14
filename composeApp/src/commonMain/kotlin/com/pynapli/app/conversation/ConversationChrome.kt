@@ -35,6 +35,7 @@ import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.filled.Close
+import com.pynapli.app.design.icons.filled.People
 import com.pynapli.app.design.icons.filled.Person
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
@@ -50,8 +51,15 @@ internal fun FullScreenConversationHeader(
     onUnmatch: (() -> Unit)? = null,
     // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
     safetyMenu: ConversationSafetyMenu? = null,
+    // MC-3 (M4): "Leave chat" for a group in the overflow menu; null hides it.
+    onLeave: (() -> Unit)? = null,
+    // MC-3 (M7): a group's member sheet (rememberGroupMembersAction); null for a 1:1 or with nobody to list.
+    onOpenGroupMembers: (() -> Unit)? = null,
 ) {
     val participant = state.detail?.conversation?.primaryOtherParticipant(state.viewerUserId)
+    val isGroup = state.detail?.conversation?.kind == "group"
+    // A 1:1 opens the other person's profile; a group opens its member list (each member opens their profile).
+    val openHeader: (() -> Unit)? = participant?.let { selected -> { onOpenParticipantProfile(selected) } } ?: onOpenGroupMembers
     val title = state.conversationTitle()
     Column(
         modifier =
@@ -79,19 +87,14 @@ internal fun FullScreenConversationHeader(
             ConversationAvatar(
                 participant = participant,
                 online = participant?.online == true,
-                onClick = participant?.let { selected -> { onOpenParticipantProfile(selected) } },
+                onClick = openHeader,
+                isGroup = isGroup,
             )
             Column(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .then(
-                            if (participant != null) {
-                                Modifier.handCursor().clickable { onOpenParticipantProfile(participant) }
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        .then(if (openHeader != null) Modifier.handCursor().clickable(onClick = openHeader) else Modifier),
             ) {
                 Text(
                     text = title,
@@ -101,26 +104,25 @@ internal fun FullScreenConversationHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = if (participant?.online == true) "Online" else "Active recently",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // MC-3 (M7): a group has no single presence to show.
+                if (!isGroup) {
+                    Text(
+                        text = if (participant?.online == true) "Online" else "Active recently",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(
-                onClick = {
-                    if (participant != null) {
-                        onOpenParticipantProfile(participant)
-                    }
-                },
-                enabled = participant != null,
-                modifier = Modifier.handCursor(enabled = participant != null),
+                onClick = { openHeader?.invoke() },
+                enabled = openHeader != null,
+                modifier = Modifier.handCursor(enabled = openHeader != null),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Person,
-                    contentDescription = "Open profile",
+                    imageVector = if (isGroup) Icons.Filled.People else Icons.Filled.Person,
+                    contentDescription = if (isGroup) "People in this chat" else "Open profile",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
@@ -131,6 +133,7 @@ internal fun FullScreenConversationHeader(
                 onMetInPerson = onMetInPerson,
                 onUnmatch = onUnmatch,
                 safetyMenu = safetyMenu,
+                onLeave = onLeave,
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -142,6 +145,7 @@ private fun ConversationAvatar(
     participant: ConversationParticipantDto?,
     online: Boolean,
     onClick: (() -> Unit)? = null,
+    isGroup: Boolean = false,
 ) {
     val initial =
         participant
@@ -162,7 +166,14 @@ private fun ConversationAvatar(
             contentAlignment = Alignment.Center,
         ) {
             val photoUrl = participant?.photoUrl
-            if (photoUrl != null) {
+            if (isGroup) {
+                Icon(
+                    imageVector = Icons.Filled.People,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            } else if (photoUrl != null) {
                 AsyncImage(
                     model = photoUrl,
                     contentDescription = null,
@@ -232,10 +243,9 @@ internal fun ConversationHeader(
     title: String,
     onDismiss: () -> Unit,
     // The one other person in a direct chat: tapping their name opens their profile (block,
-    // report, hide live there). Null for groups and while loading.
+    // report, hide live there). Null for groups (primaryOtherParticipant) and while loading.
     participant: ConversationParticipantDto? = null,
     onOpenParticipantProfile: (ConversationParticipantDto) -> Unit = {},
-    // Server-offered "We've met in person" items; the overflow button shows only when there are any.
     // The conversation's overflow menu ("We've met in person"), fetched when opened; null hides it.
     metInPersonMenu: MetInPersonMenuUi? = null,
     onMetInPersonMenuOpened: () -> Unit = {},
@@ -244,7 +254,12 @@ internal fun ConversationHeader(
     onUnmatch: (() -> Unit)? = null,
     // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
     safetyMenu: ConversationSafetyMenu? = null,
+    // MC-3 (M4): "Leave chat" for a group in the overflow menu; null hides it.
+    onLeave: (() -> Unit)? = null,
+    // MC-3 (M7): a group's member sheet; the title and the people icon open it. Null for a 1:1.
+    onOpenGroupMembers: (() -> Unit)? = null,
 ) {
+    val openHeader: (() -> Unit)? = participant?.let { selected -> { onOpenParticipantProfile(selected) } } ?: onOpenGroupMembers
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -260,19 +275,13 @@ internal fun ConversationHeader(
             modifier =
                 Modifier
                     .weight(1f)
-                    .then(
-                        if (participant != null) {
-                            Modifier.handCursor().clickable { onOpenParticipantProfile(participant) }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .then(if (openHeader != null) Modifier.handCursor().clickable(onClick = openHeader) else Modifier),
         )
-        if (participant != null) {
-            IconButton(onClick = { onOpenParticipantProfile(participant) }, modifier = Modifier.handCursor()) {
+        if (openHeader != null) {
+            IconButton(onClick = openHeader, modifier = Modifier.handCursor()) {
                 Icon(
-                    imageVector = Icons.Filled.Person,
-                    contentDescription = "Open profile",
+                    imageVector = if (participant == null) Icons.Filled.People else Icons.Filled.Person,
+                    contentDescription = if (participant == null) "People in this chat" else "Open profile",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
@@ -285,6 +294,7 @@ internal fun ConversationHeader(
                 onMetInPerson = onMetInPerson,
                 onUnmatch = onUnmatch,
                 safetyMenu = safetyMenu,
+                onLeave = onLeave,
             )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.handCursor()) {

@@ -110,4 +110,17 @@ data class ConversationUiState(
             val others = conversation.participants.filter { it.userId != viewer && it.status in visibleConversationParticipantStatuses }
             return others.singleOrNull()?.takeIf { it.status == ConversationParticipantStatus.ACTIVE }
         }
+
+    /** MC-3 (M7): a group's active members other than the viewer, listed by the header's member sheet; empty otherwise. */
+    val groupMembers: List<ConversationParticipantDto>
+        get() {
+            val conversation = detail?.conversation ?: return emptyList()
+            val viewer = viewerUserId ?: return emptyList()
+            if (conversation.kind != "group") return emptyList()
+            return conversation.participants.filter { it.userId != viewer && it.status == ConversationParticipantStatus.ACTIVE }
+        }
+
+    /** MC-3 (M4): Leave is offered for a group the viewer is an active member of (never to an invited viewer). */
+    val canLeaveGroup: Boolean
+        get() = detail?.conversation?.kind == "group" && viewerParticipantStatus == ConversationParticipantStatus.ACTIVE
 }

@@ -34,8 +34,9 @@ import com.pynapli.app.design.icons.filled.MoreVert
 import com.pynapli.app.design.icons.filled.People
 
 /**
- * The conversation's overflow button. Its only items today are the server's "We've met in person"
- * offers, fetched when it opens ([onMenuOpened]); while they load, or when there are none, it says so.
+ * The conversation's overflow button: the server's "We've met in person" offers, fetched when it opens
+ * ([onMenuOpened]), then Unmatch, Block and Report, and Leave chat for a group, each when its caller offers it.
+ * With nothing to show (offers still loading, or none) it says so.
  */
 @Composable
 internal fun ConversationOverflowButton(
@@ -47,6 +48,8 @@ internal fun ConversationOverflowButton(
     onUnmatch: (() -> Unit)? = null,
     // MC-2 (M7): Block and Report for the other person in a 1:1 chat; the caller confirms before acting.
     safetyMenu: ConversationSafetyMenu? = null,
+    // MC-3 (M4): "Leave chat" for a group; the caller confirms before acting.
+    onLeave: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val items = menu.items
@@ -66,7 +69,7 @@ internal fun ConversationOverflowButton(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (items.isEmpty() && onUnmatch == null && safetyMenu == null) {
+            if (items.isEmpty() && onUnmatch == null && safetyMenu == null && onLeave == null) {
                 DropdownMenuItem(
                     text = { Text(if (menu.isLoading) "Loading…" else "Nothing here right now") },
                     onClick = {},
@@ -110,6 +113,16 @@ internal fun ConversationOverflowButton(
                         safetyMenu.onReport()
                     },
                     modifier = Modifier.handCursor().testTag(ConversationTestTags.reportMenuItem),
+                )
+            }
+            if (onLeave != null) {
+                DropdownMenuItem(
+                    text = { Text("Leave chat") },
+                    onClick = {
+                        open = false
+                        onLeave()
+                    },
+                    modifier = Modifier.handCursor().testTag(ConversationTestTags.leaveMenuItem),
                 )
             }
         }

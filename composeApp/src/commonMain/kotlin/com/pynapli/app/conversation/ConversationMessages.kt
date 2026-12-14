@@ -61,11 +61,13 @@ internal fun MessageList(
     reportedMessageIds: Set<String> = emptySet(),
     onReportMessage: (String) -> Unit = {},
     onOpenViewOnce: (String) -> Unit = {},
+    // MC-3 (M3): a group labels the first incoming bubble of each run with its sender's name.
+    isGroup: Boolean = false,
 ) {
     // Lazy so a long thread composes only the visible bubbles. Keyed rows also keep the reading
     // position when "Older messages" prepends a page.
     val listState = rememberLazyListState()
-    val rows = remember(messages) { messages.toThreadRows() }
+    val rows = remember(messages, viewerUserId, isGroup) { messages.toThreadRows(viewerUserId, isGroup) }
     val lastOwnMessageId =
         remember(messages, viewerUserId) {
             messages.lastOrNull { message -> message.senderUserId == viewerUserId }?.messageId
@@ -132,6 +134,7 @@ internal fun MessageList(
                                 message = message,
                                 mine = mine,
                                 senderDisplayName = senderDisplayNames[message.senderUserId],
+                                showSenderLabel = row.showSenderLabel,
                                 showDeliveryStatus = mine && message.messageId == lastOwnMessageId,
                                 isDeleting = message.messageId in isDeletingMessageIds,
                                 isRevealing = message.messageId in revealingMessageIds,
@@ -166,25 +169,38 @@ internal sealed interface ThreadRow {
         override val contentType: String get() = "day"
     }
 
+    /** [showSenderLabel]: MC-3 (M3), the first incoming bubble of a run from one sender in a group. */
     data class Message(
         val message: MessageDto,
+        val showSenderLabel: Boolean = false,
     ) : ThreadRow {
         override val key: String get() = "message-${message.messageId}"
         override val contentType: String get() = if (message.messageType == MessageType.SYSTEM) "system" else "bubble"
     }
 }
 
-/** Interleaves a day divider before the first message of each calendar day. */
-internal fun List<MessageDto>.toThreadRows(): List<ThreadRow> {
+/**
+ * Interleaves a day divider before the first message of each calendar day. In a group ([isGroup]), MC-3 (M3) marks
+ * the first incoming bubble of each run from one sender for a name label; a day divider, a system notice or the
+ * viewer's own message ends a run.
+ */
+internal fun List<MessageDto>.toThreadRows(
+    viewerUserId: String? = null,
+    isGroup: Boolean = false,
+): List<ThreadRow> {
     val rows = ArrayList<ThreadRow>(size + 4)
     var lastDateKey: String? = null
+    var runSenderUserId: String? = null
     forEach { message ->
         val dateKey = message.createdAt.messageDateKey()
         if (dateKey != null && dateKey != lastDateKey) {
             rows += ThreadRow.Day(firstMessageId = message.messageId, label = dateKey.messageDateLabel())
             lastDateKey = dateKey
+            runSenderUserId = null
         }
-        rows += ThreadRow.Message(message)
+        val incoming = isGroup && message.messageType != MessageType.SYSTEM && message.senderUserId != viewerUserId
+        rows += ThreadRow.Message(message, showSenderLabel = incoming && message.senderUserId != runSenderUserId)
+        runSenderUserId = if (incoming) message.senderUserId else null
     }
     return rows
 }
@@ -305,6 +321,7 @@ private fun MessageBubble(
     mine: Boolean,
     senderDisplayName: String?,
     showDeliveryStatus: Boolean,
+    showSenderLabel: Boolean,
     isDeleting: Boolean,
     isRevealing: Boolean,
     onDeleteMessage: (String) -> Unit,
@@ -366,6 +383,17 @@ private fun MessageBubble(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            // MC-3 (M3): who said it, above the media or text of a group run's first bubble (view-once tiles too).
+            val senderLabel = senderDisplayName?.takeIf { showSenderLabel && !mine && it.isNotBlank() }
+            if (senderLabel != null) {
+                Text(
+                    text = senderLabel,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 4.dp).testTag(ConversationTestTags.senderLabel(message.messageId)),
+                )
+            }
             if (viewOnce) {
                 // MC-VO: never an image or a URL here, for anyone; the recipient opens it once in the viewer.
                 ViewOnceBubble(message = message, mine = mine, onOpen = onOpenViewOnce)
