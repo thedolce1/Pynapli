@@ -17,16 +17,16 @@ import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
 import com.pynapli.shared.network.dto.WithdrawMetInPersonRequestDto
 
-/**
- * Conversation / messaging slice of the API surface, split out of [PynapliApiClient]
- * (which composes the per-feature interfaces). Signatures are unchanged.
- */
 /** MC-VO: a view-once photo's bytes, held in memory only while it is shown. */
 class ViewOncePhotoBytes(
     val bytes: ByteArray,
     val contentType: String,
 )
 
+/**
+ * Conversation / messaging slice of the API surface, split out of [PynapliApiClient]
+ * (which composes the per-feature interfaces). Signatures are unchanged.
+ */
 interface ConversationApi {
     suspend fun createDirectConversation(request: CreateDirectConversationRequestDto): AppResult<ConversationDetailDto>
 

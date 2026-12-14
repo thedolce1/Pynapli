@@ -18,6 +18,7 @@ import platform.UIKit.UIView
 import platform.UIKit.UIViewAutoresizingFlexibleHeight
 import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.UIKit.UIViewContentMode
+import platform.UIKit.accessibilityLabel
 
 /**
  * MC-VO on iOS: the photo is drawn inside the secure layer of a `UITextField` with `secureTextEntry` on (the
