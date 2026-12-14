@@ -400,7 +400,13 @@ class ViewOncePhotoIntegrationTest {
 
             // The sender hides from the partner afterwards: the partner can never open it now.
             hide(blocker = sender, target = partner)
-            assertTrue(service.getConversationDetail(sender, chat).messages.single { it.messageId == sent }.viewOnceOpened)
+            assertTrue(
+                service
+                    .getConversationDetail(sender, chat)
+                    .messages
+                    .single { it.messageId == sent }
+                    .viewOnceOpened,
+            )
             assertNull(dataSource.assetDeletedAt(asset), "no open or leave ran, so nothing spent it yet")
 
             assertEquals(1, retention().runOnce().spentViewOncePhotos)

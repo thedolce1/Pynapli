@@ -417,7 +417,10 @@ class ConversationStateHolderTest {
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             val opening = async { stateHolder.openViewOnce("vo-1") }
             runCurrent()
-            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
+            assertTrue(
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase is ViewOncePhase.Showing,
+            )
 
             staleHold.complete(Unit)
             staleOpen.await()
@@ -430,7 +433,11 @@ class ConversationStateHolderTest {
                     ?.conversationId,
                 "Z's late fetch is dropped",
             )
-            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing, "the photo keeps its countdown")
+            assertTrue(
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase is ViewOncePhase.Showing,
+                "the photo keeps its countdown",
+            )
             advanceTimeBy(10_001)
             opening.await()
             assertNull(stateHolder.state.value.viewOnceViewer)
@@ -1004,11 +1011,9 @@ private class FakeConversationRepository(
         )
     }
 
-    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> =
-        AppResult.Success(detailConversationFor(conversationId).copy(unreadCount = 0))
+    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> = AppResult.Success(detailConversationFor(conversationId).copy(unreadCount = 0))
 
-    private fun detailConversationFor(conversationId: String): ConversationDto =
-        if (conversationId in detailHolds) detailConversation.copy(conversationId = conversationId) else detailConversation
+    private fun detailConversationFor(conversationId: String): ConversationDto = if (conversationId in detailHolds) detailConversation.copy(conversationId = conversationId) else detailConversation
 
     override suspend fun sendMessage(
         conversationId: String,

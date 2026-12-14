@@ -126,5 +126,4 @@ internal fun java.sql.Connection.withViewOnceSpendOfOwnPhotos(
 }
 
 /** MC-VO: [viewerUserId]'s own live view-once photo that the SQL flag still reads as not opened by everyone. */
-internal fun MessageRecord.needsOwnViewOnceRecheck(viewerUserId: UUID): Boolean =
-    viewOnce && !viewOnceAllOpened && senderUserId == viewerUserId && deletedAt == null
+internal fun MessageRecord.needsOwnViewOnceRecheck(viewerUserId: UUID): Boolean = viewOnce && !viewOnceAllOpened && senderUserId == viewerUserId && deletedAt == null
