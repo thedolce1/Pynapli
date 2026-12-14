@@ -1,6 +1,7 @@
 package com.pynapli.app.conversation
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** MC-VO: how long an opened view-once photo stays on screen. */
@@ -37,7 +38,9 @@ sealed interface ViewOncePhase {
  * [close] ends the viewer for good and drops the bytes: the holder calls it before any other conversation (or
  * none) takes the screen, and the shells call it on any trip to the background or loss of focus and on sign-out.
  * A load or countdown that outlives its viewer (another open, a conversation change) never writes the photo back:
- * it checks its session and that the viewer still shows its photo in the conversation it was opened from.
+ * it checks its session and that the viewer still shows its photo in the conversation it was opened from. It fails
+ * closed: while it still owns the viewer (no close or newer open since) but that check fails, or it is cancelled,
+ * it closes the viewer instead of leaving the photo up with no countdown.
  */
 internal class ConversationViewOnceActions(
     private val repository: ConversationRepository,
@@ -66,11 +69,20 @@ internal class ConversationViewOnceActions(
         state.update {
             it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Loading), errorMessage = null)
         }
-        val result = repository.openViewOncePhoto(messageId)
+        val result =
+            try {
+                repository.openViewOncePhoto(messageId)
+            } catch (cancelled: CancellationException) {
+                closeIfOwned(token)
+                throw cancelled
+            }
         // The bubble is spent whatever happened to the viewer meanwhile; markOpened touches only this conversation.
         if (result is ViewOnceOpenResult.Opened || result is ViewOnceOpenResult.AlreadyOpened) markOpened(messageId)
         // Closed, backgrounded, another photo or another conversation meanwhile: nothing of this open is shown.
-        if (!isCurrent(token, conversationId, messageId)) return
+        if (!isCurrent(token, conversationId, messageId)) {
+            closeIfOwned(token)
+            return
+        }
         when (result) {
             is ViewOnceOpenResult.Opened -> showCountdown(token, conversationId, messageId, result.photo.bytes)
 
@@ -98,20 +110,29 @@ internal class ConversationViewOnceActions(
         if (state.current.viewOnceViewer != null) state.update { it.copy(viewOnceViewer = null) }
     }
 
+    // Fail closed: the open behind [token] still owns the viewer (no close or newer open since), so it ends it.
+    private fun closeIfOwned(token: Int) {
+        if (session == token) close()
+    }
+
     private suspend fun showCountdown(
         token: Int,
         conversationId: String,
         messageId: String,
         bytes: ByteArray,
     ) {
-        for (secondsLeft in VIEW_ONCE_SECONDS downTo 1) {
-            if (!isCurrent(token, conversationId, messageId)) return
-            state.update {
-                it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Showing(bytes, secondsLeft)))
+        // However it ends (the 10 seconds, the conversation no longer its own, cancelled), the photo goes with it.
+        try {
+            for (secondsLeft in VIEW_ONCE_SECONDS downTo 1) {
+                if (!isCurrent(token, conversationId, messageId)) return
+                state.update {
+                    it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Showing(bytes, secondsLeft)))
+                }
+                delay(ONE_SECOND_MILLIS)
             }
-            delay(ONE_SECOND_MILLIS)
+        } finally {
+            closeIfOwned(token)
         }
-        if (isCurrent(token, conversationId, messageId)) close()
     }
 
     // This open is still the one on screen: no close or newer open since, and its conversation is still the open one.
