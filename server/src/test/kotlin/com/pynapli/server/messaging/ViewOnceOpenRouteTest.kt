@@ -51,7 +51,12 @@ class ViewOnceOpenRouteTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertTrue(bytes.contentEquals(response.readRawBytes()))
             assertEquals("image/png", response.headers[HttpHeaders.ContentType])
-            assertTrue(response.headers.getAll(HttpHeaders.CacheControl).orEmpty().contains("no-store"))
+            assertTrue(
+                response.headers
+                    .getAll(HttpHeaders.CacheControl)
+                    .orEmpty()
+                    .contains("no-store"),
+            )
             assertEquals("inline", response.headers[HttpHeaders.ContentDisposition])
             coVerify { messagingService.openViewOncePhoto(actorUserId, messageId.toString()) }
         }
@@ -111,6 +116,5 @@ class ViewOnceOpenRouteTest {
         return AuthService(repository)
     }
 
-    private suspend fun HttpClient.actorPost(path: String): HttpResponse =
-        post(path) { header(HttpHeaders.Authorization, "Bearer $actorToken") }
+    private suspend fun HttpClient.actorPost(path: String): HttpResponse = post(path) { header(HttpHeaders.Authorization, "Bearer $actorToken") }
 }

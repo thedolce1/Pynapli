@@ -185,15 +185,27 @@ class ConversationStateHolderTest {
             val opening = async { stateHolder.openViewOnce("vo-1") }
             runCurrent()
 
-            val showing = stateHolder.state.value.viewOnceViewer?.phase as? ViewOncePhase.Showing
+            val showing =
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase as? ViewOncePhase.Showing
             assertEquals(VIEW_ONCE_SECONDS, showing?.secondsLeft)
             assertTrue(showing?.bytes === photo.bytes)
             // Spent at the server claim: the bubble reads "Opened" while the photo is still on screen.
-            assertTrue(stateHolder.state.value.viewOnceMessage()?.viewOnceOpened == true)
+            assertTrue(
+                stateHolder.state.value
+                    .viewOnceMessage()
+                    ?.viewOnceOpened == true,
+            )
 
             advanceTimeBy(4_000)
             runCurrent()
-            assertEquals(6, (stateHolder.state.value.viewOnceViewer?.phase as? ViewOncePhase.Showing)?.secondsLeft)
+            assertEquals(
+                6,
+                (
+                    stateHolder.state.value.viewOnceViewer
+                        ?.phase as? ViewOncePhase.Showing
+                )?.secondsLeft,
+            )
 
             advanceTimeBy(6_001)
             opening.await()
@@ -216,7 +228,11 @@ class ConversationStateHolderTest {
             stateHolder.openViewOnce("vo-1")
 
             assertNull(stateHolder.state.value.viewOnceViewer)
-            assertTrue(stateHolder.state.value.viewOnceMessage()?.viewOnceOpened == true)
+            assertTrue(
+                stateHolder.state.value
+                    .viewOnceMessage()
+                    ?.viewOnceOpened == true,
+            )
             assertTrue(repository.detailRequests.size > detailFetchesBefore)
         }
 
@@ -233,7 +249,10 @@ class ConversationStateHolderTest {
 
             val opening = async { stateHolder.openViewOnce("vo-1") }
             runCurrent()
-            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
+            assertTrue(
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase is ViewOncePhase.Showing,
+            )
 
             stateHolder.closeViewOnce()
             assertNull(stateHolder.state.value.viewOnceViewer)

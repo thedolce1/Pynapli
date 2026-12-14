@@ -89,7 +89,12 @@ class ViewOncePhotoIntegrationTest {
                 assertTrue(thread.viewOnce)
                 assertNull(thread.mediaUrl, "thread page")
                 assertEquals("$asset", thread.mediaAssetId, "the tile can still be laid out")
-                val last = service.listConversations(viewer).items.single().lastMessage!!
+                val last =
+                    service
+                        .listConversations(viewer)
+                        .items
+                        .single()
+                        .lastMessage!!
                 assertTrue(last.viewOnce)
                 assertNull(last.mediaUrl, "inbox lastMessage")
             }
@@ -253,8 +258,20 @@ class ViewOncePhotoIntegrationTest {
             service.openViewOncePhoto(recipient, sent)
             assertFalse(senderSeesOpened().viewOnceOpened, "one of two recipients opened it")
             assertNull(dataSource.assetDeletedAt(asset), "not spent while a recipient has not opened it")
-            assertTrue(service.getConversationDetail(recipient, chat).messages.single { it.messageId == sent }.viewOnceOpened)
-            assertFalse(service.getConversationDetail(partner, chat).messages.single { it.messageId == sent }.viewOnceOpened)
+            assertTrue(
+                service
+                    .getConversationDetail(recipient, chat)
+                    .messages
+                    .single { it.messageId == sent }
+                    .viewOnceOpened,
+            )
+            assertFalse(
+                service
+                    .getConversationDetail(partner, chat)
+                    .messages
+                    .single { it.messageId == sent }
+                    .viewOnceOpened,
+            )
 
             service.openViewOncePhoto(partner, sent)
 
@@ -385,8 +402,21 @@ class ViewOncePhotoIntegrationTest {
             service.openViewOncePhoto(recipient, sent)
             assertFailsWith<MessagingException> { service.revealMessageMedia(recipient, sent) }
             for (viewer in listOf(sender, recipient)) {
-                assertNull(service.getConversationDetail(viewer, chat).messages.single().mediaUrl)
-                assertNull(service.listConversations(viewer).items.single().lastMessage?.mediaUrl)
+                assertNull(
+                    service
+                        .getConversationDetail(viewer, chat)
+                        .messages
+                        .single()
+                        .mediaUrl,
+                )
+                assertNull(
+                    service
+                        .listConversations(viewer)
+                        .items
+                        .single()
+                        .lastMessage
+                        ?.mediaUrl,
+                )
             }
 
             assertFalse(asset in signedAssets, "the view-once asset is reachable only through the open route")
@@ -454,8 +484,7 @@ class ViewOncePhotoIntegrationTest {
         return assetId
     }
 
-    private fun reveals(messageId: String): Int =
-        dataSource.count("SELECT count(*) FROM message_media_reveals WHERE message_id = '$messageId'")
+    private fun reveals(messageId: String): Int = dataSource.count("SELECT count(*) FROM message_media_reveals WHERE message_id = '$messageId'")
 
     private suspend fun sweep() {
         JdbcMediaCleanupRepository(dataSource, objectDeleter = null).purgeStaleAssets(

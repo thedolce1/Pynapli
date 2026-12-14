@@ -2,6 +2,7 @@ package com.pynapli.server.messaging
 
 // LEGACY (MC-VO): drop with expires_at. Timers ended in V195 (nothing new is stamped); this keeps the promise
 // of rows already stamped until the drain migration (MESSAGING_SPEC "View-Once Photos", legacy drain).
+
 /**
  * Hides expired `user` messages from delivery while leaving the rows intact for moderation/legal
  * retention (MESSAGING_SPEC). SEC-7 (#11): the expiry is stamped on the message when it is sent
