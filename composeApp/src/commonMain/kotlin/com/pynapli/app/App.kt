@@ -93,6 +93,14 @@ fun PynapliApp(
                 graph.gridStateHolder.removeCardById(userId)
             }
         }
+        // MC-4 (M20): blocked anywhere (not hidden or reported): every chat with them ends, so their rows leave the
+        // inbox (older pages too) and an open chat with them closes now.
+        LaunchedEffect(graph.profileDetailStateHolder) {
+            graph.profileDetailStateHolder.blockedUsers.collect { userId ->
+                graph.messagesStateHolder.removeConversationsWith(userId)
+                graph.conversationStateHolder.endConversationWith(userId)
+            }
+        }
         // A plan change (a purchase or restore in the Store, or a lapse picked up by the Profile Hub on
         // resume) reloads the Grid, so cards locked for the old plan unlock or lock (Section 3). Each
         // source only emits when its own fetch answered, so the newest emission is the current plan.

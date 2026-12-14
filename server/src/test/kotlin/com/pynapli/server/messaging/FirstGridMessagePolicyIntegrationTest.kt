@@ -212,6 +212,41 @@ class FirstGridMessagePolicyIntegrationTest {
         }
 
     @Test
+    fun anUnsentFirstMessageDoesNotStartTheThread() =
+        runBlocking<Unit> {
+            // MC-4: only a message still showing starts a thread; unsending it leaves the thread as if empty.
+            val service = service()
+            val conversationId = service.openGridThread()
+            val sent = service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            service.deleteOwnMessage(alex, sent.messageId)
+            samTurnsGridMessagesToNoOne()
+
+            val refusedOpen = assertFailsWith<MessagingException> { service.openGridThread() }
+            assertEquals("MESSAGING_NOT_ALLOWED", refusedOpen.code)
+            assertEquals(false, samsProfileOffersMessage())
+            val refusedSend =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hello again"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refusedSend.code)
+        }
+
+    @Test
+    fun aMatchedPairWithOnlyAnUnsentMessageStillTalks() =
+        runBlocking<Unit> {
+            val service = service()
+            val conversationId = service.openGridThread()
+            val sent = service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+            service.deleteOwnMessage(alex, sent.messageId)
+            dataSource.insertMatch(alex, sam)
+            samTurnsGridMessagesToNoOne()
+
+            assertEquals(conversationId, service.openGridThread())
+            assertEquals(true, samsProfileOffersMessage())
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "We matched"))
+        }
+
+    @Test
     fun noThreadYetStaysClosedAfterTargetGoesNoOne() =
         runBlocking<Unit> {
             samTurnsGridMessagesToNoOne()

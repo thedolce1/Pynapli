@@ -12,6 +12,7 @@ import com.pynapli.shared.network.dto.ReportDto
 import com.pynapli.shared.network.dto.RequestAlbumAccessResponseDto
 import com.pynapli.shared.network.dto.SendFlirtResponseDto
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -88,6 +89,29 @@ class ProfileDetailStateHolderTest {
 
             assertEquals(listOf("user-a" to false, "user-a" to true), repository.blockCalls)
             assertEquals(listOf("user-a", "partner-1"), removed.await(), "both tiles leave the lists")
+        }
+
+    @Test
+    fun aBlockSignalsTheBlockedAndTheirPartnerButAHideSignalsNoBlock() =
+        runTest {
+            // MC-4 (M20): the inbox drops chats on a block only; a hide (or report) removes the tile but ends no chat.
+            val jo = LinkedPartnerMiniDto(userId = "partner-1", displayName = "Jo")
+            val stateHolder = ProfileDetailStateHolder(RecordingPublicProfileRepository(linkedPartner = jo))
+            val blocked = mutableListOf<String>()
+            val collector = launch { stateHolder.blockedUsers.collect { blocked += it } }
+            runCurrent()
+
+            stateHolder.open(sampleCard("user-h"))
+            stateHolder.hideProfile()
+            runCurrent()
+            assertEquals(emptyList(), blocked)
+
+            stateHolder.open(sampleCard("user-a"))
+            stateHolder.blockUser(alsoBlockLinkedPartner = true)
+            stateHolder.notifyBlocked("user-c")
+            runCurrent()
+            assertEquals(listOf("user-a", "partner-1", "user-c"), blocked)
+            collector.cancel()
         }
 
     @Test

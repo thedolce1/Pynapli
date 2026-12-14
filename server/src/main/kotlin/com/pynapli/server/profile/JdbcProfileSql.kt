@@ -146,7 +146,7 @@ internal object JdbcProfileSql {
                p.logistics_tags,
                p.intents,
                CASE
-                   -- MC-4 (M19): a direct thread already under way (a user message in it, or the pair matched)
+                   -- MC-4 (M19): a direct thread already under way (a user message in it, not unsent, or a match)
                    -- reopens whatever the setting says now; the same rule as directThreadAlreadyStarted.
                    WHEN EXISTS (
                        SELECT 1
@@ -159,6 +159,7 @@ internal object JdbcProfileSql {
                                  WHERE m.conversation_id = dc.conversation_id
                                    AND m.message_type = 'user'
                                    AND m.moderation_status = 'visible'
+                                   AND m.deleted_at IS NULL
                              )
                           OR EXISTS (
                                  SELECT 1 FROM matches mt

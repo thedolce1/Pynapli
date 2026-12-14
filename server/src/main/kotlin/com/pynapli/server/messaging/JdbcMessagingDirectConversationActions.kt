@@ -17,7 +17,7 @@ internal suspend fun DataSource.getOrCreateDirectMessagingConversation(
             connection.autoCommit = false
             try {
                 val existingId = connection.findDirectConversationId(viewerUserId, targetUserId)
-                // MC-4 (M19): a Grid open of a chat already under way (a user message in it, or the pair matched)
+                // MC-4 (M19): a Grid open of a chat already under way (a user message not unsent, or a match)
                 // reopens it from the profile as the inbox does, even after the target turned Grid messages to "No
                 // one": that gate is about starting a conversation. Only the Grid gate; a swipe open still needs a match.
                 val alreadyStarted =

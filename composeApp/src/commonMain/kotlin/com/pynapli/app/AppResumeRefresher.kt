@@ -13,12 +13,14 @@ import kotlin.time.TimeSource
  *
  * Bursts are coalesced: foreground signals within [minInterval] of the last refresh are ignored
  * (Android fires onStart after permission dialogs and share sheets; browsers fire visibilitychange
- * on every tab switch).
+ * on every tab switch). A coalesced signal still runs [catchUp]: what a hidden app owes (MC-4, M9: the open chat's
+ * refetch and read mark skipped while hidden) never waits for the throttle.
  */
 class AppResumeRefresher(
     private val refreshAll: suspend () -> Unit,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val minInterval: Duration = 10.seconds,
+    private val catchUp: suspend () -> Unit = {},
 ) {
     private var lastRefresh: TimeMark? = null
 
@@ -26,7 +28,10 @@ class AppResumeRefresher(
     suspend fun onForeground(signedIn: Boolean) {
         if (!signedIn) return
         val last = lastRefresh
-        if (last != null && last.elapsedNow() < minInterval) return
+        if (last != null && last.elapsedNow() < minInterval) {
+            catchUp()
+            return
+        }
         lastRefresh = timeSource.markNow()
         refreshAll()
     }

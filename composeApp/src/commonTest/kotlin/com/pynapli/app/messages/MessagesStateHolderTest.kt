@@ -74,6 +74,39 @@ class MessagesStateHolderTest {
         }
 
     @Test
+    fun aBlockedPersonsChatsLeaveFromEveryPageGroupsIncluded() =
+        runTest {
+            // MC-4 (M20): a block from a profile sheet ends every chat with them, a group they are in too.
+            val withMaya = conversation("c1", ConversationParticipantStatus.ACTIVE, updatedAt = "2026-05-03T00:00:00Z")
+            val withJo =
+                withMaya.copy(
+                    conversationId = "c2",
+                    kind = "direct",
+                    participants = listOf(ConversationParticipantDto("viewer", "You"), ConversationParticipantDto("jo", "Jo")),
+                )
+            val groupWithMaya =
+                withMaya.copy(
+                    conversationId = "c3",
+                    participants = withMaya.participants + ConversationParticipantDto("jo", "Jo"),
+                    updatedAt = "2026-05-01T00:00:00Z",
+                )
+            val repository = FakeMessagesRepository(listOf(withMaya, withJo))
+            repository.firstPageCursor = "after-c2"
+            repository.pagesAfter = mapOf("after-c2" to ConversationListResponseDto(items = listOf(groupWithMaya), nextCursor = null))
+            val holder = MessagesStateHolder(repository)
+            holder.load()
+            holder.loadMore()
+
+            holder.removeConversationsWith("maya")
+
+            assertEquals(
+                listOf("c2"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
+        }
+
+    @Test
     fun openConversationNeverBanners() {
         // MC-4 (M10): the inbox refetch can land before the open chat's read mark; the chat on screen never banners.
         val open = conversation("open", ConversationParticipantStatus.ACTIVE).copy(unreadCount = 1)

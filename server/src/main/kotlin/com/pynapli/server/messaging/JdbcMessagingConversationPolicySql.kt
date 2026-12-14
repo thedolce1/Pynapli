@@ -16,7 +16,7 @@ internal fun Connection.targetAllowsConversation(
 
 /**
  * MC-4 (M19): [conversationId], the direct thread of [viewerUserId] and [targetUserId], is under way: it holds a
- * visible user message (from either of them), or the pair has matched. Such a thread reopens past the Grid
+ * visible user message that was not unsent (from either of them), or the pair has matched. Such a thread reopens past the Grid
  * "who can message me" gate. The profile's Message button mirrors this (JdbcProfileSql allow_grid_messages).
  */
 internal fun Connection.directThreadAlreadyStarted(
@@ -31,6 +31,7 @@ internal fun Connection.directThreadAlreadyStarted(
                    WHERE m.conversation_id = ?
                      AND m.message_type = 'user'
                      AND m.moderation_status = 'visible'
+                     AND m.deleted_at IS NULL
                )
             OR EXISTS (
                    SELECT 1 FROM matches mt
@@ -53,9 +54,9 @@ internal fun Connection.directThreadAlreadyStarted(
 /**
  * RT-1 (red team R10): opening a Grid thread checks the recipient's "who can message me" once, and an
  * empty thread is invisible to them until the first message. So the first user message re-reads it: in a
- * direct Grid thread with no user message yet, [userId] may post only if the other person still allows a
- * Grid conversation from them now, or the pair has matched since (a match always lets them talk). True for
- * any other thread (a match or Psync thread, a group, or one already started).
+ * direct Grid thread with no user message yet (MC-4: an unsent one does not count), [userId] may post only if
+ * the other person still allows a Grid conversation from them now, or the pair has matched since (a match
+ * always lets them talk). True for any other thread (a match or Psync thread, a group, or one already started).
  */
 internal fun Connection.firstGridMessageAllowed(
     userId: UUID,
@@ -75,6 +76,7 @@ internal fun Connection.firstGridMessageAllowed(
                   WHERE m.conversation_id = c.id
                     AND m.message_type = 'user'
                     AND m.moderation_status = 'visible'
+                    AND m.deleted_at IS NULL
               )
             """.trimIndent(),
         ).use { statement ->

@@ -27,16 +27,18 @@ matches only, or no one. Blocks and risk gates apply first. Every refusal is the
 `MESSAGING_NOT_ALLOWED`, so it never reveals which option refused. The setting gates opening, and (RT-1,
 red team R10) the first user message of an empty direct Grid thread re-reads it (text and photo), so an
 empty thread opened earlier never pre-authorises a message the recipient no longer allows; a match since
-the open lets the pair talk. Once a thread has a user message it keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
+the open lets the pair talk. Once a thread has a user message (not unsent) it keeps working from the inbox. Swipe and Psync match chats (`swipe` origin, and the P-8 `psync` couple group) never read
 it. The public profile's `allowGridMessages` applies the same rule for the viewer, so the Message
 button matches what the server allows.
 
 MC-4 (M19, 2026-12-14): the setting is about starting a conversation, not reaching one that exists. Opening
 looks the pair's direct thread up first; a thread already under way (a visible user message from either
-person, or the pair has matched) reopens from the profile as it does from the inbox, even after the target
+person that was not unsent, or the pair has matched) reopens from the profile as it does from the inbox, even after the target
 chose "No one" or turned Grid messages off (`directThreadAlreadyStarted`). An empty thread, or no thread,
 still reads the setting. The profile's `allowGridMessages` mirrors this. Blocks, hides and unmatches still
-refuse first (`requireNoDirectBlock`).
+refuse first (`requireNoDirectBlock`). A thread whose only message was unsent counts as empty for the open,
+the profile button and RT-1's first-message re-read alike (`deleted_at IS NULL` in all three), so they agree:
+after Sam chooses "No one", Alex can neither reopen it from the Grid nor post into it; a matched pair still can.
 
 ### Starting from a profile (2026-11-24, Section 2, plan G6)
 
@@ -389,7 +391,9 @@ Paid states:
   by refetching the open thread with no read mark of its own. Together these end the loop where two open
   chats answered each other's receipt with another `POST .../read` until the rate limit.
 - MC-4 (M9): a hidden app (web: a hidden tab, whose socket stays open) never refetches or marks the open chat
-  read; the resume refresh does on return. Nobody saw it, so the sender never sees Read.
+  read; the resume refresh does on return. Nobody saw it, so the sender never sees Read. A refetch skipped while
+  hidden is owed: a return inside the resume throttle (a quick tab switch) still refetches the open chat, marks it
+  read and quietly refreshes the inbox (`AppResumeRefresher.catchUp`, `ConversationStateHolder.catchUpAfterHidden`).
 - MC-4 (M10): a successful read mark clears the inbox row's unread at once. The in-app message banner never
   names the chat open on screen, and the inbox refetch of an app resume or a socket reconnect is quiet: it
   re-baselines the banner instead of announcing what the push already told (Activity's A6 rule). A delta
@@ -564,7 +568,12 @@ Blocking:
   block, but also a first Grid message the recipient no longer accepts) refetches and closes only if the
   chat is gone; otherwise the refusal stays on the chat. The same holds after an unmatch or a leave.
 - MC-4 (M20): an unmatch, leave or block from the chat, and a chat the server no longer serves, drop the
-  inbox row locally, so a row from an older inbox page (which a refresh keeps) never lingers.
+  inbox row locally, so a row from an older inbox page (which a refresh keeps) never lingers. Each action names
+  the chat it ended, read before its request: the row of that chat leaves even if the person has closed it or
+  opened another chat meanwhile, and only that chat closes if it is still open (a slow leave never closes the
+  chat opened since). A block from a profile sheet (Grid, Swipe, Activity, a chat header) ends every chat with
+  that person for the viewer, groups included, so each row with them leaves (the "Also block" partner's too) and an
+  open chat with them closes at once (`ProfileDetailStateHolder.blockedUsers`; a hide or report ends no chat).
 
 Reporting:
 

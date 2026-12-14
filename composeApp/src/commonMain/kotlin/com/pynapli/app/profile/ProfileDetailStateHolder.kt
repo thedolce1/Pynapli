@@ -261,12 +261,22 @@ class ProfileDetailStateHolder(
      */
     val removedProfiles: SharedFlow<String> = _removedProfiles.asSharedFlow()
 
+    private val _blockedUsers = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /**
+     * MC-4 (M20): people blocked from any sheet or the 1:1 chat overflow (the partner from "Also block" too). Unlike
+     * [removedProfiles] (also hide and report, which leave chats alone), a block ends every chat with them, so the
+     * inbox drops those rows, older pages included.
+     */
+    val blockedUsers: SharedFlow<String> = _blockedUsers.asSharedFlow()
+
     /**
      * MC-2 (M7): someone blocked outside a profile sheet (the 1:1 chat overflow) leaves the same lists a sheet
-     * block clears, through [removedProfiles].
+     * block clears, through [removedProfiles] and [blockedUsers].
      */
-    fun notifyRemoved(userId: String) {
+    fun notifyBlocked(userId: String) {
         _removedProfiles.tryEmit(userId)
+        _blockedUsers.tryEmit(userId)
     }
 
     /** Confirmed star/un-star events, so the Favorites view can add or drop a card without a refetch. */
@@ -374,9 +384,9 @@ class ProfileDetailStateHolder(
                         blockedTargetUserId = targetUserId,
                     )
                 }
-                _removedProfiles.tryEmit(targetUserId)
-                // The partner's tile leaves Grid/Swipe too; the server's own lists drop them on the next fetch.
-                alsoBlockedPartnerId?.let { _removedProfiles.tryEmit(it) }
+                notifyBlocked(targetUserId)
+                // The partner's tile and chats leave too; the server's own lists drop them on the next fetch.
+                alsoBlockedPartnerId?.let(::notifyBlocked)
             }
 
             is AppResult.Failure -> {
