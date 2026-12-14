@@ -475,7 +475,11 @@ being there: appearing to people at the destination, and reaching them.
   the Swipe deck's `beyondReach`): a direct conversation in the actor's inbox (one they opened, or one
   holding a message visible to them: replies, match threads), a match, an active profile link, or a
   Visiting soon trip they announced into the actor's area. Social's Travel preview still reaches
-  people where it travels, because reach is measured from the Travel point.
+  people where it travels, because reach is measured from the Travel point. MC-3 (M8), decided: the chat
+  tie is the pair's `direct_conversations` row, so when one of the pair leaves a 1:1 that grew into a group,
+  the deleted mapping takes the tie with it, even though the group (and the leaver's old messages) stays in
+  the stayer's inbox. The leaver walked out; with no match, link, trip or new 1:1, a far chat, Spark or album
+  request toward them needs a destination again.
 - **Privacy rule (reach-tie fix, 2026-12-02): a far action is never allowed because of something the
   actor can't see, except a mutual like that matches on the spot.** Before, anything the target sent
   the actor (`activity_events`: view, Spark, like, album request) and any like from them, even a

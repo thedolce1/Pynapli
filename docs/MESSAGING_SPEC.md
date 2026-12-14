@@ -199,7 +199,11 @@ Rules:
   its `direct_conversations` row, so the pair's next open (either side) creates a fresh 1:1; the old group's
   history stays sealed for the leaver and readable for those who stayed. A third person (an invited partner)
   leaving keeps the mapping, so the pair are never split across two threads. An unmatched pair is still refused
-  before any lookup. Pairs stranded by a leave before this fix stay locked out (no backfill).
+  before any lookup. Pairs stranded by a leave before this fix stay locked out (no backfill). The fresh 1:1
+  follows the empty-thread rule even for a matched pair: it lists for its opener only until a message is
+  visible (the match was already cleared from both rails, so it is no new match). Decided: the deleted mapping
+  also ends the pair's reach "chat tie" (`DestinationReachSql.visibleTie`, SWIPE_IMPLEMENTATION_SPEC), though
+  the group stays in the stayer's inbox: the leaver walked out.
 - Album access does not transfer to the partner.
 
 Recommended cooldown:
@@ -529,11 +533,11 @@ Blocking:
   presence line, and its people icon (also the avatar and title) opens a member sheet (`PynapliSheet`) listing
   the active members other than the viewer; each opens that member's profile, where Block, Report and Hide
   live. The 1:1 header opens the other person only when exactly one other active seat is there, so a pending
-  partner invite never makes it open the viewer's own partner.
+  partner invite never makes it open the viewer's own partner. A block there removes the person's Grid and
+  Favorites tiles at once, through the same path a profile-sheet block takes.
 - MC-3 (M3): in a group, the first incoming bubble of each run from one sender carries a small name label
   (view-once tiles too); a day divider, a system notice or the viewer's own message ends a run. A 1:1 never
-  labels. A block there removes the person's Grid and
-  Favorites tiles at once, through the same path a profile-sheet block takes.
+  labels.
 - No notification sent to blocked user.
 
 Reporting:
