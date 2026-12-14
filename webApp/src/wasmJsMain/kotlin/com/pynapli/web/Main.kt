@@ -36,6 +36,7 @@ import com.pynapli.web.platform.browserDefaultFontSizePx
 import com.pynapli.web.platform.documentVisible
 import com.pynapli.web.platform.onDocumentVisibilityChange
 import com.pynapli.web.platform.onDocumentVisible
+import com.pynapli.web.platform.onWindowBlur
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,12 +98,15 @@ fun main() {
     graph.startRealtime(appScope)
     // The Grid's 60 s liveness refresh is one of those jobs; a hidden tab pauses it, since a browser
     // never cancels the jobs the way Android and iOS do in the background.
-    graph.pynapliAppGraph.gridStateHolder.setAppVisible(documentVisible())
+    graph.setAppVisible(documentVisible())
     val tabVisible = MutableStateFlow(documentVisible())
     onDocumentVisibilityChange { visible ->
-        graph.pynapliAppGraph.gridStateHolder.setAppVisible(visible)
+        // A hidden tab also closes an open view-once photo, directly (no frames run in a hidden tab).
+        graph.setAppVisible(visible)
         tabVisible.value = visible
     }
+    // MC-VO: the browser window losing focus (another window, a capture tool on another screen) closes it too.
+    onWindowBlur { graph.onAppLostFocus() }
     // G3-E foreground location watch: only while the tab is visible and the account is eligible
     // (signed in, no sign-up stepper, the server already holding its location); a hidden tab clears it.
     appScope.launch {

@@ -65,7 +65,7 @@ class ConversationStateHolder(
         card: GridProfileCardUi,
         viewerUserId: String?,
     ) {
-        stateAccess.set(
+        startConversation(
             ConversationUiState(
                 selectedCard = card,
                 viewerUserId = viewerUserId,
@@ -112,7 +112,7 @@ class ConversationStateHolder(
             )
             return
         }
-        stateAccess.set(
+        startConversation(
             ConversationUiState(
                 titleOverride = match.matchedDisplayName ?: "Match",
                 viewerUserId = viewerUserId,
@@ -129,7 +129,7 @@ class ConversationStateHolder(
         conversation: ConversationDto,
         viewerUserId: String?,
     ) {
-        stateAccess.set(
+        startConversation(
             ConversationUiState(
                 titleOverride = conversation.titleFor(viewerUserId),
                 viewerUserId = viewerUserId,
@@ -149,7 +149,7 @@ class ConversationStateHolder(
         viewerUserId: String?,
         title: String = "Conversation",
     ) {
-        stateAccess.set(
+        startConversation(
             ConversationUiState(
                 titleOverride = title,
                 viewerUserId = viewerUserId,
@@ -404,10 +404,18 @@ class ConversationStateHolder(
     ) = messageActions.reportMessage(messageId, category)
 
     fun dismiss() {
-        viewOnceActions.close()
         typingCoordinator.reset()
         messageActions.reset()
-        stateAccess.set(ConversationUiState())
+        startConversation(ConversationUiState())
+    }
+
+    /**
+     * MC-VO: every fresh conversation state (another chat opened from a push, a match or the inbox; or none) goes
+     * through here, so an open view-once viewer is closed and its bytes dropped first; it never carries over.
+     */
+    private fun startConversation(fresh: ConversationUiState) {
+        viewOnceActions.close()
+        stateAccess.set(fresh)
     }
 
     private suspend fun openConversationDetail(

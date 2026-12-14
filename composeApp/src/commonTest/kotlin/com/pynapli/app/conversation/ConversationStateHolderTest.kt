@@ -14,6 +14,7 @@ import com.pynapli.shared.network.dto.MatchDto
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
@@ -278,6 +279,84 @@ class ConversationStateHolderTest {
 
             assertEquals(emptyList(), repository.viewOnceOpenCalls)
             assertNull(stateHolder.state.value.viewOnceViewer)
+        }
+
+    @Test
+    fun openingAnotherConversationClosesTheViewerAndTheCountdownNeverBringsItBack() =
+        runTest {
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
+
+            // MC-VO: a push for another chat while the photo is up (openConversationById, as AppEffects does).
+            stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
+            assertNull(stateHolder.state.value.viewOnceViewer, "closed before the next chat takes the screen")
+
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertNull(stateHolder.state.value.viewOnceViewer, "the countdown's next tick never writes it back")
+            advanceTimeBy(8_000)
+            opening.await()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+        }
+
+    @Test
+    fun aLoadThatLandsAfterTheConversationChangedShowsNothing() =
+        runTest {
+            val hold = CompletableDeferred<Unit>()
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                    viewOnceHold = hold
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+            assertEquals(ViewOncePhase.Loading, stateHolder.state.value.viewOnceViewer?.phase)
+
+            stateHolder.openConversation(repository.conversation.copy(conversationId = "conversation-2"), viewerUserId = "viewer")
+            hold.complete(Unit)
+            runCurrent()
+
+            assertNull(stateHolder.state.value.viewOnceViewer, "the bytes never reach the other chat")
+            advanceTimeBy(11_000)
+            opening.await()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+        }
+
+    @Test
+    fun closingWhileLoadingShowsNothingButTheBubbleIsSpent() =
+        runTest {
+            val hold = CompletableDeferred<Unit>()
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                    viewOnceHold = hold
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+
+            // Backgrounded (or focus lost) while the bytes are on their way: the shells close it directly.
+            stateHolder.closeViewOnce()
+            hold.complete(Unit)
+            opening.await()
+
+            assertNull(stateHolder.state.value.viewOnceViewer, "never shown after it was closed")
+            assertTrue(
+                stateHolder.state.value
+                    .viewOnceMessage()
+                    ?.viewOnceOpened == true,
+                "the server spent it, so the bubble reads Opened",
+            )
         }
 
     @Test
@@ -840,9 +919,11 @@ private class FakeConversationRepository(
     val revealCalls = mutableListOf<String>()
     val viewOnceOpenCalls = mutableListOf<String>()
     var viewOnceResult: ViewOnceOpenResult = ViewOnceOpenResult.Unavailable
+    var viewOnceHold: CompletableDeferred<Unit>? = null
 
     override suspend fun openViewOncePhoto(messageId: String): ViewOnceOpenResult {
         viewOnceOpenCalls += messageId
+        viewOnceHold?.await()
         return viewOnceResult
     }
 

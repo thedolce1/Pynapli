@@ -420,8 +420,12 @@ for everyone: no plan gate, no counter, no upsell.
   never a URL. The bytes are read first, then the open is claimed in the per-recipient `message_media_reveals`
   ledger (a row on a view-once message means "this recipient opened it"; `revealed_at` is the open time) with
   the same guards as a reveal: an active participant who joined before the message (RT-1), not deleted, not
-  sent by the caller, conversation open for them (no block, unmatch or hide). A storage failure never spends
+  sent by the caller, conversation open for them (no block, unmatch or hide), and not a photo the thread read
+  leaves out for them ("Hide from people you know": the sender hides from them). A storage failure never spends
   the view.
+  - Limits: `RateLimitedAction.VIEW_ONCE_OPEN`, 120 opens an hour per member (a 30-second re-serve counts),
+    checked before the route reads anything; and one open per (member, photo) at a time per instance, so
+    parallel opens of one photo never each hold a copy of the bytes.
   - `VIEW_ONCE_NOT_AVAILABLE` (404): not view-once, deleted, the caller is the sender, not an eligible
     participant, or the asset is gone.
   - A second open within 30 seconds of the first returns the same bytes again (a recovery window for a
@@ -429,11 +433,16 @@ for everyone: no plan gate, no counter, no upsell.
     once, only on a network error.
   - After that, `VIEW_ONCE_ALREADY_OPENED` (410): "This photo was view once and has been opened."
 - **"Opened".** For a recipient, they have opened it. For the sender, every eligible recipient (an active
-  participant other than the sender who joined at or before the message) has opened it, and at least one
-  has. No "1 of 2" count. A winning open publishes `conversation_updated` (ids only) so the sender's thread
+  participant other than the sender who joined at or before the message, and whom the sender does not hide
+  from: the thread never shows them the photo) has opened it, and at least one has. No "1 of 2" count. A
+  winning open publishes `conversation_updated` (ids only) so the sender's thread
   refetches and flips to "Opened".
 - **Spent.** When the open makes the photo opened by every eligible recipient, the same transaction
-  soft-deletes its asset. MC-1's media cleanup sweep then purges the bytes after the 30-day soft-delete
+  soft-deletes its asset. Eligibility can also shrink without an open: when an active member leaves (the
+  thread's Leave, or an unmatch making one of the pair leave a group), the leave transaction soft-deletes the
+  asset of every photo in the conversation that is now spent. (A "Hide from people you know" rule bound after
+  the last open is not re-checked until the next open or leave in that conversation.) MC-1's media cleanup
+  sweep then purges the bytes after the 30-day soft-delete
   retention, unless an evidence hold applies (an open review or report on the message, or a media report
   naming the owner), so a recipient can still report after opening. Those 30 days are not a serving window:
   the open route refuses. Unopened photos never expire; "Delete for everyone" and account deletion work as for
@@ -445,15 +454,18 @@ for everyone: no plan gate, no counter, no upsell.
   uncaptioned photo previews as "Photo", a view-once one as "View-once photo".
 - **Reports and export.** Report evidence reads `[view-once photo <id>]`. The data export lists `view_once`
   on sent messages, never bytes.
-- **Viewer.** A full-screen secure sheet (`PynapliSheet(secure = true)`, which takes FLAG_SECURE before the
-  window exists) shows a spinner, then the image with a 10-second countdown; it closes at zero, on dismiss,
-  and when the app goes to the background (the view is spent at the server claim, not at close). The image
-  is decoded by Coil from the `ByteArray` with memory and disk caches off, and the bytes are released on close.
+- **Viewer.** A full-screen secure sheet (`PynapliSheet(secure = true)`: its own window is FLAG_SECURE from
+  creation via `SecureFlagPolicy.SecureOn`, also when it opens inside the overlay conversation sheet, and the
+  Activity window is held secure too) shows a spinner, then the image with a 10-second countdown. It closes at
+  zero, on dismiss, on any trip to the background or loss of focus (closed synchronously by the shells, not by
+  a Compose effect), when another conversation opens, and on sign-out; the view is spent at the server claim,
+  not at close, and a load or countdown still running never shows the photo again. The image is decoded by
+  Coil from the `ByteArray` with memory and disk caches off, and the bytes are released on close.
 
 | Platform | Screen capture | Notes |
 |---|---|---|
-| Android | Blocked (FLAG_SECURE: screenshots, recording, casting, Recents thumbnail) | Closes on `ON_STOP` |
-| iOS | Blocked via a secure text-field layer hosting the image; blurred while `UIScreen.isCaptured` | Compile-verified only: QA pending a Mac |
+| Android | Blocked (FLAG_SECURE: screenshots, recording, casting, Recents thumbnail) | Closes on `onPause` and `onStop` |
+| iOS | Blocked via a secure text-field layer hosting the image; blurred while `UIScreen.isCaptured`. Fails closed: if the secure layer isn't there, "Can't show this photo securely on this device." and no photo, and the composer doesn't claim screenshots are blocked | Closes on `sceneWillResignActive` (`appWillResignActive`) and `stopRealtime`. Compile-verified only: QA pending a Mac |
 | Web | Not blockable: the composer says "Browsers can't block screenshots." | Canvas-drawn (no `<img>`), bytes from a no-store POST, closes on `visibilitychange`/`blur` |
 | Desktop (dev-only) | Not blockable | Same as web |
 

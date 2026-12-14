@@ -94,8 +94,8 @@ internal fun PynapliAppEffects(
         }
     }
 
-    // MC-VO: backgrounding the app (Android onStop, the browser tab hidden, iOS leaving the foreground) closes an
-    // open view-once photo at once. The view is already spent; nothing of it is left for the app switcher.
+    // MC-VO: a backstop only. Backgrounding closes an open view-once photo synchronously in the shells' visibility
+    // path (PynapliCommonGraph.setAppVisible / onAppLostFocus), since a paused frame clock can skip this effect.
     LaunchedEffect(appIsVisible, conversationStateHolder) {
         if (!appIsVisible) conversationStateHolder.closeViewOnce()
     }

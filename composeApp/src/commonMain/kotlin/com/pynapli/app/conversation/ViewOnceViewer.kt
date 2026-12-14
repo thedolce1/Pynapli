@@ -143,9 +143,11 @@ internal fun ViewOnceToggle(
 }
 
 /**
- * MC-VO: the one-time viewer. A secure, full-screen [PynapliBottomSheet]: `secure = true` takes the screen
- * protection BEFORE the sheet's window exists (Android FLAG_SECURE), and the photo itself draws through
- * [SecureImageSurface]. The holder counts down from ten and closes it; closing releases the bytes.
+ * MC-VO: the one-time viewer. A secure, full-screen [PynapliBottomSheet]: `secure = true` makes the viewer's own
+ * window secure from its creation (Android FLAG_SECURE via `SecureFlagPolicy.SecureOn`), also when it opens inside
+ * the overlay conversation sheet, and holds the Activity window secure too; the photo itself draws through
+ * [SecureImageSurface]. The holder counts down from ten and closes it; closing releases the bytes. It also closes
+ * on any trip to the background or loss of focus, a conversation change and sign-out (ConversationViewOnceActions).
  */
 @Composable
 internal fun ViewOnceViewer(

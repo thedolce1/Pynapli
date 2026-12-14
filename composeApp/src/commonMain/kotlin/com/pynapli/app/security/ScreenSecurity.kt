@@ -13,7 +13,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
  *
  * Per platform:
  * - Android: `AndroidScreenSecurity` in `:androidApp` sets `WindowManager.LayoutParams.FLAG_SECURE` on
- *   the Activity window (blocks screenshots and recordings, blanks the recents thumbnail).
+ *   the Activity window (blocks screenshots and recordings, blanks the recents thumbnail). A secure
+ *   [com.pynapli.app.design.PynapliBottomSheet] also sets it on its own window (`SecureFlagPolicy.SecureOn`).
  * - iOS: `IosScreenSecurity` reports the held state to the Swift shell, which blurs while
  *   `UIScreen.isCaptured` (recording/mirroring) is true (SEC-7; docs/IOS_BRINGUP_PLAN.md).
  * - Web: no-op; a browser page cannot stop screenshots.

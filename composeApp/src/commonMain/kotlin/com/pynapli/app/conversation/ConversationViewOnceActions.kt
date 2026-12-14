@@ -33,6 +33,11 @@ sealed interface ViewOncePhase {
  * MC-VO: the view-once side of the open conversation: the composer's "View once" chip and the recipient's
  * one-time viewer. The server spends the view when it hands the bytes over (not when the viewer closes), so
  * every path that gets bytes marks the bubble "Opened" at once; the canonical refetch confirms it.
+ *
+ * [close] ends the viewer for good and drops the bytes: the holder calls it before any other conversation (or
+ * none) takes the screen, and the shells call it on any trip to the background or loss of focus and on sign-out.
+ * A load or countdown that outlives its viewer (another open, a conversation change) never writes the photo back:
+ * it checks its session and that the viewer still shows its photo in the conversation it was opened from.
  */
 internal class ConversationViewOnceActions(
     private val repository: ConversationRepository,
@@ -56,38 +61,38 @@ internal class ConversationViewOnceActions(
                 message.deletedAt == null &&
                 message.senderUserId != current.viewerUserId
         if (!canOpen) return
+        val conversationId = current.detail?.conversation?.conversationId ?: return
         val token = ++session
         state.update {
             it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Loading), errorMessage = null)
         }
-        when (val result = repository.openViewOncePhoto(messageId)) {
-            is ViewOnceOpenResult.Opened -> {
-                markOpened(messageId)
-                if (session != token) return
-                showCountdown(token, messageId, result.photo.bytes)
-            }
+        val result = repository.openViewOncePhoto(messageId)
+        // The bubble is spent whatever happened to the viewer meanwhile; markOpened touches only this conversation.
+        if (result is ViewOnceOpenResult.Opened || result is ViewOnceOpenResult.AlreadyOpened) markOpened(messageId)
+        // Closed, backgrounded, another photo or another conversation meanwhile: nothing of this open is shown.
+        if (!isCurrent(token, conversationId, messageId)) return
+        when (result) {
+            is ViewOnceOpenResult.Opened -> showCountdown(token, conversationId, messageId, result.photo.bytes)
 
             ViewOnceOpenResult.AlreadyOpened -> {
-                markOpened(messageId)
-                closeIfCurrent(token)
+                close()
                 refreshOpenConversation()
             }
 
             ViewOnceOpenResult.Unavailable -> {
-                closeIfCurrent(token)
+                close()
                 state.update { it.copy(errorMessage = "This photo is no longer available.") }
                 refreshOpenConversation()
             }
 
-            is ViewOnceOpenResult.Failed -> {
-                if (session != token) return
+            is ViewOnceOpenResult.Failed ->
                 state.update {
                     it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Error(result.message)))
                 }
-            }
         }
     }
 
+    /** Ends the viewer (if any) and drops its bytes; a pending load or countdown never brings it back. */
     fun close() {
         session++
         if (state.current.viewOnceViewer != null) state.update { it.copy(viewOnceViewer = null) }
@@ -95,21 +100,30 @@ internal class ConversationViewOnceActions(
 
     private suspend fun showCountdown(
         token: Int,
+        conversationId: String,
         messageId: String,
         bytes: ByteArray,
     ) {
         for (secondsLeft in VIEW_ONCE_SECONDS downTo 1) {
-            if (session != token) return
+            if (!isCurrent(token, conversationId, messageId)) return
             state.update {
                 it.copy(viewOnceViewer = ViewOnceViewerState(messageId, ViewOncePhase.Showing(bytes, secondsLeft)))
             }
             delay(ONE_SECOND_MILLIS)
         }
-        closeIfCurrent(token)
+        if (isCurrent(token, conversationId, messageId)) close()
     }
 
-    private fun closeIfCurrent(token: Int) {
-        if (session == token) close()
+    // This open is still the one on screen: no close or newer open since, and its conversation is still the open one.
+    private fun isCurrent(
+        token: Int,
+        conversationId: String,
+        messageId: String,
+    ): Boolean {
+        val current = state.current
+        return session == token &&
+            current.viewOnceViewer?.messageId == messageId &&
+            current.detail?.conversation?.conversationId == conversationId
     }
 
     private fun markOpened(messageId: String) {

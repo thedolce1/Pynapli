@@ -12,8 +12,9 @@ import coil3.request.ImageRequest
 
 /**
  * MC-VO: draws a view-once photo from its bytes. iOS hosts it in a secure layer that screenshots and recordings
- * capture as black; Android relies on the viewer sheet's FLAG_SECURE; web and the desktop dev shell can't protect
- * the screen and draw it plainly (the composer copy says so on web).
+ * capture as black, and fails closed (draws nothing of the photo) when that layer can't be found; Android relies on
+ * the viewer sheet's FLAG_SECURE; web and the desktop dev shell can't protect the screen and draw it plainly (the
+ * composer copy says so on web).
  */
 @Composable
 internal expect fun SecureImageSurface(

@@ -1,5 +1,6 @@
 package com.pynapli.app
 
+import com.pynapli.app.conversation.iosSecureCanvasAvailable
 import com.pynapli.app.security.CountingScreenSecurity
 import com.pynapli.app.security.ScreenSecurity
 
@@ -23,8 +24,10 @@ class IosScreenSecurity : ScreenSecurity {
     /** Set by the Swift shell; called with true when the first sensitive screen appears, false when the last goes. */
     var onSensitiveScreenChanged: ((Boolean) -> Unit)? = null
 
-    // MC-VO: a view-once photo draws inside a secure layer (SecureImageSurface), which captures render black.
-    override val blocksCapture: Boolean = true
+    // MC-VO: a view-once photo draws inside a secure layer (SecureImageSurface), which captures render black. Only
+    // when this iOS exposes that layer: without it the viewer shows no photo (fails closed), and the composer must
+    // not promise "Screenshots are blocked". Probed once, on first read (composition, the main thread).
+    override val blocksCapture: Boolean by lazy { iosSecureCanvasAvailable() }
 
     /** True while any sensitive screen is shown. */
     val isSensitiveScreenShown: Boolean get() = counter.isSecure
