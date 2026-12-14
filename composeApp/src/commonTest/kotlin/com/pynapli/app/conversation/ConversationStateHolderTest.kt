@@ -292,7 +292,10 @@ class ConversationStateHolderTest {
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             val opening = async { stateHolder.openViewOnce("vo-1") }
             runCurrent()
-            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
+            assertTrue(
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase is ViewOncePhase.Showing,
+            )
 
             // MC-VO: a push for another chat while the photo is up (openConversationById, as AppEffects does).
             stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
@@ -319,7 +322,11 @@ class ConversationStateHolderTest {
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             val opening = async { stateHolder.openViewOnce("vo-1") }
             runCurrent()
-            assertEquals(ViewOncePhase.Loading, stateHolder.state.value.viewOnceViewer?.phase)
+            assertEquals(
+                ViewOncePhase.Loading,
+                stateHolder.state.value.viewOnceViewer
+                    ?.phase,
+            )
 
             stateHolder.openConversation(repository.conversation.copy(conversationId = "conversation-2"), viewerUserId = "viewer")
             hold.complete(Unit)

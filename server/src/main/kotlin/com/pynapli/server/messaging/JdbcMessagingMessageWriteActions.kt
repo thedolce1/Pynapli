@@ -320,8 +320,7 @@ internal suspend fun DataSource.findMessagingViewOnceOpenTarget(
     userId: UUID,
     messageId: UUID,
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
-): ViewOnceOpenTarget? =
-    withContext(Dispatchers.IO) { connection.use { it.loadViewOnceOpenTarget(userId, messageId, viewerContactToken) } }
+): ViewOnceOpenTarget? = withContext(Dispatchers.IO) { connection.use { it.loadViewOnceOpenTarget(userId, messageId, viewerContactToken) } }
 
 /**
  * MC-VO: the single enforcement point of a view-once open. Claims run one at a time per conversation (the

@@ -8,8 +8,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 private fun securePolicy(secure: Boolean): SecureFlagPolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit
 
 @OptIn(ExperimentalMaterial3Api::class)
-internal actual fun pynapliModalSheetProperties(secure: Boolean): ModalBottomSheetProperties =
-    ModalBottomSheetProperties(securePolicy = securePolicy(secure))
+internal actual fun pynapliModalSheetProperties(secure: Boolean): ModalBottomSheetProperties = ModalBottomSheetProperties(securePolicy = securePolicy(secure))
 
-internal actual fun pynapliWideSheetDialogProperties(secure: Boolean): DialogProperties =
-    DialogProperties(securePolicy = securePolicy(secure), usePlatformDefaultWidth = false)
+internal actual fun pynapliWideSheetDialogProperties(secure: Boolean): DialogProperties = DialogProperties(securePolicy = securePolicy(secure), usePlatformDefaultWidth = false)
