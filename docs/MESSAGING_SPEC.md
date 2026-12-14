@@ -31,6 +31,13 @@ the open lets the pair talk. Once a thread has a user message it keeps working f
 it. The public profile's `allowGridMessages` applies the same rule for the viewer, so the Message
 button matches what the server allows.
 
+MC-4 (M19, 2026-12-14): the setting is about starting a conversation, not reaching one that exists. Opening
+looks the pair's direct thread up first; a thread already under way (a visible user message from either
+person, or the pair has matched) reopens from the profile as it does from the inbox, even after the target
+chose "No one" or turned Grid messages off (`directThreadAlreadyStarted`). An empty thread, or no thread,
+still reads the setting. The profile's `allowGridMessages` mirrors this. Blocks, hides and unmatches still
+refuse first (`requireNoDirectBlock`).
+
 ### Starting from a profile (2026-11-24, Section 2, plan G6)
 
 On a Grid profile that allows grid messages, the first message is typed in the profile's
@@ -376,6 +383,16 @@ Base states:
 Paid states:
 
 - Social/Select: read receipts, visible only when both sender and active recipient participants are receipt-eligible. The `message_read` socket delta follows the same rule (SEC-5): it goes to the reader and to participants whose plan includes read receipts, never to a Free member.
+- MC-4 (M1, 2026-12-14): a read mark only moves forward, to the newest visible message (an empty thread keeps
+  its first mark), and one that moves nothing publishes no `message_read`. A client answers `message_read`
+  by refetching the open thread with no read mark of its own. Together these end the loop where two open
+  chats answered each other's receipt with another `POST .../read` until the rate limit.
+- MC-4 (M9): a hidden app (web: a hidden tab, whose socket stays open) never refetches or marks the open chat
+  read; the resume refresh does on return. Nobody saw it, so the sender never sees Read.
+- MC-4 (M10): a successful read mark clears the inbox row's unread at once. The in-app message banner never
+  names the chat open on screen, and the inbox refetch of an app resume or a socket reconnect is quiet: it
+  re-baselines the banner instead of announcing what the push already told (Activity's A6 rule). A delta
+  refetches the open thread before the inbox, so the row never flashes unread.
 - Select: typing status, delivered as a short-lived realtime hint.
 
 Trust/safety internal states:
@@ -540,6 +557,13 @@ Blocking:
   (view-once tiles too); a day divider, a system notice or the viewer's own message ends a run. A 1:1 never
   labels.
 - No notification sent to blocked user.
+- MC-4 (M11, 2026-12-14): the blocked side gets no delta, so the chat closes on its next canonical fetch: a
+  refresh of the open chat (a delta, the open-chat poll, resume or reconnect) or a send answered
+  `CONVERSATION_NOT_FOUND` closes it and drops its inbox row. A send answered `MESSAGING_NOT_ALLOWED` (a
+  block, but also a first Grid message the recipient no longer accepts) refetches and closes only if the
+  chat is gone; otherwise the refusal stays on the chat. The same holds after an unmatch or a leave.
+- MC-4 (M20): an unmatch, leave or block from the chat, and a chat the server no longer serves, drop the
+  inbox row locally, so a row from an older inbox page (which a refresh keeps) never lingers.
 
 Reporting:
 
@@ -602,6 +626,10 @@ Current implementation note:
 - [x] Media reveal is per-recipient.
 - [x] Own-message deletion returns a visible placeholder.
 - [x] Social/Select read receipts are server-masked by entitlement and participant reciprocity.
+- [x] Read marks never loop: a mark that moves nothing publishes nothing, and `message_read` never triggers a read mark (MC-4; `ReadMarkLoopIntegrationTest`, `ConversationStateHolderTest.messageReadDeltaDoesNotPostRead`).
+- [x] A hidden app never marks the open chat read; the open chat never banners (MC-4 M9, M10).
+- [x] A chat that ended under the viewer (block, unmatch, leave) closes and leaves the inbox (MC-4 M11, M20).
+- [x] An existing chat reopens from the profile whatever the target's first-message setting (MC-4 M19; `FirstGridMessagePolicyIntegrationTest`).
 - [x] Select typing indicators use recipient-scoped realtime hints.
 - [x] Block archives/disables thread.
 - [x] Report is separate from block.
