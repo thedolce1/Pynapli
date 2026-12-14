@@ -28,6 +28,8 @@ internal class MessagingMessageActions(
     private val clock: Clock,
     private val messageMediaGateway: MessageMediaGateway?,
 ) {
+    private val viewOnceOpenGate = ViewOnceOpenGate()
+
     suspend fun sendText(
         userId: UUID,
         conversationId: UUID,
@@ -101,6 +103,9 @@ internal class MessagingMessageActions(
         val mediaAssetId = request.mediaAssetId.toMessagingUuidOrThrow()
         val caption = request.body.trim()
         if (caption.length > MESSAGE_BODY_MAX_LENGTH) throw MessagingException("MESSAGE_BODY_TOO_LONG")
+        // MC-VO: a view-once photo carries no caption, so no text sits outside the view-once guarantee
+        // (inbox preview, export).
+        if (request.viewOnce && caption.isNotEmpty()) throw MessagingException(VIEW_ONCE_NO_CAPTION)
         val clientIdempotencyKey = request.clientIdempotencyKey.toClientIdempotencyKeyOrThrow()
         requireUnrestrictedSocialAction(userId)
 
@@ -143,6 +148,7 @@ internal class MessagingMessageActions(
                 bodyFingerprint = safetyDecision?.bodyFingerprint?.takeIf { isFirstMessage },
                 safetyReason = safetyDecision?.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
+                viewOnce = request.viewOnce,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
         val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
@@ -172,8 +178,74 @@ internal class MessagingMessageActions(
         val revealed =
             repository.recordMediaReveal(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
+        // MC-VO: a view-once photo is never revealed here (the SQL writes no row for it either); its only way in
+        // is the open route, so an old or modded client gets neither a URL nor a ledger row.
+        if (revealed.viewOnce) throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
         val conversation = repository.getConversationDetail(userId, revealed.conversationId, limit = 1)?.conversation
         return dtoMapper.toDto(record = revealed, viewerUserId = userId, conversation = conversation)
+    }
+
+    /**
+     * MC-VO: the single enforcement point of a view-once photo. Returns its bytes (never a URL) to a recipient
+     * once: the open is claimed per recipient in `message_media_reveals`. The bytes are read before the claim, so
+     * a storage failure never spends the view and the claim transaction stays short. The same viewer may be
+     * served the same bytes again for [VIEW_ONCE_GRACE_SECONDS] after their open (a response lost on the wire);
+     * after that it is VIEW_ONCE_ALREADY_OPENED. The sender, a joiner after the photo, a deleted photo and a closed
+     * conversation are refused. A won claim tells the conversation (ids only) so the sender's canonical refetch
+     * shows "Opened"; published after the claim commits. One open per (viewer, photo) runs at a time
+     * ([ViewOnceOpenGate]), so parallel opens never each hold a copy of the bytes; the request limit
+     * (RateLimitedAction.VIEW_ONCE_OPEN) is counted before the route runs.
+     */
+    suspend fun openViewOnce(
+        userId: UUID,
+        messageId: UUID,
+    ): MessageMediaBytes = viewOnceOpenGate.withOpen(userId, messageId) { openViewOnceGated(userId, messageId) }
+
+    private suspend fun openViewOnceGated(
+        userId: UUID,
+        messageId: UUID,
+    ): MessageMediaBytes {
+        val gateway = messageMediaGateway ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        val target =
+            repository.findViewOnceOpenTarget(userId, messageId)
+                ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        // Blocked, unmatched or hidden: the existing refusal, as for every message action. Stricter than
+        // requireMessageConversationOpen: a conversation that can't be loaded for the viewer refuses too.
+        val conversation =
+            repository.getConversationDetail(userId, target.conversationId, limit = 1)?.conversation
+                ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        conversationGuard.requireVisibleToViewer(conversation, userId, "MESSAGE_NOT_FOUND")
+        if (target.openedAt != null) {
+            // Grace first: a just-spent photo's asset is already soft-deleted, but its bytes are still stored.
+            if (!target.withinGrace) throw MessagingException(VIEW_ONCE_ALREADY_OPENED)
+            if (target.assetPurged) throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+            return gateway.readBytes(target.mediaAssetId) ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        }
+        if (target.assetUnavailable) throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        val bytes = gateway.readBytes(target.mediaAssetId) ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        return when (repository.claimViewOnceOpen(userId, messageId)) {
+            ViewOnceClaim.Won -> {
+                publishViewOnceOpened(userId, target.conversationId)
+                bytes
+            }
+            // A concurrent open by the same viewer won: these are the same bytes it served.
+            ViewOnceClaim.WithinGrace -> bytes
+            ViewOnceClaim.Spent -> throw MessagingException(VIEW_ONCE_ALREADY_OPENED)
+            ViewOnceClaim.NotAvailable -> throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        }
+    }
+
+    private suspend fun publishViewOnceOpened(
+        userId: UUID,
+        conversationId: UUID,
+    ) {
+        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation ?: return
+        realtimePublisher.publishDelta(
+            type = MessageDeltaType.CONVERSATION_UPDATED,
+            conversation = conversation,
+            statuses = MessagingParticipantStatuses.active,
+            actorUserId = userId,
+        )
     }
 
     suspend fun deleteOwnMessage(
@@ -308,3 +380,12 @@ internal class MessagingMessageActions(
         private val logger = LoggerFactory.getLogger(MessagingMessageActions::class.java)
     }
 }
+
+/** MC-VO: not a view-once photo the caller may open (any guard), or its bytes are gone. 404. */
+internal const val VIEW_ONCE_NOT_AVAILABLE = "VIEW_ONCE_NOT_AVAILABLE"
+
+/** MC-VO: the caller already opened this view-once photo (past the 30 s re-serve window). 410. */
+internal const val VIEW_ONCE_ALREADY_OPENED = "VIEW_ONCE_ALREADY_OPENED"
+
+/** MC-VO: a view-once photo was sent with a caption. 400. */
+internal const val VIEW_ONCE_NO_CAPTION = "VIEW_ONCE_NO_CAPTION"

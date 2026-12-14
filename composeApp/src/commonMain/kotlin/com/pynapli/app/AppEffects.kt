@@ -89,7 +89,15 @@ internal fun PynapliAppEffects(
             profileHubStateHolder.reset()
             profileLinksStateHolder.reset()
             matchCelebrationStateHolder?.reset()
+            // MC-VO: a view-once photo never stays on screen past the session that opened it.
+            conversationStateHolder.closeViewOnce()
         }
+    }
+
+    // MC-VO: a backstop only. Backgrounding closes an open view-once photo synchronously in the shells' visibility
+    // path (PynapliCommonGraph.setAppVisible / onAppLostFocus), since a paused frame clock can skip this effect.
+    LaunchedEffect(appIsVisible, conversationStateHolder) {
+        if (!appIsVisible) conversationStateHolder.closeViewOnce()
     }
 
     // A match made while signed out or on another device shows its moment once, now.

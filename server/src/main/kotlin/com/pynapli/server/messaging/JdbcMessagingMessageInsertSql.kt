@@ -23,10 +23,9 @@ internal fun Connection.insertMessage(
             moderation_status,
             body_fingerprint,
             safety_reason,
-            client_idempotency_key,
-            expires_at
+            client_idempotency_key
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, $MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
         """.trimIndent(),
     ).use { statement ->
@@ -38,7 +37,6 @@ internal fun Connection.insertMessage(
         statement.setString(6, bodyFingerprint)
         statement.setString(7, safetyReason)
         statement.setString(8, clientIdempotencyKey)
-        statement.setObject(9, conversationId) // SEC-7 (#11): expires_at from the conversation's timer
         statement.executeQuery().use { rs ->
             rs.next()
             rs.toMessageRecord(
@@ -87,14 +85,16 @@ internal fun Connection.findMessageByIdempotencyKey(
 
 /**
  * RT-4 review: the media facts a replayed send answers with (no viewer reveal bind: the sender always
- * sees their own photo). Correlated on `messages.media_asset_id`; the query must name the table `messages`
- * (no alias).
+ * sees their own photo, except a view-once one, MC-VO). Correlated on `messages.media_asset_id`; the query
+ * must name the table `messages` (no alias).
  */
 internal const val MESSAGE_REPLAY_MEDIA_COLUMNS =
     """
     (SELECT ma.content_type FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_content_type,
     (SELECT ma.pixel_width FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_width,
-    (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_height
+    (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id) AS replay_media_height,
+    messages.view_once AS replay_view_once,
+    (messages.view_once AND $VIEW_ONCE_ALL_OPENED) AS replay_view_once_all_opened
     """
 
 /**
@@ -119,35 +119,14 @@ internal fun MessageRecord.withReplayMedia(rs: java.sql.ResultSet): MessageRecor
         mediaWidth = rs.getInt("replay_media_width").takeUnless { rs.wasNull() },
         mediaHeight = rs.getInt("replay_media_height").takeUnless { rs.wasNull() },
         mediaRevealedByViewer = mediaAssetId != null,
+        viewOnce = rs.getBoolean("replay_view_once"),
+        viewOnceAllOpened = rs.getBoolean("replay_view_once_all_opened"),
     )
-
-/** Records a centered system notice (authored by [userId], type='system') describing a change. */
-internal fun Connection.insertSystemMessage(
-    messageId: UUID,
-    userId: UUID,
-    conversationId: UUID,
-    body: String,
-): MessageRecord =
-    prepareStatement(
-        """
-        INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, message_type)
-        VALUES (?, ?, ?, ?, 'visible', 'system')
-        RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
-        """.trimIndent(),
-    ).use { statement ->
-        statement.setObject(1, messageId)
-        statement.setObject(2, conversationId)
-        statement.setObject(3, userId)
-        statement.setString(4, body)
-        statement.executeQuery().use { rs ->
-            rs.next()
-            rs.toMessageRecord(deliveryStatus = MESSAGE_DELIVERY_SENT)
-        }
-    }
 
 /**
  * Inserts a media message (one chat photo + optional caption). Returns the record with media facts
- * + mediaRevealedByViewer=true, since the sender always sees their own photo.
+ * + mediaRevealedByViewer=true, since the sender always sees their own photo (the mapper still gives no
+ * URL for a [viewOnce] one, MC-VO).
  */
 internal fun Connection.insertMediaMessage(
     messageId: UUID,
@@ -163,14 +142,15 @@ internal fun Connection.insertMediaMessage(
     bodyFingerprint: String? = null,
     safetyReason: String? = null,
     clientIdempotencyKey: String?,
+    viewOnce: Boolean = false,
 ): MessageRecord =
     prepareStatement(
         """
         INSERT INTO messages (
             id, conversation_id, sender_user_id, body, moderation_status, body_fingerprint, safety_reason,
-            media_asset_id, client_idempotency_key, expires_at
+            media_asset_id, client_idempotency_key, view_once
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, $MESSAGE_EXPIRES_AT_FOR_NEW_MESSAGE)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
         """.trimIndent(),
     ).use { statement ->
@@ -183,7 +163,7 @@ internal fun Connection.insertMediaMessage(
         statement.setString(7, safetyReason)
         statement.setObject(8, mediaAssetId)
         statement.setString(9, clientIdempotencyKey)
-        statement.setObject(10, conversationId) // SEC-7 (#11): expires_at from the conversation's timer
+        statement.setBoolean(10, viewOnce)
         statement.executeQuery().use { rs ->
             rs.next()
             val deliveryStatus =
@@ -193,6 +173,7 @@ internal fun Connection.insertMediaMessage(
                 mediaWidth = pixelWidth,
                 mediaHeight = pixelHeight,
                 mediaRevealedByViewer = true,
+                viewOnce = viewOnce,
             )
         }
     }

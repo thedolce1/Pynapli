@@ -84,6 +84,9 @@ internal fun Composer(
     onDraftChanged: (String) -> Unit,
     onSend: () -> Unit,
     onPickPhoto: () -> Unit,
+    // MC-VO: the "View once" chip, armed for the next photo picked.
+    photoViewOnce: Boolean = false,
+    onPhotoViewOnceChange: (Boolean) -> Unit = {},
     // Hardware-keyboard close (web/desktop, WEB_PWA_GAMEPLAN.md W3.3): Esc in the
     // composer closes the open conversation. Null where the container owns dismissal.
     onEscape: (() -> Unit)? = null,
@@ -123,6 +126,11 @@ internal fun Composer(
                 .padding(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        ViewOnceToggle(
+            enabled = !isSending && !isSendingPhoto,
+            checked = photoViewOnce,
+            onCheckedChange = onPhotoViewOnceChange,
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

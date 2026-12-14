@@ -7,6 +7,7 @@
     "swipe": { "image": { "minDarkRatio": 0.3, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.15, "minColorBucketCount": 20 } },
     "activity": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.06, "minColorBucketCount": 20 } },
     "messages": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.02, "minColorBucketCount": 20 } },
+    "messages-view-once": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.02, "minColorBucketCount": 20 } },
     "profile": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.18, "minColorBucketCount": 16 } },
     "store": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.06, "minNonBlackRatio": 0.2, "minColorBucketCount": 14 } },
     "tonight": { "image": { "minDarkRatio": 0.5, "maxBrightRatio": 0.05, "minNonBlackRatio": 0.18, "minColorBucketCount": 16 } },

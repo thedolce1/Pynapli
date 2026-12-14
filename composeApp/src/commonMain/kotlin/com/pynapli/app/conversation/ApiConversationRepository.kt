@@ -12,7 +12,6 @@ import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.SendMediaMessageRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
-import com.pynapli.shared.network.dto.SetConversationExpiryRequestDto
 
 class ApiConversationRepository(
     private val apiClient: PynapliApiClient,
@@ -51,11 +50,6 @@ class ApiConversationRepository(
         isTyping: Boolean,
     ): AppResult<Unit> = apiClient.sendTypingIndicator(conversationId, SendTypingIndicatorRequestDto(isTyping = isTyping))
 
-    override suspend fun setConversationExpiry(
-        conversationId: String,
-        expirySeconds: Int?,
-    ): AppResult<ConversationDto> = apiClient.setConversationExpiry(conversationId, SetConversationExpiryRequestDto(expirySeconds = expirySeconds))
-
     override suspend fun sendPhoto(
         conversationId: String,
         contentType: String,
@@ -63,6 +57,7 @@ class ApiConversationRepository(
         pixelWidth: Int?,
         pixelHeight: Int?,
         bytes: ByteArray,
+        viewOnce: Boolean,
     ): AppResult<MessageDto> {
         val slot =
             when (
@@ -87,11 +82,35 @@ class ApiConversationRepository(
 
         return apiClient.sendMediaMessage(
             conversationId,
-            SendMediaMessageRequestDto(mediaAssetId = slot.mediaAssetId),
+            SendMediaMessageRequestDto(mediaAssetId = slot.mediaAssetId, viewOnce = viewOnce),
         )
     }
 
     override suspend fun revealMedia(messageId: String): AppResult<MessageDto> = apiClient.revealMessageMedia(messageId)
+
+    /**
+     * MC-VO: one retry, and only when the request never got an answer (a network failure): the server
+     * re-serves the same bytes to the same viewer for a short grace window, so a dropped response is
+     * not a lost photo. Any answer from the server is final.
+     */
+    override suspend fun openViewOncePhoto(messageId: String): ViewOnceOpenResult {
+        val first = apiClient.openViewOncePhoto(messageId)
+        val result =
+            if (first is AppResult.Failure && first.error.code in NETWORK_FAILURE_CODES) {
+                apiClient.openViewOncePhoto(messageId)
+            } else {
+                first
+            }
+        return when (result) {
+            is AppResult.Success -> ViewOnceOpenResult.Opened(result.value)
+            is AppResult.Failure ->
+                when (result.error.code) {
+                    in ALREADY_OPENED_CODES -> ViewOnceOpenResult.AlreadyOpened
+                    in UNAVAILABLE_CODES -> ViewOnceOpenResult.Unavailable
+                    else -> ViewOnceOpenResult.Failed(result.error.message)
+                }
+        }
+    }
 
     override suspend fun deleteMessage(messageId: String): AppResult<MessageDto> = apiClient.deleteMessage(messageId)
 
@@ -195,4 +214,10 @@ class ApiConversationRepository(
                     is AppResult.Failure -> result
                 }
             }
+
+    private companion object {
+        val NETWORK_FAILURE_CODES = setOf("NETWORK_ERROR", "NETWORK_TIMEOUT")
+        val ALREADY_OPENED_CODES = setOf("VIEW_ONCE_ALREADY_OPENED", "HTTP_410")
+        val UNAVAILABLE_CODES = setOf("VIEW_ONCE_NOT_AVAILABLE", "MESSAGE_NOT_FOUND", "HTTP_404")
+    }
 }

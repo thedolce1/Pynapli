@@ -7,14 +7,16 @@ import com.pynapli.shared.network.dto.CreateMessageMediaUploadRequestDto
 import com.pynapli.shared.network.dto.SendMediaMessageRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
-import com.pynapli.shared.network.dto.SetConversationExpiryRequestDto
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 
@@ -33,6 +35,16 @@ fun Application.configureMessagingRoutes(
             val user = call.authenticatedUser(authService)
             val messageId = call.parameters["messageId"] ?: throw MessagingException("MESSAGE_NOT_FOUND")
             call.respond(messagingService.revealMessageMedia(user.id, messageId))
+        }
+
+        // MC-VO: a view-once photo's bytes, never a URL. HttpPlugin stamps Cache-Control: no-store on API routes.
+        // Nothing here is logged: no asset id, no bytes, no URL.
+        post("/v1/messages/{messageId}/view-once/open") {
+            val user = call.authenticatedUser(authService)
+            val messageId = call.parameters["messageId"] ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+            val photo = messagingService.openViewOncePhoto(user.id, messageId)
+            call.response.header(HttpHeaders.ContentDisposition, "inline")
+            call.respondBytes(bytes = photo.bytes, contentType = ContentType.parse(photo.contentType))
         }
 
         post("/v1/messages/media/uploads") {
@@ -77,13 +89,6 @@ fun Application.configureMessagingRoutes(
                 val threadId = call.parameters["threadId"] ?: throw MessagingException("CONVERSATION_NOT_FOUND")
                 val request = call.receive<SendMessageRequestDto>()
                 call.respond(messagingService.sendMessage(user.id, threadId, request))
-            }
-
-            put("/{threadId}/expiry") {
-                val user = call.authenticatedUser(authService)
-                val threadId = call.parameters["threadId"] ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-                val request = call.receive<SetConversationExpiryRequestDto>()
-                call.respond(messagingService.setConversationExpiry(user.id, threadId, request.expirySeconds))
             }
 
             post("/{threadId}/media") {

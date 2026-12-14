@@ -490,6 +490,37 @@ class RequestRateLimitPluginTest {
         }
 
     @Test
+    fun viewOnceOpensHaveTheirOwnPerUserBudgetCountedBeforeTheRoute() =
+        testApplication {
+            var routeRuns = 0
+            application {
+                configureSerialization()
+                configureRequestLimits(
+                    RateLimitService(CountingRepository()),
+                    resolveUserId = { token -> UUID.nameUUIDFromBytes(token.toByteArray()) },
+                    globalCeilings = false,
+                )
+                routing {
+                    post("/v1/messages/{id}/view-once/open") {
+                        routeRuns += 1
+                        call.respond("bytes")
+                    }
+                }
+            }
+
+            // MC-VO: each open reads a whole photo; one user's opens are capped across photos.
+            repeat(120) { index ->
+                val ok = client.post("/v1/messages/m$index/view-once/open") { header(HttpHeaders.Authorization, "Bearer opener") }
+                assertEquals(HttpStatusCode.OK, ok.status)
+            }
+            val limited = client.post("/v1/messages/next/view-once/open") { header(HttpHeaders.Authorization, "Bearer opener") }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            assertEquals(120, routeRuns, "a refused open never reaches the route, so nothing is read")
+            val other = client.post("/v1/messages/next/view-once/open") { header(HttpHeaders.Authorization, "Bearer someone-else") }
+            assertEquals(HttpStatusCode.OK, other.status)
+        }
+
+    @Test
     fun adminPersonLookupsArePerAddressSoALeakedTokenCantCrawlEveryone() =
         testApplication {
             application {

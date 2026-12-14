@@ -263,7 +263,6 @@ Included:
 - Full read receipts
 - Typing status
 - Message unsend
-- Expiring photos
 - Advanced private album controls
 - Longer Activity history
 - Boost result analytics (shipped 2026-11-27 for every booster, not only Select; see "Boost result
@@ -623,7 +622,6 @@ Be careful.
 Possible:
 
 - More timed access presets
-- Expiring photo inventory
 - Extra album slots
 
 Avoid:
@@ -691,7 +689,7 @@ Bad paywall moments:
 | Monthly Boost | No | Discounted | Included |
 | Private album basics | Yes | Yes | Yes |
 | Timed album access | Basic | Yes | Advanced |
-| Expiring photos | No | Limited | Yes |
+| View-once photos (chat, MC-VO) | Yes | Yes | Yes |
 | Linked partner included | No | Yes | Yes |
 | Safety controls | Yes | Yes | Yes |
 

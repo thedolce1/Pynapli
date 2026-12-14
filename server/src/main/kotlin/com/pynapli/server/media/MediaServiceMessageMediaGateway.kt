@@ -1,5 +1,6 @@
 package com.pynapli.server.media
 
+import com.pynapli.server.messaging.MessageMediaBytes
 import com.pynapli.server.messaging.MessageMediaGateway
 import com.pynapli.server.messaging.PreparedMessageMedia
 import com.pynapli.server.safety.RateLimitService
@@ -26,6 +27,8 @@ class MediaServiceMessageMediaGateway(
     private val scanScope: MediaScanScope = MediaScanScope(),
     // SEC-3 finding 29: the recipient only ever gets the server's metadata-free re-encode.
     private val contentVerifier: MediaContentVerifier = MediaContentVerifier.NO_STORE,
+    // MC-VO: reads a view-once photo's bytes server-side; null (no store) means no view-once open can be served.
+    private val objectStore: MediaObjectStore? = null,
 ) : MessageMediaGateway {
     override suspend fun createUploadSlot(
         ownerUserId: UUID,
@@ -111,6 +114,21 @@ class MediaServiceMessageMediaGateway(
     }
 
     override fun contentUrl(mediaAssetId: UUID): String? = mediaAssetUrlResolver?.publicContentUrl(mediaAssetId)
+
+    override suspend fun readBytes(mediaAssetId: UUID): MessageMediaBytes? {
+        val store = objectStore ?: return null
+        val asset = repository.findStoredMessageMediaAsset(mediaAssetId) ?: return null
+        if (!store.supports(asset.storageProvider)) return null
+        val bytes =
+            try {
+                store.read(asset.storageBucket, asset.storageObjectKey, mediaAssetId, MEDIA_IMAGE_MAX_BYTES)
+            } catch (_: MediaObjectMissingException) {
+                return null
+            } catch (_: MediaObjectTooLargeException) {
+                return null
+            }
+        return MessageMediaBytes(bytes = bytes, contentType = asset.contentType)
+    }
 
     private fun MediaAssetRecord.toPrepared(): PreparedMessageMedia =
         PreparedMessageMedia(

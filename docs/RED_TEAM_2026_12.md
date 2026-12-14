@@ -173,7 +173,7 @@ The options as they were put:
    - Admin reports: severe categories first only for a qualified reporter; `?lane=severe|normal` reaches each lane.
 
    Review round 2 (2026-12-08, KISS: what would Tinder and Grindr do; no migration, gates not yet run):
-   - One first-message definition: only the sender's visible user messages open a thread, so a held first message or a disappearing-timer notice no longer skips the link/duplicate hold, the FIRST_MESSAGE limit or the fingerprint.
+   - One first-message definition: only the sender's visible user messages open a thread, so a held first message or a disappearing-timer notice (timers retired by MC-VO, 2026-12-14) no longer skips the link/duplicate hold, the FIRST_MESSAGE limit or the fingerprint.
    - A replay of a moderator-removed message answers `deleted`, through one helper shared by both replay lookups.
    - The "stays used" rewind notice is drawn neutral, not in error red.
    - The Pineapple-note cooldown is deleted; the no-refund rule and its notice stay.

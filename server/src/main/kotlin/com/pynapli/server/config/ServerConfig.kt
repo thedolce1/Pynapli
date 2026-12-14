@@ -67,7 +67,8 @@ data class ServerConfig(
     val notificationPushProvider: String = "local",
     /** Bearer token for GET /metrics; unset = endpoint not installed. */
     val metricsToken: String? = null,
-    // On everywhere by default: it backs the disappearing-messages promise (DataRetentionService).
+    // On everywhere by default. It drains legacy timed messages (timers ended in V195, MC-VO), so it must stay
+    // on until no message has an expires_at (DataRetentionService).
     val dataRetentionEnabled: Boolean = true,
     val dataRetentionIntervalMillis: Long = 60 * 60 * 1_000L,
     val expiredMessageGraceDays: Long = 30,
@@ -364,7 +365,8 @@ data class ServerConfig(
                         ?.toLongOrNull()
                         ?.coerceAtLeast(60_000L)
                         ?: 60 * 60 * 1_000L,
-                // How long an expired disappearing message stays (hidden) for moderation before it is deleted.
+                // How long an expired legacy timed message stays (hidden) for moderation before it is deleted.
+                // LEGACY (MC-VO): drop with expires_at.
                 expiredMessageGraceDays =
                     System
                         .getenv("PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS")

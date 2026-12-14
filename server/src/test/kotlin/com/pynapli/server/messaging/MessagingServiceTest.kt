@@ -20,6 +20,7 @@ import com.pynapli.server.testsupport.denyingRateLimitService
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
 import com.pynapli.shared.network.dto.MessageDeltaType
+import com.pynapli.shared.network.dto.SendMediaMessageRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
 import com.pynapli.shared.network.dto.SubscriptionTier
@@ -42,6 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MessagingServiceTest {
     @Test
@@ -332,165 +334,6 @@ class MessagingServiceTest {
         }
 
     @Test
-    fun setConversationExpiryRequiresPaidTier() =
-        runBlocking {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000a1")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000a2")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.FREE)),
-                )
-            val detail =
-                service.createDirectConversation(
-                    viewerId,
-                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
-                )
-
-            val error =
-                assertFailsWith<MessagingException> {
-                    service.setConversationExpiry(viewerId, detail.conversation.conversationId, 86_400)
-                }
-            assertEquals("ENTITLEMENT_REQUIRED", error.code)
-        }
-
-    /** SEC-7 review: a member without the plan can loosen or turn off their own timer, never set or tighten one. */
-    @Test
-    fun aFreeMemberCanLoosenOrTurnOffTheirTimerButNotTightenIt() =
-        runBlocking<Unit> {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000b1")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000b2")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.FREE)),
-                )
-            val conversationId =
-                service
-                    .createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = targetId.toString()))
-                    .conversation
-                    .conversationId
-            // A timer from when the member still had the plan.
-            repository.setConversationExpiry(viewerId, UUID.fromString(conversationId), 3_600, "set 1h")
-
-            assertEquals(86_400, service.setConversationExpiry(viewerId, conversationId, 86_400).messageExpirySeconds)
-            val tighten =
-                assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 3_600) }
-            assertEquals("ENTITLEMENT_REQUIRED", tighten.code)
-            assertNull(service.setConversationExpiry(viewerId, conversationId, null).messageExpirySeconds)
-            val turnOn =
-                assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 2_592_000) }
-            assertEquals("ENTITLEMENT_REQUIRED", turnOn.code)
-        }
-
-    /**
-     * SEC-7 fix round 2: a seat value left over from an earlier stint (the conversation has no timer now) never
-     * lets a member without the plan turn the conversation's timer on, even at their old setting.
-     */
-    @Test
-    fun aStaleSeatTimerNeverLetsAFreeMemberTurnTheConversationTimerOn() =
-        runBlocking<Unit> {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000b3")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000b4")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.FREE)),
-                )
-            val conversationId =
-                service
-                    .createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = targetId.toString()))
-                    .conversation
-                    .conversationId
-            repository.setConversationExpiry(viewerId, UUID.fromString(conversationId), 3_600, "set 1h")
-            repository.dropConversationTimer(UUID.fromString(conversationId))
-
-            val same = assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 3_600) }
-            assertEquals("ENTITLEMENT_REQUIRED", same.code)
-            val looser = assertFailsWith<MessagingException> { service.setConversationExpiry(viewerId, conversationId, 86_400) }
-            assertEquals("ENTITLEMENT_REQUIRED", looser.code)
-            assertNull(service.setConversationExpiry(viewerId, conversationId, null).messageExpirySeconds)
-        }
-
-    @Test
-    fun setConversationExpiryRejectsUnsupportedTimer() =
-        runBlocking {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000a3")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000a4")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SOCIAL)),
-                )
-            val detail =
-                service.createDirectConversation(
-                    viewerId,
-                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
-                )
-
-            val error =
-                assertFailsWith<MessagingException> {
-                    service.setConversationExpiry(viewerId, detail.conversation.conversationId, 99)
-                }
-            assertEquals("INVALID_MESSAGE_EXPIRY", error.code)
-        }
-
-    @Test
-    fun setConversationExpiryStoresTimerAndRecordsSystemMessage() =
-        runBlocking {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000a5")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000a6")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val broadcaster = MessageBroadcaster()
-            val service =
-                MessagingService(
-                    repository = repository,
-                    messageBroadcaster = broadcaster,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SOCIAL)),
-                )
-            val detail =
-                service.createDirectConversation(
-                    viewerId,
-                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
-                )
-            val createdDeltaJob = async { broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_CREATED } }
-            delay(10)
-
-            val conversation = service.setConversationExpiry(viewerId, detail.conversation.conversationId, 86_400)
-
-            assertEquals(86_400, conversation.messageExpirySeconds)
-            assertEquals(86_400, conversation.effectiveMessageExpirySeconds)
-            withTimeout(1_000) { createdDeltaJob.await() }
-
-            // The server-authored system notice is visible in the thread.
-            val afterSet = service.getConversationDetail(viewerId, detail.conversation.conversationId)
-            val systemMessage = afterSet.messages.firstOrNull { it.messageType == "system" }
-            assertEquals("Disappearing messages set to 24 hours.", systemMessage?.body)
-        }
-
-    @Test
-    fun setConversationExpiryOnUnknownConversationIsNotFound() =
-        runBlocking {
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000a7")
-            val repository = InMemoryMessagingRepository(emptySet())
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SELECT)),
-                )
-
-            val error =
-                assertFailsWith<MessagingException> {
-                    service.setConversationExpiry(viewerId, UUID.randomUUID().toString(), 3_600)
-                }
-            assertEquals("CONVERSATION_NOT_FOUND", error.code)
-        }
-
-    @Test
     fun sendMediaMessageAttachesPhotoAndSenderSeesUrl() =
         runBlocking {
             val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000b1")
@@ -517,6 +360,63 @@ class MessagingServiceTest {
             assertEquals("image/jpeg", message.mediaContentType)
             assertEquals(true, message.mediaRevealed)
             assertEquals("url://$assetId", message.mediaUrl)
+        }
+
+    /** MC-VO: a view-once photo carries no caption. */
+    @Test
+    fun aViewOncePhotoRefusesACaption() =
+        runBlocking<Unit> {
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000c1")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000c2")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service = MessagingService(repository = repository, messageMediaGateway = FakeMessageMediaGateway())
+            val conversationId =
+                service
+                    .createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = targetId.toString()))
+                    .conversation
+                    .conversationId
+            val request = SendMediaMessageRequestDto(mediaAssetId = UUID.randomUUID().toString(), body = "look", viewOnce = true)
+
+            val error = assertFailsWith<MessagingException> { service.sendMediaMessage(viewerId, conversationId, request) }
+
+            assertEquals("VIEW_ONCE_NO_CAPTION", error.code)
+            assertTrue(repository.messagesSnapshot(conversationId).isEmpty(), "nothing was sent")
+        }
+
+    /** MC-VO: nobody gets a URL for a view-once photo; the recipient opens it once; the sender never can. */
+    @Test
+    fun aViewOncePhotoHasNoUrlOpensOnceAndNeverForTheSender() =
+        runBlocking<Unit> {
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000c3")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000c4")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val service = MessagingService(repository = repository, messageMediaGateway = FakeMessageMediaGateway())
+            val conversationId =
+                service
+                    .createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = targetId.toString()))
+                    .conversation
+                    .conversationId
+            val sent =
+                service.sendMediaMessage(
+                    viewerId,
+                    conversationId,
+                    SendMediaMessageRequestDto(mediaAssetId = UUID.randomUUID().toString(), viewOnce = true),
+                )
+
+            assertTrue(sent.viewOnce)
+            assertNull(sent.mediaUrl, "not even the sender gets a URL")
+            assertEquals(false, sent.mediaRevealed)
+            val senderOpen = assertFailsWith<MessagingException> { service.openViewOncePhoto(viewerId, sent.messageId) }
+            assertEquals("VIEW_ONCE_NOT_AVAILABLE", senderOpen.code)
+            val reveal = assertFailsWith<MessagingException> { service.revealMessageMedia(targetId, sent.messageId) }
+            assertEquals("VIEW_ONCE_NOT_AVAILABLE", reveal.code)
+
+            assertTrue(VIEW_ONCE_TEST_BYTES.contentEquals(service.openViewOncePhoto(targetId, sent.messageId).bytes))
+            val again = assertFailsWith<MessagingException> { service.openViewOncePhoto(targetId, sent.messageId) }
+            assertEquals("VIEW_ONCE_ALREADY_OPENED", again.code)
+            val seen = service.getConversationDetail(targetId, conversationId).messages.single()
+            assertNull(seen.mediaUrl, "an open never turns into a URL")
+            assertTrue(seen.viewOnceOpened)
         }
 
     @Test
@@ -1110,32 +1010,6 @@ class MessagingServiceTest {
         }
 
     @Test
-    fun settingTheTimerInAnEmptyThreadLeavesTheNextTextAFirstMessage() =
-        runBlocking {
-            // RT-4 review: the timer's system notice is not a conversation opener.
-            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000f3")
-            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000f4")
-            val repository = InMemoryMessagingRepository(setOf(targetId))
-            val service =
-                MessagingService(
-                    repository = repository,
-                    subscriptionService = subscriptionService(mapOf(viewerId to SubscriptionTier.SOCIAL)),
-                )
-            val detail =
-                service.createDirectConversation(
-                    viewerId,
-                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
-                )
-            val conversationId = detail.conversation.conversationId
-            service.setConversationExpiry(viewerId, conversationId, 86_400)
-
-            val message = service.sendMessage(viewerId, conversationId, SendMessageRequestDto("add me on telegram t.me/someone"))
-
-            assertEquals("held", message.status)
-            assertEquals(MessageSafetyReason.LINK_FIRST_MESSAGE, repository.reviewQueue.single().reason)
-        }
-
-    @Test
     fun repeatedFirstMessageCopyIsHeldForReview() =
         runBlocking {
             val senderId = UUID.fromString("00000000-0000-0000-0000-000000000031")
@@ -1531,7 +1405,6 @@ private class InMemoryMessagingRepository(
     private val messageFingerprints = mutableMapOf<UUID, String?>()
     private val idempotencyKeys = mutableMapOf<UUID, String>()
     private val partnerInvitesByConversation = mutableMapOf<UUID, PartnerChatInviteRecord>()
-    private val expiryByParticipant = mutableMapOf<Pair<UUID, UUID>, Int?>()
     private val mediaRevealsByMessage = mutableMapOf<UUID, MutableSet<UUID>>()
     private val mediaSends = mutableMapOf<UUID, UUID>()
     private var nextConversationIndex = 1
@@ -1762,6 +1635,7 @@ private class InMemoryMessagingRepository(
         safetyReason: String?,
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
+        viewOnce: Boolean,
     ): MessageRecord? {
         val isParticipant =
             conversationsByPair.values.any {
@@ -1799,6 +1673,7 @@ private class InMemoryMessagingRepository(
                 mediaWidth = pixelWidth,
                 mediaHeight = pixelHeight,
                 mediaRevealedByViewer = true,
+                viewOnce = viewOnce,
             )
         messagesByConversation.getOrPut(conversationId) { mutableListOf() }.add(record)
         mediaSends[mediaAssetId] = record.messageId
@@ -1836,64 +1711,39 @@ private class InMemoryMessagingRepository(
             messagesByConversation.values.flatten().firstOrNull { it.messageId == messageId }
                 ?: return null
         if (message.mediaAssetId == null) return null
+        // MC-VO: as the SQL, never a ledger row for a view-once photo through a reveal.
+        if (message.viewOnce) return message.withDeliveryStatus(userId)
         mediaRevealsByMessage.getOrPut(messageId) { mutableSetOf() }.add(userId)
         return message.withDeliveryStatus(userId)
     }
 
-    override suspend fun setConversationExpiry(
+    override suspend fun findViewOnceOpenTarget(
         userId: UUID,
-        conversationId: UUID,
-        expirySeconds: Int?,
-        systemMessageBody: String,
-        messageIdFactory: () -> UUID,
-    ): SetConversationExpiryResult? {
-        val entry =
-            conversationsByPair.entries.firstOrNull { (_, conversation) ->
-                conversation.conversationId == conversationId &&
-                    conversation.participants.any {
-                        it.userId == userId && it.status == ConversationParticipantStatus.ACTIVE
-                    }
-            } ?: return null
-        expiryByParticipant[conversationId to userId] = expirySeconds
-        val updatedParticipants =
-            entry.value.participants.map { participant ->
-                if (participant.userId == userId) {
-                    participant.copy(messageExpirySeconds = expirySeconds)
-                } else {
-                    participant
-                }
-            }
-        val effective =
-            updatedParticipants
-                .filter { it.status == ConversationParticipantStatus.ACTIVE }
-                .mapNotNull { it.messageExpirySeconds }
-                .minOrNull()
-        val systemMessage =
-            MessageRecord(
-                messageId = messageIdFactory(),
-                conversationId = conversationId,
-                senderUserId = userId,
-                body = systemMessageBody,
-                createdAt = Instant.parse("2026-04-24T18:00:09Z"),
-                status = "visible",
-                deliveryStatus = "sent",
-                messageType = "system",
-            )
-        messagesByConversation.getOrPut(conversationId) { mutableListOf() }.add(systemMessage)
-        val updated =
-            entry.value.copy(
-                participants = updatedParticipants,
-                viewerExpirySeconds = expirySeconds,
-                effectiveExpirySeconds = effective,
-            )
-        conversationsByPair[entry.key] = updated
-        return SetConversationExpiryResult(conversation = updated, systemMessage = systemMessage)
+        messageId: UUID,
+    ): ViewOnceOpenTarget? {
+        val message = messagesByConversation.values.flatten().firstOrNull { it.messageId == messageId } ?: return null
+        if (!message.viewOnce || message.deletedAt != null || message.senderUserId == userId) return null
+        val assetId = message.mediaAssetId ?: return null
+        val opened = mediaRevealsByMessage[messageId]?.contains(userId) == true
+        return ViewOnceOpenTarget(
+            messageId = messageId,
+            conversationId = message.conversationId,
+            senderUserId = message.senderUserId,
+            mediaAssetId = assetId,
+            openedAt = if (opened) Instant.parse("2026-04-24T18:00:10Z") else null,
+            withinGrace = false,
+            assetUnavailable = false,
+            assetPurged = false,
+        )
     }
 
-    /** The conversation has no timer while a seat still carries one (a value left from an earlier stint). */
-    fun dropConversationTimer(conversationId: UUID) {
-        val entry = conversationsByPair.entries.first { it.value.conversationId == conversationId }
-        conversationsByPair[entry.key] = entry.value.copy(effectiveExpirySeconds = null)
+    override suspend fun claimViewOnceOpen(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceClaim {
+        findViewOnceOpenTarget(userId, messageId) ?: return ViewOnceClaim.NotAvailable
+        val opened = mediaRevealsByMessage.getOrPut(messageId) { mutableSetOf() }
+        return if (opened.add(userId)) ViewOnceClaim.Won else ViewOnceClaim.Spent
     }
 
     override suspend fun getConversationDetail(
@@ -2243,7 +2093,11 @@ private class FakeMessageMediaGateway(
     ): PreparedMessageMedia? = if (rejectAll) null else PreparedMessageMedia(contentType = "image/jpeg", pixelWidth = 800, pixelHeight = 600)
 
     override fun contentUrl(mediaAssetId: UUID): String = "url://$mediaAssetId"
+
+    override suspend fun readBytes(mediaAssetId: UUID): MessageMediaBytes = MessageMediaBytes(VIEW_ONCE_TEST_BYTES, "image/jpeg")
 }
+
+private val VIEW_ONCE_TEST_BYTES = byteArrayOf(1, 2, 3, 4)
 
 private fun subscriptionService(tiersByUserId: Map<UUID, String>): SubscriptionService =
     SubscriptionService(

@@ -369,6 +369,8 @@ internal val REQUEST_LIMIT_RULES =
         ),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/threads"), RateLimitedAction.THREAD_CREATE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/threads/$ID/typing"), RateLimitedAction.TYPING),
+        // MC-VO: each open reads a whole photo into memory, so it is counted here, before the route reads anything.
+        RequestLimitRule(HttpMethod.Post, Regex("/v1/messages/$ID/view-once/open"), RateLimitedAction.VIEW_ONCE_OPEN),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/profile-links/invitations"), RateLimitedAction.PROFILE_LINK_INVITE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/tonight/sessions"), RateLimitedAction.SESSION_CREATE),
         RequestLimitRule(HttpMethod.Post, Regex("/v1/me/safety/share/check-in"), RateLimitedAction.SAFETY_CHECK_IN),

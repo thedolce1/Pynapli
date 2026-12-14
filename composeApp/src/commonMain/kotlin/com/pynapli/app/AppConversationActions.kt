@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.app.conversation.MetInPersonCallbacks
+import com.pynapli.app.conversation.ViewOnceCallbacks
 import com.pynapli.app.messages.MessagesStateHolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -26,11 +27,12 @@ internal data class ConversationActions(
     val onDeclineInvite: () -> Unit,
     val onLeave: () -> Unit,
     val onDeleteMessage: (String) -> Unit,
-    val onSetExpiry: (Int?) -> Unit,
     val onRevealMedia: (String) -> Unit,
     val onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     val onOpenStore: () -> Unit = {},
     val metInPerson: MetInPersonCallbacks = MetInPersonCallbacks(),
+    // MC-VO: the composer's "View once" chip and the recipient's one-time viewer.
+    val viewOnce: ViewOnceCallbacks = ViewOnceCallbacks(),
     // Unmatch (S2-1): ends the match, closes the chat, refetches the inbox.
     val onUnmatch: () -> Unit = {},
     // "Unmatch and report" (S2-1): a profile report with this category, then the unmatch.
@@ -101,12 +103,6 @@ internal fun rememberConversationActions(
             onReportMessage = { messageId, category ->
                 scope.launch { conversationStateHolder.reportMessage(messageId, category) }
             },
-            onSetExpiry = { expirySeconds ->
-                scope.launch {
-                    conversationStateHolder.setExpiry(expirySeconds)
-                    messagesStateHolder.refreshSilently()
-                }
-            },
             onRevealMedia = { messageId ->
                 scope.launch { conversationStateHolder.revealMedia(messageId) }
             },
@@ -128,6 +124,17 @@ internal fun rememberConversationActions(
             onReportParticipant = { category ->
                 scope.launch { conversationStateHolder.reportParticipant(category) }
             },
+            viewOnce =
+                ViewOnceCallbacks(
+                    onPendingChange = conversationStateHolder::setPendingPhotoViewOnce,
+                    onOpen = { messageId ->
+                        scope.launch {
+                            conversationStateHolder.openViewOnce(messageId)
+                            messagesStateHolder.refreshSilently()
+                        }
+                    },
+                    onDismissViewer = conversationStateHolder::closeViewOnce,
+                ),
             metInPerson =
                 MetInPersonCallbacks(
                     onMenuOpened = { scope.launch { conversationStateHolder.loadMetInPersonOffers() } },

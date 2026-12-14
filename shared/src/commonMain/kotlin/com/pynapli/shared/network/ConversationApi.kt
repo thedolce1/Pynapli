@@ -15,8 +15,13 @@ import com.pynapli.shared.network.dto.MetInPersonOffersDto
 import com.pynapli.shared.network.dto.SendMediaMessageRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
-import com.pynapli.shared.network.dto.SetConversationExpiryRequestDto
 import com.pynapli.shared.network.dto.WithdrawMetInPersonRequestDto
+
+/** MC-VO: a view-once photo's bytes, held in memory only while it is shown. */
+class ViewOncePhotoBytes(
+    val bytes: ByteArray,
+    val contentType: String,
+)
 
 /**
  * Conversation / messaging slice of the API surface, split out of [PynapliApiClient]
@@ -52,11 +57,6 @@ interface ConversationApi {
         request: SendTypingIndicatorRequestDto,
     ): AppResult<Unit>
 
-    suspend fun setConversationExpiry(
-        conversationId: String,
-        request: SetConversationExpiryRequestDto,
-    ): AppResult<ConversationDto>
-
     suspend fun createMessageMediaUploadSlot(request: CreateMessageMediaUploadRequestDto): AppResult<MessageMediaUploadSlotDto>
 
     suspend fun sendMediaMessage(
@@ -65,6 +65,16 @@ interface ConversationApi {
     ): AppResult<MessageDto>
 
     suspend fun revealMessageMedia(messageId: String): AppResult<MessageDto>
+
+    /**
+     * MC-VO: opens a view-once photo. The server answers with the bytes (never a URL) and spends the view;
+     * a second call inside its short grace window gets the same bytes, later ones 410. Never logged.
+     */
+    suspend fun openViewOncePhoto(messageId: String): AppResult<ViewOncePhotoBytes> =
+        AppResult.Failure(
+            com.pynapli.shared.core.result
+                .AppError(code = "NOT_SUPPORTED", message = "Not available."),
+        )
 
     suspend fun deleteMessage(messageId: String): AppResult<MessageDto>
 

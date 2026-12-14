@@ -32,12 +32,13 @@ data class ConversationUiState(
     val isUnmatching: Boolean = false,
     // MC-2 (M7): Block from the 1:1 overflow menu in flight.
     val isBlocking: Boolean = false,
-    val isSettingExpiry: Boolean = false,
     val isSendingPhoto: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val isDeletingMessageIds: Set<String> = emptySet(),
-    // Turning on disappearing messages needs Social or Select; the chat shows a way to the plans.
-    val expiryNeedsUpgrade: Boolean = false,
+    // MC-VO: the composer's "View once" chip, armed for the next photo picked (off by default, per photo).
+    val pendingPhotoViewOnce: Boolean = false,
+    // MC-VO: the open view-once viewer (null when closed, which releases the photo's bytes).
+    val viewOnceViewer: ViewOnceViewerState? = null,
     // Messages reported from this device; their flag button is replaced by "Reported".
     val reportedMessageIds: Set<String> = emptySet(),
     val reportFeedback: String? = null,
@@ -62,14 +63,6 @@ data class ConversationUiState(
 
     val draftOverLimit: Boolean
         get() = draftLength > MESSAGE_BODY_MAX_LENGTH
-
-    /** The conversation's effective disappearing-messages timer in seconds, or null when off. */
-    val effectiveExpirySeconds: Int?
-        get() = detail?.conversation?.effectiveMessageExpirySeconds
-
-    /** The viewer's own disappearing-messages timer in seconds, or null when off. */
-    val viewerExpirySeconds: Int?
-        get() = detail?.conversation?.messageExpirySeconds
 
     val viewerParticipantStatus: String?
         get() =

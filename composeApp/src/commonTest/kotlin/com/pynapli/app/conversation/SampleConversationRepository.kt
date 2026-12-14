@@ -115,27 +115,6 @@ class SampleConversationRepository : ConversationRepository {
         isTyping: Boolean,
     ): AppResult<Unit> = AppResult.Success(Unit)
 
-    override suspend fun setConversationExpiry(
-        conversationId: String,
-        expirySeconds: Int?,
-    ): AppResult<ConversationDto> =
-        AppResult.Success(
-            ConversationDto(
-                conversationId = conversationId,
-                kind = "direct",
-                origin = "grid",
-                participants =
-                    listOf(
-                        ConversationParticipantDto("viewer", "You"),
-                        ConversationParticipantDto("target", "Maya"),
-                    ),
-                unreadCount = 0,
-                updatedAt = "2026-04-24T18:00:00Z",
-                messageExpirySeconds = expirySeconds,
-                effectiveMessageExpirySeconds = expirySeconds,
-            ),
-        )
-
     override suspend fun sendPhoto(
         conversationId: String,
         contentType: String,
@@ -143,6 +122,7 @@ class SampleConversationRepository : ConversationRepository {
         pixelWidth: Int?,
         pixelHeight: Int?,
         bytes: ByteArray,
+        viewOnce: Boolean,
     ): AppResult<MessageDto> =
         AppResult.Success(
             MessageDto(
@@ -155,8 +135,9 @@ class SampleConversationRepository : ConversationRepository {
                 deliveryStatus = "sent",
                 mediaAssetId = "sample-asset",
                 mediaContentType = contentType,
-                mediaUrl = "https://media.example/sample-photo",
-                mediaRevealed = true,
+                mediaUrl = "https://media.example/sample-photo".takeUnless { viewOnce },
+                mediaRevealed = !viewOnce,
+                viewOnce = viewOnce,
             ),
         )
 

@@ -8,7 +8,6 @@ import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
-import com.pynapli.shared.network.dto.MessageExpiryOption
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import kotlinx.coroutines.runBlocking
 import java.time.Duration
@@ -170,13 +169,12 @@ class MatchInboxRailIntegrationTest {
         }
 
     /**
-     * Runs the real retention job over [conversationId] with every user message expired: a short
-     * timer on both participants, the messages backdated past it, and no grace.
+     * Runs the real retention job over [conversationId] with every user message expired: the messages
+     * backdated and stamped as legacy timed messages (MC-VO drain), and no grace.
      */
     private suspend fun purgeAllMessages(conversationId: String) {
         val id = UUID.fromString(conversationId)
-        dataSource.execute("UPDATE conversation_participants SET message_expiry_seconds = 3600 WHERE conversation_id = ?", id)
-        // SEC-7 (#11): the expiry is stamped on the message (V190).
+        // SEC-7 (#11): the expiry is stamped on the message (V190); timers ended in V195, so it is seeded directly.
         dataSource.execute(
             "UPDATE messages SET created_at = now() - interval '2 days', expires_at = now() - interval '2 days' + interval '1 hour' " +
                 "WHERE conversation_id = ? AND message_type = 'user'",
@@ -234,21 +232,6 @@ class MatchInboxRailIntegrationTest {
 
             assertEquals(true, service.railFlag(avery, matchConversationId))
             assertEquals(true, service.railFlag(casey, matchConversationId))
-        }
-
-    @Test
-    fun aDisappearingTimerNoticeEndsTheMatchForBoth() =
-        runBlocking {
-            val service = service()
-            dataSource.insertMatch(avery, blake)
-            service.openMatchConversation(avery, blake)
-            val conversationId = service.inbox(avery).single().conversationId
-
-            // The timer change posts a visible system notice, which counts as a message.
-            service.setConversationExpiry(avery, conversationId, MessageExpiryOption.OneDay)
-
-            assertEquals(false, service.railFlag(avery, conversationId))
-            assertEquals(false, service.railFlag(blake, conversationId))
         }
 
     @Test

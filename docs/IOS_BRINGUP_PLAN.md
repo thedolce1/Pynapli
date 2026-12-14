@@ -355,7 +355,8 @@ required, not optional:
 - **Privacy cover on app switch.** In the `SceneDelegate` (or the SwiftUI `scenePhase` handler), put an
   opaque cover view (brand colour + logo, no app content) over the window on
   `sceneWillResignActive` and remove it on `sceneDidBecomeActive`, so the app-switcher snapshot never
-  shows a profile, a chat or a photo.
+  shows a profile, a chat or a photo. In the same `sceneWillResignActive`, call
+  `graph.appWillResignActive()` (MC-VO): it closes an open view-once photo at once.
 - **Screen capture blur.** `IosPynapliEntry.shared.screenSecurity` (`IosScreenSecurity`) reports whether
   a sensitive screen (chat photo, private album, profile photos) is showing through
   `onSensitiveScreenChanged` / `isSensitiveScreenShown`. Observe

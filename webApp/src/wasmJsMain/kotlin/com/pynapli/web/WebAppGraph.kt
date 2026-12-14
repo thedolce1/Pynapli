@@ -203,6 +203,12 @@ class WebAppGraph {
     /** Refetches every surface after the app was away; see [PynapliCommonGraph.onAppForegrounded]. */
     suspend fun onAppForegrounded() = common.onAppForegrounded(signedIn = authStateHolder.state.value.authenticated)
 
+    /** The tab shown or hidden; hidden also closes an open view-once photo (PynapliCommonGraph.setAppVisible). */
+    fun setAppVisible(visible: Boolean) = common.setAppVisible(visible)
+
+    /** MC-VO: the browser window lost focus (window blur): an open view-once photo closes at once. */
+    fun onAppLostFocus() = common.onAppLostFocus()
+
     /**
      * Tabs share one localStorage session. When another tab signs out, or out and back in as someone
      * else, this tab must end its own session rather than carry on with the other account's tokens

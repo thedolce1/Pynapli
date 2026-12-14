@@ -69,6 +69,14 @@ internal fun onDocumentVisibilityChange(handler: (Boolean) -> Unit): Unit =
 
 internal fun documentVisible(): Boolean = js("document.visibilityState === 'visible'")
 
+/** Calls [handler] whenever the browser window loses focus (`blur` on `window`). */
+internal fun onWindowBlur(handler: () -> Unit): Unit =
+    js(
+        """{
+        window.addEventListener('blur', function () { handler(); });
+    }""",
+    )
+
 /**
  * Opens the browser image picker and reads the chosen file. Bytes cross the JS
  * boundary as one base64 string (single interop call; a per-byte copy would take

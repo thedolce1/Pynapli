@@ -19,7 +19,7 @@ class JdbcMessagingRepository(
         userId: UUID,
         limit: Int,
         after: ConversationPageCursor?,
-    ): List<ConversationRecord> = dataSource.listMessagingConversations(userId, limit, after, tokenFor(userId))
+    ): List<ConversationRecord> = dataSource.listMessagingConversations(userId, limit, after, tokenFor(userId)).withOwnViewOnceSpendOfLast(userId)
 
     override suspend fun getOrCreateDirectConversation(
         viewerUserId: UUID,
@@ -27,12 +27,13 @@ class JdbcMessagingRepository(
         origin: String,
         conversationIdFactory: () -> UUID,
     ): ConversationRecord? =
-        dataSource.getOrCreateDirectMessagingConversation(
-            viewerUserId = viewerUserId,
-            targetUserId = targetUserId,
-            origin = origin,
-            conversationIdFactory = conversationIdFactory,
-        )
+        dataSource
+            .getOrCreateDirectMessagingConversation(
+                viewerUserId = viewerUserId,
+                targetUserId = targetUserId,
+                origin = origin,
+                conversationIdFactory = conversationIdFactory,
+            )?.withOwnViewOnceSpendOfLast(viewerUserId)
 
     override suspend fun openPsyncGroupConversation(
         userA: UUID,
@@ -62,18 +63,19 @@ class JdbcMessagingRepository(
         limit: Int,
         before: MessagePageCursor?,
     ): ConversationDetailRecord? =
-        dataSource.getMessagingConversationDetail(
-            userId = userId,
-            conversationId = conversationId,
-            limit = limit,
-            before = before,
-            viewerContactToken = tokenFor(userId),
-        )
+        dataSource
+            .getMessagingConversationDetail(
+                userId = userId,
+                conversationId = conversationId,
+                limit = limit,
+                before = before,
+                viewerContactToken = tokenFor(userId),
+            )?.withOwnViewOnceSpend(userId)
 
     override suspend fun markConversationRead(
         userId: UUID,
         conversationId: UUID,
-    ): ConversationRecord? = dataSource.markMessagingConversationRead(userId, conversationId, tokenFor(userId))
+    ): ConversationRecord? = dataSource.markMessagingConversationRead(userId, conversationId, tokenFor(userId))?.withOwnViewOnceSpendOfLast(userId)
 
     override suspend fun sendMessage(
         userId: UUID,
@@ -85,16 +87,17 @@ class JdbcMessagingRepository(
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
     ): MessageRecord? =
-        dataSource.sendMessagingTextMessage(
-            userId = userId,
-            conversationId = conversationId,
-            body = body,
-            moderationStatus = moderationStatus,
-            bodyFingerprint = bodyFingerprint,
-            safetyReason = safetyReason,
-            clientIdempotencyKey = clientIdempotencyKey,
-            messageIdFactory = messageIdFactory,
-        )
+        dataSource
+            .sendMessagingTextMessage(
+                userId = userId,
+                conversationId = conversationId,
+                body = body,
+                moderationStatus = moderationStatus,
+                bodyFingerprint = bodyFingerprint,
+                safetyReason = safetyReason,
+                clientIdempotencyKey = clientIdempotencyKey,
+                messageIdFactory = messageIdFactory,
+            ).withOwnViewOnceSpend(userId)
 
     override suspend fun deleteOwnMessage(
         userId: UUID,
@@ -124,17 +127,23 @@ class JdbcMessagingRepository(
         conversationId: UUID,
         partnerUserId: UUID,
     ): PartnerInviteResult =
-        dataSource.inviteLinkedMessagingPartner(
-            inviterUserId = inviterUserId,
-            conversationId = conversationId,
-            partnerUserId = partnerUserId,
-        )
+        when (
+            val result =
+                dataSource.inviteLinkedMessagingPartner(
+                    inviterUserId = inviterUserId,
+                    conversationId = conversationId,
+                    partnerUserId = partnerUserId,
+                )
+        ) {
+            is PartnerInviteResult.Invited -> result.copy(conversation = result.conversation.withOwnViewOnceSpendOfLast(inviterUserId))
+            else -> result
+        }
 
     override suspend fun acceptPartnerInvite(
         userId: UUID,
         conversationId: UUID,
         inviteId: UUID?,
-    ): ConversationDetailRecord? = dataSource.acceptMessagingPartnerInvite(userId, conversationId, inviteId)
+    ): ConversationDetailRecord? = dataSource.acceptMessagingPartnerInvite(userId, conversationId, inviteId)?.withOwnViewOnceSpend(userId)
 
     override suspend fun declinePartnerInvite(
         userId: UUID,
@@ -145,7 +154,7 @@ class JdbcMessagingRepository(
     override suspend fun leaveConversation(
         userId: UUID,
         conversationId: UUID,
-    ): Boolean = dataSource.leaveMessagingConversation(userId, conversationId)
+    ): Boolean = dataSource.leaveMessagingConversation(userId, conversationId, contactBlockTokens)
 
     override suspend fun loadPartnerOffers(
         viewerUserId: UUID,
@@ -170,21 +179,24 @@ class JdbcMessagingRepository(
         safetyReason: String?,
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
+        viewOnce: Boolean,
     ): MessageRecord? =
-        dataSource.sendMessagingMediaMessage(
-            userId = userId,
-            conversationId = conversationId,
-            mediaAssetId = mediaAssetId,
-            contentType = contentType,
-            pixelWidth = pixelWidth,
-            pixelHeight = pixelHeight,
-            body = body,
-            moderationStatus = moderationStatus,
-            bodyFingerprint = bodyFingerprint,
-            safetyReason = safetyReason,
-            clientIdempotencyKey = clientIdempotencyKey,
-            messageIdFactory = messageIdFactory,
-        )
+        dataSource
+            .sendMessagingMediaMessage(
+                userId = userId,
+                conversationId = conversationId,
+                mediaAssetId = mediaAssetId,
+                contentType = contentType,
+                pixelWidth = pixelWidth,
+                pixelHeight = pixelHeight,
+                body = body,
+                moderationStatus = moderationStatus,
+                bodyFingerprint = bodyFingerprint,
+                safetyReason = safetyReason,
+                clientIdempotencyKey = clientIdempotencyKey,
+                messageIdFactory = messageIdFactory,
+                viewOnce = viewOnce,
+            ).withOwnViewOnceSpend(userId)
 
     override suspend fun isMediaAssetAlreadySent(
         userId: UUID,
@@ -196,7 +208,17 @@ class JdbcMessagingRepository(
     override suspend fun recordMediaReveal(
         userId: UUID,
         messageId: UUID,
-    ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId)
+    ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId).withOwnViewOnceSpend(userId)
+
+    override suspend fun findViewOnceOpenTarget(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceOpenTarget? = dataSource.findMessagingViewOnceOpenTarget(userId, messageId, tokenFor(userId))
+
+    override suspend fun claimViewOnceOpen(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceClaim = dataSource.claimMessagingViewOnceOpen(userId, messageId, contactBlockTokens, tokenFor(userId))
 
     override suspend fun findMessageConversationId(
         userId: UUID,
@@ -222,18 +244,37 @@ class JdbcMessagingRepository(
                 }
         }
 
-    override suspend fun setConversationExpiry(
-        userId: UUID,
-        conversationId: UUID,
-        expirySeconds: Int?,
-        systemMessageBody: String,
-        messageIdFactory: () -> UUID,
-    ): SetConversationExpiryResult? =
-        dataSource.setMessagingConversationExpiry(
-            userId = userId,
-            conversationId = conversationId,
-            expirySeconds = expirySeconds,
-            systemMessageBody = systemMessageBody,
-            messageIdFactory = messageIdFactory,
+    // MC-VO: the one place the sender's hide-aware "Opened" ([spentOwnViewOncePhotoIds]) is applied: every record
+    // this repository returns goes through these, so the thread, the inbox's last messages, single-message reads and
+    // replayed sends agree. Each call checks all its records on one connection, and a call with none of the viewer's
+    // own outstanding view-once photos costs nothing.
+    private suspend fun spentOwnViewOnce(
+        viewerUserId: UUID,
+        records: List<MessageRecord>,
+    ): Set<UUID> {
+        if (records.none { it.needsOwnViewOnceRecheck(viewerUserId) }) return emptySet()
+        return dataSource.withConnection { connection -> connection.spentOwnViewOncePhotoIds(viewerUserId, records, contactBlockTokens) }
+    }
+
+    private suspend fun MessageRecord?.withOwnViewOnceSpend(viewerUserId: UUID): MessageRecord? {
+        val message = this ?: return null
+        return message.withOwnViewOnceSpendFrom(spentOwnViewOnce(viewerUserId, listOf(message)))
+    }
+
+    private suspend fun ConversationRecord.withOwnViewOnceSpendOfLast(viewerUserId: UUID): ConversationRecord = listOf(this).withOwnViewOnceSpendOfLast(viewerUserId).single()
+
+    private suspend fun List<ConversationRecord>.withOwnViewOnceSpendOfLast(viewerUserId: UUID): List<ConversationRecord> {
+        val spent = spentOwnViewOnce(viewerUserId, mapNotNull { it.lastMessage })
+        if (spent.isEmpty()) return this
+        return map { conversation -> conversation.copy(lastMessage = conversation.lastMessage?.withOwnViewOnceSpendFrom(spent)) }
+    }
+
+    private suspend fun ConversationDetailRecord.withOwnViewOnceSpend(viewerUserId: UUID): ConversationDetailRecord {
+        val spent = spentOwnViewOnce(viewerUserId, messages + listOfNotNull(conversation.lastMessage))
+        if (spent.isEmpty()) return this
+        return copy(
+            conversation = conversation.copy(lastMessage = conversation.lastMessage?.withOwnViewOnceSpendFrom(spent)),
+            messages = messages.map { it.withOwnViewOnceSpendFrom(spent) },
         )
+    }
 }

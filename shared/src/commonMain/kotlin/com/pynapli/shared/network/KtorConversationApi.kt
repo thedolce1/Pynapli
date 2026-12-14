@@ -17,8 +17,8 @@ import com.pynapli.shared.network.dto.MetInPersonOffersRequestDto
 import com.pynapli.shared.network.dto.SendMediaMessageRequestDto
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
-import com.pynapli.shared.network.dto.SetConversationExpiryRequestDto
 import com.pynapli.shared.network.dto.WithdrawMetInPersonRequestDto
+import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
@@ -107,11 +107,6 @@ internal class KtorConversationApi(
             }
         }
 
-    override suspend fun setConversationExpiry(
-        conversationId: String,
-        request: SetConversationExpiryRequestDto,
-    ): AppResult<ConversationDto> = support.authSend(HttpMethod.Put, "/v1/messages/threads/$conversationId/expiry", request)
-
     override suspend fun createMessageMediaUploadSlot(
         request: CreateMessageMediaUploadRequestDto,
     ): AppResult<MessageMediaUploadSlotDto> = support.authSend(HttpMethod.Post, "/v1/messages/media/uploads", request)
@@ -122,6 +117,21 @@ internal class KtorConversationApi(
     ): AppResult<MessageDto> = support.authSend(HttpMethod.Post, "/v1/messages/threads/$conversationId/media", request)
 
     override suspend fun revealMessageMedia(messageId: String): AppResult<MessageDto> = support.authPost("/v1/messages/$messageId/reveal")
+
+    // MC-VO: the bytes come back in the body of a no-store POST; no URL ever exists, nothing is cached or logged.
+    override suspend fun openViewOncePhoto(messageId: String): AppResult<ViewOncePhotoBytes> =
+        support.authenticated { token ->
+            val response =
+                support.httpClient.post(support.endpoint("/v1/messages/$messageId/view-once/open")) {
+                    bearerAuth(token)
+                }
+            if (response.status.value in 200..299) {
+                val type = response.contentType()?.withoutParameters()?.toString() ?: "image/jpeg"
+                AppResult.Success(ViewOncePhotoBytes(bytes = response.body<ByteArray>(), contentType = type))
+            } else {
+                response.toAppResult<ViewOncePhotoBytes>(support.json)
+            }
+        }
 
     override suspend fun deleteMessage(messageId: String): AppResult<MessageDto> = support.authPost("/v1/messages/$messageId/delete")
 

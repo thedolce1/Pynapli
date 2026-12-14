@@ -82,6 +82,8 @@ internal class ConversationMessageActions(
         val current = state.current
         if (current.isSending || current.isSendingPhoto || current.isViewerInvited) return
         val conversationId = current.detail?.conversation?.conversationId ?: return
+        // MC-VO: "View once" applies to this photo only; the chip turns off once it is sent.
+        val viewOnce = current.pendingPhotoViewOnce
 
         state.update { it.copy(isSendingPhoto = true, partnerInviteFeedback = null, errorMessage = null) }
         when (
@@ -93,6 +95,7 @@ internal class ConversationMessageActions(
                     pixelWidth = media.pixelWidth,
                     pixelHeight = media.pixelHeight,
                     bytes = media.bytes,
+                    viewOnce = viewOnce,
                 )
         ) {
             is AppResult.Success -> {
@@ -101,6 +104,7 @@ internal class ConversationMessageActions(
                     existing.copy(
                         detail = existing.detail?.withAppendedMessage(result.value),
                         isSendingPhoto = false,
+                        pendingPhotoViewOnce = false,
                         errorMessage = null,
                     )
                 }

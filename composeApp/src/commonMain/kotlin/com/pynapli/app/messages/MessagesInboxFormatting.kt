@@ -79,12 +79,25 @@ internal fun String.originLabel(): String? =
         else -> null
     }
 
+/**
+ * MC-VO: the text a message previews as (inbox row, in-app notification). A photo sent without a caption reads
+ * "Photo" ("View-once photo" for a view-once one) instead of an empty line. A view-once photo never carries a
+ * caption, so nothing of it shows outside the viewer.
+ */
+internal fun MessageDto.previewBody(): String =
+    when {
+        viewOnce -> "View-once photo"
+        body.isNotBlank() -> body
+        mediaAssetId != null -> "Photo"
+        else -> body
+    }
+
 internal fun MessageDto.previewText(
     conversation: ConversationDto,
     viewerUserId: String?,
 ): String =
     if (deletedAt == null) {
-        body
+        previewBody()
     } else {
         val senderName =
             conversation.participants

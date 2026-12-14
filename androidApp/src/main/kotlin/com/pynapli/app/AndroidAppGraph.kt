@@ -240,8 +240,14 @@ class AndroidAppGraph(
     /** Set by MainActivity's onStart/onStop, so Grid time only counts while the app is in front. */
     val appInForeground = MutableStateFlow(false)
 
-    /** AC-2 badges (A10): onStart/onStop. Gates the in-app polls (AppEffects) and the Grid liveness refresh. */
-    fun setAppVisible(visible: Boolean) = common.gridStateHolder.setAppVisible(visible)
+    /**
+     * AC-2 badges (A10): onStart/onStop. Gates the in-app polls (AppEffects) and the Grid liveness refresh; on
+     * stop it also closes an open view-once photo (PynapliCommonGraph.setAppVisible).
+     */
+    fun setAppVisible(visible: Boolean) = common.setAppVisible(visible)
+
+    /** MC-VO: onPause (the shade, recents, another window in front): an open view-once photo closes at once. */
+    fun onAppLostFocus() = common.onAppLostFocus()
 
     /** After the first Grid (a short dwell) or the first conversation, never during sign-up. */
     val notificationAskTiming =

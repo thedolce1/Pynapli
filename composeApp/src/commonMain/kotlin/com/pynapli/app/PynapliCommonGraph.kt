@@ -302,6 +302,23 @@ class PynapliCommonGraph(
     /** The app is visible again (Android onStart, iOS foreground, browser tab shown). */
     suspend fun onAppForegrounded(signedIn: Boolean) = appResumeRefresher.onForeground(signedIn)
 
+    /**
+     * The app went to the background or came back (Android onStop/onStart, iOS background/foreground, the browser
+     * tab hidden/shown). AC-2: gates the in-app polls. MC-VO: going to the background closes an open view-once
+     * photo HERE, synchronously, not from a Compose effect: a paused frame clock (Android) or a hidden tab (no
+     * frames) could see visible go false and back to true without ever recomposing, leaving the photo up.
+     */
+    fun setAppVisible(visible: Boolean) {
+        gridStateHolder.setAppVisible(visible)
+        if (!visible) conversationStateHolder.closeViewOnce()
+    }
+
+    /**
+     * MC-VO: focus left the app without it necessarily going to the background (Android onPause, iOS resigning
+     * active, the browser window losing focus): an open view-once photo closes at once, its view already spent.
+     */
+    fun onAppLostFocus() = conversationStateHolder.closeViewOnce()
+
     val gridPresenceStreamCoordinator = GridPresenceStreamCoordinator(presenceStreamClient, gridStateHolder, favoritesStateHolder)
 
     // S2-7: live dots on the Swipe deck's top cards; its own socket, open only while Swipe is on screen.

@@ -34,19 +34,6 @@ object MessageType {
     const val SYSTEM = "system"
 }
 
-/**
- * Allowed conversation expiry timer values in seconds (MESSAGING_SPEC: 1h / 24h / 7d / 30d).
- * null = disappearing messages off. The server enforces the same set.
- */
-object MessageExpiryOption {
-    const val OneHour = 3_600
-    const val OneDay = 86_400
-    const val OneWeek = 604_800
-    const val ThirtyDays = 2_592_000
-
-    val ALL = listOf(OneHour, OneDay, OneWeek, ThirtyDays)
-}
-
 @Serializable
 data class CreateDirectConversationRequestDto(
     val targetUserId: String,
@@ -67,10 +54,6 @@ data class ConversationDto(
     // Every open partner invite the viewer is party to, newest first: all of them for an active
     // participant, only their own for an invited person. Empty from a server that predates it.
     val partnerInvites: List<PartnerChatInviteDto> = emptyList(),
-    // The viewer's own disappearing-messages timer (null = off) and the effective timer for the
-    // conversation (strictest of all active participants; what messages actually expire on).
-    val messageExpirySeconds: Int? = null,
-    val effectiveMessageExpirySeconds: Int? = null,
     // Server-decided: this conversation belongs in the viewer's Messages new-matches rail (a match the
     // viewer has not acted on yet; MESSAGING_SPEC "New-matches rail"). Per viewer. Null only from a
     // server that predates the field, where clients fall back to swipe origin + no last message.
@@ -153,7 +136,7 @@ data class MessageDto(
     val status: String,
     val deliveryStatus: String,
     val deletedAt: String? = null,
-    // "user" (default) or "system" (e.g. an expiry-timer change notice). Defaulted so older
+    // "user" (default) or "system" (a centred notice; legacy timer notices still render). Defaulted so older
     // clients keep treating every message as a normal user message.
     val messageType: String = MessageType.USER,
     // Per-recipient media reveal (MESSAGING_SPEC). When a photo is attached, [mediaAssetId] is set;
@@ -165,6 +148,11 @@ data class MessageDto(
     val mediaHeight: Int? = null,
     val mediaUrl: String? = null,
     val mediaRevealed: Boolean = false,
+    // MC-VO: a view-once photo. It never carries a [mediaUrl], to anyone (the sender included): a recipient
+    // gets the bytes once from POST /v1/messages/{id}/view-once/open. [mediaRevealed] stays false.
+    val viewOnce: Boolean = false,
+    // Viewer-relative: for a recipient, "I have opened it"; for the sender, "every recipient has opened it".
+    val viewOnceOpened: Boolean = false,
 )
 
 @Serializable
@@ -192,12 +180,6 @@ data class SendTypingIndicatorRequestDto(
 )
 
 @Serializable
-data class SetConversationExpiryRequestDto(
-    // Seconds from the allowed set, or null to turn disappearing messages off.
-    val expirySeconds: Int? = null,
-)
-
-@Serializable
 data class CreateMessageMediaUploadRequestDto(
     val contentType: String,
     val byteSize: Long,
@@ -219,6 +201,8 @@ data class SendMediaMessageRequestDto(
     val mediaAssetId: String,
     val body: String = "",
     val clientIdempotencyKey: String? = null,
+    // MC-VO: the recipient can open it once, for 10 seconds. A view-once photo carries no caption.
+    val viewOnce: Boolean = false,
 )
 
 @Serializable

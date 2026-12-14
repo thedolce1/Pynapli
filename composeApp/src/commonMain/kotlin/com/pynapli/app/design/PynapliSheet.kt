@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.pynapli.app.security.SecureWhileShown
 
 /*
@@ -89,9 +88,9 @@ fun PynapliBottomSheet(
     // Phones only: the sheet fills the screen edge to edge with no drag handle (the Grid's profile
     // pager, DESIGN_SPEC "Full-screen profile"). Back and a downward drag still close it.
     compactFullScreen: Boolean = false,
-    // Screen protection (T4c): requested here, BEFORE the sheet's window exists, so the bottom sheet or
-    // dialog window copies the Activity's FLAG_SECURE when it is created (Android `SecureFlagPolicy.
-    // Inherit`). Requested from inside [content] instead, a window that already exists might not.
+    // Screen protection (T4c, MC-VO): the sheet's own window is secure from its creation (Android
+    // `SecureFlagPolicy.SecureOn`, pynapliModalSheetProperties), wherever it is opened from, even inside
+    // another sheet; and the Activity window is held secure while it is shown (recents thumbnail).
     secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -106,6 +105,7 @@ fun PynapliBottomSheet(
             contentColor = MaterialTheme.colorScheme.onSurface,
             dragHandle = if (compactFullScreen) null else ({ BottomSheetDefaults.DragHandle() }),
             modifier = modifier,
+            properties = pynapliModalSheetProperties(secure),
         ) {
             val host = if (compactFullScreen) PynapliSheetHost.FullScreen else PynapliSheetHost.BottomSheet
             CompositionLocalProvider(LocalPynapliSheetHost provides host) {
@@ -117,7 +117,7 @@ fun PynapliBottomSheet(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = pynapliWideSheetDialogProperties(secure),
     ) {
         val dismissInteractions = remember { MutableInteractionSource() }
         val consumeInteractions = remember { MutableInteractionSource() }

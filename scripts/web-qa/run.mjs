@@ -13,6 +13,7 @@
 // closing it with Esc) run at desktop size only, against header buttons anchored to the right edge.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { launch, sleep } from './browser.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[i + 1]]] : pairs), []));
@@ -179,6 +180,88 @@ async function largeText() {
     await sleep(SETTLE_MS);
     await shot(browser, 'desktop', 'tonight-large-text');
     noConsoleErrors(browser, 'large text');
+  } finally {
+    await browser.close();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// MC-VO view-once photos on web (desktop only). Kai sends over the API; the viewer's browser loads
+// Messages. Compose draws into a canvas and a conversation has no URL of its own, so tapping the bubble,
+// the 10-second viewer and the composer's "Browsers can't block screenshots." helper stay manual steps
+// (MESSAGING_SPEC "View-Once Photos"). What is checked here is what the network shows: the inbox carries
+// the photo as view-once with no URL, and the page never requests a media URL or opens the photo by itself.
+const KAI_VIEWER_THREAD = '00000000-0000-0000-0000-000000009901';
+
+/** A small solid PNG (the server re-encodes chat photos, so any valid image will do). */
+function qaPng(width = 64, height = 64) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 0x6e)]);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+async function apiJson(method, path, token, body) {
+  const response = await fetch(`${api}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+  return { status: response.status, body: json };
+}
+
+/** Uploads a chat photo as [token] into the Kai-viewer thread and sends it. Returns the send response. */
+async function sendChatPhoto(token, { viewOnce, caption = '' }) {
+  const bytes = qaPng();
+  const slot = await apiJson('POST', '/v1/messages/media/uploads', token, { contentType: 'image/png', byteSize: bytes.length, pixelWidth: 64, pixelHeight: 64 });
+  if (slot.status !== 200) throw new Error(`chat photo upload slot failed (HTTP ${slot.status})`);
+  const uploadUrl = new URL(slot.body.uploadUrl);
+  const headers = { ...(slot.body.uploadHeaders ?? {}), 'Content-Type': 'image/png' };
+  const put = await fetch(`${api}${uploadUrl.pathname}${uploadUrl.search}`, { method: 'PUT', headers, body: bytes });
+  if (!put.ok) throw new Error(`chat photo upload failed (HTTP ${put.status})`);
+  return apiJson('POST', `/v1/messages/threads/${KAI_VIEWER_THREAD}/media`, token, {
+    mediaAssetId: slot.body.mediaAssetId,
+    body: caption,
+    viewOnce,
+    clientIdempotencyKey: `web-qa-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  });
+}
+
+async function viewOnceWeb() {
+  const kai = JSON.parse(await sessionFor('kai@pynapli.local')).accessToken;
+  const captioned = await sendChatPhoto(kai, { viewOnce: true, caption: 'caption' });
+  check('view-once: a captioned view-once photo is refused', captioned.status === 400 && captioned.body?.code === 'VIEW_ONCE_NO_CAPTION', `status=${captioned.status} code=${captioned.body?.code}`);
+  const sent = await sendChatPhoto(kai, { viewOnce: true });
+  check('view-once: Kai sends a view-once photo with no URL', sent.status === 200 && sent.body?.viewOnce === true && sent.body?.mediaUrl == null, `status=${sent.status}`);
+
+  const browser = await signedIn('dev@pynapli.local', 'desktop', '/messages');
+  try {
+    await browser.waitForPath('/messages');
+    const list = await browser.waitForRequest('GET', '/v1/messages/threads');
+    const body = list ? JSON.parse((await browser.responseBody(list)) ?? '{}') : {};
+    const row = (body.items ?? []).find(item => item.conversationId === KAI_VIEWER_THREAD);
+    const last = row?.lastMessage;
+    check('view-once: the inbox gets the photo as view-once with no URL', last?.viewOnce === true && last?.mediaUrl == null && last?.messageId === sent.body?.messageId, `viewOnce=${last?.viewOnce} hasUrl=${last?.mediaUrl != null}`);
+    await sleep(SETTLE_MS);
+    await shot(browser, 'desktop', 'messages-view-once');
+    const mediaRequests = browser.requests.filter(r => /\/v1\/media\/local\/|storage\.googleapis\.com|\/view-once\/open/.test(r.url));
+    check('view-once: the page requests no media URL and opens nothing by itself', mediaRequests.length === 0, mediaRequests.map(r => r.method).join(','));
+    noConsoleErrors(browser, 'view-once');
   } finally {
     await browser.close();
   }
@@ -506,6 +589,7 @@ try {
       await psync(viewport);
     }
     if (viewports.includes('desktop')) await largeText();
+    if (viewports.includes('desktop')) await viewOnceWeb();
   }
 } catch (error) {
   check('run completed', false, String(error?.message ?? error));

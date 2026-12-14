@@ -321,6 +321,9 @@ class RateLimitService(
                 RateLimitPolicy(action = RateLimitedAction.MESSAGE_SEND_CONVERSATION, limit = 180, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.THREAD_CREATE, limit = 100, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.TYPING, limit = 2_400, windowSeconds = ONE_HOUR_SECONDS),
+                // MC-VO: view-once opens per user (a grace re-serve counts too). Every one loads a photo into memory;
+                // far above anyone opening the photos sent to them.
+                RateLimitPolicy(action = RateLimitedAction.VIEW_ONCE_OPEN, limit = 120, windowSeconds = ONE_HOUR_SECONDS),
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE, limit = 20, windowSeconds = ONE_HOUR_SECONDS),
                 // SEC-5 (#43): invites actually sent per day, on top of the hourly route limit above.
                 RateLimitPolicy(action = RateLimitedAction.PROFILE_LINK_INVITE_DAILY, limit = 10, windowSeconds = ONE_DAY_SECONDS),
@@ -446,6 +449,7 @@ object RateLimitedAction {
     const val TONIGHT_VENUE_ROSTER = "tonight_venue_roster"
     const val THREAD_CREATE = "thread_create"
     const val TYPING = "typing"
+    const val VIEW_ONCE_OPEN = "view_once_open"
     const val PROFILE_LINK_INVITE = "profile_link_invite"
     const val PROFILE_LINK_INVITE_DAILY = "profile_link_invite_daily"
     const val SESSION_CREATE = "session_create"

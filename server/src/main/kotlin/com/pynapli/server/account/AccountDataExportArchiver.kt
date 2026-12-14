@@ -122,16 +122,19 @@ class JdbcAccountDataExportArchiver(
          * SEC-7 review: the person's sent messages by the app's own read rules. An unsent (deleted) message keeps
          * its row but not its text, and a disappeared one is gone, as it is from every thread. Internal fields
          * (body fingerprint, safety reason, idempotency key) stay out. MC-1 (M2): an unsent photo keeps no asset
-         * id either, as no read path returns one.
+         * id either, as no read path returns one. MC-VO: a view-once photo is marked (`view_once`); still no bytes,
+         * the asset id only.
          */
         internal val SENT_MESSAGES_SQL =
             """
             SELECT id, conversation_id,
                    CASE WHEN deleted_at IS NULL THEN body ELSE '' END AS body,
                    created_at, deleted_at, moderation_status, message_type,
-                   CASE WHEN deleted_at IS NULL THEN media_asset_id END AS media_asset_id
+                   CASE WHEN deleted_at IS NULL THEN media_asset_id END AS media_asset_id,
+                   view_once
             FROM messages
             WHERE sender_user_id = ?
+              -- LEGACY (MC-VO): drop with expires_at (MESSAGE_EXPIRY_FILTER's rule).
               AND (message_type <> 'user' OR expires_at IS NULL OR expires_at > now())
             ORDER BY created_at
             """.trimIndent()
@@ -250,7 +253,7 @@ class JdbcAccountDataExportArchiver(
                 "conversations" to
                     """
                     WITH me AS (SELECT ?::uuid AS id, ?::text AS hidden_token)
-                    SELECT cp.conversation_id, cp.joined_at, cp.left_at, cp.last_read_at, cp.invitation_status, cp.message_expiry_seconds
+                    SELECT cp.conversation_id, cp.joined_at, cp.left_at, cp.last_read_at, cp.invitation_status
                     FROM conversation_participants cp
                     JOIN conversations c ON c.id = cp.conversation_id, me
                     WHERE cp.user_id = me.id

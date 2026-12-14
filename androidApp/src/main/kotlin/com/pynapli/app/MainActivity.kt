@@ -329,6 +329,14 @@ class MainActivity : ComponentActivity() {
         realtimeJobs = graph.startRealtime(activityScope)
     }
 
+    // MC-VO: losing focus (the notification shade, recents, another app in split screen) closes an open view-once
+    // photo at once, not only a full stop; the view is already spent. Nothing the viewer does pauses the Activity
+    // (its sheet is a dialog window of this Activity).
+    override fun onPause() {
+        super.onPause()
+        appGraph?.onAppLostFocus()
+    }
+
     override fun onStop() {
         isStarted = false
         AppForegroundSignal.foregroundSinceElapsedMillis = null

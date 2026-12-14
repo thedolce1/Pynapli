@@ -91,7 +91,7 @@ Private content includes:
 
 - Private albums
 - Chat media
-- Expiring photos
+- View-once photos
 - Message threads
 
 Private content is still subject to rules.

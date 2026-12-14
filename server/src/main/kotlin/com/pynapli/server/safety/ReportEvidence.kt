@@ -43,6 +43,8 @@ class JdbcReportEvidenceLookup(
                 .prepareStatement(
                     """
                     SELECT CASE
+                               -- MC-VO: a view-once photo (never captioned) is marked as such for the moderator.
+                               WHEN m.media_asset_id IS NOT NULL AND m.view_once THEN '[view-once photo ' || m.media_asset_id || ']'
                                WHEN m.media_asset_id IS NOT NULL AND btrim(m.body) = '' THEN '[photo ' || m.media_asset_id || ']'
                                WHEN m.media_asset_id IS NOT NULL THEN m.body || ' [photo ' || m.media_asset_id || ']'
                                ELSE m.body

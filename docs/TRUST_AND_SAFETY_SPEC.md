@@ -553,7 +553,8 @@ Not closed:
 - The batch reads stored risk tiers (no lazy decay) and the couple badge's write re-checks the link at
   write time; the display then also requires the badge to postdate the link's last change, which covers
   an unlink racing the batch.
-- Disappearing messages (checked 2026-11-24): the purge hard-deletes a message only after its timer plus
+- Disappearing messages (checked 2026-11-24; legacy-only since MC-VO, 2026-12-14: timers were retired and
+  nothing new is stamped, so this applies only to messages already stamped `expires_at` until they drain): the purge hard-deletes a message only after its timer plus
   `PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS` (default 30), and the write-time rules read the rows (hidden from
   members) until then. So the 24-hour first-message rule is reachable with every timer (1 h, 24 h, 7 d,
   30 d) at the default grace. What shrinks: the "last message within 90 days" and "both wrote" rules see
@@ -1175,8 +1176,8 @@ A pair is exempt, and left completely alone, **only when X did something A could
   window), so a release and re-add can't turn a match X was never shown into an exemption;
 - a conversation holding both of them in which X has **written** (V121
   `conversation_participants.first_written_at`, set by a trigger on every visible message insert and on
-  a held message's release, so no write path can miss it and the retention purge of disappearing
-  messages can't erase it) or **read** (`last_read_at` moved past X's `joined_at`; also durable);
+  a held message's release, so no write path can miss it and the retention purge of legacy
+  disappearing messages, draining since MC-VO, can't erase it) or **read** (`last_read_at` moved past X's `joined_at`; also durable);
 - a partner link invite from X, a private album request from X, an album grant by X;
 - a Psync like by X on A, once delivered (P-3: a like both of X's couple made, written to `swipe_actions` at
   resolution and read by the like clause). A Psync decision still in its session, or a lone like that is never
@@ -1326,9 +1327,9 @@ parameter of the deletion and export classes is required, so neither can be buil
   lines up with nothing X can see except A's reappearance in discovery.
 - **X-side signals:** X's verify or sign-in does a few more indexed writes when someone added X's
   address (timing). In a group with a hidden A, X's sort time falls back to their last visible message
-  when A caused the last bump, losing earlier non-message bumps by others; a timer notice by nobody
-  says someone X can't see changed the timer, and the effective timer is still the strictest of all
-  active participants, A included. In a Psync session, people hiding from either partner are left out
+  when A caused the last bump, losing earlier non-message bumps by others; a legacy timer notice by nobody
+  says someone X can't see changed the timer (legacy-only: timers were retired by MC-VO, 2026-12-14, so no new
+  notice is written and no timer applies to new messages). In a Psync session, people hiding from either partner are left out
   before the deck is cut, so the deck shows no gap for them; only a hide that lands mid-session takes a
   card off, for both partners (P-5). Accepted residuals (PSYNC_SPEC "Privacy and retention (P-5)"): that
   mid-session card vanishes for X's partner Q too, while Q may still see A in solo Swipe or the Grid,

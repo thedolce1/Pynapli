@@ -372,7 +372,7 @@ fun PynapliApp(
                 scope = scope,
                 conversationStateHolder = graph.conversationStateHolder,
                 messagesStateHolder = graph.messagesStateHolder,
-                // Read receipts, typing status and disappearing messages are plan perks.
+                // Read receipts and typing status are plan perks.
                 onOpenStore = { openStore(StorePaywallFocus.Plans) },
             )
 

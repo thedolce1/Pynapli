@@ -573,7 +573,7 @@ private fun ColumnScope.MessagesTabContent(
             onDeleteMessage = conversationActions.onDeleteMessage,
             onReportMessage = conversationActions.onReportMessage,
             onOpenStore = conversationActions.onOpenStore,
-            onSetExpiry = conversationActions.onSetExpiry,
+            viewOnceCallbacks = conversationActions.viewOnce,
             onRevealMedia = conversationActions.onRevealMedia,
             onPickPhoto = onPickConversationPhoto,
             metInPersonCallbacks = conversationActions.metInPerson,

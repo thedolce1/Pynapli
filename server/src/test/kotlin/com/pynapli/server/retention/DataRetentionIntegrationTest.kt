@@ -51,21 +51,20 @@ class DataRetentionIntegrationTest {
             }
         }
 
+    // MC-VO: timers ended in V195; a legacy timed conversation's timer is kept here only to seed `expires_at`.
+    private val legacyTimers = mutableMapOf<UUID, Int?>()
+
     private fun chat(
         a: UUID,
         b: UUID,
         timerSeconds: Int?,
     ): UUID {
         val id = UUID.randomUUID()
-        execute(
-            "INSERT INTO conversations (id, kind, origin, created_by_user_id, message_expiry_seconds) VALUES (?, 'direct', 'grid', ?, ?)",
-            id,
-            a,
-            timerSeconds,
-        )
+        execute("INSERT INTO conversations (id, kind, origin, created_by_user_id) VALUES (?, 'direct', 'grid', ?)", id, a)
         listOf(a, b).forEach { member ->
-            execute("INSERT INTO conversation_participants (conversation_id, user_id, message_expiry_seconds) VALUES (?, ?, ?)", id, member, timerSeconds)
+            execute("INSERT INTO conversation_participants (conversation_id, user_id) VALUES (?, ?)", id, member)
         }
+        legacyTimers[id] = timerSeconds
         return id
     }
 
@@ -78,11 +77,10 @@ class DataRetentionIntegrationTest {
     ): UUID {
         val id = UUID.randomUUID()
         execute(
-            // SEC-7 (#11): a user message carries its expiry from the conversation's timer when it was sent (V190).
+            // SEC-7 (#11): a legacy user message carries the expiry it was stamped with when it was sent (V190).
             "INSERT INTO messages (id, conversation_id, sender_user_id, body, message_type, media_asset_id, created_at, expires_at) " +
                 "VALUES (?, ?, ?, 'hello', ?, ?, now() - make_interval(days => ?), " +
-                "CASE WHEN ? = 'user' THEN now() - make_interval(days => ?) + " +
-                "(SELECT make_interval(secs => c.message_expiry_seconds) FROM conversations c WHERE c.id = ?) END)",
+                "CASE WHEN ? = 'user' THEN now() - make_interval(days => ?) + make_interval(secs => ?::int) END)",
             id,
             chat,
             sender,
@@ -91,7 +89,7 @@ class DataRetentionIntegrationTest {
             ageDays.toInt(),
             type,
             ageDays.toInt(),
-            chat,
+            legacyTimers[chat],
         )
         return id
     }

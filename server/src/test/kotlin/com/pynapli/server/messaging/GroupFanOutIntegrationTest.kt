@@ -11,7 +11,6 @@ import com.pynapli.server.safety.JdbcBlockRepository
 import com.pynapli.server.testsupport.PynapliTestDatabase
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
 import com.pynapli.shared.network.dto.MessageDeltaType
-import com.pynapli.shared.network.dto.MessageExpiryOption
 import com.pynapli.shared.network.dto.SendMessageRequestDto
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
 import kotlinx.coroutines.CoroutineStart
@@ -144,16 +143,6 @@ class GroupFanOutIntegrationTest {
             // MC-1 (M6): the group is closed for Sam and Jo now. Nothing Alex does there reaches them, and Alex's own
             // devices still hear of it.
             assertEquals(setOf(alex) to emptySet(), fanOut(MessageDeltaType.MESSAGE_CREATED) { send("Still here") })
-            val timerNotice =
-                fanOut(MessageDeltaType.MESSAGE_CREATED) {
-                    service.setConversationExpiry(alex, "$conversationId", MessageExpiryOption.OneDay)
-                }
-            assertEquals(setOf(alex), timerNotice.first, "the timer notice")
-            assertEquals(
-                setOf(alex),
-                fanOut(MessageDeltaType.CONVERSATION_UPDATED) { service.setConversationExpiry(alex, "$conversationId", null) }.first,
-                "the timer change",
-            )
             assertEquals(
                 emptySet(),
                 fanOut(MessageDeltaType.TYPING_STARTED) { service.sendTypingIndicator(alex, "$conversationId", typing) }.first,

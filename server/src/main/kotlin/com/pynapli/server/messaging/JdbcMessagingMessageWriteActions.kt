@@ -1,5 +1,7 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.contactblocks.ContactBlockSql
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +37,7 @@ internal suspend fun DataSource.sendMessagingTextMessage(
                     }
                 }
 
-                // SEC-7 review: serialised with timer changes, so the message is stamped with the timer in force.
+                // Serialised per conversation with leave, delete and moderation release (lockConversationRow).
                 connection.lockConversationRow(conversationId)
                 val message =
                     try {
@@ -96,8 +98,7 @@ internal suspend fun DataSource.deleteOwnMessagingMessage(
         connection.use { connection ->
             connection.autoCommit = false
             try {
-                // SEC-7 fix round 2: the conversation row before the message row, in the order a timer change
-                // (which then stamps every message in the conversation) takes them.
+                // SEC-7 fix round 2: the conversation row before the message row (lockConversationRow's lock order).
                 connection.conversationIdOfMessage(messageId)?.let { connection.lockConversationRow(it) }
                 val message = connection.deleteOwnVisibleMessage(userId, messageId)
 
@@ -135,6 +136,7 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
     safetyReason: String?,
     clientIdempotencyKey: String?,
     messageIdFactory: () -> UUID,
+    viewOnce: Boolean = false,
 ): MessageRecord? =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -149,7 +151,7 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
             connection.findOwnSentMediaMessage(userId, conversationId, mediaAssetId)?.let { return@withContext it }
             try {
                 connection.inTransaction {
-                    // SEC-7 review: serialised with timer changes, as the text send is.
+                    // Serialised per conversation, as the text send is.
                     lockConversationRow(conversationId)
                     val message =
                         insertMediaMessage(
@@ -165,6 +167,7 @@ internal suspend fun DataSource.sendMessagingMediaMessage(
                             bodyFingerprint = bodyFingerprint,
                             safetyReason = safetyReason,
                             clientIdempotencyKey = clientIdempotencyKey,
+                            viewOnce = viewOnce,
                         )
                     // RT-4 (R5): a chat photo goes out in exactly one message. The ledger's primary key is
                     // the authority; a second send of the same asset rolls the whole message back.
@@ -306,41 +309,52 @@ internal suspend fun DataSource.recordMessagingMediaReveal(
         connection.use { connection ->
             val message = connection.loadMessageForViewer(userId, messageId) ?: return@withContext null
             if (message.mediaAssetId == null) return@withContext null
+            // MC-VO: a view-once photo is answered as it is (the service refuses it); no ledger row.
+            if (message.viewOnce) return@withContext message
             connection.insertMessageMediaReveal(userId, messageId)
             connection.loadMessageForViewer(userId, messageId)
         }
     }
 
-internal suspend fun DataSource.setMessagingConversationExpiry(
+internal suspend fun DataSource.findMessagingViewOnceOpenTarget(
     userId: UUID,
-    conversationId: UUID,
-    expirySeconds: Int?,
-    systemMessageBody: String,
-    messageIdFactory: () -> UUID,
-): SetConversationExpiryResult? =
+    messageId: UUID,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
+): ViewOnceOpenTarget? = withContext(Dispatchers.IO) { connection.use { it.loadViewOnceOpenTarget(userId, messageId, viewerContactToken) } }
+
+/**
+ * MC-VO: the single enforcement point of a view-once open. Claims run one at a time per conversation (the
+ * conversation-row lock, taken before any message row as delete does), so in a 3-4 person thread the last
+ * recipient's claim always sees the others' committed opens and the spent asset is soft-deleted exactly once.
+ * A claim that writes nothing re-reads the ledger: a row means a concurrent call (or an earlier one) won, no
+ * row means a guard failed (deleted, left, hidden from the viewer) in between. [tokens] decide who the sender
+ * hides from: the viewer's own guard, and who is left out of "every eligible recipient" ([spentViewOnceAssetId]).
+ */
+internal suspend fun DataSource.claimMessagingViewOnceOpen(
+    userId: UUID,
+    messageId: UUID,
+    tokens: ContactBlockTokens?,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
+): ViewOnceClaim =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
-                // SEC-7 review: one timer change (or send) at a time per conversation, so the recompute below
-                // reads every other member's committed setting and a concurrent stricter timer is never lost.
-                connection.lockConversationRow(conversationId)
-                val updated = connection.setParticipantExpiry(userId, conversationId, expirySeconds)
-                if (updated == 0) {
-                    connection.rollback()
-                    return@withContext null
-                }
-                connection.refreshConversationExpiry(conversationId)
-                val systemMessage = connection.insertSystemMessage(messageIdFactory(), userId, conversationId, systemMessageBody)
-                // A system notice is a visible message too: it ends a match's rail item for both.
-                connection.consumeMatchInInbox(conversationId, senderUserId = userId)
-                connection.touchConversation(conversationId, causedByUserId = userId)
-                val conversation =
-                    connection.loadConversation(userId, conversationId) ?: run {
-                        connection.rollback()
-                        return@withContext null
+                val conversationId = conversationIdOfMessage(messageId)
+                if (conversationId == null) {
+                    ViewOnceClaim.NotAvailable
+                } else {
+                    lockConversationRow(conversationId)
+                    if (insertViewOnceOpen(userId, messageId, viewerContactToken)) {
+                        spentViewOnceAssetId(messageId, tokens)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) }
+                        ViewOnceClaim.Won
+                    } else {
+                        when (viewOnceOpenWithinGrace(userId, messageId)) {
+                            null -> ViewOnceClaim.NotAvailable
+                            true -> ViewOnceClaim.WithinGrace
+                            false -> ViewOnceClaim.Spent
+                        }
                     }
-                connection.commit()
-                SetConversationExpiryResult(conversation = conversation, systemMessage = systemMessage)
+                }
             }
         }
     }

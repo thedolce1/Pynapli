@@ -146,12 +146,17 @@ class ContactBlockEdgesIntegrationTest :
                         .single { it.body == "Hello all" }
                 assertEquals("read", mine.deliveryStatus)
 
-                // A writes and deletes, changes the timer, then leaves.
+                // A writes and deletes, has a (legacy, pre-MC-VO) timer notice in the thread, then leaves.
                 val written = graph.messaging.sendMessage(A, conversationId, SendMessageRequestDto(body = "Welcome"))
                 graph.messaging.deleteOwnMessage(A, written.messageId)
                 assertEquals(before, xSort(), "A's deletion didn't move it")
-                graph.messaging.setConversationExpiry(A, conversationId, 3_600)
-                assertEquals(before, xSort(), "A's timer change didn't move it")
+                graph.execute(
+                    "INSERT INTO messages (id, conversation_id, sender_user_id, body, moderation_status, message_type) " +
+                        "VALUES (gen_random_uuid(), ?::uuid, ?, 'Disappearing messages set to 1 hour.', 'visible', 'system')",
+                    conversationId,
+                    A,
+                )
+                assertEquals(before, xSort(), "A's legacy notice didn't move it")
                 val notices =
                     graph.messaging
                         .getConversationDetail(X, conversationId)
@@ -190,8 +195,7 @@ class ContactBlockEdgesIntegrationTest :
                 graph.verifyAddress(X, X_ADDRESS)
                 var conversationId = openByA(graph)
                 graph.messaging.sendMessage(X, conversationId, SendMessageRequestDto(body = "Hi back"))
-                graph.execute("UPDATE conversation_participants SET message_expiry_seconds = 3600 WHERE conversation_id = ?::uuid", conversationId)
-                // SEC-7 (#11): the expiry is stamped on the message (V190).
+                // SEC-7 (#11): the expiry is stamped on the message (V190); a legacy timed message (MC-VO drain).
                 graph.execute(
                     "UPDATE messages SET created_at = now() - interval '40 days', " +
                         "expires_at = now() - interval '40 days' + interval '1 hour' " +

@@ -4,14 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +24,6 @@ import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliConfirmDialog
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
-import com.pynapli.app.design.handCursor
 import com.pynapli.app.profile.BlockConfirmDialog
 import com.pynapli.app.profile.ReportCategoryDialog
 import com.pynapli.shared.network.dto.ConversationParticipantDto
@@ -46,7 +43,7 @@ fun ConversationSheet(
     onDeleteMessage: (String) -> Unit = {},
     onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     onOpenStore: () -> Unit = {},
-    onSetExpiry: (Int?) -> Unit = {},
+    viewOnceCallbacks: ViewOnceCallbacks = ViewOnceCallbacks(),
     onRevealMedia: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onOpenParticipantProfile: ((ConversationParticipantDto) -> Unit)? = null,
@@ -104,8 +101,7 @@ fun ConversationSheet(
                 onLeaveConversation = onLeaveConversation,
                 onDeleteMessage = onDeleteMessage,
                 onReportMessage = onReportMessage,
-                onOpenStore = onOpenStore,
-                onSetExpiry = onSetExpiry,
+                viewOnceCallbacks = viewOnceCallbacks,
                 onRevealMedia = onRevealMedia,
                 onPickPhoto = onPickPhoto,
                 fillAvailableHeight = false,
@@ -133,7 +129,7 @@ fun ConversationScreen(
     onDeleteMessage: (String) -> Unit = {},
     onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     onOpenStore: () -> Unit = {},
-    onSetExpiry: (Int?) -> Unit = {},
+    viewOnceCallbacks: ViewOnceCallbacks = ViewOnceCallbacks(),
     onRevealMedia: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
@@ -176,8 +172,7 @@ fun ConversationScreen(
             onLeaveConversation = onLeaveConversation,
             onDeleteMessage = onDeleteMessage,
             onReportMessage = onReportMessage,
-            onOpenStore = onOpenStore,
-            onSetExpiry = onSetExpiry,
+            viewOnceCallbacks = viewOnceCallbacks,
             onRevealMedia = onRevealMedia,
             onPickPhoto = onPickPhoto,
             fillAvailableHeight = true,
@@ -202,8 +197,7 @@ private fun ColumnScope.ConversationContent(
     onLeaveConversation: () -> Unit,
     onDeleteMessage: (String) -> Unit,
     onReportMessage: (messageId: String, category: String) -> Unit,
-    onOpenStore: () -> Unit,
-    onSetExpiry: (Int?) -> Unit,
+    viewOnceCallbacks: ViewOnceCallbacks,
     onRevealMedia: (String) -> Unit,
     onPickPhoto: () -> Unit,
     fillAvailableHeight: Boolean,
@@ -287,14 +281,6 @@ private fun ColumnScope.ConversationContent(
                     showLeaveAction = showLeaveAction,
                     showPartnerStatusFeedback = showPartnerStatusFeedback,
                 )
-                if (!state.isViewerInvited) {
-                    ConversationExpiryControl(
-                        effectiveExpirySeconds = state.effectiveExpirySeconds,
-                        viewerExpirySeconds = state.viewerExpirySeconds,
-                        isSettingExpiry = state.isSettingExpiry,
-                        onSetExpiry = onSetExpiry,
-                    )
-                }
                 MessageList(
                     messages = state.detail?.messages.orEmpty(),
                     viewerUserId = state.viewerUserId,
@@ -313,28 +299,13 @@ private fun ColumnScope.ConversationContent(
                     reportedMessageIds = state.reportedMessageIds,
                     onReportMessage = { messageId -> reportingMessageId = messageId },
                     onRevealMedia = onRevealMedia,
+                    onOpenViewOnce = viewOnceCallbacks.onOpen,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .then(if (fillAvailableHeight) Modifier.weight(1f) else Modifier.heightIn(min = 220.dp, max = 430.dp)),
                 )
                 TypingIndicator(participants = state.typingParticipants)
-                if (state.expiryNeedsUpgrade) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Disappearing messages come with Social and Select.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onOpenStore, modifier = Modifier.handCursor()) {
-                            Text("See plans")
-                        }
-                    }
-                }
                 state.reportFeedback?.let { feedback ->
                     Text(
                         text = feedback,
@@ -365,8 +336,13 @@ private fun ColumnScope.ConversationContent(
                         onDraftChanged = onDraftChanged,
                         onSend = onSend,
                         onPickPhoto = onPickPhoto,
+                        photoViewOnce = state.pendingPhotoViewOnce,
+                        onPhotoViewOnceChange = viewOnceCallbacks.onPendingChange,
                         onEscape = onEscape,
                     )
+                }
+                state.viewOnceViewer?.let { viewer ->
+                    ViewOnceViewer(viewer = viewer, onDismiss = viewOnceCallbacks.onDismissViewer)
                 }
             }
         }

@@ -133,7 +133,7 @@ as `ConversationDto.newMatch`; clients render it and do not infer it from origin
   is recorded but clears nothing). The match moves the reused conversation up to the match time so it
   is on the first inbox page.
 - **A message ends it for both, for good.** When a message becomes visible in a matched pair's
-  conversation (a text or photo message sent visible, a disappearing-timer notice, or a held message
+  conversation (a text or photo message sent visible, or a held message
   released from review), both people's items are cleared in that same transaction. The clearing is
   stored, not inferred from the messages still present, so purging expired messages never brings an
   item back. A held message clears only its sender's view until it is released.
@@ -324,10 +324,11 @@ Private album access is not the same as sending a photo.
 
 Message media rules:
 
-- Sent photos use consent-tap reveal where feasible.
+- Sent photos use consent-tap reveal where feasible. An ordinary photo, once revealed, stays revealed
+  for that recipient; a view-once photo (MC-VO, see "View-Once Photos") never gets a URL and opens once.
 - Full media loads only after recipient action.
 - Private album grants are explicit and revocable.
-- Each participant reveals media independently in multi-person threads.
+- Each participant reveals (or, for a view-once photo, opens) media independently in multi-person threads.
 - Linked partner does not inherit photo or album access.
 - Photos are not saved to device by default.
 - **A photo as a first message (RT-4, red team R5, 2026-12-08)** passes the same first-message gates as
@@ -372,7 +373,7 @@ Trust/safety internal states:
 
 Client copy can stay minimal, but server state must be honest.
 
-## Deletion And Expiry
+## Deletion
 
 Default:
 
@@ -392,45 +393,99 @@ Default:
   purged once the hold ends. A moderator can still take reported media down after its owner deleted it.
   There is no moderator viewer for chat photos today: the kept bytes are reachable only from storage.
 
-Premium privacy options:
+Unlinking:
 
-- Conversation expiry timer: 1 hour, 24 hours, 7 days, 30 days.
-- Silent deletion can be considered for Select, but must be handled carefully because it affects conversation integrity.
-
-Expiry rules:
-
-- Both participants see a system message when an expiry timer is set or changed.
-- If both users set timers, stricter timer wins.
-- Expiry must not remove moderation/legal retention where required.
-- SEC-7 (2026-12-12): the timer belongs to the conversation, and the expiry to each message.
-  - `conversations.message_expiry_seconds` is recomputed only when someone changes their setting: the
-    strictest setting among the people then in the thread. Leaving or unmatching runs no recompute, so it
-    never relaxes the timer.
-  - A user message is stamped `expires_at` when it is sent. Turning a timer on or making it stricter also
-    applies to earlier messages; nothing ever moves an expiry later, so turning the timer off never
-    brings a message back.
-  - Reads hide a message once `expires_at` passes, the photo-reveal path and the data export included.
-    The export's conversation list follows the inbox: a block either way with someone still in the thread
-    (active or invited) leaves it out; a block with a former or declined seat doesn't.
-    The retention job deletes it, and its chat photo, for everyone after the moderation grace (V190).
-  - Only turning a timer on or making one stricter needs Social/Select (`ENTITLEMENT_REQUIRED`): a request
-    stricter than your own setting or than the conversation's current timer (or any timer while the
-    conversation has none). Any member may turn their own timer off or loosen it, so nobody is stuck on a
-    timer inherited from someone who left; the recompute then follows the members still in the thread.
-  - A member's own setting lasts one stint: leaving, being re-invited and becoming active again clear it,
-    so a value from an earlier stint never drives the conversation's timer.
-  - Timer changes and sends lock the conversation row first, so a concurrent change never loses the
-    stricter timer and a send is stamped with the timer in force. Leaving or unmatching, deleting your own
-    message and a moderation release take the same lock before touching seat or message rows.
-  - V190's backfill followed the rule that was in effect: the conversation's timer from active members
-    only; each existing message from the strictest timer among the seats active when it was sent (an
-    active member who had joined by then, or a member who left from active membership after it). A
-    declined, invited-only or left-while-invited seat counts for nothing, and a leaver's timer never hides
-    what was sent after they left or before they joined.
 - SEC-7: unlinking, or blocking your linked partner, resolves every open partner chat invite between the
   two (either direction) and declines the invited seats. Accepting a partner chat invite re-checks the
   active link under the link lock (`PARTNER_INVITE_NOT_FOUND` once it has ended). Sending one does too
   (`LINKED_PARTNER_NOT_FOUND` once it has ended), so no invite or invited seat is written after an unlink.
+
+## View-Once Photos
+
+MC-VO (founder decision 2026-12-13): view-once chat photos replace the disappearing-message timers. Free
+for everyone: no plan gate, no counter, no upsell.
+
+- **Sending.** After picking a photo the sender can switch on "View once" (off by default). A view-once
+  photo carries no caption (`VIEW_ONCE_NO_CAPTION`, 400), so no text sits outside the guarantee in the inbox,
+  push or export. `SendMediaMessageRequestDto.viewOnce` (defaulted false for older clients) is stored on
+  `messages.view_once` (V195, photo-only by CHECK). The usual upload, SEC-3 re-encode, optional Cloud Vision
+  `CHAT_MEDIA` scan, first-message gates and send limits apply.
+- **No URL, ever.** `MessagingDtoMapper` returns `mediaUrl = null` for a view-once photo to everyone, the
+  sender included, on every read path (thread page, inbox `lastMessage`, send and replay). The asset id, type
+  and size stay so the client can draw a tile; `mediaRevealed` stays false. No signed or CDN URL for the asset
+  ever exists, so nothing can be replayed or edge-cached. The sender can't view their own view-once photo
+  (they have the original).
+- **Opening is the single enforcement point.** `POST /v1/messages/{messageId}/view-once/open` returns the
+  bytes (the stored `image/jpeg` or `image/png`, `Cache-Control: no-store`, `Content-Disposition: inline`),
+  never a URL. The bytes are read first, then the open is claimed in the per-recipient `message_media_reveals`
+  ledger (a row on a view-once message means "this recipient opened it"; `revealed_at` is the open time) with
+  the same guards as a reveal: an active participant who joined before the message (RT-1), not deleted, not
+  sent by the caller, conversation open for them (no block, unmatch or hide), and not a photo the thread read
+  leaves out for them ("Hide from people you know": the sender hides from them). A storage failure never spends
+  the view.
+  - Limits: `RateLimitedAction.VIEW_ONCE_OPEN`, 120 opens an hour per member (a 30-second re-serve counts),
+    checked before the route reads anything; and one open per (member, photo) at a time per instance, so
+    parallel opens of one photo never each hold a copy of the bytes.
+  - `VIEW_ONCE_NOT_AVAILABLE` (404): not view-once, deleted, the caller is the sender, not an eligible
+    participant, or the asset is gone.
+  - A second open within 30 seconds of the first returns the same bytes again (a recovery window for a
+    dropped response; the same viewer already has these bytes). The client never offers a re-open; it retries
+    once, only on a network error.
+  - After that, `VIEW_ONCE_ALREADY_OPENED` (410): "This photo was view once and has been opened."
+- **"Opened".** For a recipient, they have opened it. For the sender, every eligible recipient (an active
+  participant other than the sender who joined at or before the message, and whom the sender does not hide
+  from: the thread never shows them the photo) has opened it, and at least one has. No "1 of 2" count. Every
+  read path the sender gets the photo on (thread, the thread's own conversation row, inbox `lastMessage`, read
+  mark, send replay, single-message read) applies this hide-aware rule in one place (`JdbcMessagingRepository`),
+  so they all agree. A winning open publishes `conversation_updated` (ids only) so the sender's thread
+  refetches and flips to "Opened".
+- **Spent.** When the open makes the photo opened by every eligible recipient, the same transaction
+  soft-deletes its asset. Eligibility can also shrink without an open: when an active member leaves (the
+  thread's Leave, or an unmatch making one of the pair leave a group), the leave transaction soft-deletes the
+  asset of every photo in the conversation that is now spent. Any other shrink (a "Hide from people you know"
+  rule bound after the last open, from the last member who had not opened it) is caught by
+  `DataRetentionService`'s spent view-once sweep on its usual cadence: every opened view-once photo with a live
+  asset is re-checked, one conversation at a time under the same conversation lock as the open, and a spent
+  one's asset soft-deleted (V196 indexes the candidates). Until that run the sender may read "Opened" while the
+  asset is still live; nobody can open it meanwhile. MC-1's media cleanup
+  sweep then purges the bytes after the 30-day soft-delete
+  retention, unless an evidence hold applies (an open review or report on the message, or a media report
+  naming the owner), so a recipient can still report after opening. Those 30 days are not a serving window:
+  the open route refuses. Unopened photos never expire; "Delete for everyone" and account deletion work as for
+  any photo.
+- **The legacy reveal refuses.** `POST /v1/messages/{messageId}/reveal` returns `VIEW_ONCE_NOT_AVAILABLE`
+  for a view-once photo and writes no ledger row, so an old or modded client gets neither a URL nor a spend.
+  Ordinary photos keep tap-to-reveal unchanged.
+- **Push and previews.** The push stays "Someone sent you a message." (no body, no URL, no "photo" hint). An
+  uncaptioned photo previews as "Photo", a view-once one as "View-once photo".
+- **Reports and export.** Report evidence reads `[view-once photo <id>]`. The data export lists `view_once`
+  on sent messages, never bytes.
+- **Viewer.** A full-screen secure sheet (`PynapliSheet(secure = true)`: its own window is FLAG_SECURE from
+  creation via `SecureFlagPolicy.SecureOn`, also when it opens inside the overlay conversation sheet, and the
+  Activity window is held secure too) shows a spinner, then the image with a 10-second countdown. It closes at
+  zero, on dismiss, on any trip to the background or loss of focus (closed synchronously by the shells, not by
+  a Compose effect), when another conversation opens, and on sign-out; the view is spent at the server claim,
+  not at close, and a load or countdown still running never shows the photo again. It fails closed: a load or
+  countdown that still owns the viewer but finds the open conversation changed, or is cancelled, closes it
+  rather than leaving the photo up without its countdown, and a slow thread fetch from an earlier open never
+  replaces the conversation opened after it. The image is decoded by
+  Coil from the `ByteArray` with memory and disk caches off, and the bytes are released on close.
+
+| Platform | Screen capture | Notes |
+|---|---|---|
+| Android | Blocked (FLAG_SECURE: screenshots, recording, casting, Recents thumbnail) | Closes on `onPause` and `onStop` |
+| iOS | Blocked via a secure text-field layer hosting the image; blurred while `UIScreen.isCaptured`. Fails closed: if the secure layer isn't there, "Can't show this photo securely on this device." and no photo, and the composer doesn't claim screenshots are blocked | Closes on `sceneWillResignActive` (`appWillResignActive`) and `stopRealtime`. Compile-verified only: QA pending a Mac |
+| Web | Not blockable: the composer says "Browsers can't block screenshots." | Canvas-drawn (no `<img>`), bytes from a no-store POST, closes on `visibilitychange`/`blur` |
+| Desktop (dev-only) | Not blockable | Same as web |
+
+A second camera always works, so copy only ever says "screenshots are blocked", never "can't be saved".
+
+**Legacy drain.** Disappearing-message timers ended with V195: nothing new is stamped and the
+`PUT /v1/messages/threads/{threadId}/expiry` route is gone (404). Messages already stamped with `expires_at`
+(SEC-7, V190) keep their promise: the read filter, reveal/open guard, export filter and
+`DataRetentionService.purgeExpiredMessages` stay until no row has `expires_at`, then a contract migration
+drops `expires_at` and both `message_expiry_seconds` columns. Old "Disappearing messages set to ..." system
+notices stay as history.
 
 ## Blocking And Reporting
 
@@ -442,7 +497,7 @@ Blocking:
 - MC-1 (M6, 2026-12-13): realtime fan-out follows the inbox rule. A member for whom the conversation is
   closed (a block either way with anyone else still in it, or nobody left in it for them but people hiding
   from them or unmatched with them: `MessagingConversationGuard.isClosedFor`) gets no delta of any kind
-  (`message_created` incl. the timer notice, `conversation_updated`, typing, read, `message_deleted`) and
+  (`message_created`, `conversation_updated`, typing, read, `message_deleted`) and
   no message push when someone else acts there, so a member who blocked another member never hears of a
   group the app shows as gone. Whoever acted always gets their own delta. `MessagingRealtimePublisher`
   applies the rule to every recipient set (callers hand it the conversation, not a participant list) and
@@ -479,14 +534,13 @@ Free:
 - Grid messaging.
 - Swipe match chat.
 - Partner invite.
-- Basic media.
+- Basic media, including view-once photos.
 - Basic deletion.
 - Block/report.
 
 Social/Select:
 
 - Read receipts.
-- Message expiry.
 - Expanded media controls.
 - Intro Notes, depending tier.
 
@@ -513,8 +567,8 @@ Current implementation note:
 - Typing deltas are lightweight UI hints only: `POST /v1/messages/threads/{threadId}/typing` is Select-only, emits only to active Select recipients, includes actor display metadata, and expires client-side after a short TTL.
 - Read receipt visibility is server-masked. Free viewers never see `read`; paid senders see `read` only when every active recipient participant is Social/Select eligible.
 - Connected Android Messages QA covers login -> Messages -> open thread -> send -> delete placeholder -> third-party partner approval -> invited-partner acceptance with structural screenshot/golden checks.
-- Message expiry (2026-06-13): each participant sets their own disappearing-messages timer (1h/24h/7d/30d or off) via `PUT /v1/messages/threads/{threadId}/expiry`, Social/Select-gated (`ENTITLEMENT_REQUIRED`) for turning a timer on or making it stricter (anyone may turn theirs off or loosen it, SEC-7); the effective timer is the strictest among the people in the thread when a setting last changed, and leaving never relaxes it (`message_expiry_seconds` on `conversation_participants`, V75), stored on the conversation when a setting changes and stamped on each message as `expires_at` (SEC-7, V190: see "Deletion And Expiry"). Every change records a centered `message_type='system'` notice both participants see. Expired `user` messages are filtered from delivery at once (the message-page + last-message SQL); the rows stay hidden for a moderation grace (`PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS`, default 30) and are then deleted with their chat photo by `DataRetentionService`, except while the message is in the open review queue or under an open report (report evidence is copied when filed). System notices never expire from view.
-- Per-recipient media reveal (2026-06-13): a chat photo is uploaded as a one-off image asset (`intended_album_kind='message'`, never an album asset — sending a photo is not album access) via `POST /v1/messages/media/uploads`, then sent with `POST /v1/messages/threads/{threadId}/media` (`messages.media_asset_id`, V76; moderation runs before send, SEVERE refuses). The sender always sees their own photo; each recipient sees a locked "tap to reveal" placeholder until `POST /v1/messages/{messageId}/reveal` records their row in the per-recipient `message_media_reveals` ledger — only then does the listing populate the (signed/local) `mediaUrl`. Image-only, one photo per message. Messaging stays decoupled from the media stack behind a `MessageMediaGateway` seam implemented in the media module.
+- View-once photos (MC-VO, 2026-12-14): `POST /v1/messages/{messageId}/view-once/open` returns the photo's bytes once per recipient (30-second recovery re-serve, then 410), never a URL; see "View-Once Photos". It replaced the disappearing-messages timer (`PUT /v1/messages/threads/{threadId}/expiry`, 2026-06-13 to 2026-12-14, now 404). Already-stamped `expires_at` messages are still filtered from delivery and purged by `DataRetentionService` after the moderation grace (`PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS`, default 30) until the drain finishes; old timer notices (`message_type='system'`) still render.
+- Per-recipient media reveal (2026-06-13): a chat photo is uploaded as a one-off image asset (`intended_album_kind='message'`, never an album asset — sending a photo is not album access) via `POST /v1/messages/media/uploads`, then sent with `POST /v1/messages/threads/{threadId}/media` (`messages.media_asset_id`, V76; moderation runs before send, SEVERE refuses). The sender always sees their own photo; each recipient sees a locked "tap to reveal" placeholder until `POST /v1/messages/{messageId}/reveal` records their row in the per-recipient `message_media_reveals` ledger — only then does the listing populate the (signed/local) `mediaUrl`. A view-once photo is refused there (`VIEW_ONCE_NOT_AVAILABLE`) and never gets a `mediaUrl`: it opens through `POST /v1/messages/{messageId}/view-once/open` only. Image-only, one photo per message. Messaging stays decoupled from the media stack behind a `MessageMediaGateway` seam implemented in the media module.
 
 ## Implementation Checklist
 
@@ -531,7 +585,7 @@ Current implementation note:
 - [x] Select typing indicators use recipient-scoped realtime hints.
 - [x] Block archives/disables thread.
 - [x] Report is separate from block.
-- [x] Message expiry exists only with clear system messaging.
+- [x] View-once photos: server-spent, no URL, FLAG_SECURE (MC-VO; `ViewOncePhotoIntegrationTest`). Disappearing-message timers retired (legacy drain of `expires_at` pending).
 - [x] Server owns message permissions.
 - [x] Message/conversation realtime refetches canonical HTTP state.
 - [x] A new match appears in both people's Messages straight away. (Swipe and Psync matches get-or-create the swipe-origin direct conversation (`MatchConversationOpener`, implemented by `MessagingService`) and push a `conversation_updated` delta to both, so the match shows in the new-matches rail without anyone tapping Message first. A conversation that already exists is reused; a blocked pair gets none. P-8: a Psync together match opens ONE `psync` group of the couple and the target instead, falling back to the 1:1s when a gate fails.)

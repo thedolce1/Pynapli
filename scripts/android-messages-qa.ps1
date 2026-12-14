@@ -10,7 +10,12 @@ param(
     [switch]$KeepAppData,
     [string]$GoldenSpec = "scripts\android-messages-qa-goldens.json",
     [switch]$SkipGoldenAssertions,
-    [int]$WaitSeconds = 35
+    [int]$WaitSeconds = 35,
+    # MC-VO: Kai (the sender) and the viewer act over the API with the dev seed password.
+    [string]$Password = "PynapliDevPass123!",
+    # MC-VO: the running server's log (the installDist copy's stdout redirect). When set, the lines logged
+    # from the first view-once open on are checked for the photo's asset id and for any media URL.
+    [string]$ServerLogPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -340,6 +345,166 @@ function Write-Summary {
     Write-Host "Summary: $path"
 }
 
+# MC-VO: the view-once steps drive the sender (Kai) over the API, because a single device can't be both
+# people and the system photo picker can't be scripted reliably. The viewer acts on the device. The composer
+# chip itself (caption disabled, helper copy) is covered by the Compose desktop tests.
+$script:KaiViewerConversationId = "00000000-0000-0000-0000-000000009901"
+
+function Invoke-QaApi {
+    param(
+        [string]$Method,
+        [string]$Path,
+        [string]$Token = "",
+        $Body = $null
+    )
+
+    $headers = @{ Accept = "application/json" }
+    if ($Token) { $headers.Authorization = "Bearer $Token" }
+    $params = @{ Method = $Method; Uri = "$BaseUrl$Path"; Headers = $headers; TimeoutSec = 20; SkipHttpErrorCheck = $true }
+    if ($null -ne $Body) {
+        $params.ContentType = "application/json"
+        $params.Body = $Body | ConvertTo-Json -Depth 6 -Compress
+    }
+    $response = Invoke-WebRequest @params
+    $parsed = $null
+    if (-not [string]::IsNullOrWhiteSpace($response.Content)) {
+        try { $parsed = $response.Content | ConvertFrom-Json } catch { $parsed = $null }
+    }
+    return [pscustomobject]@{ StatusCode = [int]$response.StatusCode; Body = $parsed }
+}
+
+function Get-QaAccessToken {
+    param([string]$Email)
+
+    $login = Invoke-QaApi POST "/v1/auth/email/login" -Body @{
+        email = $Email
+        password = $Password
+        deviceId = "messages-qa-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+        platform = "qa"
+        appVersion = "0.1.0"
+    }
+    if ($login.StatusCode -ne 200) { throw "QA login for $Email failed with HTTP $($login.StatusCode)." }
+    if ($null -ne $login.Body.session) { return $login.Body.session.accessToken }
+    return $login.Body.accessToken
+}
+
+function New-QaChatPhotoBytes {
+    param([int]$Index)
+
+    $fills = @("#B0743A", "#3A6E5C", "#6E3A55", "#3A506E")
+    $bitmap = [System.Drawing.Bitmap]::new(600, 800)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $stream = [System.IO.MemoryStream]::new()
+    try {
+        $graphics.Clear([System.Drawing.ColorTranslator]::FromHtml($fills[$Index % $fills.Count]))
+        $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+        return $stream.ToArray()
+    } finally {
+        $stream.Dispose()
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
+
+# Uploads a fresh chat photo as [Token] and sends it into the Kai-viewer thread. Returns the API response.
+function Send-QaChatPhoto {
+    param(
+        [string]$Token,
+        [bool]$ViewOnce,
+        [int]$Index,
+        [string]$Caption = ""
+    )
+
+    # The [byte[]] cast matters: PowerShell unrolls the returned array into object[].
+    [byte[]]$bytes = New-QaChatPhotoBytes -Index $Index
+    $slot = Invoke-QaApi POST "/v1/messages/media/uploads" $Token @{
+        contentType = "image/png"
+        byteSize = $bytes.LongLength
+        pixelWidth = 600
+        pixelHeight = 800
+    }
+    if ($slot.StatusCode -ne 200) { throw "Chat photo upload slot failed with HTTP $($slot.StatusCode)." }
+
+    $uploadUrl = $slot.Body.uploadUrl
+    try {
+        $uploadUri = [System.Uri]$uploadUrl
+        $uploadUrl = "$BaseUrl$($uploadUri.PathAndQuery)"
+    } catch {
+        $uploadUrl = $slot.Body.uploadUrl
+    }
+    $uploadHeaders = @{}
+    if ($null -ne $slot.Body.uploadHeaders) {
+        foreach ($header in $slot.Body.uploadHeaders.PSObject.Properties) {
+            if ($header.Name -ne "Content-Type") { $uploadHeaders[$header.Name] = [string]$header.Value }
+        }
+    }
+    Invoke-WebRequest -Method PUT -Uri $uploadUrl -Headers $uploadHeaders -ContentType "image/png" -Body $bytes -ErrorAction Stop | Out-Null
+
+    return Invoke-QaApi POST "/v1/messages/threads/$script:KaiViewerConversationId/media" $Token @{
+        mediaAssetId = $slot.Body.mediaAssetId
+        body = $Caption
+        viewOnce = $ViewOnce
+        clientIdempotencyKey = "messages-qa-" + [guid]::NewGuid().ToString("N")
+    }
+}
+
+# POST .../view-once/open as [Token]. Never reads or logs the bytes; returns status and the headers checked.
+function Invoke-ViewOnceOpen {
+    param(
+        [string]$Token,
+        [string]$MessageId
+    )
+
+    $response = Invoke-WebRequest -Method POST -Uri "$BaseUrl/v1/messages/$MessageId/view-once/open" -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec 20 -SkipHttpErrorCheck
+    return [pscustomobject]@{
+        StatusCode = [int]$response.StatusCode
+        ContentType = [string]($response.Headers["Content-Type"] | Select-Object -First 1)
+        CacheControl = [string]($response.Headers["Cache-Control"] | Select-Object -First 1)
+        ContentDisposition = [string]($response.Headers["Content-Disposition"] | Select-Object -First 1)
+    }
+}
+
+function Get-ServerLogLength {
+    if ([string]::IsNullOrWhiteSpace($ServerLogPath) -or -not (Test-Path $ServerLogPath)) { return 0 }
+    return (Get-Item $ServerLogPath).Length
+}
+
+# MC-VO: nothing logged from [FromOffset] on names a view-once asset or carries a media URL. Only the new
+# part of the log is read: the SEC-3 content check logs an asset id (no bytes) when the photo is sent.
+function Assert-ServerLogClean {
+    param(
+        [long]$FromOffset,
+        [string[]]$AssetIds
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ServerLogPath)) {
+        Write-Host "[warn] -ServerLogPath not set; skipped the view-once server-log check."
+        return $false
+    }
+    $stream = [System.IO.File]::Open($ServerLogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $stream.Seek($FromOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+        $reader = [System.IO.StreamReader]::new($stream)
+        $text = $reader.ReadToEnd()
+    } finally {
+        $stream.Dispose()
+    }
+    foreach ($assetId in $AssetIds) {
+        if ($text.Contains($assetId)) { throw "Server log names a view-once asset id after the open." }
+    }
+    foreach ($pattern in @("X-Goog-Signature", "/v1/media/local/", "storage.googleapis.com")) {
+        if ($text.Contains($pattern)) { throw "Server log carries a media URL ('$pattern') after the view-once open." }
+    }
+    Write-Host "[ok] Server log after the view-once open names no asset id and no media URL"
+    return $true
+}
+
+function Resume-App {
+    # No -S / force-stop: the point is to come back to the same task after HOME.
+    Invoke-Adb @("shell", "am", "start", "-n", "$PackageName/$LaunchActivity") | Out-Null
+    Start-Sleep -Milliseconds 1500
+}
+
 if (-not (Test-Path ".\gradlew.bat")) {
     throw "Run this script from the Pynapli repo root."
 }
@@ -467,6 +632,119 @@ Wait-ForAnyText @("You deleted a message") 30 | Out-Null
 $messageDeletedXml = Capture-MessagesStage "messageDeleted" "06_messages_deleted"
 Assert-TextPresent $messageDeletedXml "You deleted a message" "Message delete"
 
+# ---- MC-VO: view-once photos (Kai sends over the API; the viewer opens on the device) ----
+$kaiToken = Get-QaAccessToken "kai@pynapli.local"
+$viewerToken = Get-QaAccessToken "dev@pynapli.local"
+
+# Step 1 (server half): a view-once photo carries no caption.
+$captioned = Send-QaChatPhoto -Token $kaiToken -ViewOnce $true -Index 0 -Caption "caption"
+if ($captioned.StatusCode -ne 400 -or $captioned.Body.code -ne "VIEW_ONCE_NO_CAPTION") {
+    throw "A captioned view-once photo was not refused with 400 VIEW_ONCE_NO_CAPTION (HTTP $($captioned.StatusCode))."
+}
+Write-Host "[ok] Captioned view-once photo refused (VIEW_ONCE_NO_CAPTION)"
+
+$firstViewOnce = Send-QaChatPhoto -Token $kaiToken -ViewOnce $true -Index 1
+if ($firstViewOnce.StatusCode -ne 200 -or $firstViewOnce.Body.viewOnce -ne $true -or $null -ne $firstViewOnce.Body.mediaUrl) {
+    throw "Kai's view-once send did not come back as a view-once photo without a URL (HTTP $($firstViewOnce.StatusCode))."
+}
+$firstViewOnceId = $firstViewOnce.Body.messageId
+$viewOnceAssetIds = @([string]$firstViewOnce.Body.mediaAssetId)
+
+# Step 2: the inbox previews "View-once photo"; the bubble reads "Tap to view".
+Tap-Text "Back"
+Wait-ForAnyText @("View-once photo") 30 | Out-Null
+$viewOnceInboxXml = Capture-MessagesStage "viewOnceInbox" "06b_messages_view_once_inbox"
+Assert-TextPresent $viewOnceInboxXml "View-once photo" "View-once inbox preview"
+Tap-Text "Kai"
+Wait-ForAnyText @("Tap to view") 30 | Out-Null
+$viewOnceThreadXml = Capture-MessagesStage "viewOnceThread" "06c_messages_view_once_thread"
+# Step 9: no timer row and no upsell anywhere in the thread.
+Assert-TextAbsent $viewOnceThreadXml "Disappearing messages" "View-once thread"
+
+# Step 3: the viewer opens under FLAG_SECURE (screencap is black) and closes itself after about 10 seconds.
+$logOffset = Get-ServerLogLength
+Tap-Text "Tap to view"
+$openedAt = Get-Date
+Start-Sleep -Milliseconds 2500
+$secureShot = Save-Screen "06d_messages_view_once_viewer_secure"
+$script:Screenshots.viewOnceViewerSecure = $secureShot
+if (-not $SkipGoldenAssertions -and $null -ne $script:GoldenSpecData) {
+    $script:VisualSignatures.viewOnceViewerSecure = Assert-ImageSignature "viewOnceViewerSecure" $secureShot $script:GoldenSpecData.stages.viewOnceViewerSecure
+}
+Wait-ForAnyText @("Opened") 20 | Out-Null
+$closedAfter = ((Get-Date) - $openedAt).TotalSeconds
+if ($closedAfter -lt 9) { throw "The view-once viewer closed after $([Math]::Round($closedAfter, 1)) s, before its 10-second countdown." }
+
+# Step 4: the viewer's bubble reads "Opened" and can't be opened again; Kai's copy flips without a refresh.
+$viewOnceOpenedXml = Capture-MessagesStage "viewOnceOpened" "06e_messages_view_once_opened"
+Assert-TextAbsent $viewOnceOpenedXml "Tap to view" "View-once opened"
+$kaiThread = Invoke-QaApi GET "/v1/messages/threads/$script:KaiViewerConversationId" $kaiToken
+$kaiCopy = @($kaiThread.Body.messages) | Where-Object { $_.messageId -eq $firstViewOnceId } | Select-Object -First 1
+if ($null -eq $kaiCopy -or $kaiCopy.viewOnceOpened -ne $true -or $null -ne $kaiCopy.mediaUrl) {
+    throw "Kai's thread does not show the view-once photo as Opened (with no URL)."
+}
+
+# Step 5: inside the 30-second recovery window the same viewer is re-served (no-store, inline); after it, 410.
+$graceOpen = Invoke-ViewOnceOpen -Token $viewerToken -MessageId $firstViewOnceId
+if ($graceOpen.StatusCode -eq 200) {
+    if ($graceOpen.ContentType -notmatch "^image/(jpeg|png)") { throw "View-once open answered Content-Type '$($graceOpen.ContentType)'." }
+    if ($graceOpen.CacheControl -notmatch "no-store") { throw "View-once open is missing Cache-Control: no-store." }
+    if ($graceOpen.ContentDisposition -notmatch "^inline") { throw "View-once open is missing Content-Disposition: inline." }
+    Write-Host "[ok] Grace re-serve: image bytes, no-store, inline"
+} elseif ($graceOpen.StatusCode -eq 410) {
+    Write-Host "[warn] The grace re-serve already answered 410 (the open took longer than expected); headers not checked."
+} else {
+    throw "The grace re-serve answered HTTP $($graceOpen.StatusCode)."
+}
+$waitForReplay = 35 - ((Get-Date) - $openedAt).TotalSeconds
+if ($waitForReplay -gt 0) { Start-Sleep -Seconds ([int][Math]::Ceiling($waitForReplay)) }
+$replay = Invoke-ViewOnceOpen -Token $viewerToken -MessageId $firstViewOnceId
+if ($replay.StatusCode -ne 410) { throw "A replayed view-once open after 35 s answered HTTP $($replay.StatusCode), not 410." }
+Write-Host "[ok] Replay after the recovery window refused (410)"
+$serverLogChecked = Assert-ServerLogClean -FromOffset $logOffset -AssetIds $viewOnceAssetIds
+
+# Step 6: going to the background mid-countdown closes the viewer; the photo is spent.
+$secondViewOnce = Send-QaChatPhoto -Token $kaiToken -ViewOnce $true -Index 2
+if ($secondViewOnce.StatusCode -ne 200) { throw "Kai's second view-once send failed with HTTP $($secondViewOnce.StatusCode)." }
+Wait-ForAnyText @("Tap to view") 30 | Out-Null
+Tap-Text "Tap to view"
+Start-Sleep -Milliseconds 2500
+Invoke-Adb @("shell", "input", "keyevent", "KEYCODE_HOME") | Out-Null
+Start-Sleep -Milliseconds 2000
+Resume-App
+# "Opened" is already on screen from the first photo, so wait for this one's "Tap to view" to go instead.
+$backgroundDeadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 500
+    $waitBackgroundXml = Dump-Ui "wait_view_once_background"
+} while ($null -ne (Find-NodeByText $waitBackgroundXml "Tap to view") -and (Get-Date) -lt $backgroundDeadline)
+$backgroundXml = Dump-Ui "06f_messages_view_once_after_background" -Keep
+Assert-NoAppErrorText $backgroundXml "View-once after background"
+Assert-TextAbsent $backgroundXml "Tap to view" "View-once after background"
+$script:Screenshots.viewOnceAfterBackground = Save-Screen "06f_messages_view_once_after_background"
+
+# Step 7: an ordinary photo keeps today's tap-to-reveal.
+$normalPhoto = Send-QaChatPhoto -Token $kaiToken -ViewOnce $false -Index 3
+if ($normalPhoto.StatusCode -ne 200 -or $normalPhoto.Body.viewOnce -eq $true) { throw "Kai's ordinary photo send failed (HTTP $($normalPhoto.StatusCode))." }
+Wait-ForAnyText @("Tap to reveal photo") 30 | Out-Null
+Write-Host "[ok] Ordinary photo still shows tap-to-reveal"
+
+# Step 8: "Delete for everyone" on an unopened view-once photo removes it; opening it is then 404.
+$thirdViewOnce = Send-QaChatPhoto -Token $kaiToken -ViewOnce $true -Index 0
+if ($thirdViewOnce.StatusCode -ne 200) { throw "Kai's third view-once send failed with HTTP $($thirdViewOnce.StatusCode)." }
+Wait-ForAnyText @("Tap to view") 30 | Out-Null
+$deleted = Invoke-QaApi POST "/v1/messages/$($thirdViewOnce.Body.messageId)/delete" $kaiToken
+if ($deleted.StatusCode -ne 200) { throw "Kai's delete of the unopened view-once photo failed with HTTP $($deleted.StatusCode)." }
+$deleteDeadline = (Get-Date).AddSeconds(30)
+do {
+    Start-Sleep -Milliseconds 500
+    $afterDeleteXml = Dump-Ui "wait_view_once_deleted"
+} while ($null -ne (Find-NodeByText $afterDeleteXml "Tap to view") -and (Get-Date) -lt $deleteDeadline)
+Assert-TextAbsent $afterDeleteXml "Tap to view" "Deleted view-once photo"
+$deletedOpen = Invoke-ViewOnceOpen -Token $viewerToken -MessageId $thirdViewOnce.Body.messageId
+if ($deletedOpen.StatusCode -ne 404) { throw "Opening a deleted view-once photo answered HTTP $($deletedOpen.StatusCode), not 404." }
+Write-Host "[ok] Deleted view-once photo is gone and opening it is 404"
+
 Tap-Text "Back"
 Wait-ForAnyText @("Messages", "Jules, Rae") 30 | Out-Null
 
@@ -508,6 +786,15 @@ Write-Summary @{
         threadProfilePeek = $true
         composerSentMessage = $true
         deletedMessagePlaceholder = $true
+        viewOnceCaptionRefused = $true
+        viewOnceInboxPreview = $true
+        viewOnceViewerSecureFrame = $true
+        viewOnceOpenedForBoth = $true
+        viewOnceReplayRefused = $true
+        viewOnceServerLogClean = $serverLogChecked
+        viewOnceClosedOnBackground = $true
+        ordinaryPhotoTapToReveal = $true
+        viewOnceDeletedIsGone = $true
         thirdPartyApprovalCompleted = $true
         invitedPartnerAccepted = $true
     }
