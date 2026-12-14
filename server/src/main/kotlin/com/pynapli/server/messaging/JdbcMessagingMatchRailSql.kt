@@ -11,8 +11,8 @@ import java.util.UUID
  * has no `rail_cleared` acknowledgement for it (`match_inbox_acknowledgements`, V115), and nothing the
  * viewer can see has been posted since the match. An acknowledgement with `rail_cleared` is written
  *   - for both people when a message becomes visible in the conversation ([consumeMatchInInbox],
- *     in the message's own transaction), so the item never comes back, even after expired messages
- *     are purged;
+ *     in the message's own transaction), so the item never comes back, even after expired (legacy
+ *     timed) messages are purged;
  *   - for the viewer alone when they open a conversation that already has messages
  *     ([acknowledgeMatchInInbox]): a match with someone they had already talked to.
  * Opening an empty match records `rail_cleared = false`: it stays in the rail until the first message.

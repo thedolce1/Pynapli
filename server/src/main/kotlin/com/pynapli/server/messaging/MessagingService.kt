@@ -241,6 +241,15 @@ class MessagingService(
         return messageActions.revealMedia(userId, messageId)
     }
 
+    /** MC-VO: a view-once photo's bytes, once (see [MessagingMessageActions.openViewOnce]). */
+    suspend fun openViewOncePhoto(
+        userId: UUID,
+        messageIdText: String,
+    ): MessageMediaBytes {
+        val messageId = messageIdText.toMessagingUuidOrThrow()
+        return messageActions.openViewOnce(userId, messageId)
+    }
+
     suspend fun deleteOwnMessage(
         userId: UUID,
         messageIdText: String,
@@ -297,12 +306,6 @@ class MessagingService(
         conversationIdText: String,
         request: SendTypingIndicatorRequestDto,
     ) = conversationActions.sendTypingIndicator(userId, conversationIdText, request)
-
-    suspend fun setConversationExpiry(
-        userId: UUID,
-        conversationIdText: String,
-        expirySeconds: Int?,
-    ): ConversationDto = conversationActions.setConversationExpiry(userId, conversationIdText, expirySeconds)
 }
 
 class MessagingException(

@@ -28,6 +28,13 @@ interface MediaRepository {
         mediaAssetId: UUID,
     ): MediaAssetRecord?
 
+    /**
+     * MC-VO: a sent chat photo whose bytes are still stored (ready, approved, not purged), for the view-once open
+     * route only; messaging has already decided the caller may be served it. A soft-deleted one is returned too
+     * (the open route's 30 s re-serve of a just-spent photo). Null in test fakes by default.
+     */
+    suspend fun findStoredMessageMediaAsset(mediaAssetId: UUID): MediaAssetRecord? = null
+
     suspend fun markAssetReadyApproved(
         ownerUserId: UUID,
         mediaAssetId: UUID,

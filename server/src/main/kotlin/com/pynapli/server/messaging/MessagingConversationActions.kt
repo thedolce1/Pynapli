@@ -9,7 +9,6 @@ import com.pynapli.shared.network.dto.ConversationListResponseDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.CreateDirectConversationRequestDto
 import com.pynapli.shared.network.dto.MessageDeltaType
-import com.pynapli.shared.network.dto.MessageExpiryOption
 import com.pynapli.shared.network.dto.SendTypingIndicatorRequestDto
 import java.util.UUID
 
@@ -180,73 +179,4 @@ internal class MessagingConversationActions(
             isTyping = request.isTyping,
         )
     }
-
-    suspend fun setConversationExpiry(
-        userId: UUID,
-        conversationIdText: String,
-        expirySeconds: Int?,
-    ): ConversationDto {
-        val conversationId = conversationIdText.toMessagingUuidOrThrow()
-        val normalized = expirySeconds?.takeIf { it > 0 }
-        if (normalized != null && normalized !in MessageExpiryOption.ALL) {
-            throw MessagingException("INVALID_MESSAGE_EXPIRY")
-        }
-        // SEC-7 review: only turning a timer on or making it stricter needs the plan. Anyone may turn their
-        // own timer off or loosen it, so a member is never stuck on a timer they can't change.
-        if (tightensOwnTimer(userId, conversationId, normalized) && !featureAccess.messageExpiryAllowed(userId)) {
-            throw MessagingException("ENTITLEMENT_REQUIRED")
-        }
-        conversationGuard.requireOpenConversation(repository, userId, conversationId)
-
-        val result =
-            repository.setConversationExpiry(
-                userId = userId,
-                conversationId = conversationId,
-                expirySeconds = normalized,
-                systemMessageBody = expirySystemMessageBody(normalized),
-            ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-
-        // MC-1 (M6): the timer notice is a message like any other: nobody the conversation is closed for hears of it.
-        realtimePublisher.publishDelta(
-            type = MessageDeltaType.MESSAGE_CREATED,
-            conversation = result.conversation,
-            messageId = result.systemMessage.messageId,
-            statuses = MessagingParticipantStatuses.active,
-            actorUserId = userId,
-        )
-        realtimePublisher.publishDelta(
-            type = MessageDeltaType.CONVERSATION_UPDATED,
-            conversation = result.conversation,
-            statuses = MessagingParticipantStatuses.active,
-            actorUserId = userId,
-        )
-        return dtoMapper.toDto(result.conversation, userId)
-    }
-
-    /**
-     * Whether [newSeconds] turns a timer on or makes one stricter: stricter than [userId]'s own setting in
-     * [conversationId], or than the conversation's current timer (SEC-7 fix round 2: so a stale or dormant
-     * seat value never lets someone without the plan turn the conversation's timer on or tighten it).
-     */
-    private suspend fun tightensOwnTimer(
-        userId: UUID,
-        conversationId: UUID,
-        newSeconds: Int?,
-    ): Boolean {
-        if (newSeconds == null) return false
-        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
-        val own = conversation?.participants?.firstOrNull { it.userId == userId }?.messageExpirySeconds
-        val conversationTimer = conversation?.effectiveExpirySeconds
-        return own == null || newSeconds < own || conversationTimer == null || newSeconds < conversationTimer
-    }
-
-    private fun expirySystemMessageBody(expirySeconds: Int?): String =
-        when (expirySeconds) {
-            null -> "Disappearing messages turned off."
-            MessageExpiryOption.OneHour -> "Disappearing messages set to 1 hour."
-            MessageExpiryOption.OneDay -> "Disappearing messages set to 24 hours."
-            MessageExpiryOption.OneWeek -> "Disappearing messages set to 7 days."
-            MessageExpiryOption.ThirtyDays -> "Disappearing messages set to 30 days."
-            else -> "Disappearing messages updated."
-        }
 }

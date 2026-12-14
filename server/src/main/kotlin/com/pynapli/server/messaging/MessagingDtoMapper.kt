@@ -56,8 +56,8 @@ internal class MessagingDtoMapper(
     }
 
     /**
-     * A system notice (a timer change) by someone hiding from the viewer is shown to them with no
-     * sender: the conversation's timer is a property everyone in it sees, so the change is explained,
+     * A system notice (a legacy timer change) by someone hiding from the viewer is shown to them with no
+     * sender: the change is a property of the conversation everyone in it sees, so it is explained,
      * attributed to nobody; the same for one they wrote before a release (a tombstone). Every other
      * message from such a person never reaches this point (SQL).
      */
@@ -88,8 +88,6 @@ internal class MessagingDtoMapper(
             updatedAt = record.updatedAt.toString(),
             partnerInvite = shown.partnerInvite?.toDto(),
             partnerInvites = shown.partnerInvites.map { it.toDto() },
-            messageExpirySeconds = record.viewerExpirySeconds,
-            effectiveMessageExpirySeconds = record.effectiveExpirySeconds,
             newMatch = record.newMatch,
             matchedUserId = record.matchedUserId?.toString(),
             unmatchEndsPsyncMatch = record.unmatchEndsPsyncMatch,
@@ -124,6 +122,12 @@ internal class MessagingDtoMapper(
         // MC-1 (M2): a message deleted for everyone carries no photo to anyone, the sender included: no asset id,
         // no URL, so a client that revealed it before the delete can't fetch it again.
         val mediaAssetId = record.mediaAssetId?.takeIf { record.deletedAt == null }
+        // MC-VO: a view-once photo never carries a URL, to anyone, the sender included (checked before the
+        // reveal rule: an open writes the same ledger row a reveal does). Its bytes come only from the open route.
+        val viewOnce = record.viewOnce && mediaAssetId != null
+        val isSender = record.senderUserId == viewerUserId
+        // The sender always sees their own photo; recipients only after a consent-tap reveal.
+        val revealed = !viewOnce && (record.mediaRevealedByViewer || isSender)
         return MessageDto(
             messageId = record.messageId.toString(),
             conversationId = record.conversationId.toString(),
@@ -144,12 +148,11 @@ internal class MessagingDtoMapper(
             mediaContentType = record.mediaContentType?.takeIf { mediaAssetId != null },
             mediaWidth = record.mediaWidth?.takeIf { mediaAssetId != null },
             mediaHeight = record.mediaHeight?.takeIf { mediaAssetId != null },
-            // The sender always sees their own photo; recipients only after a consent-tap reveal.
-            mediaRevealed = record.mediaRevealedByViewer || record.senderUserId == viewerUserId,
-            mediaUrl =
-                mediaAssetId
-                    ?.takeIf { record.mediaRevealedByViewer || record.senderUserId == viewerUserId }
-                    ?.let { messageMediaGateway?.contentUrl(it) },
+            mediaRevealed = revealed,
+            mediaUrl = mediaAssetId?.takeIf { revealed }?.let { messageMediaGateway?.contentUrl(it) },
+            viewOnce = viewOnce,
+            // Viewer-relative: the sender sees "every recipient opened"; a recipient sees their own open.
+            viewOnceOpened = viewOnce && (if (isSender) record.viewOnceAllOpened else record.mediaRevealedByViewer),
         )
     }
 

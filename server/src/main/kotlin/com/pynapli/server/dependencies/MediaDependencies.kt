@@ -248,6 +248,7 @@ internal fun buildMediaDependencies(
             rateLimitService = rateLimitService,
             scanScope = scanScope,
             contentVerifier = contentVerifier,
+            objectStore = mediaObjectStore,
         )
 
     val selfieMediaGateway =

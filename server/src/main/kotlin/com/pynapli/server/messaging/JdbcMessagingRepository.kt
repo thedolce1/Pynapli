@@ -170,6 +170,7 @@ class JdbcMessagingRepository(
         safetyReason: String?,
         clientIdempotencyKey: String?,
         messageIdFactory: () -> UUID,
+        viewOnce: Boolean,
     ): MessageRecord? =
         dataSource.sendMessagingMediaMessage(
             userId = userId,
@@ -184,6 +185,7 @@ class JdbcMessagingRepository(
             safetyReason = safetyReason,
             clientIdempotencyKey = clientIdempotencyKey,
             messageIdFactory = messageIdFactory,
+            viewOnce = viewOnce,
         )
 
     override suspend fun isMediaAssetAlreadySent(
@@ -197,6 +199,16 @@ class JdbcMessagingRepository(
         userId: UUID,
         messageId: UUID,
     ): MessageRecord? = dataSource.recordMessagingMediaReveal(userId, messageId)
+
+    override suspend fun findViewOnceOpenTarget(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceOpenTarget? = dataSource.findMessagingViewOnceOpenTarget(userId, messageId)
+
+    override suspend fun claimViewOnceOpen(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceClaim = dataSource.claimMessagingViewOnceOpen(userId, messageId)
 
     override suspend fun findMessageConversationId(
         userId: UUID,
@@ -221,19 +233,4 @@ class JdbcMessagingRepository(
                     statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
                 }
         }
-
-    override suspend fun setConversationExpiry(
-        userId: UUID,
-        conversationId: UUID,
-        expirySeconds: Int?,
-        systemMessageBody: String,
-        messageIdFactory: () -> UUID,
-    ): SetConversationExpiryResult? =
-        dataSource.setMessagingConversationExpiry(
-            userId = userId,
-            conversationId = conversationId,
-            expirySeconds = expirySeconds,
-            systemMessageBody = systemMessageBody,
-            messageIdFactory = messageIdFactory,
-        )
 }

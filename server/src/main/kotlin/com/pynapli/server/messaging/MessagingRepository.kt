@@ -93,6 +93,8 @@ interface MessagingRepository {
         safetyReason: String? = null,
         clientIdempotencyKey: String? = null,
         messageIdFactory: () -> UUID = UUID::randomUUID,
+        // MC-VO: a view-once photo (no caption; the service refuses one).
+        viewOnce: Boolean = false,
     ): MessageRecord?
 
     /**
@@ -126,6 +128,26 @@ interface MessagingRepository {
         userId: UUID,
         messageId: UUID,
     ): UUID? = null
+
+    /**
+     * MC-VO: [userId]'s view-once photo [messageId] as they may open it, or null when it is not theirs to open:
+     * not view-once, deleted, theirs (the sender), they are not an active participant who joined before it (RT-1),
+     * or a disappeared legacy message. Null in test fakes by default.
+     */
+    suspend fun findViewOnceOpenTarget(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceOpenTarget? = null
+
+    /**
+     * MC-VO: claims [userId]'s single open of [messageId] in `message_media_reveals`, under the same guards as
+     * [findViewOnceOpenTarget]. A won claim that leaves every eligible recipient opened soft-deletes the asset in
+     * the same transaction (MC-1's purge then removes the bytes unless an evidence hold applies).
+     */
+    suspend fun claimViewOnceOpen(
+        userId: UUID,
+        messageId: UUID,
+    ): ViewOnceClaim = ViewOnceClaim.NotAvailable
 
     /**
      * RT-1 (red team R10): whether [userId] may still post the first user message of [conversationId]. A
@@ -189,26 +211,39 @@ interface MessagingRepository {
         viewerUserId: UUID,
         conversationId: UUID,
     ): Boolean = false
-
-    /**
-     * Sets the caller's disappearing-messages timer ([expirySeconds] null = off) and records a
-     * system message describing the change, in one transaction. Returns the refreshed detail
-     * (with the new effective timer) and the system message, or null if the caller is not an
-     * active participant.
-     */
-    suspend fun setConversationExpiry(
-        userId: UUID,
-        conversationId: UUID,
-        expirySeconds: Int?,
-        systemMessageBody: String,
-        messageIdFactory: () -> UUID = UUID::randomUUID,
-    ): SetConversationExpiryResult?
 }
 
-data class SetConversationExpiryResult(
-    val conversation: ConversationRecord,
-    val systemMessage: MessageRecord,
+/**
+ * MC-VO: a view-once photo [messageId] the viewer may open. [openedAt] is their ledger row's time (null = not
+ * opened yet); [withinGrace] is true while that row is under 30 s old (database clock). [assetUnavailable]: the
+ * asset is soft-deleted or purged, which refuses a first open; a grace re-serve only needs unpurged bytes
+ * ([assetPurged]).
+ */
+data class ViewOnceOpenTarget(
+    val messageId: UUID,
+    val conversationId: UUID,
+    val senderUserId: UUID,
+    val mediaAssetId: UUID,
+    val openedAt: Instant?,
+    val withinGrace: Boolean,
+    val assetUnavailable: Boolean,
+    val assetPurged: Boolean,
 )
+
+/** MC-VO: the outcome of a view-once open claim. */
+enum class ViewOnceClaim {
+    /** This call recorded the open. */
+    Won,
+
+    /** Already opened by this viewer under 30 s ago (a lost response): the same bytes may be served again. */
+    WithinGrace,
+
+    /** Already opened by this viewer earlier: the photo is spent for them. */
+    Spent,
+
+    /** Not theirs to open (any guard failed). */
+    NotAvailable,
+}
 
 data class ConversationRecord(
     val conversationId: UUID,
@@ -222,10 +257,6 @@ data class ConversationRecord(
     val partnerInvite: PartnerChatInviteRecord? = null,
     // Every open invite the viewer is party to, newest first (several can be open at once).
     val partnerInvites: List<PartnerChatInviteRecord> = emptyList(),
-    // The viewer's own disappearing-messages timer (null = off).
-    val viewerExpirySeconds: Int? = null,
-    // Strictest non-null timer across active participants — what messages actually expire on.
-    val effectiveExpirySeconds: Int? = null,
     // The viewer's new-matches rail: a matched pair's conversation the viewer has not acted on yet
     // (JdbcMessagingMatchRailSql). Per viewer.
     val newMatch: Boolean = false,
@@ -263,7 +294,6 @@ data class ConversationParticipantRecord(
     val online: Boolean = false,
     val status: String = "active",
     val invitedByUserId: UUID? = null,
-    val messageExpirySeconds: Int? = null,
     // Public primary profile-photo asset (resolved to a URL in the DTO mapper); null when none.
     val profilePhotoMediaAssetId: UUID? = null,
 )
@@ -307,6 +337,10 @@ data class MessageRecord(
     val mediaHeight: Int? = null,
     // Whether the viewer the record was loaded for has revealed the media (sender counts as revealed).
     val mediaRevealedByViewer: Boolean = false,
+    // MC-VO: a view-once photo (never a URL, to anyone), and whether every eligible recipient has opened it
+    // (at least one did, and none is outstanding). The mapper shows the latter to the sender only.
+    val viewOnce: Boolean = false,
+    val viewOnceAllOpened: Boolean = false,
     // RT-4 review: a send answered with an earlier message (an idempotency-key replay, or the sender's own
     // keyless retry of a chat photo). The original send already published whatever it was allowed to, so
     // the service publishes nothing for a replay: no delta, no push, no act toward the recipient.

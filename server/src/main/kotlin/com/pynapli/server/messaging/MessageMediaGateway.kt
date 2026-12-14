@@ -27,9 +27,22 @@ interface MessageMediaGateway {
         mediaAssetId: UUID,
     ): PreparedMessageMedia?
 
-    /** Short-lived/local content URL for a message photo the caller is allowed to see. */
+    /** Short-lived/local content URL for a message photo the caller is allowed to see. Never for a view-once photo. */
     fun contentUrl(mediaAssetId: UUID): String?
+
+    /**
+     * MC-VO: the stored bytes of a sent chat photo, read server-side for the view-once open route (no URL is
+     * ever signed for it). The caller has already authorised the read. Null when the bytes are gone or there is
+     * no object store (and in test fakes by default). Never logs the bytes or a URL.
+     */
+    suspend fun readBytes(mediaAssetId: UUID): MessageMediaBytes? = null
 }
+
+/** MC-VO: a view-once photo's bytes and stored content type (image/jpeg or image/png). */
+class MessageMediaBytes(
+    val bytes: ByteArray,
+    val contentType: String,
+)
 
 data class PreparedMessageMedia(
     val contentType: String,

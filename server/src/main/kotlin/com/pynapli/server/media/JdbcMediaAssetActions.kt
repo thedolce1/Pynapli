@@ -112,6 +112,44 @@ internal suspend fun DataSource.findMessageMediaAsset(
         }
     }
 
+/** MC-VO: see [MediaRepository.findStoredMessageMediaAsset]. */
+internal suspend fun DataSource.findStoredMessageMediaAsset(mediaAssetId: UUID): MediaAssetRecord? =
+    withContext(Dispatchers.IO) {
+        connection.use { connection ->
+            connection
+                .prepareStatement(
+                    """
+                    SELECT id,
+                           owner_user_id,
+                           media_type,
+                           storage_provider,
+                           storage_bucket,
+                           storage_object_key,
+                           content_type,
+                           byte_size,
+                           pixel_width,
+                           pixel_height,
+                           moderation_status,
+                           processing_status,
+                           created_at,
+                           updated_at,
+                           deleted_at
+                    FROM media_assets
+                    WHERE id = ?
+                      AND intended_album_kind = 'message'
+                      AND processing_status = 'ready'
+                      AND moderation_status = 'approved'
+                      AND storage_purged_at IS NULL
+                    """.trimIndent(),
+                ).use { statement ->
+                    statement.setObject(1, mediaAssetId)
+                    statement.executeQuery().use { rs ->
+                        if (rs.next()) rs.toMediaAssetRecord() else null
+                    }
+                }
+        }
+    }
+
 internal suspend fun DataSource.softDeleteMediaAsset(
     ownerUserId: UUID,
     mediaAssetId: UUID,

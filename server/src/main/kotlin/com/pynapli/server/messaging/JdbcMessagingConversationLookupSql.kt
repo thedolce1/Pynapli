@@ -246,7 +246,6 @@ internal fun Connection.loadConversation(
     var kind: String? = null
     var origin: String? = null
     var updatedAt: Instant? = null
-    var conversationExpirySeconds: Int? = null
 
     prepareStatement(CONVERSATION_QUERY).use { statement ->
         statement.setObject(1, userId)
@@ -256,14 +255,12 @@ internal fun Connection.loadConversation(
                 kind = rs.getString("kind")
                 origin = rs.getString("origin")
                 updatedAt = rs.getTimestamp("updated_at").toInstant()
-                conversationExpirySeconds = rs.getInt("conversation_expiry_seconds").takeUnless { rs.wasNull() }
                 participants.add(
                     ConversationParticipantRecord(
                         userId = rs.getObject("participant_user_id", UUID::class.java),
                         displayName = rs.getString("display_name"),
                         status = rs.getString("invitation_status"),
                         invitedByUserId = rs.getObject("invited_by_user_id", UUID::class.java),
-                        messageExpirySeconds = rs.getInt("message_expiry_seconds").takeUnless { rs.wasNull() },
                         profilePhotoMediaAssetId =
                             rs.getObject("profile_photo_media_asset_id", UUID::class.java),
                     ),
@@ -278,8 +275,6 @@ internal fun Connection.loadConversation(
     // Who Unmatch names, and whether it ends both of the target's matches (active counterparts only).
     val psyncUnmatch = psyncTrio?.let { loadPsyncGroupUnmatchTarget(userId, conversationId, it) }
 
-    // SEC-7 (#11): the conversation's own timer (V190), which leaving or unmatching never relaxes.
-    val effectiveExpirySeconds = conversationExpirySeconds
     // Open invites the viewer is party to: all of them for an active participant (inviter or
     // approver), only their own for an invited person.
     val viewerActive = participants.any { it.userId == userId && it.status == "active" }
@@ -324,8 +319,6 @@ internal fun Connection.loadConversation(
                 ?: return null,
         partnerInvite = viewerInvites.primaryFor(userId),
         partnerInvites = viewerInvites,
-        viewerExpirySeconds = participants.firstOrNull { it.userId == userId }?.messageExpirySeconds,
-        effectiveExpirySeconds = effectiveExpirySeconds,
         newMatch =
             if (psyncTrio != null) {
                 loadPsyncGroupNewMatch(userId, conversationId, viewerContactToken)
@@ -353,11 +346,9 @@ private val CONVERSATION_QUERY =
     SELECT c.kind,
            c.origin,
            c.updated_at,
-           c.message_expiry_seconds AS conversation_expiry_seconds,
            cp.user_id AS participant_user_id,
            cp.invitation_status,
            cp.invited_by_user_id,
-           cp.message_expiry_seconds,
            -- A thread outlives an account: say so instead of showing the "New member" placeholder.
            CASE
                WHEN u.status = 'deleted' OR u.deleted_at IS NOT NULL THEN 'Deleted member'

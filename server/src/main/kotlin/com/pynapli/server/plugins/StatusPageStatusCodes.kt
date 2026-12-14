@@ -238,7 +238,10 @@ internal fun messagingStatusFor(code: String): HttpStatusCode =
         "MESSAGE_NOT_FOUND",
         "LINKED_PARTNER_NOT_FOUND",
         "PARTNER_INVITE_NOT_FOUND",
+        "VIEW_ONCE_NOT_AVAILABLE",
         -> HttpStatusCode.NotFound
+        // MC-VO: the caller already opened this view-once photo.
+        "VIEW_ONCE_ALREADY_OPENED" -> HttpStatusCode.Gone
         "MESSAGING_NOT_ALLOWED" -> HttpStatusCode.Forbidden
         "MET_IN_PERSON_NOT_AVAILABLE" -> HttpStatusCode.Forbidden
         "MEDIA_NOT_AVAILABLE" -> HttpStatusCode.ServiceUnavailable
@@ -246,7 +249,7 @@ internal fun messagingStatusFor(code: String): HttpStatusCode =
         "PARTNER_ALREADY_IN_CONVERSATION",
         "MEDIA_ALREADY_SENT",
         -> HttpStatusCode.Conflict
-        "INVALID_MESSAGE_EXPIRY",
+        "VIEW_ONCE_NO_CAPTION",
         "INVALID_MEDIA",
         "INVALID_MEDIA_CONTENT_TYPE",
         "INVALID_MEDIA_BYTE_SIZE",

@@ -20,11 +20,13 @@ import javax.sql.DataSource
 /**
  * Deletes data Pynapli has promised not to keep, and housekeeping rows nothing reads any more.
  *
- * - **Expired disappearing messages.** A conversation timer hides `user` messages at once
- *   (MESSAGING_SPEC); the rows are kept for [expiredMessageGrace] so moderation can still act, then
- *   deleted with their chat photo (soft-deleted for the media cleanup). A message stays while it
- *   is in the open review queue or the subject of an open report (legal hold). Report evidence is
- *   copied when the report is filed, so it outlives the message either way.
+ * - **Expired legacy timed messages (drain).** Disappearing-message timers ended in V195 (MC-VO), so
+ *   nothing new is stamped; this drains legacy timed messages. A message stamped before then is hidden at
+ *   its `expires_at` (MESSAGING_SPEC); the row is kept for [expiredMessageGrace] so moderation can still act,
+ *   then deleted with its chat photo (soft-deleted for the media cleanup). A message stays while it is in
+ *   the open review queue or the subject of an open report (legal hold). Report evidence is copied when the
+ *   report is filed, so it outlives the message either way. LEGACY (MC-VO): drop with expires_at, once no
+ *   row has one (the contract migration, IMPLEMENTATION_AUDIT).
  * - **Dead sessions** revoked or past refresh expiry for [deadSessionGrace] (kept that long so the
  *   signed-in-devices history and abuse investigations still see them).
  * - **Password reset codes** expired or used more than a day ago.
@@ -123,6 +125,7 @@ class DataRetentionService(
         }
     }
 
+    // LEGACY (MC-VO): drop with expires_at.
     private fun Connection.purgeExpiredMessages(): Int {
         val purged =
             prepareStatement(PURGE_EXPIRED_MESSAGES).use { statement ->

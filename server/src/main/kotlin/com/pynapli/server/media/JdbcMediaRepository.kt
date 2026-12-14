@@ -58,6 +58,9 @@ class JdbcMediaRepository(
         mediaAssetId: UUID,
     ): MediaAssetRecord? = dataSource.findMessageMediaAsset(ownerUserId, mediaAssetId)
 
+    override suspend fun findStoredMessageMediaAsset(mediaAssetId: UUID): MediaAssetRecord? =
+        dataSource.findStoredMessageMediaAsset(mediaAssetId)
+
     override suspend fun markAssetReadyApproved(
         ownerUserId: UUID,
         mediaAssetId: UUID,

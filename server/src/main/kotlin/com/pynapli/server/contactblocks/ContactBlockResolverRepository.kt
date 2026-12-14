@@ -332,7 +332,7 @@ class JdbcContactBlockResolverRepository(
  *  - a match between them that X could have seen (not one made while A was hiding from X, which X was
  *    never shown: a Psync together match, or a raced like, during an earlier bound period);
  *  - a conversation holding both of them in which X has ever written or read: durable, so the
- *    retention purge of disappearing messages can't erase it (V121 `first_written_at`, set by a
+ *    retention purge of (legacy) disappearing messages can't erase it (V121 `first_written_at`, set by a
  *    trigger on every visible message; `last_read_at` moved past X's joining);
  *  - a partner link invite from X, a private album request from X, an album grant by X.
  *
