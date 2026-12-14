@@ -68,8 +68,7 @@ class ConversationThreadRowsTest {
                 message("m8", "2026-05-22T09:00:00Z", sender = "alex"),
             )
 
-        fun labelled(rows: List<ThreadRow>): List<String> =
-            rows.filterIsInstance<ThreadRow.Message>().filter { it.showSenderLabel }.map { it.message.messageId }
+        fun labelled(rows: List<ThreadRow>): List<String> = rows.filterIsInstance<ThreadRow.Message>().filter { it.showSenderLabel }.map { it.message.messageId }
 
         assertEquals(listOf("m1", "m3", "m5", "m7", "m8"), labelled(messages.toThreadRows("viewer", isGroup = true)))
         assertEquals(emptyList<String>(), labelled(messages.toThreadRows("viewer", isGroup = false)))
