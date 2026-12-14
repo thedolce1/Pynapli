@@ -409,13 +409,13 @@ class ConversationStateHolder(
         startConversation(ConversationUiState())
     }
 
+    // Bumped by every startConversation, so an open's fetch that lands after a newer open (or a dismiss) is dropped.
+    private var openGeneration = 0
+
     /**
      * MC-VO: every fresh conversation state (another chat opened from a push, a match or the inbox; or none) goes
      * through here, so an open view-once viewer is closed and its bytes dropped first; it never carries over.
      */
-    // Bumped by every startConversation, so an open's fetch that lands after a newer open (or a dismiss) is dropped.
-    private var openGeneration = 0
-
     private fun startConversation(fresh: ConversationUiState) {
         openGeneration++
         viewOnceActions.close()
