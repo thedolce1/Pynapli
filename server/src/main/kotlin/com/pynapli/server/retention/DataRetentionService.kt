@@ -5,7 +5,9 @@ import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.JobLock
 import com.pynapli.server.db.UnlockedJobs
 import com.pynapli.server.messaging.lockConversationRow
-import com.pynapli.server.messaging.softDeleteSpentViewOnceAssetsIn
+import com.pynapli.server.messaging.openedLiveViewOncePhotosIn
+import com.pynapli.server.messaging.softDeleteViewOnceAssetIfSpent
+import com.pynapli.server.messaging.spentViewOnceAssetId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -119,8 +121,9 @@ class DataRetentionService(
 
     /**
      * MC-VO: pages the conversations holding an opened view-once photo with a live asset (keyset on the id, so a
-     * page of photos still waiting on someone never stalls the sweep or loops), and spends what is spent in each,
-     * in its own short transaction under [lockConversationRow]. Returns assets soft-deleted.
+     * page of photos still waiting on someone never stalls the sweep or loops), and spends what is spent in each:
+     * checked first without a lock, then re-checked and spent in short transactions under [lockConversationRow].
+     * Returns assets soft-deleted.
      */
     private fun softDeleteSpentViewOncePhotos(): Int {
         var total = 0
@@ -135,19 +138,33 @@ class DataRetentionService(
                     }
                 }
             page.forEach { conversationId ->
-                total +=
+                // The hide-aware check per photo runs first, with no lock held: a conversation of photos still
+                // waiting on someone never holds its row lock (which an open's claim needs) while being re-checked.
+                val spent =
                     dataSource.connection.use { connection ->
-                        connection.autoCommit = false
-                        try {
-                            connection.lockConversationRow(conversationId)
-                            connection.softDeleteSpentViewOnceAssetsIn(conversationId, contactBlockTokens).also { connection.commit() }
-                        } catch (error: Throwable) {
-                            connection.rollback()
-                            throw error
-                        } finally {
-                            connection.autoCommit = true
+                        connection.openedLiveViewOncePhotosIn(conversationId).filter { messageId ->
+                            connection.spentViewOnceAssetId(messageId, contactBlockTokens) != null
                         }
                     }
+                // Then lock only to re-check and spend those, a bounded chunk per transaction. The re-check under the
+                // lock keeps the claim race safe: a photo that stopped being spent meanwhile is left alone.
+                spent.chunked(batchSize).forEach { chunk ->
+                    total +=
+                        dataSource.connection.use { connection ->
+                            connection.autoCommit = false
+                            try {
+                                connection.lockConversationRow(conversationId)
+                                chunk
+                                    .sumOf { messageId -> connection.softDeleteViewOnceAssetIfSpent(messageId, contactBlockTokens) }
+                                    .also { connection.commit() }
+                            } catch (error: Throwable) {
+                                connection.rollback()
+                                throw error
+                            } finally {
+                                connection.autoCommit = true
+                            }
+                        }
+                }
             }
             if (page.size < batchSize) return total
             after = page.last()

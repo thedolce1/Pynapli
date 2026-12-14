@@ -103,27 +103,33 @@ internal suspend fun DataSource.getActiveLinkedPartnerUserId(userId: UUID): UUID
     }
 
 /**
- * MC-VO: the sender's "Opened" on their own view-once photos in [messages]. The SQL flag ([VIEW_ONCE_ALL_OPENED])
- * counts everyone who could read the photo; one the sender hides from ("Hide from people you know") is never shown
- * it, so they never open it and the photo would read "Sent" for good. Only the sender's own photos the SQL still
- * reads as outstanding ([needsOwnViewOnceRecheck]) are re-checked with [spentViewOnceAssetId]'s hide-aware rule,
- * so a page with none costs nothing extra. Without [tokens] the SQL flag stands. JdbcMessagingRepository applies
- * it to every record it returns (thread, inbox last message, single-message reads, replays), so all paths agree.
+ * MC-VO: which of [viewerUserId]'s own view-once photos in [messages] are spent, by message id. The SQL flag
+ * ([VIEW_ONCE_ALL_OPENED]) counts everyone who could read the photo; one the sender hides from ("Hide from people
+ * you know") is never shown it, so they never open it and the photo would read "Sent" for good. Only the sender's
+ * own photos the SQL still reads as outstanding ([needsOwnViewOnceRecheck]) are candidates, deduplicated by id;
+ * one query drops those nobody has opened yet (never spent), and only the rest pay [spentViewOnceAssetId]'s
+ * hide-aware check. So a page of unopened photos costs one query, and none costs nothing. JdbcMessagingRepository
+ * applies it once per call to every record it returns (thread, inbox last messages, single-message reads,
+ * replays), so all paths agree.
  */
-internal fun java.sql.Connection.withViewOnceSpendOfOwnPhotos(
+internal fun java.sql.Connection.spentOwnViewOncePhotoIds(
     viewerUserId: UUID,
     messages: List<MessageRecord>,
-    tokens: ContactBlockTokens?,
-): List<MessageRecord> {
-    if (tokens == null) return messages
-    return messages.map { message ->
-        if (message.needsOwnViewOnceRecheck(viewerUserId) && spentViewOnceAssetId(message.messageId, tokens) != null) {
-            message.copy(viewOnceAllOpened = true)
-        } else {
-            message
+    tokens: ContactBlockTokens,
+): Set<UUID> {
+    val candidates = messages.filter { it.needsOwnViewOnceRecheck(viewerUserId) }.map { it.messageId }.distinct()
+    if (candidates.isEmpty()) return emptySet()
+    val opened =
+        prepareStatement("SELECT DISTINCT message_id FROM message_media_reveals WHERE message_id = ANY(?)").use { statement ->
+            statement.setArray(1, createArrayOf("uuid", candidates.toTypedArray()))
+            statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
         }
-    }
+    return candidates.filter { it in opened && spentViewOnceAssetId(it, tokens) != null }.toSet()
 }
+
+/** MC-VO: this record with the sender's "Opened" set when [spent] ([spentOwnViewOncePhotoIds]) holds it. */
+internal fun MessageRecord.withOwnViewOnceSpendFrom(spent: Set<UUID>): MessageRecord =
+    if (messageId in spent) copy(viewOnceAllOpened = true) else this
 
 /** MC-VO: [viewerUserId]'s own live view-once photo that the SQL flag still reads as not opened by everyone. */
 internal fun MessageRecord.needsOwnViewOnceRecheck(viewerUserId: UUID): Boolean =

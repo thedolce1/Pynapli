@@ -469,6 +469,47 @@ class ViewOncePhotoIntegrationTest {
         }
 
     @Test
+    fun manyOwnUnopenedPhotosKeepTheInboxAndThreadCorrectInOneBatchedCheck() =
+        runBlocking<Unit> {
+            val service = service()
+            // The hidden-member chat: opened by the recipient, the hidden partner never shown it -> "Opened".
+            val hiddenChat = chat()
+            seatPartner(hiddenChat)
+            val waited = sendViewOnce(service, hiddenChat, storedAsset())
+            service.openViewOncePhoto(recipient, waited)
+            val unopenedInThread = List(3) { sendViewOnce(service, hiddenChat, storedAsset()) }
+            val hiddenOpened = sendViewOnce(service, hiddenChat, storedAsset())
+            service.openViewOncePhoto(recipient, hiddenOpened)
+            hide(blocker = sender, target = partner)
+            // Six more chats, each ending in one of the sender's own view-once photos; only one is opened.
+            val others =
+                List(6) { index ->
+                    val user = UUID.fromString("00000000-0000-0000-0000-00000000f1${"%02d".format(index)}")
+                    dataSource.insertUserWithProfile(user, "Many $index")
+                    val chat = assertNotNull(repository().getOrCreateDirectConversation(sender, user, origin = "grid")).conversationId
+                    val photo = sendViewOnce(service, "$chat", storedAsset())
+                    if (index == 0) service.openViewOncePhoto(user, photo)
+                    "$chat" to photo
+                }
+
+            val inbox = service.listConversations(sender).items.associateBy { it.conversationId }
+            assertEquals(true, inbox.getValue(hiddenChat).lastMessage?.viewOnceOpened, "hidden-aware re-check in the batch")
+            assertEquals(hiddenOpened, inbox.getValue(hiddenChat).lastMessage?.messageId)
+            others.forEachIndexed { index, (chat, photo) ->
+                val last = assertNotNull(inbox.getValue(chat).lastMessage)
+                assertEquals(photo, last.messageId)
+                assertEquals(index == 0, last.viewOnceOpened, "chat $index")
+            }
+
+            val thread = service.getConversationDetail(sender, hiddenChat)
+            val opened = thread.messages.filter { it.viewOnce }.associate { it.messageId to it.viewOnceOpened }
+            assertEquals(true, opened[waited], "opened before the hide, partner hidden after")
+            assertEquals(true, opened[hiddenOpened])
+            unopenedInThread.forEach { assertEquals(false, opened[it], "never opened") }
+            assertEquals(true, thread.conversation.lastMessage?.viewOnceOpened, "the thread's own conversation row")
+        }
+
+    @Test
     fun aLeaveBeforeAnyOpenSpendsNothing() =
         runBlocking<Unit> {
             val service = service()
