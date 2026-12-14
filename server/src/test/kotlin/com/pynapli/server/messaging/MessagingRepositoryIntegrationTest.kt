@@ -1541,10 +1541,12 @@ class MessagingRepositoryIntegrationTest {
         inviter: UUID,
         target: UUID,
         partner: UUID,
+        matched: Boolean = false,
     ): UUID {
         dataSource.insertUserWithProfile(inviter, "Inviter")
         dataSource.insertUserWithProfile(target, "Target")
         dataSource.insertUserWithProfile(partner, "Partner")
+        if (matched) dataSource.insertMatch(inviter, target)
         dataSource.insertActiveProfileLink(userId = inviter, linkedUserId = partner)
         dataSource.insertActiveProfileLink(userId = partner, linkedUserId = inviter)
         val conversationId = assertNotNull(repository.getOrCreateDirectConversation(inviter, target, "grid")).conversationId
@@ -1599,6 +1601,31 @@ class MessagingRepositoryIntegrationTest {
 
             val reopened = assertNotNull(repository.getOrCreateDirectConversation(target, inviter, "grid"))
             assertEquals(groupId, reopened.conversationId)
+        }
+
+    // MC-3 (M8): a matched pair's 1:1 recreated after the leaver walked out of their grown group stays invisible to
+    // the stayer while it is empty (the leaver only opened it), and lists for them once the leaver writes.
+    @Test
+    fun recreatedMatchedDirectThreadHiddenFromStayerUntilTheOpenerWrites() =
+        runBlocking<Unit> {
+            val inviter = UUID.fromString("00000000-0000-0000-0000-0000000009e1")
+            val target = UUID.fromString("00000000-0000-0000-0000-0000000009e2")
+            val partner = UUID.fromString("00000000-0000-0000-0000-0000000009e3")
+            val repository = messagingRepository()
+            val groupId = grownGroup(repository, inviter, target, partner, matched = true)
+
+            assertEquals(true, repository.leaveConversation(target, groupId))
+            val fresh = assertNotNull(repository.getOrCreateDirectConversation(target, inviter, "grid")).conversationId
+            assertNotEquals(groupId, fresh)
+
+            val stayerBefore = repository.listConversations(inviter, limit = 10).map { it.conversationId }
+            assertEquals(listOf(groupId), stayerBefore)
+            // The opener still sees their own fresh thread.
+            assertTrue(fresh in repository.listConversations(target, limit = 10).map { it.conversationId })
+
+            assertNotNull(repository.sendMessage(userId = target, conversationId = fresh, body = "Back again"))
+            val stayerAfter = repository.listConversations(inviter, limit = 10).map { it.conversationId }
+            assertEquals(setOf(groupId, fresh), stayerAfter.toSet())
         }
 
     private fun messagingRepository() =

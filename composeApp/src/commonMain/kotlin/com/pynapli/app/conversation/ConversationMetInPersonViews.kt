@@ -49,7 +49,7 @@ internal fun ConversationOverflowButton(
     // MC-2 (M7): Block and Report for the other person in a 1:1 chat; the caller confirms before acting.
     safetyMenu: ConversationSafetyMenu? = null,
     // MC-3 (M4): "Leave chat" for a group; the caller confirms before acting.
-    onLeave: (() -> Unit)? = null,
+    leave: ConversationLeaveItem? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val items = menu.items
@@ -69,7 +69,7 @@ internal fun ConversationOverflowButton(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (items.isEmpty() && onUnmatch == null && safetyMenu == null && onLeave == null) {
+            if (items.isEmpty() && onUnmatch == null && safetyMenu == null && leave == null) {
                 DropdownMenuItem(
                     text = { Text(if (menu.isLoading) "Loading…" else "Nothing here right now") },
                     onClick = {},
@@ -115,19 +115,27 @@ internal fun ConversationOverflowButton(
                     modifier = Modifier.handCursor().testTag(ConversationTestTags.reportMenuItem),
                 )
             }
-            if (onLeave != null) {
+            if (leave != null) {
+                // While the leave request runs the item stays, disabled, saying so: a second confirm can't be made.
                 DropdownMenuItem(
-                    text = { Text("Leave chat") },
+                    text = { Text(if (leave.isLeaving) "Leaving…" else "Leave chat") },
                     onClick = {
                         open = false
-                        onLeave()
+                        leave.onLeave()
                     },
-                    modifier = Modifier.handCursor().testTag(ConversationTestTags.leaveMenuItem),
+                    enabled = !leave.isLeaving,
+                    modifier = Modifier.handCursor(enabled = !leave.isLeaving).testTag(ConversationTestTags.leaveMenuItem),
                 )
             }
         }
     }
 }
+
+/** MC-3 (M4): the group overflow menu's "Leave chat" item; [isLeaving] while the leave request is in flight. */
+class ConversationLeaveItem(
+    val isLeaving: Boolean,
+    val onLeave: () -> Unit,
+)
 
 /** MC-2 (M7): the 1:1 overflow menu's Block and Report items; each opens its confirmation. */
 class ConversationSafetyMenu(

@@ -89,7 +89,7 @@ fun ConversationSheet(
                 onMetInPerson = metInPersonCallbacks.onOpen,
                 onUnmatch = unmatchAction,
                 safetyMenu = safetyMenu,
-                onLeave = leaveAction,
+                leave = leaveAction,
                 onOpenGroupMembers = membersAction,
             )
 
@@ -162,7 +162,7 @@ fun ConversationScreen(
             onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
             onUnmatch = unmatchAction,
             safetyMenu = safetyMenu,
-            onLeave = leaveAction,
+            leave = leaveAction,
             onOpenGroupMembers = membersAction,
         )
         ConversationContextStrip(conversation = state.detail?.conversation)
@@ -517,14 +517,15 @@ private enum class SafetyDialog { Closed, Block, Report }
 /**
  * MC-3 (M4): the overflow menu's "Leave chat" for a group the viewer is an active member of
  * ([ConversationUiState.canLeaveGroup]), behind the leave confirmation. Both the Messages tab's full-screen chat
- * and the overlay sheet use it. Null (no item) otherwise. On success the chat closes and the inbox refreshes
- * (AppConversationActions.onLeave).
+ * and the overlay sheet use it. Null (no item) otherwise. While the request runs ([ConversationUiState.isLeaving])
+ * the item is disabled and reads "Leaving…", and the header says so too. On success the chat closes and the inbox
+ * refreshes (AppConversationActions.onLeave).
  */
 @Composable
 private fun rememberLeaveAction(
     state: ConversationUiState,
     onLeave: () -> Unit,
-): (() -> Unit)? {
+): ConversationLeaveItem? {
     // Keyed on the conversation, so a dialog left open never reappears over the next chat.
     var confirm by remember(state.detail?.conversation?.conversationId) { mutableStateOf(false) }
     if (!state.canLeaveGroup) return null
@@ -541,7 +542,7 @@ private fun rememberLeaveAction(
             onDismiss = { confirm = false },
         )
     }
-    return { confirm = true }
+    return ConversationLeaveItem(isLeaving = state.isLeaving, onLeave = { if (!state.isLeaving) confirm = true })
 }
 
 object ConversationTestTags {
@@ -558,5 +559,6 @@ object ConversationTestTags {
     const val blockMenuItem: String = "conversation-block"
     const val reportMenuItem: String = "conversation-report"
     const val leaveMenuItem: String = "conversation-leave"
+    const val leavingStatus: String = "conversation-leaving"
     const val groupMembersSheet: String = "conversation-group-members"
 }

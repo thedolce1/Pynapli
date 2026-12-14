@@ -48,6 +48,11 @@ internal const val MATCHED_DIRECT_CONVERSATION_CLAUSE =
  * [MATCHED_DIRECT_CONVERSATION_CLAUSE] for one viewer (`v.token`, "Hide from people you know"): a match
  * with someone hiding from the viewer, or made while they were hiding (before a release), never lists
  * the conversation for the viewer.
+ * MC-3 (M8): not for a thread created after the viewer's match had already been cleared from their rail (a message
+ * passed between the pair in an earlier thread). That is a 1:1 recreated after one of them left a grown group: it
+ * lists for its creator and, once it holds a visible message, through the inbox's message rule, so the other side
+ * never sees an empty reopen (the createDirectConversation rule). Every acknowledgement is written through the
+ * pair's mapping, so the thread a match was acknowledged in always predates it and keeps listing, even emptied.
  */
 internal const val MATCHED_DIRECT_CONVERSATION_FOR_VIEWER_CLAUSE =
     """
@@ -56,6 +61,13 @@ internal const val MATCHED_DIRECT_CONVERSATION_FOR_VIEWER_CLAUSE =
         FROM direct_conversations dc
         $DIRECT_PAIR_MATCH_JOIN
         WHERE dc.conversation_id = c.id
+          AND NOT EXISTS (
+              SELECT 1 FROM match_inbox_acknowledgements ack_mt
+              WHERE ack_mt.match_id = mt.id
+                AND ack_mt.user_id = v.viewer
+                AND ack_mt.rail_cleared
+                AND ack_mt.acknowledged_at < c.created_at
+          )
           AND NOT EXISTS (
               SELECT 1 FROM contact_blocks cb_mt
               WHERE cb_mt.target_token = v.token

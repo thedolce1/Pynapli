@@ -52,7 +52,7 @@ internal fun FullScreenConversationHeader(
     // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
     safetyMenu: ConversationSafetyMenu? = null,
     // MC-3 (M4): "Leave chat" for a group in the overflow menu; null hides it.
-    onLeave: (() -> Unit)? = null,
+    leave: ConversationLeaveItem? = null,
     // MC-3 (M7): a group's member sheet (rememberGroupMembersAction); null for a 1:1 or with nobody to list.
     onOpenGroupMembers: (() -> Unit)? = null,
 ) {
@@ -104,8 +104,16 @@ internal fun FullScreenConversationHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                // MC-3 (M7): a group has no single presence to show.
-                if (!isGroup) {
+                // MC-3 (M7): a group has no single presence to show; MC-3 (M4) says so while a leave is in flight.
+                if (leave?.isLeaving == true) {
+                    Text(
+                        text = "Leaving…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier.testTag(ConversationTestTags.leavingStatus),
+                    )
+                } else if (!isGroup) {
                     Text(
                         text = if (participant?.online == true) "Online" else "Active recently",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -133,7 +141,7 @@ internal fun FullScreenConversationHeader(
                 onMetInPerson = onMetInPerson,
                 onUnmatch = onUnmatch,
                 safetyMenu = safetyMenu,
-                onLeave = onLeave,
+                leave = leave,
             )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -255,7 +263,7 @@ internal fun ConversationHeader(
     // MC-2 (M7): Block and Report for a 1:1 chat in the overflow menu; null hides them.
     safetyMenu: ConversationSafetyMenu? = null,
     // MC-3 (M4): "Leave chat" for a group in the overflow menu; null hides it.
-    onLeave: (() -> Unit)? = null,
+    leave: ConversationLeaveItem? = null,
     // MC-3 (M7): a group's member sheet; the title and the people icon open it. Null for a 1:1.
     onOpenGroupMembers: (() -> Unit)? = null,
 ) {
@@ -277,6 +285,15 @@ internal fun ConversationHeader(
                     .weight(1f)
                     .then(if (openHeader != null) Modifier.handCursor().clickable(onClick = openHeader) else Modifier),
         )
+        if (leave?.isLeaving == true) {
+            Text(
+                text = "Leaving…",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                modifier = Modifier.testTag(ConversationTestTags.leavingStatus),
+            )
+        }
         if (openHeader != null) {
             IconButton(onClick = openHeader, modifier = Modifier.handCursor()) {
                 Icon(
@@ -294,7 +311,7 @@ internal fun ConversationHeader(
                 onMetInPerson = onMetInPerson,
                 onUnmatch = onUnmatch,
                 safetyMenu = safetyMenu,
-                onLeave = onLeave,
+                leave = leave,
             )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
