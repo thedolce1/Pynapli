@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -344,10 +345,69 @@ class ViewOncePhotoIntegrationTest {
         }
 
     @Test
+    fun aMemberTheSenderHidesFromCannotOpenAndIsNotWaitedOn() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            seatPartner(chat)
+            val asset = storedAsset()
+            val sent = sendViewOnce(service, chat, asset)
+            // "Hide from people you know": the sender's bound row targeting the partner, as the resolver writes it.
+            hide(blocker = sender, target = partner)
+
+            assertTrue(service.getConversationDetail(partner, chat).messages.none { it.messageId == sent }, "never shown it")
+            val refused = assertFailsWith<MessagingException> { service.openViewOncePhoto(partner, sent) }
+            assertEquals("VIEW_ONCE_NOT_AVAILABLE", refused.code, "not by message id either")
+            assertEquals(0, reveals(sent))
+
+            service.openViewOncePhoto(recipient, sent)
+
+            val forSender = service.getConversationDetail(sender, chat).messages.single { it.messageId == sent }
+            assertTrue(forSender.viewOnceOpened, "the only recipient it is shown to opened it")
+            assertNotNull(dataSource.assetDeletedAt(asset), "spent: the hidden member is not waited on")
+        }
+
+    @Test
+    fun theLastOutstandingRecipientLeavingSpendsThePhoto() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            seatPartner(chat)
+            val asset = storedAsset()
+            val sent = sendViewOnce(service, chat, asset)
+            service.openViewOncePhoto(recipient, sent)
+            assertNull(dataSource.assetDeletedAt(asset), "the partner has not opened it yet")
+
+            assertTrue(repository().leaveConversation(partner, UUID.fromString(chat)), "the partner leaves")
+
+            val forSender = service.getConversationDetail(sender, chat).messages.single { it.messageId == sent }
+            assertTrue(forSender.viewOnceOpened, "nobody it waits on is left")
+            assertNotNull(dataSource.assetDeletedAt(asset), "soft-deleted in the leave transaction")
+        }
+
+    @Test
+    fun aLeaveBeforeAnyOpenSpendsNothing() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            seatPartner(chat)
+            val asset = storedAsset()
+            val sent = sendViewOnce(service, chat, asset)
+
+            assertTrue(repository().leaveConversation(partner, UUID.fromString(chat)))
+
+            assertNull(dataSource.assetDeletedAt(asset), "the recipient can still open it")
+            service.openViewOncePhoto(recipient, sent)
+            assertNotNull(dataSource.assetDeletedAt(asset))
+        }
+
+    @Test
     fun exportCarriesViewOnceAndNoTimerColumn() =
         runBlocking<Unit> {
             val service = service()
-            sendViewOnce(service, chat(), storedAsset())
+            val chat = chat()
+            val viewOnce = sendViewOnce(service, chat, storedAsset())
+            val plain = service.sendMediaMessage(sender, chat, SendMediaMessageRequestDto(mediaAssetId = "${storedAsset()}")).messageId
 
             val document =
                 Json
@@ -364,8 +424,15 @@ class ViewOncePhotoIntegrationTest {
                         ).buildArchive(sender).bytes.decodeToString(),
                     ).jsonObject
 
-            val sent = (document["sentMessages"] as JsonArray).toString()
-            assertTrue(sent.contains("view_once"), "the export marks a view-once photo")
+            val sent = (document["sentMessages"] as JsonArray).map { it.jsonObject }
+
+            fun viewOnceOf(messageId: String) =
+                sent
+                    .single { it["id"]?.jsonPrimitive?.content == messageId }["view_once"]
+                    ?.jsonPrimitive
+                    ?.content
+            assertEquals("t", viewOnceOf(viewOnce), "the export marks the view-once photo")
+            assertEquals("f", viewOnceOf(plain), "and not a plain photo")
             val conversations = (document["conversations"] as JsonArray).toString()
             assertFalse(conversations.contains("message_expiry_seconds"), "timers are gone from the export")
         }
@@ -483,6 +550,19 @@ class ViewOncePhotoIntegrationTest {
         store.put("media/$assetId", byteArrayOf(0x50, 0x59, assetId.hashCode().toByte(), 0x4F))
         return assetId
     }
+
+    private fun hide(
+        blocker: UUID,
+        target: UUID,
+    ) = dataSource.exec(
+        "INSERT INTO contact_blocks (id, blocker_user_id, email_token, target_token) VALUES (?, ?, ?, ?)",
+        UUID.randomUUID(),
+        blocker,
+        "email-token-$target",
+        com.pynapli.server.contactblocks.ContactBlockTokens
+            .localDevelopment()
+            .targetToken(target),
+    )
 
     private fun reveals(messageId: String): Int = dataSource.count("SELECT count(*) FROM message_media_reveals WHERE message_id = '$messageId'")
 

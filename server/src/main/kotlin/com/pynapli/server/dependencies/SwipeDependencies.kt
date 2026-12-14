@@ -79,6 +79,9 @@ internal fun buildSwipeDependencies(
     psyncGroupConversationOpener: com.pynapli.server.messaging.PsyncGroupConversationOpener? = null,
     // P-8: the match moment, the Swipe match response and the Psync recap name that group to its members.
     psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
+    // MC-VO: an unmatch that makes one of the pair leave a group re-runs the view-once spend, which leaves out
+    // the members a sender hides from; that needs the keyed target tokens.
+    contactBlockTokens: com.pynapli.server.contactblocks.ContactBlockTokens? = null,
 ): SwipeDependencies {
     // S2-5: the shared, viewer-free candidate pool. PYNAPLI_SWIPE_POOL_CACHE_TTL_MS (default 15 s, 0 = off)
     // and PYNAPLI_SWIPE_POOL_MAX_ROWS (default 20,000). Redis when present, else per instance.
@@ -94,6 +97,7 @@ internal fun buildSwipeDependencies(
             dataSource = dataSource,
             candidatePoolCache = candidatePoolCache,
             candidatePoolMaxRows = config.swipePoolMaxRows,
+            contactBlockTokens = contactBlockTokens,
         )
     val matchSideEffectLiveness =
         com.pynapli.server.swipe

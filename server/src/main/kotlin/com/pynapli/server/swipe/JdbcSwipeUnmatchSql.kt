@@ -1,5 +1,6 @@
 package com.pynapli.server.swipe
 
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.db.lockPairForTransaction
 import com.pynapli.server.db.lockPairsForTransaction
@@ -105,10 +106,11 @@ internal fun Connection.unmatchTransaction(
     viewerUserId: UUID,
     targetUserId: UUID,
     now: Instant,
+    tokens: ContactBlockTokens? = null,
 ): UnmatchOutcome =
     inTransaction {
         lockPairForTransaction(SWIPE_PAIR_LOCK_NAMESPACE, viewerUserId, targetUserId)
-        unmatchPairLocked(viewerUserId, targetUserId, now)
+        unmatchPairLocked(viewerUserId, targetUserId, now, tokens)
     }
 
 /**
@@ -131,6 +133,7 @@ internal fun Connection.unmatchInPsyncGroupTransaction(
     targetUserId: UUID,
     conversationId: UUID,
     now: Instant,
+    tokens: ContactBlockTokens? = null,
 ): UnmatchOutcome? =
     inTransaction<UnmatchOutcome?> {
         val trio = findPsyncGroupTrioOf(conversationId) ?: return@inTransaction null
@@ -156,7 +159,7 @@ internal fun Connection.unmatchInPsyncGroupTransaction(
                 else -> UnmatchOutcome.NO_MATCH
             }
         }
-        val outcomes = counterparts.sortedBy { it.toString() }.map { other -> unmatchPairLocked(viewerUserId, other, now) }
+        val outcomes = counterparts.sortedBy { it.toString() }.map { other -> unmatchPairLocked(viewerUserId, other, now, tokens) }
         when {
             UnmatchOutcome.UNMATCHED in outcomes -> UnmatchOutcome.UNMATCHED
             UnmatchOutcome.ALREADY_UNMATCHED in outcomes -> UnmatchOutcome.ALREADY_UNMATCHED
@@ -186,6 +189,7 @@ private fun Connection.unmatchPairLocked(
     viewerUserId: UUID,
     targetUserId: UUID,
     now: Instant,
+    tokens: ContactBlockTokens?,
 ): UnmatchOutcome {
     if (isPairUnmatched(viewerUserId, targetUserId)) return UnmatchOutcome.ALREADY_UNMATCHED
     val deletedMatchIds =
@@ -221,7 +225,7 @@ private fun Connection.unmatchPairLocked(
         statement.executeUpdate()
     }
 
-    leaveSharedGroupConversations(viewerUserId, targetUserId)
+    leaveSharedGroupConversations(viewerUserId, targetUserId, tokens)
     skipQueuedPushesBetween(viewerUserId, targetUserId, deletedMatchIds, now)
 
     prepareStatement(
@@ -282,6 +286,7 @@ private fun Connection.unmatchPairLocked(
 private fun Connection.leaveSharedGroupConversations(
     viewerUserId: UUID,
     targetUserId: UUID,
+    tokens: ContactBlockTokens?,
 ) {
     data class Shared(
         val conversationId: UUID,
@@ -348,7 +353,7 @@ private fun Connection.leaveSharedGroupConversations(
                 conversation.targetWasInvited && !conversation.viewerWasInvited -> targetUserId
                 else -> viewerUserId
             }
-        leaveConversationInTransaction(leaver, conversation.conversationId)
+        leaveConversationInTransaction(leaver, conversation.conversationId, tokens)
     }
 }
 

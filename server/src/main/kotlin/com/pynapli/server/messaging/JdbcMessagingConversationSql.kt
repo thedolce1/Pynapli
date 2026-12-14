@@ -17,7 +17,9 @@ internal const val MESSAGE_EXPIRY_FILTER =
  * MC-VO: every eligible recipient of the `messages` row has opened its view-once photo. Eligible = an active
  * participant other than the sender who could read it (RT-1: joined at or before it). At least one open is
  * required, so a photo whose only recipient left never reads as "Opened". No bind params; the query must
- * name the table `messages` (no alias).
+ * name the table `messages` (no alias). It can't leave out the members the sender hides from ("Hide from people
+ * you know" matches keyed tokens), so the spend ([spentViewOnceAssetId]) and the sender's thread read
+ * ([withViewOnceSpendOfOwnPhotos]) re-check in Kotlin whatever this still reads as outstanding.
  */
 internal const val VIEW_ONCE_ALL_OPENED =
     """(

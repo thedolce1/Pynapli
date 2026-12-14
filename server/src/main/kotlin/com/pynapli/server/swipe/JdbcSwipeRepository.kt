@@ -24,6 +24,9 @@ class JdbcSwipeRepository(
     // SwipeDependencies), so a test opts in explicitly.
     candidatePoolCache: SwipeCandidatePoolCache = DisabledSwipeCandidatePoolCache,
     candidatePoolMaxRows: Int = 20_000,
+    // MC-VO: who a view-once sender hides from, when an unmatch makes one of the pair leave a group
+    // (leaveConversationInTransaction). Null: the spend counts every remaining member.
+    private val contactBlockTokens: com.pynapli.server.contactblocks.ContactBlockTokens? = null,
 ) : SwipeRepository {
     private val deckQueryActions =
         JdbcSwipeDeckQueryActions(
@@ -344,7 +347,10 @@ class JdbcSwipeRepository(
         viewerUserId: UUID,
         targetUserId: UUID,
         now: Instant,
-    ): UnmatchOutcome = dataSource.withConnection { connection -> connection.unmatchTransaction(viewerUserId, targetUserId, now) }
+    ): UnmatchOutcome =
+        dataSource.withConnection { connection ->
+            connection.unmatchTransaction(viewerUserId, targetUserId, now, contactBlockTokens)
+        }
 
     override suspend fun unmatchInPsyncGroup(
         viewerUserId: UUID,
@@ -353,7 +359,7 @@ class JdbcSwipeRepository(
         now: Instant,
     ): UnmatchOutcome? =
         dataSource.withConnection { connection ->
-            connection.unmatchInPsyncGroupTransaction(viewerUserId, targetUserId, conversationId, now)
+            connection.unmatchInPsyncGroupTransaction(viewerUserId, targetUserId, conversationId, now, contactBlockTokens)
         }
 
     override suspend fun listUnmatchedUserIds(userId: UUID): Set<UUID> = dataSource.withConnection { connection -> connection.listUnmatchedUserIds(userId) }

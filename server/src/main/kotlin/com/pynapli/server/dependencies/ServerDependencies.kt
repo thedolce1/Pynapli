@@ -637,6 +637,7 @@ class ServerDependencies(
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
                     redisCache = redisCache,
                     presenceVisibility = core.presenceSwipeVisibility,
+                    contactBlockTokens = core.contactBlockTokens,
                 )
             return ServerDependencies(
                 config = config,

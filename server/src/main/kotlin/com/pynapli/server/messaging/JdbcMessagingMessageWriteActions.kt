@@ -1,5 +1,7 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.contactblocks.ContactBlockSql
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -317,18 +319,23 @@ internal suspend fun DataSource.recordMessagingMediaReveal(
 internal suspend fun DataSource.findMessagingViewOnceOpenTarget(
     userId: UUID,
     messageId: UUID,
-): ViewOnceOpenTarget? = withContext(Dispatchers.IO) { connection.use { it.loadViewOnceOpenTarget(userId, messageId) } }
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
+): ViewOnceOpenTarget? =
+    withContext(Dispatchers.IO) { connection.use { it.loadViewOnceOpenTarget(userId, messageId, viewerContactToken) } }
 
 /**
  * MC-VO: the single enforcement point of a view-once open. Claims run one at a time per conversation (the
  * conversation-row lock, taken before any message row as delete does), so in a 3-4 person thread the last
  * recipient's claim always sees the others' committed opens and the spent asset is soft-deleted exactly once.
  * A claim that writes nothing re-reads the ledger: a row means a concurrent call (or an earlier one) won, no
- * row means a guard failed (deleted, left) in between.
+ * row means a guard failed (deleted, left, hidden from the viewer) in between. [tokens] decide who the sender
+ * hides from: the viewer's own guard, and who is left out of "every eligible recipient" ([spentViewOnceAssetId]).
  */
 internal suspend fun DataSource.claimMessagingViewOnceOpen(
     userId: UUID,
     messageId: UUID,
+    tokens: ContactBlockTokens?,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ): ViewOnceClaim =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
@@ -338,8 +345,8 @@ internal suspend fun DataSource.claimMessagingViewOnceOpen(
                     ViewOnceClaim.NotAvailable
                 } else {
                     lockConversationRow(conversationId)
-                    if (insertViewOnceOpen(userId, messageId)) {
-                        spentViewOnceAssetId(messageId)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) }
+                    if (insertViewOnceOpen(userId, messageId, viewerContactToken)) {
+                        spentViewOnceAssetId(messageId, tokens)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) }
                         ViewOnceClaim.Won
                     } else {
                         when (viewOnceOpenWithinGrace(userId, messageId)) {

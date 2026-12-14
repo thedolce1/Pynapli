@@ -28,6 +28,8 @@ internal class MessagingMessageActions(
     private val clock: Clock,
     private val messageMediaGateway: MessageMediaGateway?,
 ) {
+    private val viewOnceOpenGate = ViewOnceOpenGate()
+
     suspend fun sendText(
         userId: UUID,
         conversationId: UUID,
@@ -190,9 +192,16 @@ internal class MessagingMessageActions(
      * served the same bytes again for [VIEW_ONCE_GRACE_SECONDS] after their open (a response lost on the wire);
      * after that it is VIEW_ONCE_ALREADY_OPENED. The sender, a joiner after the photo, a deleted photo and a closed
      * conversation are refused. A won claim tells the conversation (ids only) so the sender's canonical refetch
-     * shows "Opened"; published after the claim commits.
+     * shows "Opened"; published after the claim commits. One open per (viewer, photo) runs at a time
+     * ([ViewOnceOpenGate]), so parallel opens never each hold a copy of the bytes; the request limit
+     * (RateLimitedAction.VIEW_ONCE_OPEN) is counted before the route runs.
      */
     suspend fun openViewOnce(
+        userId: UUID,
+        messageId: UUID,
+    ): MessageMediaBytes = viewOnceOpenGate.withOpen(userId, messageId) { openViewOnceGated(userId, messageId) }
+
+    private suspend fun openViewOnceGated(
         userId: UUID,
         messageId: UUID,
     ): MessageMediaBytes {

@@ -1,5 +1,7 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.contactblocks.ContactBlockSql
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
@@ -120,9 +122,11 @@ internal fun Connection.softDeleteSpentViewOnceMediaAsset(
 /**
  * MC-VO: the guards on a view-once open, correlated on `m` (a `messages` alias) and the participant `cp` of
  * the viewer: a live, visible view-once photo someone else sent, to an active participant who joined at or
- * before it (RT-1), and not a disappeared legacy message.
+ * before it (RT-1), and not a disappeared legacy message. "Hide from people you know": never a photo the thread
+ * read leaves out for this viewer (the sender hides from them), the same rule as the thread. Binds ONE
+ * parameter: the viewer's contact token ([ContactBlockSql.NO_VIEWER_TOKEN] when no tokens are wired).
  */
-private const val VIEW_ONCE_OPEN_GUARDS =
+private val VIEW_ONCE_OPEN_GUARDS =
     """
           m.view_once
           AND m.media_asset_id IS NOT NULL
@@ -131,6 +135,7 @@ private const val VIEW_ONCE_OPEN_GUARDS =
           AND m.sender_user_id <> cp.user_id
           -- LEGACY (MC-VO): drop with expires_at (MESSAGE_EXPIRY_FILTER's rule).
           AND (m.message_type <> 'user' OR m.expires_at IS NULL OR m.expires_at > now())
+          AND ${ContactBlockSql.actNotHiddenFromViewer("m.sender_user_id", "m.created_at")}
     """
 
 private const val VIEW_ONCE_VIEWER_JOIN =
@@ -150,6 +155,7 @@ internal const val VIEW_ONCE_GRACE_SECONDS = 30
 internal fun Connection.loadViewOnceOpenTarget(
     userId: UUID,
     messageId: UUID,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ): ViewOnceOpenTarget? =
     prepareStatement(
         """
@@ -172,6 +178,7 @@ internal fun Connection.loadViewOnceOpenTarget(
     ).use { statement ->
         statement.setObject(1, userId)
         statement.setObject(2, messageId)
+        statement.setString(3, viewerContactToken) // open guards: hidden-from rule
         statement.executeQuery().use { rs ->
             if (!rs.next()) {
                 null
@@ -197,6 +204,7 @@ internal fun Connection.loadViewOnceOpenTarget(
 internal fun Connection.insertViewOnceOpen(
     userId: UUID,
     messageId: UUID,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
 ): Boolean =
     prepareStatement(
         """
@@ -217,6 +225,7 @@ internal fun Connection.insertViewOnceOpen(
     ).use { statement ->
         statement.setObject(1, userId)
         statement.setObject(2, messageId)
+        statement.setString(3, viewerContactToken) // open guards: hidden-from rule
         statement.executeUpdate() == 1
     }
 
@@ -237,19 +246,132 @@ internal fun Connection.viewOnceOpenWithinGrace(
         statement.executeQuery().use { rs -> if (rs.next()) rs.getBoolean("within_grace") else null }
     }
 
-/** MC-VO: the view-once photo [messageId]'s asset when every eligible recipient has opened it, else null. */
-internal fun Connection.spentViewOnceAssetId(messageId: UUID): UUID? =
+/**
+ * MC-VO: the view-once photo [messageId]'s asset when it is spent, else null. Spent = at least one recipient
+ * opened it and no eligible recipient is outstanding. Eligible = [VIEW_ONCE_ALL_OPENED]'s rule (an active
+ * participant other than the sender who joined at or before it), minus anyone the sender hides from ("Hide from
+ * people you know", the thread read's rule: an active bound row, or a tombstone released after the photo), since
+ * the thread never shows them the photo. The hidden-from part needs each participant's keyed target token, so it
+ * runs here in Kotlin and not in the bind-free SQL fragment; without [tokens] (a caller with none wired) it is
+ * [VIEW_ONCE_ALL_OPENED]'s rule alone.
+ */
+internal fun Connection.spentViewOnceAssetId(
+    messageId: UUID,
+    tokens: ContactBlockTokens?,
+): UUID? {
+    val photo = loadViewOnceSpendFacts(messageId) ?: return null
+    if (!photo.anyOpen) return null
+    val stillOutstanding =
+        photo.outstanding.any { recipient -> tokens == null || !senderHidesFrom(photo.senderUserId, recipient, photo.createdAt, tokens) }
+    return if (stillOutstanding) null else photo.mediaAssetId
+}
+
+/**
+ * MC-VO: soft-deletes the asset of every live view-once photo in [conversationId] that is now spent. Run when
+ * eligibility shrinks without an open (a participant leaves: the thread's Leave, or the unmatch transaction making
+ * one of the pair leave), in that transaction and under its [lockConversationRow], so a photo whose last
+ * outstanding recipient walked out is never left "Opened" with its bytes kept. Returns assets soft-deleted.
+ */
+internal fun Connection.softDeleteSpentViewOnceAssetsIn(
+    conversationId: UUID,
+    tokens: ContactBlockTokens?,
+): Int {
+    val candidates =
+        prepareStatement(
+            """
+            SELECT m.id
+            FROM messages m
+            JOIN media_assets a ON a.id = m.media_asset_id
+            WHERE m.conversation_id = ?
+              AND m.view_once
+              AND m.deleted_at IS NULL
+              AND a.deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM message_media_reveals r WHERE r.message_id = m.id)
+            """.trimIndent(),
+        ).use { statement ->
+            statement.setObject(1, conversationId)
+            statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+        }
+    return candidates.sumOf { messageId ->
+        spentViewOnceAssetId(messageId, tokens)?.let { softDeleteSpentViewOnceMediaAsset(it, messageId) } ?: 0
+    }
+}
+
+private class ViewOnceSpendFacts(
+    val senderUserId: UUID,
+    val createdAt: Timestamp,
+    val mediaAssetId: UUID,
+    val anyOpen: Boolean,
+    // Eligible by the SQL rule and not opened yet.
+    val outstanding: List<UUID>,
+)
+
+private fun Connection.loadViewOnceSpendFacts(messageId: UUID): ViewOnceSpendFacts? =
     prepareStatement(
         """
-        SELECT messages.media_asset_id
-        FROM messages
-        WHERE messages.id = ?
-          AND messages.view_once
-          AND $VIEW_ONCE_ALL_OPENED
+        SELECT m.sender_user_id,
+               m.created_at,
+               m.media_asset_id,
+               EXISTS (SELECT 1 FROM message_media_reveals r WHERE r.message_id = m.id) AS any_open,
+               cp.user_id AS outstanding_user_id
+        FROM messages m
+        LEFT JOIN conversation_participants cp
+          ON cp.conversation_id = m.conversation_id
+         AND cp.user_id <> m.sender_user_id
+         AND cp.left_at IS NULL
+         AND cp.invitation_status = 'active'
+         AND (cp.invited_at IS NULL OR m.created_at >= cp.joined_at)
+         AND NOT EXISTS (
+             SELECT 1 FROM message_media_reveals r2
+             WHERE r2.message_id = m.id AND r2.user_id = cp.user_id
+         )
+        WHERE m.id = ?
+          AND m.view_once
+          AND m.media_asset_id IS NOT NULL
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, messageId)
-        statement.executeQuery().use { rs -> if (rs.next()) rs.getObject(1, UUID::class.java) else null }
+        statement.executeQuery().use { rs ->
+            var facts: ViewOnceSpendFacts? = null
+            val outstanding = mutableListOf<UUID>()
+            while (rs.next()) {
+                if (facts == null) {
+                    facts =
+                        ViewOnceSpendFacts(
+                            senderUserId = rs.getObject("sender_user_id", UUID::class.java),
+                            createdAt = rs.getTimestamp("created_at"),
+                            mediaAssetId = rs.getObject("media_asset_id", UUID::class.java),
+                            anyOpen = rs.getBoolean("any_open"),
+                            outstanding = outstanding,
+                        )
+                }
+                rs.getObject("outstanding_user_id", UUID::class.java)?.let(outstanding::add)
+            }
+            facts
+        }
+    }
+
+/** The thread read's hidden-from rule ([ContactBlockSql.actNotHiddenFromViewer]), negated, for one recipient. */
+private fun Connection.senderHidesFrom(
+    senderUserId: UUID,
+    recipientUserId: UUID,
+    sentAt: Timestamp,
+    tokens: ContactBlockTokens,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM contact_blocks cb
+            WHERE cb.target_token = ?
+              AND cb.blocker_user_id = ?
+              AND (cb.released_at IS NULL OR ? < cb.released_at)
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setString(1, tokens.targetToken(recipientUserId))
+        statement.setObject(2, senderUserId)
+        statement.setTimestamp(3, sentAt)
+        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
 /**

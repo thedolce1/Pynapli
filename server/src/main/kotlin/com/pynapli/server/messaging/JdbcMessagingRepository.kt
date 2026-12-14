@@ -68,6 +68,7 @@ class JdbcMessagingRepository(
             limit = limit,
             before = before,
             viewerContactToken = tokenFor(userId),
+            tokens = contactBlockTokens,
         )
 
     override suspend fun markConversationRead(
@@ -145,7 +146,7 @@ class JdbcMessagingRepository(
     override suspend fun leaveConversation(
         userId: UUID,
         conversationId: UUID,
-    ): Boolean = dataSource.leaveMessagingConversation(userId, conversationId)
+    ): Boolean = dataSource.leaveMessagingConversation(userId, conversationId, contactBlockTokens)
 
     override suspend fun loadPartnerOffers(
         viewerUserId: UUID,
@@ -203,12 +204,12 @@ class JdbcMessagingRepository(
     override suspend fun findViewOnceOpenTarget(
         userId: UUID,
         messageId: UUID,
-    ): ViewOnceOpenTarget? = dataSource.findMessagingViewOnceOpenTarget(userId, messageId)
+    ): ViewOnceOpenTarget? = dataSource.findMessagingViewOnceOpenTarget(userId, messageId, tokenFor(userId))
 
     override suspend fun claimViewOnceOpen(
         userId: UUID,
         messageId: UUID,
-    ): ViewOnceClaim = dataSource.claimMessagingViewOnceOpen(userId, messageId)
+    ): ViewOnceClaim = dataSource.claimMessagingViewOnceOpen(userId, messageId, contactBlockTokens, tokenFor(userId))
 
     override suspend fun findMessageConversationId(
         userId: UUID,

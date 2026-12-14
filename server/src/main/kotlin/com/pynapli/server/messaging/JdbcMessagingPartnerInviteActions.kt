@@ -1,5 +1,6 @@
 package com.pynapli.server.messaging
 
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.inTransaction
 import com.pynapli.server.profilelink.lockActiveLinkBetween
 import kotlinx.coroutines.Dispatchers
@@ -144,11 +145,12 @@ internal suspend fun DataSource.declineMessagingPartnerInvite(
 internal suspend fun DataSource.leaveMessagingConversation(
     userId: UUID,
     conversationId: UUID,
+    tokens: ContactBlockTokens? = null,
 ): Boolean =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
             connection.inTransaction {
-                connection.leaveConversationInTransaction(userId, conversationId)
+                connection.leaveConversationInTransaction(userId, conversationId, tokens)
             }
         }
     }
@@ -156,10 +158,14 @@ internal suspend fun DataSource.leaveMessagingConversation(
 /**
  * [userId] leaves [conversationId]; the caller owns the transaction (leaving from the thread, and the
  * unmatch transaction, which makes one of the pair leave every group they share). True when they left.
+ * MC-VO: an active member leaving shrinks who a view-once photo is waiting on, so every photo now spent has its
+ * asset soft-deleted here, under the conversation lock ([softDeleteSpentViewOnceAssetsIn]; [tokens] decide who
+ * the sender hides from, as at an open).
  */
 internal fun Connection.leaveConversationInTransaction(
     userId: UUID,
     conversationId: UUID,
+    tokens: ContactBlockTokens? = null,
 ): Boolean {
     // Lock the open invites first, in the same order accept/decline do.
     val openInvites = loadOpenPartnerInvites(conversationId, forUpdate = true)
@@ -172,6 +178,7 @@ internal fun Connection.leaveConversationInTransaction(
         resolvePartnerInvitesOfLeaver(conversationId, userId, openInvites)
         // The people a waiting invitee agreed to join changed: they must say yes again.
         if (wasActive) resetWaitingPartnerAcceptances(conversationId)
+        if (wasActive) softDeleteSpentViewOnceAssetsIn(conversationId, tokens)
     }
     return updated > 0
 }
