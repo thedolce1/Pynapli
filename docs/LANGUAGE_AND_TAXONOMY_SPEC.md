@@ -169,7 +169,7 @@ These terms are recommended for primary app surfaces.
 - Grant access
 - Revoke access
 - Timed access
-- Expiring photo
+- View-once photo
 - Album access
 
 ### Lightweight Interest Signals
@@ -341,7 +341,7 @@ Good:
 - Revoke access
 - Timed access
 - Access expires
-- Expiring photo
+- View-once photo
 - View access list
 
 Avoid:

@@ -180,6 +180,9 @@ Retention should be defined by category:
 - Location: current only by default.
 - Activity: product-visible retention windows.
 - Messages: retained unless deleted/expired, subject to safety/legal retention.
+- View-once photos: shown to each recipient once, for 10 seconds, and never shown again. After every recipient
+  has opened one, its file is kept for up to 30 days (longer only while a report or review on it is open) so
+  safety reports can be investigated, then deleted. [Founder/legal review]
 - Reports/moderation: retained for safety/legal period.
 - Verification raw data: deleted as soon as possible after result.
 - Psync (couple sync swipe):

@@ -50,7 +50,8 @@ The code side of the security audit (SEC-1 to SEC-7) is merged on main. What's l
   - trips 30 days after they end;
   - views, likes and notifications 90 days;
   - device record 12 months after deletion (your RT-5 decision);
-  - disappearing messages purged 30 days after they expire.
+  - legacy disappearing messages purged 30 days after they expire (timers retired by MC-VO; drains out);
+  - opened view-once chat photos: bytes kept up to 30 days after opening for safety reports, never shown again.
 
 ## 7. iOS (needs a Mac; Track D)
 

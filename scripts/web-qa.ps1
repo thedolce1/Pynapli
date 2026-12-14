@@ -29,6 +29,11 @@ param(
 # It also walks sign-up -> first grid -> Log out -> sign in -> grid through the real UI (-AuthWalk) and
 # prints time from Create account to the first grid card.
 #
+# MC-VO (desktop): Kai sends a view-once photo over the API; the checks read the network only (a captioned
+# view-once photo is refused, the inbox gets it as view-once with no URL, the page never requests a media
+# URL or opens it). Tapping it, the 10-second viewer, closing on blur and the "Browsers can't block
+# screenshots." composer helper are manual web steps: Compose draws into a canvas with no thread URL.
+#
 # Needs: the local server running (gradlew :server:run) with docker up, Chrome, Node 22+. With the
 # walk on (the default) the server also needs PYNAPLI_DEV_SIGNUP_SHORTCUTS_ENABLED=true.
 # Not part of the pre-push hook (it needs a running server); run it for any web-facing change.

@@ -69,7 +69,7 @@ Private zone:
 
 - Private albums.
 - Chat media.
-- Expiring photos.
+- View-once photos.
 
 Rules:
 

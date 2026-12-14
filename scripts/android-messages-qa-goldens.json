@@ -87,6 +87,45 @@
         "maxBrightRatio": 0.35,
         "minColorBucketCount": 10
       }
+    },
+    "viewOnceInbox": {
+      "requiredTexts": ["Messages", "Kai", "View-once photo"],
+      "forbiddenTexts": ["Request failed", "Illegal input", "Exception"],
+      "image": {
+        "minWidth": 320,
+        "minHeight": 600,
+        "minNonBlackRatio": 0.04,
+        "minColorBucketCount": 10
+      }
+    },
+    "viewOnceThread": {
+      "requiredTexts": ["Kai", "Tap to view", "Message"],
+      "forbiddenTexts": ["Disappearing messages", "Request failed", "Illegal input", "Exception"],
+      "image": {
+        "minWidth": 320,
+        "minHeight": 600,
+        "minNonBlackRatio": 0.04,
+        "minColorBucketCount": 10
+      }
+    },
+    "viewOnceViewerSecure": {
+      "description": "Image-only: asserted with Assert-ImageSignature, not the text golden (the viewer shows a changing countdown).",
+      "image": {
+        "secureSurface": true,
+        "minWidth": 320,
+        "minHeight": 600,
+        "maxNonBlackRatio": 0.03
+      }
+    },
+    "viewOnceOpened": {
+      "requiredTexts": ["Kai", "Opened", "Message"],
+      "forbiddenTexts": ["Tap to view", "Disappearing messages", "Social and Select", "Request failed", "Exception"],
+      "image": {
+        "minWidth": 320,
+        "minHeight": 600,
+        "minNonBlackRatio": 0.04,
+        "minColorBucketCount": 10
+      }
     }
   }
 }

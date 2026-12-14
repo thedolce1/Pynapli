@@ -265,7 +265,6 @@ Album management includes:
 - Active grants
 - Timed grants
 - Revoked grants
-- Expiring photos
 
 ### Private Album Rules
 
@@ -286,7 +285,7 @@ Album settings:
   - Verified only
   - No one
 - Default grant duration
-- Allow expiring photos
+- (No view-once setting: view-once is chosen per photo in the chat composer, MC-VO.)
 
 ## Subscription Section
 

@@ -143,7 +143,7 @@ Details: [ACTIVITY_SPEC.md](ACTIVITY_SPEC.md).
 ## Messages
 
 Full conversations: Grid-originated, match, partner-invited. Text and photos, album requests and
-grants, disappearing messages and view-once media, paid read receipts and typing, block and report
+grants, view-once photos (free), paid read receipts and typing, block and report
 everywhere. Details: [MESSAGING_SPEC.md](MESSAGING_SPEC.md).
 
 ## Private albums and flirts

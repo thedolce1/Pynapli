@@ -178,7 +178,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - [x] Grid tile follows the minimal tile rules; Swipe card follows the richer card rules.
 - [x] Locked Grid tile and boundary banner (Section 3): photo kept, light dim, gold lock, no name; banner names the unlocking plan.
 - [x] Activity rows support gating.
-- [x] Message bubbles support view-once media reveal (`POST /v1/messages/{id}/reveal`).
+- [x] Message bubbles support consent-tap media reveal (`POST /v1/messages/{id}/reveal`) and view-once photos (MC-VO: a compact tile, never sized from the photo; the full-screen secure `PynapliSheet` viewer with a 10-second countdown opens through `POST /v1/messages/{id}/view-once/open`).
 - [x] Avatar opens the profile hub; unified header system (`PynapliScreenHeader.kt`).
 - [x] Every modal goes through `PynapliSheet.kt`.
 - [ ] Partial: per-tab state is retained in state holders; full navigation regression coverage is
