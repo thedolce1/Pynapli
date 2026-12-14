@@ -496,12 +496,18 @@ class ConversationStateHolder(
         openWithResult(
             resultProvider = { repository.getConversationDetail(conversationId) },
             titleForDetail = { detail, _ -> detail.conversation.titleFor(viewerUserId) },
+            openedConversationId = conversationId,
         )
     }
 
+    /**
+     * [openedConversationId]: the existing chat being opened by id. MC-4 (M20): if the server answers it is gone (a
+     * stale inbox row of a chat the other side ended), the chat closes and the row leaves instead of an error.
+     */
     private suspend fun openWithResult(
         resultProvider: suspend () -> AppResult<ConversationDetailDto>,
         titleForDetail: (ConversationDetailDto, ConversationUiState) -> String? = { _, current -> current.titleOverride },
+        openedConversationId: String? = null,
     ) {
         // Every caller has just called startConversation: this fetch belongs to that open and no later one.
         val generation = openGeneration
@@ -525,6 +531,11 @@ class ConversationStateHolder(
 
             is AppResult.Failure -> {
                 if (generation != openGeneration) return
+                if (openedConversationId != null && result.error.code == CONVERSATION_NOT_FOUND) {
+                    dismiss()
+                    onConversationEnded(openedConversationId)
+                    return
+                }
                 stateAccess.update { current ->
                     current.copy(
                         isOpening = false,

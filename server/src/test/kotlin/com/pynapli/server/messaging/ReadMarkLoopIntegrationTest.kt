@@ -73,9 +73,10 @@ class ReadMarkLoopIntegrationTest {
                 return deltas.filter { it.type == MessageDeltaType.MESSAGE_READ }.map { it.recipientUserId }
             }
 
-            // An empty thread takes one mark; repeating it does not stamp a fresh now() and publish again.
-            assertEquals(setOf(alex, sam), readDeltas { service.markConversationRead(sam, conversationId) }.toSet())
-            assertEquals(emptyList(), readDeltas { service.markConversationRead(sam, conversationId) }, "empty thread repeat")
+            // An empty thread has nothing newer than the mark set on joining: it used to stamp a fresh now() and
+            // publish on every call.
+            assertEquals(emptyList(), readDeltas { service.markConversationRead(alex, conversationId) }, "empty thread")
+            assertEquals(emptyList(), readDeltas { service.markConversationRead(alex, conversationId) }, "empty thread repeat")
 
             service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
             assertEquals(setOf(alex, sam), readDeltas { service.markConversationRead(sam, conversationId) }.toSet())

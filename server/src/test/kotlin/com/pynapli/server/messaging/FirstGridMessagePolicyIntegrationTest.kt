@@ -171,6 +171,24 @@ class FirstGridMessagePolicyIntegrationTest {
         }
 
     @Test
+    fun aStartedGridThreadNeverOpensAsAMatchChatWithoutAMatch() =
+        runBlocking<Unit> {
+            // The M19 skip is for the Grid gate only: a swipe open still needs a match.
+            val service = service()
+            val conversationId = service.openGridThread()
+            service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.createDirectConversation(
+                        alex,
+                        CreateDirectConversationRequestDto(targetUserId = sam.toString(), origin = "swipe"),
+                    )
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
+
+    @Test
     fun anEmptyThreadStaysClosedAfterTargetGoesNoOne() =
         runBlocking<Unit> {
             val service = service()

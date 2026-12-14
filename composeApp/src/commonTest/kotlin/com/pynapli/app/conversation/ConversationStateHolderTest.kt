@@ -684,6 +684,22 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun openingAChatThatIsGoneClosesItAndDropsItsRow() =
+        runTest {
+            // MC-4 (M20): a stale inbox row (the other side blocked or unmatched) opens to nothing and leaves.
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(emptyList(), inbox.state.value.conversations)
+        }
+
+    @Test
     fun aFailedRefreshForAnotherReasonKeepsTheChatOpen() =
         runTest {
             val repository = FakeConversationRepository()

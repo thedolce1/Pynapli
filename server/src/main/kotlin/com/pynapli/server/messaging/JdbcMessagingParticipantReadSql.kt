@@ -55,7 +55,8 @@ internal fun Connection.hasReadableSeat(
 /**
  * Moves the viewer's read mark up to the newest visible message (never back), and returns whether it moved.
  * MC-4 (M1): a repeat mark changes no row, so the caller publishes no MESSAGE_READ and two open chats can't
- * ping-pong read marks. An empty thread keeps its first mark instead of taking a fresh now() on every call.
+ * ping-pong read marks. The mark is never empty (`last_read_at` is NOT NULL, set on joining), so a thread with
+ * nothing newer than it does not move: it used to take a fresh now() on every call, and publish every time.
  */
 internal fun Connection.markRead(
     userId: UUID,
@@ -64,18 +65,15 @@ internal fun Connection.markRead(
     prepareStatement(
         """
         WITH target AS (
-            SELECT COALESCE(
-                GREATEST(
-                    participant.last_read_at,
-                    (
-                        SELECT MAX(created_at)
-                        FROM messages
-                        WHERE conversation_id = participant.conversation_id
-                          AND deleted_at IS NULL
-                          AND moderation_status = 'visible'
-                    )
-                ),
-                now()
+            SELECT GREATEST(
+                participant.last_read_at,
+                (
+                    SELECT MAX(created_at)
+                    FROM messages
+                    WHERE conversation_id = participant.conversation_id
+                      AND deleted_at IS NULL
+                      AND moderation_status = 'visible'
+                )
             ) AS read_at
             FROM conversation_participants participant
             WHERE participant.conversation_id = ?

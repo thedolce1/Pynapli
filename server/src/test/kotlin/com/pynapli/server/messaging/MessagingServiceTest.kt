@@ -1846,8 +1846,13 @@ private class InMemoryMessagingRepository(
         val lastMessageAt =
             messagesByConversation[conversationId].orEmpty().lastOrNull()?.createdAt
                 ?: Instant.parse("2026-04-24T18:00:00Z")
-        val moved = lastReadAtByParticipant[conversationId to userId] != lastMessageAt
-        lastReadAtByParticipant[conversationId to userId] = lastMessageAt
+        // MC-4 (M1), as the SQL: the mark only moves forward to the newest message, never to a stand-in time.
+        val previousReadAt = lastReadAtByParticipant[conversationId to userId]
+        val readAt =
+            listOfNotNull(previousReadAt, messagesByConversation[conversationId].orEmpty().lastOrNull()?.createdAt).maxOrNull()
+                ?: lastMessageAt
+        val moved = previousReadAt != readAt
+        lastReadAtByParticipant[conversationId to userId] = readAt
         return conversation.copy(
             lastMessage = visibleMessagesFor(userId, conversationId).lastOrNull()?.withDeliveryStatus(userId),
             unreadCount = 0,
