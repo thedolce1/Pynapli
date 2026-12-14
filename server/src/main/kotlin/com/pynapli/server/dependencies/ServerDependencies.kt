@@ -375,6 +375,8 @@ class ServerDependencies(
                             DataRetentionService(
                                 dataSource = database.dataSource,
                                 expiredMessageGrace = java.time.Duration.ofDays(config.expiredMessageGraceDays),
+                                // MC-VO: the spent view-once sweep needs who a sender hides from.
+                                contactBlockTokens = core.contactBlockTokens,
                             ),
                         intervalMillis = config.dataRetentionIntervalMillis,
                         jobLock = PostgresJobLock(database.dataSource),

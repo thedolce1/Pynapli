@@ -1,8 +1,11 @@
 package com.pynapli.server.retention
 
 import com.pynapli.server.auth.AUTH_REFRESH_TOKEN_TTL
+import com.pynapli.server.contactblocks.ContactBlockTokens
 import com.pynapli.server.db.JobLock
 import com.pynapli.server.db.UnlockedJobs
+import com.pynapli.server.messaging.lockConversationRow
+import com.pynapli.server.messaging.softDeleteSpentViewOnceAssetsIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +18,7 @@ import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.time.Duration
+import java.util.UUID
 import javax.sql.DataSource
 
 /**
@@ -60,6 +64,12 @@ import javax.sql.DataSource
  * - **Handled notifications** (sent, skipped or failed) [notificationGrace] after they were queued.
  * - **Device ledger** (`account_device_links`, SEC-7 #14) rows [deviceLedgerGrace] (12 months, the RT-5 D4
  *   deletion-fingerprint window) after they were written, deleted accounts' included.
+ * - **Spent view-once photos** (MC-VO): a view-once photo someone opened whose asset is still live is re-checked
+ *   with the spend rule, so one whose eligible recipients shrank without an open (the sender later hid from the
+ *   last one who hadn't opened it, or any other change the open and leave paths don't see) has its asset
+ *   soft-deleted into MC-1's purge instead of reading "Opened" with its bytes kept. One conversation at a time,
+ *   under its conversation lock as the open claim takes it; [contactBlockTokens] decide who the sender hides from
+ *   (without them only the SQL rule applies, so the hide case is not caught).
  *
  * Every step deletes in batches of [batchSize] so a backlog never holds long locks.
  */
@@ -77,6 +87,8 @@ class DataRetentionService(
     private val notificationGrace: Duration = Duration.ofDays(90),
     private val deviceLedgerGrace: Duration = Duration.ofDays(365),
     private val requestActivityGrace: Duration = Duration.ofDays(90),
+    // MC-VO: who a view-once sender hides from, for the spent view-once sweep.
+    private val contactBlockTokens: ContactBlockTokens? = null,
 ) {
     suspend fun runOnce(): DataRetentionSummary =
         withContext(Dispatchers.IO) {
@@ -101,8 +113,46 @@ class DataRetentionService(
                 requestActivity = repeatBatches { it.deleteBatch(DELETE_OLD_REQUEST_ACTIVITY, requestActivityGrace.seconds) },
                 notifications = repeatBatches { it.deleteBatch(DELETE_OLD_NOTIFICATIONS, notificationGrace.seconds) },
                 deviceLinks = repeatBatches { it.deleteBatch(DELETE_OLD_DEVICE_LINKS, deviceLedgerGrace.seconds) },
+                spentViewOncePhotos = softDeleteSpentViewOncePhotos(),
             )
         }
+
+    /**
+     * MC-VO: pages the conversations holding an opened view-once photo with a live asset (keyset on the id, so a
+     * page of photos still waiting on someone never stalls the sweep or loops), and spends what is spent in each,
+     * in its own short transaction under [lockConversationRow]. Returns assets soft-deleted.
+     */
+    private fun softDeleteSpentViewOncePhotos(): Int {
+        var total = 0
+        var after = UUID(0L, 0L)
+        while (true) {
+            val page =
+                dataSource.connection.use { connection ->
+                    connection.prepareStatement(SPENT_VIEW_ONCE_CANDIDATE_CONVERSATIONS).use { statement ->
+                        statement.setObject(1, after)
+                        statement.setInt(2, batchSize)
+                        statement.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+                    }
+                }
+            page.forEach { conversationId ->
+                total +=
+                    dataSource.connection.use { connection ->
+                        connection.autoCommit = false
+                        try {
+                            connection.lockConversationRow(conversationId)
+                            connection.softDeleteSpentViewOnceAssetsIn(conversationId, contactBlockTokens).also { connection.commit() }
+                        } catch (error: Throwable) {
+                            connection.rollback()
+                            throw error
+                        } finally {
+                            connection.autoCommit = true
+                        }
+                    }
+            }
+            if (page.size < batchSize) return total
+            after = page.last()
+        }
+    }
 
     /** Runs [step] until a batch comes back short; each batch is its own transaction. */
     private fun repeatBatches(step: (Connection) -> Int): Int {
@@ -156,6 +206,21 @@ class DataRetentionService(
         }
 
     private companion object {
+        // MC-VO: V196 idx_messages_view_once_live has this predicate's first two clauses: keep them in step.
+        val SPENT_VIEW_ONCE_CANDIDATE_CONVERSATIONS =
+            """
+            SELECT DISTINCT m.conversation_id
+            FROM messages m
+            JOIN media_assets a ON a.id = m.media_asset_id
+            WHERE m.view_once
+              AND m.deleted_at IS NULL
+              AND a.deleted_at IS NULL
+              AND EXISTS (SELECT 1 FROM message_media_reveals r WHERE r.message_id = m.id)
+              AND m.conversation_id > ?
+            ORDER BY m.conversation_id
+            LIMIT ?
+            """.trimIndent()
+
         // SEC-7 (#11): the expiry stamped on the message when it was sent (V190), the same value the read
         // path hides it by, so the purge reaches every expired message, for everyone, whatever happened to
         // the conversation's timer or its members since.
@@ -419,11 +484,13 @@ data class DataRetentionSummary(
     val deviceLinks: Int = 0,
     // AC-6 (plan AC-9): Requests activity rows past their 90 days.
     val requestActivity: Int = 0,
+    // MC-VO: spent view-once photo assets soft-deleted by the sweep (the claim and leave paths spend the rest).
+    val spentViewOncePhotos: Int = 0,
 ) {
     val total: Int get() =
         expiredMessages + deadSessions + passwordResetCodes + rtdnPayloads + pendingSignups + genderLockFingerprints +
             psyncSnapshotSessions + psyncDecisionSessions + consumedRefreshTokens + travelTrips + travelPoints +
-            interestActivity + notifications + deviceLinks + requestActivity
+            interestActivity + notifications + deviceLinks + requestActivity + spentViewOncePhotos
 
     // Count only: keeps the token-named field out of the log call (SensitiveLoggingGuardTest).
     fun rotatedSessionKeyCount(): Int = consumedRefreshTokens
@@ -453,7 +520,7 @@ class DataRetentionWorker(
                                         "pendingSignups={} genderLockFingerprints={} psyncSnapshotSessions={} " +
                                         "psyncDecisionSessions={} rotatedSessionKeys={} " +
                                         "travelTrips={} travelPoints={} interestActivity={} notifications={} deviceLinks={} " +
-                                        "requestActivity={}",
+                                        "requestActivity={} spentViewOncePhotos={}",
                                     summary.expiredMessages,
                                     summary.deadSessions,
                                     resetCodes,
@@ -469,6 +536,7 @@ class DataRetentionWorker(
                                     summary.notifications,
                                     summary.deviceLinks, // a count, never a device key
                                     summary.requestActivity,
+                                    summary.spentViewOncePhotos,
                                 )
                             }
                         }

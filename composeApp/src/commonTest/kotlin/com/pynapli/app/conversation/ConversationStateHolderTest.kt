@@ -339,6 +339,104 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun aCountdownWhoseConversationChangedUnderItClosesTheViewer() =
+        runTest {
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                }
+            val state = TestConversationState(openViewOnceState(repository))
+            val actions = ConversationViewOnceActions(repository, state, refreshOpenConversation = {})
+            val opening = async { actions.open("vo-1") }
+            runCurrent()
+            assertTrue(state.current.viewOnceViewer?.phase is ViewOncePhase.Showing)
+
+            // The open conversation changes without a startConversation (nothing closed the viewer).
+            state.update { it.withConversationId("conversation-2") }
+            advanceTimeBy(1_001)
+            runCurrent()
+
+            assertNull(state.current.viewOnceViewer, "fails closed: the photo never stays up without its countdown")
+            opening.await()
+        }
+
+    @Test
+    fun aLoadWhoseConversationChangedUnderItClosesTheViewer() =
+        runTest {
+            val hold = CompletableDeferred<Unit>()
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                    viewOnceHold = hold
+                }
+            val state = TestConversationState(openViewOnceState(repository))
+            val actions = ConversationViewOnceActions(repository, state, refreshOpenConversation = {})
+            val opening = async { actions.open("vo-1") }
+            runCurrent()
+            assertEquals(ViewOncePhase.Loading, state.current.viewOnceViewer?.phase)
+
+            state.update { it.withConversationId("conversation-2") }
+            hold.complete(Unit)
+            opening.await()
+
+            assertNull(state.current.viewOnceViewer, "fails closed: no Loading sheet is left behind")
+        }
+
+    @Test
+    fun aCancelledCountdownClosesTheViewer() =
+        runTest {
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                }
+            val state = TestConversationState(openViewOnceState(repository))
+            val actions = ConversationViewOnceActions(repository, state, refreshOpenConversation = {})
+            val opening = async { actions.open("vo-1") }
+            runCurrent()
+            assertTrue(state.current.viewOnceViewer?.phase is ViewOncePhase.Showing)
+
+            opening.cancel()
+            runCurrent()
+
+            assertNull(state.current.viewOnceViewer, "the scope that ran it went away: the photo goes too")
+        }
+
+    @Test
+    fun aSlowFetchFromAnEarlierOpenNeverReplacesTheNewerConversation() =
+        runTest {
+            val staleHold = CompletableDeferred<Unit>()
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                    detailHolds["conversation-z"] = staleHold
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            // Tap chat Z (its fetch is slow), then open chat 1 and a view-once photo in it.
+            val staleOpen = async { stateHolder.openConversationById("conversation-z", viewerUserId = "viewer") }
+            runCurrent()
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
+
+            staleHold.complete(Unit)
+            staleOpen.await()
+            runCurrent()
+
+            assertEquals(
+                "conversation-1",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+                "Z's late fetch is dropped",
+            )
+            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing, "the photo keeps its countdown")
+            advanceTimeBy(10_001)
+            opening.await()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+        }
+
+    @Test
     fun closingWhileLoadingShowsNothingButTheBubbleIsSpent() =
         runTest {
             val hold = CompletableDeferred<Unit>()
@@ -889,20 +987,28 @@ private class FakeConversationRepository(
         return AppResult.Failure(AppError("UNUSED", "Unused."))
     }
 
+    // A held conversation's fetch waits for its hold and answers with that conversation's own id.
+    val detailHolds = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     override suspend fun getConversationDetail(
         conversationId: String,
         before: String?,
     ): AppResult<ConversationDetailDto> {
         detailRequests += conversationId
+        detailHolds[conversationId]?.await()
         return AppResult.Success(
             ConversationDetailDto(
-                conversation = detailConversation.copy(lastMessage = detailMessage),
+                conversation = detailConversationFor(conversationId).copy(lastMessage = detailMessage),
                 messages = listOf(detailMessage),
             ),
         )
     }
 
-    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> = AppResult.Success(detailConversation.copy(unreadCount = 0))
+    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> =
+        AppResult.Success(detailConversationFor(conversationId).copy(unreadCount = 0))
+
+    private fun detailConversationFor(conversationId: String): ConversationDto =
+        if (conversationId in detailHolds) detailConversation.copy(conversationId = conversationId) else detailConversation
 
     override suspend fun sendMessage(
         conversationId: String,
@@ -1015,6 +1121,35 @@ private fun viewOnceMessage(): MessageDto =
     )
 
 private fun ConversationUiState.viewOnceMessage(): MessageDto? = detail?.messages?.firstOrNull { it.messageId == "vo-1" }
+
+/** The open conversation with the view-once photo in it, as the holder has it once the thread loaded. */
+private fun openViewOnceState(repository: FakeConversationRepository): ConversationUiState =
+    ConversationUiState(
+        viewerUserId = "viewer",
+        detail = ConversationDetailDto(conversation = repository.conversation, messages = listOf(viewOnceMessage())),
+    )
+
+private fun ConversationUiState.withConversationId(conversationId: String): ConversationUiState {
+    val current = detail ?: return this
+    return copy(detail = current.copy(conversation = current.conversation.copy(conversationId = conversationId)))
+}
+
+/** A plain [ConversationStateAccess], so a test can change the open conversation the way no holder path does. */
+private class TestConversationState(
+    initial: ConversationUiState,
+) : ConversationStateAccess {
+    private var value: ConversationUiState = initial
+
+    override val current: ConversationUiState get() = value
+
+    override fun update(transform: (ConversationUiState) -> ConversationUiState) {
+        value = transform(value)
+    }
+
+    override fun set(value: ConversationUiState) {
+        this.value = value
+    }
+}
 
 private fun message(
     senderUserId: String,

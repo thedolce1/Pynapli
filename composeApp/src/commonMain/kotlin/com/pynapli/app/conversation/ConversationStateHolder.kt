@@ -413,7 +413,11 @@ class ConversationStateHolder(
      * MC-VO: every fresh conversation state (another chat opened from a push, a match or the inbox; or none) goes
      * through here, so an open view-once viewer is closed and its bytes dropped first; it never carries over.
      */
+    // Bumped by every startConversation, so an open's fetch that lands after a newer open (or a dismiss) is dropped.
+    private var openGeneration = 0
+
     private fun startConversation(fresh: ConversationUiState) {
+        openGeneration++
         viewOnceActions.close()
         stateAccess.set(fresh)
     }
@@ -432,9 +436,15 @@ class ConversationStateHolder(
         resultProvider: suspend () -> AppResult<ConversationDetailDto>,
         titleForDetail: (ConversationDetailDto, ConversationUiState) -> String? = { _, current -> current.titleOverride },
     ) {
+        // Every caller has just called startConversation: this fetch belongs to that open and no later one.
+        val generation = openGeneration
         when (val result = resultProvider()) {
             is AppResult.Success -> {
+                // A superseded open neither marks its never-shown thread read nor writes it.
+                if (generation != openGeneration) return
                 val detail = result.value.withReadConversation(repository)
+                // MC-VO review: a slow fetch from a superseded open never overwrites the newer conversation.
+                if (generation != openGeneration) return
                 stateAccess.update { current ->
                     current.copy(
                         detail = detail,
@@ -447,6 +457,7 @@ class ConversationStateHolder(
             }
 
             is AppResult.Failure -> {
+                if (generation != openGeneration) return
                 stateAccess.update { current ->
                     current.copy(
                         isOpening = false,
