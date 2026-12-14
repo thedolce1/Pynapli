@@ -191,7 +191,15 @@ Rules:
 - The existing third party/parties must accept before the partner joins.
 - No silent adds.
 - Denial should be neutral.
-- Anyone can leave anytime.
+- Anyone can leave anytime. MC-3 (M4): "Leave chat" sits in the conversation's overflow menu for any group the
+  viewer is an active member of, on the Messages tab's full-screen chat and in the overlay sheet alike (the
+  inline Leave button is gone), behind the "Leave this chat?" confirmation; on success the chat closes and the
+  inbox refetches. An invited viewer answers the invite instead.
+- MC-3 (M8): when one of the original pair leaves a 1:1 that grew into a group, the leave transaction deletes
+  its `direct_conversations` row, so the pair's next open (either side) creates a fresh 1:1; the old group's
+  history stays sealed for the leaver and readable for those who stayed. A third person (an invited partner)
+  leaving keeps the mapping, so the pair are never split across two threads. An unmatched pair is still refused
+  before any lookup. Pairs stranded by a leave before this fix stay locked out (no backfill).
 - Album access does not transfer to the partner.
 
 Recommended cooldown:
@@ -517,7 +525,14 @@ Blocking:
   reveal hidden links and punish a partner who did nothing.
 - MC-2 (M7): a 1:1 chat's overflow menu offers Block and Report (the profile's dialogs; a profile report).
   No "Also block" tick there: the chat has no profile loaded, and fetching one would record a profile
-  view. Groups reach each member through their profile. A block there removes the person's Grid and
+  view. Groups reach each member through their profile: MC-3 (M7), a group header shows its title with no
+  presence line, and its people icon (also the avatar and title) opens a member sheet (`PynapliSheet`) listing
+  the active members other than the viewer; each opens that member's profile, where Block, Report and Hide
+  live. The 1:1 header opens the other person only when exactly one other active seat is there, so a pending
+  partner invite never makes it open the viewer's own partner.
+- MC-3 (M3): in a group, the first incoming bubble of each run from one sender carries a small name label
+  (view-once tiles too); a day divider, a system notice or the viewer's own message ends a run. A 1:1 never
+  labels. A block there removes the person's Grid and
   Favorites tiles at once, through the same path a profile-sheet block takes.
 - No notification sent to blocked user.
 
