@@ -1,6 +1,7 @@
 package com.pynapli.app.conversation
 
 import com.pynapli.app.media.PickedMediaForUpload
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.MESSAGE_BODY_MAX_LENGTH
 
@@ -9,6 +10,8 @@ internal class ConversationMessageActions(
     private val state: ConversationStateAccess,
     private val idempotencyKeyFactory: () -> String,
     private val sendTypingStopped: suspend (String?) -> Unit,
+    // MC-4 (M11): a refused send, so the holder can close a chat that ended under it (a block, an unmatch).
+    private val onSendRefused: suspend (conversationId: String, error: AppError) -> Unit = { _, _ -> },
 ) {
     // Reused after a failed send so a retry of the same draft collapses to one server-side message.
     // Tied to the text it was made for: if the person edits the draft before retrying, the edit is
@@ -74,6 +77,7 @@ internal class ConversationMessageActions(
                         errorMessage = result.error.message,
                     )
                 }
+                onSendRefused(conversationId, result.error)
             }
         }
     }
@@ -114,6 +118,7 @@ internal class ConversationMessageActions(
                 state.update { existing ->
                     existing.copy(isSendingPhoto = false, errorMessage = result.error.message)
                 }
+                onSendRefused(conversationId, result.error)
             }
         }
     }

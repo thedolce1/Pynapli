@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MessagesStateHolderTest {
     @Test
@@ -47,6 +48,74 @@ class MessagesStateHolderTest {
                 holder.state.value.conversations
                     .map { it.conversationId },
             )
+        }
+
+    @Test
+    fun unmatchOnPageTwoRemovesRow() =
+        runTest {
+            // MC-4 (M20): a refresh keeps older pages, so a chat that ended on page two must leave locally.
+            val page1 = listOf(conversation("c1", ConversationParticipantStatus.ACTIVE, updatedAt = "2026-05-03T00:00:00Z"))
+            val page2 = listOf(conversation("c2", ConversationParticipantStatus.ACTIVE, updatedAt = "2026-05-02T00:00:00Z"))
+            val repository = FakeMessagesRepository(page1)
+            repository.firstPageCursor = "after-c1"
+            repository.pagesAfter = mapOf("after-c1" to ConversationListResponseDto(items = page2, nextCursor = null))
+            val holder = MessagesStateHolder(repository)
+            holder.load()
+            holder.loadMore()
+
+            holder.removeConversationLocal("c2")
+            holder.refreshSilently()
+
+            assertEquals(
+                listOf("c1"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
+        }
+
+    @Test
+    fun openConversationNeverBanners() {
+        // MC-4 (M10): the inbox refetch can land before the open chat's read mark; the chat on screen never banners.
+        val open = conversation("open", ConversationParticipantStatus.ACTIVE).copy(unreadCount = 1)
+        val other = conversation("other", ConversationParticipantStatus.ACTIVE).copy(unreadCount = 2)
+        val baseline = mapOf("open" to 0, "other" to 2)
+
+        assertEquals(null, MessagesUiState(conversations = listOf(open, other)).bannerConversation(baseline, openConversationId = "open"))
+        assertEquals(open, MessagesUiState(conversations = listOf(open, other)).bannerConversation(baseline, openConversationId = null))
+        val otherRose = other.copy(unreadCount = 3)
+        assertEquals(otherRose, MessagesUiState(conversations = listOf(open, otherRose)).bannerConversation(baseline, "open"))
+    }
+
+    @Test
+    fun aQuietRefreshMarksItsPageNotToAnnounce() =
+        runTest {
+            // MC-4 (M10): the resume and reconnect refetches re-baseline the message banner instead of announcing.
+            val repository = FakeMessagesRepository(listOf(conversation("c1", ConversationParticipantStatus.ACTIVE)))
+            val holder = MessagesStateHolder(repository)
+
+            holder.refreshSilently(announce = false)
+            assertFalse(holder.state.value.announceUnread)
+
+            holder.refreshSilently()
+            assertTrue(holder.state.value.announceUnread)
+        }
+
+    @Test
+    fun aQuietRefreshQueuedBehindALoudOneKeepsTheTrailingRunQuiet() =
+        runTest {
+            val repository = FakeMessagesRepository(listOf(conversation("c1", ConversationParticipantStatus.ACTIVE)))
+            val gate = CompletableDeferred<Unit>()
+            repository.nextListGate = gate
+            val holder = MessagesStateHolder(repository)
+
+            val first = launch { holder.refreshSilently() }
+            runCurrent()
+            holder.refreshSilently(announce = false)
+            gate.complete(Unit)
+            first.join()
+
+            assertEquals(2, repository.listCalls)
+            assertFalse(holder.state.value.announceUnread)
         }
 
     @Test

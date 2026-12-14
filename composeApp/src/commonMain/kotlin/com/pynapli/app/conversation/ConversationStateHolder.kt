@@ -2,6 +2,7 @@ package com.pynapli.app.conversation
 
 import com.pynapli.app.grid.GridProfileCardUi
 import com.pynapli.app.media.PickedMediaForUpload
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
@@ -17,6 +18,14 @@ class ConversationStateHolder(
     // MC-2 (M7): the person a chat-overflow block removed, handed to the app-wide removal path
     // (ProfileDetailStateHolder.notifyRemoved) so their Grid and Favorites tiles leave without a refetch.
     private val onParticipantBlocked: (userId: String) -> Unit = {},
+    // MC-4 (M9): whether the app (web: the browser tab) is visible. Hidden, a delta never refetches (and so never marks
+    // read) the open chat: nobody is looking at it. The resume refresh marks it read on return.
+    private val appVisible: () -> Boolean = { true },
+    // MC-4 (M10): a read mark went through for this conversation; the inbox clears the row's unread locally.
+    private val onConversationRead: (conversationId: String) -> Unit = {},
+    // MC-4 (M11, M20): the chat ended for the viewer (unmatch, leave, block, or the server answering it is gone);
+    // the inbox drops the row locally, older pages included.
+    private val onConversationEnded: (conversationId: String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(ConversationUiState())
     val state: StateFlow<ConversationUiState> = _state.asStateFlow()
@@ -42,12 +51,13 @@ class ConversationStateHolder(
             state = stateAccess,
             idempotencyKeyFactory = idempotencyKeyFactory,
             sendTypingStopped = typingCoordinator::sendTypingStopped,
+            onSendRefused = { conversationId, error -> onSendRefused(conversationId, error) },
         )
     private val partnerActions =
         ConversationPartnerActionCoordinator(
             repository = repository,
             state = stateAccess,
-            dismissConversation = { dismiss() },
+            dismissConversation = { endOpenConversation() },
         )
     private val viewOnceActions =
         ConversationViewOnceActions(
@@ -159,21 +169,35 @@ class ConversationStateHolder(
         openConversationDetail(conversationId, viewerUserId)
     }
 
-    suspend fun refreshOpenConversation(silent: Boolean = true) {
+    /**
+     * Refetches the open chat and marks it read. [markRead] false (MC-4, M1) only refetches: the answer to a
+     * MESSAGE_READ, which must never post a read mark of its own. Skipped while the app is hidden (M9). A chat the
+     * server no longer serves (blocked, unmatched, left) closes and leaves the inbox (M11).
+     */
+    suspend fun refreshOpenConversation(
+        silent: Boolean = true,
+        markRead: Boolean = true,
+    ) {
         val current = state.value
         if (!current.visible || current.isOpening || current.isSending || current.isLoadingOlder) return
+        if (!appVisible()) return
         val conversationId = current.detail?.conversation?.conversationId ?: return
 
         when (val result = repository.getConversationDetail(conversationId)) {
             is AppResult.Success -> {
-                val detail = result.value.withReadConversation(repository)
+                val detail =
+                    if (markRead) {
+                        result.value.withReadConversation(repository, onConversationRead)
+                    } else {
+                        result.value
+                    }
                 stateAccess.update { existing ->
                     val existingDetail = existing.detail ?: return@update existing
                     if (existingDetail.conversation.conversationId != conversationId) {
                         existing
                     } else {
                         existing.copy(
-                            detail = detail.withMergedMessagesFrom(existingDetail),
+                            detail = detail.withMergedMessagesFrom(existingDetail, keepReadMarkExtras = !markRead),
                             titleOverride = detail.conversation.titleFor(existing.viewerUserId),
                             partnerInviteFeedback = if (silent) existing.partnerInviteFeedback else null,
                             errorMessage = null,
@@ -183,20 +207,63 @@ class ConversationStateHolder(
             }
 
             is AppResult.Failure -> {
-                if (!silent) {
+                if (result.error.code == CONVERSATION_NOT_FOUND) {
+                    endOpenConversation(onlyIf = conversationId)
+                } else if (!silent) {
                     stateAccess.update { existing -> existing.copy(errorMessage = result.error.message) }
                 }
             }
         }
     }
 
-    suspend fun refreshOpenConversationIfConversationId(conversationId: String) {
+    suspend fun refreshOpenConversationIfConversationId(
+        conversationId: String,
+        markRead: Boolean = true,
+    ) {
         if (state.value.detail
                 ?.conversation
                 ?.conversationId == conversationId
         ) {
-            refreshOpenConversation()
+            refreshOpenConversation(markRead = markRead)
         }
+    }
+
+    /**
+     * MC-4 (M11): a send the server refused. Gone (CONVERSATION_NOT_FOUND) closes the chat. "Not allowed" is also what a
+     * block answers, but a first Grid message the recipient no longer accepts says it too, so the chat refetches
+     * and closes only if the server no longer serves it.
+     */
+    private suspend fun onSendRefused(
+        conversationId: String,
+        error: AppError,
+    ) {
+        when (error.code) {
+            CONVERSATION_NOT_FOUND -> endOpenConversation(onlyIf = conversationId)
+            MESSAGING_NOT_ALLOWED -> {
+                refreshOpenConversationIfConversationId(conversationId)
+                // Still open: the refresh cleared the error, but the refusal is what the person needs to read.
+                if (_state.value.detail
+                        ?.conversation
+                        ?.conversationId == conversationId
+                ) {
+                    _state.update { it.copy(errorMessage = error.message) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Closes the open chat because it ended for the viewer, and tells the inbox to drop its row (MC-4, M11/M20).
+     * [onlyIf]: only when that conversation is still the open one (a late answer never closes a newer chat).
+     */
+    private fun endOpenConversation(onlyIf: String? = null) {
+        val conversationId =
+            _state.value.detail
+                ?.conversation
+                ?.conversationId
+        if (onlyIf != null && conversationId != onlyIf) return
+        dismiss()
+        conversationId?.let(onConversationEnded)
     }
 
     suspend fun loadOlderMessages() {
@@ -292,7 +359,7 @@ class ConversationStateHolder(
                 )
         ) {
             is AppResult.Success -> {
-                dismiss()
+                endOpenConversation()
                 true
             }
             is AppResult.Failure -> {
@@ -339,7 +406,7 @@ class ConversationStateHolder(
         _state.update { it.copy(isBlocking = true, errorMessage = null) }
         return when (val result = repository.blockUser(targetUserId)) {
             is AppResult.Success -> {
-                dismiss()
+                endOpenConversation()
                 onParticipantBlocked(targetUserId)
                 true
             }
@@ -442,7 +509,7 @@ class ConversationStateHolder(
             is AppResult.Success -> {
                 // A superseded open neither marks its never-shown thread read nor writes it.
                 if (generation != openGeneration) return
-                val detail = result.value.withReadConversation(repository)
+                val detail = result.value.withReadConversation(repository, onConversationRead)
                 // MC-VO review: a slow fetch from a superseded open never overwrites the newer conversation.
                 if (generation != openGeneration) return
                 stateAccess.update { current ->
@@ -468,3 +535,6 @@ class ConversationStateHolder(
         }
     }
 }
+
+private const val CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
+private const val MESSAGING_NOT_ALLOWED = "MESSAGING_NOT_ALLOWED"

@@ -13,6 +13,7 @@ import com.pynapli.app.auth.AuthStateHolder
 import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.app.media.MediaAlbumsStateHolder
 import com.pynapli.app.messages.MessagesStateHolder
+import com.pynapli.app.messages.bannerConversation
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ProfileLinksStateHolder
 import kotlinx.coroutines.delay
@@ -271,11 +272,14 @@ internal fun PynapliAppEffects(
             return@LaunchedEffect
         }
 
-        if (appSettingsState.settings.messageNotifications) {
-            val updatedConversation =
-                messagesState.conversations.firstOrNull { conversation ->
-                    conversation.unreadCount > (previousUnread[conversation.conversationId] ?: 0)
-                }
+        // MC-4 (M10): a quiet page (resume, reconnect) only re-baselines, and the chat open on screen never banners.
+        if (appSettingsState.settings.messageNotifications && messagesState.announceUnread) {
+            val openConversationId =
+                conversationState.detail
+                    ?.conversation
+                    ?.conversationId
+                    ?.takeIf { conversationState.visible }
+            val updatedConversation = messagesState.bannerConversation(previousUnread, openConversationId)
             if (updatedConversation != null) {
                 onNotification(
                     updatedConversation.toMessageNotification(
