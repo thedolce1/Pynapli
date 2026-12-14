@@ -23,6 +23,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * threat table already accepts ("A co-present verified member can still screenshot who was there").
  */
 interface ScreenSecurity {
+    /**
+     * MC-VO: whether a held screen keeps a view-once photo out of screenshots and recordings (Android's
+     * FLAG_SECURE; iOS's secure layer, SecureImageSurface). The composer's helper copy says so only when it
+     * does; a browser can't, and the copy says that instead.
+     */
+    val blocksCapture: Boolean get() = false
+
     fun acquire()
 
     fun release()

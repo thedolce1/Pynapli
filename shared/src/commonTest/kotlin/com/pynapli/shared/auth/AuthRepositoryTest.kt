@@ -627,11 +627,6 @@ private class FakeApiClient(
         request: SendTypingIndicatorRequestDto,
     ): AppResult<Unit> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
 
-    override suspend fun setConversationExpiry(
-        conversationId: String,
-        request: com.pynapli.shared.network.dto.SetConversationExpiryRequestDto,
-    ): AppResult<ConversationDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))
-
     override suspend fun createMessageMediaUploadSlot(
         request: com.pynapli.shared.network.dto.CreateMessageMediaUploadRequestDto,
     ): AppResult<com.pynapli.shared.network.dto.MessageMediaUploadSlotDto> = AppResult.Failure(AppError("UNIMPLEMENTED", "Not implemented."))

@@ -23,6 +23,9 @@ class IosScreenSecurity : ScreenSecurity {
     /** Set by the Swift shell; called with true when the first sensitive screen appears, false when the last goes. */
     var onSensitiveScreenChanged: ((Boolean) -> Unit)? = null
 
+    // MC-VO: a view-once photo draws inside a secure layer (SecureImageSurface), which captures render black.
+    override val blocksCapture: Boolean = true
+
     /** True while any sensitive screen is shown. */
     val isSensitiveScreenShown: Boolean get() = counter.isSecure
 

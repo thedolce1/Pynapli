@@ -1,11 +1,30 @@
 package com.pynapli.app.conversation
 
 import com.pynapli.shared.core.result.AppResult
+import com.pynapli.shared.network.ViewOncePhotoBytes
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.MetInPersonOfferDto
+
+/** MC-VO: the answer to opening a view-once photo. */
+sealed interface ViewOnceOpenResult {
+    /** The bytes, shown once for a few seconds; the view is already spent on the server. */
+    class Opened(
+        val photo: ViewOncePhotoBytes,
+    ) : ViewOnceOpenResult
+
+    /** The viewer opened it before (server 410): the bubble reads "Opened". */
+    data object AlreadyOpened : ViewOnceOpenResult
+
+    /** Gone, never theirs, or the chat is closed for them (server 404). */
+    data object Unavailable : ViewOnceOpenResult
+
+    data class Failed(
+        val message: String,
+    ) : ViewOnceOpenResult
+}
 
 interface ConversationRepository {
     suspend fun createDirectConversation(
@@ -31,12 +50,7 @@ interface ConversationRepository {
         isTyping: Boolean,
     ): AppResult<Unit>
 
-    suspend fun setConversationExpiry(
-        conversationId: String,
-        expirySeconds: Int?,
-    ): AppResult<ConversationDto>
-
-    /** Uploads a chat photo and sends it as a media message in one call. */
+    /** Uploads a chat photo and sends it as a media message in one call; [viewOnce] makes it a view-once photo (MC-VO). */
     suspend fun sendPhoto(
         conversationId: String,
         contentType: String,
@@ -44,9 +58,13 @@ interface ConversationRepository {
         pixelWidth: Int?,
         pixelHeight: Int?,
         bytes: ByteArray,
+        viewOnce: Boolean = false,
     ): AppResult<MessageDto>
 
     suspend fun revealMedia(messageId: String): AppResult<MessageDto>
+
+    /** MC-VO: opens a view-once photo (bytes only, never a URL). Default for test fakes: unavailable. */
+    suspend fun openViewOncePhoto(messageId: String): ViewOnceOpenResult = ViewOnceOpenResult.Unavailable
 
     suspend fun deleteMessage(messageId: String): AppResult<MessageDto>
 

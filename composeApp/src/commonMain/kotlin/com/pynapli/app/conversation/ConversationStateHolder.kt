@@ -47,8 +47,13 @@ class ConversationStateHolder(
         ConversationPartnerActionCoordinator(
             repository = repository,
             state = stateAccess,
-            refreshOpenConversation = { refreshOpenConversation() },
             dismissConversation = { dismiss() },
+        )
+    private val viewOnceActions =
+        ConversationViewOnceActions(
+            repository = repository,
+            state = stateAccess,
+            refreshOpenConversation = { refreshOpenConversation() },
         )
     private val metInPersonActions =
         ConversationMetInPersonActions(
@@ -357,8 +362,6 @@ class ConversationStateHolder(
         }
     }
 
-    suspend fun setExpiry(expirySeconds: Int?) = partnerActions.setExpiry(expirySeconds)
-
     /**
      * "We've met in person" sheet: open for one person the server offered, tick their partner, act.
      * Called when the overflow menu opens; a failure only leaves the menu empty.
@@ -379,6 +382,18 @@ class ConversationStateHolder(
 
     suspend fun sendPhoto(media: PickedMediaForUpload) = messageActions.sendPhoto(media)
 
+    /** MC-VO: arms (or disarms) "View once" for the next photo picked. */
+    fun setPendingPhotoViewOnce(enabled: Boolean) = viewOnceActions.setPendingPhotoViewOnce(enabled)
+
+    /**
+     * MC-VO: opens a view-once photo someone sent the viewer, shows it for ten seconds, then closes the viewer and
+     * releases the bytes. Suspends for the whole countdown; [closeViewOnce] ends it early.
+     */
+    suspend fun openViewOnce(messageId: String) = viewOnceActions.open(messageId)
+
+    /** MC-VO: closes the viewer (dismissed, app backgrounded, signed out) and releases the photo's bytes. */
+    fun closeViewOnce() = viewOnceActions.close()
+
     suspend fun revealMedia(messageId: String) = messageActions.revealMedia(messageId)
 
     suspend fun deleteMessage(messageId: String) = messageActions.deleteMessage(messageId)
@@ -389,6 +404,7 @@ class ConversationStateHolder(
     ) = messageActions.reportMessage(messageId, category)
 
     fun dismiss() {
+        viewOnceActions.close()
         typingCoordinator.reset()
         messageActions.reset()
         stateAccess.set(ConversationUiState())

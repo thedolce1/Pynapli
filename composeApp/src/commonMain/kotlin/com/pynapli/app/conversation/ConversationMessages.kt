@@ -60,6 +60,7 @@ internal fun MessageList(
     modifier: Modifier = Modifier,
     reportedMessageIds: Set<String> = emptySet(),
     onReportMessage: (String) -> Unit = {},
+    onOpenViewOnce: (String) -> Unit = {},
 ) {
     // Lazy so a long thread composes only the visible bubbles. Keyed rows also keep the reading
     // position when "Older messages" prepends a page.
@@ -138,6 +139,7 @@ internal fun MessageList(
                                 onRevealMedia = onRevealMedia,
                                 reported = message.messageId in reportedMessageIds,
                                 onReportMessage = onReportMessage,
+                                onOpenViewOnce = onOpenViewOnce,
                             )
                         }
                     }
@@ -309,10 +311,13 @@ private fun MessageBubble(
     onRevealMedia: (String) -> Unit,
     reported: Boolean = false,
     onReportMessage: (String) -> Unit = {},
+    onOpenViewOnce: (String) -> Unit = {},
 ) {
     val deleted = message.deletedAt != null
     val timeLabel = message.createdAt.messageTimeLabel()
-    val hasMedia = message.mediaAssetId != null && !deleted
+    // MC-VO: a view-once photo is a tile, whatever media facts the server sent along.
+    val viewOnce = message.viewOnce && !deleted
+    val hasMedia = (message.mediaAssetId != null || viewOnce) && !deleted
     val bubbleText =
         if (deleted) {
             "${if (mine) "You" else senderDisplayName ?: "Someone"} deleted a message"
@@ -361,7 +366,10 @@ private fun MessageBubble(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (hasMedia) {
+            if (viewOnce) {
+                // MC-VO: never an image or a URL here, for anyone; the recipient opens it once in the viewer.
+                ViewOnceBubble(message = message, mine = mine, onOpen = onOpenViewOnce)
+            } else if (hasMedia) {
                 MessageMedia(
                     message = message,
                     isRevealing = isRevealing,

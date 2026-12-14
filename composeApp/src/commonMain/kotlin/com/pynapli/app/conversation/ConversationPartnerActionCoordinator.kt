@@ -5,7 +5,6 @@ import com.pynapli.shared.core.result.AppResult
 internal class ConversationPartnerActionCoordinator(
     private val repository: ConversationRepository,
     private val state: ConversationStateAccess,
-    private val refreshOpenConversation: suspend () -> Unit,
     private val dismissConversation: () -> Unit,
 ) {
     suspend fun inviteLinkedPartner() {
@@ -142,39 +141,6 @@ internal class ConversationPartnerActionCoordinator(
                         isLeaving = false,
                         partnerInviteFeedback = null,
                         errorMessage = result.error.message,
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun setExpiry(expirySeconds: Int?) {
-        val current = state.current
-        if (current.isSettingExpiry || current.isOpening) return
-        if (current.viewerExpirySeconds == expirySeconds) return
-        val conversationId = current.detail?.conversation?.conversationId ?: return
-
-        state.update { it.copy(isSettingExpiry = true, partnerInviteFeedback = null, errorMessage = null) }
-
-        when (val result = repository.setConversationExpiry(conversationId, expirySeconds)) {
-            is AppResult.Success -> {
-                state.update { existing ->
-                    existing.copy(
-                        detail = existing.detail?.copy(conversation = result.value),
-                        isSettingExpiry = false,
-                        errorMessage = null,
-                    )
-                }
-                refreshOpenConversation()
-            }
-
-            is AppResult.Failure -> {
-                val needsPlan = result.error.code == "ENTITLEMENT_REQUIRED"
-                state.update { existing ->
-                    existing.copy(
-                        isSettingExpiry = false,
-                        expiryNeedsUpgrade = needsPlan,
-                        errorMessage = if (needsPlan) null else result.error.message,
                     )
                 }
             }

@@ -19,6 +19,9 @@ internal class AndroidScreenSecurity(
 
     private val counter = CountingScreenSecurity { applySecureFlag() }
 
+    // FLAG_SECURE blacks out screenshots, recordings and casting (MC-VO composer copy).
+    override val blocksCapture: Boolean = true
+
     override fun acquire() = counter.acquire()
 
     override fun release() = counter.release()

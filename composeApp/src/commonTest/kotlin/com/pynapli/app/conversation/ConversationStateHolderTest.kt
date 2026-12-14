@@ -4,6 +4,7 @@ import com.pynapli.app.profile.ProfileDetailStateHolder
 import com.pynapli.app.profile.SamplePublicProfileRepository
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
+import com.pynapli.shared.network.ViewOncePhotoBytes
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
@@ -15,6 +16,7 @@ import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -138,54 +140,144 @@ class ConversationStateHolderTest {
         }
 
     @Test
-    fun setExpiryUpdatesConversationAndIsANoOpForTheSameValue() =
+    fun sendPhotoPassesViewOnce() =
         runTest {
             val repository = FakeConversationRepository()
             val stateHolder = ConversationStateHolder(repository)
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
 
-            stateHolder.setExpiry(86_400)
-            assertEquals(listOf<Int?>(86_400), repository.expiryCalls)
-            assertEquals(86_400, stateHolder.state.value.viewerExpirySeconds)
-            assertEquals(86_400, stateHolder.state.value.effectiveExpirySeconds)
-            assertFalse(stateHolder.state.value.isSettingExpiry)
+            stateHolder.setPendingPhotoViewOnce(true)
+            stateHolder.sendPhoto(pickedPhoto())
+            // "View once" is per photo: the chip turns off once the photo is sent.
+            assertFalse(stateHolder.state.value.pendingPhotoViewOnce)
+            stateHolder.sendPhoto(pickedPhoto())
 
-            // Re-selecting the current value does not call the server again.
-            stateHolder.setExpiry(86_400)
-            assertEquals(listOf<Int?>(86_400), repository.expiryCalls)
+            assertEquals(listOf(true, false), repository.sendPhotoViewOnce)
         }
 
     @Test
-    fun disappearingMessagesWithoutAPlanOfferThePlansInsteadOfAnError() =
+    fun viewOnceToggleIsOffByDefaultAndArmsOnlyTheNextPhoto() =
         runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertFalse(stateHolder.state.value.pendingPhotoViewOnce)
+
+            stateHolder.setPendingPhotoViewOnce(true)
+            assertTrue(stateHolder.state.value.pendingPhotoViewOnce)
+            stateHolder.setPendingPhotoViewOnce(false)
+            stateHolder.sendPhoto(pickedPhoto())
+
+            assertEquals(listOf(false), repository.sendPhotoViewOnce)
+        }
+
+    @Test
+    fun openingAViewOncePhotoShowsItThenClearsBytesAfterTenSeconds() =
+        runTest {
+            val photo = ViewOncePhotoBytes(bytes = byteArrayOf(9, 8, 7), contentType = "image/jpeg")
             val repository =
-                FakeConversationRepository().apply {
-                    expiryResult = AppResult.Failure(AppError("ENTITLEMENT_REQUIRED", "Upgrade is required for this feature."))
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(photo)
                 }
             val stateHolder = ConversationStateHolder(repository)
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
 
-            stateHolder.setExpiry(3_600)
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
 
-            assertTrue(stateHolder.state.value.expiryNeedsUpgrade)
-            assertNull(stateHolder.state.value.errorMessage)
-            assertFalse(stateHolder.state.value.isSettingExpiry)
+            val showing = stateHolder.state.value.viewOnceViewer?.phase as? ViewOncePhase.Showing
+            assertEquals(VIEW_ONCE_SECONDS, showing?.secondsLeft)
+            assertTrue(showing?.bytes === photo.bytes)
+            // Spent at the server claim: the bubble reads "Opened" while the photo is still on screen.
+            assertTrue(stateHolder.state.value.viewOnceMessage()?.viewOnceOpened == true)
+
+            advanceTimeBy(4_000)
+            runCurrent()
+            assertEquals(6, (stateHolder.state.value.viewOnceViewer?.phase as? ViewOncePhase.Showing)?.secondsLeft)
+
+            advanceTimeBy(6_001)
+            opening.await()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+            assertEquals(listOf("vo-1"), repository.viewOnceOpenCalls)
         }
 
     @Test
-    fun otherExpiryFailuresStillShowTheError() =
+    fun alreadyOpenedMarksBubbleOpenedAndRefreshes() =
         runTest {
             val repository =
-                FakeConversationRepository().apply {
-                    expiryResult = AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection."))
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.AlreadyOpened
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.detailMessage = viewOnceMessage().copy(viewOnceOpened = true)
+            val detailFetchesBefore = repository.detailRequests.size
+
+            stateHolder.openViewOnce("vo-1")
+
+            assertNull(stateHolder.state.value.viewOnceViewer)
+            assertTrue(stateHolder.state.value.viewOnceMessage()?.viewOnceOpened == true)
+            assertTrue(repository.detailRequests.size > detailFetchesBefore)
+        }
+
+    @Test
+    fun dismissClearsBytes() =
+        runTest {
+            val photo = ViewOncePhotoBytes(bytes = byteArrayOf(1), contentType = "image/jpeg")
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(photo)
                 }
             val stateHolder = ConversationStateHolder(repository)
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
 
-            stateHolder.setExpiry(3_600)
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+            assertTrue(stateHolder.state.value.viewOnceViewer?.phase is ViewOncePhase.Showing)
 
-            assertFalse(stateHolder.state.value.expiryNeedsUpgrade)
-            assertEquals("Check your connection.", stateHolder.state.value.errorMessage)
+            stateHolder.closeViewOnce()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+            // The countdown that outlived its viewer never brings it back.
+            advanceTimeBy(3_000)
+            runCurrent()
+            assertNull(stateHolder.state.value.viewOnceViewer)
+            opening.await()
+
+            // A spent photo can't be opened again from this device.
+            stateHolder.openViewOnce("vo-1")
+            assertEquals(listOf("vo-1"), repository.viewOnceOpenCalls)
+        }
+
+    @Test
+    fun theSenderNeverOpensTheirOwnViewOncePhoto() =
+        runTest {
+            val repository = FakeConversationRepository(initialMessage = viewOnceMessage().copy(senderUserId = "viewer"))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.openViewOnce("vo-1")
+
+            assertEquals(emptyList(), repository.viewOnceOpenCalls)
+            assertNull(stateHolder.state.value.viewOnceViewer)
+        }
+
+    @Test
+    fun dismissingTheConversationClosesTheViewer() =
+        runTest {
+            val repository =
+                FakeConversationRepository(initialMessage = viewOnceMessage()).apply {
+                    viewOnceResult = ViewOnceOpenResult.Opened(ViewOncePhotoBytes(byteArrayOf(1), "image/jpeg"))
+                }
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val opening = async { stateHolder.openViewOnce("vo-1") }
+            runCurrent()
+
+            stateHolder.dismiss()
+            advanceTimeBy(11_000)
+            opening.await()
+
+            assertNull(stateHolder.state.value.viewOnceViewer)
         }
 
     @Test
@@ -724,21 +816,16 @@ private class FakeConversationRepository(
         return AppResult.Success(Unit)
     }
 
-    val expiryCalls = mutableListOf<Int?>()
-    var expiryResult: AppResult<ConversationDto>? = null
-
-    override suspend fun setConversationExpiry(
-        conversationId: String,
-        expirySeconds: Int?,
-    ): AppResult<ConversationDto> {
-        expiryCalls += expirySeconds
-        val updated = detailConversation.copy(messageExpirySeconds = expirySeconds, effectiveMessageExpirySeconds = expirySeconds)
-        detailConversation = updated
-        return expiryResult ?: AppResult.Success(updated)
-    }
-
     val sendPhotoCalls = mutableListOf<String>()
+    val sendPhotoViewOnce = mutableListOf<Boolean>()
     val revealCalls = mutableListOf<String>()
+    val viewOnceOpenCalls = mutableListOf<String>()
+    var viewOnceResult: ViewOnceOpenResult = ViewOnceOpenResult.Unavailable
+
+    override suspend fun openViewOncePhoto(messageId: String): ViewOnceOpenResult {
+        viewOnceOpenCalls += messageId
+        return viewOnceResult
+    }
 
     override suspend fun sendPhoto(
         conversationId: String,
@@ -747,8 +834,10 @@ private class FakeConversationRepository(
         pixelWidth: Int?,
         pixelHeight: Int?,
         bytes: ByteArray,
+        viewOnce: Boolean,
     ): AppResult<MessageDto> {
         sendPhotoCalls += contentType
+        sendPhotoViewOnce += viewOnce
         return AppResult.Success(
             message(senderUserId = "viewer", body = "").copy(
                 messageId = "photo-1",
@@ -801,6 +890,24 @@ private class FakeConversationRepository(
 
     override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT))
 }
+
+private fun pickedPhoto(): com.pynapli.app.media.PickedMediaForUpload =
+    com.pynapli.app.media.PickedMediaForUpload(
+        contentType = "image/jpeg",
+        byteSize = 4,
+        pixelWidth = 800,
+        pixelHeight = 600,
+        bytes = byteArrayOf(1, 2, 3, 4),
+    )
+
+private fun viewOnceMessage(): MessageDto =
+    message(senderUserId = "target", body = "", messageId = "vo-1").copy(
+        mediaAssetId = "asset-vo",
+        mediaContentType = "image/jpeg",
+        viewOnce = true,
+    )
+
+private fun ConversationUiState.viewOnceMessage(): MessageDto? = detail?.messages?.firstOrNull { it.messageId == "vo-1" }
 
 private fun message(
     senderUserId: String,

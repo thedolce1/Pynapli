@@ -27,6 +27,7 @@ import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.ChatBubble
 import com.pynapli.app.design.icons.filled.LocalFireDepartment
+import com.pynapli.app.messages.previewBody
 import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.settings.AppSettings
@@ -104,7 +105,7 @@ internal fun ConversationDto.toMessageNotification(
         title = if (standardDetail) titleFor(viewerUserId) else "New message",
         body =
             if (standardDetail) {
-                lastMessage?.body?.cleanNotificationText() ?: "Open messages"
+                lastMessage?.previewBody()?.cleanNotificationText() ?: "Open messages"
             } else {
                 "Open messages"
             },
