@@ -325,7 +325,7 @@ class ConversationScreenInteractionTest {
                 }
             }
 
-            onNodeWithTag(ConversationTestTags.leavingStatus).assertTextEquals("Leaving…")
+            onNodeWithTag(ConversationTestTags.leavingStatus, useUnmergedTree = true).assertTextEquals("Leaving…")
             onNodeWithTag(MetInPersonTestTags.overflow).performClick()
             onNodeWithTag(ConversationTestTags.leaveMenuItem).assertIsNotEnabled()
             onNodeWithText("Leave chat").assertDoesNotExist()
@@ -346,7 +346,7 @@ class ConversationScreenInteractionTest {
                 }
             }
 
-            onNodeWithTag(ConversationTestTags.leavingStatus).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.leavingStatus, useUnmergedTree = true).assertDoesNotExist()
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -404,7 +404,7 @@ class ConversationScreenInteractionTest {
             onNodeWithText("Online").assertDoesNotExist()
             onNodeWithContentDescription("People in this chat").performClick()
             assertTrue(opened.isEmpty())
-            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertExists()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet, useUnmergedTree = true).assertExists()
             onNodeWithTag(ConversationTestTags.groupMember("mira")).assertExists()
             onNodeWithTag(ConversationTestTags.groupMember("alex")).assertExists()
             // Never the viewer, a member who left, or one only invited.
@@ -414,7 +414,7 @@ class ConversationScreenInteractionTest {
 
             onNodeWithTag(ConversationTestTags.groupMember("alex")).performClick()
             assertEquals(listOf("alex"), opened)
-            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet, useUnmergedTree = true).assertDoesNotExist()
         }
 
     // MC-3 (M7): a member sheet closed because nobody else was left to list stays closed when someone becomes
@@ -440,15 +440,15 @@ class ConversationScreenInteractionTest {
             }
 
             onNodeWithContentDescription("People in this chat").performClick()
-            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertExists()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet, useUnmergedTree = true).assertExists()
 
             state = groupState(othersStatus = ConversationParticipantStatus.LEFT)
             waitForIdle()
-            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet, useUnmergedTree = true).assertDoesNotExist()
 
             state = groupState()
             waitForIdle()
-            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet, useUnmergedTree = true).assertDoesNotExist()
         }
 
     private fun groupMessage(
