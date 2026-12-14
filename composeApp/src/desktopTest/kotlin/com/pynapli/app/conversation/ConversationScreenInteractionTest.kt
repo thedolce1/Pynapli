@@ -2,11 +2,15 @@ package com.pynapli.app.conversation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -299,6 +303,52 @@ class ConversationScreenInteractionTest {
             assertEquals(1, leaves)
         }
 
+    // MC-3 (M4): while the leave request runs, the header says "Leaving…" and the item is disabled, so the
+    // confirmation can't be opened again.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun leaveInFlightShowsLeavingAndDisablesTheItem() =
+        runComposeUiTest {
+            var leaves = 0
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = groupState().copy(isLeaving = true),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onLeaveConversation = { leaves += 1 },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithTag(ConversationTestTags.leavingStatus).assertTextEquals("Leaving…")
+            onNodeWithTag(MetInPersonTestTags.overflow).performClick()
+            onNodeWithTag(ConversationTestTags.leaveMenuItem).assertIsNotEnabled()
+            onNodeWithText("Leave chat").assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.leaveMenuItem).performClick()
+            onNodeWithText("Leave this chat?").assertDoesNotExist()
+            assertEquals(0, leaves)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun noLeavingStatusWhileIdle() =
+        runComposeUiTest {
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(state = groupState(), onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
+                    }
+                }
+            }
+
+            onNodeWithTag(ConversationTestTags.leavingStatus).assertDoesNotExist()
+        }
+
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun leaveIsNotOfferedForADirectChat() = assertNoLeaveItem(safetyState(kind = "direct"))
@@ -367,6 +417,40 @@ class ConversationScreenInteractionTest {
             onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
         }
 
+    // MC-3 (M7): a member sheet closed because nobody else was left to list stays closed when someone becomes
+    // active again in the same chat; it never pops up unasked.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun memberSheetDoesNotReopenAfterTheListEmptiesAndRefills() =
+        runComposeUiTest {
+            var state by mutableStateOf(groupState())
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = state,
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onOpenParticipantProfile = {},
+                        )
+                    }
+                }
+            }
+
+            onNodeWithContentDescription("People in this chat").performClick()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertExists()
+
+            state = groupState(othersStatus = ConversationParticipantStatus.LEFT)
+            waitForIdle()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+
+            state = groupState()
+            waitForIdle()
+            onNodeWithTag(ConversationTestTags.groupMembersSheet).assertDoesNotExist()
+        }
+
     private fun groupMessage(
         messageId: String,
         sender: String,
@@ -384,6 +468,7 @@ class ConversationScreenInteractionTest {
     private fun groupState(
         messages: List<MessageDto> = emptyList(),
         viewerStatus: String = ConversationParticipantStatus.ACTIVE,
+        othersStatus: String = ConversationParticipantStatus.ACTIVE,
     ) = ConversationUiState(
         viewerUserId = "viewer",
         detail =
@@ -396,8 +481,8 @@ class ConversationScreenInteractionTest {
                         participants =
                             listOf(
                                 ConversationParticipantDto("viewer", "You", status = viewerStatus),
-                                ConversationParticipantDto("mira", "Mira"),
-                                ConversationParticipantDto("alex", "Alex"),
+                                ConversationParticipantDto("mira", "Mira", status = othersStatus),
+                                ConversationParticipantDto("alex", "Alex", status = othersStatus),
                                 ConversationParticipantDto("sam", "Sam", status = ConversationParticipantStatus.LEFT),
                                 ConversationParticipantDto("jo", "Jo", status = ConversationParticipantStatus.INVITED),
                             ),

@@ -193,8 +193,9 @@ Rules:
 - Denial should be neutral.
 - Anyone can leave anytime. MC-3 (M4): "Leave chat" sits in the conversation's overflow menu for any group the
   viewer is an active member of, on the Messages tab's full-screen chat and in the overlay sheet alike (the
-  inline Leave button is gone), behind the "Leave this chat?" confirmation; on success the chat closes and the
-  inbox refetches. An invited viewer answers the invite instead.
+  inline Leave button is gone), behind the "Leave this chat?" confirmation; while the request runs the header
+  reads "Leaving…" and the item is disabled ("Leaving…"); on success the chat closes and the inbox refetches. An
+  invited viewer answers the invite instead.
 - MC-3 (M8): when one of the original pair leaves a 1:1 that grew into a group, the leave transaction deletes
   its `direct_conversations` row, so the pair's next open (either side) creates a fresh 1:1; the old group's
   history stays sealed for the leaver and readable for those who stayed. A third person (an invited partner)
