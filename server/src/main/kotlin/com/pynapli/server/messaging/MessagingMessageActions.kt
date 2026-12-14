@@ -200,8 +200,12 @@ internal class MessagingMessageActions(
         val target =
             repository.findViewOnceOpenTarget(userId, messageId)
                 ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
-        // Blocked, unmatched or hidden: the existing refusal, as for every message action.
-        requireMessageConversationOpen(userId, messageId)
+        // Blocked, unmatched or hidden: the existing refusal, as for every message action. Stricter than
+        // requireMessageConversationOpen: a conversation that can't be loaded for the viewer refuses too.
+        val conversation =
+            repository.getConversationDetail(userId, target.conversationId, limit = 1)?.conversation
+                ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
+        conversationGuard.requireVisibleToViewer(conversation, userId, "MESSAGE_NOT_FOUND")
         if (target.openedAt != null) {
             // Grace first: a just-spent photo's asset is already soft-deleted, but its bytes are still stored.
             if (!target.withinGrace) throw MessagingException(VIEW_ONCE_ALREADY_OPENED)

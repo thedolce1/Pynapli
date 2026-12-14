@@ -29,7 +29,7 @@ class AppCheckPluginTest {
     fun stateChangingNonExemptRequestsRequireAppCheck() {
         assertTrue(appCheckRequired(HttpMethod.Post, "/v1/me/profile"))
         assertTrue(appCheckRequired(HttpMethod.Patch, "/v1/me/profile"))
-        assertTrue(appCheckRequired(HttpMethod.Put, "/v1/messages/threads/abc/expiry"))
+        assertTrue(appCheckRequired(HttpMethod.Post, "/v1/messages/abc/view-once/open"))
         assertTrue(appCheckRequired(HttpMethod.Delete, "/v1/media/uploads/abc"))
     }
 

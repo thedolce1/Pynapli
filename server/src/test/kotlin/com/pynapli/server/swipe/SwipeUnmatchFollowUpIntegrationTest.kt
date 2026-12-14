@@ -259,7 +259,6 @@ class SwipeUnmatchFollowUpIntegrationTest :
                     messaging.openMatchConversation(a, b)
                     assertFailsWith<MessagingException> { messaging.markConversationRead(a, chat) }
                     assertFailsWith<MessagingException> { messaging.markConversationRead(b, chat) }
-                    assertFailsWith<MessagingException> { messaging.setConversationExpiry(b, chat, 3600) }
                     assertFailsWith<MessagingException> { messaging.deleteOwnMessage(b, message.messageId) }
                     assertFailsWith<MessagingException> { messaging.revealMessageMedia(a, message.messageId) }
                     assertTrue(deltas.isEmpty(), "no realtime hint after the unmatch: $deltas")
