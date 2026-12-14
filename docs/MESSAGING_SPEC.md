@@ -36,9 +36,14 @@ looks the pair's direct thread up first; a thread already under way (a visible u
 person that was not unsent, or the pair has matched) reopens from the profile as it does from the inbox, even after the target
 chose "No one" or turned Grid messages off (`directThreadAlreadyStarted`). An empty thread, or no thread,
 still reads the setting. The profile's `allowGridMessages` mirrors this. Blocks, hides and unmatches still
-refuse first (`requireNoDirectBlock`). A thread whose only message was unsent counts as empty for the open,
-the profile button and RT-1's first-message re-read alike (`deleted_at IS NULL` in all three), so they agree:
-after Sam chooses "No one", Alex can neither reopen it from the Grid nor post into it; a matched pair still can.
+refuse first (`requireNoDirectBlock`). A thread whose only message was unsent counts as empty for the opener
+who unsent it, in the open, the profile button and RT-1's first-message re-read alike (`deleted_at IS NULL`),
+so after Sam chooses "No one", Alex can neither reopen it from the Grid nor post into it; a matched pair still
+can. The other person received that approach (the thread stays in their inbox), so the re-read does not apply
+to them (Option A, 2026-12-14): Sam can still reply whatever Alex's own setting says now, incognito or "No one"
+included. A non-opener posting into a thread the other person never wrote in (one they reopened from the Grid)
+is still re-read. The open and profile-button gates stay as they are: they govern starting from the Grid, and
+Sam reaches Alex's thread from his inbox.
 
 ### Starting from a profile (2026-11-24, Section 2, plan G6)
 

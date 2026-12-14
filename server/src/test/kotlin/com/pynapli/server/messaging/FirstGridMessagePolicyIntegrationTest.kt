@@ -255,4 +255,73 @@ class FirstGridMessagePolicyIntegrationTest {
             assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
             assertEquals(false, samsProfileOffersMessage())
         }
+
+    private fun updateSettings(
+        userId: UUID,
+        assignments: String,
+    ) {
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE discovery_settings SET $assignments WHERE user_id = ?").use { statement ->
+                statement.setObject(1, userId)
+                statement.executeUpdate()
+            }
+        }
+    }
+
+    private suspend fun alexApproachesThenUnsends(
+        service: MessagingService,
+        alexClosesWith: String,
+    ) {
+        val conversationId = service.openGridThread()
+        val sent = service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hi Sam"))
+        service.deleteOwnMessage(alex, sent.messageId)
+        samTurnsGridMessagesToNoOne()
+        updateSettings(alex, alexClosesWith)
+
+        // The opener's own unsent message does not start the thread for them: Sam's "No one" holds.
+        val refused =
+            assertFailsWith<MessagingException> {
+                service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Hello again"))
+            }
+        assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        // Sam received the approach, so he may still reply whatever Alex's own setting says now.
+        service.sendMessage(sam, conversationId, SendMessageRequestDto(body = "Hi Alex"))
+    }
+
+    @Test
+    fun theRecipientCanReplyAfterAnIncognitoOpenerUnsends() =
+        runBlocking<Unit> {
+            // MC-4: the RT-1 re-read is for the thread's opener only (Option A).
+            alexApproachesThenUnsends(service(), alexClosesWith = "incognito = true")
+        }
+
+    @Test
+    fun theRecipientCanReplyAfterANoOneOpenerUnsends() =
+        runBlocking<Unit> {
+            alexApproachesThenUnsends(
+                service(),
+                alexClosesWith = "allow_grid_messages = false, grid_message_policy = 'no_one'",
+            )
+        }
+
+    @Test
+    fun aNonOpenerPostingIntoAThreadNobodyWroteInIsStillRechecked() =
+        runBlocking<Unit> {
+            // Sam reopens Alex's empty thread from the Grid while Alex allows it, then Alex goes "No one".
+            val service = service()
+            val conversationId = service.openGridThread()
+            val samsOpen =
+                service.createDirectConversation(
+                    sam,
+                    CreateDirectConversationRequestDto(targetUserId = alex.toString(), origin = "grid"),
+                )
+            assertEquals(conversationId, samsOpen.conversation.conversationId)
+            updateSettings(alex, "allow_grid_messages = false, grid_message_policy = 'no_one'")
+
+            val refused =
+                assertFailsWith<MessagingException> {
+                    service.sendMessage(sam, conversationId, SendMessageRequestDto(body = "Hi Alex"))
+                }
+            assertEquals("MESSAGING_NOT_ALLOWED", refused.code)
+        }
 }

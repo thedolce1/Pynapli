@@ -152,8 +152,9 @@ interface MessagingRepository {
     /**
      * RT-1 (red team R10): whether [userId] may still post the first user message of [conversationId]. A
      * direct Grid thread with no user message yet re-reads the recipient's "who can message me" now (the
-     * open-time check, [targetAllowsConversation]), unless the pair has matched since. True for anything
-     * else, and in test fakes.
+     * open-time check, [targetAllowsConversation]), unless the pair has matched since. MC-4: an unsent message
+     * counts as no message for the thread's opener only; the person it reached may still reply. True for
+     * anything else, and in test fakes.
      */
     suspend fun firstMessageStillAllowed(
         userId: UUID,
