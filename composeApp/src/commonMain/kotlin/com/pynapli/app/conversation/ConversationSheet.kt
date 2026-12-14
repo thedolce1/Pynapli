@@ -61,6 +61,8 @@ fun ConversationSheet(
     MetInPersonSheetHost(state, metInPersonCallbacks)
     val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
     val safetyMenu = rememberSafetyMenu(state, onBlockParticipant, onReportParticipant)
+    val leaveAction = rememberLeaveAction(state, onLeaveConversation)
+    val membersAction = rememberGroupMembersAction(state, onOpenParticipantProfile)
 
     val title = state.conversationTitle()
 
@@ -87,6 +89,8 @@ fun ConversationSheet(
                 onMetInPerson = metInPersonCallbacks.onOpen,
                 onUnmatch = unmatchAction,
                 safetyMenu = safetyMenu,
+                leave = leaveAction,
+                onOpenGroupMembers = membersAction,
             )
 
             ConversationContent(
@@ -98,14 +102,12 @@ fun ConversationSheet(
                 onInvitePartner = onInvitePartner,
                 onAcceptInvite = onAcceptInvite,
                 onDeclineInvite = onDeclineInvite,
-                onLeaveConversation = onLeaveConversation,
                 onDeleteMessage = onDeleteMessage,
                 onReportMessage = onReportMessage,
                 viewOnceCallbacks = viewOnceCallbacks,
                 onRevealMedia = onRevealMedia,
                 onPickPhoto = onPickPhoto,
                 fillAvailableHeight = false,
-                showLeaveAction = true,
                 showPartnerStatusFeedback = true,
             )
         }
@@ -145,6 +147,8 @@ fun ConversationScreen(
     MetInPersonSheetHost(state, metInPersonCallbacks)
     val unmatchAction = rememberUnmatchAction(state, onUnmatch, onUnmatchAndReport)
     val safetyMenu = rememberSafetyMenu(state, onBlockParticipant, onReportParticipant)
+    val leaveAction = rememberLeaveAction(state, onLeaveConversation)
+    val membersAction = rememberGroupMembersAction(state, onOpenParticipantProfile)
     PynapliMaxWidthColumn(
         maxWidth = PynapliContentWidth.Conversation,
         modifier = modifier,
@@ -158,6 +162,8 @@ fun ConversationScreen(
             onMetInPersonMenuOpened = metInPersonCallbacks.onMenuOpened,
             onUnmatch = unmatchAction,
             safetyMenu = safetyMenu,
+            leave = leaveAction,
+            onOpenGroupMembers = membersAction,
         )
         ConversationContextStrip(conversation = state.detail?.conversation)
         ConversationContent(
@@ -169,14 +175,12 @@ fun ConversationScreen(
             onInvitePartner = onInvitePartner,
             onAcceptInvite = onAcceptInvite,
             onDeclineInvite = onDeclineInvite,
-            onLeaveConversation = onLeaveConversation,
             onDeleteMessage = onDeleteMessage,
             onReportMessage = onReportMessage,
             viewOnceCallbacks = viewOnceCallbacks,
             onRevealMedia = onRevealMedia,
             onPickPhoto = onPickPhoto,
             fillAvailableHeight = true,
-            showLeaveAction = false,
             showPartnerStatusFeedback = false,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             onEscape = onBack,
@@ -194,23 +198,20 @@ private fun ColumnScope.ConversationContent(
     onInvitePartner: () -> Unit,
     onAcceptInvite: () -> Unit,
     onDeclineInvite: () -> Unit,
-    onLeaveConversation: () -> Unit,
     onDeleteMessage: (String) -> Unit,
     onReportMessage: (messageId: String, category: String) -> Unit,
     viewOnceCallbacks: ViewOnceCallbacks,
     onRevealMedia: (String) -> Unit,
     onPickPhoto: () -> Unit,
     fillAvailableHeight: Boolean,
-    showLeaveAction: Boolean,
     showPartnerStatusFeedback: Boolean,
     modifier: Modifier = Modifier,
     onEscape: (() -> Unit)? = null,
 ) {
     // The message whose "Report" flag was tapped; the reason dialog shows while it is set.
     var reportingMessageId by remember { mutableStateOf<String?>(null) }
-    // Deleting a message (for everyone) and leaving a chat can't be undone: confirm first.
+    // Deleting a message (for everyone) can't be undone: confirm first.
     var confirmDeleteMessageId by remember { mutableStateOf<String?>(null) }
-    var confirmLeave by remember { mutableStateOf(false) }
     confirmDeleteMessageId?.let { messageId ->
         PynapliConfirmDialog(
             title = "Delete this message?",
@@ -222,19 +223,6 @@ private fun ColumnScope.ConversationContent(
                 onDeleteMessage(messageId)
             },
             onDismiss = { confirmDeleteMessageId = null },
-        )
-    }
-    if (confirmLeave) {
-        PynapliConfirmDialog(
-            title = "Leave this chat?",
-            body = "You won't see new messages here. Someone would need to invite you back.",
-            confirmLabel = "Leave",
-            destructive = true,
-            onConfirm = {
-                confirmLeave = false
-                onLeaveConversation()
-            },
-            onDismiss = { confirmLeave = false },
         )
     }
     when {
@@ -277,8 +265,6 @@ private fun ColumnScope.ConversationContent(
                     onInvitePartner = onInvitePartner,
                     onAcceptInvite = onAcceptInvite,
                     onDeclineInvite = onDeclineInvite,
-                    onLeaveConversation = { confirmLeave = true },
-                    showLeaveAction = showLeaveAction,
                     showPartnerStatusFeedback = showPartnerStatusFeedback,
                 )
                 MessageList(
@@ -300,6 +286,7 @@ private fun ColumnScope.ConversationContent(
                     onReportMessage = { messageId -> reportingMessageId = messageId },
                     onRevealMedia = onRevealMedia,
                     onOpenViewOnce = viewOnceCallbacks.onOpen,
+                    isGroup = state.detail?.conversation?.kind == "group",
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -527,8 +514,43 @@ private fun rememberSafetyMenu(
 
 private enum class SafetyDialog { Closed, Block, Report }
 
+/**
+ * MC-3 (M4): the overflow menu's "Leave chat" for a group the viewer is an active member of
+ * ([ConversationUiState.canLeaveGroup]), behind the leave confirmation. Both the Messages tab's full-screen chat
+ * and the overlay sheet use it. Null (no item) otherwise. While the request runs ([ConversationUiState.isLeaving])
+ * the item is disabled and reads "Leaving…", and the header says so too. On success the chat closes and the inbox
+ * refreshes (AppConversationActions.onLeave).
+ */
+@Composable
+private fun rememberLeaveAction(
+    state: ConversationUiState,
+    onLeave: () -> Unit,
+): ConversationLeaveItem? {
+    // Keyed on the conversation, so a dialog left open never reappears over the next chat.
+    var confirm by remember(state.detail?.conversation?.conversationId) { mutableStateOf(false) }
+    if (!state.canLeaveGroup) return null
+    if (confirm) {
+        PynapliConfirmDialog(
+            title = "Leave this chat?",
+            body = "You won't see new messages here. Someone would need to invite you back.",
+            confirmLabel = "Leave",
+            destructive = true,
+            onConfirm = {
+                confirm = false
+                onLeave()
+            },
+            onDismiss = { confirm = false },
+        )
+    }
+    return ConversationLeaveItem(isLeaving = state.isLeaving, onLeave = { if (!state.isLeaving) confirm = true })
+}
+
 object ConversationTestTags {
     fun deleteMessage(messageId: String): String = "conversation-delete-message-$messageId"
+
+    fun senderLabel(messageId: String): String = "conversation-sender-label-$messageId"
+
+    fun groupMember(userId: String): String = "conversation-group-member-$userId"
 
     const val typingIndicator: String = "conversation-typing-indicator"
     const val fullScreen: String = "conversation-full-screen"
@@ -536,4 +558,7 @@ object ConversationTestTags {
     const val unmatchMenuItem: String = "conversation-unmatch"
     const val blockMenuItem: String = "conversation-block"
     const val reportMenuItem: String = "conversation-report"
+    const val leaveMenuItem: String = "conversation-leave"
+    const val leavingStatus: String = "conversation-leaving"
+    const val groupMembersSheet: String = "conversation-group-members"
 }

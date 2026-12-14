@@ -2,6 +2,7 @@ package com.pynapli.app.conversation
 
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
+import com.pynapli.shared.network.dto.ConversationParticipantStatus
 
 /**
  * The open conversation's header: every other visible participant's name, as the inbox row shows it
@@ -20,10 +21,17 @@ internal fun ConversationUiState.conversationTitle(): String {
         ?: "Conversation"
 }
 
-internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): ConversationParticipantDto? =
-    participants
-        .filter { participant -> participant.status in visibleConversationParticipantStatuses }
-        .firstOrNull { participant -> viewerUserId == null || participant.userId != viewerUserId }
+/**
+ * The one other person of a 1:1 chat, whom the header avatar and profile icon open. MC-3 (M7): null for a group
+ * (the header lists its members instead) and unless exactly one other seat is active. A partner invited into a
+ * still-direct chat is never active, so the header never opens the viewer's own partner.
+ */
+internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): ConversationParticipantDto? {
+    if (kind == "group" || viewerUserId == null) return null
+    return participants.singleOrNull { participant ->
+        participant.userId != viewerUserId && participant.status == ConversationParticipantStatus.ACTIVE
+    }
+}
 
 internal fun String.conversationOriginLabel(): String =
     when (this) {

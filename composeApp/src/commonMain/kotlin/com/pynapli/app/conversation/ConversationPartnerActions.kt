@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
-import com.pynapli.app.design.icons.automirrored.filled.Logout
 import com.pynapli.app.design.icons.filled.PersonAdd
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
@@ -31,8 +30,6 @@ internal fun ConversationPartnerActions(
     onInvitePartner: () -> Unit,
     onAcceptInvite: () -> Unit,
     onDeclineInvite: () -> Unit,
-    onLeaveConversation: () -> Unit,
-    showLeaveAction: Boolean,
     showPartnerStatusFeedback: Boolean,
 ) {
     val conversation = state.detail?.conversation ?: return
@@ -76,11 +73,6 @@ internal fun ConversationPartnerActions(
             offer?.bringPartnerName == null &&
             // Server-decided: no manual re-invite during the cooldown after a decline.
             conversation.ownPartnerInviteCoolingDown != true
-    val showLeave =
-        showLeaveAction &&
-            conversation.kind == "group" &&
-            !state.isViewerInvited &&
-            !state.isInvitingPartner
     val partnerFeedback = state.partnerInviteFeedback.takeIf { showPartnerStatusFeedback }
 
     when {
@@ -134,8 +126,7 @@ internal fun ConversationPartnerActions(
     val statusShown =
         partnerAcceptedWaiting || state.isViewerInvited || thirdPartyApprovalNeeded || waitingForPartner || inviterWaiting
     val hasActions =
-        offer != null || showInvitePartner || showLeave || partnerFeedback != null ||
-            state.isInvitingPartner || state.isLeaving
+        offer != null || showInvitePartner || partnerFeedback != null || state.isInvitingPartner
     // With a "Bring your partner" offer the actions show beside any open invite's status, so each side
     // can bring their own partner while the other side's invite is still open.
     val showActions = hasActions && (offer != null || !statusShown)
@@ -213,31 +204,6 @@ internal fun ConversationPartnerActions(
                             }
                             Text(
                                 text = "Invite partner",
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                    }
-
-                    if (showLeave) {
-                        TextButton(
-                            onClick = onLeaveConversation,
-                            enabled = !state.isLeaving,
-                            modifier = Modifier.handCursor(enabled = !state.isLeaving),
-                        ) {
-                            if (state.isLeaving) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Text(
-                                text = "Leave",
                                 modifier = Modifier.padding(start = 6.dp),
                             )
                         }
