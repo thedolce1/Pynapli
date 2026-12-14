@@ -48,12 +48,12 @@ internal suspend fun DataSource.markMessagingConversationRead(
 ): ConversationRecord? =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
-            val updatedRows = connection.markRead(userId, conversationId)
-            if (updatedRows == 0) return@withContext null
+            if (!connection.hasReadableSeat(userId, conversationId)) return@withContext null
+            val moved = connection.markRead(userId, conversationId)
             // Opening a conversation marks it read: that is the viewer acting on a new match.
             connection.acknowledgeMatchInInbox(userId, conversationId)
             connection.acknowledgePsyncGroupInInbox(userId, conversationId, viewerContactToken)
-            connection.loadConversation(userId, conversationId, viewerContactToken)
+            connection.loadConversation(userId, conversationId, viewerContactToken)?.copy(readMarkMoved = moved)
         }
     }
 

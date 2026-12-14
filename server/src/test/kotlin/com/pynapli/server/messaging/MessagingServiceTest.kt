@@ -550,6 +550,16 @@ class MessagingServiceTest {
                     CreateDirectConversationRequestDto(targetUserId = freeMemberId.toString()),
                 )
             service.sendMessage(paidReaderId, detail.conversation.conversationId, SendMessageRequestDto("Hi"))
+            // MC-4 (M1): only a read mark that moves publishes, so the paid reader has a reply to read.
+            repository.sendMessage(
+                userId = freeMemberId,
+                conversationId = UUID.fromString(detail.conversation.conversationId),
+                body = "Hey",
+                moderationStatus = MessageModerationStatus.VISIBLE,
+                bodyFingerprint = null,
+                safetyReason = null,
+                messageIdFactory = UUID::randomUUID,
+            )
             val readerOwnDelta =
                 async {
                     broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_READ && it.recipientUserId == paidReaderId }
@@ -565,6 +575,44 @@ class MessagingServiceTest {
             assertEquals(paidReaderId, withTimeout(1_000) { readerOwnDelta.await() }.recipientUserId)
             assertNull(withTimeoutOrNull(150) { freeMemberDelta.await() })
             freeMemberDelta.cancel()
+        }
+
+    @Test
+    fun repeatReadMarkPublishesNothing() =
+        runBlocking {
+            // MC-4 (M1): a read mark that moves nothing publishes no MESSAGE_READ, so two open chats can't ping-pong.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-0000000000c4")
+            val targetId = UUID.fromString("00000000-0000-0000-0000-0000000000c5")
+            val repository = InMemoryMessagingRepository(setOf(targetId))
+            val broadcaster = MessageBroadcaster()
+            val service =
+                MessagingService(
+                    repository = repository,
+                    messageBroadcaster = broadcaster,
+                    subscriptionService =
+                        subscriptionService(
+                            mapOf(viewerId to SubscriptionTier.SOCIAL, targetId to SubscriptionTier.SOCIAL),
+                        ),
+                )
+            val detail =
+                service.createDirectConversation(
+                    viewerId,
+                    CreateDirectConversationRequestDto(targetUserId = targetId.toString()),
+                )
+            val conversationId = detail.conversation.conversationId
+            service.sendMessage(viewerId, conversationId, SendMessageRequestDto("Hi"))
+            val firstDelta = async { broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_READ } }
+            delay(10)
+            service.markConversationRead(targetId, conversationId)
+            withTimeout(1_000) { firstDelta.await() }
+
+            val repeatDelta = async { broadcaster.deltas.first { it.type == MessageDeltaType.MESSAGE_READ } }
+            delay(10)
+            val repeat = service.markConversationRead(targetId, conversationId)
+
+            assertEquals(0, repeat.unreadCount)
+            assertNull(withTimeoutOrNull(150) { repeatDelta.await() })
+            repeatDelta.cancel()
         }
 
     @Test
@@ -1798,11 +1846,13 @@ private class InMemoryMessagingRepository(
         val lastMessageAt =
             messagesByConversation[conversationId].orEmpty().lastOrNull()?.createdAt
                 ?: Instant.parse("2026-04-24T18:00:00Z")
+        val moved = lastReadAtByParticipant[conversationId to userId] != lastMessageAt
         lastReadAtByParticipant[conversationId to userId] = lastMessageAt
         return conversation.copy(
             lastMessage = visibleMessagesFor(userId, conversationId).lastOrNull()?.withDeliveryStatus(userId),
             unreadCount = 0,
             updatedAt = lastMessageAt,
+            readMarkMoved = moved,
         )
     }
 

@@ -269,6 +269,8 @@ data class ConversationRecord(
     // P-8: the viewer is the target of a Psync couple group with both partners still in it, so Unmatch here
     // ends both matches (JdbcMessagingPsyncGroupSql.loadPsyncGroupUnmatchTarget).
     val unmatchEndsPsyncMatch: Boolean = false,
+    // MC-4 (M1): the read mark moved the viewer's last_read_at. False on a repeat mark, which publishes nothing.
+    val readMarkMoved: Boolean = true,
 )
 
 data class ConversationPartnerOffersRecord(
