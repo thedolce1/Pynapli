@@ -42,6 +42,14 @@ class MessagesStateHolder(
 ) {
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
+
+    // MC-5 (P6): true while the message socket is open. The inbox and open-chat polls run only while it is down.
+    private val _realtimeConnected = MutableStateFlow(false)
+    val realtimeConnected: StateFlow<Boolean> = _realtimeConnected.asStateFlow()
+
+    fun setRealtimeConnected(connected: Boolean) {
+        _realtimeConnected.value = connected
+    }
     private var refreshInFlight = false
 
     // A refresh asked for while one is in flight runs once more after it (requests coalesce into

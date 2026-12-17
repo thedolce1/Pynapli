@@ -17,6 +17,7 @@ import com.pynapli.app.messages.bannerConversation
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ProfileLinksStateHolder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -206,9 +207,13 @@ internal fun PynapliAppEffects(
         }
     }
 
+    // MC-5 (P6): the message socket brings every change (and a reconnect refetches), so the inbox polls only while it
+    // is down and the app visible, as Activity's summary does (A10).
     LaunchedEffect(authState.authenticated, messagesStateHolder, appVisibleFlow) {
         if (authState.authenticated) {
-            pollWhile(listOf(appVisibleFlow), INBOX_REFRESH_INTERVAL_MS) { messagesStateHolder.refreshSilently() }
+            runMessagesFallbackPoll(messagesStateHolder.realtimeConnected, appVisibleFlow, INBOX_REFRESH_INTERVAL_MS) {
+                messagesStateHolder.refreshSilently()
+            }
         }
     }
 
@@ -246,8 +251,8 @@ internal fun PynapliAppEffects(
         appIsVisible,
     ) {
         if (conversationState.visible && conversationState.detail != null && appIsVisible) {
-            while (true) {
-                delay(OPEN_CONVERSATION_REFRESH_INTERVAL_MS)
+            // MC-5 (P6): only while the message socket is down; up, every delta refetches the open chat.
+            runMessagesFallbackPoll(messagesStateHolder.realtimeConnected, flowOf(true), OPEN_CONVERSATION_REFRESH_INTERVAL_MS) {
                 conversationStateHolder.refreshOpenConversation()
                 messagesStateHolder.refreshSilently()
             }
@@ -317,5 +322,16 @@ internal suspend fun runActivitySummaryFallbackPoll(
         activityStateHolder.refreshSummarySilently()
     }
 }
+
+/**
+ * MC-5 (P6): a Messages poll ([refresh] every [intervalMillis]) that runs only while the app is visible and the message
+ * socket is down. Runs until cancelled.
+ */
+internal suspend fun runMessagesFallbackPoll(
+    realtimeConnected: kotlinx.coroutines.flow.Flow<Boolean>,
+    appVisible: kotlinx.coroutines.flow.Flow<Boolean>,
+    intervalMillis: Long,
+    refresh: suspend () -> Unit,
+) = pollWhile(listOf(appVisible, realtimeConnected.map { connected -> !connected }), intervalMillis, refresh)
 
 private const val IN_APP_NOTIFICATION_DURATION_MS = 4_000L

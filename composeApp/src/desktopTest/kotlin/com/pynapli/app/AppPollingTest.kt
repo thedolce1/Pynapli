@@ -18,7 +18,10 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** AC-2 badges (A10): every in-app poll stops while the app is hidden; Activity's summary poll also while the socket is up. */
+/**
+ * AC-2 badges (A10): every in-app poll stops while the app is hidden; Activity's summary poll also while the socket is up,
+ * and (MC-5, P6) so do the inbox and open-chat polls.
+ */
 class AppPollingTest {
     @Test
     fun pollersStopWhenTheAppIsHidden() =
@@ -69,6 +72,32 @@ class AppPollingTest {
             advanceTimeBy(ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS * 5)
             runCurrent()
             assertEquals(2, repository.summaryCalls, "hidden: no poll, socket or not")
+            job.cancel()
+        }
+
+    @Test
+    fun theMessagesPollsRunOnlyWhileVisibleAndTheSocketIsDown() =
+        runTest {
+            val connected = MutableStateFlow(true)
+            val visible = MutableStateFlow(true)
+            var polls = 0
+            val job = launch { runMessagesFallbackPoll(connected, visible, intervalMillis = 1_000) { polls += 1 } }
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(0, polls, "MC-5 (P6): the message socket brings every change")
+
+            connected.value = false
+            runCurrent()
+            advanceTimeBy(2_001)
+            runCurrent()
+            assertEquals(2, polls, "socket down: the inbox and open chat poll")
+
+            visible.value = false
+            runCurrent()
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(2, polls, "hidden: no poll, socket or not")
             job.cancel()
         }
 }

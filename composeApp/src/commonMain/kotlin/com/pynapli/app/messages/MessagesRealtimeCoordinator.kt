@@ -6,6 +6,7 @@ import com.pynapli.shared.network.dto.MessageDeltaDto
 import com.pynapli.shared.network.dto.MessageDeltaType
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MessagesRealtimeCoordinator(
@@ -13,23 +14,46 @@ class MessagesRealtimeCoordinator(
     private val messagesStateHolder: MessagesStateHolder,
     private val conversationStateHolder: ConversationStateHolder,
 ) {
+    // MC-5 (P6): a socket was up at least once. Outlives [run], which the mobile shells cancel in the background.
+    private var connectedBefore = false
+
     suspend fun run() {
-        coroutineScope {
-            launch {
-                while (true) {
-                    delay(TYPING_EXPIRY_SWEEP_MS)
-                    conversationStateHolder.clearExpiredTypingIndicators()
+        try {
+            coroutineScope {
+                launch {
+                    while (true) {
+                        delay(TYPING_EXPIRY_SWEEP_MS)
+                        conversationStateHolder.clearExpiredTypingIndicators()
+                    }
                 }
+                // Back after a drop: messages sent meanwhile had no delta, so refetch the inbox and thread. Quiet: a
+                // reconnect races the app resume (web: a tab wake), whose missed messages the push already told.
+                val onReconnected: suspend () -> Unit = {
+                    messagesStateHolder.refreshSilently(announce = false)
+                    conversationStateHolder.refreshOpenConversation()
+                }
+                // MC-5 (P6): the stream client refetches only on a reconnect inside one run, and the mobile shells
+                // restart the run on every return to the foreground, so its first socket counts as a reconnect here.
+                // No poll covers the gap any more, and the resume refresh skips a return inside its throttle.
+                if (connectedBefore) {
+                    launch {
+                        messagesStateHolder.realtimeConnected.first { it }
+                        onReconnected()
+                    }
+                }
+                client
+                    .connect(
+                        onReconnected = onReconnected,
+                        onSessionChanged = { connected ->
+                            if (connected) connectedBefore = true
+                            messagesStateHolder.setRealtimeConnected(connected)
+                        },
+                    ).collect { delta ->
+                        applyMessageDelta(delta, messagesStateHolder, conversationStateHolder)
+                    }
             }
-            // Back after a drop: messages sent meanwhile had no delta, so refetch the inbox and thread. Quiet: a
-            // reconnect races the app resume (web: a tab wake), whose missed messages the push already told.
-            val onReconnected: suspend () -> Unit = {
-                messagesStateHolder.refreshSilently(announce = false)
-                conversationStateHolder.refreshOpenConversation()
-            }
-            client.connect(onReconnected = onReconnected).collect { delta ->
-                applyMessageDelta(delta, messagesStateHolder, conversationStateHolder)
-            }
+        } finally {
+            messagesStateHolder.setRealtimeConnected(false)
         }
     }
 
