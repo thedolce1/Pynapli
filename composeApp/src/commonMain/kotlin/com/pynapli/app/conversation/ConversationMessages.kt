@@ -68,12 +68,12 @@ import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
-import com.pynapli.app.design.pynapliWideControls
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Check
 import com.pynapli.app.design.icons.filled.DoneAll
 import com.pynapli.app.design.icons.filled.Lock
 import com.pynapli.app.design.icons.filled.MoreVert
+import com.pynapli.app.design.pynapliWideControls
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.MessageType
 import kotlinx.coroutines.delay
@@ -818,5 +818,4 @@ private fun Modifier.messageOptionsGesture(
 // A keyboard user sees which bubble Enter or the menu key acts on.
 private fun focusRing(focused: Boolean): Color = if (focused) PynapliColors.Info else Color.Transparent
 
-private fun KeyEvent.opensMessageOptions(): Boolean =
-    key == Key.Enter || key == Key.NumPadEnter || key == Key.Menu || (key == Key.F10 && isShiftPressed)
+private fun KeyEvent.opensMessageOptions(): Boolean = key == Key.Enter || key == Key.NumPadEnter || key == Key.Menu || (key == Key.F10 && isShiftPressed)

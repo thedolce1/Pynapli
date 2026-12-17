@@ -107,7 +107,10 @@ internal class ConversationMessageActions(
 
     /** MC-6 (M31): sends a "Not sent" bubble again under the same idempotency key, so it can never post twice. */
     suspend fun retryPendingMessage(idempotencyKey: String) {
-        val conversationId = state.current.detail?.conversation?.conversationId ?: return
+        val conversationId =
+            state.current.detail
+                ?.conversation
+                ?.conversationId ?: return
         val entries = pendingByConversation[conversationId] ?: return
         val pending = entries.firstOrNull { it.idempotencyKey == idempotencyKey && it.failed } ?: return
         setPending(conversationId, entries.withFailed(idempotencyKey, failed = false))
@@ -117,7 +120,10 @@ internal class ConversationMessageActions(
 
     /** MC-6 (M31): drops a "Not sent" bubble the person gave up on. */
     fun discardPendingMessage(idempotencyKey: String) {
-        val conversationId = state.current.detail?.conversation?.conversationId ?: return
+        val conversationId =
+            state.current.detail
+                ?.conversation
+                ?.conversationId ?: return
         val entries = pendingByConversation[conversationId] ?: return
         setPending(conversationId, entries.filterNot { it.idempotencyKey == idempotencyKey && it.failed })
         publish(conversationId)
