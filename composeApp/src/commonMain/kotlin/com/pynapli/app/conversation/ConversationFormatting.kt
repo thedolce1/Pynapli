@@ -3,9 +3,12 @@ package com.pynapli.app.conversation
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.daysUntil
+import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -52,6 +55,23 @@ internal fun String.messageTimeLabel(zone: TimeZone = TimeZone.currentSystemDefa
 /** MC-6 (M12): the viewer's local calendar day a message was sent on, which the day dividers group by. */
 @OptIn(ExperimentalTime::class)
 internal fun String.messageLocalDate(zone: TimeZone = TimeZone.currentSystemDefault()): LocalDate? = parseInstantOrNull()?.toLocalDateTime(zone)?.date
+
+/** MC-6 (M12): the viewer's local calendar day at [nowMillis]. */
+@OptIn(ExperimentalTime::class)
+internal fun localDateAt(
+    nowMillis: Long,
+    zone: TimeZone,
+): LocalDate = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(zone).date
+
+/** MC-6 (M12): how long until the viewer's next local day starts, when an open chat's "Today" / "Yesterday" move on. */
+@OptIn(ExperimentalTime::class)
+internal fun millisUntilNextLocalDay(
+    nowMillis: Long,
+    zone: TimeZone,
+): Long {
+    val nextDayStart = localDateAt(nowMillis, zone).plus(1, DateTimeUnit.DAY).atStartOfDayIn(zone)
+    return (nextDayStart.toEpochMilliseconds() - nowMillis).coerceAtLeast(1L)
+}
 
 /** MC-6 (M12): a day divider's label: "Today", "Yesterday", then "APR 24" (with the year once it isn't this year's). */
 internal fun LocalDate.messageDayLabel(today: LocalDate): String {

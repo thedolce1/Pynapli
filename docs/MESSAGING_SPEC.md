@@ -648,23 +648,39 @@ Current implementation note:
 
 - **Sending (M31).** Send moves the draft into the thread at once as a dimmed "Sending…" bubble
   (`ConversationUiState.pendingMessages`) and clears the composer; the server's message replaces the bubble by
-  id. Sends go out one at a time in the order typed (a mutex in `ConversationMessageActions`), so two quick
-  lines never swap; one still waiting when the chat closes or another opens is still sent, and never shows in the
-  other chat. A refused or unanswered send stays as "Not sent" with Retry (the same idempotency key, so a
-  send whose answer was lost never posts twice) and Delete (local only). Each picked photo carries its own key
-  (`SendMediaMessageRequestDto.clientIdempotencyKey`, already honoured by the server). The client never retries
-  by itself.
+  id. Sends go out one at a time per chat in the order typed (one mutex per conversation in
+  `ConversationMessageActions`, dropped when idle), so two quick lines never swap and a send hung in one chat never
+  holds up another. Pending sends are kept per conversation and outlive one open: one still waiting when the chat
+  closes or another opens is still sent, never shows in the other chat, and its outcome lands on its own chat, so
+  reopening it shows "Sending…" or "Not sent" again. A refused or unanswered send stays as "Not sent" with Retry
+  (the same idempotency key, so a send whose answer was lost never posts twice) and Delete (local only). The server
+  echoes `MessageDto.clientIdempotencyKey` on the viewer's own messages only (never on anyone else's); a refetch,
+  delta refetch, open or send answer carrying a pending bubble's key retires it, so a lost answer resolves to the
+  delivered message instead of a duplicate "Not sent". A chat that ended (unmatch, leave, block, gone) drops its
+  pending sends. Each picked photo carries its own key (`SendMediaMessageRequestDto.clientIdempotencyKey`, already
+  honoured by the server). The client never retries by itself.
+- **Sign-out.** Sign-out (or a session that died) closes the open chat and drops every pending bubble; a send still
+  queued is never made under the next account's session, and an answer landing afterwards is ignored. The inbox
+  empties at once (`MessagesStateHolder.clearForSignOut`, a fetch for the old account is dropped), so the web tab
+  title, the PWA badge and the nav badge never carry the last account's unread count.
 - **Composer (M15).** The field stays enabled while a send is in flight, so focus and the phone keyboard stay for
   the next line; the send button never spins or locks.
 - **Message menu (M30).** Delete (own) and Report (theirs) moved from an icon under every bubble to a menu opened by
   a long press, a secondary click, or the accessibility long-click action. A locked or view-once photo tile opens
   the same menu on a long press, so a photo can be reported without revealing it. "Reported" still shows under a
-  reported message.
+  reported message. Each bubble with a menu is one focusable, merged node (TalkBack and VoiceOver read it as one
+  item with a "Message options" action, also a custom action); Tab reaches it on web and desktop with a focus ring,
+  and Enter, the context-menu key or Shift+F10 opens the menu (on key-up, so the same stroke never picks an item).
+  Tablets and computers also show a small "⋮" beside the bubble on hover or focus (pointer only: not focusable and
+  hidden from screen readers, its space kept so the bubble never moves).
 - **Scroll (M30).** A new message scrolls the thread to the bottom only when it is the viewer's own (sent or
   pending), on the first load, or when the viewer was already at the bottom (read from layouts with an unchanged item
-  count, so any scroll input counts); reading history is never yanked.
+  count, so any scroll input counts); reading history is never yanked. A layout whose viewport changed height (the
+  keyboard opening, a resized browser window) never turns following off: a list that was at the bottom is pinned
+  back there, so a reply that lands while the viewer types still scrolls into view.
 - **Times (M12).** Bubble times ("HH:mm") and day dividers ("Today", "Yesterday", "MAY 21", "DEC 30, 2025" for
-  another year) are in the device's own time zone, not UTC.
+  another year) are in the device's own time zone, not UTC. An open chat relabels its dividers at the next local
+  midnight (re-checked at least hourly), so last night's messages stop reading "Today".
 - **Header and chrome (P3, P4, M29).** The inbox header shows no running count. The thread lost its origin strip
   ("FROM GRID", "Updated …"), and a 1:1 shows "Online" only when the other person is online: no "Active recently"
   fallback (groups already worked that way).

@@ -117,6 +117,16 @@ class ConversationThreadRowsTest {
         assertEquals(listOf("DEC 30, 2025", "MAY 21", "Yesterday", "Today"), labels)
     }
 
+    // MC-6 (M12): an open chat relabels its dividers at the viewer's next local midnight, in their own zone.
+    @Test
+    fun theNextLocalDayStartsAtLocalMidnight() {
+        val hour = 60L * 60L * 1000L
+        assertEquals(12 * hour, millisUntilNextLocalDay(NOW_MILLIS, utc))
+        assertEquals(17 * hour, millisUntilNextLocalDay(NOW_MILLIS, UtcOffset(hours = -5).asTimeZone()))
+        assertEquals(1L, millisUntilNextLocalDay(NOW_MILLIS + 12 * hour - 1, utc))
+        assertEquals(24 * hour, millisUntilNextLocalDay(NOW_MILLIS + 12 * hour, utc))
+    }
+
     // MC-3 (M7): a 1:1 header opens the single active other person, even beside a pending partner invite; a
     // group header opens nobody directly (it lists its members).
     @Test
