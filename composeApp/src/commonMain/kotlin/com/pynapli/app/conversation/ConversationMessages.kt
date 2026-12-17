@@ -56,7 +56,6 @@ import com.pynapli.app.design.icons.filled.DoneAll
 import com.pynapli.app.design.icons.filled.Lock
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.MessageType
-import kotlinx.coroutines.flow.filter
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -100,17 +99,24 @@ internal fun MessageList(
         }
     val lastMessage = messages.lastOrNull()
     val lastPendingKey = pendingMessages.lastOrNull()?.idempotencyKey
-    val threadItems = if (messages.isEmpty()) 1 else rows.size
+    val emptyThread = messages.isEmpty() && pendingMessages.isEmpty()
+    val threadItems = if (emptyThread) 1 else rows.size
     val itemCount = (if (hasOlderMessages) 1 else 0) + threadItems + pendingMessages.size
 
     // MC-6 (M30): a new message pulls the thread to the bottom only when it is the viewer's own (sent or pending), on
     // the first load, or when they were already reading the bottom; someone scrolled up into history stays there.
-    // "At the bottom" is recorded when a scroll ends, so new content arriving below never changes it on its own.
+    // "At the bottom" is read only from layouts with the same item count, so the item that just arrived (which is
+    // below the screen) never counts against it; any scroll, by finger, wheel, keys or accessibility, updates it.
     var followNewest by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .filter { inProgress -> !inProgress }
-            .collect { followNewest = !listState.canScrollForward }
+        var previousTotal = -1
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            layout.totalItemsCount to (layout.visibleItemsInfo.lastOrNull()?.index ?: -1)
+        }.collect { (total, lastVisible) ->
+            if (total == previousTotal) followNewest = lastVisible >= total - 1
+            previousTotal = total
+        }
     }
     var seenMessageId by remember { mutableStateOf<String?>(null) }
     var seenPendingKey by remember { mutableStateOf<String?>(null) }
@@ -155,7 +161,7 @@ internal fun MessageList(
             }
         }
 
-        if (messages.isEmpty()) {
+        if (emptyThread) {
             item(key = EMPTY_THREAD_KEY, contentType = EMPTY_THREAD_KEY) {
                 Text(
                     text = "No messages yet.",

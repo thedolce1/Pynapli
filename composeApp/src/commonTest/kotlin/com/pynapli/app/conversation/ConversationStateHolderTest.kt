@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
 
 class ConversationStateHolderTest {
     @Test
-    fun failedSendRetryReusesIdempotencyKeyThenFreshKeyAfterSuccess() =
+    fun failedBubbleRetriesWithSameKey() =
         runTest {
             val repository = FakeConversationRepository()
             // First send fails, retry succeeds; a later fresh send succeeds too.
@@ -65,7 +65,7 @@ class ConversationStateHolderTest {
 
     // MC-6 (M31): the draft leaves the composer at once as a pending bubble; the server's message replaces it.
     @Test
-    fun aSendShowsAPendingBubbleThatTheConfirmedMessageReplaces() =
+    fun pendingBubbleSwapsOnAck() =
         runTest {
             val repository = FakeConversationRepository()
             val sendHold = CompletableDeferred<Unit>()
@@ -100,7 +100,7 @@ class ConversationStateHolderTest {
 
     // MC-6 (M31): a refused send stays in the thread as "Not sent"; Delete drops it and nothing is re-sent.
     @Test
-    fun aFailedSendStaysAsNotSentUntilRetriedOrDeleted() =
+    fun failedBubbleStaysAsNotSentUntilDeleted() =
         runTest {
             val repository = FakeConversationRepository()
             repository.sendResults.addLast(AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection.")))
@@ -120,6 +120,45 @@ class ConversationStateHolderTest {
             assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
             stateHolder.retryPendingMessage("key-A")
             assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "a deleted bubble is never re-sent")
+        }
+
+    // MC-6 (M31): a send still in flight when the person opens another chat is still sent, and never shows there.
+    @Test
+    fun aSendInFlightNeverShowsInTheNextChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Hi", messageId = "m-sent")))
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { "key-A" })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("Hi")
+            val sending = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.openConversation(repository.conversation.copy(conversationId = "conversation-2"), viewerUserId = "viewer")
+            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+
+            sendHold.complete(Unit)
+            sending.await()
+
+            val other = stateHolder.state.value
+            assertEquals(
+                "conversation-2",
+                other.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+            assertTrue(other.pendingMessages.isEmpty())
+            assertFalse(other.isSending)
+            assertTrue(
+                other.detail
+                    ?.messages
+                    .orEmpty()
+                    .none { it.messageId == "m-sent" },
+            )
+            assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList())
         }
 
     // MC-6 (M31): two quick sends go out in the order they were typed, each under its own key.

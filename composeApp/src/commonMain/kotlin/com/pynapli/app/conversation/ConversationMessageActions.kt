@@ -96,15 +96,8 @@ internal class ConversationMessageActions(
         state.update { it.copy(isSending = true) }
         var result: AppResult<MessageDto>? = null
         try {
-            result =
-                sendMutex.withLock {
-                    // Waited its turn: skip it if the chat closed or changed, or the bubble is gone.
-                    if (state.current.ownsPending(conversationId, pending.idempotencyKey)) {
-                        repository.sendMessage(conversationId, pending.body, pending.idempotencyKey)
-                    } else {
-                        null
-                    }
-                }
+            // Sent even if the chat closed or changed while it waited its turn: the person pressed Send.
+            result = sendMutex.withLock { repository.sendMessage(conversationId, pending.body, pending.idempotencyKey) }
         } finally {
             sendsInFlight -= 1
             val idle = sendsInFlight == 0
@@ -259,14 +252,6 @@ internal class ConversationMessageActions(
         }
     }
 }
-
-/** MC-6 (M31): [idempotencyKey] is still a bubble of [conversationId], the open chat, waiting to be sent. */
-private fun ConversationUiState.ownsPending(
-    conversationId: String,
-    idempotencyKey: String,
-): Boolean =
-    detail?.conversation?.conversationId == conversationId &&
-        pendingMessages.any { it.idempotencyKey == idempotencyKey && !it.failed }
 
 /**
  * MC-6 (M31): the server's answer for one pending bubble. Confirmed: the bubble leaves and the message joins the

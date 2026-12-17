@@ -257,15 +257,16 @@ async function viewOnceWeb() {
     const row = (body.items ?? []).find(item => item.conversationId === KAI_VIEWER_THREAD);
     const last = row?.lastMessage;
     check('view-once: the inbox gets the photo as view-once with no URL', last?.viewOnce === true && last?.mediaUrl == null && last?.messageId === sent.body?.messageId, `viewOnce=${last?.viewOnce} hasUrl=${last?.mediaUrl != null}`);
-    // MC-6: the tab title carries the inbox's unread count ("(n) Pynapli"); Kai's photo makes it at least 1.
+    // MC-6: the tab title carries the unread count ("(n) Pynapli"); Kai's unopened photo makes it at least 1. The pattern,
+    // not the exact number, is checked: a poll or a read elsewhere can move the count while this waits.
     const unread = (body.items ?? []).reduce((sum, item) => sum + (item.unreadCount ?? 0), 0);
-    const wantedTitle = unread <= 0 ? 'Pynapli' : `(${unread > 99 ? '99+' : unread}) Pynapli`;
+    const counted = /^\((\d+|99\+)\) Pynapli$/;
     let title = '';
-    for (let tries = 0; tries < 20 && title !== wantedTitle; tries += 1) {
+    for (let tries = 0; tries < 20 && !counted.test(title); tries += 1) {
       title = await browser.evaluate('document.title');
-      if (title !== wantedTitle) await sleep(250);
+      if (!counted.test(title)) await sleep(250);
     }
-    check('messages: the tab title carries the unread count', unread > 0 && title === wantedTitle, `title=${title} wanted=${wantedTitle}`);
+    check('messages: the tab title carries the unread count', unread > 0 && counted.test(title), `title=${title} inboxUnread=${unread}`);
     await sleep(SETTLE_MS);
     await shot(browser, 'desktop', 'messages-view-once');
     const mediaRequests = browser.requests.filter(r => /\/v1\/media\/local\/|storage\.googleapis\.com|\/view-once\/open/.test(r.url));

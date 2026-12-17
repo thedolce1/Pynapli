@@ -649,7 +649,8 @@ Current implementation note:
 - **Sending (M31).** Send moves the draft into the thread at once as a dimmed "Sending…" bubble
   (`ConversationUiState.pendingMessages`) and clears the composer; the server's message replaces the bubble by
   id. Sends go out one at a time in the order typed (a mutex in `ConversationMessageActions`), so two quick
-  lines never swap. A refused or unanswered send stays as "Not sent" with Retry (the same idempotency key, so a
+  lines never swap; one still waiting when the chat closes or another opens is still sent, and never shows in the
+  other chat. A refused or unanswered send stays as "Not sent" with Retry (the same idempotency key, so a
   send whose answer was lost never posts twice) and Delete (local only). Each picked photo carries its own key
   (`SendMediaMessageRequestDto.clientIdempotencyKey`, already honoured by the server). The client never retries
   by itself.
@@ -660,7 +661,8 @@ Current implementation note:
   the same menu on a long press, so a photo can be reported without revealing it. "Reported" still shows under a
   reported message.
 - **Scroll (M30).** A new message scrolls the thread to the bottom only when it is the viewer's own (sent or
-  pending), on the first load, or when the viewer was already at the bottom; reading history is never yanked.
+  pending), on the first load, or when the viewer was already at the bottom (read from layouts with an unchanged item
+  count, so any scroll input counts); reading history is never yanked.
 - **Times (M12).** Bubble times ("HH:mm") and day dividers ("Today", "Yesterday", "MAY 21", "DEC 30, 2025" for
   another year) are in the device's own time zone, not UTC.
 - **Header and chrome (P3, P4, M29).** The inbox header shows no running count. The thread lost its origin strip

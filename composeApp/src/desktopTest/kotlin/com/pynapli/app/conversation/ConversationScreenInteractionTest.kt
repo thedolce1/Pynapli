@@ -11,15 +11,18 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -287,6 +290,7 @@ class ConversationScreenInteractionTest {
             }
 
             onNodeWithText("On my way").assertExists()
+            onNodeWithText("No messages yet.").assertDoesNotExist()
             onNodeWithText("Sending…").assertExists()
             onNodeWithTag(ConversationTestTags.retryMessage("key-1")).assertDoesNotExist()
             onNodeWithText("Wrong door?").assertExists()
@@ -324,6 +328,51 @@ class ConversationScreenInteractionTest {
             onNode(hasSetTextAction()).assertIsEnabled()
             onNodeWithContentDescription("Send message").assertIsEnabled()
         }
+
+    // MC-6 (M30): reading history is never yanked to the bottom by their message; your own always scrolls down.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theirNewMessageNeverYanksYouOutOfHistoryButYourOwnScrollsDown() =
+        runComposeUiTest {
+            val history =
+                (1..40).map { index ->
+                    MessageDto(
+                        messageId = "m-$index",
+                        conversationId = "conversation-1",
+                        senderUserId = "mira",
+                        body = "History line $index",
+                        createdAt = "2026-04-24T18:${(index % 60).toString().padStart(2, '0')}:00Z",
+                        status = "visible",
+                        deliveryStatus = "received",
+                    )
+                }
+            var state by mutableStateOf(singleMessageState(null).withMessages(history))
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(state = state, onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
+                    }
+                }
+            }
+
+            onNodeWithText("History line 40").assertIsDisplayed()
+            onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+            waitForIdle()
+            onNodeWithText("History line 1").assertIsDisplayed()
+
+            state = state.withMessages(history + history.last().copy(messageId = "their-new", body = "Their new line"))
+            waitForIdle()
+            onNodeWithText("History line 1").assertIsDisplayed()
+            onNodeWithText("Their new line").assertDoesNotExist()
+
+            val mine = history.last().copy(messageId = "mine-new", senderUserId = "viewer", body = "My new line")
+            state = state.withMessages(state.detail?.messages.orEmpty() + mine)
+            waitForIdle()
+            onNodeWithText("My new line").assertIsDisplayed()
+        }
+
+    private fun ConversationUiState.withMessages(messages: List<MessageDto>): ConversationUiState =
+        copy(detail = detail?.copy(messages = messages))
 
     private fun singleMessageState(message: MessageDto?): ConversationUiState =
         ConversationUiState(
