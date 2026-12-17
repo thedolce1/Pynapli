@@ -37,18 +37,19 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * MC-5: FCM dropped pushes it held for this device (more than 100 waited while it was offline; message pushes are
-     * non-collapsible). Which chats is unknown, so one generic "New messages" entry opens the Messages tab, under one
-     * fixed tag a second drop replaces and sign-out clears. Gated like every message push. Untested here: androidApp
-     * has no test source set; the data, tag and copy are PushNotificationRules' (PushNotificationRulesTest).
+     * MC-5: FCM deleted pushes it held for this device (more than 100 waited while it was offline, or it stayed offline
+     * about a month). Which ones is unknown, so one kind-neutral "New notifications" entry opens the Messages tab, under
+     * one fixed tag a second drop replaces, reading any chat clears, and sign-out clears. Gated like every push (it is
+     * skipped while the app is in front). Untested here: androidApp has no test source set; the data, tag and copy are
+     * PushNotificationRules' (PushNotificationRulesTest).
      */
     override fun onDeletedMessages() {
-        val data = PushNotificationRules.missedMessagesData()
+        val data = PushNotificationRules.missedNotificationsData()
         if (!mayDraw(data)) return
         draw(
             data = data,
-            messageTag = PushNotificationRules.MISSED_MESSAGES_TRAY_TAG,
-            fallbackKey = PushNotificationRules.MISSED_MESSAGES_TRAY_TAG,
+            messageTag = PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG,
+            fallbackKey = PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG,
         )
     }
 

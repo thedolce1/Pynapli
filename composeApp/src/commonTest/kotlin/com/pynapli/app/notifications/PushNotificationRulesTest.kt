@@ -190,29 +190,25 @@ class PushNotificationRulesTest {
     }
 
     @Test
-    fun droppedPushesDrawOneDiscreetMissedMessagesEntry() {
-        // MC-5: FCM dropped the message pushes it held; one generic entry under a fixed message tag opens Messages.
-        val data = PushNotificationRules.missedMessagesData()
+    fun droppedPushesDrawOneKindNeutralMissedNotificationsEntry() {
+        // MC-5: FCM deleted held pushes of unknown kinds; one kind-neutral entry under a fixed tag opens Messages.
+        val data = PushNotificationRules.missedNotificationsData()
         val link = PushNotificationRules.deepLinkFor(data)
         assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)
         assertNull(link.conversationId)
-        assertEquals("message:missed", PushNotificationRules.MISSED_MESSAGES_TRAY_TAG)
-        assertTrue(PushNotificationRules.isMessageTrayTag(PushNotificationRules.MISSED_MESSAGES_TRAY_TAG))
-        assertEquals(PushCopy(title = "New messages", body = "Open messages"), PushNotificationRules.copyFor(data))
+        assertEquals("missed", PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG)
+        assertFalse(PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG.startsWith(PushNotificationRules.MESSAGE_TRAY_TAG_PREFIX))
+        assertNull(PushNotificationRules.trayTagFor(data), "not a message entry")
+        assertEquals(PushCopy(title = "New notifications", body = "Tap to open"), PushNotificationRules.copyFor(data))
         // Under the discreet launcher alias it says nothing about the app.
         assertEquals(
             PushCopy(title = "Calculator", body = PushNotificationRules.DISCREET_BODY),
             PushNotificationRules.copyFor(data, discreetLabel = "Calculator"),
         )
-        // The in-app banner covers messages, so it is skipped in the foreground like any message push.
+        // The app in front refetches every surface, so it is skipped there; it still draws inside the resume grace.
         assertTrue(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = 0, nowMillis = 60_000))
-    }
-
-    @Test
-    fun signOutSweepsEveryMessageTagAndNothingElse() {
-        assertTrue(PushNotificationRules.isMessageTrayTag(PushNotificationRules.messageTrayTag("chat-a")))
-        assertFalse(PushNotificationRules.isMessageTrayTag(null))
-        assertFalse(PushNotificationRules.isMessageTrayTag("pynapli.safety_self"))
+        assertFalse(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = 0, nowMillis = 0))
+        assertFalse(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = null, nowMillis = 60_000))
     }
 
     @Test

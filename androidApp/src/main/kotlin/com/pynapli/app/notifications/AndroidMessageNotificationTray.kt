@@ -4,9 +4,10 @@ import android.app.NotificationManager
 import android.content.Context
 
 /**
- * MC-5 (M22): clears one chat's message notification from the tray. PynapliFirebaseMessagingService posts every
- * message push under the chat's tag ([PushNotificationRules.messageTrayTag]) and [MESSAGE_TRAY_ID], so cancelling that
- * pair removes exactly that chat's entry, whoever reads it (this device's open chat, or the chat ending).
+ * MC-5 (M22): the Android tray. PynapliFirebaseMessagingService posts every message push under the chat's tag
+ * ([PushNotificationRules.messageTrayTag]) and [MESSAGE_TRAY_ID], so cancelling that pair removes exactly that chat's
+ * entry, whoever reads it (this device's open chat, or the chat ending). The missed-notifications entry shares the id
+ * under its own tag.
  */
 class AndroidMessageNotificationTray(
     context: Context,
@@ -15,21 +16,20 @@ class AndroidMessageNotificationTray(
 
     override fun clear(conversationId: String) {
         val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.cancel(PushNotificationRules.messageTrayTag(conversationId), MESSAGE_TRAY_ID) }
-    }
-
-    /** MC-5: cancels every active message entry (tag `message:*`), and nothing of the other kinds. */
-    override fun clearAll() {
-        val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
         runCatching {
-            manager.activeNotifications
-                .filter { PushNotificationRules.isMessageTrayTag(it.tag) }
-                .forEach { manager.cancel(it.tag, it.id) }
+            manager.cancel(PushNotificationRules.messageTrayTag(conversationId), MESSAGE_TRAY_ID)
+            manager.cancel(PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG, MESSAGE_TRAY_ID)
         }
     }
 
+    /** MC-5: sign-out cancels every notification this app posted, whatever its kind, tag or id. */
+    override fun clearAccountNotifications() {
+        val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancelAll() }
+    }
+
     companion object {
-        /** The id every per-chat message notification is posted with; the tag tells the chats apart. */
+        /** The id every tagged tray entry is posted with (each chat's, and the missed one); the tag tells them apart. */
         const val MESSAGE_TRAY_ID = 7_301
     }
 }

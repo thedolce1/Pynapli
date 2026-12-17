@@ -151,22 +151,22 @@ class PushRegistrationCoordinatorTest {
             assertEquals(2, repository.registered.size)
         }
 
-    /** MC-5: signing out sweeps the account's message notifications from the tray, after the registration is gone. */
+    /** MC-5: signing out clears every notification the account left in the tray, after the registration is gone. */
     @Test
-    fun signingOutClearsEveryMessageNotification() =
+    fun signingOutClearsEveryAccountNotification() =
         runTest {
             val store = InMemoryPushRegistrationStore()
             val tray = RecordingMessageNotificationTray(store)
             val coordinator = coordinator(repository = FakePushDeviceRegistrationRepository(), store = store, tray = tray)
 
             coordinator.syncAuthenticatedDevice("user-1", AppSettings())
-            assertEquals(0, tray.clearAllCalls, "signed in: the tray keeps its entries")
+            assertEquals(0, tray.accountClears, "signed in: the tray keeps its entries")
 
             coordinator.forgetRegistration()
 
-            assertEquals(1, tray.clearAllCalls)
-            assertEquals(false, tray.registeredAtClearAll, "the store clears first, so nothing is drawn in between")
-            assertEquals(emptyList<String>(), tray.cleared, "a sweep, not one chat")
+            assertEquals(1, tray.accountClears, "every kind, not only messages")
+            assertEquals(false, tray.registeredAtAccountClear, "the store clears first, so nothing is drawn in between")
+            assertEquals(emptyList<String>(), tray.cleared, "an account-wide clear, not one chat")
         }
 
     private fun coordinator(
@@ -191,16 +191,16 @@ private class RecordingMessageNotificationTray(
     private val store: PushRegistrationStore,
 ) : MessageNotificationTray {
     val cleared = mutableListOf<String>()
-    var clearAllCalls = 0
-    var registeredAtClearAll: Boolean? = null
+    var accountClears = 0
+    var registeredAtAccountClear: Boolean? = null
 
     override fun clear(conversationId: String) {
         cleared += conversationId
     }
 
-    override fun clearAll() {
-        clearAllCalls += 1
-        registeredAtClearAll = store.currentSnapshot() != null
+    override fun clearAccountNotifications() {
+        accountClears += 1
+        registeredAtAccountClear = store.currentSnapshot() != null
     }
 }
 
