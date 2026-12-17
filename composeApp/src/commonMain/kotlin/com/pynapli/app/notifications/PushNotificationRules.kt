@@ -151,7 +151,32 @@ object PushNotificationRules {
     }
 
     /** MC-5 (M22): the tray tag of one chat's message notification. */
-    fun messageTrayTag(conversationId: String): String = "message:$conversationId"
+    fun messageTrayTag(conversationId: String): String = "$MESSAGE_TRAY_TAG_PREFIX$conversationId"
+
+    /** MC-5: every message entry's tray tag starts with this, so sign-out can sweep them all ([MessageNotificationTray]). */
+    const val MESSAGE_TRAY_TAG_PREFIX = "message:"
+
+    /** MC-5: the one "New messages" entry drawn when FCM dropped message pushes it held for this device. */
+    const val MISSED_MESSAGES_TRAY_TAG = "${MESSAGE_TRAY_TAG_PREFIX}missed"
+
+    /** MC-5: true for a message entry's tray tag (one chat's, or [MISSED_MESSAGES_TRAY_TAG]). */
+    fun isMessageTrayTag(tag: String?): Boolean = tag?.startsWith(MESSAGE_TRAY_TAG_PREFIX) == true
+
+    /**
+     * MC-5: the data map Android draws when FCM tells it pushes were dropped (more than 100 waited for an offline
+     * device). A message with no chat: it opens the Messages tab, its copy is generic, and [copyFor] still applies
+     * the discreet alias. Drawn under [MISSED_MESSAGES_TRAY_TAG], so a second drop replaces it and sign-out clears it.
+     */
+    fun missedMessagesData(): Map<String, String> =
+        mapOf(
+            "kind" to "message",
+            "target" to AppDeepLinkStateHolder.TARGET_MESSAGES,
+            "title" to MISSED_MESSAGES_TITLE,
+            "body" to fallbackBody("message"),
+        )
+
+    /** MC-5: the missed-messages entry's title; says nothing about who or how many. */
+    const val MISSED_MESSAGES_TITLE = "New messages"
 
     /** The deep link for a push's data map (our own data-only push, drawn by the app). */
     fun deepLinkFor(data: Map<String, String>): PushDeepLink {
