@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 class FirebaseAdminPushNotificationSender private constructor(
     private val firebaseApp: FirebaseApp,
@@ -130,11 +131,17 @@ internal fun resolveFirebaseCredentials(
  *
  *  - [highUrgency]: high-urgency kinds get immediate/heads-up delivery; others are power-considerate.
  *  - [apnsPriority]: APNs `apns-priority` header (10 immediate, 5 throttled).
- *  - [collapseKey]: per-kind id so a burst of the same kind coalesces (APNs caps it at 64 bytes).
+ *  - [collapseKey]: the APNs collapse id (capped at 64 bytes), per kind so a burst of the same kind coalesces. MC-5
+ *    (M21): a message's is `message:<conversationId>`, so pushes from two chats no longer replace each other on iOS
+ *    (the collapse id is also the delivered notification's identifier, so one chat keeps one entry).
+ *  - [androidCollapseKey]: the FCM collapse key, or null for a non-collapsible push. FCM keeps at most four
+ *    collapse keys per device (official docs), so a key per chat would crowd out the other kinds: a message is
+ *    non-collapsible on Android instead, and the app posts it under a per-chat tray tag (M22).
  */
 internal data class PushDeliveryConfig(
     val highUrgency: Boolean,
     val collapseKey: String,
+    val androidCollapseKey: String? = collapseKey,
 ) {
     val apnsPriority: String get() = if (highUrgency) "10" else "5"
 
@@ -152,11 +159,23 @@ internal data class PushDeliveryConfig(
                 NotificationKind.PSYNC_INVITE,
             )
 
-        fun forKind(kind: String): PushDeliveryConfig =
-            PushDeliveryConfig(
-                highUrgency = kind in highUrgencyKinds,
-                collapseKey = kind.ifBlank { "notification" }.take(64),
-            )
+        /** [subjectId]: the notification row's subject; for a [NotificationKind.MESSAGE] it is the conversation. */
+        fun forKind(
+            kind: String,
+            subjectId: UUID? = null,
+        ): PushDeliveryConfig {
+            val kindKey = kind.ifBlank { "notification" }.take(APNS_COLLAPSE_ID_MAX)
+            if (kind == NotificationKind.MESSAGE && subjectId != null) {
+                return PushDeliveryConfig(
+                    highUrgency = kind in highUrgencyKinds,
+                    collapseKey = "${NotificationKind.MESSAGE}:$subjectId".take(APNS_COLLAPSE_ID_MAX),
+                    androidCollapseKey = null,
+                )
+            }
+            return PushDeliveryConfig(highUrgency = kind in highUrgencyKinds, collapseKey = kindKey)
+        }
+
+        private const val APNS_COLLAPSE_ID_MAX = 64
     }
 }
 
@@ -171,8 +190,9 @@ internal fun apnsConfigFor(
     kind: String,
     title: String,
     body: String,
+    subjectId: UUID? = null,
 ): ApnsConfig {
-    val delivery = PushDeliveryConfig.forKind(kind)
+    val delivery = PushDeliveryConfig.forKind(kind, subjectId)
     val aps =
         Aps
             .builder()
@@ -203,13 +223,14 @@ internal fun apnsConfigFor(
  * now drives APNs only. No `data` here: `android.data` replaces the top-level data rather than merging
  * with it (FCM v1), which would drop `kind` and `payload`.
  */
-internal fun androidConfigFor(kind: String): AndroidConfig {
-    val delivery = PushDeliveryConfig.forKind(kind)
-    return AndroidConfig
-        .builder()
-        .setPriority(AndroidConfig.Priority.HIGH)
-        .setCollapseKey(delivery.collapseKey)
-        .build()
+internal fun androidConfigFor(
+    kind: String,
+    subjectId: UUID? = null,
+): AndroidConfig {
+    val delivery = PushDeliveryConfig.forKind(kind, subjectId)
+    val builder = AndroidConfig.builder().setPriority(AndroidConfig.Priority.HIGH)
+    delivery.androidCollapseKey?.let(builder::setCollapseKey)
+    return builder.build()
 }
 
 /**
@@ -227,8 +248,8 @@ internal fun fcmMessageFor(
         .builder()
         .setToken(target.deviceToken)
         .putAllData(notification.toPlatformDataPayload(target))
-        .setAndroidConfig(androidConfigFor(notification.kind))
-        .setApnsConfig(apnsConfigFor(notification.kind, notification.title, notification.body))
+        .setAndroidConfig(androidConfigFor(notification.kind, notification.subjectId))
+        .setApnsConfig(apnsConfigFor(notification.kind, notification.title, notification.body, notification.subjectId))
         .build()
 
 /**
