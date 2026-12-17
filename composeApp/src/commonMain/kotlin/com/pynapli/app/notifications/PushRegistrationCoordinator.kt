@@ -16,6 +16,8 @@ class PushRegistrationCoordinator(
     private val localeProvider: () -> String?,
     private val timezoneProvider: () -> String?,
     private val notificationsAllowed: () -> Boolean = { true },
+    // MC-5: signing out sweeps the account's message notifications from the OS tray.
+    private val messageNotificationTray: MessageNotificationTray = NoOpMessageNotificationTray,
 ) {
     suspend fun syncAuthenticatedDevice(
         userId: String?,
@@ -55,9 +57,12 @@ class PushRegistrationCoordinator(
      * signing back in as the same person would match it and skip the registration, leaving the device on
      * the dead session: no pushes, safety alerts included. Forgetting it makes the next sign-in register
      * (and rebind) again. iOS has no unregister-on-logout hook yet, and Android's can fail offline.
+     * MC-5: it also clears every message notification the signed-out account left in the tray, after the store, so a
+     * push landing in between is no longer drawn (SEC-7 snapshot gate) and none survives for whoever holds the phone.
      */
     fun forgetRegistration() {
         registrationStore.clear()
+        messageNotificationTray.clearAll()
     }
 
     suspend fun unregisterCurrentDevice() {

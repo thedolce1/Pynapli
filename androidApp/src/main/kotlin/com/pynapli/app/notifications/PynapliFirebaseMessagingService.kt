@@ -23,40 +23,71 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        if (!canShowNotifications()) return
+        if (!mayDraw(message.data)) return
+        // MC-5 (M22): a message is posted under its chat's tag with one fixed id, so two chats show two entries, a
+        // chat's newer push replaces its older one, and opening the chat clears it (AndroidMessageNotificationTray).
+        val messageTag = PushNotificationRules.trayTagFor(message.data)
+        draw(
+            data = message.data,
+            messageTag = messageTag,
+            fallbackKey = message.data["notificationId"] ?: message.messageId ?: message.sentTime.toString(),
+            legacyTitle = message.notification?.title,
+            legacyBody = message.notification?.body,
+        )
+    }
+
+    /**
+     * MC-5: FCM dropped pushes it held for this device (more than 100 waited while it was offline; message pushes are
+     * non-collapsible). Which chats is unknown, so one generic "New messages" entry opens the Messages tab, under one
+     * fixed tag a second drop replaces and sign-out clears. Gated like every message push. Untested here: androidApp
+     * has no test source set; the data, tag and copy are PushNotificationRules' (PushNotificationRulesTest).
+     */
+    override fun onDeletedMessages() {
+        val data = PushNotificationRules.missedMessagesData()
+        if (!mayDraw(data)) return
+        draw(
+            data = data,
+            messageTag = PushNotificationRules.MISSED_MESSAGES_TRAY_TAG,
+            fallbackKey = PushNotificationRules.MISSED_MESSAGES_TRAY_TAG,
+        )
+    }
+
+    /** Whether a push with [data] may be drawn at all: permission, a signed-in registration, not banner-covered. */
+    private fun mayDraw(data: Map<String, String>): Boolean {
+        if (!canShowNotifications()) return false
         // SEC-7 (#6, defence in depth): only while this install holds a registration made by a signed-in
         // session. Signing out forgets it (PushRegistrationCoordinator), so a push that still reaches a
         // signed-out phone (a lost unregister, a server bug) is never drawn for whoever holds it.
-        if (AndroidPushRegistrationStore(applicationContext).currentSnapshot() == null) return
-
-        val kind = message.data["kind"]
+        if (AndroidPushRegistrationStore(applicationContext).currentSnapshot() == null) return false
         // A24: the in-app banner already announces social and Activity pushes while the app is in front
         // (but not in the first seconds after a resume, when the banner stays quiet).
-        val suppress =
-            PushNotificationRules.suppressWhileForeground(
-                kind = kind,
-                foregroundSinceMillis = AppForegroundSignal.foregroundSinceElapsedMillis,
-                nowMillis = SystemClock.elapsedRealtime(),
-                data = message.data,
-            )
-        if (suppress) return
+        return !PushNotificationRules.suppressWhileForeground(
+            kind = data["kind"],
+            foregroundSinceMillis = AppForegroundSignal.foregroundSinceElapsedMillis,
+            nowMillis = SystemClock.elapsedRealtime(),
+            data = data,
+        )
+    }
 
+    private fun draw(
+        data: Map<String, String>,
+        messageTag: String?,
+        fallbackKey: String,
+        legacyTitle: String? = null,
+        legacyBody: String? = null,
+    ) {
+        val kind = data["kind"]
         val notificationManager = getSystemService(NotificationManager::class.java)
         PynapliNotificationChannels.ensure(this)
 
         val launchIntent =
             PynapliNotificationDeepLinks.intentForNotification(
                 context = this,
-                data = message.data,
+                data = data,
             )
-        // MC-5 (M22): a message is posted under its chat's tag with one fixed id, so two chats show two entries, a
-        // chat's newer push replaces its older one, and opening the chat clears it (AndroidMessageNotificationTray).
-        val messageTag = PushNotificationRules.trayTagFor(message.data)
         // A PendingIntent's identity ignores extras, so each chat keeps its own request code: one shared code would
         // make every message entry open the last chat.
-        val requestCode =
-            (messageTag ?: message.data["notificationId"] ?: message.messageId ?: message.sentTime.toString())
-                .hashCode()
+        val requestCode = (messageTag ?: fallbackKey).hashCode()
         val pendingIntent =
             PendingIntent.getActivity(
                 this,
@@ -68,9 +99,9 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
         val discreetLabel = discreetAliasLabel()
         val copy =
             PushNotificationRules.copyFor(
-                data = message.data,
-                legacyTitle = message.notification?.title,
-                legacyBody = message.notification?.body,
+                data = data,
+                legacyTitle = legacyTitle,
+                legacyBody = legacyBody,
                 discreetLabel = discreetLabel,
             )
         val builder =

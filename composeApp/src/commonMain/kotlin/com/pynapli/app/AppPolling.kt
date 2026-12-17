@@ -26,3 +26,22 @@ internal suspend fun pollWhile(
             }
         }
 }
+
+/**
+ * MC-5 (P6): runs [action] every interval [intervals] currently gives, and not at all while it gives null (the app
+ * hidden). A new interval restarts the wait. Runs until cancelled.
+ */
+internal suspend fun pollEvery(
+    intervals: Flow<Long?>,
+    action: suspend () -> Unit,
+) {
+    intervals
+        .distinctUntilChanged()
+        .collectLatest { intervalMillis ->
+            if (intervalMillis == null) return@collectLatest
+            while (true) {
+                delay(intervalMillis)
+                action()
+            }
+        }
+}

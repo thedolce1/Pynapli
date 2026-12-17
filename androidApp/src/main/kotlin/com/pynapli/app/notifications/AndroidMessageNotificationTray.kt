@@ -18,6 +18,16 @@ class AndroidMessageNotificationTray(
         runCatching { manager.cancel(PushNotificationRules.messageTrayTag(conversationId), MESSAGE_TRAY_ID) }
     }
 
+    /** MC-5: cancels every active message entry (tag `message:*`), and nothing of the other kinds. */
+    override fun clearAll() {
+        val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            manager.activeNotifications
+                .filter { PushNotificationRules.isMessageTrayTag(it.tag) }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+    }
+
     companion object {
         /** The id every per-chat message notification is posted with; the tag tells the chats apart. */
         const val MESSAGE_TRAY_ID = 7_301

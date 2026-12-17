@@ -12,11 +12,14 @@ import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationListResponseDto
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
 import com.pynapli.shared.network.dto.MessageDeltaDto
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,9 +27,10 @@ import kotlin.test.assertTrue
 
 class MessagesRealtimeCoordinatorTest {
     /**
-     * MC-5 (P6): with the inbox and open-chat polls gone while the socket is up, the mobile shells' background stop and
-     * foreground restart of the stream must still refetch: the stream client only refetches on a reconnect inside one
-     * run, and the resume refresh skips a quick return inside its throttle. The socket state gates the polls.
+     * MC-5 (P6): with the inbox and open-chat polls only a slow safety net while the socket is up, the mobile shells'
+     * background stop and foreground restart of the stream must still refetch: the stream client only refetches on a
+     * reconnect inside one run, and the resume refresh skips a quick return inside its throttle. The socket state sets
+     * the polls' cadence.
      */
     @Test
     fun aRestartedStreamRefetchesOnItsFirstSocketAndTracksTheSocket() =
@@ -45,13 +49,13 @@ class MessagesRealtimeCoordinatorTest {
             val firstRun = backgroundScope.launch { coordinator.run() }
             factory.awaitSession(0)
             runCurrent()
-            assertTrue(inbox.realtimeConnected.value, "socket up: the polls stop")
+            assertTrue(inbox.realtimeConnected.value, "socket up: the polls slow down")
             assertEquals(0, repository.listCalls, "the very first socket: the app's own load covers it")
 
             // The app goes to the background (the shell cancels the realtime jobs).
             firstRun.cancel()
             runCurrent()
-            assertFalse(inbox.realtimeConnected.value, "socket down: the polls may run")
+            assertFalse(inbox.realtimeConnected.value, "socket down: the polls run fast")
 
             // Back in front within the resume throttle: the new run's first socket refetches, quietly.
             val secondRun = backgroundScope.launch { coordinator.run() }
@@ -61,6 +65,53 @@ class MessagesRealtimeCoordinatorTest {
             assertEquals(1, repository.listCalls, "what came in while away is fetched")
             assertFalse(inbox.state.value.announceUnread, "quiet: the push already told them")
             secondRun.cancel()
+        }
+
+    /**
+     * MC-5: a shell restart cancels the old run and starts the new one at once. The old run's socket may still look up
+     * while the new one connects, and may end after it: neither the old "up" nor the old "down" moves the flag, and the
+     * new run's catch-up refetch waits for its own socket.
+     */
+    @Test
+    fun anOverlappingOldRunNeverMovesTheNewRunsSocketFlag() =
+        runTest {
+            val repository = CountingMessagesRepository()
+            val inbox = MessagesStateHolder(repository)
+            val factory = MessageSessionFactory(stubbornSessions = true)
+            val client =
+                JsonStreamClient(
+                    deserializer = MessageDeltaDto.serializer(),
+                    sessionFactory = factory,
+                    tokenProvider = StaticAccessTokenProvider("token"),
+                )
+            val coordinator = MessagesRealtimeCoordinator(client, inbox, ConversationStateHolder(SampleConversationRepository()))
+
+            val oldRun = backgroundScope.launch { coordinator.run() }
+            factory.awaitSession(0)
+            runCurrent()
+            assertTrue(inbox.realtimeConnected.value)
+
+            // The restart: the old socket ignores the cancel for now, and the new socket's connect is held.
+            oldRun.cancel()
+            factory.holdNextConnect()
+            val newRun = backgroundScope.launch { coordinator.run() }
+            runCurrent()
+            assertFalse(inbox.realtimeConnected.value, "the old run's socket is not this run's")
+            assertEquals(0, repository.listCalls, "no catch-up refetch before this run's own socket")
+
+            factory.releaseConnect()
+            factory.awaitSession(1)
+            runCurrent()
+            assertTrue(inbox.realtimeConnected.value)
+            assertEquals(1, repository.listCalls, "the catch-up refetch runs on this run's first socket")
+
+            // The old socket ends at last: its "down" and its finally belong to a run that is no longer current.
+            factory.sessions[0].end()
+            runCurrent()
+            assertTrue(oldRun.isCompleted)
+            assertTrue(inbox.realtimeConnected.value, "the live socket stays up")
+            newRun.cancel()
+            factory.sessions[1].end()
         }
 }
 
@@ -83,22 +134,49 @@ private class CountingMessagesRepository : MessagesRepository {
     ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Failure(AppError("UNUSED", "Unused."))
 }
 
-private class MessageSessionFactory : StreamSessionFactory {
+private class MessageSessionFactory(
+    private val stubbornSessions: Boolean = false,
+) : StreamSessionFactory {
     val sessions = mutableListOf<IdleMessageSession>()
+    private var heldConnect: CompletableDeferred<Unit>? = null
 
-    override suspend fun connect(token: String): StreamSession = IdleMessageSession().also { sessions += it }
+    override suspend fun connect(token: String): StreamSession {
+        heldConnect?.await()
+        return IdleMessageSession(stubborn = stubbornSessions).also { sessions += it }
+    }
+
+    fun holdNextConnect() {
+        heldConnect = CompletableDeferred()
+    }
+
+    fun releaseConnect() {
+        heldConnect?.complete(Unit)
+        heldConnect = null
+    }
 
     suspend fun awaitSession(index: Int) {
         while (sessions.size <= index) delay(5)
     }
 }
 
-private class IdleMessageSession : StreamSession {
+/** [stubborn]: the receive ignores a cancel (a socket still open while its run is torn down) until [end]. */
+private class IdleMessageSession(
+    private val stubborn: Boolean = false,
+) : StreamSession {
     private val incoming = Channel<String>(Channel.UNLIMITED)
 
     override suspend fun send(text: String) = Unit
 
-    override suspend fun receiveText(): String? = incoming.receiveCatching().getOrNull()
+    override suspend fun receiveText(): String? =
+        if (stubborn) {
+            withContext(NonCancellable) { incoming.receiveCatching().getOrNull() }
+        } else {
+            incoming.receiveCatching().getOrNull()
+        }
+
+    fun end() {
+        incoming.close()
+    }
 
     override suspend fun close() {
         incoming.close()

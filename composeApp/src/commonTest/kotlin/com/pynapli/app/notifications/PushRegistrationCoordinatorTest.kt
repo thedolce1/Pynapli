@@ -151,10 +151,29 @@ class PushRegistrationCoordinatorTest {
             assertEquals(2, repository.registered.size)
         }
 
+    /** MC-5: signing out sweeps the account's message notifications from the tray, after the registration is gone. */
+    @Test
+    fun signingOutClearsEveryMessageNotification() =
+        runTest {
+            val store = InMemoryPushRegistrationStore()
+            val tray = RecordingMessageNotificationTray(store)
+            val coordinator = coordinator(repository = FakePushDeviceRegistrationRepository(), store = store, tray = tray)
+
+            coordinator.syncAuthenticatedDevice("user-1", AppSettings())
+            assertEquals(0, tray.clearAllCalls, "signed in: the tray keeps its entries")
+
+            coordinator.forgetRegistration()
+
+            assertEquals(1, tray.clearAllCalls)
+            assertEquals(false, tray.registeredAtClearAll, "the store clears first, so nothing is drawn in between")
+            assertEquals(emptyList<String>(), tray.cleared, "a sweep, not one chat")
+        }
+
     private fun coordinator(
         tokenProvider: PushTokenProvider = StaticPushTokenProvider("local-dev-token-1234567890"),
         repository: FakePushDeviceRegistrationRepository,
         store: InMemoryPushRegistrationStore,
+        tray: MessageNotificationTray = NoOpMessageNotificationTray,
     ): PushRegistrationCoordinator =
         PushRegistrationCoordinator(
             tokenProvider = tokenProvider,
@@ -164,7 +183,25 @@ class PushRegistrationCoordinatorTest {
             appVersion = "0.1.0",
             localeProvider = { "en-CA" },
             timezoneProvider = { "America/Toronto" },
+            messageNotificationTray = tray,
         )
+}
+
+private class RecordingMessageNotificationTray(
+    private val store: PushRegistrationStore,
+) : MessageNotificationTray {
+    val cleared = mutableListOf<String>()
+    var clearAllCalls = 0
+    var registeredAtClearAll: Boolean? = null
+
+    override fun clear(conversationId: String) {
+        cleared += conversationId
+    }
+
+    override fun clearAll() {
+        clearAllCalls += 1
+        registeredAtClearAll = store.currentSnapshot() != null
+    }
 }
 
 private class StaticPushTokenProvider(

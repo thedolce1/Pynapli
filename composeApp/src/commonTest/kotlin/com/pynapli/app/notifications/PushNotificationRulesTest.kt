@@ -190,6 +190,32 @@ class PushNotificationRulesTest {
     }
 
     @Test
+    fun droppedPushesDrawOneDiscreetMissedMessagesEntry() {
+        // MC-5: FCM dropped the message pushes it held; one generic entry under a fixed message tag opens Messages.
+        val data = PushNotificationRules.missedMessagesData()
+        val link = PushNotificationRules.deepLinkFor(data)
+        assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)
+        assertNull(link.conversationId)
+        assertEquals("message:missed", PushNotificationRules.MISSED_MESSAGES_TRAY_TAG)
+        assertTrue(PushNotificationRules.isMessageTrayTag(PushNotificationRules.MISSED_MESSAGES_TRAY_TAG))
+        assertEquals(PushCopy(title = "New messages", body = "Open messages"), PushNotificationRules.copyFor(data))
+        // Under the discreet launcher alias it says nothing about the app.
+        assertEquals(
+            PushCopy(title = "Calculator", body = PushNotificationRules.DISCREET_BODY),
+            PushNotificationRules.copyFor(data, discreetLabel = "Calculator"),
+        )
+        // The in-app banner covers messages, so it is skipped in the foreground like any message push.
+        assertTrue(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = 0, nowMillis = 60_000))
+    }
+
+    @Test
+    fun signOutSweepsEveryMessageTagAndNothingElse() {
+        assertTrue(PushNotificationRules.isMessageTrayTag(PushNotificationRules.messageTrayTag("chat-a")))
+        assertFalse(PushNotificationRules.isMessageTrayTag(null))
+        assertFalse(PushNotificationRules.isMessageTrayTag("pynapli.safety_self"))
+    }
+
+    @Test
     fun aMatchAlwaysOpensMessagesEvenWithAnOldActivityTarget() {
         val link = PushNotificationRules.deepLinkFor(mapOf("kind" to "match", "payload" to """{"target":"activity","activityTab":"matches"}"""))
         assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)

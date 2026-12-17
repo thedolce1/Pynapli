@@ -753,7 +753,9 @@ No FCM message has a top-level `notification` block.
 
 - **Android:** data-only, `android.priority = high` for every kind, `android.collapse_key` = kind, except a
   `message`, which is non-collapsible (MC-5, M21: FCM keeps at most four collapse keys per device; the app posts it
-  under the tray tag `message:<conversationId>`, so one chat keeps one entry and opening it clears it). The
+  under the tray tag `message:<conversationId>`, so one chat keeps one entry and opening it clears it). A `message`
+  push also has `android.ttl` = 4 hours (MC-5): FCM drops every stored non-collapsible push past 100 for an offline
+  device, so stale message pushes expire first; other kinds keep FCM's default TTL. The
   data map above plus `title` and `body` (the privacy-safe copy from the notification row), which
   `PynapliFirebaseMessagingService` draws. There is no `android.data`, because it would replace the
   top-level map.

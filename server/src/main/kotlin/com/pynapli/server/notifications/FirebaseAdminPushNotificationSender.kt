@@ -137,11 +137,16 @@ internal fun resolveFirebaseCredentials(
  *  - [androidCollapseKey]: the FCM collapse key, or null for a non-collapsible push. FCM keeps at most four
  *    collapse keys per device (official docs), so a key per chat would crowd out the other kinds: a message is
  *    non-collapsible on Android instead, and the app posts it under a per-chat tray tag (M22).
+ *  - [androidTtlMillis]: the FCM Android time to live, or null for FCM's default (4 weeks). MC-5: a message's is
+ *    [MESSAGE_ANDROID_TTL_MILLIS]. FCM stores at most 100 non-collapsible messages for an offline device and drops them
+ *    all past that, so stale message pushes expire before they pile up (the app shows one "New messages" entry when
+ *    FCM still drops some: PynapliFirebaseMessagingService.onDeletedMessages).
  */
 internal data class PushDeliveryConfig(
     val highUrgency: Boolean,
     val collapseKey: String,
     val androidCollapseKey: String? = collapseKey,
+    val androidTtlMillis: Long? = null,
 ) {
     val apnsPriority: String get() = if (highUrgency) "10" else "5"
 
@@ -165,15 +170,20 @@ internal data class PushDeliveryConfig(
             subjectId: UUID? = null,
         ): PushDeliveryConfig {
             val kindKey = kind.ifBlank { "notification" }.take(APNS_COLLAPSE_ID_MAX)
+            val ttl = if (kind == NotificationKind.MESSAGE) MESSAGE_ANDROID_TTL_MILLIS else null
             if (kind == NotificationKind.MESSAGE && subjectId != null) {
                 return PushDeliveryConfig(
                     highUrgency = kind in highUrgencyKinds,
                     collapseKey = "${NotificationKind.MESSAGE}:$subjectId".take(APNS_COLLAPSE_ID_MAX),
                     androidCollapseKey = null,
+                    androidTtlMillis = ttl,
                 )
             }
-            return PushDeliveryConfig(highUrgency = kind in highUrgencyKinds, collapseKey = kindKey)
+            return PushDeliveryConfig(highUrgency = kind in highUrgencyKinds, collapseKey = kindKey, androidTtlMillis = ttl)
         }
+
+        /** MC-5: a message push older than this is stale (the inbox has it), so FCM drops it rather than store it. */
+        const val MESSAGE_ANDROID_TTL_MILLIS: Long = 4 * 60 * 60 * 1_000L
 
         private const val APNS_COLLAPSE_ID_MAX = 64
     }
@@ -230,6 +240,8 @@ internal fun androidConfigFor(
     val delivery = PushDeliveryConfig.forKind(kind, subjectId)
     val builder = AndroidConfig.builder().setPriority(AndroidConfig.Priority.HIGH)
     delivery.androidCollapseKey?.let(builder::setCollapseKey)
+    // AndroidConfig.Builder.setTtl takes milliseconds.
+    delivery.androidTtlMillis?.let(builder::setTtl)
     return builder.build()
 }
 
