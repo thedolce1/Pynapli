@@ -43,7 +43,7 @@ class MessagesStateHolder(
     private val _state = MutableStateFlow(MessagesUiState())
     val state: StateFlow<MessagesUiState> = _state.asStateFlow()
 
-    // MC-5 (P6): true while the message socket is open. The inbox and open-chat polls run only while it is down.
+    // MC-5 (P6): true while the message socket is open. The inbox and open-chat polls slow to a safety net while it is up.
     private val _realtimeConnected = MutableStateFlow(false)
     val realtimeConnected: StateFlow<Boolean> = _realtimeConnected.asStateFlow()
 

@@ -111,6 +111,7 @@ class MessagesRealtimeCoordinatorTest {
             assertTrue(oldRun.isCompleted)
             assertTrue(inbox.realtimeConnected.value, "the live socket stays up")
             newRun.cancel()
+            factory.sessions[1].end()
         }
 }
 
