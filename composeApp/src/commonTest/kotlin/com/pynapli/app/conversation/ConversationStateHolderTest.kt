@@ -924,6 +924,158 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun deltaDuringSendRunsTrailingRefresh() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Hi", messageId = "m-sent")))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val fetchesAfterOpen = repository.detailRequests.size
+
+            stateHolder.updateDraft("Hi")
+            val sending = async { stateHolder.sendDraft() }
+            runCurrent()
+            assertTrue(stateHolder.state.value.isSending)
+            // MC-5 (M23): their reply's delta lands while the send is in flight.
+            repository.detailMessage = message(senderUserId = "target", body = "Reply", messageId = "m-reply")
+            stateHolder.refreshOpenConversationIfConversationId("conversation-1")
+            assertEquals(fetchesAfterOpen, repository.detailRequests.size, "nothing is fetched mid-send")
+
+            sendHold.complete(Unit)
+            sending.await()
+
+            assertEquals(fetchesAfterOpen + 1, repository.detailRequests.size, "one trailing refetch once the send ends")
+            val ids =
+                stateHolder.state.value.detail
+                    ?.messages
+                    ?.map { it.messageId }
+                    .orEmpty()
+            assertTrue("m-reply" in ids, "the reply that came in during the send shows")
+            assertTrue("m-sent" in ids)
+        }
+
+    @Test
+    fun aQueuedReadReceiptAloneNeverPostsAReadMark() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Hi", messageId = "m-sent")))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val readMarksAfterOpen = repository.readMarks.size
+
+            stateHolder.updateDraft("Hi")
+            val sending = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.refreshOpenConversationIfConversationId("conversation-1", markRead = false)
+            sendHold.complete(Unit)
+            sending.await()
+
+            // M1: the trailing refetch of a MESSAGE_READ answers with no read mark of its own.
+            assertEquals(readMarksAfterOpen, repository.readMarks.size)
+        }
+
+    @Test
+    fun nonOverlappingRefreshReplacesDetail() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.detailNextCursor = "cursor-old"
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertEquals(
+                "cursor-old",
+                stateHolder.state.value.detail
+                    ?.nextCursor,
+            )
+
+            // MC-5 (M26): more than a page came in while away: the fresh newest page shares nothing with the thread.
+            repository.detailMessages =
+                listOf(
+                    message(senderUserId = "target", body = "Sixty", messageId = "m-60"),
+                    message(senderUserId = "target", body = "Sixty-one", messageId = "m-61"),
+                )
+            repository.detailNextCursor = "cursor-59"
+            stateHolder.refreshOpenConversation()
+
+            val detail = stateHolder.state.value.detail
+            assertEquals(listOf("m-60", "m-61"), detail?.messages?.map { it.messageId }, "the fresh page replaces the thread")
+            assertEquals("cursor-59", detail?.nextCursor, "scrolling up loads the messages in between")
+        }
+
+    @Test
+    fun overlappingRefreshStillMergesAndKeepsTheOlderCursor() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.detailNextCursor = "cursor-old"
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            repository.detailMessages =
+                listOf(
+                    message(senderUserId = "viewer"),
+                    message(senderUserId = "target", body = "Next", messageId = "message-2"),
+                )
+            repository.detailNextCursor = "cursor-newer"
+            stateHolder.refreshOpenConversation()
+
+            val detail = stateHolder.state.value.detail
+            assertEquals(listOf("message-1", "message-2"), detail?.messages?.map { it.messageId })
+            assertEquals("cursor-old", detail?.nextCursor)
+        }
+
+    @Test
+    fun staleOpenResultIgnored() =
+        runTest {
+            val staleHold = CompletableDeferred<Unit>()
+            val repository = FakeConversationRepository().apply { detailHolds["conversation-z"] = staleHold }
+            val stateHolder = ConversationStateHolder(repository)
+            // MC-5 (M27): tap chat Z (slow), then chat 1 before Z answers.
+            val staleOpen = async { stateHolder.openConversationById("conversation-z", viewerUserId = "viewer") }
+            runCurrent()
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            staleHold.complete(Unit)
+            staleOpen.await()
+
+            assertEquals(
+                "conversation-1",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+                "Z's late answer never shows",
+            )
+            assertEquals(listOf("conversation-1"), repository.readMarks, "and Z is never marked read")
+        }
+
+    @Test
+    fun aRefetchThatLandsAfterAnotherChatOpenedMarksNothingRead() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val refreshHold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = refreshHold
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+
+            // MC-5 (M27): chat 1's refetch is slow; chat 2 opens before it answers.
+            val refreshing = async { stateHolder.refreshOpenConversation() }
+            runCurrent()
+            stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
+            refreshHold.complete(Unit)
+            refreshing.await()
+
+            assertEquals(listOf("conversation-1", "conversation-2"), repository.readMarks, "chat 1 is not marked read again")
+            assertEquals(
+                "conversation-2",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+        }
+
+    @Test
     fun typingStartedAddsAndExpiresParticipantForOpenConversation() =
         runTest {
             val repository = FakeConversationRepository()
@@ -934,7 +1086,6 @@ class ConversationStateHolderTest {
                 conversationId = "conversation-1",
                 actorUserId = "target",
                 actorDisplayName = "Maya",
-                expiresAt = "2026-05-22T18:00:06Z",
             )
 
             assertEquals(
@@ -959,13 +1110,11 @@ class ConversationStateHolderTest {
                 conversationId = "other-conversation",
                 actorUserId = "target",
                 actorDisplayName = "Maya",
-                expiresAt = null,
             )
             stateHolder.applyTypingStarted(
                 conversationId = "conversation-1",
                 actorUserId = "viewer",
                 actorDisplayName = "You",
-                expiresAt = null,
             )
 
             assertEquals(emptyList(), stateHolder.state.value.typingParticipants)
@@ -1525,6 +1674,9 @@ private class FakeConversationRepository(
     // Records the idempotency key passed to each sendMessage call (in order). When [sendResults] is
     // non-empty, successive calls consume it; otherwise sendMessage returns the default failure.
     val sendIdempotencyKeys = mutableListOf<String?>()
+
+    // MC-5 (M23): when set, a send waits for it (a reply lands while the send is in flight).
+    var sendHold: CompletableDeferred<Unit>? = null
     val sendResults = ArrayDeque<AppResult<MessageDto>>()
 
     val createdDirectTargets = mutableListOf<Pair<String, String>>()
@@ -1551,13 +1703,19 @@ private class FakeConversationRepository(
         detailRequests += conversationId
         detailHolds[conversationId]?.await()
         detailError?.let { return AppResult.Failure(it) }
+        val page = detailMessages ?: listOf(detailMessage)
         return AppResult.Success(
             ConversationDetailDto(
-                conversation = detailConversationFor(conversationId).copy(lastMessage = detailMessage),
-                messages = listOf(detailMessage),
+                conversation = detailConversationFor(conversationId).copy(lastMessage = page.last()),
+                messages = page,
+                nextCursor = detailNextCursor,
             ),
         )
     }
+
+    // MC-5 (M26): when set, the thread fetch answers this page (newest last) and cursor instead of [detailMessage].
+    var detailMessages: List<MessageDto>? = null
+    var detailNextCursor: String? = null
 
     val readMarks = mutableListOf<String>()
 
@@ -1574,6 +1732,7 @@ private class FakeConversationRepository(
         clientIdempotencyKey: String?,
     ): AppResult<MessageDto> {
         sendIdempotencyKeys += clientIdempotencyKey
+        sendHold?.await()
         return if (sendResults.isNotEmpty()) sendResults.removeFirst() else AppResult.Failure(AppError("UNUSED", "Unused."))
     }
 

@@ -172,14 +172,23 @@ class ConversationStateHolder(
     /**
      * Refetches the open chat and marks it read. [markRead] false (MC-4, M1) only refetches: the answer to a
      * MESSAGE_READ, which must never post a read mark of its own. Skipped while the app is hidden (M9). A chat the
-     * server no longer serves (blocked, unmatched, left) closes and leaves the inbox (M11).
+     * server no longer serves (blocked, unmatched, left) closes and leaves the inbox (M11). Asked while an open, a send
+     * or an older-page load is in flight, it runs once that ends (MC-5, M23): the in-flight fetch may predate the delta.
      */
     suspend fun refreshOpenConversation(
         silent: Boolean = true,
         markRead: Boolean = true,
     ) {
         val current = state.value
-        if (!current.visible || current.isOpening || current.isSending || current.isLoadingOlder) return
+        if (!current.visible) return
+        if (current.isOpening || current.isSending || current.isLoadingOlder) {
+            if (current.detail != null || current.isOpening) {
+                refreshQueued = true
+                // A queued MESSAGE_READ alone never posts a read mark of its own (M1); any other delta does.
+                queuedMarkRead = queuedMarkRead || markRead
+            }
+            return
+        }
         val conversationId = current.detail?.conversation?.conversationId ?: return
         if (!appVisible()) {
             refetchSkippedWhileHidden = true
@@ -189,6 +198,13 @@ class ConversationStateHolder(
 
         when (val result = repository.getConversationDetail(conversationId)) {
             is AppResult.Success -> {
+                // MC-5 (M27): the chat closed or another opened while this fetch ran: never mark the old one read.
+                if (stateAccess.current.detail
+                        ?.conversation
+                        ?.conversationId != conversationId
+                ) {
+                    return
+                }
                 val detail =
                     if (markRead) {
                         result.value.withReadConversation(repository, onConversationRead)
@@ -223,6 +239,23 @@ class ConversationStateHolder(
     // MC-4 (M9): a refetch was skipped because the app was hidden; [catchUpAfterHidden] owes it on return.
     private var refetchSkippedWhileHidden = false
 
+    // MC-5 (M23): a refetch asked for while the chat was busy (opening, sending, loading older), run once it is not.
+    // The read-mark flags OR together, like MessagesStateHolder's queued refresh.
+    private var refreshQueued = false
+    private var queuedMarkRead = false
+
+    // MC-5 (M23): the chat an open by id is fetching, so a delta for it queues a refetch before its detail is there.
+    private var openingConversationId: String? = null
+
+    /** MC-5 (M23): the refetch a busy chat put off, if any. Re-queues itself if the chat is still busy. */
+    private suspend fun runQueuedRefresh() {
+        if (!refreshQueued) return
+        val markRead = queuedMarkRead
+        refreshQueued = false
+        queuedMarkRead = false
+        refreshOpenConversation(markRead = markRead)
+    }
+
     /**
      * MC-4 (M9): the app is visible again. When a refetch was skipped while it was hidden, the open chat refetches and
      * marks read now, whatever the resume throttle decides (a quick web tab switch never gets a resume refresh).
@@ -238,10 +271,9 @@ class ConversationStateHolder(
         conversationId: String,
         markRead: Boolean = true,
     ) {
-        if (state.value.detail
-                ?.conversation
-                ?.conversationId == conversationId
-        ) {
+        val current = state.value
+        val openId = current.detail?.conversation?.conversationId
+        if (openId == conversationId || (openId == null && current.isOpening && openingConversationId == conversationId)) {
             refreshOpenConversation(markRead = markRead)
         }
     }
@@ -326,6 +358,7 @@ class ConversationStateHolder(
                 }
             }
         }
+        runQueuedRefresh()
     }
 
     fun updateDraft(value: String) = messageActions.updateDraft(value)
@@ -341,8 +374,7 @@ class ConversationStateHolder(
         conversationId: String,
         actorUserId: String?,
         actorDisplayName: String?,
-        expiresAt: String?,
-    ) = typingCoordinator.applyTypingStarted(conversationId, actorUserId, actorDisplayName, expiresAt)
+    ) = typingCoordinator.applyTypingStarted(conversationId, actorUserId, actorDisplayName)
 
     fun applyTypingStopped(
         conversationId: String,
@@ -480,7 +512,10 @@ class ConversationStateHolder(
 
     suspend fun takeBackMetInPerson() = metInPersonActions.takeBack()
 
-    suspend fun sendDraft() = messageActions.sendDraft()
+    suspend fun sendDraft() {
+        messageActions.sendDraft()
+        runQueuedRefresh()
+    }
 
     suspend fun sendPhoto(media: PickedMediaForUpload) = messageActions.sendPhoto(media)
 
@@ -521,6 +556,9 @@ class ConversationStateHolder(
     private fun startConversation(fresh: ConversationUiState) {
         openGeneration++
         refetchSkippedWhileHidden = false
+        refreshQueued = false
+        queuedMarkRead = false
+        openingConversationId = null
         viewOnceActions.close()
         stateAccess.set(fresh)
     }
@@ -529,6 +567,7 @@ class ConversationStateHolder(
         conversationId: String,
         viewerUserId: String?,
     ) {
+        openingConversationId = conversationId
         openWithResult(
             resultProvider = { repository.getConversationDetail(conversationId) },
             titleForDetail = { detail, _ -> detail.conversation.titleFor(viewerUserId) },
@@ -563,6 +602,7 @@ class ConversationStateHolder(
                         errorMessage = null,
                     )
                 }
+                runQueuedRefresh()
             }
 
             is AppResult.Failure -> {

@@ -116,8 +116,7 @@ internal fun <D, Dto> Route.recipientStream(
         val emitterJob =
             launch {
                 deltas
-                    .buffer(RealtimeFanout.PER_CONNECTION_BUFFER, BufferOverflow.DROP_OLDEST)
-                    .filter { delta -> recipientOf(delta) == viewerId }
+                    .forRecipient(viewerId, recipientOf)
                     .collect { delta ->
                         runCatching {
                             send(streamJson.encodeToString(dtoSerializer, toDto(delta)))
@@ -138,3 +137,15 @@ internal fun <D, Dto> Route.recipientStream(
         }
     }
 }
+
+/**
+ * The deltas one socket sends: only the viewer's own, through its own bounded buffer. MC-5 (M24): filtered first,
+ * then buffered, so a socket that falls behind drops only its own oldest deltas, never its own because other people's
+ * traffic filled the buffer. Shared by the message, activity and psync streams.
+ */
+internal fun <D> Flow<D>.forRecipient(
+    viewerId: UUID,
+    recipientOf: (D) -> UUID,
+): Flow<D> =
+    filter { delta -> recipientOf(delta) == viewerId }
+        .buffer(RealtimeFanout.PER_CONNECTION_BUFFER, BufferOverflow.DROP_OLDEST)

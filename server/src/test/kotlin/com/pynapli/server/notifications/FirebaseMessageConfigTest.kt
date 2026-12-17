@@ -1,8 +1,11 @@
 package com.pynapli.server.notifications
 
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -40,6 +43,44 @@ class FirebaseMessageConfigTest {
     fun collapseKeyIsTheKindAndFallsBackForBlank() {
         assertEquals(NotificationKind.MESSAGE, PushDeliveryConfig.forKind(NotificationKind.MESSAGE).collapseKey)
         assertEquals("notification", PushDeliveryConfig.forKind("").collapseKey)
+    }
+
+    @Test
+    fun messageCollapseIdIsPerConversation() {
+        val chatA = UUID.fromString("00000000-0000-0000-0000-00000000000a")
+        val chatB = UUID.fromString("00000000-0000-0000-0000-00000000000b")
+        val a = PushDeliveryConfig.forKind(NotificationKind.MESSAGE, subjectId = chatA)
+        val b = PushDeliveryConfig.forKind(NotificationKind.MESSAGE, subjectId = chatB)
+
+        // MC-5 (M21): two chats never replace each other's push; one chat's pushes still coalesce on iOS.
+        assertEquals("message:$chatA", a.collapseKey)
+        assertNotEquals(a.collapseKey, b.collapseKey)
+        assertTrue(a.collapseKey.length <= 64)
+        assertTrue(a.highUrgency)
+        // FCM keeps at most four collapse keys per device, so a message is non-collapsible on Android.
+        assertNull(a.androidCollapseKey)
+        // Every other kind keeps its kind key on both platforms.
+        val flirt = PushDeliveryConfig.forKind(NotificationKind.FLIRT, subjectId = chatA)
+        assertEquals(NotificationKind.FLIRT, flirt.collapseKey)
+        assertEquals(NotificationKind.FLIRT, flirt.androidCollapseKey)
+        androidConfigFor(NotificationKind.MESSAGE, chatA)
+        apnsConfigFor(NotificationKind.MESSAGE, title = "New message", body = "Open messages", subjectId = chatA)
+    }
+
+    @Test
+    fun messagePushesExpireOnAndroidAfterFourHours() {
+        val chat = UUID.fromString("00000000-0000-0000-0000-00000000000a")
+        // MC-5: FCM drops every stored non-collapsible push past 100 for an offline device, so a message expires first.
+        assertEquals(4 * 60 * 60 * 1_000L, PushDeliveryConfig.MESSAGE_ANDROID_TTL_MILLIS)
+        assertEquals(
+            PushDeliveryConfig.MESSAGE_ANDROID_TTL_MILLIS,
+            PushDeliveryConfig.forKind(NotificationKind.MESSAGE, subjectId = chat).androidTtlMillis,
+        )
+        assertEquals(PushDeliveryConfig.MESSAGE_ANDROID_TTL_MILLIS, PushDeliveryConfig.forKind(NotificationKind.MESSAGE).androidTtlMillis)
+        // Every other kind keeps FCM's default.
+        assertNull(PushDeliveryConfig.forKind(NotificationKind.FLIRT, subjectId = chat).androidTtlMillis)
+        assertNull(PushDeliveryConfig.forKind(NotificationKind.SYSTEM_SAFETY).androidTtlMillis)
+        androidConfigFor(NotificationKind.MESSAGE, chat)
     }
 
     @Test

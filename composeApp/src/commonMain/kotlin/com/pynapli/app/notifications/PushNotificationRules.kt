@@ -88,6 +88,7 @@ object PushNotificationRules {
      * [nowMillis] is the same monotonic clock now (Android: SystemClock.elapsedRealtime). Within
      * [FOREGROUND_GRACE_MILLIS] of that resume the push still draws. [data] is the push's raw data map; it
      * matters only for [rowFlaggedKinds], which are skipped only when its `payload` JSON carries [REQUESTS_ROW_KEY].
+     * MC-5: the [MISSED_NOTIFICATIONS_KIND] entry is skipped the same way: the app in front refetches every surface.
      */
     fun suppressWhileForeground(
         kind: String?,
@@ -97,7 +98,14 @@ object PushNotificationRules {
     ): Boolean =
         foregroundSinceMillis != null &&
             nowMillis - foregroundSinceMillis >= FOREGROUND_GRACE_MILLIS &&
-            kind in bannerCoveredKinds &&
+            (kind == MISSED_NOTIFICATIONS_KIND || bannerCovers(kind, data))
+
+    /** A24: the in-app banner announces a push of [kind]; a [rowFlaggedKinds] one only when its Requests row exists. */
+    private fun bannerCovers(
+        kind: String?,
+        data: Map<String, String>,
+    ): Boolean =
+        kind in bannerCoveredKinds &&
             (kind !in rowFlaggedKinds || data["payload"].orEmpty().toJsonMap()[REQUESTS_ROW_KEY] == "true")
 
     fun isSafetyKind(kind: String?): Boolean = kind in safetyKinds
@@ -138,6 +146,49 @@ object PushNotificationRules {
             "system_safety" -> "Safety update. Tap to open."
             else -> null
         }
+
+    /**
+     * MC-5 (M22): the tray tag a drawn push is posted under, or null for the push's own entry. A message is tagged per
+     * chat ([messageTrayTag]), so two chats show two entries, a chat's newer push replaces its older one, and opening
+     * the chat clears it ([MessageNotificationTray]). A message without a chat id keeps its own entry.
+     */
+    fun trayTagFor(data: Map<String, String>): String? {
+        val kind = data["kind"] ?: data["payload"].orEmpty().toJsonMap()["kind"]
+        if (kind != "message") return null
+        return deepLinkFor(data).conversationId?.takeIf { it.isNotBlank() }?.let(::messageTrayTag)
+    }
+
+    /** MC-5 (M22): the tray tag of one chat's message notification. */
+    fun messageTrayTag(conversationId: String): String = "$MESSAGE_TRAY_TAG_PREFIX$conversationId"
+
+    /** MC-5: every message entry's tray tag starts with this. */
+    const val MESSAGE_TRAY_TAG_PREFIX = "message:"
+
+    /**
+     * MC-5: the one entry drawn when FCM tells the device it deleted pushes it held (more than 100 waited for an offline
+     * device, or it stayed offline about a month). Which kinds were lost is unknown, so it is not a message entry.
+     */
+    const val MISSED_NOTIFICATIONS_TRAY_TAG = "missed"
+
+    /** MC-5: the missed-notifications entry's own kind; no server push carries it. */
+    const val MISSED_NOTIFICATIONS_KIND = "missed_notifications"
+
+    /**
+     * MC-5: the data map Android draws when FCM deleted held pushes. Kind-neutral copy (the lost pushes may be likes,
+     * Tonight or safety, and message notifications may be off), no chat; it opens the Messages tab, where most lost pushes
+     * are from (message pushes are the only non-collapsible kind). [copyFor] still applies the discreet alias. Drawn
+     * under [MISSED_NOTIFICATIONS_TRAY_TAG], so a second drop replaces it, reading any chat clears it, and so does sign-out.
+     */
+    fun missedNotificationsData(): Map<String, String> =
+        mapOf(
+            "kind" to MISSED_NOTIFICATIONS_KIND,
+            "target" to AppDeepLinkStateHolder.TARGET_MESSAGES,
+            "title" to MISSED_NOTIFICATIONS_TITLE,
+            "body" to fallbackBody(MISSED_NOTIFICATIONS_KIND),
+        )
+
+    /** MC-5: the missed-notifications entry's title; says nothing about what, who or how many. */
+    const val MISSED_NOTIFICATIONS_TITLE = "New notifications"
 
     /** The deep link for a push's data map (our own data-only push, drawn by the app). */
     fun deepLinkFor(data: Map<String, String>): PushDeepLink {

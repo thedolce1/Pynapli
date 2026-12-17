@@ -174,6 +174,44 @@ class PushNotificationRulesTest {
     }
 
     @Test
+    fun messagePushesTakeOneTrayEntryPerChat() {
+        // MC-5 (M22): two chats, two entries; a chat's newer push replaces its own; opening a chat clears its tag.
+        val chatA = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to """{"conversationId":"chat-a"}"""))
+        val chatAAgain = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "subjectId" to "chat-a", "payload" to "{}"))
+        val chatB = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to """{"conversationId":"chat-b"}"""))
+
+        assertEquals("message:chat-a", chatA)
+        assertEquals(chatA, chatAAgain)
+        assertEquals(PushNotificationRules.messageTrayTag("chat-b"), chatB)
+        assertTrue(chatA != chatB)
+        // Every other kind, and a message with no chat id, keeps its own entry.
+        assertNull(PushNotificationRules.trayTagFor(mapOf("kind" to "flirt", "payload" to """{"conversationId":"chat-a"}""")))
+        assertNull(PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to "{}")))
+    }
+
+    @Test
+    fun droppedPushesDrawOneKindNeutralMissedNotificationsEntry() {
+        // MC-5: FCM deleted held pushes of unknown kinds; one kind-neutral entry under a fixed tag opens Messages.
+        val data = PushNotificationRules.missedNotificationsData()
+        val link = PushNotificationRules.deepLinkFor(data)
+        assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)
+        assertNull(link.conversationId)
+        assertEquals("missed", PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG)
+        assertFalse(PushNotificationRules.MISSED_NOTIFICATIONS_TRAY_TAG.startsWith(PushNotificationRules.MESSAGE_TRAY_TAG_PREFIX))
+        assertNull(PushNotificationRules.trayTagFor(data), "not a message entry")
+        assertEquals(PushCopy(title = "New notifications", body = "Tap to open"), PushNotificationRules.copyFor(data))
+        // Under the discreet launcher alias it says nothing about the app.
+        assertEquals(
+            PushCopy(title = "Calculator", body = PushNotificationRules.DISCREET_BODY),
+            PushNotificationRules.copyFor(data, discreetLabel = "Calculator"),
+        )
+        // The app in front refetches every surface, so it is skipped there; it still draws inside the resume grace.
+        assertTrue(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = 0, nowMillis = 60_000))
+        assertFalse(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = 0, nowMillis = 0))
+        assertFalse(PushNotificationRules.suppressWhileForeground(data["kind"], foregroundSinceMillis = null, nowMillis = 60_000))
+    }
+
+    @Test
     fun aMatchAlwaysOpensMessagesEvenWithAnOldActivityTarget() {
         val link = PushNotificationRules.deepLinkFor(mapOf("kind" to "match", "payload" to """{"target":"activity","activityTab":"matches"}"""))
         assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)

@@ -39,6 +39,8 @@ internal data class InAppNotificationUi(
     val body: String,
     val targetTab: PynapliTab,
     val activityTab: ActivityTabUi? = null,
+    // MC-5 (M28): a message banner's chat; a tap opens it rather than leaving the person on the inbox.
+    val conversationId: String? = null,
 )
 
 internal enum class InAppNotificationKind(
@@ -110,6 +112,7 @@ internal fun ConversationDto.toMessageNotification(
                 "Open messages"
             },
         targetTab = PynapliTab.Messages,
+        conversationId = conversationId,
     )
 }
 

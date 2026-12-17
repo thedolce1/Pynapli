@@ -151,10 +151,29 @@ class PushRegistrationCoordinatorTest {
             assertEquals(2, repository.registered.size)
         }
 
+    /** MC-5: signing out clears every notification the account left in the tray, after the registration is gone. */
+    @Test
+    fun signingOutClearsEveryAccountNotification() =
+        runTest {
+            val store = InMemoryPushRegistrationStore()
+            val tray = RecordingMessageNotificationTray(store)
+            val coordinator = coordinator(repository = FakePushDeviceRegistrationRepository(), store = store, tray = tray)
+
+            coordinator.syncAuthenticatedDevice("user-1", AppSettings())
+            assertEquals(0, tray.accountClears, "signed in: the tray keeps its entries")
+
+            coordinator.forgetRegistration()
+
+            assertEquals(1, tray.accountClears, "every kind, not only messages")
+            assertEquals(false, tray.registeredAtAccountClear, "the store clears first, so nothing is drawn in between")
+            assertEquals(emptyList<String>(), tray.cleared, "an account-wide clear, not one chat")
+        }
+
     private fun coordinator(
         tokenProvider: PushTokenProvider = StaticPushTokenProvider("local-dev-token-1234567890"),
         repository: FakePushDeviceRegistrationRepository,
         store: InMemoryPushRegistrationStore,
+        tray: MessageNotificationTray = NoOpMessageNotificationTray,
     ): PushRegistrationCoordinator =
         PushRegistrationCoordinator(
             tokenProvider = tokenProvider,
@@ -164,7 +183,25 @@ class PushRegistrationCoordinatorTest {
             appVersion = "0.1.0",
             localeProvider = { "en-CA" },
             timezoneProvider = { "America/Toronto" },
+            messageNotificationTray = tray,
         )
+}
+
+private class RecordingMessageNotificationTray(
+    private val store: PushRegistrationStore,
+) : MessageNotificationTray {
+    val cleared = mutableListOf<String>()
+    var accountClears = 0
+    var registeredAtAccountClear: Boolean? = null
+
+    override fun clear(conversationId: String) {
+        cleared += conversationId
+    }
+
+    override fun clearAccountNotifications() {
+        accountClears += 1
+        registeredAtAccountClear = store.currentSnapshot() != null
+    }
 }
 
 private class StaticPushTokenProvider(

@@ -549,6 +549,15 @@ fun PynapliApp(
                             // AC-2 badges (A11): refetch even when that tab is already showing.
                             scope.launch { graph.activityStateHolder.selectTab(tab, force = true) }
                         }
+                        // MC-5 (M28): a message banner opens its chat, as the push and an inbox row do.
+                        notification.conversationId?.let { conversationId ->
+                            scope.launch {
+                                graph.conversationStateHolder.openConversationById(
+                                    conversationId = conversationId,
+                                    viewerUserId = authState.session?.userId,
+                                )
+                            }
+                        }
                         activeNotification = null
                     },
                     modifier = Modifier.align(Alignment.TopCenter),

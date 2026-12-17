@@ -17,6 +17,8 @@ import com.pynapli.app.messages.bannerConversation
 import com.pynapli.app.profilehub.ProfileHubStateHolder
 import com.pynapli.app.profilelink.ProfileLinksStateHolder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -206,9 +208,19 @@ internal fun PynapliAppEffects(
         }
     }
 
+    // MC-5 (P6): the message socket brings most changes (and a reconnect refetches), so while it is up the inbox polls
+    // only slowly, as a safety net: a delta the server dropped, a change it sends no delta for (a block or unmatch by
+    // the other side, a released held message), a dead socket that still looks up. Down, the fast cadence. Hidden, none.
     LaunchedEffect(authState.authenticated, messagesStateHolder, appVisibleFlow) {
         if (authState.authenticated) {
-            pollWhile(listOf(appVisibleFlow), INBOX_REFRESH_INTERVAL_MS) { messagesStateHolder.refreshSilently() }
+            runMessagesPoll(
+                realtimeConnected = messagesStateHolder.realtimeConnected,
+                appVisible = appVisibleFlow,
+                socketUpIntervalMillis = INBOX_SAFETY_NET_INTERVAL_MS,
+                socketDownIntervalMillis = INBOX_REFRESH_INTERVAL_MS,
+            ) {
+                messagesStateHolder.refreshSilently()
+            }
         }
     }
 
@@ -246,8 +258,15 @@ internal fun PynapliAppEffects(
         appIsVisible,
     ) {
         if (conversationState.visible && conversationState.detail != null && appIsVisible) {
-            while (true) {
-                delay(OPEN_CONVERSATION_REFRESH_INTERVAL_MS)
+            // MC-5 (P6): up, every delta refetches the open chat, so the poll is a slow safety net (it also closes a
+            // chat the other side ended, M11); down, the fast cadence. refreshOpenConversation keeps M9 (no fetch or
+            // read mark while hidden) and marks read only after a real fetch; a repeat mark publishes nothing (M1).
+            runMessagesPoll(
+                realtimeConnected = messagesStateHolder.realtimeConnected,
+                appVisible = flowOf(true),
+                socketUpIntervalMillis = OPEN_CONVERSATION_SAFETY_NET_INTERVAL_MS,
+                socketDownIntervalMillis = OPEN_CONVERSATION_REFRESH_INTERVAL_MS,
+            ) {
                 conversationStateHolder.refreshOpenConversation()
                 messagesStateHolder.refreshSilently()
             }
@@ -300,8 +319,18 @@ internal fun PynapliAppEffects(
     }
 }
 
-private const val INBOX_REFRESH_INTERVAL_MS = 15_000L
-private const val OPEN_CONVERSATION_REFRESH_INTERVAL_MS = 7_500L
+/** MC-5 (P6): the inbox poll while the message socket is down. */
+internal const val INBOX_REFRESH_INTERVAL_MS = 15_000L
+
+/** MC-5 (P6): the open-chat poll while the message socket is down. */
+internal const val OPEN_CONVERSATION_REFRESH_INTERVAL_MS = 7_500L
+
+/** MC-5 (P6): the inbox's safety-net poll while the message socket is up; also bounds a dead socket that looks up. */
+internal const val INBOX_SAFETY_NET_INTERVAL_MS = 60_000L
+
+/** MC-5 (P6): the open chat's safety-net poll while the message socket is up. */
+internal const val OPEN_CONVERSATION_SAFETY_NET_INTERVAL_MS = 30_000L
+
 internal const val ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS = 60_000L
 
 /**
@@ -316,6 +345,29 @@ internal suspend fun runActivitySummaryFallbackPoll(
     pollWhile(listOf(appVisible, socketDown), ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS) {
         activityStateHolder.refreshSummarySilently()
     }
+}
+
+/**
+ * MC-5 (P6): a Messages poll. While the app is visible it runs [refresh] every [socketUpIntervalMillis] when the
+ * message socket is up (a safety net: dropped deltas, changes with no delta, a half-open socket) and every
+ * [socketDownIntervalMillis] when it is down. Hidden, it never runs. Runs until cancelled.
+ */
+internal suspend fun runMessagesPoll(
+    realtimeConnected: kotlinx.coroutines.flow.Flow<Boolean>,
+    appVisible: kotlinx.coroutines.flow.Flow<Boolean>,
+    socketUpIntervalMillis: Long,
+    socketDownIntervalMillis: Long,
+    refresh: suspend () -> Unit,
+) {
+    val intervals =
+        combine(appVisible, realtimeConnected) { visible, connected ->
+            when {
+                !visible -> null
+                connected -> socketUpIntervalMillis
+                else -> socketDownIntervalMillis
+            }
+        }
+    pollEvery(intervals, refresh)
 }
 
 private const val IN_APP_NOTIFICATION_DURATION_MS = 4_000L

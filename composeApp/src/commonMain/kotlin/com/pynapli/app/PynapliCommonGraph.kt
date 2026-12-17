@@ -30,6 +30,8 @@ import com.pynapli.app.media.MediaAlbumsStateHolder
 import com.pynapli.app.messages.ApiMessagesRepository
 import com.pynapli.app.messages.MessagesRealtimeCoordinator
 import com.pynapli.app.messages.MessagesStateHolder
+import com.pynapli.app.notifications.MessageNotificationTray
+import com.pynapli.app.notifications.NoOpMessageNotificationTray
 import com.pynapli.app.onboarding.ApiOnboardingProfileRepository
 import com.pynapli.app.onboarding.GenderGateStateHolder
 import com.pynapli.app.onboarding.OnboardingStateHolder
@@ -123,6 +125,12 @@ class PynapliCommonGraph(
      * the same instance to their `AuthStateHolder`.
      */
     socialSignInProvider: SocialSignInProvider,
+    /**
+     * MC-5 (M22): the OS tray's per-chat message notifications, cleared once a chat is read or ends. Android clears
+     * its drawn notifications; the other shells draw none of their own (iOS clearing by its collapse id is a shell
+     * follow-up), so they keep the no-op.
+     */
+    messageNotificationTray: MessageNotificationTray = NoOpMessageNotificationTray,
 ) {
     val gridStateHolder: GridStateHolder =
         GridStateHolder(
@@ -189,14 +197,22 @@ class PynapliCommonGraph(
     val messagesStateHolder = MessagesStateHolder(ApiMessagesRepository(apiClient))
 
     // MC-4: a hidden app (web: a hidden tab, whose socket stays open) never marks the open chat read (M9); the inbox
-    // row follows the open chat's read mark (M10) and leaves when the chat ends (M11, M20).
+    // row follows the open chat's read mark (M10) and leaves when the chat ends (M11, M20). MC-5 (M22): so does the
+    // chat's tray notification.
     val conversationStateHolder =
         ConversationStateHolder(
             repository = ApiConversationRepository(apiClient, KtorMediaByteUploader()),
             onParticipantBlocked = profileDetailStateHolder::notifyBlocked,
             appVisible = { gridStateHolder.appVisible.value },
-            onConversationRead = messagesStateHolder::markConversationReadLocal,
-            onConversationEnded = messagesStateHolder::removeConversationLocal,
+            onConversationRead = { conversationId ->
+                messagesStateHolder.markConversationReadLocal(conversationId)
+                // MC-5 (M22): the chat was read, so its tray notification goes.
+                messageNotificationTray.clear(conversationId)
+            },
+            onConversationEnded = { conversationId ->
+                messagesStateHolder.removeConversationLocal(conversationId)
+                messageNotificationTray.clear(conversationId)
+            },
         )
 
     val activityStateHolder = ActivityStateHolder(ApiActivityFeedRepository(apiClient))

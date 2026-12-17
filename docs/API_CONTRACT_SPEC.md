@@ -751,12 +751,17 @@ the feed decides what is revealed.
 
 No FCM message has a top-level `notification` block.
 
-- **Android:** data-only, `android.priority = high` for every kind, `android.collapse_key` = kind. The
+- **Android:** data-only, `android.priority = high` for every kind, `android.collapse_key` = kind, except a
+  `message`, which is non-collapsible (MC-5, M21: FCM keeps at most four collapse keys per device; the app posts it
+  under the tray tag `message:<conversationId>`, so one chat keeps one entry and opening it clears it). A `message`
+  push also has `android.ttl` = 4 hours (MC-5): FCM drops every stored non-collapsible push past 100 for an offline
+  device, so stale message pushes expire first; other kinds keep FCM's default TTL. The
   data map above plus `title` and `body` (the privacy-safe copy from the notification row), which
   `PynapliFirebaseMessagingService` draws. There is no `android.data`, because it would replace the
   top-level map.
 - **iOS:** the copy is in `apns.payload.aps.alert {title, body}`, with `sound`, `mutable-content`,
-  `category` = kind, `apns-priority` 10/5 by urgency and `apns-collapse-id` = kind. The data map has no
+  `category` = kind, `apns-priority` 10/5 by urgency and `apns-collapse-id` = kind (a `message`:
+  `message:<conversationId>`, MC-5 M21, so pushes from two chats no longer replace each other). The data map has no
   `title`/`body`.
 
 The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`).
