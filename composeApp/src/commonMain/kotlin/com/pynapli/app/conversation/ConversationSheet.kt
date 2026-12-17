@@ -165,7 +165,6 @@ fun ConversationScreen(
             leave = leaveAction,
             onOpenGroupMembers = membersAction,
         )
-        ConversationContextStrip(conversation = state.detail?.conversation)
         ConversationContent(
             state = state,
             linkedPartnerUserId = linkedPartnerUserId,

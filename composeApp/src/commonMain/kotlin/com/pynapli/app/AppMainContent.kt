@@ -221,6 +221,7 @@ internal fun ColumnScope.PynapliMainContent(
                         onProfileSurface = onProfileSurface,
                         onPickConversationPhoto = onPickConversationPhoto,
                         appVisible = gridStateHolder.appVisible,
+                        onOpenGrid = onOpenGrid,
                     )
                 PynapliTab.Activity ->
                     ActivityTabContent(
@@ -521,9 +522,12 @@ private fun ColumnScope.MessagesTabContent(
     onProfileSurface: (ProfileSurface) -> Unit,
     onPickConversationPhoto: () -> Unit,
     appVisible: kotlinx.coroutines.flow.StateFlow<Boolean>,
+    onOpenGrid: () -> Unit,
 ) {
     val authState by authStateHolder.state.collectAsState()
     val conversationState by conversationStateHolder.state.collectAsState()
+    // MC-6 (M30): the two-pane layout highlights the open chat's inbox row.
+    val twoPane = currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Expanded
     val appIsVisible by appVisible.collectAsState()
     val mediaAlbumsState by mediaAlbumsStateHolder.state.collectAsState()
     val profileLinksState by profileLinksStateHolder.state.collectAsState()
@@ -536,6 +540,8 @@ private fun ColumnScope.MessagesTabContent(
             viewerUserId = authState.session?.userId,
             profileImageUrl = profileImageUrl,
             appVisible = appIsVisible,
+            selectedConversationId = conversationState.detail?.conversation?.conversationId.takeIf { twoPane },
+            onBrowseGrid = onOpenGrid,
             onProfileIconClick = { onProfileSurface(ProfileSurface.Hub) },
             onThreadSelected = { conversation ->
                 messagesStateHolder.markConversationReadLocal(conversation.conversationId)
@@ -584,7 +590,7 @@ private fun ColumnScope.MessagesTabContent(
         )
     }
 
-    if (currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Expanded) {
+    if (twoPane) {
         // Two-pane messenger (WEB_PWA_GAMEPLAN.md W3.1): the inbox (with its
         // New Matches rail) stays visible while a conversation is open.
         Row(modifier = Modifier.weight(1f)) {

@@ -17,7 +17,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,7 +36,6 @@ import com.pynapli.app.design.icons.automirrored.filled.ArrowBack
 import com.pynapli.app.design.icons.filled.Close
 import com.pynapli.app.design.icons.filled.People
 import com.pynapli.app.design.icons.filled.Person
-import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 
 @Composable
@@ -113,9 +111,11 @@ internal fun FullScreenConversationHeader(
                         maxLines = 1,
                         modifier = Modifier.testTag(ConversationTestTags.leavingStatus),
                     )
-                } else if (!isGroup) {
+                } else if (!isGroup && participant?.online == true) {
+                    // MC-6 (M29): "Online" only when the server says so. Presence isn't wired for chat seats yet, so
+                    // there is no "Active recently" guess (it showed for everyone, a deleted member included).
                     Text(
-                        text = if (participant?.online == true) "Online" else "Active recently",
+                        text = "Online",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -209,41 +209,6 @@ private fun ConversationAvatar(
             )
         }
     }
-}
-
-@Composable
-internal fun ConversationContextStrip(conversation: ConversationDto?) {
-    if (conversation == null) return
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.68f))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Text(
-                text = conversation.origin.conversationOriginLabel(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        }
-        Text(
-            text = conversation.updatedAt.conversationUpdatedLabel(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.36f))
 }
 
 @Composable

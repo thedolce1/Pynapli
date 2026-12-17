@@ -1,16 +1,12 @@
 package com.pynapli.app.activity
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -33,6 +29,7 @@ import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.pynapliEntrance
 import com.pynapli.app.grid.GridPullToRefresh
+import com.pynapli.app.grid.PullableFill
 import com.pynapli.app.time.rememberNowMillis
 import com.pynapli.shared.network.dto.ActivityEventDto
 import com.pynapli.shared.settings.AppSettings
@@ -260,21 +257,6 @@ private fun ActivityScreenContent(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
                 )
             }
-        }
-    }
-}
-
-/**
- * A22: a pull reaches the pull-to-refresh only through a scrollable child, so a message that fills the tab (empty,
- * error) sits in a scroll container exactly its own height: nothing scrolls, but a pull on an empty tab reloads it.
- * [content] gets the modifier that fills the tab.
- */
-@Composable
-private fun PullableFill(content: @Composable (Modifier) -> Unit) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val tabHeight = maxHeight
-        Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            content(Modifier.fillMaxWidth().height(tabHeight))
         }
     }
 }

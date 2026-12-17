@@ -4,12 +4,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
@@ -22,6 +26,7 @@ import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class MessagesScreenInteractionTest {
     @OptIn(ExperimentalTestApi::class)
@@ -237,6 +242,138 @@ class MessagesScreenInteractionTest {
             onNodeWithTag(NewMatchesRailTags.avatar("grid-match-conv")).performClick()
             waitUntil(timeoutMillis = 5_000) { opened == listOf("grid-match-conv") }
         }
+
+    // MC-6 (M16): an Accept that fails on an inbox invite row says so above the list (it used to show only on an
+    // empty inbox, so the tap looked like it did nothing); the banner closes and clears the error.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun inviteAcceptFailureShowsBanner() =
+        runComposeUiTest {
+            val repository = ThirdPartyInviteMessagesRepository(acceptError = AppError("NETWORK_ERROR", "Check your connection."))
+            val stateHolder = MessagesStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        MessagesScreen(viewerUserId = "target", onThreadSelected = {}, stateHolder = stateHolder)
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
+            onNodeWithTag(MessagesTestTags.ERROR_BANNER).assertDoesNotExist()
+            onNodeWithTag(MessagesTestTags.acceptInvite("conversation-1")).performClick()
+            waitUntil(timeoutMillis = 5_000) { repository.acceptCount == 1 }
+
+            onNodeWithTag(MessagesTestTags.ERROR_BANNER).assertExists()
+            onNodeWithText("Check your connection.").assertExists()
+            onNodeWithTag(MessagesTestTags.row("conversation-1")).assertExists()
+
+            onNodeWithContentDescription("Dismiss").performClick()
+            onNodeWithTag(MessagesTestTags.ERROR_BANNER).assertDoesNotExist()
+            assertNull(stateHolder.state.value.errorMessage)
+        }
+
+    // MC-6 (P3): no running "N conversations · M unread" subtitle (it counted loaded pages only).
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theHeaderShowsNoRunningCount() =
+        runComposeUiTest {
+            val repository = ThirdPartyInviteMessagesRepository()
+            val stateHolder = MessagesStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        MessagesScreen(viewerUserId = "target", onThreadSelected = {}, stateHolder = stateHolder)
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
+            onNodeWithText("Messages").assertExists()
+            onNodeWithText("1 conversation").assertDoesNotExist()
+            onNodeWithText("conversation", substring = true).assertDoesNotExist()
+        }
+
+    // MC-6 (M30): the empty inbox has a way to the Grid.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun emptyInboxOffersBrowseTheGrid() =
+        runComposeUiTest {
+            val repository = StaticMessagesRepository(emptyList())
+            val stateHolder = MessagesStateHolder(repository)
+            var browsed = 0
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        MessagesScreen(
+                            viewerUserId = "viewer",
+                            onThreadSelected = {},
+                            stateHolder = stateHolder,
+                            onBrowseGrid = { browsed += 1 },
+                        )
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
+            onNodeWithText("No messages yet.").assertExists()
+            onNodeWithText("Browse the Grid").performClick()
+            assertEquals(1, browsed)
+        }
+
+    // MC-6 (M30): in the two-pane layout the row of the open chat reads as selected; the others don't.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theOpenChatRowIsSelected() =
+        runComposeUiTest {
+            val repository = StaticMessagesRepository(listOf(listedConversation("a"), listedConversation("b")))
+            val stateHolder = MessagesStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        MessagesScreen(
+                            viewerUserId = "viewer",
+                            onThreadSelected = {},
+                            stateHolder = stateHolder,
+                            selectedConversationId = "b",
+                        )
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
+            onNodeWithTag(MessagesTestTags.row("b")).assertIsSelected()
+            onNodeWithTag(MessagesTestTags.row("a")).assert(!isSelected())
+        }
+
+    private fun listedConversation(id: String): ConversationDto =
+        ConversationDto(
+            conversationId = id,
+            kind = "direct",
+            origin = "grid",
+            participants =
+                listOf(
+                    ConversationParticipantDto("viewer", "You"),
+                    ConversationParticipantDto("other-$id", "Person $id"),
+                ),
+            lastMessage =
+                MessageDto(
+                    messageId = "m-$id",
+                    conversationId = id,
+                    senderUserId = "other-$id",
+                    body = "Hi from $id",
+                    createdAt = "2026-05-22T13:00:00Z",
+                    status = "visible",
+                    deliveryStatus = "sent",
+                ),
+            unreadCount = 0,
+            updatedAt = "2026-05-22T13:00:00Z",
+            newMatch = false,
+        )
 }
 
 private class StaticMessagesRepository(
@@ -264,7 +401,9 @@ private class StaticMessagesRepository(
     ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
 }
 
-private class ThirdPartyInviteMessagesRepository : MessagesRepository {
+private class ThirdPartyInviteMessagesRepository(
+    private val acceptError: AppError? = null,
+) : MessagesRepository {
     var listCount = 0
         private set
     var acceptCount = 0
@@ -282,6 +421,7 @@ private class ThirdPartyInviteMessagesRepository : MessagesRepository {
         inviteId: String?,
     ): AppResult<ConversationDetailDto> {
         acceptCount += 1
+        acceptError?.let { return AppResult.Failure(it) }
         conversation =
             conversation.copy(
                 partnerInvite = null,

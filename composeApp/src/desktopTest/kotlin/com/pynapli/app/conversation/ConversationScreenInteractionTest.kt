@@ -63,7 +63,8 @@ class ConversationScreenInteractionTest {
                                         conversationId = "conversation-1",
                                         senderUserId = "mira",
                                         body = "Saw your King West tile.",
-                                        createdAt = "2026-04-24T18:02:00Z",
+                                        // Midday UTC: the same local day (APR 24) in every zone from UTC-11 to UTC+11 (M12).
+                                        createdAt = "2026-04-24T12:02:00Z",
                                         status = "visible",
                                         deliveryStatus = "read",
                                     ),
@@ -72,7 +73,7 @@ class ConversationScreenInteractionTest {
                                         conversationId = "conversation-1",
                                         senderUserId = "viewer",
                                         body = "Returning the smile. Drinks this week?",
-                                        createdAt = "2026-04-24T18:08:00Z",
+                                        createdAt = "2026-04-24T12:08:00Z",
                                         status = "visible",
                                         deliveryStatus = "read",
                                     ),
@@ -100,8 +101,11 @@ class ConversationScreenInteractionTest {
             onNodeWithTag(ConversationTestTags.fullScreenHeader).assertExists()
             onNodeWithText("Mira").assertExists()
             onNodeWithText("Online").assertExists()
-            onNodeWithText("FROM GRID").assertExists()
-            onNodeWithText("APR 24").assertExists()
+            // MC-6 (P4): no context strip ("FROM GRID" + "Updated HH:mm") under the header.
+            onNodeWithText("FROM GRID").assertDoesNotExist()
+            onNodeWithText("Updated", substring = true).assertDoesNotExist()
+            // The year joins the label once it is not this year's (M12), so match the day only.
+            onNodeWithText("APR 24", substring = true).assertExists()
             onNodeWithText("Saw your King West tile.").assertExists()
             onNodeWithText("Returning the smile. Drinks this week?").assertExists()
             onNodeWithTag(ConversationTestTags.fullScreen)
@@ -113,6 +117,25 @@ class ConversationScreenInteractionTest {
 
             onNodeWithContentDescription("Send message").performClick()
             assertEquals(1, sendCount)
+        }
+
+    // MC-6 (M29): presence isn't filled for chat seats yet, so an offline (or unknown) 1:1 shows no presence line at
+    // all; it used to say "Active recently" for everyone, a deleted member included.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun noActiveRecentlyCopy() =
+        runComposeUiTest {
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(state = safetyState(kind = "direct"), onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
+                    }
+                }
+            }
+
+            onNodeWithText("Mira").assertExists()
+            onNodeWithText("Active recently").assertDoesNotExist()
+            onNodeWithText("Online").assertDoesNotExist()
         }
 
     @OptIn(ExperimentalTestApi::class)

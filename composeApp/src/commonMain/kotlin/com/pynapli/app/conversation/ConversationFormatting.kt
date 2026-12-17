@@ -33,20 +33,6 @@ internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): Con
     }
 }
 
-internal fun String.conversationOriginLabel(): String =
-    when (this) {
-        "swipe" -> "MATCH"
-        // P-8: a Psync together match's group of the couple and the target.
-        "psync" -> "PSYNC MATCH"
-        "intro_note" -> "INTRO NOTE"
-        else -> "FROM GRID"
-    }
-
-internal fun String.conversationUpdatedLabel(): String {
-    val time = messageTimeLabel()
-    return if (time.isEmpty()) "Thread" else "Updated $time"
-}
-
 internal fun String.messageTimeLabel(): String = if (length >= 16 && this[10] == 'T') substring(11, 16) else ""
 
 internal fun String.messageDateKey(): String? = if (length >= 10 && this[4] == '-' && this[7] == '-') substring(0, 10) else null

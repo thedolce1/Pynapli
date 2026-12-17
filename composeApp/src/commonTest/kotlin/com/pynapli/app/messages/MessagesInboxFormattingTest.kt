@@ -12,6 +12,16 @@ class MessagesInboxFormattingTest {
         assertEquals("Photo", photo(viewOnce = false).previewText(conversation, viewerUserId = "viewer"))
     }
 
+    // MC-6 (M13): a photo with no caption never previews as a blank line, sent or received; and no URL is involved.
+    @Test
+    fun photoOnlyPreview() {
+        val received = photo(viewOnce = false).copy(mediaUrl = "https://media.example/photo-1")
+        val sent = photo(viewOnce = false).copy(senderUserId = "viewer")
+        assertEquals("Photo", received.previewText(conversation, viewerUserId = "viewer"))
+        assertEquals("Photo", sent.previewText(conversation, viewerUserId = "viewer"))
+        assertEquals("Photo", photo(viewOnce = false).copy(body = "   ").previewText(conversation, viewerUserId = "viewer"))
+    }
+
     @Test
     fun aViewOncePhotoPreviewsAsViewOncePhoto() {
         assertEquals("View-once photo", photo(viewOnce = true).previewText(conversation, viewerUserId = "viewer"))

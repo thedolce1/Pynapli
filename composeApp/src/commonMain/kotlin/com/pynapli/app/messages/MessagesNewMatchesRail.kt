@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.pynapli.app.conversation.primaryOtherParticipant
 import com.pynapli.app.conversation.titleFor
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPlaceholderGradients
@@ -62,6 +66,28 @@ internal object NewMatchesHint {
  * someone you had already talked to has history, so the hint just points at opening it.
  */
 internal fun List<ConversationDto>.newMatchesHint(): String = if (all { match -> match.lastMessage == null }) NewMatchesHint.SAY_HI else NewMatchesHint.OPEN
+
+/**
+ * One rail avatar. MC-6 (M17): the match's public profile photo over the gradient, as Tinder's rail shows; initials
+ * only when there is no photo. MC-6 (M30): the person is the chat's one active other seat (primaryOtherParticipant),
+ * never a member who left or the viewer's own partner.
+ */
+internal data class NewMatchRailItem(
+    val conversationId: String,
+    val name: String,
+    val photoUrl: String?,
+    val online: Boolean,
+)
+
+internal fun ConversationDto.newMatchRailItem(viewerUserId: String?): NewMatchRailItem {
+    val other = primaryOtherParticipant(viewerUserId)
+    return NewMatchRailItem(
+        conversationId = conversationId,
+        name = titleFor(viewerUserId),
+        photoUrl = other?.photoUrl,
+        online = other?.online == true,
+    )
+}
 
 /** Splits the inbox into rail items (first) and list rows (second), keeping the server's order. */
 internal fun List<ConversationDto>.partitionNewMatches(): Pair<List<ConversationDto>, List<ConversationDto>> = partition { conversation -> conversation.isNewMatch() }
@@ -96,9 +122,7 @@ internal fun MessagesNewMatchesRail(
                 contentType = { "new-match-avatar" },
             ) { match ->
                 NewMatchAvatar(
-                    name = match.titleFor(viewerUserId),
-                    online = match.participants.firstOrNull { it.userId != viewerUserId }?.online == true,
-                    seed = match.conversationId,
+                    item = match.newMatchRailItem(viewerUserId),
                     onClick = { onMatchSelected(match) },
                     modifier = Modifier.testTag(NewMatchesRailTags.avatar(match.conversationId)),
                 )
@@ -109,13 +133,12 @@ internal fun MessagesNewMatchesRail(
 
 @Composable
 private fun NewMatchAvatar(
-    name: String,
-    online: Boolean,
-    seed: String,
+    item: NewMatchRailItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val brush = remember(seed) { avatarBrush(seed) }
+    val name = item.name
+    val brush = remember(item.conversationId) { avatarBrush(item.conversationId) }
     Column(
         modifier =
             modifier
@@ -144,8 +167,17 @@ private fun NewMatchAvatar(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clearAndSetSemantics {},
                 )
+                if (item.photoUrl != null) {
+                    // Drawn over the initials: until it loads (or if it fails) the initials still show.
+                    AsyncImage(
+                        model = item.photoUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    )
+                }
             }
-            if (online) {
+            if (item.online) {
                 Box(
                     modifier =
                         Modifier

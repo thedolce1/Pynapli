@@ -3,6 +3,7 @@ package com.pynapli.app.messages
 import com.pynapli.shared.network.PynapliJson
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
+import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.MessageDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,6 +52,34 @@ class NewMatchesRailTest {
         assertEquals(NewMatchesHint.OPEN, listOf(withHistory).newMatchesHint())
         assertEquals(NewMatchesHint.OPEN, listOf(fresh, withHistory).newMatchesHint())
         assertFalse(NewMatchesHint.OPEN.contains("say hi", ignoreCase = true))
+    }
+
+    // MC-6 (M17, M30): the rail draws the match's public photo, taken from the chat's one active other seat: never a
+    // member who left, and never the viewer's own invited partner listed first.
+    @Test
+    fun railItemCarriesPhotoUrl() {
+        val match =
+            railConversation("c1", origin = "swipe", lastMessage = null, newMatch = true).copy(
+                participants =
+                    listOf(
+                        ConversationParticipantDto(userId = "viewer", displayName = "You"),
+                        ConversationParticipantDto(
+                            userId = "partner",
+                            displayName = "Rae",
+                            status = ConversationParticipantStatus.INVITED,
+                            photoUrl = "https://media.example/rae",
+                        ),
+                        ConversationParticipantDto(userId = "maya", displayName = "Maya", online = true, photoUrl = "https://media.example/maya"),
+                    ),
+            )
+
+        val item = match.newMatchRailItem(viewerUserId = "viewer")
+
+        assertEquals("https://media.example/maya", item.photoUrl)
+        assertTrue(item.online)
+        assertEquals("c1", item.conversationId)
+        val noPhoto = railConversation("c2", origin = "swipe", lastMessage = null, newMatch = true).newMatchRailItem("viewer")
+        assertNull(noPhoto.photoUrl, "no photo: the initials show")
     }
 
     @Test

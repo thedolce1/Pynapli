@@ -27,6 +27,8 @@ data class MessagesUiState(
     // MC-4 (M10): false when the newest page came from a quiet refresh (app resume, socket reconnect), whose unread
     // rises were already told by a push: the in-app message banner re-baselines on it instead of announcing.
     val announceUnread: Boolean = true,
+    // MC-6: a pull to refresh is running (its own flag, so entering the tab never spins the pull indicator).
+    val isPullRefreshing: Boolean = false,
 ) {
     val unreadCount: Int
         get() = conversations.sumOf { conversation -> conversation.unreadCount }
@@ -65,6 +67,20 @@ class MessagesStateHolder(
     private var queuedQuiet = false
 
     suspend fun load() = refresh(showLoading = true, surfaceErrors = true, announce = true)
+
+    /**
+     * MC-6: pull to refresh (phones; the header button on tablets and computers). The list stays in place under the
+     * pull indicator, and a failure shows in the inbox banner (M16).
+     */
+    suspend fun pullToRefresh() {
+        if (_state.value.isPullRefreshing) return
+        _state.update { it.copy(isPullRefreshing = true) }
+        try {
+            refresh(showLoading = false, surfaceErrors = true, announce = true)
+        } finally {
+            _state.update { it.copy(isPullRefreshing = false) }
+        }
+    }
 
     /**
      * [announce] false is the quiet refresh of an app resume or a socket reconnect: what came in meanwhile was told
