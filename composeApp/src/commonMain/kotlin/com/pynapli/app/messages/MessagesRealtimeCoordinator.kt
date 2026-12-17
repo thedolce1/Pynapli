@@ -54,7 +54,6 @@ internal suspend fun applyMessageDelta(
                 conversationId = delta.conversationId,
                 actorUserId = delta.actorUserId,
                 actorDisplayName = delta.actorDisplayName,
-                expiresAt = delta.expiresAt,
             )
         MessageDeltaType.TYPING_STOPPED ->
             conversationStateHolder.applyTypingStopped(

@@ -41,18 +41,20 @@ internal class ConversationTypingCoordinator(
         }
     }
 
+    /**
+     * MC-5 (M25): the indicator lasts [TYPING_INDICATOR_TTL_MS] from when the delta arrives, on this device's clock. The
+     * delta's server `expiresAt` is ignored: compared with a skewed device clock it hid the indicator at once or kept
+     * it up far too long.
+     */
     fun applyTypingStarted(
         conversationId: String,
         actorUserId: String?,
         actorDisplayName: String?,
-        expiresAt: String?,
     ) {
         val userId = actorUserId ?: return
         val current = state.current
         if (current.detail?.conversation?.conversationId != conversationId || userId == current.viewerUserId) return
-        val expiresAtMillis =
-            expiresAt?.let { parseInstantMillis(it) }
-                ?: (nowMillis() + TYPING_INDICATOR_TTL_MS)
+        val expiresAtMillis = nowMillis() + TYPING_INDICATOR_TTL_MS
         val displayName =
             actorDisplayName?.takeIf { it.isNotBlank() }
                 ?: current.detail.conversation.participants
