@@ -434,10 +434,10 @@ class MessagingRepositoryIntegrationTest {
             assertNotNull(repository.sendMessage(viewer, conversation.conversationId, "still here"))
             assertNotNull(repository.sendMessage(target, conversation.conversationId, "hi back"))
             assertEquals(3, repository.getConversationDetail(viewer, conversation.conversationId, limit = 10)?.messages?.size)
-            // Opening it again from the Grid is gated, exactly as under matches_only.
-            assertNull(repository.getOrCreateDirectConversation(viewer, target, origin = "grid"))
+            // MC-4 (M19): a started thread reopens from the Grid as the same thread; only a new one is gated.
+            assertEquals(conversation.conversationId, repository.getOrCreateDirectConversation(viewer, target, origin = "grid")?.conversationId)
             dataSource.setGridMessagePolicy(target, allowGridMessages = true, policy = "matches_only")
-            assertNull(repository.getOrCreateDirectConversation(viewer, target, origin = "grid"))
+            assertEquals(conversation.conversationId, repository.getOrCreateDirectConversation(viewer, target, origin = "grid")?.conversationId)
         }
 
     @Test

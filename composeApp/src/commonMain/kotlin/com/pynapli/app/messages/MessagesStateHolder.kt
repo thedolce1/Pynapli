@@ -24,6 +24,9 @@ data class MessagesUiState(
     val isLoadingMore: Boolean = false,
     val pagesLoaded: Int = 0,
     val errorMessage: String? = null,
+    // MC-4 (M10): false when the newest page came from a quiet refresh (app resume, socket reconnect), whose unread
+    // rises were already told by a push: the in-app message banner re-baselines on it instead of announcing.
+    val announceUnread: Boolean = true,
 ) {
     val unreadCount: Int
         get() = conversations.sumOf { conversation -> conversation.unreadCount }
@@ -49,51 +52,65 @@ class MessagesStateHolder(
     private var queuedShowLoading = false
     private var queuedSurfaceErrors = false
 
-    suspend fun load() = refresh(showLoading = true, surfaceErrors = true)
+    // MC-4 (M10): a quiet request makes the run it joins quiet too (the banner never announces across a resume).
+    private var queuedQuiet = false
 
-    suspend fun refreshSilently() = refresh(showLoading = false, surfaceErrors = false)
+    suspend fun load() = refresh(showLoading = true, surfaceErrors = true, announce = true)
+
+    /**
+     * [announce] false is the quiet refresh of an app resume or a socket reconnect: what came in meanwhile was told
+     * by a push, so the message banner takes this page as its new baseline (MC-4, M10; Activity's A6 rule).
+     */
+    suspend fun refreshSilently(announce: Boolean = true) = refresh(showLoading = false, surfaceErrors = false, announce = announce)
 
     private suspend fun refresh(
         showLoading: Boolean,
         surfaceErrors: Boolean,
+        announce: Boolean,
     ) {
         if (refreshInFlight) {
             refreshQueued = true
             queuedShowLoading = queuedShowLoading || showLoading
             queuedSurfaceErrors = queuedSurfaceErrors || surfaceErrors
+            queuedQuiet = queuedQuiet || !announce
             return
         }
         refreshInFlight = true
         var runShowLoading = showLoading
         var runSurfaceErrors = surfaceErrors
+        var runAnnounce = announce
         try {
             do {
-                fetchFirstPage(showLoading = runShowLoading, surfaceErrors = runSurfaceErrors)
+                fetchFirstPage(showLoading = runShowLoading, surfaceErrors = runSurfaceErrors, announce = runAnnounce)
                 val again = refreshQueued
                 runShowLoading = queuedShowLoading
                 runSurfaceErrors = queuedSurfaceErrors
+                runAnnounce = !queuedQuiet
                 refreshQueued = false
                 queuedShowLoading = false
                 queuedSurfaceErrors = false
+                queuedQuiet = false
             } while (again)
         } finally {
             refreshInFlight = false
             refreshQueued = false
             queuedShowLoading = false
             queuedSurfaceErrors = false
+            queuedQuiet = false
         }
     }
 
     private suspend fun fetchFirstPage(
         showLoading: Boolean,
         surfaceErrors: Boolean,
+        announce: Boolean,
     ) {
         if (showLoading) {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
         }
         when (val result = repository.listConversations()) {
             is AppResult.Success -> {
-                _state.update { current -> current.withFirstPage(result.value) }
+                _state.update { current -> current.withFirstPage(result.value).copy(announceUnread = announce) }
             }
 
             is AppResult.Failure -> {
@@ -143,6 +160,31 @@ class MessagesStateHolder(
                         } else {
                             conversation
                         }
+                    },
+            )
+        }
+    }
+
+    /**
+     * MC-4 (M20): the chat ended for the viewer (unmatch, leave, block, or the server no longer serving it). A row from
+     * an older page would otherwise stay: a refresh only replaces the first page and keeps the rest.
+     */
+    fun removeConversationLocal(conversationId: String) {
+        _state.update { current ->
+            current.copy(conversations = current.conversations.filterNot { it.conversationId == conversationId })
+        }
+    }
+
+    /**
+     * MC-4 (M20): [userId] was blocked (from a profile sheet, or with "Also block" as the partner). A block closes every
+     * conversation they are in for the viewer, a group included, so each of those rows leaves, older pages too.
+     */
+    fun removeConversationsWith(userId: String) {
+        _state.update { current ->
+            current.copy(
+                conversations =
+                    current.conversations.filterNot { conversation ->
+                        conversation.participants.any { participant -> participant.userId == userId }
                     },
             )
         }
@@ -283,6 +325,19 @@ class ApiMessagesRepository(
         inviteId: String?,
     ): AppResult<ConversationPartnerInviteResponseDto> = apiClient.declineConversationPartnerInvite(conversationId, inviteId)
 }
+
+/**
+ * MC-4 (M10): the conversation whose unread count rose since [previousUnread], for the in-app message banner. Never
+ * the chat open on screen ([openConversationId]): the person is reading it, and its read mark lands just after.
+ */
+internal fun MessagesUiState.bannerConversation(
+    previousUnread: Map<String, Int>,
+    openConversationId: String?,
+): ConversationDto? =
+    conversations.firstOrNull { conversation ->
+        conversation.conversationId != openConversationId &&
+            conversation.unreadCount > (previousUnread[conversation.conversationId] ?: 0)
+    }
 
 private fun ConversationDto.viewerParticipantStatus(viewerUserId: String?): String? =
     viewerUserId?.let { userId ->

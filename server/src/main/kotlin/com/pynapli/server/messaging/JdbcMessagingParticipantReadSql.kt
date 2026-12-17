@@ -28,33 +28,72 @@ internal fun Connection.isActiveParticipant(
         }
     }
 
+internal fun Connection.hasReadableSeat(
+    userId: UUID,
+    conversationId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM conversation_participants
+            WHERE conversation_id = ?
+              AND user_id = ?
+              AND left_at IS NULL
+              AND invitation_status IN ('active', 'invited')
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, userId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
+
+/**
+ * Moves the viewer's read mark up to the newest visible message (never back), and returns whether it moved.
+ * MC-4 (M1): a repeat mark changes no row, so the caller publishes no MESSAGE_READ and two open chats can't
+ * ping-pong read marks. The mark is never empty (`last_read_at` is NOT NULL, set on joining), so a thread with
+ * nothing newer than it does not move: it used to take a fresh now() on every call, and publish every time.
+ */
 internal fun Connection.markRead(
     userId: UUID,
     conversationId: UUID,
-): Int =
+): Boolean =
     prepareStatement(
         """
-        UPDATE conversation_participants
-        SET last_read_at = COALESCE(
-            (
-                SELECT MAX(created_at)
-                FROM messages
-                WHERE conversation_id = ?
-                  AND deleted_at IS NULL
-                  AND moderation_status = 'visible'
-            ),
-            now()
+        WITH target AS (
+            SELECT GREATEST(
+                participant.last_read_at,
+                (
+                    SELECT MAX(created_at)
+                    FROM messages
+                    WHERE conversation_id = participant.conversation_id
+                      AND deleted_at IS NULL
+                      AND moderation_status = 'visible'
+                )
+            ) AS read_at
+            FROM conversation_participants participant
+            WHERE participant.conversation_id = ?
+              AND participant.user_id = ?
         )
+        UPDATE conversation_participants
+        SET last_read_at = target.read_at
+        FROM target
         WHERE conversation_id = ?
           AND user_id = ?
           AND left_at IS NULL
           AND invitation_status IN ('active', 'invited')
+          AND last_read_at IS DISTINCT FROM target.read_at
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, conversationId)
-        statement.setObject(2, conversationId)
-        statement.setObject(3, userId)
-        statement.executeUpdate()
+        statement.setObject(2, userId)
+        statement.setObject(3, conversationId)
+        statement.setObject(4, userId)
+        statement.executeUpdate() > 0
     }
 
 internal fun Connection.loadUnreadCount(

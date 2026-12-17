@@ -15,11 +15,51 @@ internal fun Connection.targetAllowsConversation(
     }
 
 /**
+ * MC-4 (M19): [conversationId], the direct thread of [viewerUserId] and [targetUserId], is under way: it holds a
+ * visible user message that was not unsent (from either of them), or the pair has matched. Such a thread reopens past the Grid
+ * "who can message me" gate. The profile's Message button mirrors this (JdbcProfileSql allow_grid_messages).
+ */
+internal fun Connection.directThreadAlreadyStarted(
+    conversationId: UUID,
+    viewerUserId: UUID,
+    targetUserId: UUID,
+): Boolean =
+    prepareStatement(
+        """
+        SELECT EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.conversation_id = ?
+                     AND m.message_type = 'user'
+                     AND m.moderation_status = 'visible'
+                     AND m.deleted_at IS NULL
+               )
+            OR EXISTS (
+                   SELECT 1 FROM matches mt
+                   WHERE LEAST(mt.user_a, mt.user_b) = LEAST(?::uuid, ?::uuid)
+                     AND GREATEST(mt.user_a, mt.user_b) = GREATEST(?::uuid, ?::uuid)
+               )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setObject(1, conversationId)
+        statement.setObject(2, viewerUserId)
+        statement.setObject(3, targetUserId)
+        statement.setObject(4, viewerUserId)
+        statement.setObject(5, targetUserId)
+        statement.executeQuery().use { rs ->
+            rs.next()
+            rs.getBoolean(1)
+        }
+    }
+
+/**
  * RT-1 (red team R10): opening a Grid thread checks the recipient's "who can message me" once, and an
  * empty thread is invisible to them until the first message. So the first user message re-reads it: in a
  * direct Grid thread with no user message yet, [userId] may post only if the other person still allows a
- * Grid conversation from them now, or the pair has matched since (a match always lets them talk). True for
- * any other thread (a match or Psync thread, a group, or one already started).
+ * Grid conversation from them now, or the pair has matched since (a match always lets them talk). MC-4: an
+ * unsent message does not count as started for the thread's opener (who sent it), but the other person
+ * received that approach, so they may still reply without the re-read. A non-opener in a thread the other
+ * person never wrote in (one they reopened from the Grid) is still re-read. True for any other thread (a
+ * match or Psync thread, a group, or one already started).
  */
 internal fun Connection.firstGridMessageAllowed(
     userId: UUID,
@@ -39,12 +79,25 @@ internal fun Connection.firstGridMessageAllowed(
                   WHERE m.conversation_id = c.id
                     AND m.message_type = 'user'
                     AND m.moderation_status = 'visible'
+                    AND m.deleted_at IS NULL
+              )
+              AND (
+                  c.created_by_user_id = ?::uuid
+                  OR NOT EXISTS (
+                      SELECT 1 FROM messages om
+                      WHERE om.conversation_id = c.id
+                        AND om.message_type = 'user'
+                        AND om.moderation_status = 'visible'
+                        AND om.sender_user_id <> ?::uuid
+                  )
               )
             """.trimIndent(),
         ).use { statement ->
             statement.setObject(1, userId)
             statement.setObject(2, conversationId)
             statement.setObject(3, userId)
+            statement.setObject(4, userId)
+            statement.setObject(5, userId)
             statement.executeQuery().use { rs ->
                 if (rs.next()) rs.getObject("recipient_user_id", UUID::class.java) else null
             }

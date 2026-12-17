@@ -124,6 +124,22 @@ class GroupFanOutIntegrationTest {
                 return deltaRecipients to pushRecipients
             }
 
+            // MC-4 (M1): Alex's own send already marks Alex read, and a mark that moves nothing publishes nothing.
+            // Step Alex's mark back so each read mark below moves and its fan-out can be checked.
+            fun unreadForAlex() {
+                dataSource.connection.use { connection ->
+                    connection
+                        .prepareStatement(
+                            "UPDATE conversation_participants SET last_read_at = last_read_at - interval '1 second' " +
+                                "WHERE conversation_id = ?::uuid AND user_id = ?",
+                        ).use { statement ->
+                            statement.setString(1, conversationId)
+                            statement.setObject(2, alex)
+                            statement.executeUpdate()
+                        }
+                }
+            }
+
             suspend fun send(body: String): UUID = UUID.fromString(service.sendMessage(alex, conversationId, SendMessageRequestDto(body = body)).messageId)
 
             val everyone = setOf(alex, jo, sam)
@@ -136,6 +152,7 @@ class GroupFanOutIntegrationTest {
             val typing = SendTypingIndicatorRequestDto(isTyping = true)
             val typingBefore = fanOut(MessageDeltaType.TYPING_STARTED) { service.sendTypingIndicator(alex, "$conversationId", typing) }
             assertEquals(everyone - alex, typingBefore.first)
+            unreadForAlex()
             assertEquals(everyone, fanOut(MessageDeltaType.MESSAGE_READ) { service.markConversationRead(alex, "$conversationId") }.first)
 
             blocks.block(blockerUserId = sam, blockedUserId = jo, reason = null)
@@ -148,6 +165,7 @@ class GroupFanOutIntegrationTest {
                 fanOut(MessageDeltaType.TYPING_STARTED) { service.sendTypingIndicator(alex, "$conversationId", typing) }.first,
                 "typing",
             )
+            unreadForAlex()
             assertEquals(setOf(alex), fanOut(MessageDeltaType.MESSAGE_READ) { service.markConversationRead(alex, "$conversationId") }.first)
             assertEquals(setOf(alex), fanOut(MessageDeltaType.MESSAGE_DELETED) { service.deleteOwnMessage(alex, "$toDelete") }.first)
             // A partner-conversation update (Alex leaving) is a conversation update like any other.

@@ -41,9 +41,13 @@ internal fun ConversationDetailDto.withUpdatedMessage(message: MessageDto): Conv
 
 internal suspend fun ConversationDetailDto.withReadConversation(
     repository: ConversationRepository,
+    onRead: (conversationId: String) -> Unit = {},
 ): ConversationDetailDto =
     when (val readResult = repository.markConversationRead(conversation.conversationId)) {
-        is AppResult.Success -> copy(conversation = readResult.value)
+        is AppResult.Success -> {
+            onRead(conversation.conversationId)
+            copy(conversation = readResult.value)
+        }
         is AppResult.Failure -> this
     }
 
@@ -60,8 +64,25 @@ internal fun ConversationDetailDto.withPrependedPage(page: ConversationDetailDto
         nextCursor = page.nextCursor,
     )
 
-internal fun ConversationDetailDto.withMergedMessagesFrom(existing: ConversationDetailDto): ConversationDetailDto =
+/**
+ * A refetch merged over the open thread. [keepReadMarkExtras]: this refetch had no read mark (MC-4, M1), so the offer
+ * and cooldown only the read mark carries stay from [existing] instead of vanishing.
+ */
+internal fun ConversationDetailDto.withMergedMessagesFrom(
+    existing: ConversationDetailDto,
+    keepReadMarkExtras: Boolean = false,
+): ConversationDetailDto =
     copy(
+        conversation =
+            if (keepReadMarkExtras) {
+                conversation.copy(
+                    partnerOffers = conversation.partnerOffers ?: existing.conversation.partnerOffers,
+                    ownPartnerInviteCoolingDown =
+                        conversation.ownPartnerInviteCoolingDown ?: existing.conversation.ownPartnerInviteCoolingDown,
+                )
+            } else {
+                conversation
+            },
         messages = mergeMessages(existing.messages + messages),
         nextCursor = existing.nextCursor ?: nextCursor,
     )

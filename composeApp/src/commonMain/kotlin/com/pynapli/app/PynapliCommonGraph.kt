@@ -186,13 +186,18 @@ class PynapliCommonGraph(
             },
         )
 
+    val messagesStateHolder = MessagesStateHolder(ApiMessagesRepository(apiClient))
+
+    // MC-4: a hidden app (web: a hidden tab, whose socket stays open) never marks the open chat read (M9); the inbox
+    // row follows the open chat's read mark (M10) and leaves when the chat ends (M11, M20).
     val conversationStateHolder =
         ConversationStateHolder(
             repository = ApiConversationRepository(apiClient, KtorMediaByteUploader()),
-            onParticipantBlocked = profileDetailStateHolder::notifyRemoved,
+            onParticipantBlocked = profileDetailStateHolder::notifyBlocked,
+            appVisible = { gridStateHolder.appVisible.value },
+            onConversationRead = messagesStateHolder::markConversationReadLocal,
+            onConversationEnded = messagesStateHolder::removeConversationLocal,
         )
-
-    val messagesStateHolder = MessagesStateHolder(ApiMessagesRepository(apiClient))
 
     val activityStateHolder = ActivityStateHolder(ApiActivityFeedRepository(apiClient))
 
@@ -273,7 +278,8 @@ class PynapliCommonGraph(
                 // AC-2 badges (A6): a reconnect racing this resume (web: a wake) must not banner either.
                 activityStateHolder.onAppResumed()
                 coroutineScope {
-                    launch { messagesStateHolder.refreshSilently() }
+                    // MC-4 (M10): quiet, so messages that came in while away (the push told them) don't banner now.
+                    launch { messagesStateHolder.refreshSilently(announce = false) }
                     launch { conversationStateHolder.refreshOpenConversation() }
                     launch {
                         // AC-2 badges (A6): no banner for what came in while away (the push told them).
@@ -296,6 +302,11 @@ class PynapliCommonGraph(
                     // swipes are kept and replayed (S2-1). Only marks it stale: the screen reloads.
                     swipeStateHolder.markStaleIfDeckExpired()
                 }
+            },
+            // MC-4 (M9): a quick tab switch inside the throttle still refetches (and marks read) the open chat whose
+            // refetch was skipped while hidden, and the inbox, quietly. A full refresh above covers it otherwise.
+            catchUp = {
+                if (conversationStateHolder.catchUpAfterHidden()) messagesStateHolder.refreshSilently(announce = false)
             },
         )
 

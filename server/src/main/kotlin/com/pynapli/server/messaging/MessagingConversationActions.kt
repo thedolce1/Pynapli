@@ -119,7 +119,9 @@ internal class MessagingConversationActions(
             repository.markConversationRead(userId, conversationId)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
         val readReceiptCache = mutableMapOf<UUID, Boolean>()
-        if (featureAccess.readReceiptsAllowed(userId, readReceiptCache)) {
+        // MC-4 (M1): a repeat mark (nothing new to read) publishes nothing, so a client that refetches on a
+        // MESSAGE_READ can't loop with the other side's read mark.
+        if (conversation.readMarkMoved && featureAccess.readReceiptsAllowed(userId, readReceiptCache)) {
             // SEC-5 (#34): the socket hint is a read receipt too, so a participant whose plan has no read
             // receipts (Free) never gets it, exactly as the HTTP DTO masks `read` for them.
             val audience =

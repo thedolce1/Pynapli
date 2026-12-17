@@ -146,6 +146,28 @@ internal object JdbcProfileSql {
                p.logistics_tags,
                p.intents,
                CASE
+                   -- MC-4 (M19): a direct thread already under way (a user message in it, not unsent, or a match)
+                   -- reopens whatever the setting says now; the same rule as directThreadAlreadyStarted.
+                   WHEN EXISTS (
+                       SELECT 1
+                       FROM (SELECT ?::uuid AS id) msg_viewer
+                       JOIN direct_conversations dc
+                         ON LEAST(dc.user_a_id, dc.user_b_id) = LEAST(msg_viewer.id, u.id)
+                        AND GREATEST(dc.user_a_id, dc.user_b_id) = GREATEST(msg_viewer.id, u.id)
+                       WHERE EXISTS (
+                                 SELECT 1 FROM messages m
+                                 WHERE m.conversation_id = dc.conversation_id
+                                   AND m.message_type = 'user'
+                                   AND m.moderation_status = 'visible'
+                                   AND m.deleted_at IS NULL
+                             )
+                          OR EXISTS (
+                                 SELECT 1 FROM matches mt
+                                 WHERE LEAST(mt.user_a, mt.user_b) = LEAST(msg_viewer.id, u.id)
+                                   AND GREATEST(mt.user_a, mt.user_b) = GREATEST(msg_viewer.id, u.id)
+                             )
+                   )
+                   THEN true
                    WHEN ds.allow_grid_messages = false OR ds.grid_message_policy = 'no_one'
                    THEN false
                    WHEN ds.grid_message_policy = 'matches_only'

@@ -1,16 +1,24 @@
 package com.pynapli.app.conversation
 
+import com.pynapli.app.messages.MessagesRepository
+import com.pynapli.app.messages.MessagesStateHolder
+import com.pynapli.app.messages.applyMessageDelta
 import com.pynapli.app.profile.ProfileDetailStateHolder
 import com.pynapli.app.profile.SamplePublicProfileRepository
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.ViewOncePhotoBytes
+import com.pynapli.shared.network.dto.ConversationBringPartnerDto
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
+import com.pynapli.shared.network.dto.ConversationListResponseDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
+import com.pynapli.shared.network.dto.ConversationPartnerOffersDto
 import com.pynapli.shared.network.dto.MatchDto
+import com.pynapli.shared.network.dto.MessageDeltaDto
+import com.pynapli.shared.network.dto.MessageDeltaType
 import com.pynapli.shared.network.dto.MessageDto
 import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
@@ -571,6 +579,325 @@ class ConversationStateHolderTest {
         }
 
     @Test
+    fun messageReadDeltaDoesNotPostRead() =
+        runTest {
+            // MC-4 (M1): answering a read receipt with another read mark looped two open chats until the rate limit.
+            val repository = FakeConversationRepository()
+            val stateHolder = ConversationStateHolder(repository)
+            val inbox = MessagesStateHolder(EmptyInbox())
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.readMarks.clear()
+            repository.detailMessage = message(senderUserId = "viewer", body = "Now read")
+
+            applyMessageDelta(delta(MessageDeltaType.MESSAGE_READ), inbox, stateHolder)
+
+            assertEquals(emptyList(), repository.readMarks, "a read receipt never posts a read mark")
+            assertEquals(
+                "Now read",
+                stateHolder.state.value.detail
+                    ?.messages
+                    ?.last()
+                    ?.body,
+                "it still refetches the thread",
+            )
+
+            applyMessageDelta(delta(MessageDeltaType.MESSAGE_CREATED), inbox, stateHolder)
+            assertEquals(listOf("conversation-1"), repository.readMarks, "a new message is read: the chat is open")
+        }
+
+    @Test
+    fun aRefetchWithoutAReadMarkKeepsTheReadMarkOnlyOffer() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val offers = ConversationPartnerOffersDto(bringPartner = ConversationBringPartnerDto("partner", "Jo"))
+            repository.detailConversation = repository.conversation.copy(partnerOffers = offers)
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.detailConversation = repository.conversation
+
+            stateHolder.refreshOpenConversation(markRead = false)
+
+            assertEquals(
+                offers,
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.partnerOffers,
+            )
+        }
+
+    @Test
+    fun hiddenAppDeltaDoesNotMarkRead() =
+        runTest {
+            // MC-4 (M9): a hidden web tab keeps its socket; a delta then must not tell the sender "Read".
+            val repository = FakeConversationRepository()
+            var visible = true
+            val stateHolder = ConversationStateHolder(repository, appVisible = { visible })
+            val inbox = MessagesStateHolder(EmptyInbox())
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.readMarks.clear()
+            repository.detailRequests.clear()
+            visible = false
+
+            applyMessageDelta(delta(MessageDeltaType.MESSAGE_CREATED), inbox, stateHolder)
+
+            assertEquals(emptyList(), repository.readMarks)
+            assertEquals(emptyList(), repository.detailRequests)
+
+            // Back on screen: the resume refresh marks it read.
+            visible = true
+            stateHolder.refreshOpenConversation()
+            assertEquals(listOf("conversation-1"), repository.readMarks)
+        }
+
+    @Test
+    fun aRefetchSkippedWhileHiddenCatchesUpOnReturn() =
+        runTest {
+            // MC-4 (M9): a quick web tab switch inside the resume throttle still refetches and marks read on return.
+            val repository = FakeConversationRepository()
+            var visible = true
+            val stateHolder = ConversationStateHolder(repository, appVisible = { visible })
+            val inbox = MessagesStateHolder(EmptyInbox())
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.readMarks.clear()
+            assertFalse(stateHolder.catchUpAfterHidden(), "nothing was skipped")
+
+            visible = false
+            applyMessageDelta(delta(MessageDeltaType.MESSAGE_CREATED), inbox, stateHolder)
+            assertFalse(stateHolder.catchUpAfterHidden(), "still hidden: nothing to catch up yet")
+            assertEquals(emptyList(), repository.readMarks)
+
+            visible = true
+            assertTrue(stateHolder.catchUpAfterHidden())
+            assertEquals(listOf("conversation-1"), repository.readMarks)
+            assertFalse(stateHolder.catchUpAfterHidden(), "caught up once")
+            assertEquals(listOf("conversation-1"), repository.readMarks)
+        }
+
+    @Test
+    fun successfulReadClearsInboxRowLocally() =
+        runTest {
+            // MC-4 (M10): a background read mark clears the inbox row at once, not at the next poll.
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation.copy(unreadCount = 1))))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationRead = inbox::markConversationReadLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            inbox.refreshSilently()
+            assertEquals(1, inbox.state.value.unreadCount, "the inbox fetch is a step behind the read mark")
+
+            stateHolder.refreshOpenConversation()
+
+            assertEquals(0, inbox.state.value.unreadCount)
+        }
+
+    @Test
+    fun notFoundOnRefreshDismissesAndDropsRow() =
+        runTest {
+            // MC-4 (M11): the blocked side gets no delta and the refetch answers "gone": the chat closes and its row leaves.
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+
+            stateHolder.refreshOpenConversation()
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(emptyList(), inbox.state.value.conversations)
+        }
+
+    @Test
+    fun openingAChatThatIsGoneClosesItAndDropsItsRow() =
+        runTest {
+            // MC-4 (M20): a stale inbox row (the other side blocked or unmatched) opens to nothing and leaves.
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(emptyList(), inbox.state.value.conversations)
+        }
+
+    @Test
+    fun aFailedRefreshForAnotherReasonKeepsTheChatOpen() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.detailError = AppError("NETWORK_ERROR", "Offline.")
+
+            stateHolder.refreshOpenConversation()
+
+            assertTrue(stateHolder.state.value.visible)
+            assertEquals(emptyList(), ended)
+        }
+
+    @Test
+    fun aSendRefusedAsGoneClosesTheChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            repository.sendResults.addLast(AppResult.Failure(AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")))
+
+            stateHolder.updateDraft("Still there?")
+            stateHolder.sendDraft()
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(listOf("conversation-1"), ended)
+        }
+
+    @Test
+    fun aSendRefusedAsNotAllowedClosesOnlyWhenTheChatIsGone() =
+        runTest {
+            // A block answers "not allowed" to a send; so does a first Grid message the recipient no longer accepts.
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val refused = AppError("MESSAGING_NOT_ALLOWED", "This profile is not accepting grid messages.")
+            repository.sendResults.addLast(AppResult.Failure(refused))
+            stateHolder.updateDraft("Hi")
+            stateHolder.sendDraft()
+            assertTrue(stateHolder.state.value.visible, "the thread still loads: only the message was refused")
+            assertEquals(refused.message, stateHolder.state.value.errorMessage)
+
+            repository.sendResults.addLast(AppResult.Failure(refused))
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+            stateHolder.sendDraft()
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(listOf("conversation-1"), ended)
+        }
+
+    @Test
+    fun aGoneAnswerForAnEarlierChatNeverClosesTheNewerOne() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = hold
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+            val refresh = async { stateHolder.refreshOpenConversation() }
+            runCurrent()
+            repository.detailError = null
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
+            repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+
+            hold.complete(Unit)
+            refresh.await()
+
+            assertTrue(stateHolder.state.value.visible)
+            assertEquals(
+                "conversation-2",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+            assertEquals(listOf("conversation-1"), ended, "the gone chat's own row still leaves")
+        }
+
+    @Test
+    fun aLeaveFinishingWhileAnotherChatIsOpenKeepsThatChatAndDropsTheLeftRow() =
+        runTest {
+            // MC-4 review: the leave names the chat it ended, read before the request, not whatever is open when it returns.
+            val repository = FakeConversationRepository()
+            val chatB = repository.conversation.copy(conversationId = "conversation-2")
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation, chatB)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.leaveHold = hold
+            val leave = async { stateHolder.leaveConversation() }
+            runCurrent()
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            stateHolder.openConversationById("conversation-2", viewerUserId = "viewer")
+
+            hold.complete(Unit)
+            leave.await()
+
+            assertTrue(stateHolder.state.value.visible)
+            assertEquals(
+                "conversation-2",
+                stateHolder.state.value.detail
+                    ?.conversation
+                    ?.conversationId,
+            )
+            assertEquals(
+                listOf("conversation-2"),
+                inbox.state.value.conversations
+                    .map { it.conversationId },
+            )
+        }
+
+    @Test
+    fun aLeaveFinishingAfterTheChatClosedStillDropsItsRow() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val inbox = MessagesStateHolder(EmptyInbox(listOf(repository.conversation)))
+            inbox.refreshSilently()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = inbox::removeConversationLocal)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.leaveHold = hold
+            val leave = async { stateHolder.leaveConversation() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            leave.await()
+
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(emptyList(), inbox.state.value.conversations)
+        }
+
+    @Test
+    fun aBlockFromAProfileClosesTheOpenChatWithThem() =
+        runTest {
+            // MC-4 (M20): a block from the profile sheet over the chat closes it now, not at the next poll.
+            val repository = FakeConversationRepository()
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.endConversationWith("someone-else")
+            assertTrue(stateHolder.state.value.visible, "a block of someone not in it leaves the chat alone")
+
+            stateHolder.endConversationWith("target")
+            assertFalse(stateHolder.state.value.visible)
+            assertEquals(listOf("conversation-1"), ended)
+        }
+
+    @Test
+    fun overflowBlockAndUnmatchDropTheInboxRow() =
+        runTest {
+            // MC-4 (M20): the row leaves locally, even from an older inbox page a refresh would keep.
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            val ended = mutableListOf<String>()
+            val stateHolder = ConversationStateHolder(repository, onConversationEnded = { ended += it })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertTrue(stateHolder.blockParticipant())
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertTrue(stateHolder.unmatch())
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            stateHolder.leaveConversation()
+
+            assertEquals(listOf("conversation-1", "conversation-1", "conversation-1"), ended)
+        }
+
+    @Test
     fun acceptPartnerInviteKeepsJoinedFeedbackThroughSilentRealtimeRefresh() =
         runTest {
             val invited = partnerInviteConversation(viewerStatus = ConversationParticipantStatus.INVITED)
@@ -748,7 +1075,7 @@ class ConversationStateHolderTest {
         runTest {
             val repository = FakeConversationRepository()
             val profileDetail = ProfileDetailStateHolder(SamplePublicProfileRepository())
-            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = profileDetail::notifyRemoved)
+            val stateHolder = ConversationStateHolder(repository, onParticipantBlocked = profileDetail::notifyBlocked)
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
             val removed = async { profileDetail.removedProfiles.first() }
             runCurrent()
@@ -913,6 +1240,213 @@ class ConversationStateHolderTest {
             assertFalse(state.isUnmatching)
             assertEquals("Slow down.", state.errorMessage)
         }
+
+    private suspend fun ConversationStateHolder.openSecondChat(repository: FakeConversationRepository) {
+        repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+        openConversationById("conversation-2", viewerUserId = "viewer")
+    }
+
+    private fun ConversationStateHolder.assertSecondChatUntouched() {
+        val current = state.value
+        assertTrue(current.visible)
+        assertEquals("conversation-2", current.detail?.conversation?.conversationId)
+        assertNull(current.errorMessage)
+        assertNull(current.partnerInviteFeedback)
+        assertFalse(current.isRespondingToInvite)
+        assertFalse(current.isUnmatching)
+        assertFalse(current.isBlocking)
+    }
+
+    private fun ConversationStateHolder.assertStillClosed() {
+        assertFalse(state.value.visible)
+        assertNull(state.value.detail)
+        assertNull(state.value.errorMessage)
+        assertNull(state.value.partnerInviteFeedback)
+    }
+
+    private suspend fun invitedChat(
+        repository: FakeConversationRepository,
+        viewerStatus: String = ConversationParticipantStatus.INVITED,
+        partnerInvite: PartnerChatInviteDto? = null,
+    ): ConversationStateHolder {
+        val invited =
+            if (partnerInvite == null) {
+                partnerInviteConversation(viewerStatus = viewerStatus)
+            } else {
+                partnerInviteConversation(viewerStatus = viewerStatus, partnerInvite = partnerInvite)
+            }
+        repository.conversation = invited
+        repository.detailConversation = invited
+        val stateHolder = ConversationStateHolder(repository)
+        stateHolder.openConversation(invited, viewerUserId = "viewer")
+        assertTrue(stateHolder.state.value.canRespondToPartnerInvite)
+        return stateHolder
+    }
+
+    private fun joinedAccept(): AppResult<ConversationDetailDto> =
+        AppResult.Success(
+            ConversationDetailDto(
+                conversation = partnerInviteConversation(viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = null),
+                messages = listOf(message(senderUserId = "maya")),
+            ),
+        )
+
+    @Test
+    fun aLateInviteAcceptNeverLandsOnAnotherChat() =
+        runTest {
+            // MC-4 review: every partner-invite answer lands only on the chat it was asked for.
+            val repository = FakeConversationRepository().apply { acceptResult = joinedAccept() }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateInviteAcceptFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository().apply { acceptResult = AppResult.Failure(AppError("GONE", "Gone.")) }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateInviteAcceptNeverReopensADismissedChat() =
+        runTest {
+            val repository = FakeConversationRepository().apply { acceptResult = joinedAccept() }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.acceptHold = hold
+            val accept = async { stateHolder.acceptPartnerInvite() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            accept.await()
+
+            stateHolder.assertStillClosed()
+        }
+
+    @Test
+    fun aLateInviteDeclineFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository =
+                FakeConversationRepository().apply { declineResult = AppResult.Failure(AppError("GONE", "Gone.")) }
+            val stateHolder = invitedChat(repository)
+            val hold = CompletableDeferred<Unit>()
+            repository.declineHold = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    // The viewer is the active third party asked to let Maya's partner in: a decline refreshes the chat.
+    private val partnerOfMayaInvite =
+        PartnerChatInviteDto(
+            inviteId = "invite-2",
+            inviterUserId = "maya",
+            invitedPartnerUserId = "maya-partner",
+            thirdPartyStatus = PartnerChatInviteStatus.PENDING,
+            partnerStatus = PartnerChatInviteStatus.PENDING,
+            createdAt = "2026-05-22T18:00:00Z",
+        )
+
+    @Test
+    fun aLateDeclineRefreshNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder =
+                invitedChat(repository, viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = partnerOfMayaInvite)
+            val hold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateDeclineRefreshNeverReopensADismissedChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val stateHolder =
+                invitedChat(repository, viewerStatus = ConversationParticipantStatus.ACTIVE, partnerInvite = partnerOfMayaInvite)
+            val hold = CompletableDeferred<Unit>()
+            repository.detailHolds["conversation-1"] = hold
+            val decline = async { stateHolder.declinePartnerInvite() }
+            runCurrent()
+            stateHolder.dismiss()
+
+            hold.complete(Unit)
+            decline.await()
+
+            stateHolder.assertStillClosed()
+        }
+
+    @Test
+    fun aLateUnmatchFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.conversation = repository.conversation.copy(matchedUserId = "target")
+            repository.detailConversation = repository.conversation
+            repository.unmatchResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.unmatchHold = hold
+            val unmatch = async { stateHolder.unmatch() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            assertFalse(unmatch.await())
+
+            stateHolder.assertSecondChatUntouched()
+        }
+
+    @Test
+    fun aLateBlockFailureNeverLandsOnAnotherChat() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.blockResult = AppResult.Failure(AppError("RATE_LIMITED", "Slow down."))
+            val stateHolder = ConversationStateHolder(repository)
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            val hold = CompletableDeferred<Unit>()
+            repository.blockHold = hold
+            val block = async { stateHolder.blockParticipant() }
+            runCurrent()
+            stateHolder.openSecondChat(repository)
+
+            hold.complete(Unit)
+            assertFalse(block.await())
+
+            stateHolder.assertSecondChatUntouched()
+        }
 }
 
 private class FakeConversationRepository(
@@ -942,8 +1476,17 @@ private class FakeConversationRepository(
     val blockedTargets = mutableListOf<String>()
     var blockResult: AppResult<Unit> = AppResult.Success(Unit)
 
+    // MC-4 review: when set, the request waits for it (a slow answer the user navigates away from).
+    var blockHold: CompletableDeferred<Unit>? = null
+    var unmatchHold: CompletableDeferred<Unit>? = null
+    var acceptHold: CompletableDeferred<Unit>? = null
+    var declineHold: CompletableDeferred<Unit>? = null
+    var declineResult: AppResult<ConversationPartnerInviteResponseDto> =
+        AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
+
     override suspend fun blockUser(targetUserId: String): AppResult<Unit> {
         blockedTargets += targetUserId
+        blockHold?.await()
         return blockResult
     }
 
@@ -961,6 +1504,7 @@ private class FakeConversationRepository(
     ): AppResult<Unit> {
         unmatchedConversationIds += conversationId
         unmatchedTargets += targetUserId
+        unmatchHold?.await()
         return unmatchResult
     }
 
@@ -997,12 +1541,16 @@ private class FakeConversationRepository(
     // A held conversation's fetch waits for its hold and answers with that conversation's own id.
     val detailHolds = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    // MC-4 (M11): when set, the thread fetch answers this (a chat that ended for the viewer: CONVERSATION_NOT_FOUND).
+    var detailError: AppError? = null
+
     override suspend fun getConversationDetail(
         conversationId: String,
         before: String?,
     ): AppResult<ConversationDetailDto> {
         detailRequests += conversationId
         detailHolds[conversationId]?.await()
+        detailError?.let { return AppResult.Failure(it) }
         return AppResult.Success(
             ConversationDetailDto(
                 conversation = detailConversationFor(conversationId).copy(lastMessage = detailMessage),
@@ -1011,7 +1559,12 @@ private class FakeConversationRepository(
         )
     }
 
-    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> = AppResult.Success(detailConversationFor(conversationId).copy(unreadCount = 0))
+    val readMarks = mutableListOf<String>()
+
+    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> {
+        readMarks += conversationId
+        return AppResult.Success(detailConversationFor(conversationId).copy(unreadCount = 0))
+    }
 
     private fun detailConversationFor(conversationId: String): ConversationDto = if (conversationId in detailHolds) detailConversation.copy(conversationId = conversationId) else detailConversation
 
@@ -1095,6 +1648,7 @@ private class FakeConversationRepository(
         conversationId: String,
         inviteId: String?,
     ): AppResult<ConversationDetailDto> {
+        acceptHold?.await()
         if (acceptResult is AppResult.Success) {
             detailConversation = (acceptResult as AppResult.Success<ConversationDetailDto>).value.conversation
         }
@@ -1104,9 +1658,18 @@ private class FakeConversationRepository(
     override suspend fun declinePartnerInvite(
         conversationId: String,
         inviteId: String?,
-    ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.DECLINED))
+    ): AppResult<ConversationPartnerInviteResponseDto> {
+        declineHold?.await()
+        return declineResult
+    }
 
-    override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT))
+    // MC-4 review: when set, a leave waits for it (a slow leave the user navigates away from).
+    var leaveHold: CompletableDeferred<Unit>? = null
+
+    override suspend fun leaveConversation(conversationId: String): AppResult<ConversationPartnerInviteResponseDto> {
+        leaveHold?.await()
+        return AppResult.Success(ConversationPartnerInviteResponseDto(status = ConversationParticipantStatus.LEFT))
+    }
 }
 
 private fun pickedPhoto(): com.pynapli.app.media.PickedMediaForUpload =
@@ -1205,3 +1768,22 @@ private fun partnerInviteConversation(
         updatedAt = "2026-05-22T18:00:00Z",
         partnerInvite = partnerInvite,
     )
+
+private fun delta(type: String): MessageDeltaDto = MessageDeltaDto(type = type, conversationId = "conversation-1", occurredAt = "2026-05-22T18:01:00Z")
+
+/** The inbox side of a realtime delta: [conversations] on every fetch. */
+private class EmptyInbox(
+    private val conversations: List<ConversationDto> = emptyList(),
+) : MessagesRepository {
+    override suspend fun listConversations(): AppResult<ConversationListResponseDto> = AppResult.Success(ConversationListResponseDto(items = conversations))
+
+    override suspend fun acceptPartnerInvite(
+        conversationId: String,
+        inviteId: String?,
+    ): AppResult<ConversationDetailDto> = AppResult.Failure(AppError("UNUSED", "Unused."))
+
+    override suspend fun declinePartnerInvite(
+        conversationId: String,
+        inviteId: String?,
+    ): AppResult<ConversationPartnerInviteResponseDto> = AppResult.Failure(AppError("UNUSED", "Unused."))
+}
