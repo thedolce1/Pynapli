@@ -170,6 +170,181 @@ class ConversationStateHolderTest {
             assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList())
         }
 
+    // MC-6 review: a send that fails after the person switched chats and came back shows "Not sent" with Retry in its
+    // own chat, never in the other one, and the typed text is never lost.
+    @Test
+    fun aSendThatFailsAfterSwitchingAwayShowsNotSentWhenTheChatReopens() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection.")))
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "On my way", messageId = "m-sent")))
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { "key-A" })
+            val other = repository.conversation.copy(conversationId = "conversation-2")
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("On my way")
+            val sending = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.openConversation(other, viewerUserId = "viewer")
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertEquals(listOf(PendingMessageUi(idempotencyKey = "key-A", body = "On my way")), stateHolder.state.value.pendingMessages)
+            assertTrue(stateHolder.state.value.isSending, "reopened while the send is still on the wire")
+
+            stateHolder.openConversation(other, viewerUserId = "viewer")
+            sendHold.complete(Unit)
+            sending.await()
+            val elsewhere = stateHolder.state.value
+            assertTrue(elsewhere.pendingMessages.isEmpty(), "the failure never shows in the other chat")
+            assertNull(elsewhere.errorMessage)
+            assertFalse(elsewhere.isSending)
+
+            stateHolder.dismiss()
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertEquals(
+                listOf(PendingMessageUi(idempotencyKey = "key-A", body = "On my way", failed = true)),
+                stateHolder.state.value.pendingMessages,
+            )
+
+            stateHolder.retryPendingMessage("key-A")
+            assertEquals(listOf<String?>("key-A", "key-A"), repository.sendIdempotencyKeys.toList())
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
+        }
+
+    // MC-6 review: sends queue per chat, so a send hung in one chat never holds up a send (or the refetches) in another.
+    @Test
+    fun aHungSendInOneChatNeverBlocksAnother() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val hungX = CompletableDeferred<Unit>()
+            repository.sendHoldsByConversation["conversation-1"] = hungX
+            repository.detailHolds["conversation-2"] = CompletableDeferred(Unit)
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Hi Y", messageId = "m-y")))
+            val keys = ArrayDeque(listOf("key-X", "key-Y"))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { keys.removeFirst() })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("Hi X")
+            val sendingX = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.openConversation(repository.conversation.copy(conversationId = "conversation-2"), viewerUserId = "viewer")
+            stateHolder.updateDraft("Hi Y")
+            stateHolder.sendDraft()
+
+            assertEquals(listOf<String?>("key-X", "key-Y"), repository.sendIdempotencyKeys.toList())
+            val chatY = stateHolder.state.value
+            assertTrue(chatY.pendingMessages.isEmpty())
+            assertFalse(chatY.isSending, "chat X's send never keeps chat Y busy")
+            assertEquals(
+                1,
+                chatY.detail
+                    ?.messages
+                    ?.count { it.messageId == "m-y" },
+            )
+
+            hungX.complete(Unit)
+            sendingX.await()
+        }
+
+    // MC-6 review: the server stored a send but its answer was lost. The refetch brings the message back with the
+    // viewer's own key, so the "Not sent" bubble leaves: the thread shows it once, delivered.
+    @Test
+    fun aLostAnswerResolvesToTheDeliveredMessageOnRefetch() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.sendResults.addLast(AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection.")))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { "key-A" })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("On my way")
+            stateHolder.sendDraft()
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .single()
+                    .failed,
+            )
+
+            val delivered = message(senderUserId = "viewer", body = "On my way", messageId = "m-sent").copy(clientIdempotencyKey = "key-A")
+            repository.detailMessages = listOf(repository.detailMessage, delivered)
+            stateHolder.refreshOpenConversation()
+
+            val settled = stateHolder.state.value
+            assertTrue(settled.pendingMessages.isEmpty(), "no \"Not sent\" next to the delivered copy")
+            assertEquals(
+                1,
+                settled.detail
+                    ?.messages
+                    ?.count { it.body == "On my way" },
+            )
+            stateHolder.dismiss()
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+                "and it never comes back on reopen",
+            )
+        }
+
+    // MC-6 review: sign-out closes the chat and drops its unsent bubbles; a send still queued is never made under the
+    // next account's session, and an answer landing afterwards never shows in the next account's copy of the chat.
+    @Test
+    fun signOutDropsPendingBubblesAndQueuedSends() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "One", messageId = "m-a")))
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Two", messageId = "m-b")))
+            val keys = ArrayDeque(listOf("key-A", "key-B"))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { keys.removeFirst() })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("One")
+            val first = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.updateDraft("Two")
+            val second = async { stateHolder.sendDraft() }
+            runCurrent()
+
+            stateHolder.clearForSignOut()
+            assertFalse(stateHolder.state.value.visible)
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
+            stateHolder.openConversation(repository.conversation, viewerUserId = "partner")
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+                "the next account never sees the last one's text",
+            )
+
+            sendHold.complete(Unit)
+            first.await()
+            second.await()
+
+            assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "the queued send never went out")
+            val next = stateHolder.state.value
+            assertTrue(next.pendingMessages.isEmpty())
+            assertFalse(next.isSending)
+            assertTrue(
+                next.detail
+                    ?.messages
+                    .orEmpty()
+                    .none { it.messageId == "m-a" },
+            )
+            assertNull(next.errorMessage)
+        }
+
     // MC-6 (M31): two quick sends go out in the order they were typed, each under its own key.
     @Test
     fun quickSendsGoOutInOrder() =
@@ -1842,6 +2017,9 @@ private class FakeConversationRepository(
 
     // MC-5 (M23): when set, a send waits for it (a reply lands while the send is in flight).
     var sendHold: CompletableDeferred<Unit>? = null
+
+    // MC-6 review: a send to one of these conversations waits for its hold (a send hung in one chat only).
+    val sendHoldsByConversation = mutableMapOf<String, CompletableDeferred<Unit>>()
     val sendResults = ArrayDeque<AppResult<MessageDto>>()
 
     val createdDirectTargets = mutableListOf<Pair<String, String>>()
@@ -1898,6 +2076,7 @@ private class FakeConversationRepository(
     ): AppResult<MessageDto> {
         sendIdempotencyKeys += clientIdempotencyKey
         sendHold?.await()
+        sendHoldsByConversation[conversationId]?.await()
         return if (sendResults.isNotEmpty()) sendResults.removeFirst() else AppResult.Failure(AppError("UNUSED", "Unused."))
     }
 

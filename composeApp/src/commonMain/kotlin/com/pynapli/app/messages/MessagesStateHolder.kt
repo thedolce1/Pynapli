@@ -66,6 +66,23 @@ class MessagesStateHolder(
     // MC-4 (M10): a quiet request makes the run it joins quiet too (the banner never announces across a resume).
     private var queuedQuiet = false
 
+    // MC-6: bumped by [clearForSignOut], so an answer fetched for the account that left never lands in the next one's.
+    private var accountGeneration = 0
+
+    /**
+     * MC-6: sign-out (or a session that died) empties the inbox, so the unread count behind the web tab title, the
+     * installed app's badge and the nav badge drops to nothing at once, and the next account never starts from the
+     * last one's rows. A fetch still on the wire for the old account is dropped when it lands.
+     */
+    fun clearForSignOut() {
+        accountGeneration++
+        refreshQueued = false
+        queuedShowLoading = false
+        queuedSurfaceErrors = false
+        queuedQuiet = false
+        _state.value = MessagesUiState()
+    }
+
     suspend fun load() = refresh(showLoading = true, surfaceErrors = true, announce = true)
 
     /**
@@ -130,10 +147,13 @@ class MessagesStateHolder(
         surfaceErrors: Boolean,
         announce: Boolean,
     ) {
+        val generation = accountGeneration
         if (showLoading) {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
         }
-        when (val result = repository.listConversations()) {
+        val result = repository.listConversations()
+        if (generation != accountGeneration) return
+        when (result) {
             is AppResult.Success -> {
                 _state.update { current -> current.withFirstPage(result.value).copy(announceUnread = announce) }
             }
@@ -158,8 +178,11 @@ class MessagesStateHolder(
     suspend fun loadMore() {
         val cursor = _state.value.nextCursor ?: return
         if (_state.value.isLoadingMore) return
+        val generation = accountGeneration
         _state.update { it.copy(isLoadingMore = true) }
-        when (val result = repository.listConversationsAfter(cursor)) {
+        val result = repository.listConversationsAfter(cursor)
+        if (generation != accountGeneration) return
+        when (result) {
             is AppResult.Success ->
                 _state.update { current ->
                     val known = current.conversations.mapTo(mutableSetOf()) { it.conversationId }

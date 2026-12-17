@@ -94,6 +94,10 @@ internal fun PynapliAppEffects(
             matchCelebrationStateHolder?.reset()
             // MC-VO: a view-once photo never stays on screen past the session that opened it.
             conversationStateHolder.closeViewOnce()
+            // MC-6: nor the open chat, its unsent bubbles or a send still queued: the next account never sees or sends them.
+            conversationStateHolder.clearForSignOut()
+            // MC-6: the inbox empties, so the web tab title, the app badge and the nav badge drop the last account's count.
+            messagesStateHolder.clearForSignOut()
         }
     }
 
