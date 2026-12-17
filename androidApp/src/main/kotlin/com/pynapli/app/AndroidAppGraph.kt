@@ -118,6 +118,9 @@ class AndroidAppGraph(
 
     val deepLinkStateHolder = AppDeepLinkStateHolder()
 
+    // MC-5 (M22): one chat's entry goes once the chat is read or ends; every message entry goes on sign-out.
+    private val messageNotificationTray = AndroidMessageNotificationTray(appContext)
+
     val pushRegistrationCoordinator =
         PushRegistrationCoordinator(
             tokenProvider = AndroidFirebasePushTokenProvider(appContext),
@@ -132,6 +135,7 @@ class AndroidAppGraph(
                     appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED
             },
+            messageNotificationTray = messageNotificationTray,
         )
 
     // "Continue with Google": one instance for sign-in and Settings > Sign-in methods. Hidden unless
@@ -227,7 +231,7 @@ class AndroidAppGraph(
                 realtimeStreams.message,
             socialSignInProvider = socialSignInProvider,
             // MC-5 (M22): a chat read or ended here clears its tray notification.
-            messageNotificationTray = AndroidMessageNotificationTray(appContext),
+            messageNotificationTray = messageNotificationTray,
         )
 
     /** Routes a picked photo to its album, the open conversation, or a verification selfie. */
