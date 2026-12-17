@@ -3,6 +3,12 @@ package com.pynapli.app.conversation
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
 import com.pynapli.shared.network.dto.ConversationParticipantStatus
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /**
  * The open conversation's header: every other visible participant's name, as the inbox row shows it
@@ -33,23 +39,36 @@ internal fun ConversationDto.primaryOtherParticipant(viewerUserId: String?): Con
     }
 }
 
-internal fun String.messageTimeLabel(): String = if (length >= 16 && this[10] == 'T') substring(11, 16) else ""
-
-internal fun String.messageDateKey(): String? = if (length >= 10 && this[4] == '-' && this[7] == '-') substring(0, 10) else null
-
-internal fun String.messageDateLabel(): String {
-    val month =
-        substringOrNull(5, 7)?.toIntOrNull()?.let { monthIndex ->
-            monthNames.getOrNull(monthIndex - 1)
-        } ?: return this
-    val day = substringOrNull(8, 10)?.trimStart('0')?.ifBlank { "0" } ?: return this
-    return "$month $day"
+/**
+ * MC-6 (M12): a bubble's time on the viewer's own clock ("21:05"), not the UTC digits of the ISO string (a US evening
+ * chat used to read 02:00). Empty when [this] can't be read.
+ */
+@OptIn(ExperimentalTime::class)
+internal fun String.messageTimeLabel(zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val local = parseInstantOrNull()?.toLocalDateTime(zone) ?: return ""
+    return "${local.hour.twoDigits()}:${local.minute.twoDigits()}"
 }
 
-private fun String.substringOrNull(
-    startIndex: Int,
-    endIndex: Int,
-): String? = if (length >= endIndex) substring(startIndex, endIndex) else null
+/** MC-6 (M12): the viewer's local calendar day a message was sent on, which the day dividers group by. */
+@OptIn(ExperimentalTime::class)
+internal fun String.messageLocalDate(zone: TimeZone = TimeZone.currentSystemDefault()): LocalDate? =
+    parseInstantOrNull()?.toLocalDateTime(zone)?.date
+
+/** MC-6 (M12): a day divider's label: "Today", "Yesterday", then "APR 24" (with the year once it isn't this year's). */
+internal fun LocalDate.messageDayLabel(today: LocalDate): String {
+    val daysAgo = daysUntil(today)
+    return when {
+        daysAgo == 0 -> "Today"
+        daysAgo == 1 -> "Yesterday"
+        year == today.year -> "${monthNames[month.ordinal]} $day"
+        else -> "${monthNames[month.ordinal]} $day, $year"
+    }
+}
+
+@OptIn(ExperimentalTime::class)
+private fun String.parseInstantOrNull(): Instant? = runCatching { Instant.parse(this) }.getOrNull()
+
+private fun Int.twoDigits(): String = toString().padStart(2, '0')
 
 private val monthNames =
     listOf(

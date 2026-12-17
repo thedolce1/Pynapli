@@ -180,22 +180,27 @@ internal sealed interface ThreadRow {
 }
 
 /**
- * Interleaves a day divider before the first message of each calendar day. In a group ([isGroup]), MC-3 (M3) marks
- * the first incoming bubble of each run from one sender for a name label; a day divider, a system notice or the
- * viewer's own message ends a run.
+ * Interleaves a day divider before the first message of each calendar day: the viewer's local day in [zone], labelled
+ * "Today" / "Yesterday" against [nowMillis] (MC-6, M12). In a group ([isGroup]), MC-3 (M3) marks the first incoming
+ * bubble of each run from one sender for a name label; a day divider, a system notice or the viewer's own message ends
+ * a run.
  */
+@OptIn(ExperimentalTime::class)
 internal fun List<MessageDto>.toThreadRows(
     viewerUserId: String? = null,
     isGroup: Boolean = false,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+    nowMillis: Long = currentTimeMillis(),
 ): List<ThreadRow> {
     val rows = ArrayList<ThreadRow>(size + 4)
-    var lastDateKey: String? = null
+    val today = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(zone).date
+    var lastDate: LocalDate? = null
     var runSenderUserId: String? = null
     forEach { message ->
-        val dateKey = message.createdAt.messageDateKey()
-        if (dateKey != null && dateKey != lastDateKey) {
-            rows += ThreadRow.Day(firstMessageId = message.messageId, label = dateKey.messageDateLabel())
-            lastDateKey = dateKey
+        val date = message.createdAt.messageLocalDate(zone)
+        if (date != null && date != lastDate) {
+            rows += ThreadRow.Day(firstMessageId = message.messageId, label = date.messageDayLabel(today))
+            lastDate = date
             runSenderUserId = null
         }
         val incoming = isGroup && message.messageType != MessageType.SYSTEM && message.senderUserId != viewerUserId

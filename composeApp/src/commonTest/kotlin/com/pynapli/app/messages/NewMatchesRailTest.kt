@@ -69,7 +69,12 @@ class NewMatchesRailTest {
                             status = ConversationParticipantStatus.INVITED,
                             photoUrl = "https://media.example/rae",
                         ),
-                        ConversationParticipantDto(userId = "maya", displayName = "Maya", online = true, photoUrl = "https://media.example/maya"),
+                        ConversationParticipantDto(
+                            userId = "maya",
+                            displayName = "Maya",
+                            online = true,
+                            photoUrl = "https://media.example/maya",
+                        ),
                     ),
             )
 

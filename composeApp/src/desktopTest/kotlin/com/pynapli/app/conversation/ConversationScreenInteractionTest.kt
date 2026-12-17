@@ -128,7 +128,13 @@ class ConversationScreenInteractionTest {
             setContent {
                 PynapliTheme(themeMode = "dark") {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
-                        ConversationScreen(state = safetyState(kind = "direct"), onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
+                        ConversationScreen(
+                            state = safetyState(kind = "direct"),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                        )
                     }
                 }
             }
