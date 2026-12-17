@@ -166,7 +166,7 @@ class PushRegistrationCoordinatorTest {
 
             assertEquals(1, tray.clearAllCalls)
             assertEquals(false, tray.registeredAtClearAll, "the store clears first, so nothing is drawn in between")
-            assertEquals(emptyList(), tray.cleared, "a sweep, not one chat")
+            assertEquals(emptyList<String>(), tray.cleared, "a sweep, not one chat")
         }
 
     private fun coordinator(
