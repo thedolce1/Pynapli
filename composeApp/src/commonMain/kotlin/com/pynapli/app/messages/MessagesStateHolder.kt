@@ -50,6 +50,7 @@ class MessagesStateHolder(
     fun setRealtimeConnected(connected: Boolean) {
         _realtimeConnected.value = connected
     }
+
     private var refreshInFlight = false
 
     // A refresh asked for while one is in flight runs once more after it (requests coalesce into
