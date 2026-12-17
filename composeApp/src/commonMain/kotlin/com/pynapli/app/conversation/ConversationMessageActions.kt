@@ -44,6 +44,10 @@ internal class ConversationMessageActions(
     fun clearAll() {
         accountGeneration++
         pendingByConversation.clear()
+        // A send the old account still has on the wire neither holds the next account's chat as sending nor makes its
+        // sends queue behind it: its finally sees the new generation and leaves these alone.
+        sendsInFlight.clear()
+        sendLocks.clear()
     }
 
     /**
@@ -152,12 +156,14 @@ internal class ConversationMessageActions(
                     }
                 }
         } finally {
-            val remaining = (sendsInFlight[conversationId] ?: 1) - 1
-            if (remaining > 0) {
-                sendsInFlight[conversationId] = remaining
-            } else {
-                sendsInFlight.remove(conversationId)
-                sendLocks.remove(conversationId)
+            if (generation == accountGeneration) {
+                val remaining = (sendsInFlight[conversationId] ?: 1) - 1
+                if (remaining > 0) {
+                    sendsInFlight[conversationId] = remaining
+                } else {
+                    sendsInFlight.remove(conversationId)
+                    sendLocks.remove(conversationId)
+                }
             }
             if (generation == accountGeneration) {
                 applySendOutcome(conversationId, pending.idempotencyKey, result)

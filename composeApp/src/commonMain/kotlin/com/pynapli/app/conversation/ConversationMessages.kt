@@ -777,13 +777,15 @@ private fun Modifier.messageOptionsGesture(
                 open()
                 true
             }
-            customActions =
-                listOf(
-                    CustomAccessibilityAction(MESSAGE_OPTIONS_LABEL) {
-                        open()
-                        true
-                    },
-                )
+            if (!screenReaderListsLongClick) {
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(MESSAGE_OPTIONS_LABEL) {
+                            open()
+                            true
+                        },
+                    )
+            }
         }.border(width = 2.dp, color = focusRing(focused), shape = PynapliShape.CardShape)
         .focusable(interactionSource = interactions)
         .onKeyEvent { event ->

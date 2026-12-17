@@ -484,10 +484,10 @@ class ConversationScreenInteractionTest {
                 }
             }
 
-            onNodeWithTag(ConversationTestTags.senderLabel("g1")).assertTextEquals("Mira")
+            onNodeWithTag(ConversationTestTags.senderLabel("g1"), useUnmergedTree = true).assertTextEquals("Mira")
             onNodeWithTag(ConversationTestTags.senderLabel("g2")).assertDoesNotExist()
             onNodeWithTag(ConversationTestTags.senderLabel("g3")).assertDoesNotExist()
-            onNodeWithTag(ConversationTestTags.senderLabel("g4")).assertTextEquals("Alex")
+            onNodeWithTag(ConversationTestTags.senderLabel("g4"), useUnmergedTree = true).assertTextEquals("Alex")
         }
 
     @OptIn(ExperimentalTestApi::class)
