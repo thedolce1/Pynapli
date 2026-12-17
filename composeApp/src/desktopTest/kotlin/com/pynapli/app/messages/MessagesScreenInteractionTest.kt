@@ -249,7 +249,8 @@ class MessagesScreenInteractionTest {
     @Test
     fun inviteAcceptFailureShowsBanner() =
         runComposeUiTest {
-            val repository = ThirdPartyInviteMessagesRepository(acceptError = AppError("NETWORK_ERROR", "Check your connection."))
+            val failure = AppError("NETWORK_ERROR", "Check your connection.")
+            val repository = ThirdPartyInviteMessagesRepository(acceptError = failure)
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {

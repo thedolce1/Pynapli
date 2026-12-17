@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.app.conversation.MetInPersonCallbacks
+import com.pynapli.app.conversation.PendingMessageActions
 import com.pynapli.app.conversation.ViewOnceCallbacks
 import com.pynapli.app.messages.MessagesStateHolder
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +34,8 @@ internal data class ConversationActions(
     val metInPerson: MetInPersonCallbacks = MetInPersonCallbacks(),
     // MC-VO: the composer's "View once" chip and the recipient's one-time viewer.
     val viewOnce: ViewOnceCallbacks = ViewOnceCallbacks(),
+    // MC-6 (M31): Retry and Delete on a "Not sent" bubble.
+    val pendingMessages: PendingMessageActions = PendingMessageActions(),
     // Unmatch (S2-1): ends the match, closes the chat, refetches the inbox.
     val onUnmatch: () -> Unit = {},
     // "Unmatch and report" (S2-1): a profile report with this category, then the unmatch.
@@ -134,6 +137,11 @@ internal fun rememberConversationActions(
                         }
                     },
                     onDismissViewer = conversationStateHolder::closeViewOnce,
+                ),
+            pendingMessages =
+                PendingMessageActions(
+                    onRetry = { key -> scope.launch { conversationStateHolder.retryPendingMessage(key) } },
+                    onDiscard = conversationStateHolder::discardPendingMessage,
                 ),
             metInPerson =
                 MetInPersonCallbacks(

@@ -19,7 +19,8 @@ class MessagesInboxFormattingTest {
         val sent = photo(viewOnce = false).copy(senderUserId = "viewer")
         assertEquals("Photo", received.previewText(conversation, viewerUserId = "viewer"))
         assertEquals("Photo", sent.previewText(conversation, viewerUserId = "viewer"))
-        assertEquals("Photo", photo(viewOnce = false).copy(body = "   ").previewText(conversation, viewerUserId = "viewer"))
+        val blankCaption = photo(viewOnce = false).copy(body = "   ")
+        assertEquals("Photo", blankCaption.previewText(conversation, viewerUserId = "viewer"))
     }
 
     @Test

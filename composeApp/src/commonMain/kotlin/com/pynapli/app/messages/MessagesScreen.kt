@@ -301,7 +301,7 @@ private fun MessagesTopArea(
     )
 }
 
-/** MC-6 (M16): an inbox error over a list (a failed invite Accept or Decline, a failed refresh), with a close button. */
+/** MC-6 (M16): an inbox error over a list (a failed invite answer, a failed refresh), with a close button. */
 @Composable
 private fun MessagesErrorBanner(
     message: String,

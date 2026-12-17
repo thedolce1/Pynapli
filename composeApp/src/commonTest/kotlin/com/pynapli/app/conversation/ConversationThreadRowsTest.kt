@@ -111,7 +111,8 @@ class ConversationThreadRowsTest {
                 message("today", "2026-06-10T08:00:00Z"),
             )
 
-        val labels = messages.toThreadRows(zone = utc, nowMillis = NOW_MILLIS).filterIsInstance<ThreadRow.Day>().map { it.label }
+        val rows = messages.toThreadRows(zone = utc, nowMillis = NOW_MILLIS)
+        val labels = rows.filterIsInstance<ThreadRow.Day>().map { it.label }
 
         assertEquals(listOf("DEC 30, 2025", "MAY 21", "Yesterday", "Today"), labels)
     }

@@ -44,6 +44,8 @@ fun ConversationSheet(
     onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     onOpenStore: () -> Unit = {},
     viewOnceCallbacks: ViewOnceCallbacks = ViewOnceCallbacks(),
+    // MC-6 (M31): Retry and Delete on a "Not sent" bubble.
+    pendingMessageActions: PendingMessageActions = PendingMessageActions(),
     onRevealMedia: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onOpenParticipantProfile: ((ConversationParticipantDto) -> Unit)? = null,
@@ -105,6 +107,7 @@ fun ConversationSheet(
                 onDeleteMessage = onDeleteMessage,
                 onReportMessage = onReportMessage,
                 viewOnceCallbacks = viewOnceCallbacks,
+                pendingMessageActions = pendingMessageActions,
                 onRevealMedia = onRevealMedia,
                 onPickPhoto = onPickPhoto,
                 fillAvailableHeight = false,
@@ -132,6 +135,8 @@ fun ConversationScreen(
     onReportMessage: (messageId: String, category: String) -> Unit = { _, _ -> },
     onOpenStore: () -> Unit = {},
     viewOnceCallbacks: ViewOnceCallbacks = ViewOnceCallbacks(),
+    // MC-6 (M31): Retry and Delete on a "Not sent" bubble.
+    pendingMessageActions: PendingMessageActions = PendingMessageActions(),
     onRevealMedia: (String) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     metInPersonCallbacks: MetInPersonCallbacks = MetInPersonCallbacks(),
@@ -177,6 +182,7 @@ fun ConversationScreen(
             onDeleteMessage = onDeleteMessage,
             onReportMessage = onReportMessage,
             viewOnceCallbacks = viewOnceCallbacks,
+            pendingMessageActions = pendingMessageActions,
             onRevealMedia = onRevealMedia,
             onPickPhoto = onPickPhoto,
             fillAvailableHeight = true,
@@ -200,6 +206,7 @@ private fun ColumnScope.ConversationContent(
     onDeleteMessage: (String) -> Unit,
     onReportMessage: (messageId: String, category: String) -> Unit,
     viewOnceCallbacks: ViewOnceCallbacks,
+    pendingMessageActions: PendingMessageActions,
     onRevealMedia: (String) -> Unit,
     onPickPhoto: () -> Unit,
     fillAvailableHeight: Boolean,
@@ -286,6 +293,8 @@ private fun ColumnScope.ConversationContent(
                     onRevealMedia = onRevealMedia,
                     onOpenViewOnce = viewOnceCallbacks.onOpen,
                     isGroup = state.detail?.conversation?.kind == "group",
+                    pendingMessages = state.pendingMessages,
+                    pendingActions = pendingMessageActions,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -314,7 +323,6 @@ private fun ColumnScope.ConversationContent(
                     Composer(
                         draft = state.draft,
                         canSend = state.canSend,
-                        isSending = state.isSending,
                         isSendingPhoto = state.isSendingPhoto,
                         isOverLimit = state.draftOverLimit,
                         remainingCharacters = state.draftRemaining,
@@ -546,6 +554,16 @@ private fun rememberLeaveAction(
 
 object ConversationTestTags {
     fun deleteMessage(messageId: String): String = "conversation-delete-message-$messageId"
+
+    fun reportMessage(messageId: String): String = "conversation-report-message-$messageId"
+
+    fun messageBubble(messageId: String): String = "conversation-message-$messageId"
+
+    fun pendingMessage(idempotencyKey: String): String = "conversation-pending-$idempotencyKey"
+
+    fun retryMessage(idempotencyKey: String): String = "conversation-retry-$idempotencyKey"
+
+    fun discardMessage(idempotencyKey: String): String = "conversation-discard-$idempotencyKey"
 
     fun senderLabel(messageId: String): String = "conversation-sender-label-$messageId"
 

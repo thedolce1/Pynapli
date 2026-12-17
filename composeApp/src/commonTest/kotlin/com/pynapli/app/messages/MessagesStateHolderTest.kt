@@ -303,6 +303,31 @@ class MessagesStateHolderTest {
             assertEquals(listOf(afterDecline), stateHolder.state.value.conversations)
             assertFalse("conversation-1" in stateHolder.state.value.mutatingPartnerInviteConversationIds)
         }
+
+    // MC-6: a pull to refresh flags itself while it runs (not isLoading, so the list never blanks), keeps the list, and
+    // a failure reaches the inbox banner (M16) instead of being swallowed like a background refresh's.
+    @Test
+    fun pullToRefreshFlagsWhileRunningAndSurfacesItsError() =
+        runTest {
+            val repository = FakeMessagesRepository(listOf(conversation("c1", ConversationParticipantStatus.ACTIVE)))
+            val holder = MessagesStateHolder(repository)
+            holder.load()
+
+            val gate = CompletableDeferred<Unit>()
+            repository.nextListGate = gate
+            repository.listFailure = AppError("NETWORK_ERROR", "Check your connection.")
+            val pulling = launch { holder.pullToRefresh() }
+            runCurrent()
+            assertTrue(holder.state.value.isPullRefreshing)
+            assertFalse(holder.state.value.isLoading)
+            assertEquals(listOf("c1"), holder.state.value.conversations.map { it.conversationId })
+
+            gate.complete(Unit)
+            pulling.join()
+            assertFalse(holder.state.value.isPullRefreshing)
+            assertEquals("Check your connection.", holder.state.value.errorMessage)
+            assertEquals(listOf("c1"), holder.state.value.conversations.map { it.conversationId })
+        }
 }
 
 private class FakeMessagesRepository(

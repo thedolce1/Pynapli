@@ -517,6 +517,15 @@ class ConversationStateHolder(
         runQueuedRefresh()
     }
 
+    /** MC-6 (M31): sends a "Not sent" bubble again under its own idempotency key. */
+    suspend fun retryPendingMessage(idempotencyKey: String) {
+        messageActions.retryPendingMessage(idempotencyKey)
+        runQueuedRefresh()
+    }
+
+    /** MC-6 (M31): drops a "Not sent" bubble. */
+    fun discardPendingMessage(idempotencyKey: String) = messageActions.discardPendingMessage(idempotencyKey)
+
     suspend fun sendPhoto(media: PickedMediaForUpload) = messageActions.sendPhoto(media)
 
     /** MC-VO: arms (or disarms) "View once" for the next photo picked. */
@@ -542,7 +551,6 @@ class ConversationStateHolder(
 
     fun dismiss() {
         typingCoordinator.reset()
-        messageActions.reset()
         startConversation(ConversationUiState())
     }
 

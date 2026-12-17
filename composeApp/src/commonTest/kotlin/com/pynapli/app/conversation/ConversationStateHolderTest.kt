@@ -53,12 +53,104 @@ class ConversationStateHolderTest {
             stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
 
             stateHolder.updateDraft("Drinks?")
-            stateHolder.sendDraft() // fails — key minted, draft preserved
-            stateHolder.sendDraft() // retry — must reuse the same key
+            stateHolder.sendDraft() // fails — key minted, the bubble stays as "Not sent"
+            // MC-6 (M31): Retry on the failed bubble, not a second Send, re-sends it under the same key.
+            stateHolder.retryPendingMessage("key-A")
             stateHolder.updateDraft("A new message")
             stateHolder.sendDraft() // fresh send — new key
 
             assertEquals(listOf<String?>("key-A", "key-A", "key-B"), repository.sendIdempotencyKeys.toList())
+            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+        }
+
+    // MC-6 (M31): the draft leaves the composer at once as a pending bubble; the server's message replaces it.
+    @Test
+    fun aSendShowsAPendingBubbleThatTheConfirmedMessageReplaces() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Hi", messageId = "m-sent")))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { "key-A" })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("Hi")
+            val sending = async { stateHolder.sendDraft() }
+            runCurrent()
+            val inFlight = stateHolder.state.value
+            assertEquals("", inFlight.draft, "the composer is free for the next line")
+            assertEquals(listOf(PendingMessageUi(idempotencyKey = "key-A", body = "Hi")), inFlight.pendingMessages)
+            stateHolder.updateDraft("And")
+            assertTrue(stateHolder.state.value.canSend, "a second line can be sent while the first is in flight")
+
+            sendHold.complete(Unit)
+            sending.await()
+
+            val settled = stateHolder.state.value
+            assertTrue(settled.pendingMessages.isEmpty())
+            assertFalse(settled.isSending)
+            assertEquals("And", settled.draft)
+            assertEquals(
+                1,
+                settled.detail
+                    ?.messages
+                    ?.count { it.messageId == "m-sent" },
+            )
+        }
+
+    // MC-6 (M31): a refused send stays in the thread as "Not sent"; Delete drops it and nothing is re-sent.
+    @Test
+    fun aFailedSendStaysAsNotSentUntilRetriedOrDeleted() =
+        runTest {
+            val repository = FakeConversationRepository()
+            repository.sendResults.addLast(AppResult.Failure(AppError("NETWORK_ERROR", "Check your connection.")))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { "key-A" })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("On my way")
+            stateHolder.sendDraft()
+
+            val failed = stateHolder.state.value
+            assertEquals(listOf(PendingMessageUi(idempotencyKey = "key-A", body = "On my way", failed = true)), failed.pendingMessages)
+            assertEquals("", failed.draft)
+            assertEquals("Check your connection.", failed.errorMessage)
+            assertFalse(failed.isSending)
+
+            stateHolder.discardPendingMessage("key-A")
+            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            stateHolder.retryPendingMessage("key-A")
+            assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "a deleted bubble is never re-sent")
+        }
+
+    // MC-6 (M31): two quick sends go out in the order they were typed, each under its own key.
+    @Test
+    fun quickSendsGoOutInOrder() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val sendHold = CompletableDeferred<Unit>()
+            repository.sendHold = sendHold
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "One", messageId = "m-1")))
+            repository.sendResults.addLast(AppResult.Success(message(senderUserId = "viewer", body = "Two", messageId = "m-2")))
+            val keys = ArrayDeque(listOf("key-A", "key-B"))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { keys.removeFirst() })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.updateDraft("One")
+            val first = async { stateHolder.sendDraft() }
+            runCurrent()
+            stateHolder.updateDraft("Two")
+            val second = async { stateHolder.sendDraft() }
+            runCurrent()
+            assertEquals(listOf("One", "Two"), stateHolder.state.value.pendingMessages.map { it.body })
+            assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "the second waits for the first")
+
+            sendHold.complete(Unit)
+            first.await()
+            second.await()
+
+            assertEquals(listOf<String?>("key-A", "key-B"), repository.sendIdempotencyKeys.toList())
+            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            assertFalse(stateHolder.state.value.isSending)
         }
 
     @Test
@@ -73,6 +165,7 @@ class ConversationStateHolderTest {
 
             stateHolder.updateDraft("Drinks Thursday?")
             stateHolder.sendDraft() // fails; it may still have reached the server under key-A
+            stateHolder.discardPendingMessage("key-A")
             stateHolder.updateDraft("Drinks Friday?")
             stateHolder.sendDraft() // the edited text is a new message, so it needs a new key
 
@@ -162,6 +255,21 @@ class ConversationStateHolderTest {
             stateHolder.sendPhoto(pickedPhoto())
 
             assertEquals(listOf(true, false), repository.sendPhotoViewOnce)
+        }
+
+    // MC-6 (M31): each picked photo carries its own idempotency key, so a lost answer never posts it twice.
+    @Test
+    fun eachPhotoSendCarriesItsOwnIdempotencyKey() =
+        runTest {
+            val repository = FakeConversationRepository()
+            val keys = ArrayDeque(listOf("photo-key-A", "photo-key-B"))
+            val stateHolder = ConversationStateHolder(repository, idempotencyKeyFactory = { keys.removeFirst() })
+            stateHolder.openConversation(repository.conversation, viewerUserId = "viewer")
+
+            stateHolder.sendPhoto(pickedPhoto())
+            stateHolder.sendPhoto(pickedPhoto())
+
+            assertEquals(listOf<String?>("photo-key-A", "photo-key-B"), repository.sendPhotoKeys)
         }
 
     @Test
@@ -771,6 +879,8 @@ class ConversationStateHolderTest {
 
             repository.sendResults.addLast(AppResult.Failure(refused))
             repository.detailError = AppError("CONVERSATION_NOT_FOUND", "Conversation was not found.")
+            // MC-6 (M31): the refused "Hi" left the composer as a "Not sent" bubble, so this is a new line.
+            stateHolder.updateDraft("Hi again")
             stateHolder.sendDraft()
             assertFalse(stateHolder.state.value.visible)
             assertEquals(listOf("conversation-1"), ended)
@@ -1746,6 +1856,7 @@ private class FakeConversationRepository(
 
     val sendPhotoCalls = mutableListOf<String>()
     val sendPhotoViewOnce = mutableListOf<Boolean>()
+    val sendPhotoKeys = mutableListOf<String?>()
     val revealCalls = mutableListOf<String>()
     val viewOnceOpenCalls = mutableListOf<String>()
     var viewOnceResult: ViewOnceOpenResult = ViewOnceOpenResult.Unavailable
@@ -1765,9 +1876,11 @@ private class FakeConversationRepository(
         pixelHeight: Int?,
         bytes: ByteArray,
         viewOnce: Boolean,
+        clientIdempotencyKey: String?,
     ): AppResult<MessageDto> {
         sendPhotoCalls += contentType
         sendPhotoViewOnce += viewOnce
+        sendPhotoKeys += clientIdempotencyKey
         return AppResult.Success(
             message(senderUserId = "viewer", body = "").copy(
                 messageId = "photo-1",

@@ -83,7 +83,8 @@ class NewMatchesRailTest {
         assertEquals("https://media.example/maya", item.photoUrl)
         assertTrue(item.online)
         assertEquals("c1", item.conversationId)
-        val noPhoto = railConversation("c2", origin = "swipe", lastMessage = null, newMatch = true).newMatchRailItem("viewer")
+        val withoutPhoto = railConversation("c2", origin = "swipe", lastMessage = null, newMatch = true)
+        val noPhoto = withoutPhoto.newMatchRailItem("viewer")
         assertNull(noPhoto.photoUrl, "no photo: the initials show")
     }
 

@@ -103,7 +103,11 @@ internal fun ConversationRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ThreadAvatar(online = otherParticipant?.online == true, photoUrl = otherParticipant?.photoUrl, isGroup = isGroup)
+        ThreadAvatar(
+            online = otherParticipant?.online == true,
+            photoUrl = otherParticipant?.photoUrl,
+            isGroup = isGroup,
+        )
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

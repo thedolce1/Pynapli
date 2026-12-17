@@ -334,6 +334,7 @@ internal fun PynapliOverlays(
             onReportMessage = conversationActions.onReportMessage,
             onOpenStore = conversationActions.onOpenStore,
             viewOnceCallbacks = conversationActions.viewOnce,
+            pendingMessageActions = conversationActions.pendingMessages,
             onRevealMedia = conversationActions.onRevealMedia,
             onPickPhoto = onPickConversationPhoto,
             metInPersonCallbacks = conversationActions.metInPerson,

@@ -1,7 +1,8 @@
 package com.pynapli.app.conversation
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,11 +69,14 @@ internal fun viewOnceHelperText(blocksCapture: Boolean): String =
  * MC-VO: a view-once photo in the thread. A compact tile, never sized from the photo's width or height, so no
  * preview shape leaks. Only a recipient who has not opened it can tap it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ViewOnceBubble(
     message: MessageDto,
     mine: Boolean,
     onOpen: (String) -> Unit,
+    // MC-6 (M30): a tappable tile takes the press itself, so it opens the message menu (Report) on a long press too.
+    onLongClick: (() -> Unit)? = null,
 ) {
     val opened = message.viewOnceOpened
     val tappable = !mine && !opened
@@ -83,7 +87,13 @@ internal fun ViewOnceBubble(
                 .width(ViewOnceBubbleWidth)
                 .clip(PynapliShape.CardShape)
                 .background(if (tappable) PynapliColors.SurfacePressed else PynapliColors.SurfaceRaised)
-                .then(if (tappable) Modifier.handCursor().clickable { onOpen(message.messageId) } else Modifier)
+                .then(
+                    if (tappable) {
+                        Modifier.handCursor().combinedClickable(onLongClick = onLongClick) { onOpen(message.messageId) }
+                    } else {
+                        Modifier
+                    },
+                )
                 .testTag(ViewOnceTestTags.bubble(message.messageId))
                 .padding(horizontal = 14.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

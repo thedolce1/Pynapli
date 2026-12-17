@@ -9,14 +9,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
@@ -63,7 +67,7 @@ class ConversationScreenInteractionTest {
                                         conversationId = "conversation-1",
                                         senderUserId = "mira",
                                         body = "Saw your King West tile.",
-                                        // Midday UTC: the same local day (APR 24) in every zone from UTC-11 to UTC+11 (M12).
+                                        // Midday UTC: the same local day (APR 24) from UTC-11 to UTC+11 (M12).
                                         createdAt = "2026-04-24T12:02:00Z",
                                         status = "visible",
                                         deliveryStatus = "read",
@@ -192,17 +196,156 @@ class ConversationScreenInteractionTest {
                 }
             }
 
-            onNodeWithContentDescription("Delete message").performClick()
+            // MC-6 (M30): no Delete icon under the bubble; it lives in the long-press menu.
+            onNodeWithContentDescription("Delete message").assertDoesNotExist()
+            onNodeWithTag(ConversationTestTags.messageBubble("mine-1"))
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+            onNodeWithTag(ConversationTestTags.reportMessage("mine-1")).assertDoesNotExist()
+            onNodeWithText("Delete message").performClick()
             onNodeWithText("Delete this message?").assertExists()
             assertTrue(deleted.isEmpty(), "nothing is deleted before confirming")
 
             onNodeWithText("Cancel").performClick()
             assertTrue(deleted.isEmpty())
 
-            onNodeWithContentDescription("Delete message").performClick()
+            onNodeWithTag(ConversationTestTags.messageBubble("mine-1"))
+                .performSemanticsAction(SemanticsActions.OnLongClick)
+            onNodeWithText("Delete message").performClick()
             onNodeWithText("Delete").performClick()
             assertEquals(listOf("mine-1"), deleted)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun longPressOnTheirLockedPhotoOffersReportWithoutRevealingIt() =
+        runComposeUiTest {
+            val revealed = mutableListOf<String>()
+            val photo =
+                MessageDto(
+                    messageId = "photo-1",
+                    conversationId = "conversation-1",
+                    senderUserId = "mira",
+                    body = "",
+                    createdAt = "2026-04-24T18:08:00Z",
+                    status = "visible",
+                    deliveryStatus = "received",
+                    mediaAssetId = "asset-1",
+                )
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = singleMessageState(photo),
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            onRevealMedia = { revealed += it },
+                        )
+                    }
+                }
+            }
+
+            onNodeWithContentDescription("Report message").assertDoesNotExist()
+            // The locked tile is its own clickable node (merged tree), so its long click is the one under the finger.
+            onNodeWithText("Tap to reveal photo").performSemanticsAction(SemanticsActions.OnLongClick)
+            onNodeWithTag(ConversationTestTags.reportMessage("photo-1")).assertExists()
+            onNodeWithTag(ConversationTestTags.deleteMessage("photo-1")).assertDoesNotExist()
+            assertTrue(revealed.isEmpty(), "a long press never loads the photo")
+            onNodeWithText("Report message").performClick()
+            onNodeWithText("Report this message").assertExists()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aFailedSendShowsNotSentWithRetryAndDelete() =
+        runComposeUiTest {
+            val retried = mutableListOf<String>()
+            val discarded = mutableListOf<String>()
+            val state =
+                singleMessageState(null).copy(
+                    pendingMessages =
+                        listOf(
+                            PendingMessageUi(idempotencyKey = "key-1", body = "On my way"),
+                            PendingMessageUi(idempotencyKey = "key-2", body = "Wrong door?", failed = true),
+                        ),
+                )
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = state,
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                            pendingMessageActions =
+                                PendingMessageActions(onRetry = { retried += it }, onDiscard = { discarded += it }),
+                        )
+                    }
+                }
+            }
+
+            onNodeWithText("On my way").assertExists()
+            onNodeWithText("Sending…").assertExists()
+            onNodeWithTag(ConversationTestTags.retryMessage("key-1")).assertDoesNotExist()
+            onNodeWithText("Wrong door?").assertExists()
+            onNodeWithText("Not sent").assertExists()
+            onNodeWithTag(ConversationTestTags.retryMessage("key-2")).performClick()
+            onNodeWithTag(ConversationTestTags.discardMessage("key-2")).performClick()
+            assertEquals(listOf("key-2"), retried)
+            assertEquals(listOf("key-2"), discarded)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theComposerStaysEnabledWhileASendIsInFlight() =
+        runComposeUiTest {
+            val state =
+                singleMessageState(null).copy(
+                    isSending = true,
+                    draft = "and another",
+                    pendingMessages = listOf(PendingMessageUi(idempotencyKey = "key-1", body = "first")),
+                )
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        ConversationScreen(
+                            state = state,
+                            onBack = {},
+                            onDraftChanged = {},
+                            onSend = {},
+                            onLoadOlder = {},
+                        )
+                    }
+                }
+            }
+
+            onNode(hasSetTextAction()).assertIsEnabled()
+            onNodeWithContentDescription("Send message").assertIsEnabled()
+        }
+
+    private fun singleMessageState(message: MessageDto?): ConversationUiState =
+        ConversationUiState(
+            viewerUserId = "viewer",
+            detail =
+                ConversationDetailDto(
+                    conversation =
+                        ConversationDto(
+                            conversationId = "conversation-1",
+                            kind = "direct",
+                            origin = "grid",
+                            participants =
+                                listOf(
+                                    ConversationParticipantDto("viewer", "You"),
+                                    ConversationParticipantDto("mira", "Mira"),
+                                ),
+                            unreadCount = 0,
+                            updatedAt = "2026-04-24T18:10:00Z",
+                        ),
+                    messages = listOfNotNull(message),
+                ),
+        )
 
     @OptIn(ExperimentalTestApi::class)
     @Test

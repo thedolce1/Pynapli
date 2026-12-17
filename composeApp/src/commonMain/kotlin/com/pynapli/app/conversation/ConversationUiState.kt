@@ -16,6 +16,18 @@ data class TypingParticipantUi(
     val expiresAtMillis: Long,
 )
 
+/**
+ * MC-6 (M31): a text message on its way, drawn as the viewer's own bubble at the end of the thread before the server
+ * answers. Keyed by its idempotency key, which a retry reuses, so a send whose answer was lost never posts twice.
+ * [failed]: the server refused it or never answered; the bubble offers Retry and Delete.
+ */
+@Immutable
+data class PendingMessageUi(
+    val idempotencyKey: String,
+    val body: String,
+    val failed: Boolean = false,
+)
+
 @Immutable
 data class ConversationUiState(
     val selectedCard: GridProfileCardUi? = null,
@@ -24,7 +36,10 @@ data class ConversationUiState(
     val detail: ConversationDetailDto? = null,
     val draft: String = "",
     val isOpening: Boolean = false,
+    // A text send is in flight (MC-6: it no longer blocks the composer; a refetch waits for it, M23).
     val isSending: Boolean = false,
+    // MC-6 (M31): text messages sent from this chat that the server hasn't confirmed yet, oldest first.
+    val pendingMessages: List<PendingMessageUi> = emptyList(),
     val isInvitingPartner: Boolean = false,
     val isRespondingToInvite: Boolean = false,
     val isLeaving: Boolean = false,
@@ -91,7 +106,6 @@ data class ConversationUiState(
                 draft.trim().isNotEmpty() &&
                 !draftOverLimit &&
                 !isOpening &&
-                !isSending &&
                 !isRespondingToInvite &&
                 !isLeaving &&
                 isDeletingMessageIds.isEmpty()
