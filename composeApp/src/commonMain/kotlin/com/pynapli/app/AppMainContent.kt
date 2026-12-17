@@ -540,7 +540,11 @@ private fun ColumnScope.MessagesTabContent(
             viewerUserId = authState.session?.userId,
             profileImageUrl = profileImageUrl,
             appVisible = appIsVisible,
-            selectedConversationId = conversationState.detail?.conversation?.conversationId.takeIf { twoPane },
+            selectedConversationId =
+                conversationState.detail
+                    ?.conversation
+                    ?.conversationId
+                    .takeIf { twoPane },
             onBrowseGrid = onOpenGrid,
             onProfileIconClick = { onProfileSurface(ProfileSurface.Hub) },
             onThreadSelected = { conversation ->

@@ -133,7 +133,9 @@ fun main() {
     appScope.launch {
         unreadBadgeCount(
             signedIn = graph.authStateHolder.state.map { it.authenticated },
-            unread = graph.pynapliAppGraph.messagesStateHolder.state.map { it.unreadCount },
+            unread =
+                graph.pynapliAppGraph.messagesStateHolder.state
+                    .map { it.unreadCount },
         ).collect { unread ->
             setDocumentTitle(unreadTabTitle(unread))
             setAppBadge(unread)

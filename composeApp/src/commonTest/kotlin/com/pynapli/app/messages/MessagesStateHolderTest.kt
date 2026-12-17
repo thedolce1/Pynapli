@@ -320,13 +320,21 @@ class MessagesStateHolderTest {
             runCurrent()
             assertTrue(holder.state.value.isPullRefreshing)
             assertFalse(holder.state.value.isLoading)
-            assertEquals(listOf("c1"), holder.state.value.conversations.map { it.conversationId })
+            assertEquals(
+                listOf("c1"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
 
             gate.complete(Unit)
             pulling.join()
             assertFalse(holder.state.value.isPullRefreshing)
             assertEquals("Check your connection.", holder.state.value.errorMessage)
-            assertEquals(listOf("c1"), holder.state.value.conversations.map { it.conversationId })
+            assertEquals(
+                listOf("c1"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
         }
 }
 

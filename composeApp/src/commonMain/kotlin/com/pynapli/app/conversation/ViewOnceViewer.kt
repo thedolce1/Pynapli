@@ -93,8 +93,7 @@ internal fun ViewOnceBubble(
                     } else {
                         Modifier
                     },
-                )
-                .testTag(ViewOnceTestTags.bubble(message.messageId))
+                ).testTag(ViewOnceTestTags.bubble(message.messageId))
                 .padding(horizontal = 14.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

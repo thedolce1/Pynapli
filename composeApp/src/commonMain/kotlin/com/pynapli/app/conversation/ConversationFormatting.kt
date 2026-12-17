@@ -51,8 +51,7 @@ internal fun String.messageTimeLabel(zone: TimeZone = TimeZone.currentSystemDefa
 
 /** MC-6 (M12): the viewer's local calendar day a message was sent on, which the day dividers group by. */
 @OptIn(ExperimentalTime::class)
-internal fun String.messageLocalDate(zone: TimeZone = TimeZone.currentSystemDefault()): LocalDate? =
-    parseInstantOrNull()?.toLocalDateTime(zone)?.date
+internal fun String.messageLocalDate(zone: TimeZone = TimeZone.currentSystemDefault()): LocalDate? = parseInstantOrNull()?.toLocalDateTime(zone)?.date
 
 /** MC-6 (M12): a day divider's label: "Today", "Yesterday", then "APR 24" (with the year once it isn't this year's). */
 internal fun LocalDate.messageDayLabel(today: LocalDate): String {

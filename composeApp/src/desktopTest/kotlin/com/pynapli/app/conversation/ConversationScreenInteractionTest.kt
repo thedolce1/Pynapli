@@ -371,8 +371,7 @@ class ConversationScreenInteractionTest {
             onNodeWithText("My new line").assertIsDisplayed()
         }
 
-    private fun ConversationUiState.withMessages(messages: List<MessageDto>): ConversationUiState =
-        copy(detail = detail?.copy(messages = messages))
+    private fun ConversationUiState.withMessages(messages: List<MessageDto>): ConversationUiState = copy(detail = detail?.copy(messages = messages))
 
     private fun singleMessageState(message: MessageDto?): ConversationUiState =
         ConversationUiState(

@@ -60,7 +60,10 @@ class ConversationStateHolderTest {
             stateHolder.sendDraft() // fresh send — new key
 
             assertEquals(listOf<String?>("key-A", "key-A", "key-B"), repository.sendIdempotencyKeys.toList())
-            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
         }
 
     // MC-6 (M31): the draft leaves the composer at once as a pending bubble; the server's message replaces it.
@@ -117,7 +120,10 @@ class ConversationStateHolderTest {
             assertFalse(failed.isSending)
 
             stateHolder.discardPendingMessage("key-A")
-            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
             stateHolder.retryPendingMessage("key-A")
             assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "a deleted bubble is never re-sent")
         }
@@ -138,7 +144,10 @@ class ConversationStateHolderTest {
             val sending = async { stateHolder.sendDraft() }
             runCurrent()
             stateHolder.openConversation(repository.conversation.copy(conversationId = "conversation-2"), viewerUserId = "viewer")
-            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
 
             sendHold.complete(Unit)
             sending.await()
@@ -180,7 +189,11 @@ class ConversationStateHolderTest {
             stateHolder.updateDraft("Two")
             val second = async { stateHolder.sendDraft() }
             runCurrent()
-            assertEquals(listOf("One", "Two"), stateHolder.state.value.pendingMessages.map { it.body })
+            assertEquals(
+                listOf("One", "Two"),
+                stateHolder.state.value.pendingMessages
+                    .map { it.body },
+            )
             assertEquals(listOf<String?>("key-A"), repository.sendIdempotencyKeys.toList(), "the second waits for the first")
 
             sendHold.complete(Unit)
@@ -188,7 +201,10 @@ class ConversationStateHolderTest {
             second.await()
 
             assertEquals(listOf<String?>("key-A", "key-B"), repository.sendIdempotencyKeys.toList())
-            assertTrue(stateHolder.state.value.pendingMessages.isEmpty())
+            assertTrue(
+                stateHolder.state.value.pendingMessages
+                    .isEmpty(),
+            )
             assertFalse(stateHolder.state.value.isSending)
         }
 
