@@ -4,9 +4,9 @@ import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.shared.network.MessageStreamClient
 import com.pynapli.shared.network.dto.MessageDeltaDto
 import com.pynapli.shared.network.dto.MessageDeltaType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MessagesRealtimeCoordinator(
@@ -17,7 +17,16 @@ class MessagesRealtimeCoordinator(
     // MC-5 (P6): a socket was up at least once. Outlives [run], which the mobile shells cancel in the background.
     private var connectedBefore = false
 
+    // MC-5: the newest [run]. A shell restart cancels the old run and starts a new one at once, and the old run's
+    // socket can end after the new one opened: only the current run may move the shared socket flag.
+    private var currentRun = 0L
+
     suspend fun run() {
+        val run = ++currentRun
+        // This run's own first socket, so its catch-up refetch never fires on the old run's stale "up".
+        val firstSocket = CompletableDeferred<Unit>()
+        // Nothing of this run is up yet, whatever the old run last said.
+        messagesStateHolder.setRealtimeConnected(false)
         try {
             coroutineScope {
                 launch {
@@ -34,10 +43,11 @@ class MessagesRealtimeCoordinator(
                 }
                 // MC-5 (P6): the stream client refetches only on a reconnect inside one run, and the mobile shells
                 // restart the run on every return to the foreground, so its first socket counts as a reconnect here.
-                // No poll covers the gap any more, and the resume refresh skips a return inside its throttle.
+                // The safety-net poll is slow while the socket is up, and the resume refresh skips a return inside
+                // its throttle, so neither covers this gap in time.
                 if (connectedBefore) {
                     launch {
-                        messagesStateHolder.realtimeConnected.first { it }
+                        firstSocket.await()
                         onReconnected()
                     }
                 }
@@ -45,15 +55,18 @@ class MessagesRealtimeCoordinator(
                     .connect(
                         onReconnected = onReconnected,
                         onSessionChanged = { connected ->
-                            if (connected) connectedBefore = true
-                            messagesStateHolder.setRealtimeConnected(connected)
+                            if (connected) {
+                                connectedBefore = true
+                                firstSocket.complete(Unit)
+                            }
+                            if (run == currentRun) messagesStateHolder.setRealtimeConnected(connected)
                         },
                     ).collect { delta ->
                         applyMessageDelta(delta, messagesStateHolder, conversationStateHolder)
                     }
             }
         } finally {
-            messagesStateHolder.setRealtimeConnected(false)
+            if (run == currentRun) messagesStateHolder.setRealtimeConnected(false)
         }
     }
 
