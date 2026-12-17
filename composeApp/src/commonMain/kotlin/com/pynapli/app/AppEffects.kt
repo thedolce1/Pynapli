@@ -330,6 +330,7 @@ internal const val INBOX_SAFETY_NET_INTERVAL_MS = 60_000L
 
 /** MC-5 (P6): the open chat's safety-net poll while the message socket is up. */
 internal const val OPEN_CONVERSATION_SAFETY_NET_INTERVAL_MS = 30_000L
+
 internal const val ACTIVITY_SUMMARY_FALLBACK_INTERVAL_MS = 60_000L
 
 /**
@@ -357,15 +358,16 @@ internal suspend fun runMessagesPoll(
     socketUpIntervalMillis: Long,
     socketDownIntervalMillis: Long,
     refresh: suspend () -> Unit,
-) = pollEvery(
-    combine(appVisible, realtimeConnected) { visible, connected ->
-        when {
-            !visible -> null
-            connected -> socketUpIntervalMillis
-            else -> socketDownIntervalMillis
+) {
+    val intervals =
+        combine(appVisible, realtimeConnected) { visible, connected ->
+            when {
+                !visible -> null
+                connected -> socketUpIntervalMillis
+                else -> socketDownIntervalMillis
+            }
         }
-    },
-    refresh,
-)
+    pollEvery(intervals, refresh)
+}
 
 private const val IN_APP_NOTIFICATION_DURATION_MS = 4_000L
