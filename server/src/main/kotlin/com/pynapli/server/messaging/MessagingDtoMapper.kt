@@ -153,6 +153,8 @@ internal class MessagingDtoMapper(
             viewOnce = viewOnce,
             // Viewer-relative: the sender sees "every recipient opened"; a recipient sees their own open.
             viewOnceOpened = viewOnce && (if (isSender) record.viewOnceAllOpened else record.mediaRevealedByViewer),
+            // MC-6: the sender's own key only, so their client can match a send whose answer was lost; never anyone else's.
+            clientIdempotencyKey = record.clientIdempotencyKey?.takeIf { isSender },
         )
     }
 

@@ -15,6 +15,7 @@ internal fun ResultSet.toMessageRecord(deliveryStatus: String): MessageRecord =
         deletedAt = getTimestamp("deleted_at")?.toInstant(),
         messageType = getString("message_type"),
         mediaAssetId = getObject("media_asset_id", UUID::class.java),
+        clientIdempotencyKey = getString("client_idempotency_key"),
     )
 
 internal fun MessageRecord.toCursor(): MessagePageCursor =

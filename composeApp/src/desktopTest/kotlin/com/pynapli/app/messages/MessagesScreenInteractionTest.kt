@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -349,7 +349,7 @@ class MessagesScreenInteractionTest {
 
             waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
             onNodeWithTag(MessagesTestTags.row("b")).assertIsSelected()
-            onNodeWithTag(MessagesTestTags.row("a")).assertIsNotSelected()
+            onNodeWithTag(MessagesTestTags.row("a")).assert(!isSelected())
         }
 
     private fun listedConversation(id: String): ConversationDto =

@@ -348,6 +348,8 @@ data class MessageRecord(
     // keyless retry of a chat photo). The original send already published whatever it was allowed to, so
     // the service publishes nothing for a replay: no delta, no push, no act toward the recipient.
     val replayed: Boolean = false,
+    // MC-6: the key the sender's client sent it under, if any. The mapper echoes it to the sender only.
+    val clientIdempotencyKey: String? = null,
 )
 
 data class PartnerChatInviteRecord(

@@ -153,6 +153,10 @@ data class MessageDto(
     val viewOnce: Boolean = false,
     // Viewer-relative: for a recipient, "I have opened it"; for the sender, "every recipient has opened it".
     val viewOnceOpened: Boolean = false,
+    // MC-6: the key the viewer sent this message under ([SendMessageRequestDto.clientIdempotencyKey]). Set only on
+    // the viewer's own messages, never on anyone else's, so the client can retire a "Not sent" bubble whose send
+    // went through but whose answer was lost.
+    val clientIdempotencyKey: String? = null,
 )
 
 @Serializable

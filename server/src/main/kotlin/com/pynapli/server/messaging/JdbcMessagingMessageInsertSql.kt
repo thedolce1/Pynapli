@@ -26,7 +26,8 @@ internal fun Connection.insertMessage(
             client_idempotency_key
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
+        RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id,
+                  client_idempotency_key
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, messageId)
@@ -64,6 +65,7 @@ internal fun Connection.findMessageByIdempotencyKey(
     prepareStatement(
         """
         SELECT id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id,
+               client_idempotency_key,
                $MESSAGE_REPLAY_MEDIA_COLUMNS
         FROM messages
         WHERE conversation_id = ?
@@ -151,7 +153,8 @@ internal fun Connection.insertMediaMessage(
             media_asset_id, client_idempotency_key, view_once
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id
+        RETURNING id, conversation_id, sender_user_id, body, created_at, moderation_status, deleted_at, message_type, media_asset_id,
+                  client_idempotency_key
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, messageId)

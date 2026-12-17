@@ -35,7 +35,8 @@ internal fun Connection.deleteOwnVisibleMessage(
                   moderation_status,
                   deleted_at,
                   message_type,
-                  media_asset_id
+                  media_asset_id,
+                  client_idempotency_key
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, messageId)

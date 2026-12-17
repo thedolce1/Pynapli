@@ -43,7 +43,8 @@ internal const val VIEW_ONCE_ALL_OPENED =
  * `messages` column-name clashes. The single bind param is the viewer; sender-sees-own is applied
  * in the DTO mapper. Place after the message columns, before delivery_status. MC-1 (M2): a message
  * deleted for everyone reads with no media at all (the mapper drops it too). MC-VO: the view-once flag and
- * the sender-side "every recipient opened" fact add no bind param.
+ * the sender-side "every recipient opened" fact add no bind param. MC-6: the send's idempotency key, which the mapper
+ * shows to its sender only.
  */
 internal const val MESSAGE_MEDIA_SELECT_COLUMNS =
     """
@@ -60,6 +61,7 @@ internal const val MESSAGE_MEDIA_SELECT_COLUMNS =
     ) AS media_revealed,
     (messages.view_once AND messages.deleted_at IS NULL) AS view_once,
     (messages.view_once AND messages.deleted_at IS NULL AND $VIEW_ONCE_ALL_OPENED) AS view_once_all_opened,
+    messages.client_idempotency_key AS client_idempotency_key,
     """
 
 internal fun java.sql.ResultSet.enrichMessageMedia(base: MessageRecord): MessageRecord =
