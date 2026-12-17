@@ -49,8 +49,13 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
                 context = this,
                 data = message.data,
             )
+        // MC-5 (M22): a message is posted under its chat's tag with one fixed id, so two chats show two entries, a
+        // chat's newer push replaces its older one, and opening the chat clears it (AndroidMessageNotificationTray).
+        val messageTag = PushNotificationRules.trayTagFor(message.data)
+        // A PendingIntent's identity ignores extras, so each chat keeps its own request code: one shared code would
+        // make every message entry open the last chat.
         val requestCode =
-            (message.data["notificationId"] ?: message.messageId ?: message.sentTime.toString())
+            (messageTag ?: message.data["notificationId"] ?: message.messageId ?: message.sentTime.toString())
                 .hashCode()
         val pendingIntent =
             PendingIntent.getActivity(
@@ -94,8 +99,11 @@ class PynapliFirebaseMessagingService : FirebaseMessagingService() {
         }
         val notification = builder.build()
 
-        val tag = if (offersImOk) PynapliNotificationDeepLinks.SAFETY_SELF_TAG else null
-        notificationManager.notify(tag, requestCode, notification)
+        when {
+            offersImOk -> notificationManager.notify(PynapliNotificationDeepLinks.SAFETY_SELF_TAG, requestCode, notification)
+            messageTag != null -> notificationManager.notify(messageTag, AndroidMessageNotificationTray.MESSAGE_TRAY_ID, notification)
+            else -> notificationManager.notify(null, requestCode, notification)
+        }
     }
 
     private fun notificationBuilder(): Notification.Builder =

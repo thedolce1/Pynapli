@@ -174,6 +174,22 @@ class PushNotificationRulesTest {
     }
 
     @Test
+    fun messagePushesTakeOneTrayEntryPerChat() {
+        // MC-5 (M22): two chats, two entries; a chat's newer push replaces its own; opening a chat clears its tag.
+        val chatA = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to """{"conversationId":"chat-a"}"""))
+        val chatAAgain = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "subjectId" to "chat-a", "payload" to "{}"))
+        val chatB = PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to """{"conversationId":"chat-b"}"""))
+
+        assertEquals("message:chat-a", chatA)
+        assertEquals(chatA, chatAAgain)
+        assertEquals(PushNotificationRules.messageTrayTag("chat-b"), chatB)
+        assertTrue(chatA != chatB)
+        // Every other kind, and a message with no chat id, keeps its own entry.
+        assertNull(PushNotificationRules.trayTagFor(mapOf("kind" to "flirt", "payload" to """{"conversationId":"chat-a"}""")))
+        assertNull(PushNotificationRules.trayTagFor(mapOf("kind" to "message", "payload" to "{}")))
+    }
+
+    @Test
     fun aMatchAlwaysOpensMessagesEvenWithAnOldActivityTarget() {
         val link = PushNotificationRules.deepLinkFor(mapOf("kind" to "match", "payload" to """{"target":"activity","activityTab":"matches"}"""))
         assertEquals(AppDeepLinkStateHolder.TARGET_MESSAGES, link.target)

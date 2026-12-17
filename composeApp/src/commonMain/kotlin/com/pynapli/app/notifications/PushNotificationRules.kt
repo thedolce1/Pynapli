@@ -139,6 +139,20 @@ object PushNotificationRules {
             else -> null
         }
 
+    /**
+     * MC-5 (M22): the tray tag a drawn push is posted under, or null for the push's own entry. A message is tagged per
+     * chat ([messageTrayTag]), so two chats show two entries, a chat's newer push replaces its older one, and opening
+     * the chat clears it ([MessageNotificationTray]). A message without a chat id keeps its own entry.
+     */
+    fun trayTagFor(data: Map<String, String>): String? {
+        val kind = data["kind"] ?: data["payload"].orEmpty().toJsonMap()["kind"]
+        if (kind != "message") return null
+        return deepLinkFor(data).conversationId?.takeIf { it.isNotBlank() }?.let(::messageTrayTag)
+    }
+
+    /** MC-5 (M22): the tray tag of one chat's message notification. */
+    fun messageTrayTag(conversationId: String): String = "message:$conversationId"
+
     /** The deep link for a push's data map (our own data-only push, drawn by the app). */
     fun deepLinkFor(data: Map<String, String>): PushDeepLink {
         val payload = data["payload"].orEmpty().toJsonMap()

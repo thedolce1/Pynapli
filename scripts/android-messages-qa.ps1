@@ -748,6 +748,30 @@ Write-Host "[ok] Deleted view-once photo is gone and opening it is 404"
 Tap-Text "Back"
 Wait-ForAnyText @("Messages", "Jules, Rae") 30 | Out-Null
 
+# ---- MC-5 (M28): the in-app message banner opens its chat ----
+# The viewer is on the Grid; Kai sends over the API; the socket delta refetches the inbox and the banner shows
+# ("New message" under the default discreet detail, the message itself under standard). Its tap opens the chat, not
+# the inbox. The banner lasts 4 s, so the tap comes from the same UI dump that found it (Tap-FirstAvailableText).
+Tap-BottomNavText "Grid"
+Start-Sleep -Milliseconds 1500
+$bannerBody = "MC-5 banner check " + [guid]::NewGuid().ToString("N").Substring(0, 6)
+$bannerSend = Invoke-QaApi POST "/v1/messages/threads/$script:KaiViewerConversationId/messages" $kaiToken @{
+    body = $bannerBody
+    clientIdempotencyKey = "messages-qa-" + [guid]::NewGuid().ToString("N")
+}
+if ($bannerSend.StatusCode -ne 200) { throw "Kai's banner-check message failed with HTTP $($bannerSend.StatusCode)." }
+Tap-FirstAvailableText @("New message", $bannerBody) | Out-Null
+Wait-ForContentText "Message" 30 | Out-Null
+$bannerChatXml = Wait-ForAnyText @($bannerBody) 30
+$script:Screenshots.bannerOpenedChat = Save-Screen "06g_messages_banner_opened_chat"
+Assert-TextPresent $bannerChatXml.Xml $bannerBody "Banner tap opens the chat"
+Write-Host "[ok] Message banner tap opened Kai's chat"
+# M22 (tray: two chats give two notifications, opening one clears only its own) needs a real FCM push, which the
+# local dev server does not send (no Firebase credentials, AndroidDevPushTokenProvider). It is a manual step with FCM
+# configured: docs/MESSAGING_SPEC.md "Push and realtime robustness (MC-5)".
+Tap-Text "Back"
+Wait-ForAnyText @("Messages", "Jules, Rae") 30 | Out-Null
+
 Tap-Text "Accept"
 Wait-ForAnyText @("Rae wants to join us.") 30 | Out-Null
 $thirdPartyApprovedXml = Capture-MessagesStage "thirdPartyApproved" "07_messages_third_party_approved"
@@ -795,6 +819,7 @@ Write-Summary @{
         viewOnceClosedOnBackground = $true
         ordinaryPhotoTapToReveal = $true
         viewOnceDeletedIsGone = $true
+        messageBannerOpensChat = $true
         thirdPartyApprovalCompleted = $true
         invitedPartnerAccepted = $true
     }
