@@ -13,7 +13,7 @@
       }
     },
     "normalThread": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "Message"],
+      "requiredTexts": ["Kai", "See you tonight", "Message"],
       "forbiddenTexts": ["Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
@@ -34,8 +34,8 @@
       }
     },
     "messageSent": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "qa", "Sent", "Delete message"],
-      "forbiddenTexts": ["Enter a message before sending.", "Request failed", "Illegal input", "Exception"],
+      "requiredTexts": ["Kai", "See you tonight", "qa", "Sent"],
+      "forbiddenTexts": ["Enter a message before sending.", "Not sent", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
         "minHeight": 600,
@@ -45,7 +45,7 @@
       }
     },
     "messageDeleted": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "You deleted a message", "Message"],
+      "requiredTexts": ["Kai", "See you tonight", "You deleted a message", "Message"],
       "forbiddenTexts": ["qa", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,

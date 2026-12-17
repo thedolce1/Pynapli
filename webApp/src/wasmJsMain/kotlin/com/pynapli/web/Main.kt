@@ -29,6 +29,8 @@ import com.pynapli.app.location.silentLocationHealAllowed
 import com.pynapli.app.location.silentLocationHealWanted
 import com.pynapli.app.location.silentLocationRefreshAllowed
 import com.pynapli.app.media.PickedMediaRouter
+import com.pynapli.app.messages.unreadBadgeCount
+import com.pynapli.app.messages.unreadTabTitle
 import com.pynapli.shared.core.result.runCatchingCancellable
 import com.pynapli.web.location.WebDestinationMapRenderer
 import com.pynapli.web.location.webMapTilesUrl
@@ -37,12 +39,15 @@ import com.pynapli.web.platform.documentVisible
 import com.pynapli.web.platform.onDocumentVisibilityChange
 import com.pynapli.web.platform.onDocumentVisible
 import com.pynapli.web.platform.onWindowBlur
+import com.pynapli.web.platform.setAppBadge
+import com.pynapli.web.platform.setDocumentTitle
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -122,6 +127,17 @@ fun main() {
             .collect { heal ->
                 if (heal) locationAdapter.askIfAlreadyGranted { graph.pynapliAppGraph.silentLocationHealAllowed(true) }
             }
+    }
+
+    // MC-6: unread messages in the tab title ("(3) Pynapli") and on the installed app's icon; plain while signed out.
+    appScope.launch {
+        unreadBadgeCount(
+            signedIn = graph.authStateHolder.state.map { it.authenticated },
+            unread = graph.pynapliAppGraph.messagesStateHolder.state.map { it.unreadCount },
+        ).collect { unread ->
+            setDocumentTitle(unreadTabTitle(unread))
+            setAppBadge(unread)
+        }
     }
 
     // Another tab signing out (or in as someone else) ends this tab's session, never hands it over.

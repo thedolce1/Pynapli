@@ -644,6 +644,39 @@ Current implementation note:
 - **Sign-out clears the tray.** `PushRegistrationCoordinator.forgetRegistration` (sign-out, an invalidated session) clears the registration store and then `MessageNotificationTray.clearAccountNotifications()`: Android cancels every notification the app posted (`NotificationManager.cancelAll`: messages, likes, Tonight, partner link, safety, the missed entry), so the next account or whoever holds the phone never sees the last account's entries (`PushRegistrationCoordinatorTest.signingOutClearsEveryAccountNotification`). The store clears first, so the SEC-7 gate stops new draws before the sweep; a push already being drawn at that moment can still land after it. Reading a chat keeps the message-only `clear(conversationId)`. iOS has no tray clearing yet (no-op).
 - **QA.** `scripts/android-messages-qa.ps1` checks the banner tap (Kai sends while the viewer is on the Grid). The tray needs a real FCM push, which the local dev server does not send, so it is a manual step with FCM configured: send from two chats with the app in the background, and check there are two tray entries. Open one chat, and check only its entry clears. Tap the other, and check that chat opens.
 
+### Messages UX polish (MC-6, 2026-12-17)
+
+- **Sending (M31).** Send moves the draft into the thread at once as a dimmed "Sending…" bubble
+  (`ConversationUiState.pendingMessages`) and clears the composer; the server's message replaces the bubble by
+  id. Sends go out one at a time in the order typed (a mutex in `ConversationMessageActions`), so two quick
+  lines never swap. A refused or unanswered send stays as "Not sent" with Retry (the same idempotency key, so a
+  send whose answer was lost never posts twice) and Delete (local only). Each picked photo carries its own key
+  (`SendMediaMessageRequestDto.clientIdempotencyKey`, already honoured by the server). The client never retries
+  by itself.
+- **Composer (M15).** The field stays enabled while a send is in flight, so focus and the phone keyboard stay for
+  the next line; the send button never spins or locks.
+- **Message menu (M30).** Delete (own) and Report (theirs) moved from an icon under every bubble to a menu opened by
+  a long press, a secondary click, or the accessibility long-click action. A locked or view-once photo tile opens
+  the same menu on a long press, so a photo can be reported without revealing it. "Reported" still shows under a
+  reported message.
+- **Scroll (M30).** A new message scrolls the thread to the bottom only when it is the viewer's own (sent or
+  pending), on the first load, or when the viewer was already at the bottom; reading history is never yanked.
+- **Times (M12).** Bubble times ("HH:mm") and day dividers ("Today", "Yesterday", "MAY 21", "DEC 30, 2025" for
+  another year) are in the device's own time zone, not UTC.
+- **Header and chrome (P3, P4, M29).** The inbox header shows no running count. The thread lost its origin strip
+  ("FROM GRID", "Updated …"), and a 1:1 shows "Online" only when the other person is online: no "Active recently"
+  fallback (groups already worked that way).
+- **Inbox (M16, M17, P5).** Pull-to-refresh on every inbox state (the header Refresh icon stays on wide windows
+  only). A failed refresh, or a failed invite accept, with chats already listed shows a dismissable error banner
+  over the list. An empty inbox offers "Browse the Grid". The chat open in the two-pane layout is the selected row.
+  Rows show the other person's photo, and a group a group icon; the new-matches rail shows photos too. P5's timer
+  chip is moot: disappearing timers were removed in MC-VO.
+- **Photo previews (M13).** "Photo" / "View-once photo" in the inbox preview (already done in MC-VO).
+- **Web unread.** The tab title reads "(n) Pynapli" ("(99+) Pynapli" past 99; plain "Pynapli" at zero or signed out)
+  and an installed PWA shows the count as its icon badge where the Badging API exists (`unreadTabTitle`,
+  `unreadBadgeCount`; web shell only). Unread message counts are fine to show; a people count never is. Web Push is
+  post-v1.
+
 ## Implementation Checklist
 
 - [x] Open grid messaging respects recipient settings (everyone, verified members only, matches only, no one; 2026-11-18).
@@ -662,6 +695,7 @@ Current implementation note:
 - [x] An existing chat reopens from the profile whatever the target's first-message setting (MC-4 M19, Grid opens only: a swipe open still needs a match; `FirstGridMessagePolicyIntegrationTest`).
 - [x] Select typing indicators use recipient-scoped realtime hints.
 - [x] Push and realtime robustness (MC-5, 2026-12-17; see "Push and realtime robustness (MC-5)"): per-chat push collapse and tray entries cleared on open (M21, M22), a busy chat's trailing refetch (M23), recipient filter before the socket buffer (M24), device-clock typing expiry (M25), a long absence's gap replaced (M26), stale opens/refetches never mark read (M27), the message banner opens its chat (M28), a slow safety-net poll while the socket is up and the fast one while it is down (P6), a 4-hour Android message TTL with one kind-neutral "New notifications" entry when FCM drops pushes, sign-out clears every notification the app posted.
+- [x] Messages UX polish (MC-6, 2026-12-17; see "Messages UX polish (MC-6)"): optimistic sends with "Not sent" + Retry under the same key and a key per photo (M31), the composer keeps focus (M15), a long-press/right-click message menu and bottom-only auto-scroll (M30), local-clock times and day dividers (M12), no running count, origin strip or "Active recently" (P3, P4, M29), pull-to-refresh, an error banner, "Browse the Grid", the selected two-pane row and photo avatars (M16, M17), web tab-title unread and PWA badge.
 - [x] Block archives/disables thread.
 - [x] Report is separate from block.
 - [x] View-once photos: server-spent, no URL, FLAG_SECURE (MC-VO; `ViewOncePhotoIntegrationTest`). Disappearing-message timers retired (legacy drain of `expires_at` pending).
