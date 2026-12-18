@@ -298,7 +298,9 @@ private fun MediaTile(
     ) {
         if (item.isOwnerVisibleImage) {
             AsyncImage(
-                model = item.tileUrl,
+                // SEC-3: a private album photo is never written to the disk cache, the owner's own included.
+                // Profile tiles keep the default (disk-cached) loader.
+                model = if (item.albumKind == MediaAlbumKindUi.Private) rememberPrivateImageModel(item.tileUrl) else item.tileUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -20,9 +20,11 @@ import javax.sql.DataSource
 /**
  * Slice 3 backfill: makes the private renditions ([MediaPrivateRenditions]) for private album and chat
  * photos that don't have them yet: verified before slice 3, or whose verify-time render/write failed.
- * Resumable from the row alone: a done row has `private_renditions_ready_at`, a failing one counts
- * `private_renditions_attempts` up to [MAX_ATTEMPTS] (an unrenderable copy jumps straight there), so a
- * re-run picks up exactly what is left. Reads the stored clean copy with the bounded read.
+ * Resumable from the row alone: a done row has `private_renditions_ready_at`. A failed row is skipped
+ * for [RETRY_AFTER_MINUTES] (`private_renditions_attempted_at`), so failing rows can't starve a batch.
+ * Only a terminal failure (unrenderable, stored copy missing or too large) retires the row, straight to
+ * [MAX_ATTEMPTS]; a transient storage error never counts, so an outage can't leave viewers on the
+ * original for good. Reads the stored clean copy with the bounded read.
  *
  * The objects need no marker for deletion: the purge deletes both keys for every private/chat asset.
  * Logs carry the asset id and an outcome word only, never a URL, object key or byte.
@@ -47,7 +49,7 @@ class MediaPrivateRenditionBackfill(
     private suspend fun render(row: PrivateRenditionSource): Boolean {
         if (!store.supports(row.storageProvider)) {
             // Nothing to read with: terminal, viewers keep getting the clean original.
-            repository.markAttemptFailed(row.mediaAssetId, terminal = true)
+            repository.markFailed(row.mediaAssetId, terminal = true)
             return false
         }
         try {
@@ -59,9 +61,9 @@ class MediaPrivateRenditionBackfill(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            val terminal = error is ThumbnailRenderException || error is MediaObjectTooLargeException
-            logger.info("Media private renditions backfill failed for asset {} ({})", row.mediaAssetId, if (terminal) "unrenderable" else "retry")
-            repository.markAttemptFailed(row.mediaAssetId, terminal)
+            val terminal = error is ThumbnailRenderException || error is MediaObjectTooLargeException || error is MediaObjectMissingException
+            logger.info("Media private renditions backfill failed for asset {} ({})", row.mediaAssetId, if (terminal) "terminal" else "retry")
+            repository.markFailed(row.mediaAssetId, terminal)
             return false
         }
     }
@@ -69,6 +71,9 @@ class MediaPrivateRenditionBackfill(
     companion object {
         /** Matches the V198 backfill index predicate (`private_renditions_attempts < 3`). */
         const val MAX_ATTEMPTS: Int = 3
+
+        /** A failed row waits this long before the backfill tries it again. */
+        const val RETRY_AFTER_MINUTES: Int = 15
     }
 }
 
@@ -88,7 +93,11 @@ data class PrivateRenditionSource(
 class JdbcMediaPrivateRenditionRepository(
     private val dataSource: DataSource,
 ) {
-    /** Verified, live, approved private/chat images without both renditions, under the attempt cap. */
+    /**
+     * Verified, live, approved private/chat images without both renditions, under the attempt cap and not
+     * failed in the last [MediaPrivateRenditionBackfill.RETRY_AFTER_MINUTES]. Same static predicate as the
+     * V198 partial index.
+     */
     suspend fun listMissing(limit: Int): List<PrivateRenditionSource> =
         dataSource.withConnection { connection ->
             connection
@@ -105,6 +114,8 @@ class JdbcMediaPrivateRenditionRepository(
                       AND intended_album_kind IN ('private', 'message')
                       AND processing_status = 'ready'
                       AND moderation_status = 'approved'
+                      AND (private_renditions_attempted_at IS NULL
+                           OR private_renditions_attempted_at < now() - interval '${MediaPrivateRenditionBackfill.RETRY_AFTER_MINUTES} minutes')
                     ORDER BY id
                     LIMIT ?
                     """.trimIndent(),
@@ -129,8 +140,8 @@ class JdbcMediaPrivateRenditionRepository(
 
     suspend fun markReady(mediaAssetId: UUID): Boolean = dataSource.markMediaPrivateRenditionsReady(mediaAssetId)
 
-    /** One more failed attempt, or straight to the cap when [terminal]. */
-    suspend fun markAttemptFailed(
+    /** Stamps the failure (retry spacing); a [terminal] one also goes straight to the cap. */
+    suspend fun markFailed(
         mediaAssetId: UUID,
         terminal: Boolean,
     ) {
@@ -139,8 +150,9 @@ class JdbcMediaPrivateRenditionRepository(
                 .prepareStatement(
                     """
                     UPDATE media_assets
-                    SET private_renditions_attempts =
-                        CASE WHEN ? THEN ${MediaPrivateRenditionBackfill.MAX_ATTEMPTS} ELSE private_renditions_attempts + 1 END
+                    SET private_renditions_attempted_at = now(),
+                        private_renditions_attempts =
+                            CASE WHEN ? THEN ${MediaPrivateRenditionBackfill.MAX_ATTEMPTS} ELSE private_renditions_attempts END
                     WHERE id = ?
                     """.trimIndent(),
                 ).use { statement ->

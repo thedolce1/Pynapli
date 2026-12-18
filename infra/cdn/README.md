@@ -93,13 +93,20 @@ key is added to a backend bucket.
 ```bash
 gcloud storage buckets add-iam-policy-binding gs://MEDIA_BUCKET --project PROJECT_ID \
   --member="serviceAccount:service-PROJECT_NUMBER@cloud-cdn-fill.iam.gserviceaccount.com" \
-  --role=roles/storage.objectViewer
+  --role=roles/storage.objectViewer \
+  --condition='title=public-renditions-only,expression=resource.name.startsWith("projects/_/buckets/MEDIA_BUCKET/objects/media/") && (resource.name.endsWith("/v1-thumb-480.jpg") || resource.name.endsWith("/v1-card-1080.jpg"))'
 
 # Verify: no allUsers / allAuthenticatedUsers, and public access prevention is enforced.
 gcloud storage buckets get-iam-policy gs://MEDIA_BUCKET --project PROJECT_ID
 gcloud storage buckets describe gs://MEDIA_BUCKET --project PROJECT_ID \
   --format='value(public_access_prevention)'   # expect: enforced
 ```
+
+The condition is defence in depth: the server already refuses to CDN-sign anything but the Grid
+thumbnail and card, and the condition means the CDN could not fetch an original or a private copy even
+if that ever broke. IAM conditions on a bucket need uniform bucket-level access (`gcloud storage buckets
+update gs://MEDIA_BUCKET --uniform-bucket-level-access`); check the expression against the official IAM
+Conditions docs for Cloud Storage (`resource.name` format) before running it.
 
 If a domain-restricted-sharing org policy blocks the binding, it needs an exception for that account
 (founder/org admin). Without the grant, cache misses fail.

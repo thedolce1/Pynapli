@@ -8,18 +8,24 @@
 --
 --   private_renditions_ready_at   set only after BOTH objects were written for a verified, live asset. The only
 --                                 column a read path trusts: URLs for the copies are issued only when it is set.
---   private_renditions_attempts   failed backfill attempts; the backfill stops at 3 (an unrenderable original
---                                 jumps straight to the cap). The verify-time render does not count here.
+--   private_renditions_attempts   the backfill stops at 3. Only a terminal failure counts, and it goes straight
+--                                 to the cap (unrenderable, stored copy missing or too large); a transient storage
+--                                 error never counts, so an outage can't retire a row for good.
+--   private_renditions_attempted_at  last failed backfill attempt (any kind): the backfill skips a row for 15
+--                                 minutes after it, so failing rows can't starve a batch.
 --
 -- Deletion needs no marker: the purge (JdbcMediaCleanupRepository) deletes both keys for every private/message
 -- asset, whether or not the copies were ever marked ready. Additive only.
 
 ALTER TABLE media_assets
     ADD COLUMN IF NOT EXISTS private_renditions_ready_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS private_renditions_attempts SMALLINT NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS private_renditions_attempts SMALLINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS private_renditions_attempted_at TIMESTAMPTZ;
 
--- Backfill scan (MediaPrivateRenditionWorker): verified, live private/chat images without copies yet.
--- The worker polls forever, so the index keeps each tick cheap once the backlog is drained.
+-- Backfill scan (MediaPrivateRenditionWorker): verified, live, approved private/chat images without copies
+-- yet; the same static predicate as JdbcMediaPrivateRenditionRepository.listMissing (its 15-minute retry
+-- spacing on private_renditions_attempted_at is applied on top). The worker polls forever, so the index keeps
+-- each tick cheap once the backlog is drained.
 CREATE INDEX IF NOT EXISTS idx_media_assets_private_renditions_backfill
 ON media_assets(id)
 WHERE private_renditions_ready_at IS NULL
@@ -28,4 +34,6 @@ WHERE private_renditions_ready_at IS NULL
   AND deleted_at IS NULL
   AND storage_purged_at IS NULL
   AND media_type = 'image'
-  AND intended_album_kind IN ('private', 'message');
+  AND intended_album_kind IN ('private', 'message')
+  AND processing_status = 'ready'
+  AND moderation_status = 'approved';

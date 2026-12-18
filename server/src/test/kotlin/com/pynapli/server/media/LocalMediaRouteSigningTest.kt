@@ -130,6 +130,8 @@ class LocalMediaRouteSigningTest {
                 val served = client.get(resolver.publicContentUrl(assetId).removePrefix("http://localhost"))
                 assertEquals(HttpStatusCode.OK, served.status)
                 assertEquals("nosniff", served.headers["X-Content-Type-Options"])
+                // The original route serves private album and chat originals too: never cacheable.
+                assertEquals("private, no-store", served.headers["Cache-Control"])
             }
         } finally {
             root.toFile().deleteRecursively()
@@ -165,7 +167,10 @@ class LocalMediaRouteSigningTest {
                 assertEquals(HttpStatusCode.OK, thumb.status)
                 assertTrue(byteArrayOf(4, 8, 0).contentEquals(thumb.readRawBytes()))
                 assertEquals("nosniff", thumb.headers["X-Content-Type-Options"])
-                assertTrue(byteArrayOf(1, 0, 8, 0).contentEquals(client.get(viewUrl).readRawBytes()))
+                assertEquals("private, no-store", thumb.headers["Cache-Control"])
+                val view = client.get(viewUrl)
+                assertTrue(byteArrayOf(1, 0, 8, 0).contentEquals(view.readRawBytes()))
+                assertEquals("private, no-store", view.headers["Cache-Control"])
 
                 // A rendition's signature opens nothing else: not the other copy, not the original.
                 val thumbQuery = thumbUrl.substringAfter('?')

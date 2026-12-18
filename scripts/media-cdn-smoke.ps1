@@ -60,8 +60,8 @@ Report ([int]$first.StatusCode -eq 200 -and [int]$second.StatusCode -eq 200) '4a
 Report ($age -and [int]$age -gt 0) '4b second request is a cache hit (Age > 0)' "Age=$age X-Cache=$(Header $second 'X-Cache')"
 Report ($cc -and $cc.StartsWith('public')) '4c thumbnail Cache-Control is public' "Cache-Control=$cc"
 
-# 5. Unsigned paths on the CDN host (upload route, and the original) must be refused.
-foreach ($p in @('/uploads/00000000-0000-0000-0000-000000000000', "/media/$assetId")) {
+# 5. Unsigned paths on the CDN host (upload route, the original, private copies) must be refused.
+foreach ($p in @('/uploads/00000000-0000-0000-0000-000000000000', "/media/$assetId", "/media/$assetId/v1-private-1080.jpg", "/media/$assetId/v1-private-thumb-480.jpg")) {
     $r = Get-Http "https://$CdnHost$p"
     Report ([int]$r.StatusCode -ge 400 -and [int]$r.StatusCode -lt 500) '5 unsigned non-rendition refused' "$p status $([int]$r.StatusCode)"
 }

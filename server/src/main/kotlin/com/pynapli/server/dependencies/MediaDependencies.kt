@@ -67,8 +67,8 @@ internal class MediaDependencies(
     val localMediaUrlSigner: com.pynapli.server.media.LocalMediaUrlSigner? = null,
     // SEC-3: deletes the storage objects of purged media rows (null only for a provider without one).
     val mediaObjectDeleter: MediaObjectDeleter? = null,
-    // Slice 3: backfills private album / chat photo renditions; present whenever there is an object store
-    // (independent of the public thumbnail switch).
+    // Slice 3: backfills private album / chat photo renditions; present when there is an object store and
+    // under the same switch as the thumbnail worker (PYNAPLI_MEDIA_THUMBNAILS_ENABLED; off in testServerConfig).
     val privateRenditionWorker: com.pynapli.server.media.MediaPrivateRenditionWorker? = null,
 )
 
@@ -261,7 +261,7 @@ internal fun buildMediaDependencies(
         localMediaUrlSigner = localMediaUrlSigner,
         mediaObjectDeleter = mediaObjectDeleter,
         privateRenditionWorker =
-            mediaObjectStore?.let { store ->
+            mediaObjectStore?.takeIf { config.mediaThumbnailsEnabled }?.let { store ->
                 com.pynapli.server.media.MediaPrivateRenditionWorker(
                     backfill =
                         com.pynapli.server.media.MediaPrivateRenditionBackfill(

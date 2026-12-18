@@ -153,24 +153,30 @@ class MediaPrivateRenditionsIntegrationTest {
         }
 
     @Test
-    fun theBackfillStopsAfterTheAttemptCap() =
+    fun aTransientOutageNeverRetiresARowButATerminalFailureDoes() =
         runBlocking<Unit> {
             val owner = dataSource.insertVerificationUser("Owner")
-            // Transient: the stored copy is missing, so each tick counts one attempt until the cap.
-            val missing = storedAsset(owner, "private", bytes = null)
-            // Terminal: a copy that can't be decoded goes straight to the cap.
+            val flaky = storedAsset(owner, "private")
+            // Terminal: a copy that can't be decoded, or one that is gone, goes straight to the cap.
             val corrupt = storedAsset(owner, "message", bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3))
-            val backfill = backfill()
+            val missing = storedAsset(owner, "private", bytes = null)
+            val outage = OutageStore(LocalMediaObjectStore(storage))
+            val backfill = MediaPrivateRenditionBackfill(JdbcMediaPrivateRenditionRepository(dataSource), outage)
 
-            assertEquals(PrivateRenditionSummary(ready = 0, failed = 2), backfill.runBatch(50))
-            assertEquals(1, attemptsOf(missing))
+            outage.downFor = flaky
+            assertEquals(PrivateRenditionSummary(ready = 0, failed = 3), backfill.runBatch(50))
+            assertEquals(0, attemptsOf(flaky), "a storage outage never counts toward the cap")
             assertEquals(MediaPrivateRenditionBackfill.MAX_ATTEMPTS, attemptsOf(corrupt))
-            assertEquals(PrivateRenditionSummary(ready = 0, failed = 1), backfill.runBatch(50))
-            assertEquals(PrivateRenditionSummary(ready = 0, failed = 1), backfill.runBatch(50))
             assertEquals(MediaPrivateRenditionBackfill.MAX_ATTEMPTS, attemptsOf(missing))
-            assertEquals(PrivateRenditionSummary(ready = 0, failed = 0), backfill.runBatch(50), "capped rows are never picked again")
-            assertNull(readyAt(missing))
+            // A failed row waits 15 minutes, so it can't take a batch slot again right away, however often it fails.
+            outage.downFor = null
+            assertEquals(PrivateRenditionSummary(ready = 0, failed = 0), backfill.runBatch(50))
+
+            listOf(flaky, corrupt, missing).forEach { execute("UPDATE media_assets SET private_renditions_attempted_at = now() - interval '16 minutes' WHERE id = ?", it) }
+            assertEquals(PrivateRenditionSummary(ready = 1, failed = 0), backfill.runBatch(50), "only the transient row is tried again, and now succeeds")
+            assertNotNull(readyAt(flaky))
             assertNull(readyAt(corrupt))
+            assertNull(readyAt(missing))
         }
 
     // --- Deletion. ---
@@ -367,6 +373,23 @@ class MediaPrivateRenditionsIntegrationTest {
         override fun privateThumbnailContentUrl(mediaAssetId: UUID): String = "thumb://$mediaAssetId"
 
         override fun privateViewContentUrl(mediaAssetId: UUID): String = "view://$mediaAssetId"
+    }
+
+    /** Fails reads of [downFor] like a storage outage (an IOException that is not a missing/too-large object). */
+    private class OutageStore(
+        private val delegate: MediaObjectStore,
+    ) : MediaObjectStore by delegate {
+        var downFor: UUID? = null
+
+        override suspend fun read(
+            storageBucket: String,
+            objectKey: String,
+            mediaAssetId: UUID,
+            maxBytes: Long,
+        ): ByteArray {
+            if (mediaAssetId == downFor) throw java.io.IOException("media read returned HTTP 503")
+            return delegate.read(storageBucket, objectKey, mediaAssetId, maxBytes)
+        }
     }
 
     /** Records each key asked for; [failRenditions] makes a private rendition delete fail like a storage outage. */
