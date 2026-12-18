@@ -91,7 +91,7 @@ class ConversationScreenInteractionTest {
                 )
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -134,7 +134,7 @@ class ConversationScreenInteractionTest {
     fun noActiveRecentlyCopy() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "direct"),
@@ -186,7 +186,7 @@ class ConversationScreenInteractionTest {
                         ),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -236,7 +236,7 @@ class ConversationScreenInteractionTest {
                     mediaAssetId = "asset-1",
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = singleMessageState(photo),
@@ -275,7 +275,7 @@ class ConversationScreenInteractionTest {
                         ),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -313,7 +313,7 @@ class ConversationScreenInteractionTest {
                     pendingMessages = listOf(PendingMessageUi(idempotencyKey = "key-1", body = "first")),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -349,7 +349,7 @@ class ConversationScreenInteractionTest {
                 }
             var state by mutableStateOf(singleMessageState(null).withMessages(history))
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(state = state, onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
                     }
@@ -403,7 +403,7 @@ class ConversationScreenInteractionTest {
             var blocks = 0
             val reports = mutableListOf<String>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "direct"),
@@ -440,7 +440,7 @@ class ConversationScreenInteractionTest {
     fun groupOverflowHasNoBlockOrReport() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "group"),
@@ -472,7 +472,7 @@ class ConversationScreenInteractionTest {
                     groupMessage("g4", "alex", "Count us in"),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(messages = messages),
@@ -497,7 +497,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var leaves = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(),
@@ -532,7 +532,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var leaves = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState().copy(isLeaving = true),
@@ -560,7 +560,7 @@ class ConversationScreenInteractionTest {
     fun noLeavingStatusWhileIdle() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(state = groupState(), onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
                     }
@@ -582,7 +582,7 @@ class ConversationScreenInteractionTest {
     private fun assertNoLeaveItem(state: ConversationUiState) =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -606,7 +606,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             val opened = mutableListOf<String>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(),
@@ -646,7 +646,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var state by mutableStateOf(groupState())
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,

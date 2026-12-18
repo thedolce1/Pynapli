@@ -84,14 +84,14 @@
         var circle = document.createElement('div');
         circle.style.cssText =
             'position:absolute;left:50%;top:50%;border-radius:50%;pointer-events:none;' +
-            'transform:translate(-50%,-50%);background:rgba(255,201,40,0.14);' +
-            'border:1.5px solid rgba(255,201,40,0.55);box-sizing:border-box;';
+            'transform:translate(-50%,-50%);background:rgba(245,181,68,0.14);' +
+            'border:1.5px solid rgba(245,181,68,0.55);box-sizing:border-box;';
         var pin = document.createElement('div');
         pin.setAttribute('aria-hidden', 'true');
         pin.style.cssText =
             'position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-26px 0 0 -9px;' +
-            'border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#FFC928;' +
-            'box-shadow:0 0 0 2px #0B0B0E;pointer-events:none;';
+            'border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#F5B544;' +
+            'box-shadow:0 0 0 2px #150E1B;pointer-events:none;';
         host.appendChild(circle);
         host.appendChild(pin);
         return circle;
@@ -192,16 +192,16 @@
         if (bubble.viewer) {
             el.setAttribute('aria-label', 'You');
             el.style.cssText = 'width:14px;height:14px;border-radius:50%;background:#F5F2EC;' +
-                'box-shadow:0 0 0 2px #0B0B0E;pointer-events:none;';
+                'box-shadow:0 0 0 2px #150E1B;pointer-events:none;';
             return el;
         }
-        var fill = bubble.selected ? '#FFC928' : '#16161C';
+        var fill = bubble.selected ? '#F5B544' : '#201727';
         var ink = bubble.selected ? '#0A0A0C' : '#F5F2EC';
         el.setAttribute('role', 'button');
         el.setAttribute('tabindex', '0');
         el.setAttribute('aria-label', bubble.label + '. Show these sessions.');
         el.style.cssText = 'display:flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;' +
-            'border-radius:999px;border:1.5px solid #FFC928;background:' + fill + ';color:' + ink + ';' +
+            'border-radius:999px;border:1.5px solid #F5B544;background:' + fill + ';color:' + ink + ';' +
             'font:600 12px/1.2 system-ui,sans-serif;cursor:pointer;white-space:nowrap;';
         var avatars = document.createElement('span');
         avatars.style.cssText = 'display:flex;';
@@ -211,7 +211,7 @@
             img.decoding = 'async';
             img.referrerPolicy = 'no-referrer';
             img.src = url;
-            img.style.cssText = 'width:24px;height:24px;border-radius:50%;object-fit:cover;background:#121216;' +
+            img.style.cssText = 'width:24px;height:24px;border-radius:50%;object-fit:cover;background:#1A1221;' +
                 'border:1.5px solid ' + fill + ';' + (index > 0 ? 'margin-left:-10px;' : '');
             img.onerror = function () { img.remove(); };
             avatars.appendChild(img);
@@ -220,7 +220,7 @@
             var moon = document.createElement('span');
             moon.setAttribute('aria-hidden', 'true');
             moon.style.cssText = 'width:24px;height:24px;border-radius:50%;display:flex;align-items:center;' +
-                'justify-content:center;color:' + (bubble.selected ? ink : '#FFC928') + ';';
+                'justify-content:center;color:' + (bubble.selected ? ink : '#F5B544') + ';';
             moon.textContent = '\u263E';
             avatars.appendChild(moon);
         }

@@ -130,7 +130,7 @@ private fun ComposeUiTest.setSheetBodyContent(
     lifestyleFiltersAllowed: Boolean = true,
 ) {
     setContent {
-        PynapliTheme(themeMode = "dark") {
+        PynapliTheme {
             // Fixed-size container so the verticalScroll inside the body has a stable
             // viewport. The ModalBottomSheet shell is intentionally bypassed — the
             // desktop Compose test harness does not surface its popup content into

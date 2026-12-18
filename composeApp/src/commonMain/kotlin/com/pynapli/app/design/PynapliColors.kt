@@ -8,8 +8,8 @@ import androidx.compose.ui.graphics.Color
  * Palette: "plum night" + honey gold, founder-locked 2026-12 (slice UI-1). The base ladder is a
  * plum-tinted dark (bg #150E1B, replaced the neutral near-black #0B0B0E) and the accent is honey
  * gold #F5B544 (replaced #FFC928, which read as Grindr's yellow). The text scale is the design
- * handoff's warm off-white (`Pynapli-Handoff/components/primitives.jsx`). Dark-first by design:
- * these are the product's default surface/text/accent values.
+ * handoff's warm off-white (`Pynapli-Handoff/components/primitives.jsx`). Pynapli is dark-only
+ * (founder 2026-12-18): there is no light palette, so these are the only surface/text/accent values.
  * Feature screens and design primitives should consume these (or [PynapliSemantic]) instead of
  * hardcoding hex literals. Theme-aware widgets may still read `MaterialTheme.colorScheme`; these
  * tokens cover the brand-fixed values the Material scheme does not express.
@@ -122,25 +122,6 @@ object PynapliColors {
     // "Met in person" badge (members confirmed meeting them; not checked by Pynapli). A muted sage so
     // it never reads as the blue verified tick or the gold premium accent.
     val MetInPerson = Color(0xFF8FBF9F)
-}
-
-/**
- * Light-mode surface set. The dark [PynapliColors] palette is the handoff-canonical default
- * (Pynapli is dark-first); this is the secondary light variant, named here so the Material light
- * `ColorScheme` derives from tokens instead of inline literals. Brand-fixed semantics (accent,
- * online, danger…) come from [PynapliColors]/[PynapliSemantic] in both themes.
- */
-object PynapliColorsLight {
-    val Primary = Color(0xFF6E4B00)
-    val OnPrimary = Color(0xFFFFFFFF)
-    val Background = Color(0xFFF8F6F1)
-    val OnBackground = Color(0xFF171510)
-    val Surface = Color(0xFFFFFFFF)
-    val OnSurface = Color(0xFF171510)
-    val SurfaceVariant = Color(0xFFEAE4D8)
-    val OnSurfaceVariant = Color(0xFF5C564D)
-    val Outline = Color(0xFFD1C8B8)
-    val OnError = Color(0xFFFFFFFF)
 }
 
 /**

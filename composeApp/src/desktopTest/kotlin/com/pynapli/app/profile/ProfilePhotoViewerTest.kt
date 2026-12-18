@@ -138,7 +138,7 @@ class ProfilePhotoViewerTest {
         profile: PublicProfileDto,
         onMessage: () -> Unit = {},
     ) = setContent {
-        PynapliTheme(themeMode = "dark") {
+        PynapliTheme {
             Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                 ProfileDetailSheet(
                     state = ProfileDetailUiState(selectedCard = card, profile = profile),
@@ -189,7 +189,7 @@ class ProfilePhotoViewerTest {
     fun onTheGridPagerTheMiddleThirdOpensAndTheSidesChangePhotos() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileDetailContent(
                             state = ProfileDetailUiState(selectedCard = card, profile = profile(photos = 3)),
@@ -223,7 +223,7 @@ class ProfilePhotoViewerTest {
     fun aSinglePhotoOnTheGridPagerStillOpens() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileDetailContent(
                             state = ProfileDetailUiState(selectedCard = card, profile = profile(photos = 1)),
@@ -253,7 +253,7 @@ class ProfilePhotoViewerTest {
             val hostFocus = FocusRequester()
             var closedCalls = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     // Stands in for the Grid pager's focusable surface (its Left/Right/Esc).
                     Box(
                         modifier =
@@ -299,7 +299,7 @@ class ProfilePhotoViewerTest {
             var page = 0
             var closed = false
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     ProfilePhotoViewer(
                         photos = (1..3).map { HeroPhoto("https://photos.invalid/$it.jpg", null) },
                         initialPage = 0,
@@ -345,7 +345,7 @@ class ProfilePhotoViewerTest {
             var showing by mutableStateOf(true)
             val security = CountingScreenSecurity { }
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     ProvideScreenSecurity(security) {
                         if (showing) {
                             ProfilePhotoViewer(
@@ -399,7 +399,7 @@ class ProfilePhotoViewerTest {
         runComposeUiTest {
             var messages = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileDetailContent(
                             state = ProfileDetailUiState(selectedCard = card, profile = profile(photos = 2)),

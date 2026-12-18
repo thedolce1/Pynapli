@@ -127,7 +127,8 @@ internal fun safetyCenterSummary(state: ProfileHubUiState): String =
 
 internal fun appSettingsSummary(state: AppSettingsUiState): String {
     if (state.isLoading) return "Loading"
-    return "${themeModeLabel(state.settings.themeMode)}, ${distanceUnitShortLabel(state.settings.distanceUnit)}"
+    // Dark-only since 2026-12-18, so the summary no longer names a theme.
+    return "Distance in ${distanceUnitShortLabel(state.settings.distanceUnit)}"
 }
 
 internal fun dataExportSummary(state: ProfileHubUiState): String =
@@ -172,13 +173,6 @@ internal fun gridMessagePolicyLabel(value: String): String =
         else -> "Everyone"
     }
 
-private fun themeModeLabel(value: String): String =
-    when (value) {
-        AppSettings.THEME_LIGHT -> "Light"
-        AppSettings.THEME_SYSTEM -> "System"
-        else -> "Dark"
-    }
-
 private fun distanceUnitShortLabel(value: String): String =
     when (value) {
         AppSettings.UNIT_IMPERIAL -> "mi"
@@ -212,13 +206,6 @@ internal val gridMessagePolicyOptions =
         DiscoveryStyleOption("verified_only", "Verified members only"),
         DiscoveryStyleOption("matches_only", "Matches only"),
         DiscoveryStyleOption("no_one", "No first messages"),
-    )
-
-internal val themeModeOptions =
-    listOf(
-        DiscoveryStyleOption(AppSettings.THEME_DARK, "Dark"),
-        DiscoveryStyleOption(AppSettings.THEME_LIGHT, "Light"),
-        DiscoveryStyleOption(AppSettings.THEME_SYSTEM, "System"),
     )
 
 internal val distanceUnitOptions =

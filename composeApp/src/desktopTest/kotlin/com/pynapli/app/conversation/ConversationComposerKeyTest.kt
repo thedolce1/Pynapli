@@ -31,7 +31,7 @@ class ConversationComposerKeyTest {
             var escapes = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 800.dp, height = 200.dp)) {
                         Composer(
                             draft = "hello",
@@ -68,7 +68,7 @@ class ConversationComposerKeyTest {
             var sends = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 800.dp, height = 200.dp)) {
                         Composer(
                             draft = "",
@@ -99,7 +99,7 @@ class ConversationComposerKeyTest {
             val sent = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 240.dp)) {
                         Composer(
                             draft = draft,

@@ -1,12 +1,10 @@
 package com.pynapli.app.design
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -14,7 +12,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Both schemes derive from the token objects so PynapliColors is the single source of truth:
+// Pynapli is dark-only (founder 2026-12-18, like Grindr): there is one scheme and no light or
+// system variant. The scheme derives from the token objects so PynapliColors is the single source of truth:
 // editing a token updates the Material scheme (and every MaterialTheme.colorScheme call site)
 // without re-hardcoding hexes. `onError` is set explicitly so destructive buttons render light
 // text on the danger red rather than Material's default dark maroon.
@@ -80,21 +79,6 @@ private val PynapliDarkColors: ColorScheme =
         onTertiaryFixedVariant = PynapliColors.TextInverse,
     )
 
-private val PynapliLightColors: ColorScheme =
-    lightColorScheme(
-        primary = PynapliColorsLight.Primary,
-        onPrimary = PynapliColorsLight.OnPrimary,
-        background = PynapliColorsLight.Background,
-        onBackground = PynapliColorsLight.OnBackground,
-        surface = PynapliColorsLight.Surface,
-        onSurface = PynapliColorsLight.OnSurface,
-        surfaceVariant = PynapliColorsLight.SurfaceVariant,
-        onSurfaceVariant = PynapliColorsLight.OnSurfaceVariant,
-        outline = PynapliColorsLight.Outline,
-        error = PynapliColors.Danger,
-        onError = PynapliColorsLight.OnError,
-    )
-
 // Complete, deliberate Pynapli type scale. Every Material role is defined here (not just body/label)
 // so titles/headlines/displays stop inheriting raw Material3 defaults — a compact, dark-first rhythm
 // with one font family routed through a single place, ready for a brand-font swap later.
@@ -152,19 +136,9 @@ private val PynapliShapes =
     )
 
 @Composable
-fun PynapliTheme(
-    themeMode: String = "dark",
-    content: @Composable () -> Unit,
-) {
-    val darkTheme =
-        when (themeMode) {
-            "light" -> false
-            "system" -> isSystemInDarkTheme()
-            else -> true
-        }
-
+fun PynapliTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) PynapliDarkColors else PynapliLightColors,
+        colorScheme = PynapliDarkColors,
         typography = PynapliTypography,
         shapes = PynapliShapes,
         content = content,

@@ -29,7 +29,7 @@ class SwipeOutOfLikesSheetTest {
             var upgrades = 0
             var dismissals = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 400.dp, height = 800.dp)) {
                         OutOfLikesSheet(
                             onGetUnlimitedLikes = { upgrades += 1 },

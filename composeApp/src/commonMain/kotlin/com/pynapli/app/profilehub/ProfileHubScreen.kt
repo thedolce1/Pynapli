@@ -207,7 +207,6 @@ fun ProfileHubScreen(
         AppSettingsContent(
             state = appSettingsState,
             onBack = stateHolder::dismissAppSettings,
-            onThemeModeChanged = appSettingsStateHolder::updateThemeMode,
             onDistanceUnitChanged = appSettingsStateHolder::updateDistanceUnit,
             onDiscreetIconChanged = { enabled ->
                 appSettingsStateHolder.updateDiscreetIcon(enabled)

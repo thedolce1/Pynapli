@@ -2,7 +2,7 @@
   "version": 8,
   "name": "Pynapli Dark",
   "metadata": {
-    "pynapli:about": "G3-F destination picker basemap. Protomaps basemap schema (docs.protomaps.com/basemaps/layers). Colours are PynapliColors tokens: Black #0B0B0E, Surface #121216, SurfaceRaised #16161C, SurfacePressed #1E1E26, BorderSoft #1B1B22, Border #23232C, TextPrimary #F5F2EC, TextSecondary #A8A29A, AccentDark #B88700. Placeholders are filled at runtime from PYNAPLI_MAP_TILES_URL (DestinationMapAccess.resolveStyle)."
+    "pynapli:about": "G3-F destination picker basemap. Protomaps basemap schema (docs.protomaps.com/basemaps/layers). Plum night palette (UI-1): colours are PynapliColors tokens: Black #150E1B (background, water, label halo), Surface #1A1221 (earth), SurfaceRaised #201727 (parks), BorderSoft #231A2B (buildings), SurfacePressed #25192E (minor roads), Border #2D2236 (major roads, boundaries), TextPrimary #F5F2EC, TextSecondary #A8A29A. Highways use #A77B2E at 35% opacity, a darkened honey derived from Accent #F5B544 (about 68% brightness) so the roads never compete with the UI accent. scripts/check-web-tokens.ps1 forbids the pre-plum palette here. Placeholders are filled at runtime from PYNAPLI_MAP_TILES_URL (DestinationMapAccess.resolveStyle)."
   },
   "glyphs": "{{PYNAPLI_MAP_GLYPHS_URL}}",
   "sources": {
@@ -13,24 +13,24 @@
     }
   },
   "layers": [
-    { "id": "background", "type": "background", "paint": { "background-color": "#0B0B0E" } },
-    { "id": "earth", "type": "fill", "source": "protomaps", "source-layer": "earth", "paint": { "fill-color": "#121216" } },
+    { "id": "background", "type": "background", "paint": { "background-color": "#150E1B" } },
+    { "id": "earth", "type": "fill", "source": "protomaps", "source-layer": "earth", "paint": { "fill-color": "#1A1221" } },
     {
       "id": "landuse-park",
       "type": "fill",
       "source": "protomaps",
       "source-layer": "landuse",
       "filter": ["in", ["get", "kind"], ["literal", ["park", "forest", "wood", "grass", "meadow", "garden", "cemetery", "national_park", "nature_reserve", "pitch"]]],
-      "paint": { "fill-color": "#16161C" }
+      "paint": { "fill-color": "#201727" }
     },
-    { "id": "water", "type": "fill", "source": "protomaps", "source-layer": "water", "paint": { "fill-color": "#0B0B0E" } },
+    { "id": "water", "type": "fill", "source": "protomaps", "source-layer": "water", "paint": { "fill-color": "#150E1B" } },
     {
       "id": "buildings",
       "type": "fill",
       "source": "protomaps",
       "source-layer": "buildings",
       "minzoom": 14,
-      "paint": { "fill-color": "#1B1B22" }
+      "paint": { "fill-color": "#231A2B" }
     },
     {
       "id": "boundaries",
@@ -38,7 +38,7 @@
       "source": "protomaps",
       "source-layer": "boundaries",
       "filter": ["in", ["get", "kind"], ["literal", ["country", "region"]]],
-      "paint": { "line-color": "#23232C", "line-width": 1, "line-dasharray": [3, 2] }
+      "paint": { "line-color": "#2D2236", "line-width": 1, "line-dasharray": [3, 2] }
     },
     {
       "id": "roads-minor",
@@ -48,7 +48,7 @@
       "minzoom": 12,
       "filter": ["in", ["get", "kind"], ["literal", ["minor_road", "path"]]],
       "layout": { "line-cap": "round", "line-join": "round" },
-      "paint": { "line-color": "#1E1E26", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, 0.5, 18, 8] }
+      "paint": { "line-color": "#25192E", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 12, 0.5, 18, 8] }
     },
     {
       "id": "roads-major",
@@ -57,7 +57,7 @@
       "source-layer": "roads",
       "filter": ["==", ["get", "kind"], "major_road"],
       "layout": { "line-cap": "round", "line-join": "round" },
-      "paint": { "line-color": "#23232C", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 8, 0.5, 18, 12] }
+      "paint": { "line-color": "#2D2236", "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 8, 0.5, 18, 12] }
     },
     {
       "id": "roads-highway",
@@ -67,7 +67,7 @@
       "filter": ["==", ["get", "kind"], "highway"],
       "layout": { "line-cap": "round", "line-join": "round" },
       "paint": {
-        "line-color": "#B88700",
+        "line-color": "#A77B2E",
         "line-opacity": 0.35,
         "line-width": ["interpolate", ["exponential", 1.6], ["zoom"], 5, 0.5, 18, 14]
       }
@@ -85,7 +85,7 @@
         "text-font": ["Noto Sans Regular"],
         "text-size": 11
       },
-      "paint": { "text-color": "#A8A29A", "text-halo-color": "#0B0B0E", "text-halo-width": 1.5 }
+      "paint": { "text-color": "#A8A29A", "text-halo-color": "#150E1B", "text-halo-width": 1.5 }
     },
     {
       "id": "places-neighbourhood",
@@ -101,7 +101,7 @@
         "text-transform": "uppercase",
         "text-letter-spacing": 0.08
       },
-      "paint": { "text-color": "#A8A29A", "text-halo-color": "#0B0B0E", "text-halo-width": 1.5 }
+      "paint": { "text-color": "#A8A29A", "text-halo-color": "#150E1B", "text-halo-width": 1.5 }
     },
     {
       "id": "places-locality",
@@ -114,7 +114,7 @@
         "text-font": ["Noto Sans Medium"],
         "text-size": ["interpolate", ["linear"], ["zoom"], 4, 11, 12, 16]
       },
-      "paint": { "text-color": "#F5F2EC", "text-halo-color": "#0B0B0E", "text-halo-width": 1.5 }
+      "paint": { "text-color": "#F5F2EC", "text-halo-color": "#150E1B", "text-halo-width": 1.5 }
     },
     {
       "id": "places-region",
@@ -128,7 +128,7 @@
         "text-font": ["Noto Sans Regular"],
         "text-size": 12
       },
-      "paint": { "text-color": "#A8A29A", "text-halo-color": "#0B0B0E", "text-halo-width": 1.5 }
+      "paint": { "text-color": "#A8A29A", "text-halo-color": "#150E1B", "text-halo-width": 1.5 }
     }
   ]
 }

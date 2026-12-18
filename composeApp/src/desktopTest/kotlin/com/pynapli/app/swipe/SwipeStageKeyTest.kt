@@ -44,7 +44,7 @@ class SwipeStageKeyTest {
             var pineapples = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 900.dp, height = 800.dp)) {
                         SwipeScreenContent(
                             state = SwipeUiState(cards = listOf(sampleCard("a"), sampleCard("b"))),
@@ -85,7 +85,7 @@ class SwipeStageKeyTest {
             val opened = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 900.dp, height = 800.dp)) {
                         SwipeScreenContent(
                             state = SwipeUiState(cards = listOf(sampleCard("a"), sampleCard("b"))),
@@ -125,7 +125,7 @@ class SwipeStageKeyTest {
             val overlayFocus = FocusRequester()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 900.dp, height = 800.dp)) {
                         SwipeScreenContent(
                             state = SwipeUiState(cards = listOf(sampleCard("a"), sampleCard("b"))),
@@ -174,7 +174,7 @@ class SwipeStageKeyTest {
             var actions = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         SwipeScreenContent(
                             state = SwipeUiState(cards = listOf(sampleCard("a"))),

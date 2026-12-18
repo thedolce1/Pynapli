@@ -12,10 +12,9 @@ mean this file. Wide-window layout rules live in [WEB_PWA_GAMEPLAN.md](WEB_PWA_G
 
 Token **values** live in code, not here:
 
-- Colors: `design/PynapliColors.kt` (`PynapliColors` dark palette is the default;
-  `PynapliColorsLight`; roles in `PynapliSemantic`). The Material `ColorScheme` in
-  `PynapliTheme.kt` is **derived from** these objects and must not re-hardcode hexes. The dark
-  scheme fills every Material role (surfaceContainer*, secondary*, tertiary*, *Container, inverse*,
+- Colors: `design/PynapliColors.kt` (`PynapliColors`, the only palette; roles in
+  `PynapliSemantic`). The Material `ColorScheme` in `PynapliTheme.kt` is **derived from** these
+  objects and must not re-hardcode hexes. The scheme fills every Material role (surfaceContainer*, secondary*, tertiary*, *Container, inverse*,
   outlineVariant, scrim, transparent surfaceTint) so stock components never show Material's baseline
   lavender, and `MaterialTheme.shapes` is built from `PynapliShape`.
 - Spacing, layout, widths, header, shapes, type, sheets, motion, grid tile and swipe card:
@@ -23,7 +22,14 @@ Token **values** live in code, not here:
   `PynapliHeaderTokens`, `PynapliShape`, `PynapliType`, `PynapliSheetTokens`, `PynapliMotion`,
   `GridTileTokens`, `SwipeCardTokens`).
 - The marketing site mirrors the load-bearing hexes in `web/src/styles/global.css`;
-  `scripts/check-web-tokens.ps1` fails when they diverge from `PynapliColors.kt`.
+  `scripts/check-web-tokens.ps1` fails when they diverge from `PynapliColors.kt`. The same script
+  checks the brand copies outside Compose (PWA `index.html` theme-color, boot background, boot mark
+  and retry button, `manifest.webmanifest` theme/background, the landing `Base.astro` theme-color
+  and `favicon.svg`, Android `pynapli_window_background` and launcher colours) against `Black` /
+  `Accent`, and fails on any pre-plum literal (the old gold `#FFC928` and its `rgba(255,201,40,…)`
+  triplet, the neutral near-black ladder, the old `#1a1400` gold ink) under `web/src`, `web/public`,
+  `webApp/src`, `androidApp/src/main/res`, `iosApp` and the map style. Landing CSS takes gold tints
+  as `color-mix(in srgb, var(--gold) N%, transparent)` and gold-button ink as `var(--text-inverse)`.
 
 Rules:
 
@@ -35,11 +41,18 @@ Rules:
 - **Pick a `PynapliShape` by the element's role:** `SmallShape` grid tiles and indicators,
   `PhotoShape` photos and thumbnails, `CardShape` cards, banners, rows and inputs, `SheetShape`
   sheets (`DialogShape` for their wide-window dialog form), `PillShape` chips.
+- **Dark-only (founder 2026-12-18, like Grindr).** There is no light or system theme: App
+  settings has no Theme section, `PynapliTheme` always applies the dark scheme, and a stored
+  `light`/`system` value from an older build resolves to dark (`normalizedThemeMode()`). The Android
+  window theme is the dark `Theme.Material` with light system-bar icons, whatever the system setting.
 - **Palette is plum night + honey gold (founder-locked 2026-12, slice UI-1).** Accent is honey gold
   `PynapliColors.Accent` `#F5B544` (replaced `#FFC928`, which read as Grindr's yellow); text on it is
   the dark `TextInverse`. The base ladder is plum: bg `#150E1B` (replaced the neutral `#0B0B0E`),
   Surface `#1A1221`, SurfaceRaised `#201727`, SurfacePressed `#25192E`, BorderSoft `#231A2B`, Border
-  `#2D2236`. SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
+  `#2D2236`. Control tokens sit outside the text ladder: `ControlTrack` `#44344F` (inactive slider
+  and switch tracks, selected filter chip, nav indicator; not a TextTertiary surface), `Outline`
+  `#74647E` (text-field borders, unchecked checkbox/switch; 3.5:1 on bg) and `OutlineSubtle`
+  `#5A4A64` (OutlinedButton and FilterChip borders; 2.3:1 on bg). SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
   be lighter. Warning `#FFA23A` stays (CIEDE2000 ΔE 8.5 from honey, hue 32° vs 38°: pair it with an
   icon or label, not colour alone). Route every accent use
   through that token so a swap is one edit. Gold is a premium/highlight accent, never the whole UI.

@@ -46,7 +46,7 @@ class ProfileDetailFavoritesInteractionTest {
             var toggles = 0
             var likeBacks = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileDetailSheet(
                             state = ProfileDetailUiState(selectedCard = card, profile = profile(favorite = false, lastActive = "active_today")),
@@ -78,7 +78,7 @@ class ProfileDetailFavoritesInteractionTest {
     fun onlineReplacesLastSeenAndAnsweredLikeIsDone() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileDetailSheet(
                             state =
@@ -115,7 +115,7 @@ class ProfileDetailFavoritesInteractionTest {
             var likeBacks = 0
             var likeBackAvailable by mutableStateOf(true)
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         val state =
                             ProfileDetailUiState(

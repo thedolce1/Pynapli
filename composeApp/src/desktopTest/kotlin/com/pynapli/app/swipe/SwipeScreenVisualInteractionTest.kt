@@ -111,7 +111,7 @@ class SwipeScreenVisualInteractionTest {
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.setSwipeContent(stateHolder: SwipeStateHolder) {
     setContent {
-        PynapliTheme(themeMode = "dark") {
+        PynapliTheme {
             Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                 SwipeScreen(
                     stateHolder = stateHolder,

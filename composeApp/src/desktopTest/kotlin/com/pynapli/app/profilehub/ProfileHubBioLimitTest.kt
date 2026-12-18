@@ -35,7 +35,7 @@ class ProfileHubBioLimitTest {
             val me = meWithBio(legacyBio)
             val state = mutableStateOf(ProfileHubUiState(me = me, draft = me.profile.toDraft(), editVisible = true))
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 2400.dp)) {
                         ProfileEditContent(
                             state = state.value,

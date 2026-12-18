@@ -27,7 +27,7 @@ class GridPagingAndEmptyStateTest {
         runComposeUiTest {
             var loadMoreCalls = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ProfileGrid(
                             cards = cards(3),
@@ -55,7 +55,7 @@ class GridPagingAndEmptyStateTest {
         runComposeUiTest {
             var retries = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         GridBody(
                             state = GridUiState(isRefreshing = false),

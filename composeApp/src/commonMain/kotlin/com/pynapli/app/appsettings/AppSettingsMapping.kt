@@ -105,7 +105,10 @@ internal fun AppSettings.toNotificationPreferencesRequest(): UpdateNotificationP
         quietHoursTimezone = quietHoursTimezone.normalizedQuietHoursTimezone(),
     )
 
-internal fun String.normalizedThemeMode(): String = takeIf { it in themeModes } ?: AppSettings.THEME_DARK
+// Pynapli is dark-only (founder 2026-12-18). A "light" or "system" value stored by an older build
+// (the local settings table still accepts them) silently resolves to dark here, and the next save
+// writes dark back.
+internal fun String.normalizedThemeMode(): String = AppSettings.THEME_DARK
 
 internal fun String.normalizedDistanceUnit(): String = takeIf { it in distanceUnits } ?: AppSettings.UNIT_METRIC
 
@@ -114,13 +117,6 @@ internal fun String.normalizedNotificationDetail(): String = takeIf { it in noti
 internal fun Int.normalizedQuietHoursMinute(defaultValue: Int): Int = takeIf { it in 0..1439 } ?: defaultValue
 
 private fun String.normalizedQuietHoursTimezone(): String = trim().takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_QUIET_HOURS_TIMEZONE
-
-private val themeModes =
-    setOf(
-        AppSettings.THEME_DARK,
-        AppSettings.THEME_LIGHT,
-        AppSettings.THEME_SYSTEM,
-    )
 
 private val distanceUnits = setOf(AppSettings.UNIT_METRIC, AppSettings.UNIT_IMPERIAL)
 

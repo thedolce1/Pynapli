@@ -115,7 +115,7 @@ class ConversationMessageAccessTest {
         runComposeUiTest {
             var now by mutableStateOf(APRIL_24_EVENING_MILLIS)
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessageList(
                             messages = listOf(incoming),
@@ -148,7 +148,7 @@ class ConversationMessageAccessTest {
         state: ConversationUiState,
         height: Int = 844,
     ) {
-        PynapliTheme(themeMode = "dark") {
+        PynapliTheme {
             Box(modifier = Modifier.size(width = 390.dp, height = height.dp)) {
                 ConversationScreen(state = state, onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
             }

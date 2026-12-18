@@ -25,7 +25,7 @@ class PartnerMarksRenderTest {
     fun theSwipeMiniShowsTheMarkAndSaysItToScreenReaders() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     SwipeLinkedPartnerBadge(
                         thumbnailUrl = null,
                         caption = partnerMiniCaption(age = 34, gender = "woman"),
@@ -43,7 +43,7 @@ class PartnerMarksRenderTest {
     fun aSwipeMiniWithoutMarksDrawsNoCaption() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     SwipeLinkedPartnerBadge(
                         thumbnailUrl = null,
                         caption = partnerMiniCaption(age = null, gender = null),
@@ -60,7 +60,7 @@ class PartnerMarksRenderTest {
     fun aTonightRowShowsThePartnersMarkOnlyWhenSent() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     androidx.compose.foundation.layout.Column {
                         TonightSessionRow(item = tonightItem("marked", age = 29, gender = "man"), onOpenProfile = {}, onMessage = {})
                         TonightSessionRow(item = tonightItem("plain", age = null, gender = null), onOpenProfile = {}, onMessage = {})

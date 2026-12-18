@@ -67,7 +67,7 @@ class SwipeCardGestureTest {
                         }
                     },
             ) {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 360.dp, height = 560.dp)) {
                         SwipeCardStack(
                             cards = deck,

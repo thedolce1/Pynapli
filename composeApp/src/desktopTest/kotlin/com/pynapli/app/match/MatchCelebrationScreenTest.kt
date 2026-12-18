@@ -26,7 +26,7 @@ class MatchCelebrationScreenTest {
             var messaged = 0
             var kept = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     MatchCelebrationScreen(celebration = maya, showNames = true, onSendMessage = { messaged++ }, onKeepSwiping = { kept++ })
                 }
             }
@@ -44,7 +44,7 @@ class MatchCelebrationScreenTest {
     fun aPsyncPairReadsAsTheCoupleTogether() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     MatchCelebrationScreen(
                         celebration = maya.copy(matchIds = listOf("m-1", "m-2"), pairUserId = "alex", pairDisplayName = "Alex"),
                         showNames = true,
@@ -62,7 +62,7 @@ class MatchCelebrationScreenTest {
     fun discreetDetailKeepsNamesOff() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     MatchCelebrationScreen(celebration = maya, showNames = false, onSendMessage = {}, onKeepSwiping = {})
                 }
             }

@@ -34,7 +34,7 @@ class GridScreenVisualRegressionTest {
             val gridState = LazyGridState()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(
                         modifier =
                             Modifier

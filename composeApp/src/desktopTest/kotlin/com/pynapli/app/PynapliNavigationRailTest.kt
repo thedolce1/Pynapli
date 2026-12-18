@@ -20,7 +20,7 @@ class PynapliNavigationRailTest {
             val selections = mutableListOf<PynapliTab>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 96.dp, height = 844.dp)) {
                         PynapliNavigationRail(
                             selectedTab = PynapliTab.Grid,
@@ -50,7 +50,7 @@ class PynapliNavigationRailTest {
         runComposeUiTest {
             // AC-2 badges: a capped plan's Activity badge never shows a count of (gated) people, on the rail too.
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 96.dp, height = 844.dp)) {
                         PynapliNavigationRail(
                             selectedTab = PynapliTab.Grid,

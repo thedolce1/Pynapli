@@ -112,7 +112,7 @@
     aspect-ratio: 1;
     transform: translate(-50%, -50%);
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(255, 201, 40, 0.16), transparent 62%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--gold) 16%, transparent), transparent 62%);
     pointer-events: none;
   }
   .ring {
@@ -144,8 +144,8 @@
     border-radius: 50%;
     background: var(--gold);
     box-shadow:
-      0 0 0 4px rgba(255, 201, 40, 0.18),
-      0 0 16px 2px rgba(255, 201, 40, 0.5);
+      0 0 0 4px color-mix(in srgb, var(--gold) 18%, transparent),
+      0 0 16px 2px color-mix(in srgb, var(--gold) 50%, transparent);
   }
   @media (prefers-reduced-motion: no-preference) {
     .you {
@@ -156,13 +156,13 @@
     0%,
     100% {
       box-shadow:
-        0 0 0 4px rgba(255, 201, 40, 0.18),
-        0 0 16px 2px rgba(255, 201, 40, 0.5);
+        0 0 0 4px color-mix(in srgb, var(--gold) 18%, transparent),
+        0 0 16px 2px color-mix(in srgb, var(--gold) 50%, transparent);
     }
     50% {
       box-shadow:
-        0 0 0 9px rgba(255, 201, 40, 0.05),
-        0 0 24px 5px rgba(255, 201, 40, 0.6);
+        0 0 0 9px color-mix(in srgb, var(--gold) 5%, transparent),
+        0 0 24px 5px color-mix(in srgb, var(--gold) 60%, transparent);
     }
   }
   /* Availability shown as soft zone glows, not precise pins. */
@@ -189,11 +189,11 @@
   }
   /* one gold "together" zone hints at a linked-partner session */
   .blob.gold {
-    background: radial-gradient(circle, rgba(255, 201, 40, 0.45), rgba(255, 201, 40, 0) 68%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--gold) 45%, transparent), transparent 68%);
   }
   .blob.gold::after {
     background: var(--gold);
-    box-shadow: 0 0 8px 1px rgba(255, 201, 40, 0.7);
+    box-shadow: 0 0 8px 1px color-mix(in srgb, var(--gold) 70%, transparent);
   }
   .b1 {
     left: 27%;
